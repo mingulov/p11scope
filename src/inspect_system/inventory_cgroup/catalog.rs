@@ -41,7 +41,8 @@ impl CgroupCollection {
             .bind_gaps
             .retain(|gap| gap.pid.is_none_or(|pid| allowed.contains(&pid)));
         // Before the rows of those an earlier pass looked at are left out.
-        let seen = maps_seen(&collection, attributed.as_ref());
+        let mut seen = maps_seen(&collection, attributed.as_ref());
+        seen.unread = std::mem::take(&mut self.unread);
         // Past the deep-scan limit: who maps something that no scan of this
         // pass or an earlier one has examined.
         let not_looked: BTreeSet<u32> = attributed
@@ -52,6 +53,8 @@ impl CgroupCollection {
                 let now = seen.files.get(pid).copied();
                 !self.looked_earlier.still_holds(**pid, now) && !collection.selected.contains(pid)
             })
+            // Whose map was not read waits when no pass ever looked at it.
+            .chain((seen.unread.iter()).filter(|pid| !self.looked_earlier.ever(**pid)))
             .copied()
             .collect();
         if let Some(attributed) = &mut attributed {
@@ -82,6 +85,7 @@ impl CgroupCollection {
         // A pass that ran out of work, or scanned nobody, can claim nothing
         // about what the others map.
         let examined_nothing = self.out_of_work() || collection.selected.is_empty();
+        let (members, limit) = (collection.enumerated.len(), collection.cap);
         // No transaction scope gap is pushed here: per-pass
         // continuation is signaled by the driver warning and the
         // live terminal gap (both render current progress), while
@@ -99,19 +103,27 @@ impl CgroupCollection {
         );
         // Nothing is complete while members wait, while the walk returned
         // only a part of the cgroup, or after such a pass.
-        if !not_looked.is_empty() || !self.whole_scope || examined_nothing {
+        let unknown = !not_looked.is_empty() || !seen.unread.is_empty();
+        if unknown || !self.whole_scope || examined_nothing {
             catalog
                 .notes
                 .retain(|gap| gap.subject != "discovery capped");
         }
         if !not_looked.is_empty() {
-            for gap in &mut catalog.skipped {
-                if gap.pid.is_none() && gap.subject == "discovery capped" {
-                    gap.reason.push_str(&format!(
-                        "; {} processes have not been looked at yet (later passes take them)",
-                        not_looked.len()
-                    ));
-                }
+            let waiting = format!(
+                "{} processes have not been looked at yet (later passes take them)",
+                not_looked.len()
+            );
+            let capped = (catalog.skipped.iter_mut())
+                .find(|gap| coverage_row(gap) == Some(CoverageRow::Capped));
+            if let Some(gap) = capped {
+                gap.reason.push_str("; ");
+                gap.reason.push_str(&waiting);
+            } else {
+                catalog.skipped.push(PidGap::scope(Skipped {
+                    subject: "discovery capped".into(),
+                    reason: format!("{members} processes in scope (limit {limit}); {waiting}"),
+                }));
             }
         }
         catalog.seen = seen;

@@ -40,6 +40,8 @@ pub(crate) struct MapsSeen {
     /// Processes that were not scanned, but every shared object they map was
     /// examined by this pass's scans of others.
     pub(crate) covered: BTreeSet<u32>,
+    /// Processes whose map this pass had no work left to read.
+    pub(crate) unread: BTreeSet<u32>,
 }
 
 /// The processes some pass has looked at, each with what it mapped then.
@@ -63,11 +65,18 @@ impl LookedMembers {
     /// maps `now` what it mapped then. When the map was not read, then or
     /// now, that is not known, and unknown is never "unchanged".
     pub(crate) fn still_holds(&self, pid: u32, now: Option<MappedFiles>) -> bool {
-        now.is_some()
-            && self
-                .0
-                .range((pid, None)..=(pid, Some(u64::MAX)))
-                .any(|(_, then)| *then == now)
+        now.is_some() && self.of_pid(pid).any(|then| then == now)
+    }
+
+    /// Whether any pass has looked at `pid`, whatever it maps now.
+    pub(crate) fn ever(&self, pid: u32) -> bool {
+        self.of_pid(pid).next().is_some()
+    }
+
+    fn of_pid(&self, pid: u32) -> impl Iterator<Item = Option<MappedFiles>> + '_ {
+        self.0
+            .range((pid, None)..=(pid, Some(u64::MAX)))
+            .map(|(_, files)| *files)
     }
 }
 
@@ -83,6 +92,7 @@ mod tests {
         let holds = |then, now| {
             let mut looked = LookedMembers::default();
             looked.note([(task, then)]);
+            assert!(looked.ever(pid));
             looked.still_holds(pid, now)
         };
         assert!(holds(files, files));

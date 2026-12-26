@@ -242,6 +242,48 @@ fn a_cgroup_looked_at_completely_has_a_note_and_no_gap() {
     );
 }
 
+#[test]
+fn the_memory_maps_of_many_programs_do_not_use_up_every_pass() {
+    let mut scene = LateLibrary::new(2, 2);
+    scene.scene.work_units = 1 << 17;
+    let many: Vec<u32> = (0..40).map(|_| scene.spawn(None, false, 300)).collect();
+    scene.list(2, &many);
+    for _ in 0..24 {
+        scene.scene.pass();
+        if scene.scene.hooked() == [0, 1] {
+            return;
+        }
+    }
+    panic!("{:?}: {:#?}", scene.scene.hooked(), scene.losses());
+}
+
+#[test]
+fn a_program_too_large_for_a_pass_is_named_and_does_not_stop_the_others() {
+    let mut scene = LateLibrary::new(5, 2);
+    scene.scene.work_units = 1 << 16;
+    let large = scene.spawn(None, false, 12_000);
+    scene.list(4, &[large]);
+    let mut hooked = Vec::new();
+    for _ in 0..12 {
+        scene.scene.pass();
+        hooked.push(scene.scene.hooked().len());
+    }
+    assert_eq!(hooked[11], 4, "{hooked:?} {:#?}", scene.losses());
+    let named = scene.losses_about(&format!("Some({large}) process too large for one pass"));
+    assert_eq!(named.len(), 1, "{:#?}", scene.losses());
+    // One that joins later gets its hooks too.
+    scene.list(5, &[large]);
+    for _ in 0..12 {
+        scene.scene.pass();
+    }
+    assert_eq!(
+        scene.scene.hooked(),
+        [0, 1, 2, 3, 4],
+        "{:#?}",
+        scene.losses()
+    );
+}
+
 /// The selection queue: a program that was scanned and waits for its next scan
 /// does not go before one that no pass has scanned.
 #[test]

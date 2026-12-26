@@ -101,7 +101,9 @@ versioned separately and are opaque, exact dispatch keys.
   counted, while the report said `attribution complete`. Each pass now takes
   the next processes, and until all were looked at the report says how many
   were not. Each process is scanned again in turn, so a library it loads later
-  is found.
+  is found. A process that alone needs more than the work allowance of a pass
+  is named in the report and tried again later, less and less often; it does
+  not stop the others.
 - A report whose every process was covered, though there were more than one
   pass scans, listed `attribution complete` among the gaps. It is now a note of
   the kind `attribution_complete`.

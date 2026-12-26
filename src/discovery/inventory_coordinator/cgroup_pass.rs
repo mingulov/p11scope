@@ -32,6 +32,8 @@ owned_state! {
         /// How many members a pass takes, when fewer than asked for: set
         /// after a pass that ran out of work allowance.
         share: Option<usize>,
+        /// Members that alone are too much for one pass.
+        too_large: crate::discovery::scan_pass::TooLarge,
         /// Last valid scan-progress summary while the carried bundle is out
         /// with the worker: the completed pass stashes it as it takes the
         /// bundle back, and collecting the next job stashes the same
@@ -53,6 +55,7 @@ impl CgroupPass {
             walk_incomplete_passes: 0,
             taken: None,
             share: None,
+            too_large: Default::default(),
             last_scan_progress: None,
         }
     }
@@ -92,6 +95,10 @@ impl CgroupPass {
         } else if used.0 < used.1 / 2 {
             self.share = self.share.map(|share| share.saturating_mul(2));
         }
+    }
+
+    pub(crate) fn too_large(&mut self) -> &mut crate::discovery::scan_pass::TooLarge {
+        &mut self.too_large
     }
 
     pub(crate) fn take_taken(&mut self) -> Option<BTreeSet<u32>> {
@@ -520,6 +527,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let round = crate::inspect_system::inventory_cgroup::CgroupRound {
             tiers: self.tiers_for_selection(),
             looked: self.looked_rows.looked().clone(),
+            too_large: self.cgroup_pass.too_large.pids().collect(),
         };
         let request = CgroupCollectRequest {
             round,
@@ -549,6 +557,29 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Ok(move || {
             crate::inspect_system::inventory_cgroup::collect(request, &hints, &hooks, policy)
         })
+    }
+
+    /// A pass took only this member and still ran out of work. After some such
+    /// passes that was its turn, so that the others get theirs, and the report
+    /// names it.
+    pub(super) fn pass_over_too_large(&mut self, task: crate::discovery::scan_pass::MemberTask) {
+        if !self.cgroup_pass.too_large.note(task) {
+            return;
+        }
+        let cursor = self.engine.budget.pass_owner().cursor_mut();
+        cursor.note_turns([task]);
+        self.record_until_looked(RegistryGap {
+            caller: self.adapter.live_id(task.0),
+            module: None,
+            pid: Some(task.0),
+            subject: "process too large for one pass".into(),
+            reason: "looking at this process alone used up the work allowance of several passes, \
+                     so its libraries may not be counted; the other processes go on, and it is tried \
+                     again later, less and less often"
+                .into(),
+            budget: None,
+            units: None,
+        });
     }
 
     /// Store custody until commit, reconcile old lifecycle only, and withhold

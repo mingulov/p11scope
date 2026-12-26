@@ -479,11 +479,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 _ => None,
             };
-            self.cgroup_pass.note_work(
-                taken.len(),
-                collection.out_of_work(),
-                collection.work_used(),
-            );
+            let out_of_work = collection.out_of_work();
+            self.cgroup_pass
+                .note_work(taken.len(), out_of_work, collection.work_used());
+            if absorbed.is_some() {
+                self.cgroup_pass.too_large().fits(&taken);
+            } else if out_of_work
+                && taken.len() == 1
+                // The next pass goes on where this one ended.
+                && !self.cgroup_pass.file_facts().resume_observation().raised
+                && let Some(pid) = taken.first()
+            {
+                let task = (*pid, collection.member_start_time(*pid).flatten());
+                self.pass_over_too_large(task);
+            }
             // A pass that could not hook looked at nobody: the same members
             // are taken again.
             self.cgroup_pass.publishing(if absorbed.is_some() {

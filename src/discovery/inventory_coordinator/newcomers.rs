@@ -591,7 +591,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if taken.is_some() {
             let cursor = self.engine.budget.pass_owner().cursor_mut();
             cursor.note_turns(turns);
-            cursor.new_round_when_done(&listed);
+            if cursor.new_round_when_done(&listed) {
+                cursor.note_turns(self.cgroup_pass.too_large().new_round());
+            }
         }
         // The demotion row is scheduling, never a loss: the budget
         // stops that caused it keep their own rows. A typed note while

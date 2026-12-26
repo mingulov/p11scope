@@ -91,7 +91,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         catalog: &crate::inspect_system::Catalog,
         taken: Option<&BTreeSet<u32>>,
     ) {
-        let mut waiting = self.looked_rows.exited_unseen;
+        // A process whose map was not read this time is not known to have
+        // changed: it waits only when no pass ever looked at it.
+        let mut waiting = self.looked_rows.exited_unseen
+            || (catalog.seen.unread.iter()).any(|pid| !self.looked_rows.looked.ever(*pid));
         let mut retired = Vec::new();
         let mut scope = Vec::new();
         let mut filed = std::mem::take(&mut self.looked_rows.filed);

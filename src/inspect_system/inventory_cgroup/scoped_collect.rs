@@ -143,22 +143,35 @@ pub(crate) fn collect_with(
         cap,
         &mut |pid| crate::discovery::engine::pid_is_user_process(Path::new("/proc"), pid),
         &mut || work.charge(1),
-    );
+    ) || pids.iter().any(|pid| request.round.too_large.contains(pid));
     let mut timings = StageTimings::new();
     let mut sweep = Vec::new();
     let mut sweep_unavailable = BTreeSet::new();
+    let mut unread = BTreeSet::new();
     let mut selected = pids.clone();
     if cap_hit {
         checkpoint(CollectionStage::Sweep);
-        for &pid in &pids {
-            if !work.charge(2) {
-                break;
+        let too_large = &request.round.too_large;
+        let turned = &request.round.tiers.turned;
+        // Whoever waits for its turn is read first.
+        let mut order = pids.clone();
+        order.sort_by_key(|pid| (too_large.contains(pid), turned.contains(pid)));
+        let share = work.limit / MAPS_SHARE;
+        let limits = MapsReadLimits {
+            max_bytes: MapsReadLimits::LIVE.max_bytes.min(share as u64 * 32),
+            ..MapsReadLimits::LIVE
+        };
+        let before = work.used();
+        for &pid in &order {
+            if work.used() - before >= share || !work.charge(2) {
+                unread.insert(pid);
+                continue;
             }
             let (mut swept, unavailable, skip) = sweep_process_maps_with(
                 &[pid],
                 &mut budget,
                 1,
-                MapsReadLimits::LIVE,
+                limits,
                 &|pid| File::open(format!("/proc/{pid}/maps")),
                 &monotonic_ns,
             )
@@ -169,8 +182,15 @@ pub(crate) fn collect_with(
                 outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::ScanIncomplete);
             }
         }
+        let waits = |pid: &&u32| !turned.contains(*pid);
+        let alone = (pids.iter().filter(waits))
+            .all(|pid| too_large.contains(pid))
+            .then(|| pids.iter().find(waits))
+            .flatten();
+        let (large, mut others): (Vec<_>, Vec<_>) =
+            (sweep.into_iter()).partition(|(pid, _)| too_large.contains(pid));
         selected = capped_member_selection(
-            &sweep,
+            &others,
             &sweep_unavailable,
             cap,
             &mut budget,
@@ -178,6 +198,12 @@ pub(crate) fn collect_with(
             &mut |pid| scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")),
             &mut || work.charge(1),
         );
+        if let Some(pid) = alone {
+            selected = vec![*pid];
+        }
+        others.extend(large);
+        others.sort_unstable_by_key(|(pid, _)| *pid);
+        sweep = others;
     }
     // Oldest-unfinished-first: members holding unfinished decode
     // cursors scan before new members (stable otherwise), so a busy
@@ -348,9 +374,9 @@ pub(crate) fn collect_with(
     }
     // Last, so that whatever failed above is what the pass is named by.
     if outcome == ScopedCollectionOutcome::Complete
-        && attributed
-            .as_ref()
-            .is_some_and(|attributed| !attributed.attribution.unexamined.is_empty())
+        && (!unread.is_empty()
+            || (attributed.as_ref())
+                .is_some_and(|attributed| !attributed.attribution.unexamined.is_empty()))
     {
         outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
     }
@@ -372,6 +398,7 @@ pub(crate) fn collect_with(
         invalidated: BTreeSet::new(),
         eligible,
         looked_earlier: request.round.looked,
+        unread,
         whole_scope,
         timings,
         observer,

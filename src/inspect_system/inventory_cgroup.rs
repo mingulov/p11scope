@@ -157,6 +157,9 @@ impl SharedCollectionWork {
             frozen: CollectionControl::new(None),
         }
     }
+    fn used(&self) -> usize {
+        self.budget.lock().unwrap().used.units
+    }
     fn control(&self) -> &CollectionControl {
         if self.returned.load(Ordering::Acquire) {
             &self.frozen
@@ -310,7 +313,14 @@ fn original_matches(member: &MemberTransaction) -> bool {
 pub(crate) struct CgroupRound {
     pub(crate) tiers: crate::discovery::scan_pass::MemberTiers,
     pub(crate) looked: crate::discovery::scan_pass::LookedMembers,
+    /// Members that alone used up a pass: taken only alone, and only when no
+    /// other member waits.
+    pub(crate) too_large: BTreeSet<u32>,
 }
+
+/// The part of a pass's work allowance that reading memory maps may use, and
+/// the most one member's map may use. Who is left out is read first next time.
+const MAPS_SHARE: usize = 8;
 
 /// The job owns its continuation and immutable scan policy. Cg4 moves this
 /// into one worker and returns the continuation only after publication.
@@ -369,6 +379,8 @@ pub(crate) struct CgroupCollection {
     invalidated: BTreeSet<u32>,
     eligible: BTreeSet<u32>,
     looked_earlier: crate::discovery::scan_pass::LookedMembers,
+    /// Members whose memory map this pass had no work left to read.
+    unread: BTreeSet<u32>,
     /// The walk returned every member in this one pass.
     whole_scope: bool,
     timings: StageTimings,
@@ -415,8 +427,7 @@ impl CgroupCollection {
     }
     /// The part of the work allowance used, and the whole of it.
     pub(crate) fn work_used(&self) -> (usize, usize) {
-        let budget = self.work.budget.lock().unwrap();
-        (budget.used.units, self.work.limit)
+        (self.work.used(), self.work.limit)
     }
     /// The walk of this pass returned every member of the scope.
     pub(crate) fn whole_scope(&self) -> bool {
@@ -673,15 +684,7 @@ impl CgroupCollection {
         self.work.charge(
             modules
                 .saturating_mul(16)
-                .saturating_add(pins.saturating_mul(pins).saturating_mul(4))
-                .saturating_add(
-                    collection
-                        .sweep
-                        .iter()
-                        .map(|(_, maps)| maps.len())
-                        .sum::<usize>()
-                        .saturating_mul(8),
-                ),
+                .saturating_add(pins.saturating_mul(pins).saturating_mul(4)),
         )
     }
     pub(crate) fn finish(self) -> (CgroupWalkState, ScopedCollectionOutcome) {

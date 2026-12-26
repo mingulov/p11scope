@@ -268,13 +268,16 @@ impl ResumeCursor {
     /// that each is scanned again and a library it has loaded since is found.
     /// How a turn ended does not matter: one process that never scans to the
     /// end would otherwise end the rounds of all.
-    pub(crate) fn new_round_when_done(&mut self, listed: &BTreeSet<u32>) {
+    /// Returns whether a new round began.
+    pub(crate) fn new_round_when_done(&mut self, listed: &BTreeSet<u32>) -> bool {
         let done: BTreeSet<u32> = self.turned.iter().map(|task| task.0).collect();
-        if listed.is_subset(&done) {
+        let done = listed.is_subset(&done);
+        if done {
             self.turned.retain(|task| !listed.contains(&task.0));
             self.examined.retain(|task| !listed.contains(&task.0));
             self.decoded.retain(|task| !listed.contains(&task.0));
         }
+        done
     }
 
     /// Drops tasks whose pid the pass never enumerated (departed

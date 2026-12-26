@@ -167,6 +167,10 @@ impl JointStaging {
         }
     }
 
+    pub(crate) fn staged_without_beginning(&self) -> usize {
+        self.staged.without_beginning()
+    }
+
     /// Whether no receipt of the same birth can open this history again.
     pub(super) fn history_over(&self) -> bool {
         self.staged.doubt().is_some()

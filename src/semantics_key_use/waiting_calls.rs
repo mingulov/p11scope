@@ -29,6 +29,11 @@ impl WaitingCalls {
         self.calls.is_empty()
     }
 
+    pub(super) fn without_beginning(&self) -> usize {
+        let calls = self.calls.iter();
+        calls.filter(|call| call.lost_beginning).count()
+    }
+
     pub(super) fn front(&self) -> Option<&StagedCall> {
         self.calls.front()
     }

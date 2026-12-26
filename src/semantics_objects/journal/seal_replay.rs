@@ -76,7 +76,9 @@ impl SealedObjectPrefix {
     }
 
     /// Whether the journal has the beginning of this call. The table holds
-    /// every such call of the domain, with or without its end.
+    /// every such call of the domain, with or without its end, except one whose
+    /// beginning was refused because the table of open calls was full. That one
+    /// counts as unknown here, which only takes keys away.
     fn has_call(&self, admission: u64) -> bool {
         match &self.replay_index {
             Some(index) => index

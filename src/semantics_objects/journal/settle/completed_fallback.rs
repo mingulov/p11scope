@@ -94,9 +94,14 @@ impl JournalAdapter {
                         // invariant, still a refusal.
                         return Err(RawQuantumRefusal::DispositionMismatch);
                     }
-                    if !stop_loss && batch.cursor.verified != expected {
+                    let in_journal = expected
+                        - registry
+                            .joint_staged_without_beginning(target)
+                            .ok_or(RawQuantumRefusal::Admission)?;
+                    if !stop_loss && batch.cursor.verified != in_journal {
                         // Running path: every staged head verifies, or
-                        // the delivery refuses as before.
+                        // the delivery refuses as before. A call without
+                        // its beginning has nothing here to verify.
                         return Err(RawQuantumRefusal::DispositionMismatch);
                     }
                     // At stop the difference (native-less staged heads
@@ -351,10 +356,12 @@ impl JournalAdapter {
                     }
                 }
             }
+            // The walk counted this call: the journal holds nothing of it.
+            Some((admission, None)) if !stop_loss => {
+                batch.cursor.stop_loss_dispose = false;
+                Some((None, admission, HeadConsumeMode::Tolerant, None))
+            }
             Some((admission, None)) => {
-                if !stop_loss {
-                    return Err(RawQuantumRefusal::DispositionMismatch);
-                }
                 if let Some(recorded) = batch.cursor.stop_loss_take(admission) {
                     batch.cursor.stop_loss_dispose = true;
                     Some((

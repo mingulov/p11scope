@@ -121,6 +121,13 @@ impl CallerRegistry {
         .then_some(record.feed.staged_len())
     }
 
+    /// How many of the waiting calls the journal does not have.
+    pub(crate) fn joint_staged_without_beginning(&self, target: &JointFeedTarget) -> Option<usize> {
+        self.joint_staged_count(target)?;
+        let record = self.instance_state.semantics.get(&target.id)?;
+        Some(record.feed.staged_without_beginning())
+    }
+
     pub(crate) fn joint_staged_resource(
         &self,
         target: &JointFeedTarget,

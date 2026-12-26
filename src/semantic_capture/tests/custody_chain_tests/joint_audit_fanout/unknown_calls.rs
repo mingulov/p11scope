@@ -238,3 +238,88 @@ fn a_known_destroy_wiped_by_a_break_closes_the_old_key() {
     scene.use_again();
     assert_eq!(scene.uses_of_old_key(), 1, "no later use under the old key");
 }
+
+/// The feed of this process: mode, waiting calls, calls reduced with proof.
+fn own_feed(fixture: &CanonicalFanoutScene) -> (FeedMode, usize, u64) {
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    let mut records = registry.instance_semantic_edges();
+    let record = records
+        .find(|record| record.caller == fixture.births[0].0)
+        .expect("this process keeps its feed");
+    let feed = &record.feed;
+    (feed.mode(), feed.staged_len(), feed.reduced())
+}
+
+/// The journal has the beginning of the older call and may still learn its end,
+/// so nothing is passed: neither that call nor the known one behind it.
+#[test]
+fn a_known_call_behind_an_open_one_waits_with_it() {
+    let mut fixture = CanonicalFanoutScene::prior_sealed();
+    let pid = PID();
+    fixture.push_admitted_without_end(pid, "C_SignInit", 2);
+    fixture.scene.push(pid, 0, "C_SignInit", 3);
+    let fault = FrameFault::clean();
+    let mut frame = fixture.audited(2, 2, &fault);
+    let before = own_feed(&fixture);
+    assert_eq!((before.0, before.1), (FeedMode::Joint, 2));
+    let h0 = fixture.scene.real.h0.clone();
+    let mut takes = NativeFrameBirths {
+        h0: &h0,
+        attached: &fixture.attached,
+        retained: &mut fixture.births,
+        seen: Vec::new(),
+        unreadable: false,
+    };
+    let coordinator = &mut fixture.scene.real.scene.coordinator;
+    let mut ports = coordinator
+        .joint_frame_ports(&fixture.scene.producers)
+        .unwrap();
+    frame.bind_targets(&ports).unwrap();
+    frame.seal_next(&mut ports, &mut takes, &fault).unwrap();
+    assert_eq!(
+        frame.deliver_next(&mut ports),
+        Ok(QuantumSealProgress::LocalPending)
+    );
+    assert_eq!(own_feed(&fixture), before);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    let without_key = registry.calls_without_details_for_test();
+    assert!(without_key.is_empty(), "{without_key:?}");
+}
+
+/// The capture can no longer prove anything, and one of the calls that wait is
+/// one the journal does not have. All of them are counted without their keys.
+#[test]
+fn an_unknown_call_does_not_stop_the_end_of_the_capture() {
+    for refusal in [
+        BirthObservationRefusal::AuthorityExhausted,
+        BirthObservationRefusal::CoverageFailed,
+        BirthObservationRefusal::Stopped,
+    ] {
+        let mut fixture = CanonicalFanoutScene::prior_sealed();
+        let pid = PID();
+        fixture.scene.push(pid, 0, "C_SignInit", 2);
+        let (_, unknown) = fixture.scene.encoded(pid, 0, "C_SignInit", 3);
+        let source = fixture.scene.drain.source_mut();
+        source.push_record(unknown[24..392].to_vec());
+        fixture.scene.push(pid, 0, "C_SignInit", 4);
+        let fault = FrameFault::clean();
+        let mut frame = fixture.audited(3, 3, &fault);
+        assert_eq!(own_feed(&fixture).1, 3);
+        let mut takes = FailTakesAlways { refusal };
+        let coordinator = &mut fixture.scene.real.scene.coordinator;
+        let mut ports = coordinator
+            .joint_frame_ports(&fixture.scene.producers)
+            .unwrap();
+        frame.bind_targets(&ports).unwrap();
+        let steps: Vec<_> = (0..16)
+            .map(|_| {
+                frame.seal_next(&mut ports, &mut takes, &fault)?;
+                frame.deliver_next(&mut ports)
+            })
+            .take_while(|step| *step != Ok(QuantumSealProgress::Complete))
+            .collect();
+        assert!(steps.len() < 16, "{refusal:?}: {steps:?}");
+        let feed = own_feed(&fixture);
+        assert_eq!((feed.0, feed.1), (FeedMode::S1Only, 0), "{refusal:?}");
+    }
+}

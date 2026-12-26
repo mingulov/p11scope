@@ -400,3 +400,32 @@ fn the_report_writes_the_fields_the_schema_names() {
     );
     assert!(unnamed.is_empty(), "written, not in the schema: {unnamed:#?}");
 }
+
+/// A library that a program could use before its functions were hooked is named
+/// in the text, not only as a window in the JSON. The window alone is no
+/// reason: every library that is loaded later has one.
+#[test]
+fn a_library_used_before_its_hooks_is_named_in_the_text() {
+    let window = |reason| UnobservedWindow {
+        start_ns: 10,
+        end_ns: 20,
+        reason,
+    };
+    let mut told = evidence();
+    let mut library = discovered_fixture();
+    library.path = "/opt/late.so".into();
+    library.mapped_at_start = false;
+    library.unobserved_windows = Some(vec![
+        window(UnobservedReason::LateDiscovery),
+        window(UnobservedReason::MappedUnattached),
+    ]);
+    told.discovery.modules = vec![library];
+    assert_eq!(early_calls_line(&told), None);
+    told.skipped.push(SkippedOut {
+        name: LEARNED_SKIP_SUBJECT.into(),
+        reason: LEARNED_TABLE_LATE_REASON.into(),
+    });
+    let text = scope_summary("cgroup", &[], &told);
+    assert!(text.contains("before all its functions were hooked"), "{text}");
+    assert!(text.contains("/opt/late.so"), "{text}");
+}

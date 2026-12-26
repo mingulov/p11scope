@@ -226,6 +226,7 @@ impl Engine {
         let attached_now = !hard_refused
             && held.providers.iter().all(|identity| {
                 !self.learn.is_queued(identity.numbers())
+                    && !self.table_of_file_is_awaited(identity.numbers())
                     && self.provider_object_attached(identity.numbers(), session)
             });
         // Per identity: a superseded provider refuses only while that
@@ -242,6 +243,45 @@ impl Engine {
             departed,
             attached,
             refused,
+        }
+    }
+
+    /// Whether the function table in the provider file itself is still
+    /// searched, or found but not hooked. The exported functions are hooked
+    /// before that, and a program can use the library without any of them.
+    fn table_of_file_is_awaited(&self, identity: (u64, u64)) -> bool {
+        let key = self.member_stops.staged_keys.get(&identity);
+        key.is_some_and(|key| {
+            self.learn.is_searched(*key)
+                || (self.learn.has_unapplied()
+                    && self.learn.tables_read_from_file(*key).next().is_some())
+        })
+    }
+
+    /// Whether a program is stopped now until this file is hooked.
+    pub(in crate::discovery) fn a_stopped_program_waits_for(&self, key: ObjectKey) -> bool {
+        let stops = &self.member_stops;
+        let mut waited_for = stops.held.values().flat_map(|held| &held.providers);
+        waited_for.any(|stamp| stops.staged_keys.get(&stamp.numbers()) == Some(&key))
+    }
+
+    /// The program goes on. A provider of it whose table nobody has read by
+    /// now is hooked at its exported functions only, so the table is owed and
+    /// the report names what it can have cost. Where every function is
+    /// exported it costs nothing.
+    fn owe_unread_tables(&mut self, tgid: u32, providers: &[Stamp]) {
+        for stamp in providers {
+            let Some(key) = self.member_stops.staged_keys.get(&stamp.numbers()) else {
+                continue;
+            };
+            let key = *key;
+            if self.learn.is_searched(key) {
+                self.name_unread_table();
+            } else if self.learn.tables_read_from_file(key).next().is_none()
+                && !self.exports_every_function(key)
+            {
+                self.owe_table(key, stamp.numbers(), &BTreeSet::from([tgid]));
+            }
         }
     }
 
@@ -516,6 +556,7 @@ impl Engine {
                 self.clear_member_file(io, *key);
             }
             self.resume_or_retry(io, &held.pin, held.since_ns);
+            self.owe_unread_tables(tgid, &held.providers);
             if attached {
                 self.member_stops.stats.attached_resumes =
                     self.member_stops.stats.attached_resumes.saturating_add(1);

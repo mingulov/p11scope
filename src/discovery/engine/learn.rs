@@ -193,7 +193,7 @@ impl LearnState {
     }
 
     /// Something was staged that no accepted attach has consumed yet.
-    pub(in crate::discovery::engine) fn has_unapplied(&self) -> bool {
+    pub(in crate::discovery) fn has_unapplied(&self) -> bool {
         self.learned_unapplied
     }
 

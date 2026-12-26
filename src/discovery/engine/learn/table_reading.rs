@@ -225,7 +225,7 @@ impl LearnState {
 impl Engine {
     /// `key` was learned from its exports. Unless a scan has read its table
     /// already, that is owed from now on.
-    pub(super) fn owe_table(
+    pub(in crate::discovery) fn owe_table(
         &mut self,
         key: ObjectKey,
         identity: (u64, u64),
@@ -264,6 +264,19 @@ impl Engine {
             .filter(|input| input.key == key)
             .flat_map(|input| input.proved.iter().map(|(_, offset)| *offset))
             .collect()
+    }
+
+    /// Whether the staged file `key` exports all functions that every
+    /// provider has.
+    pub(in crate::discovery) fn exports_every_function(&self, key: ObjectKey) -> bool {
+        let staged = self.inputs.prearm_input().into_iter();
+        let inputs = staged.flat_map(|staged| &staged.inputs);
+        let exported: BTreeSet<&str> = inputs
+            .filter(|input| input.key == key)
+            .flat_map(|input| input.proved.iter().map(|(name, _)| name.as_ref()))
+            .collect();
+        let mut every = pkcs11_module::FUNCTION_LIST_FIELDS.iter();
+        every.all(|field| exported.contains(field.name))
     }
 
     /// `None` while no scan has read the table of `key`.
@@ -390,7 +403,7 @@ impl Engine {
         }
     }
 
-    pub(super) fn name_unread_table(&mut self) {
+    pub(in crate::discovery) fn name_unread_table(&mut self) {
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_TABLE_LATE_REASON,

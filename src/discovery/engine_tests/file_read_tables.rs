@@ -330,3 +330,97 @@ fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
     engine.learn.forget_run_modules_of(key);
     assert!(engine.learn.run_modules().is_empty());
 }
+
+/// The fixture maps the provider and a copy of it.
+fn search_all_staged(engine: &mut Engine) {
+    let staged = &engine.inputs.prearm_input().unwrap().inputs;
+    let staged: Vec<_> = staged.iter().map(|it| (it.key, it.path.clone())).collect();
+    assert_eq!(staged.len(), 2);
+    for (file, path) in staged {
+        engine.search_file(file, &path);
+    }
+}
+
+/// `run` stopped a program at its first load of the provider. The exported
+/// getter is hooked first; the program goes on only when the functions that
+/// the table in the file names are hooked too, because it can call them
+/// without the getter.
+#[test]
+fn a_stopped_program_waits_for_the_table_in_the_file() {
+    let files = HalfLoadable::new(Symbols::None);
+    let process = files.start();
+    let pid = process.pid();
+    stop_member_for_test(pid);
+    let key = member_exec_key_for_test(pid, &files.provider);
+    let mut io = ScriptedMemberStops::default();
+    io.rows
+        .insert(pid, member_stop_row(pid, &files.provider, key));
+    let mut engine = member_stop_engine();
+    engine.owned_run.pause_owned_batch = true;
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    assert!(engine.member_stops_held());
+    search_all_staged(&mut engine);
+    engine.owned_run.pause_owned_batch = false;
+    engine.service_member_stops(&mut io, &mut session, Some(20));
+    assert_eq!(hooks(&engine, &files).len(), 1, "the getter");
+    assert!(engine.member_stops_held(), "its table is still searched");
+    engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+    for _ in 0..2 {
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    }
+    engine.service_member_stops(&mut io, &mut session, Some(30));
+    assert_eq!(hooks(&engine, &files).len(), 68);
+    assert!(!engine.member_stops_held());
+    assert!(member_resumed_for_test(pid));
+    assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 1);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [false; 3]);
+}
+
+/// The same with a provider whose file has no table to read. The program is not
+/// held for that, and the report says that calls may be missing.
+#[test]
+fn a_program_that_goes_on_before_the_table_is_known_is_named() {
+    let (fixture, _view, _module, _pins) = loaded_seed_provider();
+    let pid = fixture.child.id();
+    let library = fixture._dir.path().join("seed-provider.so");
+    stop_member_for_test(pid);
+    let key = member_exec_key_for_test(pid, &library);
+    let mut io = ScriptedMemberStops::default();
+    io.rows.insert(pid, member_stop_row(pid, &library, key));
+    let mut engine = member_stop_engine();
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    assert!(member_resumed_for_test(pid));
+    assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 1);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [false, false, true]);
+}
+
+/// A program is never held longer than the limit, also when the search of the
+/// file is not at its end by then. The report says so.
+#[test]
+fn a_program_is_not_held_past_the_limit_for_a_long_search() {
+    let files = HalfLoadable::new(Symbols::None);
+    let process = files.start();
+    let pid = process.pid();
+    stop_member_for_test(pid);
+    let key = member_exec_key_for_test(pid, &files.provider);
+    let mut io = ScriptedMemberStops::default();
+    io.rows
+        .insert(pid, member_stop_row(pid, &files.provider, key));
+    let mut engine = member_stop_engine();
+    engine.owned_run.pause_owned_batch = true;
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    search_all_staged(&mut engine);
+    engine.owned_run.pause_owned_batch = false;
+    let limit = crate::discovery::engine::member_stop::MEMBER_STOP_HOLD_NS;
+    engine.service_member_stops(&mut io, &mut session, Some(limit));
+    assert!(engine.member_stops_held());
+    engine.service_member_stops(&mut io, &mut session, Some(limit + 1));
+    assert!(!engine.member_stops_held());
+    assert!(member_resumed_for_test(pid));
+    assert_eq!(rows(&engine), [true, false, true]);
+}

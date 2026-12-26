@@ -40,17 +40,47 @@ pub(in crate::render) fn says_what_may_be_missing(reason: &str) -> bool {
 /// scan itself found them. `None` when there is none. An unobserved window
 /// alone does not say so, because it starts with the capture also for a file
 /// that an option names and a program loads later.
+///
+/// A second sentence names the libraries that a program could use before all
+/// their functions were hooked. The windows alone do not say this either; the
+/// capture files a row when it happens.
 pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
+    let before = library_names(ev, |module| {
+        module.mapped_at_start && has_window(module, UnobservedReason::PreAttach)
+    })
+    .map(|names| {
+        format!("Mapped before the watch started, earlier calls are not counted: {names}.")
+    });
+    let used_early = ev.skipped.iter().any(|skip| {
+        skip.reason == LEARNED_FIRST_RUN_REASON || skip.reason == LEARNED_TABLE_LATE_REASON
+    });
+    let late = library_names(ev, |module| {
+        used_early
+            && !module.mapped_at_start
+            && has_window(module, UnobservedReason::MappedUnattached)
+    })
+    .map(|names| {
+        format!(
+            "A program could use this library before all its functions were hooked, \
+             calls until then are not counted: {names}."
+        )
+    });
+    let lines: Vec<String> = before.into_iter().chain(late).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn has_window(module: &DiscoveredModule, reason: UnobservedReason) -> bool {
+    (module.unobserved_windows.iter().flatten())
+        .any(|window| window.reason == reason && window.end_ns > window.start_ns)
+}
+
+/// The paths of the chosen libraries, three at most and the number of others.
+fn library_names(ev: &Evidence, chosen: impl Fn(&DiscoveredModule) -> bool) -> Option<String> {
     let mut paths: Vec<&str> = ev
         .discovery
         .modules
         .iter()
-        .filter(|module| module.mapped_at_start)
-        .filter(|module| {
-            module.unobserved_windows.iter().flatten().any(|window| {
-                window.reason == UnobservedReason::PreAttach && window.end_ns > window.start_ns
-            })
-        })
+        .filter(|module| chosen(module))
         .map(|module| module.path.as_str())
         .collect();
     paths.sort_unstable();
@@ -63,7 +93,7 @@ pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
             0 => String::new(),
             more => format!(", and {more} more"),
         };
-        format!("Mapped before the watch started, earlier calls are not counted: {names}{more}.")
+        format!("{names}{more}")
     })
 }
 

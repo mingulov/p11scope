@@ -35,7 +35,7 @@ impl WaitingFile {
 }
 
 impl LearnState {
-    pub(super) fn is_searched(&self, key: ObjectKey) -> bool {
+    pub(in crate::discovery) fn is_searched(&self, key: ObjectKey) -> bool {
         self.file_searches.iter().any(|waiting| waiting.key == key)
     }
 
@@ -46,7 +46,7 @@ impl LearnState {
     }
 
     /// The tables that were read from the file `key` itself.
-    pub(super) fn tables_read_from_file(
+    pub(in crate::discovery) fn tables_read_from_file(
         &self,
         key: ObjectKey,
     ) -> impl Iterator<Item = &ScannedTable> {
@@ -70,7 +70,7 @@ impl Engine {
     }
 
     /// The tables of a staged file are to be looked for in the file itself.
-    pub(super) fn search_file(&mut self, key: ObjectKey, path: &str) {
+    pub(in crate::discovery::engine) fn search_file(&mut self, key: ObjectKey, path: &str) {
         let known = self.learn.tables_read_from_file(key).next().is_some();
         if known || self.learn.is_searched(key) {
             return;
@@ -112,9 +112,12 @@ impl Engine {
                 self.learn.file_searches.insert(0, first);
             }
         }
-        for waiting in &mut self.learn.file_searches {
-            waiting.late = true;
+        // Nothing is late while the programs that load the file are stopped.
+        let mut searches = std::mem::take(&mut self.learn.file_searches);
+        for waiting in &mut searches {
+            waiting.late |= !self.a_stopped_program_waits_for(waiting.key);
         }
+        self.learn.file_searches = searches;
     }
 
     /// Says whether the search of `waiting` is at its end.

@@ -363,7 +363,8 @@ fn a_stopped_program_waits_for_the_table_in_the_file() {
     assert!(member_resumed_for_test(pid));
     assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 1);
     engine.shutdown_file_learning();
-    assert_eq!(rows(&engine), [false; 3]);
+    // No program was seen receiving a table, so it may have got another one.
+    assert_eq!(rows(&engine), [false, true, false]);
 }
 
 /// The same with a provider whose file has no table to read. The program is not
@@ -563,10 +564,161 @@ fn only_the_library_that_was_used_early_is_named() {
         engine.apply_learned_staging(&mut session);
     }
     let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(line.contains(&*late.provider.to_string_lossy()), "{line}");
     assert!(
         !line.contains(&*good.provider.to_string_lossy()),
         "a library that no program could use early is named: {line}"
     );
+}
+
+fn slots_hooked(engine: &Engine) -> usize {
+    let plan = &engine.publish.plan;
+    let slots = plan.slots.iter();
+    slots.filter(|slot| plan.is_active(slot.index)).count()
+}
+
+/// The table is found while nothing can be hooked: the program is still held.
+#[test]
+fn a_stopped_program_waits_for_a_table_that_is_found_but_not_hooked() {
+    let files = HalfLoadable::new(Symbols::None);
+    let process = files.start();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, process.pid(), &files.provider, 1);
+    let mut engine = member_stop_engine();
+    engine.owned_run.pause_owned_batch = true;
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    engine.owned_run.pause_owned_batch = false;
+    engine.service_member_stops(&mut io, &mut session, Some(20));
+    assert_eq!(
+        slots_hooked(&engine),
+        68 + 1,
+        "the copy has its export only"
+    );
+    engine.owned_run.pause_owned_batch = true;
+    for _ in 0..2 {
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    }
+    assert_eq!(engine.learn.files_searched(), 0);
+    engine.service_member_stops(&mut io, &mut session, Some(30));
+    assert!(engine.member_stops_held(), "67 functions have no hook yet");
+    engine.owned_run.pause_owned_batch = false;
+    engine.service_member_stops(&mut io, &mut session, Some(40));
+    assert!(!engine.member_stops_held());
+    assert_eq!(slots_hooked(&engine), 68 + 68);
+}
+
+/// The list in the file is known, but the program gets a changed copy of it,
+/// which no scan finds. `run` says what `--system` says.
+#[test]
+fn run_names_a_table_that_is_known_from_the_file_only() {
+    let files = HalfLoadable::with_a_changed_copy();
+    let process = files.start();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, process.pid(), &files.provider, 1);
+    let mut engine = member_stop_engine();
+    let mut session = attaching_session();
+    for now in [10, 20, 30, 40] {
+        engine.service_member_stops(&mut io, &mut session, Some(now));
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+        engine.apply_learned_staging(&mut session);
+    }
+    assert!(!engine.member_stops_held());
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [false, true, false]);
+}
+
+/// Another staged file was rewritten before its hooks were set, so something
+/// stays unapplied. A library that is hooked completely holds nobody.
+#[test]
+fn a_hooked_library_is_not_held_for_a_rewritten_file() {
+    let (good, other) = (
+        HalfLoadable::new(Symbols::None),
+        HalfLoadable::new(Symbols::None),
+    );
+    let mut engine = member_stop_engine();
+    engine.set_scope_start_ns(Some(1));
+    let mut session = attaching_session();
+    session.preflight_checks_pins = true;
+    report(&mut engine, &[&other]);
+    for _ in 0..2 {
+        engine.service_learned_files_inner(8);
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    }
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&other.provider)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, b"changed"))
+        .unwrap();
+    for _ in 0..5 {
+        engine.apply_learned_staging(&mut session);
+    }
+    assert!(
+        engine.learn.has_unapplied(),
+        "the rewritten file is left out"
+    );
+    let process = good.start();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, process.pid(), &good.provider, 100);
+    for now in [110, 120, 130, 140, 150] {
+        engine.service_member_stops(&mut io, &mut session, Some(now));
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+        engine.apply_learned_staging(&mut session);
+    }
+    engine.service_member_stops(&mut io, &mut session, Some(160));
+    assert_eq!(hooks(&engine, &good).len(), 68);
+    assert!(!engine.member_stops_held(), "held though all is hooked");
+    let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(!line.contains(&*good.provider.to_string_lossy()), "{line}");
+}
+
+/// The library is learned at the very end, after its use.
+#[test]
+fn a_library_learned_at_the_end_is_named() {
+    let files = HalfLoadable::new(Symbols::None);
+    let mut engine = system_engine();
+    report(&mut engine, &[&files]);
+    let session = attaching_session();
+    engine.service_learned_files_inner(8);
+    let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(line.contains(&*files.provider.to_string_lossy()), "{line}");
+}
+
+/// The only stopped program is killed in the pass that hooks its library, or
+/// in the one that finds the watchdog gone. The library stops nobody from then
+/// on, so its table is still owed.
+#[test]
+fn a_program_that_dies_as_its_library_is_hooked_leaves_the_table_owed() {
+    for guard_lost in [false, true] {
+        let (mut fixture, _view, _module, _pins) = loaded_seed_provider();
+        let pid = fixture.child.id();
+        let library = fixture._dir.path().join("seed-provider.so");
+        let mut io = ScriptedMemberStops::default();
+        stopped_at(&mut io, pid, &library, 1);
+        let mut engine = member_stop_engine();
+        let mut session = attaching_session();
+        let kill = move || {
+            // SAFETY: signals our own child.
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        if guard_lost {
+            engine.owned_run.pause_owned_batch = true;
+            engine.service_member_stops(&mut io, &mut session, Some(10));
+            engine.owned_run.pause_owned_batch = false;
+            engine.apply_learned_staging(&mut session);
+            kill();
+            io.guard_lost = true;
+        } else {
+            session.before_file_check = std::cell::RefCell::new(Some(Box::new(kill)));
+        }
+        engine.service_member_stops(&mut io, &mut session, Some(20));
+        assert_eq!(engine.member_stop_stats_for_test().departed, 1);
+        assert!(!io.cleared.is_empty(), "no later program is stopped at it");
+        engine.shutdown_file_learning();
+        assert_eq!(rows(&engine)[1..], [false, true], "guard lost {guard_lost}");
+        let _ = fixture.child.wait();
+    }
 }
 
 /// A provider that exports every function. `table` is what it hands out: a

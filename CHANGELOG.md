@@ -65,10 +65,13 @@ versioned separately and are opaque, exact dispatch keys.
 - `run` could miss every call of a program's own library when the library
   exports only its entry functions: Firefox with its own library showed no
   call at all, also in 0.8.2. The program is now held until the functions
-  that the table in the library file names are hooked, for about a second at
-  most. That can be too short for a very large library, or when many programs
-  start at once. The report, also one of `--system`, names each library that a
-  program could use before all its functions were hooked.
+  that the table in the library file names are hooked, with a limit of one
+  second. The limit is checked once per pass, so a busy machine can hold the
+  program longer, and it can be too short for a very large library or when many
+  programs start at once. The report, also one of `--system`, names each
+  library that a program could use before all its functions were hooked. Where
+  no program was seen receiving the table of such a library, the report says
+  that calls through another table may be missing.
 - With `profile --counter-mode` and `run --mode metrics --counter-mode`,
   the report gave the time a library was hooked as the start of counting, but counting began some
   milliseconds later, so a few calls right after the hook were missing without

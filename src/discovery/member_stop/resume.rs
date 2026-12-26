@@ -103,7 +103,7 @@ impl Engine {
 
     /// Resumes a stopped member at its bound although it cannot be
     /// pinned, its membership cannot be read, or its pidfd refused the
-    /// signal: the 1 s bound holds whatever `/proc` or the descriptor
+    /// signal: the 1 s limit holds whatever `/proc` or the descriptor
     /// table do. The number is signalled only while it names the process
     /// the row stopped: its start time precedes the stop, or (start time
     /// unreadable too) the run-tree read does not place it outside;
@@ -260,8 +260,7 @@ impl Engine {
         let key = self.member_stops.staged_keys.get(&identity);
         key.is_some_and(|key| {
             (self.learn.is_searched(*key) && !(ends && self.exports_every_function(*key)))
-                || (self.learn.has_unapplied()
-                    && self.learn.tables_read_from_file(*key).next().is_some())
+                || (self.learn.has_unapplied() && !self.table_of_file_is_planned(*key))
         })
     }
 
@@ -285,11 +284,11 @@ impl Engine {
         waited_for.any(|stamp| stops.staged_keys.get(&stamp.numbers()) == Some(&key))
     }
 
-    /// The program goes on. A provider of it whose table nobody has read by
-    /// now is hooked at its exported functions only, so the table is owed and
-    /// the report names what it can have cost. Where every function is
-    /// exported it costs nothing, unless the search finds a table that leads
-    /// to others.
+    /// The program goes on. Its getter can hand out another table than the one
+    /// in the file, or the file has none, so the table of a provider is owed
+    /// until a program is seen receiving it, and the report names what that
+    /// can have cost. Where every function is exported it costs nothing,
+    /// unless the search finds a table that leads to others.
     fn owe_unread_tables(&mut self, tgid: u32, providers: &[Stamp]) {
         for stamp in providers {
             let Some(key) = self.member_stops.staged_keys.get(&stamp.numbers()) else {
@@ -300,7 +299,7 @@ impl Engine {
                 self.learn.note_late_search(key);
             } else if self.learn.is_searched(key) {
                 self.name_unread_table(key);
-            } else if self.learn.tables_read_from_file(key).next().is_none() {
+            } else {
                 self.owe_table(key, stamp.numbers(), &BTreeSet::from([tgid]));
             }
         }
@@ -411,6 +410,10 @@ impl Engine {
                 }
             }
             if departed {
+                // A cleared file stops nobody again, so its table is owed now.
+                if attached {
+                    self.owe_unread_tables(tgid, &member.providers);
+                }
                 let _ = io.withdraw(tgid);
                 self.member_stops.stats.departed =
                     self.member_stops.stats.departed.saturating_add(1);
@@ -569,6 +572,8 @@ impl Engine {
                     for key in &held.files {
                         self.clear_member_file(io, *key);
                     }
+                    // A cleared file stops nobody again.
+                    self.owe_unread_tables(tgid, &held.providers);
                 }
                 let _ = io.withdraw(tgid);
                 self.member_stops.stats.departed =

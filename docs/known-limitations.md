@@ -1196,9 +1196,10 @@ file's code, so the first mapper's calls are observed too. Each
 distinct executable file costs one short stop for the first member
 that maps it (measured: 12 stops for ten python workers); a hold
 that cannot attach, and a stopped member the observer cannot pin or
-place in the run tree, resumes at most 1 s after its kernel stop (or
-in the first pass that reads it, when the observer is busier than
-that) and files the learned first-use gap row. So does a member whose
+place in the run tree, resumes after a limit of 1 s from its kernel
+stop and files the learned first-use gap row. The limit is checked
+once per pass of the observer, so on a busy machine the stop can last
+longer. So does a member whose
 maps or stopping file could not be read, and a member moved out of
 the run cgroup while stopped (it resumes at once). The stopping
 mapping is matched exactly (same range, and in the hook's own device

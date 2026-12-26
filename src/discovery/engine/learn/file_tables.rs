@@ -155,6 +155,19 @@ impl Engine {
             .collect()
     }
 
+    /// Whether every function that the tables in the file `key` name is in
+    /// the plan.
+    pub(in crate::discovery::engine) fn table_of_file_is_planned(&self, key: ObjectKey) -> bool {
+        let mut entries = (self.learn.tables_read_from_file(key))
+            .flat_map(|table| &table.entries)
+            .peekable();
+        if entries.peek().is_none() {
+            return true;
+        }
+        let hooked: BTreeSet<u64> = self.hooked_places(key).into_iter().collect();
+        entries.all(|entry| hooked.contains(&entry.file_offset))
+    }
+
     /// Says whether the search of `waiting` is at its end.
     fn go_on_with_file(&mut self, waiting: &mut WaitingFile, time: std::time::Duration) -> bool {
         let (key, path) = (waiting.key, &waiting.path);

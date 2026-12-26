@@ -66,11 +66,11 @@ pub(crate) trait MemberStopIo {
     /// `/proc/<tgid>/cgroup` read alone.
     fn tgid_in_run_tree(&mut self, tgid: u32) -> Result<bool, String>;
 }
-/// The longest a member stays stopped for one provider attach, counted
-/// from the kernel's stop. Past it the member resumes unprotected and the
+/// How long a member stays stopped for one provider attach, counted from
+/// the kernel's stop. Past it the member resumes unprotected and the
 /// first-use row is filed: a stuck attach never wedges the run
-/// (never-stop). A member read late (a busy pass) resumes in the pass
-/// that reads it.
+/// (never-stop). It is checked once per pass, so a busy observer can hold
+/// a member longer.
 pub(crate) const MEMBER_STOP_HOLD_NS: u64 = 1_000_000_000;
 /// How long an unsettled release yields before its rescan, so a hook
 /// call preempted on the observer's CPU can run.

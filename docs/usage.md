@@ -1086,9 +1086,9 @@ the member (`SIGCONT`), so even a short-lived descendant that
 cold-loads the provider is observed from its first call. Each distinct
 file costs one short stop for its first mapper; a hold that cannot
 attach, and a stopped member the observer cannot pin or place in the
-run tree, resumes at most 1 s after its stop (or in the pass that
-first reads it when the observer is busier than that) and files the
-learned-file gap row. So does a member whose file sits on a FUSE
+run tree, resumes after a limit of 1 s and files the learned-file gap
+row. The limit is checked once per pass of the observer, so on a busy
+machine the stop can last longer. So does a member whose file sits on a FUSE
 mount (not opened while its server may be stopped; the
 [known limitations](known-limitations.md) name the FUSE cases still
 opened), and the row is
@@ -1242,7 +1242,7 @@ Ctrl-C away from it, but nothing resumes a member then; check the tree with
 `ps` after such a kill and send SIGCONT to a member left stopped. A suspended
 or hung observer is not dead: after Ctrl-Z (or a hang) the watchdog keeps
 waiting, and a member held at that moment stays stopped until the observer
-runs again (`fg`); the 1 s bound counts only while the observer runs. Its own
+runs again (`fg`); the 1 s limit counts only while the observer runs. Its own
 session leaves its process group already orphaned, so the kernel sends no
 hangup when the observer dies. A capture error likewise hands a live child
 back running — exit 1 names the error and the surviving PID — instead of

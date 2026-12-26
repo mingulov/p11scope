@@ -221,7 +221,7 @@ impl Engine {
             let row = render::DiscoveredModule {
                 mapped_at_start: false,
                 replaced: false,
-                used_before_hooks: false,
+                used_before_hooks: self.learn.used_early().contains(key),
                 id,
                 admission_class: None,
                 dev: (key.device.major, key.device.minor),

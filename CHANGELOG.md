@@ -321,6 +321,9 @@ versioned separately and are opaque, exact dispatch keys.
   edges, instances, semantic edges, gaps and the folded, key and provider
   rows); before, a file with many instance rows passed the first reader and
   was refused by the second.
+- `inspect --system` no longer prints the JSON sentence about manifest
+  corroboration in its text view for partly accepted and refused libraries;
+  it uses the plain sentence the other lines use.
 
 ## [0.8.2] - 2026-12-25
 

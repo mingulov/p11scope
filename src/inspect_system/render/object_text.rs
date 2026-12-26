@@ -81,11 +81,11 @@ pub(in crate::inspect_system) fn render_object(
             // functions), while a genuinely empty table admits nothing,
             // and this renderer cannot tell them apart.
             if *endpoints == 0 {
+                let note = super::admission_note(Some(class), verbose);
                 if verbose {
                     let _ = writeln!(
                         out,
-                        "  admission  0 functions admitted from this scan (class {class}; \
-                         {TEXT_SCAN_ONLY_NOTE})"
+                        "  admission  0 functions admitted from this scan{note}"
                     );
                 } else {
                     let _ = writeln!(out, "  admission  0 functions admitted from this scan");
@@ -96,11 +96,11 @@ pub(in crate::inspect_system) fn render_object(
                 } else {
                     "functions"
                 };
+                let note = super::admission_note(Some(class), verbose);
                 if verbose {
                     let _ = writeln!(
                         out,
-                        "  admission  profile/run would watch {endpoints} {noun} (class {class}; \
-                         {TEXT_SCAN_ONLY_NOTE})"
+                        "  admission  profile/run would watch {endpoints} {noun}{note}"
                     );
                 } else {
                     let _ = writeln!(
@@ -113,16 +113,17 @@ pub(in crate::inspect_system) fn render_object(
         AdmissionRecord::Partial { class, reason, .. } => {
             // The reason already carries the attached-vs-needed
             // counts; the line mirrors the refused shape.
+            let note = super::admission_note(None, verbose);
             if verbose {
                 let _ = writeln!(
                     out,
-                    "  admission  partial ({class}): {} [{SCAN_ONLY_NOTE}]",
+                    "  admission  partial ({class}): {} {note}",
                     crate::render::escape_controls(reason),
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    "  admission  partial: {} [{SCAN_ONLY_NOTE}]",
+                    "  admission  partial: {} {note}",
                     crate::render::escape_controls(reason),
                 );
             }
@@ -158,9 +159,10 @@ pub(in crate::inspect_system) fn render_object(
                     );
                 }
             } else if verbose {
+                let note = super::admission_note(None, true);
                 let _ = writeln!(
                     out,
-                    "  admission  refused ({class}): {} [{SCAN_ONLY_NOTE}]",
+                    "  admission  refused ({class}): {} {note}",
                     crate::render::escape_controls(reason),
                 );
             } else if is_capacity_refusal(reason) {
@@ -172,9 +174,10 @@ pub(in crate::inspect_system) fn render_object(
                      budget; name it with --module to capture it alone"
                 );
             } else {
+                let note = super::admission_note(None, false);
                 let _ = writeln!(
                     out,
-                    "  admission  refused: {} [{SCAN_ONLY_NOTE}]",
+                    "  admission  refused: {} {note}",
                     crate::render::escape_controls(reason),
                 );
             }

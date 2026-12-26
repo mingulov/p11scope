@@ -648,7 +648,7 @@ fn text_keeps_capacity_closure_refusal_verbatim() {
     let verbose = render_text_with_verbosity(&catalog, crate::cli::TextVerbosity::Verbose);
     assert!(
         verbose.contains(&format!(
-            "refused (closure_array): {reason} [{SCAN_ONLY_NOTE}]"
+            "refused (closure_array): {reason} ({TEXT_SCAN_ONLY_NOTE})"
         )),
         "{verbose}"
     );
@@ -657,6 +657,67 @@ fn text_keeps_capacity_closure_refusal_verbatim() {
         document["objects"][0]["admission"]["reason"].as_str(),
         Some(reason),
         "{document}"
+    );
+}
+
+/// 1.27: partial and refused text lines use the plain sentence, never
+/// the JSON note. JSON keeps the note verbatim.
+#[test]
+fn text_admission_lines_use_the_plain_sentence_not_the_json_note() {
+    let catalog = catalog_with(vec![
+        object(
+            "/opt/partial.so",
+            11,
+            Some("aa"),
+            100,
+            AdmissionRecord::Partial {
+                class: "heuristic",
+                endpoints: 300,
+                reason: "300 of 600 endpoints attached; calls through the others are not counted"
+                    .into(),
+            },
+        ),
+        object(
+            "/opt/refused.so",
+            12,
+            Some("bb"),
+            200,
+            AdmissionRecord::Refused {
+                class: "corroborated",
+                reason: "provider metadata unavailable".into(),
+                kind: crate::plan::RefusalKind::CapacityWhole,
+            },
+        ),
+    ]);
+    for verbosity in [
+        crate::cli::TextVerbosity::Concise,
+        crate::cli::TextVerbosity::Verbose,
+        crate::cli::TextVerbosity::Quiet,
+    ] {
+        let out = render_text_with_verbosity(&catalog, verbosity);
+        assert!(
+            !out.contains("corroboration was not consulted"),
+            "{verbosity:?} prints a sentence meant for JSON: {out}"
+        );
+    }
+    let verbose = render_text_with_verbosity(&catalog, crate::cli::TextVerbosity::Verbose);
+    assert!(
+        verbose.contains("partial (heuristic): 300 of 600 endpoints attached"),
+        "{verbose}"
+    );
+    assert!(
+        verbose.contains("refused (corroborated): provider metadata unavailable"),
+        "{verbose}"
+    );
+    assert!(verbose.contains(TEXT_SCAN_ONLY_NOTE), "{verbose}");
+    let document = render_json(&catalog);
+    assert_eq!(
+        document["objects"][0]["admission"]["note"],
+        SCAN_ONLY_NOTE
+    );
+    assert_eq!(
+        document["objects"][1]["admission"]["note"],
+        SCAN_ONLY_NOTE
     );
 }
 

@@ -19,6 +19,20 @@ pub(crate) const SCAN_ONLY_NOTE: &str =
 /// themselves. JSON keeps [`SCAN_ONLY_NOTE`] verbatim.
 pub(super) const TEXT_SCAN_ONLY_NOTE: &str =
     "scan only: names below come from the files themselves";
+
+/// The closing disclaimer of an admission text line, in text words:
+/// the plain sentence, never the JSON note. Admitted lines name the
+/// machine class beside it; partial and refused lines carry the class
+/// in their prefix and pass `None`. Concise admitted lines carry no
+/// disclaimer — the admission summary names it once — so `Some` with
+/// concise renders empty.
+pub(in crate::inspect_system) fn admission_note(case_class: Option<&str>, verbose: bool) -> String {
+    match (case_class, verbose) {
+        (Some(class), true) => format!("(class {class}; {TEXT_SCAN_ONLY_NOTE})"),
+        (Some(_), false) => String::new(),
+        (None, _) => format!("({TEXT_SCAN_ONLY_NOTE})"),
+    }
+}
 pub(crate) const COUNT_MANIFEST_NOTE: &str =
     "count admission includes explicit manifest targets validated against the mapped provider";
 

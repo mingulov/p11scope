@@ -3,8 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 """The vng qualify wrappers propagate guest failures to their exit code.
 
-Drives scripts/qualify-public-cli-vng.sh,
-scripts/qualify-inventory-c1b-vng.sh and scripts/ci/run-tree-vng.sh
+Drives scripts/qualify-public-cli-vng.sh and scripts/ci/run-tree-vng.sh
 with a stubbed `vng` (no KVM, no root): the inner guest script never
 runs; the stub writes the canned result files a guest would. Scratch
 lives under $HOME because the wrappers require their binary and
@@ -27,7 +26,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 CLI_WRAPPER = ROOT / "scripts/qualify-public-cli-vng.sh"
-C1B_WRAPPER = ROOT / "scripts/qualify-inventory-c1b-vng.sh"
 RUNTREE_WRAPPER = ROOT / "scripts/ci/run-tree-vng.sh"
 RUN_TREE_CELLS = (
     "privileged_run_tree_shell_wrapper_shows_grandchild_calls",
@@ -91,9 +89,6 @@ case "$mode" in
         mkdir -p "$out/cells"; echo "SUMMARY pass=1 fail=0" > "$out/cells/summary.txt"
         echo "no exit recorded" > "$out/qual.log"
         write_minimal 0; exit 0;;
-    c1b-pass-*) n="${mode#c1b-pass-}";;
-    c1b-no-cells-log) exit 0;;
-    c1b-no-cells-exit) echo "no exit recorded" > "$out/cells.log"; exit 0;;
     *) echo "bad fake mode $mode"; exit 3;;
 esac
 case "$mode" in
@@ -105,9 +100,6 @@ case "$mode" in
     cli-nest-missing) write_qual 0; write_minimal 0 "";;
     cli-shared-fail) write_qual 0; write_minimal 0 0 1;;
     cli-shared-missing) write_qual 0; write_minimal 0 0 "";;
-    c1b-pass-*)
-        { [ "$n" = 0 ] && echo "VERDICT: PASS" || echo "VERDICT: FAIL"; } > "$out/cells.log"
-        echo "cells_exit=$n" >> "$out/cells.log";;
 esac
 '''
 
@@ -130,7 +122,6 @@ class VngWrapperExitTests(unittest.TestCase):
 
     def setUp(self):
         self.assertTrue(CLI_WRAPPER.is_file(), "public-cli vng wrapper is missing")
-        self.assertTrue(C1B_WRAPPER.is_file(), "c1b vng wrapper is missing")
         self.assertTrue(RUNTREE_WRAPPER.is_file(), "run-tree vng wrapper is missing")
         # Both wrappers refuse paths outside /home, so the scratch tree
         # lives under $HOME and is removed afterwards.
@@ -237,39 +228,6 @@ class VngWrapperExitTests(unittest.TestCase):
         extra = {"VNG_BOOT_TIMEOUT_S": "3"}
         start = time.monotonic()
         result, out = self.run_wrapper(CLI_WRAPPER, mode="hang-no-output",
-                                       extra_env=extra)
-        elapsed = time.monotonic() - start
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("VNG_BOOT_TIMEOUT", result.stderr)
-        self.assertTrue((out / "vng-boot-diag.log").is_file(),
-                        f"diag missing; stderr: {result.stderr}")
-        self.assertLess(elapsed, 25, f"watchdog did not trip fast: {elapsed:.1f}s")
-
-    def test_c1b_pass_and_fail_propagate(self):
-        result, _ = self.run_wrapper(C1B_WRAPPER, mode="c1b-pass-0")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("vng_exit=0", result.stdout)
-        result, _ = self.run_wrapper(C1B_WRAPPER, mode="c1b-pass-1")
-        self.assertEqual(result.returncode, 1, result.stderr)
-
-    def test_c1b_vng_failure_exits_nonzero(self):
-        result, _ = self.run_wrapper(C1B_WRAPPER, mode="vng-fail")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("vng_exit=1", result.stdout)
-
-    def test_c1b_missing_results_exit_nonzero(self):
-        for mode in ("c1b-no-cells-log", "c1b-no-cells-exit"):
-            with self.subTest(mode=mode):
-                result, _ = self.run_wrapper(C1B_WRAPPER, mode=mode)
-                self.assertEqual(result.returncode, 1, result.stderr)
-
-    def test_c1b_silent_hang_trips_the_boot_watchdog(self):
-        # Same zero-byte signature as the run-tree leg: a silent vng
-        # must trip VNG_BOOT_TIMEOUT fast (exit 1 is this wrapper's
-        # documented vng-failure code).
-        extra = {"VNG_BOOT_TIMEOUT_S": "3"}
-        start = time.monotonic()
-        result, out = self.run_wrapper(C1B_WRAPPER, mode="hang-no-output",
                                        extra_env=extra)
         elapsed = time.monotonic() - start
         self.assertEqual(result.returncode, 1, result.stderr)

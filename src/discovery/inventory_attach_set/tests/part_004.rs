@@ -722,3 +722,57 @@ fn a_named_library_is_the_module_that_a_scan_finds() {
     let shown: Vec<_> = outcome.verdicts.keys().map(|module| module.object).collect();
     assert_eq!(shown, [maps]);
 }
+
+/// Files with these contents, each with one function, and the plan over them.
+/// The last one is rewritten before the preparation.
+fn pass_of_many(
+    dir: &tempfile::TempDir,
+    policy: AdmissionPolicy,
+    contents: &[String],
+) -> (PinnedObjects, AttachPlan) {
+    let paths: Vec<PathBuf> = contents
+        .iter()
+        .enumerate()
+        .map(|(index, bytes)| provider(dir, &format!("p{index}.so"), bytes))
+        .collect();
+    let files: Vec<(&Path, &str)> = paths
+        .iter()
+        .zip(contents)
+        .map(|(path, bytes)| (path.as_path(), bytes.as_str()))
+        .collect();
+    let pins = pass_pins(&files);
+    let modules: Vec<ReconciledModule> = paths
+        .iter()
+        .map(|path| module(&pins, path, &[0x1000]))
+        .collect();
+    let plan = lower_named(&modules, &pins, policy);
+    std::fs::write(paths.last().unwrap(), "rewritten since the scan").unwrap();
+    (pins, plan)
+}
+
+/// How many of `count` files are hooked, and the work the preparation took.
+fn hooked_of_many(count: usize) -> (usize, usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut set = InventoryAttachSet::new(budget(4096));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    let contents: Vec<String> = (0..count).map(|index| format!("library-{index}")).collect();
+    let (pins, plan) = pass_of_many(&dir, policy, &contents);
+    let mut used = 0;
+    let prepared = set
+        .prepare_absorption(&pins, |units| {
+            used += units;
+            true
+        })
+        .expect("the number of files never ends the preparation");
+    let outcome = prepared.absorb(&plan, &pins, |_| true).unwrap();
+    (hooked(&set, &outcome).len(), used)
+}
+
+#[test]
+fn a_cgroup_pass_hooks_more_files_than_any_preparation_ceiling() {
+    for count in [513, 1_100] {
+        let (hooked, used) = hooked_of_many(count);
+        assert_eq!(hooked, count - 1, "all but the rewritten one");
+        assert!(used < count * 40, "{count} files took {used} units");
+    }
+}

@@ -4,11 +4,6 @@
 
 use super::*;
 
-// Private preparation ceilings. Existing state remains bounded by InventoryBudget.
-const PREPARED_INPUT_LIMIT: usize = 512;
-
-const PREPARED_COMPARISON_LIMIT: usize = 8192;
-
 #[derive(Clone, Copy, Default)]
 pub(super) struct ProviderRelation {
     pub(super) same_object: bool,
@@ -155,9 +150,6 @@ impl InventoryAttachSet {
             base_objects: self.objects.len(),
         };
         for summary in pins.pinned() {
-            if facts.inputs.len() >= PREPARED_INPUT_LIMIT {
-                return Err("cgroup provider preparation input ceiling reached".into());
-            }
             let bytes = summary
                 .path
                 .len()
@@ -213,9 +205,6 @@ impl InventoryAttachSet {
                 }
             }
             for object in candidates {
-                if facts.existing.len() + facts.incoming.len() >= PREPARED_COMPARISON_LIMIT {
-                    return Err("cgroup provider preparation comparison ceiling reached".into());
-                }
                 if !work(6) {
                     return Err("cgroup provider identity comparison interrupted".into());
                 }
@@ -236,24 +225,38 @@ impl InventoryAttachSet {
                 );
             }
         }
+        // Only inputs with a common key can be one file: they are looked up,
+        // not found by comparing every input with every other one.
+        let mut same_key = BTreeMap::<ObjectKey, Vec<PinnedObjectId>>::new();
+        let mut same_content = BTreeMap::<PinnedContentKey, Vec<PinnedObjectId>>::new();
+        for (&input, prepared) in &facts.inputs {
+            if !work(2) {
+                return Err("cgroup provider input comparison interrupted".into());
+            }
+            let (key, content) = keys_of(prepared);
+            same_key.entry(key).or_default().push(input);
+            if let Some(content) = content {
+                same_content.entry(content).or_default().push(input);
+            }
+        }
         for (&origin, target) in &facts.inputs {
             // Only a kept file becomes a retained object to compare with.
             let Ok(target) = target else {
                 continue;
             };
-            for (&input, other) in &facts.inputs {
+            let mut candidates = BTreeSet::new();
+            for input in (same_key.get(&target.object_key()).into_iter())
+                .chain(same_content.get(&target.content_key()))
+                .flatten()
+            {
                 if !work(1) {
                     return Err("cgroup provider input comparison interrupted".into());
                 }
-                let (key, content) = keys_of(other);
-                if origin == input
-                    || (target.object_key() != key && Some(target.content_key()) != content)
-                {
-                    continue;
+                if *input != origin {
+                    candidates.insert(*input);
                 }
-                if facts.existing.len() + facts.incoming.len() >= PREPARED_COMPARISON_LIMIT {
-                    return Err("cgroup provider preparation comparison ceiling reached".into());
-                }
+            }
+            for input in candidates {
                 if !work(6) {
                     return Err("cgroup provider input comparison interrupted".into());
                 }

@@ -83,6 +83,8 @@ versioned separately and are opaque, exact dispatch keys.
   the counters failed too, wrote a report with no function rows that did not
   say the counts are unknown. The report now has `snapshot_failure`
   and names it as a cause, in the JSON and in the coverage line.
+- `inventory --cgroup` counted nothing in a pass that saw more than 512
+  library files. That limit is gone, as it is without `--cgroup`.
 - `inventory --cgroup` over some tens of containers, each with its own copy
   of a library, could count none and report that the work allowance was used
   up. The allowance is now charged for the work that is done, and a pass that

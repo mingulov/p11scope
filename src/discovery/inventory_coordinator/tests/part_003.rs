@@ -452,8 +452,8 @@ fn count_manifest_same_bytes_replacement_is_not_the_mapped_provider() {
     assert_eq!(coordinator.attach_set().len(), 0);
     assert!(
         coordinator.registry().gaps().iter().any(|gap| {
-            gap.reason.contains("count manifest refused")
-                && gap.reason.contains("not exactly mapped")
+            gap.reason.contains("no process that uses the library")
+                && gap.reason.contains("runs a deleted file that was at its path")
         }),
         "{:?}",
         coordinator.registry().gaps()

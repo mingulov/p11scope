@@ -171,7 +171,7 @@
                 .map(|gap| gap.reason.clone())
                 .expect("a re-execing newcomer must mark unknown coverage");
             assert!(
-                reason.starts_with("1 process(es)"),
+                reason.starts_with("calls of 1 process(es) may be missing"),
                 "one task counts once, got: {reason}"
             );
             assert!(

@@ -8,6 +8,11 @@ use super::*;
 const COUNT_MANIFEST_UNUSED: &str =
     "no process that uses the library of this manifest was found at a scan";
 
+/// The program may run the file that the manifest was made from, or another copy
+/// in another container: the numbers in the manifest can be older than a reboot.
+const COUNT_MANIFEST_DELETED: &str = "no process that uses the library of this manifest was found \
+     at a scan; one runs a deleted file that was at its path";
+
 /// Actual document reads share the collection's byte and work allowance.
 pub(in crate::inspect_system) struct CountManifestReader<'a> {
     pub(in crate::inspect_system) file: std::fs::File,
@@ -134,7 +139,7 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
     one_shot: bool,
 ) {
     for path in paths {
-        let accepted = (|| -> Result<Option<Manifest>> {
+        let accepted = (|| -> Result<Result<Manifest, &str>> {
             collection.budget.spend(1).map_err(anyhow::Error::msg)?;
             let mut manifest = read_count_manifest_file(path, &mut collection.budget)?;
             let units = manifest
@@ -292,11 +297,11 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                 let replaced = !still_there
                     && (modules.any(|(_, _, module)| module.scanned.path == deleted)
                         || gaps.any(|gap| gap.subject == deleted));
-                ensure!(
-                    !replaced,
-                    "manifest provider is not exactly mapped in the collected scope"
-                );
-                return Ok(None);
+                return Ok(Err(if replaced {
+                    COUNT_MANIFEST_DELETED
+                } else {
+                    COUNT_MANIFEST_UNUSED
+                }));
             }
             retarget_to_pins(&mut manifest, &matching, &bound.aggregate, &pinning.pins);
             let clone_units = bound
@@ -325,13 +330,13 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
             }
             collection.budget.spend(1).map_err(anyhow::Error::msg)?;
             bound.aggregate = candidate;
-            Ok(Some(manifest))
+            Ok(Ok(manifest))
         })();
         match accepted {
-            Ok(Some(manifest)) => bound.count_manifests.push(manifest),
-            Ok(None) => collection.scope_gaps.push(PidGap::scope(Skipped {
+            Ok(Ok(manifest)) => bound.count_manifests.push(manifest),
+            Ok(Err(reason)) => collection.scope_gaps.push(PidGap::scope(Skipped {
                 subject: path.display().to_string(),
-                reason: COUNT_MANIFEST_UNUSED.into(),
+                reason: reason.into(),
             })),
             Err(error) => collection.scope_gaps.push(PidGap::scope(Skipped {
                 subject: path.display().to_string(),

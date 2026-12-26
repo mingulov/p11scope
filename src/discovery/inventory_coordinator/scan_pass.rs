@@ -589,7 +589,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.note_scope_gap(
                 "dropped collection coverage".into(),
                 format!(
-                    "{} process(es) in the dropped collection were not scanned; their provider mappings are unknown ({pids})",
+                    "calls of {} process(es) may be missing: they were in the dropped collection and were not scanned; their provider mappings are unknown ({pids})",
                     unscanned.len()
                 ),
             );

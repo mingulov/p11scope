@@ -247,7 +247,7 @@
 
         fn post_pass_gap_reason(pids: &[u32]) -> String {
             format!(
-                "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown and their calls may be missing (pids {})",
+                "calls of {} process(es) may be missing: they started after the last completed pass and were not scanned; their provider mappings are unknown (pids {})",
                 pids.len(),
                 pids.iter()
                     .map(|pid| pid.to_string())
@@ -765,7 +765,7 @@
                 .map(|gap| gap.reason.clone())
                 .expect("twelve post-pass EXEC newcomers must mark unknown coverage");
             assert!(
-                reason.starts_with("12 process(es)"),
+                reason.starts_with("calls of 12 process(es) may be missing"),
                 "the count stays exact, got: {reason}"
             );
             assert!(
@@ -801,7 +801,7 @@
                 .map(|gap| gap.reason.clone())
                 .expect("two post-pass tasks must mark unknown coverage");
             assert!(
-                reason.starts_with("2 process(es)"),
+                reason.starts_with("calls of 2 process(es) may be missing"),
                 "each reused task counts, got: {reason}"
             );
             assert!(

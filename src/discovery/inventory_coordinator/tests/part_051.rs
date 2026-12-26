@@ -62,8 +62,14 @@ fn a_start_drained_after_the_collection_is_still_owed_at_the_stop() {
     const AFTER: u32 = 4_000_000_002;
     let [unscanned, short_lived, missed] = stop_after_one_pass(&[], &[AFTER], &[]);
     assert_eq!(unscanned.len(), 1, "{unscanned:?}");
-    assert!(unscanned[0].starts_with("1 process(es)"), "{unscanned:?}");
-    assert!(unscanned[0].ends_with(&format!("(pids {AFTER})")), "{unscanned:?}");
+    assert!(
+        unscanned[0].starts_with("calls of 1 process(es) may be missing"),
+        "{unscanned:?}"
+    );
+    assert!(
+        unscanned[0].ends_with(&format!("(pids {AFTER})")),
+        "{unscanned:?}"
+    );
     assert!(short_lived.is_empty(), "{short_lived:?}");
     assert!(missed.is_empty(), "{missed:?}");
 }

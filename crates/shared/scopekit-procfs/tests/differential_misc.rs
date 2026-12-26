@@ -1,14 +1,12 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Differential tests: `fdinfo`, `cgroup`, `ns` and `proc_dir` against
+//! Differential tests: `fdinfo`, `cgroup` and `ns` against
 //! frozen copies of the in-tree logic at base `656260c35`.
 
-use scopekit_procfs::{cgroup as cgroupfs, fdinfo as fdinfofs, ns as nsfs, proc_dir as procdir};
+use scopekit_procfs::{cgroup as cgroupfs, fdinfo as fdinfofs, ns as nsfs};
 
 mod oracle {
-    use std::ffi::{CStr, CString};
     use std::io::Read;
-    use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
     // oracle-pin: file=crates/manifest/src/identity.rs item=fd_mount_id hash=6ccd527b9fd4a1fa0ba44f9c8e7109c22f03c0dd58bacf6dd8e0961fe301c7c2
     // shape (strict prefix, text out).
@@ -110,76 +108,6 @@ mod oracle {
                 .and_then(|rest| rest.split_whitespace().next())
                 .and_then(|pid| pid.parse::<u32>().ok())
         })
-    }
-
-    // oracle-pin: file=src/process.rs item=relative_proc_open hash=737520360081fc86110743b84ae8b27b0b018a33acb170a1ba10f28de409e0ad
-    // shape (openat nofollow; errno out).
-    pub fn relative_proc_open(
-        directory: BorrowedFd<'_>,
-        path: &CStr,
-    ) -> Result<OwnedFd, std::io::Error> {
-        let fd = unsafe {
-            libc::openat(
-                directory.as_raw_fd(),
-                path.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            )
-        };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-    }
-
-    // oracle-pin: file=src/discovery/retained_member.rs item=open_proc_dir hash=6860e0e54fa44856d9d6da17f0fc09403a16464b8560514d7f10743783df2c7f
-    pub fn open_proc_dir(path: &std::path::Path) -> Result<OwnedFd, std::io::Error> {
-        let path = CString::new(path.as_os_str().as_encoded_bytes())
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
-        let fd = unsafe {
-            libc::open(
-                path.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            )
-        };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-    }
-
-    // oracle-pin: file=src/process/leader_exit.rs item=read_relative hash=504f3732b89c7ebeb790519d5fef9dce4bedb22854ebbf67f0b4463b1791c343
-    // shape (take + bound + UTF-8, () error).
-    pub fn read_relative_text<R: Read>(reader: R, limit: u64) -> Result<String, ()> {
-        let mut bytes = Vec::new();
-        reader
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| ())?;
-        if bytes.len() as u64 > limit {
-            return Err(());
-        }
-        String::from_utf8(bytes).map_err(|_| ())
-    }
-
-    // oracle-pin: file=src/process.rs item=ProcPin::read_retained hash=06e6575af0fb0693c1b76beb9f27bcd77b1fd9c5ec0aea30af6daae5fac17260
-    // (deadline/liveness/open elided: the byte bound rules only,
-    // including the upfront invalid-bound refusal).
-    pub fn read_retained_loop<R: Read>(mut reader: R, max_bytes: usize) -> Result<Vec<u8>, ()> {
-        if max_bytes == 0 || max_bytes > 8 * 1024 * 1024 {
-            return Err(());
-        }
-        let mut bytes = Vec::new();
-        let mut buffer = [0u8; 8192];
-        loop {
-            let count = reader.read(&mut buffer).map_err(|_| ())?;
-            if count == 0 {
-                return Ok(bytes);
-            }
-            if count > max_bytes.saturating_sub(bytes.len()) {
-                return Err(());
-            }
-            bytes.extend_from_slice(&buffer[..count]);
-        }
     }
 }
 
@@ -472,123 +400,6 @@ fn cgroup_bounded_shape_matches_and_agrees_unbounded_when_small() {
                 oracle::cgroup_v2_relative(text)
             );
         }
-    }
-}
-
-#[test]
-fn proc_dir_opens_and_reads_match_the_oracle() {
-    use std::os::fd::AsRawFd;
-    // Held-dir opens: oracle and port open the same fds-or-errnos.
-    for pid in [std::process::id(), 1, u32::MAX] {
-        let path = std::path::PathBuf::from(format!("/proc/{pid}"));
-        let oracle_fd = oracle::open_proc_dir(&path).map(|fd| {
-            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-            assert_eq!(unsafe { libc::fstat(fd.as_raw_fd(), &mut stat) }, 0);
-            (stat.st_dev, stat.st_ino)
-        });
-        let port_fd = procdir::ProcDir::open(procdir::Pid::new(pid)).map(|dir| {
-            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-            assert_eq!(
-                unsafe { libc::fstat(dir.as_fd().as_raw_fd(), &mut stat) },
-                0
-            );
-            (stat.st_dev, stat.st_ino)
-        });
-        match (oracle_fd, port_fd) {
-            (Ok(a), Ok(b)) => assert_eq!(a, b),
-            (Err(a), Err(b)) => assert_eq!(a.raw_os_error(), b.raw_os_error(), "errno for {pid}"),
-            (a, b) => panic!("open split for {pid}: {a:?} vs {b:?}"),
-        }
-    }
-    // Entry opens + bounded reads over scripted contents.
-    let me = procdir::ProcDir::open(procdir::Pid::new(std::process::id())).unwrap();
-    for name in [c"stat", c"status", c"mountinfo", c"no-such-entry"] {
-        let oracle_open = oracle::relative_proc_open(me.as_fd(), name).map(|_| ());
-        let port_open = me.open_entry(name).map(|_| ());
-        assert_eq!(oracle_open.is_ok(), port_open.is_ok(), "open {name:?}");
-        if port_open.is_ok() {
-            let oracle_text = oracle::read_relative_text(
-                std::fs::File::from(oracle::relative_proc_open(me.as_fd(), name).unwrap()),
-                1 << 20,
-            );
-            let port_text = procdir::read_limited_text(
-                std::fs::File::from(me.open_entry(name).unwrap()),
-                1 << 20,
-            );
-            assert_eq!(oracle_text.is_ok(), port_text.is_ok(), "read {name:?}");
-            if let (Ok(a), Ok(b)) = (oracle_text, port_text) {
-                // Live entries move between reads (stat/state fields,
-                // mount churn); only the shape compares here — exact
-                // bytes are pinned on scripted readers below.
-                assert!(!a.is_empty() && !b.is_empty(), "live {name:?} reads");
-            }
-        }
-    }
-    // Bound rules over scripted readers.
-    let mut rng = Rng(0xabcd_abcd_abcd_abcd);
-    for _ in 0..2000 {
-        let len = rng.below(40);
-        let mut data: Vec<u8> = (0..len).map(|_| rng.below(256) as u8).collect();
-        if rng.below(3) > 0 {
-            data = b"ok ".to_vec().into_iter().chain(data).collect();
-        }
-        let limit = [0u64, 1, 3, 8, 100][rng.below(5)];
-        let oracle_out = oracle::read_relative_text(&data[..], limit).map_err(|_| ());
-        let port_out = procdir::read_limited_text(&data[..], limit).map_err(|_| ());
-        assert_eq!(
-            oracle_out.is_ok(),
-            port_out.is_ok(),
-            "limit {limit} len {len}"
-        );
-        if let (Ok(a), Ok(b)) = (oracle_out, port_out) {
-            assert_eq!(a, b);
-        }
-        let bound = [0usize, 1, 3, 8, 100][rng.below(5)];
-        let oracle_bound = oracle::read_retained_loop(&data[..], bound).map_err(|_| ());
-        let port_bound = procdir::read_bounded_to_end(&data[..], bound).map_err(|_| ());
-        assert_eq!(oracle_bound, port_bound, "bound {bound} len {len}");
-    }
-}
-
-/// A reader that must never be touched: any read is a test failure.
-struct RefusedReader;
-
-impl std::io::Read for RefusedReader {
-    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
-        panic!("invalid bound must refuse before any I/O");
-    }
-}
-
-/// The invalid-bound refusal (`max_bytes == 0` or above 8 MiB) fires
-/// identically on both sides, before any I/O, over empty and
-/// non-empty readers. Deleting either guard turns this red.
-#[test]
-fn retained_bound_refusals_match_the_oracle() {
-    const MIB8: usize = 8 * 1024 * 1024;
-    // Refusals: no I/O may happen (RefusedReader panics on read).
-    for bound in [0usize, MIB8 + 1, usize::MAX] {
-        assert_eq!(
-            oracle::read_retained_loop(RefusedReader, bound).map_err(|_| ()),
-            procdir::read_bounded_to_end(RefusedReader, bound).map_err(|_| ()),
-            "refuse bound {bound}"
-        );
-        assert!(oracle::read_retained_loop(RefusedReader, bound).is_err());
-        assert!(procdir::read_bounded_to_end(RefusedReader, bound).is_err());
-    }
-    // Boundary validity and exact bytes across reader shapes.
-    let big = vec![0xA5u8; MIB8];
-    let over = vec![0xA5u8; MIB8 + 10];
-    for (data, bound) in [
-        (&b""[..], 1usize),
-        (&b"abc"[..], 3),
-        (&b"abc"[..], MIB8),
-        (&big[..], MIB8),
-        (&big[..], MIB8 - 1),
-        (&over[..], MIB8),
-    ] {
-        let oracle_out = oracle::read_retained_loop(data, bound).map_err(|_| ());
-        let port_out = procdir::read_bounded_to_end(data, bound).map_err(|_| ());
-        assert_eq!(oracle_out, port_out, "bound {bound} len {}", data.len());
     }
 }
 

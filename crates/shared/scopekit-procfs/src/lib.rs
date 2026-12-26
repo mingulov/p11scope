@@ -26,7 +26,6 @@ pub mod metered;
 pub mod mountinfo;
 pub mod mountinfo_io;
 pub mod ns;
-pub mod proc_dir;
 pub mod stat;
 pub mod status;
 pub mod task_text;

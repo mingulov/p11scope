@@ -412,14 +412,20 @@ impl Session {
         // 6.13, R2-D1-5): per-provider evidence reads these.
         for (slot, stamp) in &completed {
             if let Some(stamp) = stamp {
-                self.attached_at.slot_attached(*slot, *stamp);
-                if let Some(target) = targets.iter().find(|target| target.index == *slot) {
+                let target = targets.iter().find(|target| target.index == *slot);
+                let point = target.map(|target| {
                     let began = slot_attach_began(&continuity_rounds, *slot, attach_began_ns);
-                    self.attached_at.point_attached(
-                        crate::plan::AttachKey::of(target),
-                        began,
-                        *stamp,
-                    );
+                    (crate::plan::AttachKey::of(target), began)
+                });
+                if self.counter_banks.is_some() {
+                    if let Some((key, began)) = point {
+                        self.attached_at.attached_not_counting(*slot, key, began);
+                    }
+                    continue;
+                }
+                self.attached_at.slot_attached(*slot, *stamp);
+                if let Some((key, began)) = point {
+                    self.attached_at.point_attached(key, began, *stamp);
                 }
             }
         }

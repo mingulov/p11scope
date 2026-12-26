@@ -19,6 +19,11 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- With `profile --counter-mode`, the report gave the time a
+  library was hooked as the start of counting, but counting began some
+  milliseconds later, so a few calls right after the hook were missing without
+  a word. The report now gives the time counting began. 0.8.2 has this fault
+  too.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

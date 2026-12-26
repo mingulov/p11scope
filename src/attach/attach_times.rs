@@ -28,6 +28,10 @@ owned_state! {
         /// `slot_attached_at` entry) but keeps this first attach. First wins;
         /// detach never removes it.
         key_first_attach: BTreeMap<crate::plan::AttachKey, (Option<u64>, u64)>,
+        /// Attached, but every call is still thrown away: private counters are
+        /// switched on together, some milliseconds after their hooks are set.
+        /// Slot, attach point and when its attach began.
+        not_counting: Vec<(u32, crate::plan::AttachKey, Option<u64>)>,
     }
 }
 
@@ -53,11 +57,61 @@ impl AttachTimes {
         self.key_first_attach.entry(key).or_insert((began, stamp));
     }
 
+    pub(super) fn attached_not_counting(
+        &mut self,
+        slot: u32,
+        key: crate::plan::AttachKey,
+        began: Option<u64>,
+    ) {
+        self.not_counting.push((slot, key, began));
+    }
+
+    /// The counters of all slots before `end` that waited are on since before
+    /// `now`: only from here on is every call counted.
+    pub(super) fn counting(&mut self, end: u32, now: Option<u64>) {
+        let (on, waiting) = std::mem::take(&mut self.not_counting)
+            .into_iter()
+            .partition(|(slot, ..)| *slot < end);
+        self.not_counting = waiting;
+        let on: Vec<(u32, crate::plan::AttachKey, Option<u64>)> = on;
+        let Some(now) = now else { return };
+        for (slot, key, began) in on {
+            self.slot_attached(slot, now);
+            self.point_attached(key, began, now);
+        }
+    }
+
     pub(super) fn slot(&self, slot: u32) -> Option<u64> {
         self.slot_attached_at.get(&slot).copied()
     }
 
     pub(super) fn point(&self, key: &crate::plan::AttachKey) -> Option<(Option<u64>, u64)> {
         self.key_first_attach.get(key).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Calls between the hook and the switch are not counted, so a report that
+    /// gave the time of the hook would call them counted.
+    #[test]
+    fn a_private_counter_counts_from_its_switch_and_not_from_its_hook() {
+        let mut times = AttachTimes::default();
+        let point = |file_offset| crate::plan::AttachKey {
+            object: crate::discovery::identity::PinnedObjectId(0),
+            file_offset,
+        };
+        times.attached_not_counting(0, point(16), Some(5));
+        times.attached_not_counting(1, point(32), Some(6));
+        times.attached_not_counting(2, point(48), Some(7));
+        assert_eq!((times.slot(0), times.point(&point(16))), (None, None));
+        times.counting(2, Some(40));
+        assert_eq!(times.slot(0), Some(40));
+        assert_eq!(times.point(&point(32)), Some((Some(6), 40)));
+        assert_eq!(times.slot(2), None, "its own switch comes later");
+        times.counting(3, Some(90));
+        assert_eq!((times.slot(1), times.slot(2)), (Some(40), Some(90)));
     }
 }

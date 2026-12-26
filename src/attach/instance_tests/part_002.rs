@@ -124,14 +124,15 @@ fn privileged_object_continuity_refusal_preserves_s1_base() -> Result<()> {
         );
 
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut collected = 0;
+        let before = harness.session.calls_taken().get();
+        let mut collected;
         let mut shed = 0u64;
         let mut calls = Vec::new();
         loop {
             let report = harness
                 .capture
                 .tick(&mut harness.session, std::slice::from_ref(&target.pin))?;
-            collected += report.collected_calls;
+            collected = harness.session.calls_taken().get() - before;
             let outcomes = report.into_outcomes();
             shed += crate::semantic_capture::unjoined_shed_counts(&outcomes)
                 .values()
@@ -289,14 +290,15 @@ fn privileged_downgrade_in_place_object_straddle_keeps_exact_rows_lp64() -> Resu
     );
     ensure!(target.command(b'u')? == "UNHELD 0 0");
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mut collected = 0;
+    let before = harness.session.calls_taken().get();
+    let mut collected;
     let mut shed = 0u64;
     let mut calls = Vec::new();
     loop {
         let report = harness
             .capture
             .tick(&mut harness.session, std::slice::from_ref(&target.pin))?;
-        collected += report.collected_calls;
+        collected = harness.session.calls_taken().get() - before;
         let outcomes = report.into_outcomes();
         shed += crate::semantic_capture::unjoined_shed_counts(&outcomes)
             .values()
@@ -427,13 +429,14 @@ fn privileged_reattach_mid_object_call_faults_instead_of_straddling_lp64() -> Re
     ensure!(target.command(b'u')? == "UNHELD 0 0");
     // The faulted completion never emits: pump a bounded window and
     // require silence, not a routed call.
+    let before = harness.session.calls_taken().get();
     let mut collected = 0;
     let mut calls = 0;
     for _ in 0..40 {
         let report = harness
             .capture
             .tick(&mut harness.session, std::slice::from_ref(&target.pin))?;
-        collected += report.collected_calls;
+        collected = harness.session.calls_taken().get() - before;
         for outcome in report.into_outcomes() {
             calls += usize::from(matches!(outcome, TickOutcome::Call(_)));
         }

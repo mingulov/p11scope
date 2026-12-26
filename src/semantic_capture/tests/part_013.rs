@@ -838,7 +838,6 @@ fn decoded_prefix_survives_failure(status: CollectionStatus) {
     });
     io.collection_status = status;
     let report = capture.tick_with(&mut io).unwrap();
-    assert_eq!(report.collected_calls, 1);
     assert_eq!(report.calls().count(), 1);
     let call = report.calls().next().unwrap();
     assert_eq!(call.route(), Route::Unknown(UnknownReason::CoverageFault));

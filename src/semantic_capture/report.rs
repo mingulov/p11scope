@@ -356,9 +356,6 @@ impl std::fmt::Debug for ReloadNotExcludedReport {
 pub(crate) struct TickReport {
     pub(super) outcomes: Vec<TickOutcome>,
     pub(super) current: Vec<CurrentPartitionReceipt>,
-    /// The product counts at the ring.
-    #[cfg(test)]
-    pub(crate) collected_calls: usize,
     pub(crate) scans: usize,
     pub(crate) observations: Vec<ObserveOutcome>,
     pub(crate) scan_refusals: Vec<ImageQueryRefusal>,

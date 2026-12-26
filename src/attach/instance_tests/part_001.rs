@@ -623,7 +623,7 @@ impl Harness {
         elapsed: u128,
         pending: bool,
     ) -> Option<ObserveOutcome> {
-        self.events += report.collected_calls as u64;
+        self.events = self.session.calls_taken().get();
         self.scan.scans += report.scans as u64;
         if pending {
             self.scan.pending_scans += report.scans as u64;
@@ -686,10 +686,11 @@ impl Harness {
     /// pending records. This harness records its opaque outputs only.
     fn pump(&mut self, target: &Target) -> Result<usize> {
         let started = Instant::now();
+        let before = self.session.calls_taken().get();
         let report = self
             .capture
             .tick(&mut self.session, std::slice::from_ref(&target.pin))?;
-        let count = report.collected_calls;
+        let count = (self.session.calls_taken().get() - before) as usize;
         self.record_report(report, started.elapsed().as_nanos(), true);
         while self.session.discovery_dequeue()?.is_some() {}
         // Diagnostic only; the production tick already audited exact IDs and

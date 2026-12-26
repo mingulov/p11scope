@@ -161,7 +161,6 @@ fn object_producer_full_record_mixed_cursor_and_pending() {
     io.records.extend(decoded);
     io.fail_file = Some(0);
     let parked = capture.tick_with(&mut io).unwrap();
-    assert_eq!(parked.collected_calls, 2);
     assert_eq!(
         parked.calls().count(),
         0,
@@ -177,10 +176,6 @@ fn object_producer_full_record_mixed_cursor_and_pending() {
     assert_eq!(capture.work.awaiting.len(), 2);
     io.fail_file = None;
     let resolved = capture.tick_with(&mut io).unwrap();
-    assert_eq!(
-        resolved.collected_calls, 0,
-        "the no-call tick collects none"
-    );
     let joined: Vec<_> = resolved.calls().collect();
     assert_eq!(joined.len(), 2, "both parked calls resolve once");
     let object = joined
@@ -562,7 +557,6 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
     let capacities = quantum.retained_capacities();
     let charged = pool.snapshot().charged_bytes;
     let first = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
-    assert_eq!(first.collected_calls, 0);
     assert!(
         first.outcomes().iter().any(
             |outcome| matches!(outcome, TickOutcome::Other(other) if other.position == Some(1))
@@ -591,7 +585,6 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
         1
     );
     let returned = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
-    assert_eq!(returned.collected_calls, 1);
     let routed = returned.calls().next().unwrap();
     assert_eq!(routed.position(), Some(2));
     assert!(matches!(routed.route(), Route::Joined(_)));
@@ -603,7 +596,6 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
     );
     assert_eq!(queue.borrow().len(), 1);
     let empty = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
-    assert_eq!(empty.collected_calls, 0);
     assert!(empty.calls().next().is_none());
     assert_eq!(queue.borrow().len(), 1);
     assert_eq!(quantum.retained_capacities(), capacities);

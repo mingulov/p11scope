@@ -79,7 +79,6 @@ fn evicted_zero_stamp_call_routes_unstamped_not_nofile() {
     record.base.continuity.entry_stamp.flags = 0;
     record.base.continuity.entry_stamp.file_slot_plus1 = 0;
     let report = capture.tick_with(&mut io).unwrap();
-    assert_eq!(report.collected_calls, 1);
     assert_eq!(report.calls().count(), 1);
     let call = report.calls().next().unwrap();
     assert_eq!(call.route(), Route::Unknown(UnknownReason::Unstamped));
@@ -96,7 +95,6 @@ fn stamped_wrong_slot_call_still_routes_nofile() {
     let record = io.records.back_mut().unwrap();
     record.base.continuity.entry_stamp.file_slot_plus1 = 2;
     let report = capture.tick_with(&mut io).unwrap();
-    assert_eq!(report.collected_calls, 1);
     assert_eq!(report.calls().count(), 1);
     let call = report.calls().next().unwrap();
     assert_eq!(call.route(), Route::Unknown(UnknownReason::NoFile));

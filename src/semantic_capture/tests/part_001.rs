@@ -92,7 +92,6 @@
         let refresh = capture
             .refresh_with(&mut io, receipt.pin.clone(), 0)
             .unwrap();
-        assert_eq!(refresh.collected_calls, 0);
         assert_eq!(refresh.current.len(), 1, "fresh no-call scan can register");
 
         let original_domain = receipt.domain;

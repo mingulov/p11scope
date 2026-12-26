@@ -181,5 +181,6 @@ impl Engine {
             && self.publish.capture_facts().staged.is_none()
             && !self.publish.hooks_are_held_back()
             && self.learn.is_idle()
+            && !self.a_rewritten_file_is_due()
     }
 }

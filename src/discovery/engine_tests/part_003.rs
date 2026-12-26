@@ -350,6 +350,10 @@ fn shallow_idle_predicate_covers_pending_refresh_staged_and_scope() {
     engine.publish.capture_facts.staged = Some(engine.publish.capture_facts.history.clone());
     assert!(!engine.discovery_shallow_idle());
     engine.publish.capture_facts.staged = None;
+    assert!(engine.discovery_shallow_idle());
+    let device = scopekit_procfs::maps::Device { major: 8, minor: 1 };
+    engine.read_later(ObjectKey { device, inode: 7 }, BTreeSet::new());
+    assert!(!engine.discovery_shallow_idle(), "a rewritten file waits");
     engine.inputs.scope = Scope::Pid(std::process::id());
     assert!(!engine.discovery_shallow_idle());
     assert!(engine.loader.pending_loader_scans.is_empty());

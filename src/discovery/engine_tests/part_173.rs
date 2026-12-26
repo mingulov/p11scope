@@ -107,6 +107,25 @@ fn a_rewritten_file_is_counted_again_under_its_new_bytes() {
     assert!(!has_row(&engine, crate::render::REWRITTEN_FILE_PAUSE_REASON));
 }
 
+/// No process starts or loads anything after the change: the regular check of
+/// the files is enough to take the old hooks off.
+#[test]
+fn a_rewrite_that_only_the_regular_check_sees_is_counted_again_too() {
+    let (_fixture, mut engine, mut session, _scope, old) = two_processes_with_one_hooked_file();
+    let hooked_again = |engine: &Engine| {
+        let now = active_slots(engine);
+        !now.is_empty() && now.is_disjoint(&old)
+    };
+    assert_eq!(engine.publish.pinned().check_unchanged(), Ok(true));
+    assert!(!ticks_until(&mut engine, &mut session, hooked_again), "nothing changed");
+    engine.loader.pending_loader_arm_scans.clear();
+    assert!(!engine.owes_a_look());
+    append_to(&engine.inputs.module_hints[0].clone());
+    assert_eq!(engine.publish.pinned().check_unchanged(), Ok(false));
+    assert!(engine.owes_a_look(), "an armed pause makes a pass for the file");
+    assert!(ticks_until(&mut engine, &mut session, hooked_again));
+}
+
 /// The file changes again and again after its new bytes were read and before
 /// they are hooked: no hook goes to an offset from an older reading, and the
 /// file is counted once it stays as it is.

@@ -491,8 +491,10 @@ impl Engine {
         Ok(changed)
     }
 
+    /// Whether an armed pause that waits for its next stop has to make a pass:
+    /// it runs none of its own.
     pub(crate) fn owes_a_look(&self) -> bool {
-        self.loader.arm_scans_pending()
+        self.loader.arm_scans_pending() || self.a_rewritten_file_is_due()
     }
 
     /// The capture ends: a live process whose look after its last arm never

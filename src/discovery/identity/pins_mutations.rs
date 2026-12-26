@@ -143,6 +143,12 @@ impl PinnedObjects {
         Ok(changed)
     }
 
+    /// The objects that a check so far saw changed. Reads nothing.
+    pub(crate) fn seen_changed(&self) -> BTreeMap<PinnedObjectId, ObjectKey> {
+        let changed = self.by_id.iter().filter(|(_, entry)| entry.changed.get());
+        changed.map(|(id, entry)| (*id, entry.raw.key)).collect()
+    }
+
     /// Whether any `check_unchanged` so far saw a pinned object change.
     pub fn provider_changed(&self) -> bool {
         self.changed.get()

@@ -151,6 +151,8 @@ pub(crate) enum OldHooks {
 owned_state! {
     pub(in crate::discovery::engine) struct RewrittenFiles {
         files: BTreeMap<ObjectKey, RewrittenFile>,
+        /// The objects whose change the regular check of the pins brought here.
+        taken_up: BTreeSet<PinnedObjectId>,
     }
 }
 
@@ -158,6 +160,7 @@ impl RewrittenFiles {
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {
             files: BTreeMap::new(),
+            taken_up: BTreeSet::new(),
         }
     }
 
@@ -306,6 +309,32 @@ impl Engine {
         self.retire.note_rejected(refused);
     }
 
+    /// The hooked files that the regular check of the pins saw changed and that
+    /// nobody has taken up yet. A scan sees the change only when one is made.
+    fn files_seen_changed(&self) -> BTreeMap<PinnedObjectId, ObjectKey> {
+        let pins = self.publish.pinned();
+        if !pins.provider_changed() {
+            return BTreeMap::new();
+        }
+        let plan = self.publish.plan();
+        let mut changed = pins.seen_changed();
+        changed.retain(|object, _| {
+            let mut slots = plan.slots.iter();
+            !self.rewritten_files.taken_up.contains(object)
+                && slots.any(|slot| slot.object == *object && plan.is_active(slot.index))
+        });
+        changed
+    }
+
+    /// Whether a rewritten file needs the next tick, also when nothing else
+    /// does. Its old hooks count calls in the new bytes as long as they are on.
+    pub(in crate::discovery::engine) fn a_rewritten_file_is_due(&self) -> bool {
+        let mut files = self.rewritten_files.files.values();
+        let now = crate::attach::monotonic_ns();
+        files.any(|file| file.due.is_some() && file.due <= now)
+            || !self.files_seen_changed().is_empty()
+    }
+
     /// Whether the bytes that `key` has now are hooked.
     fn has_hooks_in_its_new_bytes(&self, key: ObjectKey) -> bool {
         let (plan, pins) = (self.publish.plan(), self.publish.pinned());
@@ -347,6 +376,10 @@ impl Engine {
         now: Option<u64>,
     ) {
         self.note_files_refused_outside_a_candidate();
+        for (object, key) in self.files_seen_changed() {
+            self.rewritten_files.taken_up.insert(object);
+            self.read_later(key, BTreeSet::new());
+        }
         let Some(now) = now.filter(|_| !self.rewritten_files.files.is_empty()) else {
             return;
         };

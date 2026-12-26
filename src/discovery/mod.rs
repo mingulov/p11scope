@@ -17,6 +17,7 @@ pub mod identity;
 #[allow(dead_code)]
 pub(crate) mod instances;
 pub(crate) mod inventory_attach_set;
+#[cfg(any(test, debug_assertions))]
 pub mod inventory_workload;
 pub(crate) mod metered_map;
 pub(crate) mod module_input;

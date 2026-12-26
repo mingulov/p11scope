@@ -71,7 +71,7 @@ impl AttestedSemanticLane {
         session.stop_gate().request_stop();
         let quiet_by = crate::clock::now() + QUIET_WAIT;
         while !session.stop_gate().quiescent() && crate::clock::now() < quiet_by {
-            std::thread::sleep(Duration::from_millis(1));
+            crate::clock::sleep(Duration::from_millis(1));
         }
         let quiet = session.stop_gate().quiescent();
         let Ok(at) = session.event_drain_positions() else {

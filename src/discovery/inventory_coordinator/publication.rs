@@ -672,6 +672,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // the non-unwinding handler before revisions are cut.
             self.revise_engine_tail_after_scoped_owners();
             let outcome = collection.outcome(); // final cancellation/deadline poll
+            // A walk that saw the whole scope covers the earlier ones that
+            // were cut short, however much of the pass came after it.
+            let whole_walk = collection.whole_scope();
+            if whole_walk {
+                self.cgroup_pass.walk_completed();
+            }
             if scan_only {
                 self.registry.record_gap(RegistryGap {
                     caller: None,
@@ -708,7 +714,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         == ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
                 if translated {
                     // Not silent: counted until a complete walk follows.
-                    self.cgroup_pass.count_resumable_walk();
+                    if !whole_walk {
+                        self.cgroup_pass.count_resumable_walk();
+                    }
                 } else if !nobody_waits {
                     let row = RegistryGap {
                         caller: None,
@@ -734,9 +742,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             } else {
                 cgroup_proof_complete = true;
-                // A complete walk saw the whole scope again: earlier
-                // cut-short walks are covered from here on.
-                self.cgroup_pass.walk_completed();
             }
             // A prior binding is not current membership. Suspend failed
             // members and cut their live operations before any queued owner

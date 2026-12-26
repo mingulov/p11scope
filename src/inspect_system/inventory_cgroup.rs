@@ -418,6 +418,10 @@ impl CgroupCollection {
         let budget = self.work.budget.lock().unwrap();
         (budget.used.units, self.work.limit)
     }
+    /// The walk of this pass returned every member of the scope.
+    pub(crate) fn whole_scope(&self) -> bool {
+        self.whole_scope
+    }
     /// The members this pass took for a deep scan.
     pub(crate) fn taken(&self) -> BTreeSet<u32> {
         self.collection

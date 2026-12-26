@@ -695,7 +695,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .iter()
             .map(|object| object.path.as_str())
             .collect();
-        if !retained.is_empty() {
+        // A cgroup pass takes its share of the members in turn, so passes
+        // without a provider are its ordinary course, and nothing is lost.
+        if !retained.is_empty() && !matches!(self.engine.inputs.scope(), Scope::Cgroup { .. }) {
             self.registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,

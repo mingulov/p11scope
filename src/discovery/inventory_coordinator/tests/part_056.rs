@@ -203,6 +203,28 @@ fn more_memory_alone_does_not_make_a_program_unlooked() {
     assert!(rows.is_empty(), "{rows:#?}");
 }
 
+#[test]
+fn the_row_about_a_cut_walk_goes_after_a_whole_walk() {
+    let mut scene = OwnCopies::new(3);
+    scene.coordinator.cgroup_pass.count_resumable_walk();
+    assert!(scene.coordinator.live_walk_incomplete_gap().is_some());
+    scene.pass();
+    let row = scene.coordinator.live_walk_incomplete_gap();
+    assert!(row.is_none(), "{:?}", row.map(|row| row.reason));
+}
+
+#[test]
+fn cgroup_passes_without_a_provider_add_no_rows() {
+    let mut scene = LateLibrary::new(1, 1);
+    let plain = scene.spawn(None, false, 0);
+    scene.list(1, &[plain]);
+    for _ in 0..8 {
+        scene.scene.pass();
+    }
+    let rows = scene.losses_about("transient pass");
+    assert!(rows.is_empty(), "{rows:#?}");
+}
+
 /// The selection queue: a program that was scanned and waits for its next scan
 /// does not go before one that no pass has scanned.
 #[test]

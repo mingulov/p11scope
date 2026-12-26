@@ -570,7 +570,8 @@ fn complete_walk_forgets_departed_resume_history_pairs() {
 /// decode cursors resume records no per-pass transaction row, so
 /// the run counts it in one live row until a complete walk
 /// follows; the complete walk clears it. RED before the fix: the
-/// cut-short walk left no row at all.
+/// cut-short walk left no row at all. A pass that walked everything
+/// and then ran out of work has no such row.
 #[test]
 fn walk_cut_short_while_resuming_is_counted_until_a_complete_walk() {
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
@@ -605,6 +606,29 @@ fn walk_cut_short_while_resuming_is_counted_until_a_complete_walk() {
         ),
         "setup: the translated walk-limit shape"
     );
+    assert!(
+        coordinator.live_walk_incomplete_gap().is_none(),
+        "the walk was whole, only the scan after it was cut"
+    );
+    let collection = coordinator
+        .cgroup_collector(
+            completion.state,
+            CgroupWalkLimits {
+                work_units: 2,
+                ..CgroupWalkLimits::default()
+            },
+            CollectionControl::new(None),
+            None,
+            scopekit_cgroup::walk::CollectionProgress::new(),
+        )
+        .unwrap()();
+    assert!(!collection.whole_scope(), "setup: the walk was cut");
+    coordinator
+        .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
+        .unwrap();
+    coordinator.commit_batch(false).unwrap();
+    let completion = coordinator.take_cgroup_completion().unwrap();
+    assert!(completion.progress.is_some(), "setup: still to resume");
     let row = coordinator
         .live_walk_incomplete_gap()
         .map(|gap| (gap.subject, gap.reason, gap.caller, gap.pid));

@@ -102,6 +102,8 @@ versioned separately and are opaque, exact dispatch keys.
   the next processes, and until all were looked at the report says how many
   were not. Each process is scanned again in turn, so a library it loads later
   is found.
+- `inventory --cgroup` could go on saying that no complete walk of the cgroup
+  followed one that was cut short, although later walks were complete.
 - `inventory --cgroup` counted no library in a pass in which one library's
   file had changed, was deleted or could not be read. Only that file is now
   left out and named in the report, as without `--cgroup`.

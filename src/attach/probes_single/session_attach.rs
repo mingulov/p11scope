@@ -4,6 +4,39 @@
 
 use super::*;
 
+/// A set count-only switch refuses a semantic `what` at that slot; count-only
+/// slots (descriptor 0) stay admitted. An object without the switch map, or
+/// with a wrong-shaped one, is not checked: the BPF cell read fails open
+/// there, so this agrees with what the probes run. A present slot whose cell
+/// cannot be read is refused, since a semantic attach over a set switch would
+/// silently run count-only.
+pub(in crate::attach) fn count_only_refusals<'a>(
+    ebpf: &crate::bpf_maps::Ebpf,
+    slots: impl Iterator<Item = &'a Slot>,
+    what: &str,
+) -> Vec<(u32, String)> {
+    let Some(gate) = crate::bpf_maps::count_only::switches::gate(ebpf) else {
+        return Vec::new();
+    };
+    slots
+        .filter(|slot| slot.descriptor_index != 0)
+        .filter_map(|slot| {
+            let reason = match gate.get(&slot.index, 0) {
+                Ok(0) => return None,
+                Ok(_) => format!(
+                    "slot {} refused: count-only switch is set for a semantic {what}",
+                    slot.index
+                ),
+                Err(error) => format!(
+                    "slot {} refused: cannot read its count-only switch: {error:#}",
+                    slot.index
+                ),
+            };
+            Some((slot.index, reason))
+        })
+        .collect()
+}
+
 impl Session {
     /// Attaches a finite set of fresh slots and returns those whose return link
     /// could not be established. An entry is never attempted for such a slot.
@@ -76,38 +109,7 @@ impl Session {
         // today's behavior; an unreadable cell for a present slot
         // refuses that slot, since a semantic attach over a set
         // switch would silently run count-only.
-        let mut switch_refused: Vec<(u32, String)> = Vec::new();
-        // Objects without the switch (Inventory, counter, today's
-        // builds): the absent switch map stays open and the attach
-        // keeps today's behavior. A wrong-shaped switch map stays open
-        // too: the BPF cell read fails open (unset, so the probes run
-        // the cookie descriptor) and skipping keeps userspace coherent
-        // with what the probes run. Packet 2 owns this gate.
-        let gate = crate::bpf_maps::count_only::switches::gate(&self.ebpf);
-        if let Some(gate) = gate {
-            for slot in targets {
-                if slot.descriptor_index == 0 {
-                    continue;
-                }
-                match gate.get(&slot.index, 0) {
-                    Ok(0) => {}
-                    Ok(_) => switch_refused.push((
-                        slot.index,
-                        format!(
-                            "slot {} refused: count-only switch is set for a semantic attach",
-                            slot.index
-                        ),
-                    )),
-                    Err(error) => switch_refused.push((
-                        slot.index,
-                        format!(
-                            "slot {} refused: cannot read its count-only switch: {error:#}",
-                            slot.index
-                        ),
-                    )),
-                }
-            }
-        }
+        let switch_refused = count_only_refusals(&self.ebpf, targets.iter(), "attach");
         let switch_targets: Vec<Slot>;
         let switch_failed: Vec<u32>;
         let targets: &[Slot] = if switch_refused.is_empty() {

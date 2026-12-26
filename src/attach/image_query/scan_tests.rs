@@ -6,6 +6,7 @@
 use super::*;
 use crate::discovery::caller_registry::ExeIdentity;
 use std::collections::VecDeque;
+use std::os::fd::FromRawFd as _;
 use std::time::{Duration, Instant};
 
 #[test]

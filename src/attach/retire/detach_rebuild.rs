@@ -129,34 +129,11 @@ impl Session {
         // admitted; objects without the switch skip the check like the
         // attach gate. Refused survivors join the rebuild failures
         // below; their links still detach with the group.
-        let mut switch_refused: Vec<(u32, String)> = Vec::new();
-        {
-            let gate = crate::bpf_maps::count_only::switches::gate(&self.ebpf);
-            if let Some(gate) = gate {
-                for target in &survivors {
-                    if target.slot.descriptor_index == 0 {
-                        continue;
-                    }
-                    match gate.get(&target.slot.index, 0) {
-                        Ok(0) => {}
-                        Ok(_) => switch_refused.push((
-                            target.slot.index,
-                            format!(
-                                "slot {} refused: count-only switch is set for a semantic reattach",
-                                target.slot.index
-                            ),
-                        )),
-                        Err(error) => switch_refused.push((
-                            target.slot.index,
-                            format!(
-                                "slot {} refused: cannot read its count-only switch: {error:#}",
-                                target.slot.index
-                            ),
-                        )),
-                    }
-                }
-            }
-        }
+        let switch_refused = count_only_refusals(
+            &self.ebpf,
+            survivors.iter().map(|target| &target.slot),
+            "reattach",
+        );
         if !switch_refused.is_empty() {
             let refused: BTreeSet<u32> = switch_refused.iter().map(|(index, _)| *index).collect();
             survivors.retain(|target| !refused.contains(&target.slot.index));

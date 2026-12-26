@@ -13,6 +13,7 @@ pub(crate) use self::observed::*;
 
 mod observed;
 mod session_attach;
+pub(in crate::attach) use self::session_attach::count_only_refusals;
 
 pub(super) fn static_attachment_baseline_with<S>(
     state: &mut S,

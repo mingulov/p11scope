@@ -6,8 +6,7 @@ use super::capture::{NativeDomainId, ReadWindow};
 use crate::discovery::instances::MapRange;
 use p11scope_ebpf_common::ImageIdentity;
 use std::collections::BTreeMap;
-use std::mem::size_of_val;
-use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
+use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::time::Instant;
 
 pub(crate) use self::absence_maps::*;

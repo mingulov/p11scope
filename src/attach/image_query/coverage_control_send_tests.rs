@@ -3,6 +3,7 @@
 //! split-from: src/attach/image_query.rs
 
 use super::*;
+use std::os::fd::FromRawFd as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 

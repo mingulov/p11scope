@@ -216,27 +216,7 @@ pub fn link_create_task_vma(
     pid_fd: Option<BorrowedFd<'_>>,
 ) -> io::Result<OwnedFd> {
     let (info, len) = encode_task_vma_selector(pid_fd)?;
-    let attr = LinkCreateAttr {
-        prog_fd: prog_fd.as_raw_fd() as u32,
-        target_fd: 0,
-        attach_type: BPF_TRACE_ITER,
-        flags: 0,
-        iter_info: if len == 0 {
-            0
-        } else {
-            std::ptr::addr_of!(info).addr() as u64
-        },
-        iter_info_len: len,
-        reserved: 0,
-    };
-    let mut attr = attr;
-    let fd = bpf(
-        BPF_LINK_CREATE,
-        std::ptr::addr_of_mut!(attr).cast(),
-        size_of::<LinkCreateAttr>(),
-    )?;
-    // SAFETY: the syscall returned a new owned fd.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    link_create_task_vma_tid_encoded(prog_fd, &info, len)
 }
 
 /// Create a `task_vma` iterator link for `prog_fd` scoped to exactly the
@@ -253,8 +233,9 @@ pub fn link_create_task_vma_tid(
     link_create_task_vma_tid_encoded(prog_fd, &info, len)
 }
 
-/// Create the member-run link from an already-encoded selector: the
-/// `bpf()` half of [`link_create_task_vma_tid`]. Callers that classify
+/// Create a `task_vma` link from an already-encoded selector (`len` 0 is the
+/// whole system): the `bpf()` half of [`link_create_task_vma`] and
+/// [`link_create_task_vma_tid`]. Callers that classify
 /// encode-time refusals (a target that exited before the run) encode
 /// once with [`encode_tid_selector`] and create here, so no second
 /// gate can misclassify the same death as an attempted run.
@@ -268,7 +249,11 @@ pub fn link_create_task_vma_tid_encoded(
         target_fd: 0,
         attach_type: BPF_TRACE_ITER,
         flags: 0,
-        iter_info: std::ptr::addr_of!(*info).addr() as u64,
+        iter_info: if len == 0 {
+            0
+        } else {
+            std::ptr::addr_of!(*info).addr() as u64
+        },
         iter_info_len: len,
         reserved: 0,
     };

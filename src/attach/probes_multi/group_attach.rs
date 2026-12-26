@@ -52,65 +52,32 @@ pub(in crate::attach) fn attach_target_groups_unsettled<T>(
     let mut continuity_rounds = Vec::new();
     let mut bundles = Vec::new();
     let mut links_attached = 0usize;
+    let mut halted = None;
     for group in groups {
         let mut timing = pid_continuity::RoundClock::default();
-        let sites: Vec<(u64, u64)> = group
-            .members
-            .iter()
-            .map(|member| (member.offset, member.cookie))
-            .collect();
-        let (return_links, return_refused) = match bisect_attach(
-            &mut |slice| {
-                let attempt = attach_link(group.return_program, &group.path, slice, true);
-                timing.observe_call(attempt.started_ns);
-                attempt.result
-            },
-            &sites,
-        ) {
-            Ok(ok) => ok,
-            Err(GroupHalt::Unsupported(error)) => {
-                return Err(BackendFallbackRequired::unsupported(error));
-            }
-            Err(GroupHalt::Exhausted(error)) => {
-                let first = group.members.first().expect("groups are never empty");
-                let enfile = error.raw_os_error() == Some(libc::ENFILE);
-                failures.push(exhausted_multi(
-                    first.slot.index,
-                    successful.len(),
-                    links_attached,
-                    enfile,
-                ));
-                return Ok((
-                    bundles,
-                    AttachOutcome {
-                        successful,
-                        failures,
-                        completed,
-                        continuity_rounds,
-                        exhausted: true,
-                        exhausted_slots: BTreeSet::from([first.slot.index]),
-                        exhausted_enfile: enfile,
-                    },
-                ));
+        let members: Vec<&StaticGroupMember> = group.members.iter().collect();
+        // Returns attach before entries, so no call is counted that cannot
+        // complete.
+        let return_side = attach_side(
+            &group.path,
+            group.return_program,
+            true,
+            &members,
+            &mut attach_link,
+            &mut timing,
+            &mut failures,
+        );
+        let (return_links, refused) = match return_side {
+            Ok(side) => side,
+            Err(halt) => {
+                let first = members.first().expect("groups are never empty");
+                halted = Some((halt, first.slot.index));
+                break;
             }
         };
         links_attached += return_links.len();
-        let refused: BTreeSet<usize> = return_refused.iter().map(|site| site.index).collect();
-        for site in &return_refused {
-            let member = &group.members[site.index];
-            failures.push((
-                member.slot.index,
-                group_site_failure(
-                    group.return_program,
-                    &group.path,
-                    member.offset,
-                    &site.error,
-                ),
-            ));
-        }
-        let paired: Vec<&StaticGroupMember> = group
-            .members
-            .iter()
+        let paired: Vec<&StaticGroupMember> = members
+            .into_iter()
             .enumerate()
             .filter(|(index, _)| !refused.contains(index))
             .map(|(_, member)| member)
@@ -131,53 +98,23 @@ pub(in crate::attach) fn attach_target_groups_unsettled<T>(
         if paired.is_empty() {
             continue;
         }
-        let entry_sites: Vec<(u64, u64)> = paired
-            .iter()
-            .map(|member| (member.offset, member.cookie))
-            .collect();
-        let (entry_links, entry_refused) = match bisect_attach(
-            &mut |slice| {
-                let attempt = attach_link(group.entry_program, &group.path, slice, false);
-                timing.observe_call(attempt.started_ns);
-                attempt.result
-            },
-            &entry_sites,
-        ) {
-            Ok(ok) => ok,
-            Err(GroupHalt::Unsupported(error)) => {
-                return Err(BackendFallbackRequired::unsupported(error));
-            }
-            Err(GroupHalt::Exhausted(error)) => {
-                let enfile = error.raw_os_error() == Some(libc::ENFILE);
-                failures.push(exhausted_multi(
-                    paired[0].slot.index,
-                    successful.len(),
-                    links_attached,
-                    enfile,
-                ));
-                return Ok((
-                    bundles,
-                    AttachOutcome {
-                        successful,
-                        failures,
-                        completed,
-                        continuity_rounds,
-                        exhausted: true,
-                        exhausted_slots: BTreeSet::from([paired[0].slot.index]),
-                        exhausted_enfile: enfile,
-                    },
-                ));
+        let entry_side = attach_side(
+            &group.path,
+            group.entry_program,
+            false,
+            &paired,
+            &mut attach_link,
+            &mut timing,
+            &mut failures,
+        );
+        let (entry_links, refused) = match entry_side {
+            Ok(side) => side,
+            Err(halt) => {
+                halted = Some((halt, paired[0].slot.index));
+                break;
             }
         };
         links_attached += entry_links.len();
-        let refused: BTreeSet<usize> = entry_refused.iter().map(|site| site.index).collect();
-        for site in &entry_refused {
-            let member = paired[site.index];
-            failures.push((
-                member.slot.index,
-                group_site_failure(group.entry_program, &group.path, member.offset, &site.error),
-            ));
-        }
         let mut entry_slots = Vec::new();
         for (index, member) in paired.iter().enumerate() {
             if refused.contains(&index) {
@@ -199,18 +136,72 @@ pub(in crate::attach) fn attach_target_groups_unsettled<T>(
             });
         }
     }
-    Ok((
-        bundles,
-        AttachOutcome {
-            successful,
-            failures,
-            completed,
-            continuity_rounds,
-            exhausted: false,
-            exhausted_slots: BTreeSet::new(),
-            exhausted_enfile: false,
+    let mut outcome = AttachOutcome {
+        successful,
+        failures,
+        completed,
+        continuity_rounds,
+        exhausted: false,
+        exhausted_slots: BTreeSet::new(),
+        exhausted_enfile: false,
+    };
+    match halted {
+        None => {}
+        Some((GroupHalt::Unsupported(error), _)) => {
+            return Err(BackendFallbackRequired::unsupported(error));
+        }
+        Some((GroupHalt::Exhausted(error), slot)) => {
+            let enfile = error.raw_os_error() == Some(libc::ENFILE);
+            outcome.failures.push(exhausted_multi(
+                slot,
+                outcome.successful.len(),
+                links_attached,
+                enfile,
+            ));
+            outcome.exhausted = true;
+            outcome.exhausted_slots.insert(slot);
+            outcome.exhausted_enfile = enfile;
+        }
+    }
+    Ok((bundles, outcome))
+}
+
+/// One side of a group: links for every site the kernel takes, a failure row
+/// for each it refuses, and the positions in `members` of those refused.
+fn attach_side<T>(
+    path: &Path,
+    program: &'static str,
+    is_return: bool,
+    members: &[&StaticGroupMember],
+    attach_link: &mut impl FnMut(
+        &'static str,
+        &Path,
+        &[(u64, u64)],
+        bool,
+    ) -> pid_continuity::NativeAttempt<T, io::Error>,
+    timing: &mut pid_continuity::RoundClock,
+    failures: &mut Vec<(u32, String)>,
+) -> Result<(Vec<T>, BTreeSet<usize>), GroupHalt> {
+    let sites: Vec<(u64, u64)> = members
+        .iter()
+        .map(|member| (member.offset, member.cookie))
+        .collect();
+    let (links, refused) = bisect_attach(
+        &mut |slice| {
+            let attempt = attach_link(program, path, slice, is_return);
+            timing.observe_call(attempt.started_ns);
+            attempt.result
         },
-    ))
+        &sites,
+    )?;
+    for site in &refused {
+        let member = members[site.index];
+        failures.push((
+            member.slot.index,
+            group_site_failure(program, path, member.offset, &site.error),
+        ));
+    }
+    Ok((links, refused.iter().map(|site| site.index).collect()))
 }
 
 /// Records every survivor a halted rebuild never attempted. A silent

@@ -66,139 +66,96 @@ impl std::error::Error for FlavorProbeError {}
 /// reader. The test-only `embedded_object_capture_entry` delegates here;
 /// every missing or ambiguous input is an error (a refusal), never a panic.
 pub(in crate::attach) fn probed_capture_entry(
-    mut parsed: aya_obj::Object,
+    parsed: aya_obj::Object,
 ) -> Result<(aya_obj::Function, u32), FlavorProbeError> {
-    let reader = "p11_request_cell";
-    let mut matches = parsed
-        .functions
-        .values()
-        .filter(|function| function.name == reader);
-    let function = matches
-        .next()
-        .ok_or_else(|| FlavorProbeError::new("embedded Detailed object lacks request reader"))?;
-    if matches.next().is_some() {
-        return Err(FlavorProbeError::new("ambiguous embedded request reader"));
-    }
-    let reader_id = parsed
-        .btf
-        .as_ref()
-        .ok_or_else(|| FlavorProbeError::new("embedded object needs original BTF"))?
-        .id_by_type_name_kind(reader, aya_obj::btf::BtfKind::Func)
-        .map_err(|_| FlavorProbeError::new("embedded request reader needs original BTF FUNC"))?;
-    if function.func_info.func_info.len() != 1 {
-        return Err(FlavorProbeError::new("ambiguous request function info"));
-    }
-    if function.func_info.func_info[0].type_id != reader_id {
-        return Err(FlavorProbeError::new(
-            "request reader function info must bind its original BTF FUNC",
-        ));
-    }
-    let entry = parsed
-        .programs
-        .get("p11_entry")
-        .ok_or_else(|| FlavorProbeError::new("embedded Detailed object lacks entry"))?;
-    let key = entry.function_key();
-    if parsed
-        .functions
-        .values()
-        .filter(|function| function.name == "p11_entry")
-        .count()
-        != 1
-    {
-        return Err(FlavorProbeError::new("ambiguous embedded entry function"));
-    }
-    if parsed
-        .functions
-        .get(&key)
-        .is_none_or(|function| function.name != "p11_entry")
-    {
-        return Err(FlavorProbeError::new("ambiguous embedded entry function"));
-    }
-    let text_sections = parsed
-        .functions
-        .keys()
-        .map(|(section, _)| *section)
-        .collect();
-    // Link only the entry root. Inspect return size independently, so changing
-    // a return body cannot fabricate entry-reader reachability.
-    parsed.programs.retain(|name, _| name == "p11_entry");
-    parsed.relocate_calls(&text_sections).map_err(|error| {
-        FlavorProbeError::new(format!("embedded entry calls do not relocate: {error}"))
-    })?;
-    let entry = parsed
-        .functions
-        .remove(&key)
-        .ok_or_else(|| FlavorProbeError::new("linked entry went missing after relocation"))?;
-    Ok((entry, reader_id))
+    probed_root(parsed, "p11_entry", "entry", "p11_request_cell", "request")
 }
 
-/// Production byte probe: link the return root and locate the stable
-/// reader. Mirrors `probed_capture_entry`: every missing or ambiguous
-/// input is an error (a refusal), never a panic.
+/// [`probed_capture_entry`] for the return root and the stable reader.
 pub(in crate::attach) fn probed_capture_return(
-    mut parsed: aya_obj::Object,
+    parsed: aya_obj::Object,
 ) -> Result<(aya_obj::Function, u32), FlavorProbeError> {
-    let reader = "p11_stable_cell";
+    probed_root(parsed, "p11_return", "return", "p11_stable_cell", "stable")
+}
+
+/// Link one root program and locate its reader. `side` and `kind` name the
+/// two in refusals.
+fn probed_root(
+    mut parsed: aya_obj::Object,
+    root: &str,
+    side: &str,
+    reader: &str,
+    kind: &str,
+) -> Result<(aya_obj::Function, u32), FlavorProbeError> {
     let mut matches = parsed
         .functions
         .values()
         .filter(|function| function.name == reader);
-    let function = matches
-        .next()
-        .ok_or_else(|| FlavorProbeError::new("embedded Detailed object lacks stable reader"))?;
+    let function = matches.next().ok_or_else(|| {
+        FlavorProbeError::new(format!("embedded Detailed object lacks {kind} reader"))
+    })?;
     if matches.next().is_some() {
-        return Err(FlavorProbeError::new("ambiguous embedded stable reader"));
+        return Err(FlavorProbeError::new(format!(
+            "ambiguous embedded {kind} reader"
+        )));
     }
     let reader_id = parsed
         .btf
         .as_ref()
         .ok_or_else(|| FlavorProbeError::new("embedded object needs original BTF"))?
         .id_by_type_name_kind(reader, aya_obj::btf::BtfKind::Func)
-        .map_err(|_| FlavorProbeError::new("embedded stable reader needs original BTF FUNC"))?;
+        .map_err(|_| {
+            FlavorProbeError::new(format!("embedded {kind} reader needs original BTF FUNC"))
+        })?;
     if function.func_info.func_info.len() != 1 {
-        return Err(FlavorProbeError::new("ambiguous stable function info"));
+        return Err(FlavorProbeError::new(format!(
+            "ambiguous {kind} function info"
+        )));
     }
     if function.func_info.func_info[0].type_id != reader_id {
-        return Err(FlavorProbeError::new(
-            "stable reader function info must bind its original BTF FUNC",
-        ));
+        return Err(FlavorProbeError::new(format!(
+            "{kind} reader function info must bind its original BTF FUNC"
+        )));
     }
     let entry = parsed
         .programs
-        .get("p11_return")
-        .ok_or_else(|| FlavorProbeError::new("embedded Detailed object lacks return"))?;
+        .get(root)
+        .ok_or_else(|| FlavorProbeError::new(format!("embedded Detailed object lacks {side}")))?;
     let key = entry.function_key();
     if parsed
         .functions
         .values()
-        .filter(|function| function.name == "p11_return")
+        .filter(|function| function.name == root)
         .count()
         != 1
     {
-        return Err(FlavorProbeError::new("ambiguous embedded return function"));
+        return Err(FlavorProbeError::new(format!(
+            "ambiguous embedded {side} function"
+        )));
     }
     if parsed
         .functions
         .get(&key)
-        .is_none_or(|function| function.name != "p11_return")
+        .is_none_or(|function| function.name != root)
     {
-        return Err(FlavorProbeError::new("ambiguous embedded return function"));
+        return Err(FlavorProbeError::new(format!(
+            "ambiguous embedded {side} function"
+        )));
     }
     let text_sections = parsed
         .functions
         .keys()
         .map(|(section, _)| *section)
         .collect();
-    // Link only the return root. Inspect entry size independently, so changing
-    // an entry body cannot fabricate return-reader reachability.
-    parsed.programs.retain(|name, _| name == "p11_return");
+    // Link only this root. Each side's size is inspected on its own, so changing
+    // one body cannot fabricate the other reader's reachability.
+    parsed.programs.retain(|name, _| name == root);
     parsed.relocate_calls(&text_sections).map_err(|error| {
-        FlavorProbeError::new(format!("embedded return calls do not relocate: {error}"))
+        FlavorProbeError::new(format!("embedded {side} calls do not relocate: {error}"))
     })?;
-    let entry = parsed
-        .functions
-        .remove(&key)
-        .ok_or_else(|| FlavorProbeError::new("linked return went missing after relocation"))?;
+    let entry = parsed.functions.remove(&key).ok_or_else(|| {
+        FlavorProbeError::new(format!("linked {side} went missing after relocation"))
+    })?;
     Ok((entry, reader_id))
 }
 

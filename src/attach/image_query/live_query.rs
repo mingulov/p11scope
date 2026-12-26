@@ -3,7 +3,6 @@
 //! split-from: src/attach/image_query.rs
 
 use super::*;
-use crate::attach::bpf_sys::{BPF_LINK_CREATE, BPF_TRACE_ITER};
 use crate::bpf_maps::map_key;
 
 /// One retained same-object query program. Requests are immutable while a
@@ -361,41 +360,13 @@ pub(in crate::attach) fn task_link(
     program: BorrowedFd<'_>,
     pidfd: Option<BorrowedFd<'_>>,
 ) -> Result<OwnedFd, ImageQueryRefusal> {
-    let info = super::super::identity_iter::IterLinkInfo {
-        tid: 0,
-        pid: 0,
-        pid_fd: match pidfd {
-            Some(fd) => selector_pidfd(fd.as_raw_fd())?,
-            None => 0,
-        },
-        reserved: 0,
-    };
-    let attr = super::super::identity_iter::LinkCreateAttr {
-        prog_fd: program.as_raw_fd() as u32,
-        target_fd: 0,
-        attach_type: BPF_TRACE_ITER,
-        flags: 0,
-        iter_info: if pidfd.is_some() {
-            (&info as *const super::super::identity_iter::IterLinkInfo) as u64
-        } else {
-            0
-        },
-        iter_info_len: if pidfd.is_some() {
-            size_of_val(&info) as u32
-        } else {
-            0
-        },
-        reserved: 0,
-    };
-    // SAFETY: live program/pidfd selector and complete syscall layout.
-    let fd = unsafe {
-        crate::attach::bpf_sys::bpf_raw(BPF_LINK_CREATE, &raw const attr, size_of_val(&attr))
-    };
-    if fd < 0 {
-        return Err(ImageQueryRefusal::Stream);
+    // A descriptor that cannot select one task refuses as custody, not as
+    // whatever the kernel would say; every kernel refusal is a stream.
+    if let Some(fd) = pidfd {
+        selector_pidfd(fd.as_raw_fd())?;
     }
-    // SAFETY: successful link-create returns a new owned descriptor.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+    super::super::identity_iter::link_create_task_vma(program, pidfd)
+        .map_err(|_| ImageQueryRefusal::Stream)
 }
 
 pub(in crate::attach) fn read_iterator(

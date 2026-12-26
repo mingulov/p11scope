@@ -141,10 +141,15 @@ pub(super) fn convert_value(value: &Value, limits: InputLimits) -> Result<Projec
         .get("schema")
         .and_then(str_of)
         .context("CBOM input has no schema string")?;
-    count_rows(value, limits)?;
     match schema {
-        SCHEMA_INVENTORY_V1 => convert_inventory(value),
-        SCHEMA_PROFILE_V3 | SCHEMA_PROFILE_V2 => convert_profile(value, schema),
+        SCHEMA_INVENTORY_V1 => {
+            crate::inventory_diff::input::count_inventory_rows(value, limits)?;
+            convert_inventory(value)
+        }
+        SCHEMA_PROFILE_V3 | SCHEMA_PROFILE_V2 => {
+            count_rows(value, limits)?;
+            convert_profile(value, schema)
+        }
         SCHEMA_PROFILE_V3_METRICS => anyhow::bail!(
             "unsupported CBOM input schema: {SCHEMA_PROFILE_V3_METRICS}: metrics output has no mechanism rows; capture without `--mode metrics`"
         ),

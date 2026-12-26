@@ -25,6 +25,25 @@ fn byte_and_row_bounds_include_exact_boundary() {
     );
 }
 
+/// 1.20: rows p11scope itself writes count in both offline readers.
+/// A file cbom refuses for its size must not pass diff: instances and
+/// semantic edges share the one row bound through the common count.
+#[test]
+fn additive_instance_rows_count_toward_the_shared_row_bound() {
+    let mut v = fixture();
+    v["instances"] = Value::Array(vec![json!({"instance": "i0"}); 10]);
+    v["semantic_edges"] = Value::Array(vec![json!({"instance": "i0"}); 10]);
+    // The fixture alone is 4 rows; 20 additive rows exceed a bound of 10.
+    let limits = InputLimits {
+        rows: 10,
+        ..InputLimits::default()
+    };
+    let error = parse_with_limits(&bytes(&v), limits)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("row limit"), "{error}");
+}
+
 #[test]
 fn decoded_string_and_key_bounds_cover_unknown_fields() {
     for (key, value) in [("extra", json!("éééé")), ("éééé", json!(0))] {

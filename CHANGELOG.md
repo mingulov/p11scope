@@ -316,6 +316,11 @@ versioned separately and are opaque, exact dispatch keys.
 - `profile`, `trace`, `run` and `inventory` no longer write a file named after
   a flag: an output path beginning with a dash is refused, `-` alone keeps its
   meaning, and `./--quiet` still works.
+- `inventory diff` and `inventory cbom` now refuse an oversized file at the
+  same row count, covering every row array p11scope writes (callers, modules,
+  edges, instances, semantic edges, gaps and the folded, key and provider
+  rows); before, a file with many instance rows passed the first reader and
+  was refused by the second.
 
 ## [0.8.2] - 2026-12-25
 

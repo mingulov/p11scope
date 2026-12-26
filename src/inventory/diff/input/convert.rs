@@ -161,17 +161,7 @@ pub(super) fn convert_snapshot(value: &Value, limits: InputLimits) -> Result<Sna
         crate::render::render_found_schema(&schema),
         diff_schema_remedy(&schema),
     );
-    let mut rows = 0usize;
-    for key in ["callers", "modules", "edges", "gaps"] {
-        rows = rows
-            .checked_add(root.array(key)?.len())
-            .context("inventory row limit overflow")?;
-    }
-    ensure!(
-        rows <= limits.rows,
-        "inventory row limit exceeded ({})",
-        limits.rows
-    );
+    super::count_inventory_rows(value, limits)?;
     let mut caller_ids = BTreeMap::new();
     let mut callers = Vec::new();
     for (i, v) in root.array("callers")?.iter().enumerate() {

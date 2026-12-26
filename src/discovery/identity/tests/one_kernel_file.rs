@@ -223,6 +223,43 @@
         assert_eq!(pass.pinned().map(|it| it.key).collect::<Vec<_>>(), [key]);
     }
 
+    /// Kernels before 6.8 show the number of the file below an overlay in maps,
+    /// not the one that `stat` shows for the path that was named. A report has
+    /// the one from maps, though the named path was opened first.
+    #[test]
+    fn a_file_named_in_advance_is_reported_under_the_number_that_maps_show() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let dir = tempfile::tempdir().unwrap();
+        let (stat, maps) = (overlay(102), overlay(22));
+        let one = |key: ObjectKey, named: bool| {
+            let mut pinned = two_real_files(&dir, [stat, maps]);
+            pinned.by_id.retain(|_, entry| entry.raw.key == key);
+            pinned.raw_to_id.retain(|raw, _| raw.key == key);
+            if named {
+                pinned.raw_ownership.clear();
+                pinned.raw_to_id.clear();
+                let (id, entry) = pinned.by_id.iter_mut().next().unwrap();
+                entry.raw = RawObjectInstance::manifest(key, entry.path.clone()).unwrap();
+                entry.probed_maps_key = Some(maps);
+                pinned.raw_to_id.insert(entry.raw.clone(), *id);
+            }
+            fold_newly_opened(&mut pinned);
+            pinned
+        };
+        let named = one(stat, true);
+        let id = named.pinned().next().unwrap().id;
+        assert_eq!(named.reported_key(id), Some(maps), "before any program");
+        // Twice: the program that has the library ends, and another one comes.
+        for _ in 0..2 {
+            let pass = one(maps, false);
+            let shown: Vec<_> = pass.pinned().map(|it| (it.id, it.key)).collect();
+            assert_eq!(shown.iter().map(|it| it.1).collect::<Vec<_>>(), [maps]);
+            assert_eq!(pass.reported_key(shown[0].0), Some(maps));
+            assert_eq!(named.reported_key(id), Some(maps));
+            assert!(pass.exactly_matches(shown[0].0, &named, id));
+        }
+    }
+
     /// One file that was named in advance by two paths, as for two containers.
     /// The paths are links, so that another file there leaves the old one alone.
     fn named_by_two_paths(dir: &tempfile::TempDir) -> (PinnedObjects, PinnedObjectId, [String; 2]) {

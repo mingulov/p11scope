@@ -107,6 +107,18 @@ impl Name {
             .into_iter()
             .flatten()
     }
+
+    /// Whether the key of this name is the one that maps show. Kernels before
+    /// 6.8 show the number of the file below an overlay there, so a path that
+    /// was named to p11scope has another one, or one that is not proven.
+    fn key_is_in_maps(&self) -> bool {
+        !self.probed_maps_unproven && self.probed_maps_key.is_none_or(|key| key == self.raw.key)
+    }
+
+    /// The device and inode for reports, which name a file as maps do.
+    fn reported_key(&self) -> ObjectKey {
+        self.probed_maps_key.unwrap_or(self.raw.key)
+    }
 }
 
 /// All names of an object that has more than one, its present one included.
@@ -117,6 +129,8 @@ pub(crate) struct Names(Arc<Known>);
 
 #[derive(Debug, Default)]
 struct Known {
+    /// The object goes by the first one that stands. Names with a key that maps
+    /// show come before the others: reports and programs are matched by it.
     names: Mutex<Vec<Name>>,
     /// The name the file was first known by, also when nobody uses it any more.
     /// Module numbers, counts and hooks go by it, so they stay when the
@@ -189,9 +203,14 @@ impl Names {
         let is_first = self.0.first.get() == Some(&first());
         let mut list = self.list();
         if !list.iter().any(|known| known.same_as(&name)) {
-            // It was dropped in between, and is found again.
-            let at = if is_first { 0 } else { list.len() };
-            list.insert(at, name);
+            let in_maps = list.iter().take_while(|it| it.key_is_in_maps()).count();
+            let (start, end) = if name.key_is_in_maps() {
+                (0, in_maps)
+            } else {
+                (in_maps, list.len())
+            };
+            // The first name was dropped in between, and is found again.
+            list.insert(if is_first { start } else { end }, name);
         }
     }
 
@@ -408,7 +427,12 @@ impl PinnedObjects {
             .names
             .on_an_overlay()
             .then(|| entry.names.first_standing());
-        Some(first.flatten().map_or(entry.raw.key, |name| name.raw.key))
+        Some(
+            first
+                .flatten()
+                .unwrap_or_else(|| Name::of(entry))
+                .reported_key(),
+        )
     }
 
     /// Takes `key` from the objects that have another name: another file, or a

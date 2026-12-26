@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Pre-arm identity tests for the inventory lane: a failed terminal
 //! held-fd recheck is unproven identity, which ends that object's armed
 //! watch `scope_uncertain` at its arm bound and never rides a stop or a

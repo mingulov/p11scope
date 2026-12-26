@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! The row key of an opened file from the mount table: the device of the
 //! mount it was opened through, with the inode number of `fstat`.

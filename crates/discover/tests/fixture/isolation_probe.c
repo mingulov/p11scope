@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Isolation probe fixture: the constructor probes accesses the isolated
  * profile fences (AF_INET socket creation, file creation beside the provider,
  * overwrite of a test-owned sibling) and reports each as a stderr marker,

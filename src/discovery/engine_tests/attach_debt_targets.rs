@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Which exact hooks a closed or failed apply owes, and to which view: the
 //! publisher of a hook and the file it lives in are separate identities.
 

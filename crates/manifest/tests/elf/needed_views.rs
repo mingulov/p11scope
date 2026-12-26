@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Split-view DT_NEEDED pins: contiguous names refuse when the
 //! section and dynamic-segment string views disagree.
 use super::*;

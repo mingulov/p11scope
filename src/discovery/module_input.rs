@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The `--module` inputs, for every capture command: the file each one
 //! leads to, what the scans saw of it, and what to say when no process
 //! uses it.

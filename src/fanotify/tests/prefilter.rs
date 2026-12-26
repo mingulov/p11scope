@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Fanotify learn-drain tests (entry-point pre-filter): the loader
 //! never bounds a symbol name by `DT_STRSZ`, so the pre-filter's
 //! certain negative needs every reachable name inside the span.

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Every call the kernel counted for a process is in its row, the first one
 //! included; only calls already counted elsewhere are left out.
 use super::tests::{NativeScene, watched_native_with_setup, watched_native_with_setup_prepared};

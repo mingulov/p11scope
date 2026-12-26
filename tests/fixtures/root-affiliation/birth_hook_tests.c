@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Real typed birth hook calls real root propagation and identity helpers. */
 #include "root_affiliation.c"
 #include "image_identity.c"

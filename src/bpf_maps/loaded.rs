@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The loaded BPF object and the two views of its maps. The object is
 //! private to this file: a map comes out of it only for a [`Key`], and
 //! `keys` makes a key only in the map's home. Everybody else gets a

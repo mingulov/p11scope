@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/plan/merge.rs
 //! Targets claimed by several discovered objects whose slot shape would depend
 //! on which of them is admitted.

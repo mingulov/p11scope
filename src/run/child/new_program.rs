@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Whether `/proc` shows the program that the owned child was released into.
 //!
 //! The end of the close-on-exec pipe says that an exec is under way, not that

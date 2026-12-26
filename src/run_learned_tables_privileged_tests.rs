@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Live cell for default-`run` table learning on getter-only
 //! providers: `tests/fixtures/run-learned-tables/provider.c` builds a
 //! kryoptic-shaped shared object (only C_GetFunctionList,

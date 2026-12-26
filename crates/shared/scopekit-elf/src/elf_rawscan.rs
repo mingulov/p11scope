@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Raw-scan facts from bytes, ranged reads, or one bounded
 //! positional pass: the exports witness plus the structural
 //! metadata the memory scan excludes. the crate root re-exports the

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /*
  * keymeta-size-probe: run real RSA signs against a SoftHSM token and print
  * the observed (mechanism, signature length) pairs, one JSON object per

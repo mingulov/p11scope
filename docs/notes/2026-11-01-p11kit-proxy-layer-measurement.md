@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # p11-kit proxy-layer coverage measurement (2026-11-01)
 
 p11-kit admission measurements, task 3. Measurement only; the 512 / 8192 /

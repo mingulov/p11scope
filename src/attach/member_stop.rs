@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Run-tree first-map stop hooks: the standalone member-stop object
 //! (`crates/ebpf/native/member_stop.c`) for an owned `run` on its cgroup
 //! scope, whatever the pause policy. The first time a run member maps an executable

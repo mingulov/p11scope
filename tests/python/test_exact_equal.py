@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Unit tests for the checker's type-strict equality helper.
 
 exact_equal must accept exactly the JSON-identical pairs and refuse

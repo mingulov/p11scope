@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Judge one provider-matrix cell (scripts/ci/provider-matrix-cell.sh).
 
 The cell runs the pinned pkcs11-check suite (or a pkcs11-tool probe for

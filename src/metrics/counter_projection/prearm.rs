@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Terminal evidence for the pre-arm watch, independent of display fallbacks.
 
 use super::{CaptureData, CaptureSnapshot, KernelEvidence, SlotReport};

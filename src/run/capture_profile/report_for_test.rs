@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Test route: publishes the report of a live engine and session through the
 //! terminal publisher of `profile`, so that a cell which drives discovery by
 //! hand judges the same file a user gets.

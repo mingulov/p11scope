@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! Lowercase hex rendering of digest bytes, verbatim from the in-tree
 //! `hex`: two hex digits per byte, no prefix, empty in means empty out. And a

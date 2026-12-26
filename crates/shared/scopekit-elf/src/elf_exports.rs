@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Exports answers: the shared dynsym walk, proven function
 //! starts, bounded export facts, and needed libraries — from whole
 //! bytes, retained prefixes, or scattered positioned reads.

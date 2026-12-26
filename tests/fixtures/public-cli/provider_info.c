@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* provider_info: single-process SoftHSM info-call workload for the
  * `inventory-provider-info-pid` public cell (`inventory --pid --capture
  * native --provider-info -o`).

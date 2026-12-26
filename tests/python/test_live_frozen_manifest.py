@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Frozen campaign parameters bind by equality, never by shape.
 
 bind_manifest claims "nothing here trusts the manifest text" but checks

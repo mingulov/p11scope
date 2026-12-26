@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Playwright flows for the G33 attach-drive cells.
 
 Each factory returns a ``flow(page, context) -> dict`` callable for

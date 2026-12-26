@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """The Rocky public-CLI judge runs the uniform gate plus the F1 record carve-out.
 
 scripts/ci/judge-rocky-public-cli.py judges the Rocky vendor-kernel leg,

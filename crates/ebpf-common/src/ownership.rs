@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: crates/ebpf-common/src/lib.rs
 //!
 //! Thread owners, image and instance identity, START rows and event records.

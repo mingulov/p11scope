@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* A statically linked application with an embedded PKCS#11 provider and
  * no PKCS#11 dynamic exports (no .so, no dlopen, no .dynsym getter).
  *

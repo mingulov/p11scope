@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Independent per-ring cross-check accounting: the kernel counts every
 //! record it submits (`produced`) and every reservation the ring refused
 //! (`dropped`); userspace counts every record its drain takes off the ring

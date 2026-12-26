@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # fips-double-count-cell.sh P11SCOPE OUTDIR: NSS FIPS single-count cell.
 #
 # Lane v081-fips-double-count acceptance, run by the controller on Fedora

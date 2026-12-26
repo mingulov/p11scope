@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Hash-authority decoys: malformed hash tables must never bound the
 //! runtime extent behind an authoritative negative, and valid hash
 //! tables must prove the providers they describe.

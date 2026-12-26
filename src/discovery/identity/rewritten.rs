@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! A provider file whose bytes changed under its open pin. The key is refused
 //! like every other collision; that it is one file, and not two that share a
 //! device and inode, is what lets the engine read it again later.

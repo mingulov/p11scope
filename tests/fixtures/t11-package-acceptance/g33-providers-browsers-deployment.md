@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # G33 runbook — real providers, browsers, deployment, concrete kernel lanes
 
 No browser dependency is added to mandatory hosted CI. Base `fabbb0a4`.

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/output.rs
 //! What needs the program: its option, its names, its event log. The rest is
 //! tested in `scopekit-resultfile`.

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 #include "image_identity.h"
 /* A weak declaration makes the pre-implementation test fail at the actual
  * missing helper assertion, without a link-error masquerading as runtime RED. */

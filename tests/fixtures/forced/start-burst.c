@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* start-burst PROGRAM MILLISECONDS PAUSE_US CPU PRIORITY: start PROGRAM
  * again and again, pinned to CPU. With a real-time PRIORITY above 0 each wake
  * interrupts a program start of the others on that CPU, which is how a hook

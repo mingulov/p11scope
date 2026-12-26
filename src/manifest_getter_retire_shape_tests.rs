@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Evidence-shape tests for the getter cells' retire classifier and
 //! pinned oracle: non-string causes/skips are malformed, never
 //! silently dropped, and the pinned oracle refuses the full retire

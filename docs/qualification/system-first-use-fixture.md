@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # First-use workload fixture and physical custody
 
 `tests/fixtures/system-first-use.c` supplies a private LP64 provider and

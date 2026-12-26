@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/inventory_count_eligibility.rs
 //!
 //! Count ownership: causes, memory rows and test censuses.

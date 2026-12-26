@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Rules of the BPF programs, read from the objects the product embeds: no
 //! count is added without an atomic, a lost record is counted in its own cell,
 //! no info row outlives its thread, a return retires its START, and an info

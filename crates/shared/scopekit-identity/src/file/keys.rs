@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! Typed file keys: [`StatFileId`] and [`KernelFileId`], beside the
 //! key of a maps row ([`ObjectKey`], owned by the maps parser).

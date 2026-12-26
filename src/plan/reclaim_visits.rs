@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Counts the targets the reclaim accounting visits, so a test can bound the
 //! work without a clock, and lets a differential test build the same plan from
 //! every scan with the key-by-key accounting kept in the tests.

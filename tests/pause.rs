@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! `--pause never|auto|always` as an operator sees it, through the same one
 //! public facade (`p11scope::run_owned`). The coordinator itself — its clock,
 //! its maps, its drains, its owner guard and its injected actions — is

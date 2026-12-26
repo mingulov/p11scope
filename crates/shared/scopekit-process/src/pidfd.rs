@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 use super::*;
 use scopekit_heldfile::{TRANSIENT_PROBE_RETRIES, is_transient_probe_error};

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Semantic state machine: turns a stream of completed `Event`s into
 //! meaning — mechanisms, session lifecycle, logins, per-function counts —
 //! while pseudonymizing every session handle as it is consumed. Raw

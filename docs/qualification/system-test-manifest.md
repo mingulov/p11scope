@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # System acceptance manifest v1
 
 `tests/fixtures/system-qualification/system-test-manifest.json` is the

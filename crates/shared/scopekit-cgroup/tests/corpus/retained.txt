@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # case: retained — verbatim backend wiring over stub pins => sample outcome (oracle-backed).
 # mode=path pin=<alive|exited|unknown> file=<present:<esc>|missing|dir|noperm> cancel=<never|before> dl=<far|past>
 # mode=script pin=.. d1/d2=<esc> open1/open2=<ok|fail> cancel=.. dl=..

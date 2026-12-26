@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/inventory/semantics/joint/machine.rs
 //! The idle phase (absence scan, stream void, first collection) and the two
 //! resumable void phases that follow it.

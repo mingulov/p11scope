@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Layer-1 exhaustive interleaving model of the loader-gate v2 protocol.
 //!
 //! One slot; each shared access is one atomic step; every interleaving is

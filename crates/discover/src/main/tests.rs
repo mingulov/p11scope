@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: crates/discover/src/main.rs
 use super::{
     close_inherited_descriptors_with, collect_proc_fd_snapshot, write_private_atomically_with,

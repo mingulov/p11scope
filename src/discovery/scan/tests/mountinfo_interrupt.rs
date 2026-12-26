@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Sequential-reader robustness for the table readers: a hostile fd
 //! that reports `Interrupted` forever must fail the mount-table
 //! read (an unbounded probe cannot see the stall), and a lying fd

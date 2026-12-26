@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Scattered (ranged) ELF proofs: the same verdicts as the contiguous
 //! prefix proof, from positioned reads at the tables' offsets instead
 //! of a leading prefix. The bound is on memory, never on file offset:

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # Known limitations
 
 v0.8.2, a fix release over v0.8.1, fixes KI-44, KI-54 and most of

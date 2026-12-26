@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/engine/publish.rs
 //! The filed skips: one record lives in the counters, in the plan and in
 //! the published history, so filing and withdrawing it is done here only.

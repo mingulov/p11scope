@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Load-edge tests: every extent the agreement and resolution
 //! proofs read (symbol table, `[DT_STRTAB, +DT_STRSZ)`, the chosen
 //! hash span of either style) must lie whole inside one load's

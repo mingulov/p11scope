@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Recorded change-detector shapes: `pin <ino> <size> <ctime_sec>
 # <ctime_nsec> <fs> <provenance...>` round-trips through Pin, and
 # `rotation <ino> <size> <sec0> <nsec0> <sec1> <nsec1> <provenance...>`

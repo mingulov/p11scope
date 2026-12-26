@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # static-embed-cell.sh P11SCOPE OUTDIR: one kryoptic static-embed cell.
 # Drives a program with kryoptic statically linked (no dlopenable
 # module): the program self-tests through its embedded table (printing

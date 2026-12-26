@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Table-driven qualification suite for scripts/ci/joint_stop_verdict.py.
 
 The Joint linked-stop cell prints one verdict record built from its own

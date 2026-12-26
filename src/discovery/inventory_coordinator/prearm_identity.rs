@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Held-fd identity of the inventory lane's pre-arm watched objects: one
 //! recheck per watched object, the changes it detected, and the
 //! `scope_uncertain` end of a watch whose identity the recheck could not

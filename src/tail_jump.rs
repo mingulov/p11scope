@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Tail-jump wrapper detection (v081, kryoptic F-R6-1).
 //!
 //! A tail-jump wrapper (kryoptic's exported `C_GetInterface`,

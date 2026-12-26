@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Strict outer-layer cells for `p11scope run` under default flags.
 
 B1/B2 shapes: pkcs11-tool pointed at OpenSC pkcs11-spy, with the spy

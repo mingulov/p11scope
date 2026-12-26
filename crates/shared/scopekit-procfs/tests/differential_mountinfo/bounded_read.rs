@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Bounded-read differential rows: interrupt/error/storm/clamp readers
 //! against the frozen `oracle_read` pass loop (`super`). Split out of
 //! `differential_mountinfo.rs` so the suite stays under its size cap.

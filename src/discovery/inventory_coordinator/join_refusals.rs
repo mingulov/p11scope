@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/inventory_coordinator.rs
 //! Test-only record of every refused generation join, per caller. The
 //! published row counts refusals without naming a caller, so a test could not

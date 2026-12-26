@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Which user namespace this observer runs in.
 //!
 //! BPF (`PROG_LOAD`, `MAP_CREATE`, `BPF_LINK_CREATE` for uprobes) checks

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Chosen-table, budget, and reason pins for the export proof:
 //! the whitelist counts, the loader-chosen hash table alone
 //! carries extent and resolution, chain walks batch under one

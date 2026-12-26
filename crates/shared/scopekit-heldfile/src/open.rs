@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! Safe opens of regular files, ported from the in-tree `open_regular` and
 //! `open_object`: pin the pathname with `O_PATH` (never invoking

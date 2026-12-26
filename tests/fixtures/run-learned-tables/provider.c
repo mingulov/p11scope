@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* A kryoptic-shaped PKCS#11 provider: a shared object exporting only the
  * three getters (C_GetFunctionList, C_GetInterface,
  * C_GetInterfaceList). Every table function is hidden (default-hidden

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! One bounded read of an already-opened ELF, retained for every
 //! later query: parse, classify, translate, and the snapshot type's
 //! constructors and walks. the crate root re-exports the shared

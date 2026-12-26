@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # shellcheck shell=bash disable=SC2034  # sourced interface: p11kit-managed.env and p11kit-unmanaged.env
 # Shared setup for the p11-kit aggregating-proxy rows: serve one task-dir
 # SoftHSM token to the real p11-kit-proxy through a private user config

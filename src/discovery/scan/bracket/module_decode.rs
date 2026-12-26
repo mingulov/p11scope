@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/scan/bracket.rs
 //! Decoding one module's tables and interfaces from the target's memory, and
 //! staging the cursor the next pass resumes from.

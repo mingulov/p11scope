@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Explicit privileged checks over real maps and the production self-probe.
 //!
 //! Build with ordinary Cargo, then run the resulting test executable with

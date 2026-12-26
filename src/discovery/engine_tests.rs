@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 use super::session_fixture::ScriptedSession;
 use super::*;
 use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};

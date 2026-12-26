@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Nest-verify driver: scripted nested-verify calls over the fixture.
  *
  * Usage: nest-verify-driver PROVIDER SETTLE_MS N_VERIFY POST_MS

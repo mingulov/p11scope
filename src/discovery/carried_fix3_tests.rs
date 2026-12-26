@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! v072 carried-view-ids fix3/fix4/fix5: killing tests for the blocking
 //! review classes (absence-proof walk arm, table-specific interface
 //! coverage, INV-2 charging, watch continuation, pin reclaim), the fix4

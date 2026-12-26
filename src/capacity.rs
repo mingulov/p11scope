@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Capacity budgets: the endpoint and caller budgets, the host-scaled
 //! Detailed slot sizing and component accounting, and the identity-ticket policy. Every limit here
 //! references the constant or control that actually enforces it, and every

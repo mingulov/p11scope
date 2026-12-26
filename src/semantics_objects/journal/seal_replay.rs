@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Original call and effect positions from one actual conversion/settlement.
 
 use super::{ConsumptionOrdinal, JournalAdapter, SealSuccess, SealedCall, SealedObjectPrefix};

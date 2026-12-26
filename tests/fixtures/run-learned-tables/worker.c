@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* A short-lived pkcs11-check-shaped worker: dlopens the provider,
  * negotiates the 3.0 interface through C_GetInterfaceList +
  * C_GetInterface (like the kryoptic/haskoki matrix legs), calls

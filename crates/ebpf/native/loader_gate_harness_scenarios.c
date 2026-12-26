@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Scenarios that need no hold. Included by loader_gate_harness.c. */
 
 /* Healthy twin: a generation-1 adapter token admits and resolves. */

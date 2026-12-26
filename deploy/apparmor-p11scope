@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # AppArmor profile for the p11scope observer container (least privilege).
 # Base: the Docker default profile as enforced by Docker 29.8.1, i.e.
 # moby/profiles/apparmor @ 61eaf32614c7 (Apache-2.0; the exact dep in

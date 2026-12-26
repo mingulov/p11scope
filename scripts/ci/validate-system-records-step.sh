@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Validate the four required system-scope capture records (extracted from
 # the privileged-e2e job). Runs only under scripts/ci/run-private.sh: it
 # reads capture evidence, so its stdio must stay inside the wrapper.

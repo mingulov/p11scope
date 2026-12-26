@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Assemble public release assets from receipts (extracted from the
 # release-preview job). Runs only under scripts/ci/run-private.sh: it
 # reads release receipts, so its stdio must stay inside the wrapper.

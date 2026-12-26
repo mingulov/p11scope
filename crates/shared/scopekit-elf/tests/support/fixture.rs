@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Shared ELF fixture builders for the scopekit-elf suites and the
 //! scratch oracle capture. Deliberately dependency-free (`std` only) so
 //! this file compiles unchanged both here (`#[path]` include) and in

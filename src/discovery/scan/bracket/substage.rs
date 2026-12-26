@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/scan/bracket.rs
 //! Sub-stage wall time inside one member scan, accumulated per
 //! thread only while `P11SCOPE_STAGE_TIMINGS=1` (the same gate as

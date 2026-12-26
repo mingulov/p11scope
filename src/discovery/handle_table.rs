@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! One bounded library-handle table per lane: every retained library
 //! fd files through the single `acquire()`, so `held <= len() <= cap`
 //! holds per table by construction instead of by per-site convention.

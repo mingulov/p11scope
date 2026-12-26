@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test: the ported walk and leaf sampler against the recorded
 //! oracle outcomes (`tests/corpus/walk_trees.txt`, captured from the real
 //! `next_candidates`/`sample_members`; see `ORACLE.md`).

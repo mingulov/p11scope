@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Our own rights and what to advise when one is missing: the one answer
 //! every command gives. The same missing right reads the same in doctor, a
 //! scan, an inventory and a capture, and the advice fits the place we run

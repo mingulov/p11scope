@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Run-tree first-map stop service (engine side): the kernel half
 //! (`attach::member_stop`) stops a member at its first uncleared
 //! executable mapping and leaves one pending row per stopped member.

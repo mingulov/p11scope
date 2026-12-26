@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 name: split-proof
 # The config build matrix: the ci.yml lint commands plus one cargo check
 # per Cargo feature. Pushes to split/** and task/** run only this

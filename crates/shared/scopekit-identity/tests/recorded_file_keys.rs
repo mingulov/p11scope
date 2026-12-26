@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! `scopekit_identity::file::{keys, change}` on recorded numbers
 //! (`corpus/file_keys.txt`, `corpus/file_change.txt`: live btrfs and tmpfs

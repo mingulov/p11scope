@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test: the ported membership parser against the recorded
 //! oracle outcomes (`tests/corpus/membership.txt`, captured from the real
 //! `parse_cgroup_membership` at base; see `ORACLE.md`).

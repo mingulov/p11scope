@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Bounded `/proc` readers and strict byte parsers.
 //!
 //! The one owner of `/proc` parsing for p11scope: opening and reading

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 // Rebuild work: the plan is the one the key-by-key accounting builds from
 // every scan, and the work grows with the distinct targets only.
 

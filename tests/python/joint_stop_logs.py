@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Joint linked-stop cell logs: verdict records in real libtest framing.
 
 Shared by test_joint_stop_verdict.py (the table), test_ci_stop_races.py

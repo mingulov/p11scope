@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* In-place downgrade (A′) tight-loop fixture. Build once as a DSO and once
  * as its owned driver. The driver runs scripted C_Initialize bursts; one
  * call per burst gates inside the provider so the test can downgrade the

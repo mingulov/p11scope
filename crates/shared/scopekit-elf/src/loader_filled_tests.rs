@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Every relocation form, before, during and after the loader's work, over
 //! one hand-built file: `[words]` at link address [`DATA`].
 use super::*;

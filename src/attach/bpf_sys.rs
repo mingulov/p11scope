@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The one raw `bpf(2)` entry of the app, and the one place that knows its
 //! command, map-type and flag numbers (`linux/bpf.h`). aya's own calls do
 //! not pass here; `scopekit-uprobe-multi` keeps its own.

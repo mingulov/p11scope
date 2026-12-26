@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! O2c deferred-arm site tracing and attribution-ledger counts.
 
 use super::super::loader_arm::outcome::deferred_arm_attribution;

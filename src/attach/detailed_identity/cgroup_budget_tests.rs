@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Cgroup trace ticket-budget class: read exhaustion must resume on the
 //! next pass, never park a process for its 60 s registration lease.
 //! Deterministic failures (oversize path, dead process, a sample that

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Which words of a mapped file the dynamic loader fills in, and whether a
 //! copy of them read from a process already holds the loader's values. Until
 //! it does, the words are link-time numbers: they name nothing in the

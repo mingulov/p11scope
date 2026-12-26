@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Shared Task 7 INFO record layout and read lists (spec §17).
 //!
 //! The 176-byte inventory info record is a 48-byte [`InfoHeader`]

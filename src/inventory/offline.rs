@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The command shell of the offline inventory commands (`diff` and `cbom`):
 //! the stdout transport, the sanitized error, and the `-o` publication with
 //! its refusal to replace an input.

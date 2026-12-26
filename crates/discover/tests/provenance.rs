@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! An unrelated executable mapping must not erase useful provider observations.
 
 use p11scope_discover::manifest::{Manifest, Resolution, SurfaceSource};

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Stub-pool provider fixture: every getter call mints a fresh heap table
  * whose slots point at per-mint stub functions, like the p11-kit
  * proxy/client managed-slot dispatch (p11-kit 0.26 builds interface

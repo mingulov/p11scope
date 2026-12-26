@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Userspace half of v0.8.0 keymeta Task 7 (spec §17): 176-byte INFO
 //! record decode, padded-string parsing, the (module, caller,
 //! slot[, mechanism]) join and the section-version-8 projection

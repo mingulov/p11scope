@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Physical retirement and reselection of global static points.
 
 use super::pid_continuity::{AttachRound, PhysicalGapSummary, RegistrationId, current_pair};

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 // The provider file whose tables lie apart, for `scattered.rs`.
 
 /// One open's proof under a fresh meter (the spend is tallied, unused).

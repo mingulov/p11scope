@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Recorded file-key shapes: one record per line, `#` comments.
 # `stat <dev_word> <ino> <fs> <provenance...>`: fstat (st_dev, st_ino).
 # `makedev <major> <minor> <ino> <fs> <provenance...>`: st_dev built live

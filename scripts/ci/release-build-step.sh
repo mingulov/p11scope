@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Release build-and-assemble lane body for CI package jobs.
 #
 # usage: release-build-step.sh EVIDENCE_DIR CAPTURE_MODE PUBLIC_SUBDIR

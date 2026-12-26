@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/attach/inventory/capture/tests.rs
 //! Health-assessment contracts: counter rises regress once,
 //! unreadable health is unproven but never sticky, and owner

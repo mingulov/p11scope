@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """The module-only CLI executor scripts: exact cells, judging, exits.
 
 tests/module_only_cli.rs holds the 5 module-only cells; scripts/ci/run-module-only-cli.sh

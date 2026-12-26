@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test: the ported endpoint engine against the recorded oracle
 //! outcomes (`tests/corpus/acquire.txt`, captured from the real
 //! `acquire_endpoint_sample` over scripted sources; see `ORACLE.md`).

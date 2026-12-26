@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The identify budget charges each distinct object once: a provider
 //! larger than a twenty-fifth of the cap still discovers, because its
 //! re-reads stream without a second debit.

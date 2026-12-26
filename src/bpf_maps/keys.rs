@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Who may reach which BPF map. `map_key!("NAME")` compiles only in the home
 //! of the map: the file or directory `HOMES` names. The key itself is private
 //! to that home as long as it keeps the constant to itself.

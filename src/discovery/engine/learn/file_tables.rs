@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Function tables read from a provider file itself, for files that were
 //! learned while the capture runs and for files the operator named. They join
 //! the tables learned from short-lived processes, so the functions behind them

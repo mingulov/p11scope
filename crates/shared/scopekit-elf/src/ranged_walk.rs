@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Walks over fetched ranges: export matching, defined-symbol
 //! lookup, the section/dynamic agreement, and the ranged
 //! `DT_NEEDED` read. The walks mirror `object`'s section-driven

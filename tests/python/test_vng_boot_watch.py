@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """The vng boot watchdog: KVM pre-flight, silent-hang trip, passthrough.
 
 Drives scripts/ci/vng-boot-watch.sh directly with stub children (no KVM,

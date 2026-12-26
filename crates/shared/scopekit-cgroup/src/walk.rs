@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Bounded, retained-root cgroup candidate discovery and fresh leaf sampling.
 //!
 //! Port of `src/scope/inventory_cgroup.rs` at base `656260c35`. Candidates

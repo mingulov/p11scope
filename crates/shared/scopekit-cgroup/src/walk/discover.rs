@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Candidate discovery passes over the retained root.
 //!
 //! Port of the discovery section of `src/scope/inventory_cgroup.rs`.

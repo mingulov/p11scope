@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 // The report's fields and the v3 schema's properties, both ways.
 
 /// A layer that builds its table at run time gives counts only: the report

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Metered I/O primitives: one admitted unit per native call.
 //!
 //! Port of `src/process/metered_io.rs`. Each primitive asks `admit()`

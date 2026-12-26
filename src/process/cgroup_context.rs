@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Retained-[`ProcPin`](super::ProcPin) backend for caller cgroup sampling.
 //!
 //! This backend borrows already-held custody — the caller's [`ProcPin`] over

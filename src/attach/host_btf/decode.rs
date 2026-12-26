@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The one reader of raw BTF bytes: header, sections, strings and type
 //! records (`linux/btf.h`). aya resolves types by name and kind but exposes
 //! no member or parameter list, so exact checks need the wire format. Pure

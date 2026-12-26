@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! v0.8.0 keymeta inference engine (userspace only): mechanism family
 //! (§4), family/established compatibility (§4.5) and length-to-size
 //! classification (§5.2). Pure tables over already-captured mechanism

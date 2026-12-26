@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The function tables that a provider file holds in its own data. Most of
 //! what the loader writes into them follows from the file and the load
 //! address. So the file is read as if it were mapped at an address where

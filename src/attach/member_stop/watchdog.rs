@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Member-stop watchdog: a small process outside the run cgroup that
 //! resumes the run's stopped members when the observer dies without its
 //! cleanup (`SIGKILL`, `abort`, an OOM kill). The observer holds the

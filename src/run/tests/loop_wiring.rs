@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Rules of the capture loops and the owned handoff that read the source,
 //! because only a live BPF session runs these paths and nothing else holds
 //! them. Breaking one loses captured data, delays a stop or publishes a false

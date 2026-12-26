@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! A burst of calls right before the end of a program, as when Firefox
 //! closes. The kernel counts them; they reach the program's row only if
 //! p11scope still reads and places them after the program has gone.

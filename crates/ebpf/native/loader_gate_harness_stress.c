@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Lifecycle stress. Included by loader_gate_harness.c. */
 
 /* 4.5 stress-lifecycle: T hitter threads loop over S slots doing hits

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Which process or thread one `stat` record names, and how far it has come.
 
 use scopekit_procfs::stat::{PF_EXITING, parse_stat};

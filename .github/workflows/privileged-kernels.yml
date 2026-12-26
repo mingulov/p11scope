@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 name: privileged-kernels
 # The command-line cells and the BPF load checks on every supported kernel
 # (called by privileged-tests.yml). Two runners at most.

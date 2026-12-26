@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Typed loader-transaction outcomes (lane v072-capture-handback fix2, owner
 //! rule 22:15). Every fallible step of per-process loader work (scan, pin,
 //! candidate, apply, re-pin, catch-up, fallback) flows through

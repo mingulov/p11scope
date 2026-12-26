@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* T-L2c token-keyed loader gate, single-word row protocol (v2; see
  * loader_gate.h). One BPF-owned 64-bit word per row, (generation <<
  * 32) | code; admit, retire, reclaim and reuse are each one whole-word

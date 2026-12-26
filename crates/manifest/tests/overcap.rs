@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Over-cap reads against a moving file: a rewrite refuses as torn,
 //! growth that settles keeps its prefix proof, perpetual motion
 //! refuses — the closing pin re-validates the retained head.

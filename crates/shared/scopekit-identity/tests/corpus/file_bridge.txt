@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Recorded bridge shapes: the maps-key bridge, the retain and
 # overlay gates, single-range verdicts and fallback triggers.
 # Magics are hex (`none` = unreadable statfs); `true`/`false` is the

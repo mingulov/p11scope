@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Typed observer-fatal errors: the only error type the capture loop exit
 //! accepts (lane v072-capture-handback fix2, owner rule 22:15). A fatal names
 //! the observer-wide site that raised it (BPF load/attach, ring setup, output

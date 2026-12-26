@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Run-tree first-map stop. Standalone object loaded only by an owned
  * `run` on its cgroup scope, whatever the pause policy. The hook reads
  * kernel VMA/file metadata only (VM_EXEC, the mapping's range, the

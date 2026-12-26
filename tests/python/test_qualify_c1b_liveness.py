@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Liveness reckoning in the C1b cell judge (lane v072-live-misses, miss 1).
 
 A fixture caller that exits between its READY line and the inventory pass

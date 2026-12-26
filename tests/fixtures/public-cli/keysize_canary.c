@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* keysize_canary: Task 4 privacy canary workload for --key-sizes.
  *
  * usage: keysize_canary MODULE GATE PIN LABEL

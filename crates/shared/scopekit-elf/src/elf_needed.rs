@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! DT_NEEDED answers: the section walk, the loader's PT_DYNAMIC
 //! view, and the agreement gate, whole-bytes and scattered.
 

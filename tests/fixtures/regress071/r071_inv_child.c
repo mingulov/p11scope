@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* r071_inv_child: map the provider, sleep WAIT_S so scan admission can
  * bind the mapping BEFORE any call, then C_Initialize, one
  * C_GetSlotList, K counted call rounds, C_Finalize, print COUNTS,

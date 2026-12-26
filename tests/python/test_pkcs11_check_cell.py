@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Contract for the pkcs11-check CI cell (scripts/ci/pkcs11-check-cell.sh).
 
 The cell runs the pinned pkcs11-check suite against SoftHSM in three legs

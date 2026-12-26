@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! What `--module` says when the named file is not the one in use: two
 //! copies of a small provider with one file name in two folders, and a
 //! path through a symlink. Scan-only capture of an owned process, so no

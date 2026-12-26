@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Per-edge semantic reducer (S1): mechanism/operation context.
 //!
 //! One [`EdgeSemantics`] per inventory edge turns that edge's completed

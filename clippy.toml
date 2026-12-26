@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 #
 # Jobs with one owner each. (stdout is not listed: it is the report's
 # own channel, written by each report writer; print!/println! are refused.) The shipped app (src/lib.rs, src/main.rs)

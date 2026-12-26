@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Script the map reads feeding a pre-arm close, retaining the real gap records.
 
 use super::{CaptureCollection, CaptureSnapshot, ConsumerFixture, KernelEvidence, SlotStats};

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! Source size check. A Rust file passes when it has at most 1,000 lines.
 //! A file of 1,001 to 2,000 lines passes only when one of its first five

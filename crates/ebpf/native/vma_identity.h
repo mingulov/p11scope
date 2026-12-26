@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 #ifndef P11SCOPE_VMA_IDENTITY_H
 #define P11SCOPE_VMA_IDENTITY_H
 

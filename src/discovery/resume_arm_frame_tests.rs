@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Deferred-arm resume across frames: a queued intent keeps a quiet
 //! multi-process frame awake, a stride export skipped after additions
 //! closed is requested on the tick's early returns, and one skipped

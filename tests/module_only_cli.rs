@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! `--module-only` CLI cells: profile pins exactly the listed provider
 //! file and scans nothing, yet a workload that loads the listed file
 //! is counted exactly (ledger-equal counts, `unobserved_windows: []`,

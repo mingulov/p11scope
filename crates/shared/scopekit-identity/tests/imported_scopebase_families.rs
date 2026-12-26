@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Scopebase family mapping for lane X1 (identity `file`).
 //!
 //! Provenance: `github.com/mingulov/scopebase` commit

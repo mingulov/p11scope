@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Exact evidence oracles shared by the canonical live capture lanes."""
 
 import copy
@@ -786,7 +786,7 @@ def matrix_fixture_path():
 # MATRIX_FIXTURE_PATCHES entries with reasons instead of silently
 # re-pinning. Any unlisted byte difference fails loudly.
 MATRIX_FIXTURE_PINNED = rb"""/* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Function-table ABI fixture. Names come from the shared Rust field arrays;
  * this file supplies only the published slot counts and pointer mechanics. */
 #include <stddef.h>

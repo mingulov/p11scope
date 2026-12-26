@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Parsers of the small `/proc` files that describe the host or this
 //! process as a whole: `meminfo`, `smaps_rollup` and `timens_offsets`, which the caller reads, and the reader of this
 //! process's LSM attribute.

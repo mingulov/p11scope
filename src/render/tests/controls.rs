@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Control-character rendering twins.
 use super::*;
 /// Task 11 fix round 2 (csf_b8067e3 sibling): the C1 range — the raw 8-bit

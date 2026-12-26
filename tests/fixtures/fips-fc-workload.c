@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* NSS FIPS double-count cell workload (v081-fips-double-count).
  * Usage: fips-fc-workload MODULE GETLIST DBDIR PWFILE SIGNS [SETTLE_SECONDS [TOLERATE]]
  *

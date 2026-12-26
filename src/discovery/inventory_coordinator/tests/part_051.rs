@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 /// One pass over this process, with `late` hooks drained between the end
 /// of the collection and its apply and `early` ones before that end; then

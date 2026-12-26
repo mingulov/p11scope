@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! STAGED: no production caller; activation obligations in the internal staged-registry plan.
 //! Staged T-L3 Engine acknowledgement for loader lifetimes (packet 6.09b).
 //!

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* LP64-only owned fixture, built three ways: -DCOUNTER_BANK_GROWTH_PROVIDER
  * gives the provider, -DCPU_FAIL_INTERPOSER gives the LD_PRELOAD CPU-failure
  * harness, otherwise build the dlopen/pthread driver with -ldl -pthread.

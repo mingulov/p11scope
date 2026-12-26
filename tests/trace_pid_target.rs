@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! A pid-scope trace names its target on stderr beside the readiness line
 //! (`docs/usage.md`): `p11scope: target: pid <N> exe <path>`. Without it a
 //! pid-scope trace never names its target anywhere — the trace rows label

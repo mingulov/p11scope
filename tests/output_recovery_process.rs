@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Subprocess `-o` recovery diagnostics: ENOSPC saves produce exactly one
 //! recovery line and exit 1, even when stderr itself is a closed pipe.
 

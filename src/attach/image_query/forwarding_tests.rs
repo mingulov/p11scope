@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/attach/image_query.rs
 //! Forwarding-seam tests: the recorded terminal completion, the
 //! session audit/domain forwarders and the exact deadline budget.

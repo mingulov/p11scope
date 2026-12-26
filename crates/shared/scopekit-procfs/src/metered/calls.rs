@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: crates/shared/scopekit-procfs/src/metered.rs
 //! The one-call primitives: links, polls, metadata, positioned reads,
 //! directory names and the pid probe.

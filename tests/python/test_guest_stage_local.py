@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """The vng guest input stager: file list, proof, and every fail-closed arm.
 
 Drives scripts/ci/guest-stage-local.sh unprivileged with a fake `mount` on

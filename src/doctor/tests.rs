@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 use super::*;
 /// The exact Multi-row detail for one probe shape: the plain
 /// one-line refusal for its cause, with the errno name spelled out

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* The program of one "container" for scripts/ci/shared-image-file.py. It takes
  * one step per line on stdin and answers each with one line on stdout, so the
  * driver decides what happens before what, and the calls are counted here.

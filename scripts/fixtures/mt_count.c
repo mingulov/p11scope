@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* mt_count: N threads hammer C_GenerateRandom on SoftHSM2 for SECS seconds
  * behind a gate file; prints the exact total plus the measured window.
  *

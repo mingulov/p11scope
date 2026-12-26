@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The coverage cell of INSTANCE_GEN: whether image identity saw every
 //! change since it was enabled. This owner enables and fails it; the
 //! programs fail it.

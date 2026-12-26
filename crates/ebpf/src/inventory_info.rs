@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-only
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Inventory info pair (v0.8.0 keymeta Task 7, spec §17.4). FULL
 //! inventory flavors only: per-ABI entry probes running the unchanged
 //! `usage_entry` body first, then a scope-gated stash; one return

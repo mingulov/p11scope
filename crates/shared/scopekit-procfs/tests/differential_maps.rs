@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential tests: `scopekit_procfs::{maps, maps_read}` against
 //! frozen copies of the in-tree logic at base `656260c35`
 //! (`crates/manifest/src/maps.rs` and the `scan/acquire.rs` maps readers).

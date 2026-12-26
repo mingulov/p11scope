@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Loads a shared object that embeds a PKCS#11 provider without exporting
  * any PKCS#11 symbol, after the capture started, then runs it.
  *

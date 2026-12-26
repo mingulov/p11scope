@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test (bisect inputs): the port runs both `bisect_attach`
 //! and `bisect_attach_counted` over the unit corpus and a deterministic
 //! matrix of group sizes, poison placements and failure kinds, and every

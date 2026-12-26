@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Processes whose memory re-scan failed because they were exiting.
 //!
 //! A failed `/proc/<pid>/mem` open on a process in its final exit is the

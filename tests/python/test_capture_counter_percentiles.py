@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Counter latency percentiles are ordered and bounded when called.
 
 Latency-mode p50/p95/p99 needed only u64, so U64_MAX percentiles with

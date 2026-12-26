@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Same-object nesting suppression (v081-fips-double-count). A provider
 //! whose exported table entry calls another probed entry of the same
 //! provider object (NSS FIPS `FC_*` wrappers calling the `C_*`/`NSC_*`

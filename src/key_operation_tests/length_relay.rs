@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Length-trailer seal tests: the settled 648 END carries its
 //! trailer, and a relay outer's END carries its suppressed nested
 //! inner's signature length onto the verify key row exactly once.

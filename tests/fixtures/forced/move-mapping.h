@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* move-mapping: a thread that keeps changing where one page of a file is
  * mapped, never twice at the same address, so that no two readings of the
  * process's maps agree. It knows nothing of what the file is. When it stops

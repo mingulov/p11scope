@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! End-to-end regression cells for the v0.7.0 -> v0.7.1 admission/counting
 //! regression: `profile --system` undercounts short-lived callers by
 //! ~25-30% with zero loss counters, newcomer admission stalls and slots

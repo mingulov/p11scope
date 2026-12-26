@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Birth-marker helper boundary holds over transitive .text callees.
 
 check_marker_body ignored BPF-to-BPF pseudo-calls and classify admits any

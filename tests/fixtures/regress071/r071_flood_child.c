@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* r071_flood_child: map the provider, C_Initialize, one C_GetSlotList,
  * mmap+touch MIB megabytes (0 skips), print READY, do K counted call
  * rounds, print COUNTS, then sleep until killed. Cells (b) and (d)

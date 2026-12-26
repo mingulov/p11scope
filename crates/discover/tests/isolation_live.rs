@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Live isolation probes: fork a child, apply the real isolated fence in
 //! it, run the denied syscalls, and check the typed result table. Every
 //! verdict is an exact `ISOLATION_*=denied(errno)` / `=allowed` / `=ok`

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 set -u
 . scripts/prepared-dependency-snapshot.sh
 receipt_digest() { sha256sum "$1" | awk '{print $1}'; }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Regenerate scripts/ci/pkcs11-check-requirements.txt.
 
 Reads the exact installed closure from a scratch venv (`pip freeze`),
@@ -23,7 +23,7 @@ import urllib.request
 
 HEADER = (
     "# SPDX-License-Identifier: GPL-3.0-or-later",
-    "# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>",
+    "# SPDX-FileCopyrightText: 2026 Denis Mingulov",
     "# Pinned pkcs11-check install for the CI cell (scripts/ci/pkcs11-check-cell.sh).",
     "# Installed with `pip install --require-hashes -r scripts/ci/pkcs11-check-requirements.txt` by the pkcs11-check-smoke and",
     "# pkcs11-check-full jobs of the privileged workflows (privileged-*.yml). Every requirement",

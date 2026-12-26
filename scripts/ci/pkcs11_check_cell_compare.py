@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Compare pkcs11-check legs for the CI cell (scripts/ci/pkcs11-check-cell.sh).
 
 Three legs run the same pkcs11-check selection against fresh SoftHSM tokens:

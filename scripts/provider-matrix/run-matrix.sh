@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # run-matrix.sh: run the provider matrix on a Fedora test host.
 # Delivers a dev-tip observer + discover helper, the cell scripts and the
 # pinned provider artifacts to ~/p11scope-live/<task>/ on the host, runs

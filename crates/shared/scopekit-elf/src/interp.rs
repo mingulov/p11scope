@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The retained executable's bounded interpreter read: a conventional
 //! x86 ELF check plus one absolute `PT_INTERP` path, all through
 //! bounded positional reads against the caller-known file size.

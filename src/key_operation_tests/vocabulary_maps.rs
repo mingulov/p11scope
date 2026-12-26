@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 /// Every vocabulary map of the producer is exhaustive over its source.
 pub(super) fn assert_vocabulary_maps_are_exhaustive() {

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/attach/image_query.rs
 //! Positive image-scan bracket tests: scripted seals, batch
 //! parsing, maps confirmation and the iterator reader.

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The 64-unit stride counter, the probe budget and the test-only hooks.
 //!
 //! [`Stride`] is a counter with no allowance that asks a stop source every

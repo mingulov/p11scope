@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # fetch-provider.sh NAME DESTDIR: download one pinned provider artifact
 # (scripts/provider-matrix/pins.sh), verify its sha256, and unpack it into
 # DESTDIR (the cell's TASK_DIR). Idempotent: a matching .fetch-NAME.ok

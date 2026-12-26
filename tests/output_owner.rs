@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! `--output-owner UID[:GID]`: `-o` into directories owned by another
 //! user (a container bind mount owned by the host user), with the
 //! report handed to that owner.

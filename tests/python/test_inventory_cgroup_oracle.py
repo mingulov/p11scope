@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Inventory-cgroup degraded-shape twins: accept the decided PARTIAL, refuse the rest.
 
 When the kernel (K1) witness is unavailable under scoped cgroup

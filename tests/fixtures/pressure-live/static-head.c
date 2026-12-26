@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* static-head: provider-free genuine fresh-EXEC head for the T8/G18 live256
  * pressure workload preparation (lane D). Preparation only; see README.md.
  *

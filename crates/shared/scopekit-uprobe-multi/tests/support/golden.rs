@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Pinned behavioral golden: the port's outcomes must equal the base
 //! behavior recorded in `tests/data/<name>.txt`, line for line. Each
 //! golden line is `<label>\t<outcome>`; labels pin the harness inputs

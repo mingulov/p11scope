@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Journal descriptor-source proof; supply the object via P11SCOPE_JOURNAL_DESCRIPTOR_OBJECT.
 
 In-place downgrade (A′): the journal entry reads the live per-slot

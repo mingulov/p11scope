@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Terminal use and health evidence for a real, mapped pre-arm watch.
 
 use super::{CaptureEnd, finish_prearm_terminal, seal_terminal_snapshot, seal_trace_kernel};

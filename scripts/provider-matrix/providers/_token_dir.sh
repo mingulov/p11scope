@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # shellcheck shell=bash disable=SC2034  # sourced interface: env setups call the function
 # Shared task-scoped token-directory reset for the provider matrix.
 # SoftHSM 2.7 stores each token as a directory, so the old

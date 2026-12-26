@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Behaviour model of the `INFO_START`/`INFO_LIVE` lifecycle: replays
 //! the entry/return/exit protocol from
 //! `crates/ebpf/src/inventory_info.rs` (the counted stash,

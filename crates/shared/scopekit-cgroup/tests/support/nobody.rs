@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Rerun-as-nobody for the EACCES cells when the suite runs as root.
 //!
 //! Permission outcomes (`needs=nonroot` corpus lines) are genuine only for

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Content-addressed staging for the BPF crate sources, fail-closed.
 //!
 //! Cargo feeds the absolute path of a path dependency that lives outside

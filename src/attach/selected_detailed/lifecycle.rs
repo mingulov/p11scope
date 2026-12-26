@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Retain each actual producer before attempting the next acquisition.
 pub(super) fn attach_retained_with<T, E>(
     mut retain: impl FnMut(T),

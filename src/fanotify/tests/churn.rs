@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Fanotify learn-drain tests: which moving files are a loss.
 use std::os::unix::io::{AsRawFd as _, FromRawFd as _, IntoRawFd as _};
 use std::path::Path;

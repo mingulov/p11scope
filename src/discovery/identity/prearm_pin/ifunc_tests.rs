@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Ruling (c): an IFUNC export's offset names its resolver, so it never
 //! becomes a pre-arm attach target (nor a disclosed non-executable row),
 //! while the provider still proves through its presence (ruling D).

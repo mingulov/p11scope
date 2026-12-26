@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/attach/image_query.rs
 //! Absence-seal tests: provider-free brackets, candidate
 //! confirmation and the post-confirmation re-bracket.

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Sibling dependency fixture for the provider-directory fallback: the
  * provider under test links against this library (DT_NEEDED) and the
  * library lives beside the provider, outside the loader search path. */

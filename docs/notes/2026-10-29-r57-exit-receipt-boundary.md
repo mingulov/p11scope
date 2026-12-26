@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
+<!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # Exit-receipt boundary (iteration 57; investigation, 2026-10-29)
 
 Packet 6.10 (iteration 57), v0.6.0. Investigation BEFORE any repair estimate: test-only

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # build.sh OUTDIR: build the kryoptic static-embed fixture binary
 # (scripts/provider-matrix/static-embed/kryoptic-embed/), prove kryoptic
 # is statically linked into it, and stage the binary plus BUILD.json

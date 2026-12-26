@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # load-all-kernels.sh INPUTS GATE1_INPUTS OUT GATE1_OUT
 #
 # The BPF load checks that need no installed program, one kernel after the

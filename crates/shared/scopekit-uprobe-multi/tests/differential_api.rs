@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test (pure API): the port's outcomes over the fixed
 //! corpus must equal the pinned base behavior in `tests/data/api.txt`,
 //! line for line (typed records, exact equality). Drift in the port,

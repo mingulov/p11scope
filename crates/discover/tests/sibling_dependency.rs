@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 use p11scope_discover::discover::discover;
 use p11scope_discover::manifest::{Acquisition, WalkOutcome};
 use std::path::{Path, PathBuf};

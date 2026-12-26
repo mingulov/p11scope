@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Hash-table symbol counts: validated SysV and GNU extents behind
 //! the chain-symbol cap. [`crate::elf_agreement`] consumes them for
 //! the section/dynamic agreement proof, plus the bounded name

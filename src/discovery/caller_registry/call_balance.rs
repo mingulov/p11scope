@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! THE balance of the calls: what was taken from the event rings against what
 //! the report tells. Every way a call can get lost between the ring and its
 //! row ends here, so no such way needs an account of its own.

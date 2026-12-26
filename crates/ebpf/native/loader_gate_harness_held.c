@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Scenarios that hold a gate entry between two of its accesses. Included by loader_gate_harness.c. */
 
 /* One worker for every held gate entry: the scenario picks the op and

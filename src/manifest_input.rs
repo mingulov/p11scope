@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Manifest input hygiene: bounded read of `p11scope-manifest/5`
 //! documents. Trusted operator input, validated before use.
 //! Structural validation lives in `p11scope_manifest::validate` and is

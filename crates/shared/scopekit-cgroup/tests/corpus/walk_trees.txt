@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # case: walk — synthetic cgroup trees => walk + leaf-sample outcomes (oracle-backed).
 # shape=<flat:n|chain:n|custom> dirs=<rels> files=<default;overrides> links=<rel:OUTDIR|rel:OUTFILE|rel:INFILE>
 # modes=<rel:oct> lim=<k:v,...> quota=<c,w|inf> passes=<n> budget=<fresh|carry> ctl=<fresh|cancelled|expired|stop1|fork|expire-after:N>

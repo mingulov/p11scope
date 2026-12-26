@@ -1,6 +1,6 @@
 #!/bin/sh -eu
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Placement-lint entry point: fail if any network fetch in the release
 # path runs outside retry_fetch. Ensures the pinned shfmt (building it
 # once into a cache with the ambient Go toolchain), then runs the AST

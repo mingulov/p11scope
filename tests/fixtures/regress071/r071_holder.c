@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* r071_holder: long-lived control caller. Map the provider, C_Initialize,
  * print READY, wait for the gate file, then run exactly POLLS
  * C_GetSlotList rounds POLL_MS apart printing POLL lines, print DONE,

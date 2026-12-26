@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Section/dynamic agreement: the section view of the dynamic
 //! symbols must match the loader's `PT_DYNAMIC` view (same starts,
 //! ranges inside section spans, hash-established runtime extent

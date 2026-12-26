@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Line-parse `fn`/`mod` definition names for source-gate sweeps.
 //!
 //! Fixed prefix lists (`"pub(crate) fn "`, `"pub fn "`, `"fn "`) miss

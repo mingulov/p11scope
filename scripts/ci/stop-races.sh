@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # scripts/ci/stop-races.sh P11SCOPE OUTDIR: S3 stop-path race cells for CI.
 # Runs the seeded sweep + newcomer burst, then the Joint linked-stop library
 # cell. Writes OUTDIR/results.jsonl rows

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Shared harness for the inventory tests: script runner, strict machine
 //! block parser, and a self-cleaning scratch dir. Included via `#[path]`
 //! by `callers_closure` and `callers_negatives`. Tests decide on the

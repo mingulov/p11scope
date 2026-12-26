@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Provider data read while the program loader still works on the file. The
 //! loader fills in most function addresses after it maps the file. A scan
 //! can come in between: then the words are link-time numbers, and in a

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Agreement tests: matching tables agree, every mismatch shape
 //! doubts, 32-bit layouts and GNU hash covered.
 use super::*;

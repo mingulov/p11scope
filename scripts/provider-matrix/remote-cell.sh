@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # remote-cell.sh PROVIDER: run one provider-matrix cell on a test host.
 # Invoked on the host under lane-run.sh by scripts/provider-matrix/
 # run-matrix.sh. Environment: TASK_DIR (task folder), REPO (delivered

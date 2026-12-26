@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Private counter publication, retained native custody and charged collection.
 
 use super::{BpfLoopVerdict, CapturePolicy, Scope, Session};

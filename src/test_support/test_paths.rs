@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Test-only path classification (v0.7.3 readers-r1).
 //!
 //! `is_test_path` reports whether a repo-relative path is test-only

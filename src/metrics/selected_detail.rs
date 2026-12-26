@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! STAGED: no production caller; activation obligations in the internal staged-registry plan.
 //! Selected-detail handoff→gate adapter (6.15 phase 2).
 //!

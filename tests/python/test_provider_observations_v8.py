@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Frozen Task 7 v8 provider/token/mechanism contract agrees with its golden.
 
 docs/schema/inventory-v1-provider-observations.schema.json is the frozen

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Provider files whose bytes changed during the capture: when each is read
 //! and hooked again. The old hooks have to be off first, and a file that is
 //! written again and again waits longer every time.

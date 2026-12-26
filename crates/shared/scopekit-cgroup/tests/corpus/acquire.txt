@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # case: acquire — scripted source scenarios => endpoint sample outcome (oracle-backed).
 # d1/d2=<escaped(+repeats)> r1/r2=<steps: D<n>|D*|E|X|C|K|P> live=<alive|exited|unknown>
 # cancel=<never|before> open1/open2=<ok|fail> dl=<far|past>

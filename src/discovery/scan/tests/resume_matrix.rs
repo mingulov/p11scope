@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Resume-model acceptance matrix (E4 shared kernel x fault conditions).
 //!
 //! Included from `scan.rs` tests (`mod resume_matrix`): every inventory

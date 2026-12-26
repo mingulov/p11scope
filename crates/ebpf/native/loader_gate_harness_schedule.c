@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Holds at gate accesses, and the exhaustive schedule explorer. Included by loader_gate_harness.c. */
 
 /* Current scenario for the monotonic-word failure line. Set by main

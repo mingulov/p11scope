@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Deferred-arm resume (option 1) and interleaved arm strides (option 2):
 //! a frame-deferred arm resumes next pass without a forced rescan, keyed
 //! to the view's identity, admission generation and module set; every

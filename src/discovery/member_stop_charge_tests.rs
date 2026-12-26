@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Member-stop proof charging: each member file's proof meter is
 //! charged to the engine budget as its open ends; a refused charge
 //! stops the walk, and every mapped file the walk never reaches

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Nest-verify fixture provider: verify terminals nesting C_Verify*.
  *
  * Synthetic PKCS#11 module for scripts/ci/nest-verify-keysize.sh. It

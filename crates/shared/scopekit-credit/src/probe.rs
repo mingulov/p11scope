@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The probe budget: the one accounting surface for reads that the probe
 //! makes on behalf of a caller. The heldfile budget re-exports these items.
 

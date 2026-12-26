@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Property tests: resume equivalence, bounded invariants, and fuzz shaping.
 //!
 //! - A quota-sliced walk resumed to completion converges to exactly the

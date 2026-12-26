@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Disable the packages.microsoft.com apt source on a GitHub runner.
 #
 # The ubuntu-26.04 runner image ships that source, and its host answered

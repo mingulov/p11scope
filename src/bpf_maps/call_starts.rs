@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Calls in flight. The programs write both maps while they run; userspace
 //! reads them, and writes OBJECT_START only to empty it once the programs
 //! have stopped.

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: crates/ebpf-common/src/object_flow.rs
 //!
 //! Length-evidence stash rows, relay rows and their entry/return adapters.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # run-cell-script.sh NAME P11SCOPE OUTDIR [--expected-failure CELL ...] [--intermittent-failure CELL ...] [--allow-nonqualifying CELL ...] [--require CELL ...] [--require-file PATH ...] [--known-failing-results PATH --known-failing-runner RUNNER --known-failing-host HOST]
 # Generic cell-script template: runs scripts/ci/<NAME>.sh P11SCOPE OUTDIR,
 # then validates OUTDIR/results.jsonl with check-cell-results.py.

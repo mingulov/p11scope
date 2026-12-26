@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Owned p11-kit-shaped closure-array provider fixture (module/caller
  * inventory Phase 1): the "second shape" the brief allows beside
  * multi-wrapper.

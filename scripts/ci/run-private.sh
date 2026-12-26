@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Privacy boundary for canary-lane CI steps.
 #
 # usage: run-private.sh [--canary] SUMMARY_PATH -- COMMAND [ARGS...]

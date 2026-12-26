@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! A process caught while the program loader works on a provider. It maps a
 //! real provider file the way the loader does and fills it in only when
 //! told. Other code sits where the provider's link-time numbers point, as a

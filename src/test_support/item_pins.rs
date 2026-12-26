@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Item-pinned source assertions: presence lives in `item_body`
 //! reads; this module proves the absence half (no occurrence outside
 //! the pinned items), so whole-closure counts are never needed.

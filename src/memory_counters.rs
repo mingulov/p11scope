@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Per-structure memory counters (v0.8.0 Phase A0, measure only).
 //!
 //! Every growing structure reports `len` x approx bytes on the `-v`

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """mt-system worker-exit barrier: harness wiring, release ordering and
 holder lifetime, through CONTROL gated runs with a barrier-speaking
 fake fixture, plus the ambient-bound interaction pins.

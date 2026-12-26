@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* r071_churn: loader churn with zero PKCS#11 calls
  * (dlopen/dlsym-resolve/dlclose).
  * usage: r071_churn PROVIDER [SLEEP_US] */

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Kernel file-open learning (learn-file lane, C2-FD): a fanotify drain
 //! watches every open on every real filesystem, proves at most once per
 //! file whether the opened bytes export a PKCS#11 entry point, and hands

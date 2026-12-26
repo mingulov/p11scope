@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 //! I4b Slice 1 regressions through the existing owner and candidate paths.
 //! Scan results and native-image replies are scripted at those dependency

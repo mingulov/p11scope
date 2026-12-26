@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Strict lexical facts from Linux `/proc/<pid>/maps`.
 //!
 //! Port of `crates/manifest/src/maps.rs`: the whole module, with the

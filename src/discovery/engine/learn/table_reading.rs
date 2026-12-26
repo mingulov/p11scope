@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The function tables of files found by file learning. Learning knows the
 //! exported functions of a file only. An application calls through the
 //! function table, and that can lead to other functions, so a process that

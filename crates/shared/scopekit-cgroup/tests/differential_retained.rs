@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test: the retained-backend corpus against the ported engine.
 //!
 //! `tests/corpus/retained.txt` was captured from the VERBATIM backend wiring

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! How the engine feeds the view-number allocator: the allocator's own
 //! rules are tested in `p11scope_model`; these pin which committed rows
 //! the engine shows it at a release.

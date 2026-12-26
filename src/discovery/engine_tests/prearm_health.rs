@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Terminal health must gate both the verification instant and the end cause.
 
 use super::{BTreeSet, finish_prearm_terminal_health, prearm_mapped_engine_with_declared_stamps};

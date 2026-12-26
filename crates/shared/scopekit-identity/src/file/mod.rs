@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! File keys and proofs: the typed `(device, inode)` identities, the
 //! `(device, inode, size, ctime)` change detector, the filesystem allowlist on

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* T-L2/T-L2c host harness, single-word row protocol (v2): executes the
  * real loader_gate.c with stub map storage and drives producer-shaped
  * admit/lookup/retire/acknowledge/cutover scenarios. Only the map

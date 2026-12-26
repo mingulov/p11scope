@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! `p11scope inspect --pid N`: renders a completed memory scan as text or JSON.
 //! No pause, no capture, and zero PKCS #11 calls (spec §4.6) — reads
 //! `/proc` plus the short-lived kernel identity witness (BPF) for

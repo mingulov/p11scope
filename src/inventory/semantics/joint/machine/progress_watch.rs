@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! How long a step that makes no progress may go on: the Audited stall
 //! bounds of the running commit and the Finish, and the unpaid void retry.
 

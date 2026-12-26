@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Bounded two-read acquisition of cgroup membership for caller metadata.
 //!
 //! The engine `src/process/cgroup_context.rs` drives (ported at base

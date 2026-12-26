@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The kernel's own count of a process is told whole: the calls in its rows
 //! and the numbers in its refused-count gaps add up to it.
 use super::tests::NativeScene;

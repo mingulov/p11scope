@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Covers first-party files that cannot carry a comment header (strict JSON
 # and byte-exact golden/log fixtures). No tracked binary files exist today;
 # if one lands it needs an entry here.
@@ -22,7 +22,7 @@ path = [
     "scripts/bpf-noninterference-allowed.json",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -38,7 +38,7 @@ path = [
     "tests/privileged-campaign.json",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -47,7 +47,7 @@ path = [
     "tests/python/fixtures/**/*.json",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
@@ -56,13 +56,13 @@ path = [
     "spike/expected.txt",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["tests/fixtures/**/*.log"]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # Generated `include!` parts hold text moved out of the headed file that
@@ -77,21 +77,21 @@ path = [
     "crates/shared/**/part_*.rs",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # The same generated parts in the BPF crate: GPL-2.0-only like the crate.
 [[annotations]]
 path = ["crates/ebpf/src/**/part_*.rs"]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-2.0-only"
 
 # And in the definitions shared with the observer: GPL-2.0-or-later.
 [[annotations]]
 path = ["crates/ebpf-common/src/**/part_*.rs"]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Denis Mingulov <denis@mingulov.com>"
+SPDX-FileCopyrightText = "2026 Denis Mingulov"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
 # Upstream CycloneDX schemas (project decision 2026-11-09):

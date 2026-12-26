@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-2.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The loader gate's row word, one encoding for BPF and userspace.
 
 /// V2 single-word row codes, shared with native `loader_gate.h`. The row

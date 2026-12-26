@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! trace_identity_renderer_tests.
 use super::*;
 use crate::discovery::engine::tests::detailed_proof_driver::verified_fixture_with_link;

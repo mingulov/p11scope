@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 name: privileged-tests
 # The root tests. This file plans, builds once and judges; the cells live in
 # privileged-{lib,kernels,installed,full}.yml, one reuse group each. At most

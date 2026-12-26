@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Bounded single-chunk reads for the mount-table pass loop.
 //!
 //! Owns the consecutive-interrupt state of the `read_mountinfo_pass`

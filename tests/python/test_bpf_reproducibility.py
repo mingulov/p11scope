@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Killing tests for scripts/check-bpf-reproducibility.py.
 
 Builds minimal synthetic ELF64 relocatable BPF objects in a temp dir

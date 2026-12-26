@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* Run-tree first-map stop. The first time a run member (any task in the
  * run cgroup except the owned child) maps an executable file that this
  * capture has not cleared, the hook records one pending stop for the

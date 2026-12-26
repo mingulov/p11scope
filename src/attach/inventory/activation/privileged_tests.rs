@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Owned, ignored live gates. The parent runs these serially with its BPF lane.
 use super::owned_ids::OwnedIds;
 use super::*;

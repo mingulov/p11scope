@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The owners of the BPF maps, and the loaded object that keeps its maps
 //! from everybody else. [`Ebpf`] gives a map only for a key, and `keys`
 //! makes a key only in the home of the map, so a second lookup elsewhere

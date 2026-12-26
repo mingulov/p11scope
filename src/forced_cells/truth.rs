@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! What was really called, from plain kernel trace probes that p11scope has
 //! no part in (`scripts/record-truth.py`). Nothing here knows what the
 //! probed files are.

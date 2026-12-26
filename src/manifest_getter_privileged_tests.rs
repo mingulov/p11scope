@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Live cells for getter-only manifests: a statically linked program
 //! (`tests/fixtures/manifest-getter/static_getter_app.c`) embeds a
 //! provider and exports no PKCS#11 symbol. `scripts/getter-manifest.py`

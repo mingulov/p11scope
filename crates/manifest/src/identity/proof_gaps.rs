@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Why a proof stayed unproven, as typed records the proof itself
 //! emits: the capture-visible gap name, and for a refusal the step
 //! that refused.

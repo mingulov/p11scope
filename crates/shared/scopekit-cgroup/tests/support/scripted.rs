@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Scripted [`MembershipSource`](scopekit_cgroup::acquire::MembershipSource)
 //! for the differential tests: a second implementation of the oracle's
 //! scripted source (see `oracle/src/mem_area.rs`). The `opens`/`reads`/`peak`

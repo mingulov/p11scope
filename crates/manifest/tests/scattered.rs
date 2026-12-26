@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Scattered (ranged) inspections: tables past the prefix retention
 //! prove from positioned reads instead of refusing.
 use p11scope_manifest::identity::{

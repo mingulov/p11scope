@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Journal-object driver for tests/python/test_journal_descriptor_source.py.
 //!
 //! In-place downgrade (A′): the journal entry/return path narrows through

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Hook work skipped while additions are closed (KI-54): the
 //! loader-record scan's skip is requested by the batch tail and
 //! re-attached by the next open tick, and a skip still unattached at

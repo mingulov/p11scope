@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Small helpers for the learn path (exact-capacity strings,
 //! skipped-row rendering), split out so `learn.rs` holds its cap.
 use crate::discovery::scan::Skipped;

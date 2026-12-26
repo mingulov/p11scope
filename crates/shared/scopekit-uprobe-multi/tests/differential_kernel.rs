@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Differential test (kernel-reaching API): absolute pins on the port's
 //! kernel behavior, no golden (outcomes depend on privilege and kernel).
 //! The pure probe-target function is pinned exactly; the scratch load,

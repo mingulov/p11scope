@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Syn query tool for the Python split-sources mirror, as a standalone
 //! binary. `scripts/lib/splitsources.py` runs it with the request in
 //! the environment; see `dispatch.rs` for the protocol.

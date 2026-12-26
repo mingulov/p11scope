@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Hash-table count and lookup tests: validated SysV and GNU
 //! extents, bounded name resolution, and loader-shaped fixtures.
 use super::*;

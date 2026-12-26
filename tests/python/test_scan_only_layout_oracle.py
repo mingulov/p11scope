@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Scan-only layout-evidence twins for scripts/check-capture-evidence.py.
 
 Controller ruling 00:20 (v0.7.1): the oracle's "scan-only => PARTIAL" rule

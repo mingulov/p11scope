@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # pkcs11-check-cell.sh P11SCOPE OUTDIR: pkcs11-check suite under p11scope.
 # Runs the owner's public pkcs11-check suite (PyPI, pinned 0.3.5, DEFAULT
 # crash isolation) against SoftHSM (probed path) in three legs: (a) alone,

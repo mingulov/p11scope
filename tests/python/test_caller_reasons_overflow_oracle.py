@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Trace terminal `caller_reasons_overflow` twins for scripts/check-capture-evidence.py.
 
 The producer (`src/trace.rs::evidence_line_with_caller_overflow`) carries

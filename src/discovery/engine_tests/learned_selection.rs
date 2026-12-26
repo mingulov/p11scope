@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+// SPDX-FileCopyrightText: 2026 Denis Mingulov
 // ---- `--module` and `--exclude-module` hold for learned files too ----
 
 /// A system capture with this selection, and a provider `full.so` that a

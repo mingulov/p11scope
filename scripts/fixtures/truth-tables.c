@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* truth-tables: where a provider's PKCS#11 functions are, as file offsets.
  * The list scripts/record-truth.py sets its trace probes from. It asks the
  * provider itself and uses nothing of p11scope.

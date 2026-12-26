@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* map_churn: self-timed file-mapping churn for overhead measurements.
  * usage: map_churn FILE OPS MODE
  * MODE mmap: OPS x {mmap 4096 PROT_READ MAP_PRIVATE, munmap} of FILE.

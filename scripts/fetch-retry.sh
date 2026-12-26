@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # ONE bounded-retry helper for every network fetch in the release path.
 #
 # usage: . scripts/fetch-retry.sh (from the repo root; containers use

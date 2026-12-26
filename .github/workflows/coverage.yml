@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 name: coverage
 # Line coverage against the floor in .coverage-floor: weekly and on request,
 # not a condition for a release. The suite runs partitioned like the test

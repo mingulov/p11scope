@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
 //! Capture-process file-descriptor budget: raise the `RLIMIT_NOFILE`
 //! soft limit toward the hard limit at startup, count open descriptors,

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The rows that name a library whose calls may be missing because a function
 //! of it is not hooked. The plan's own rows are about libraries it refused or
 //! cut down; a library it never got the functions of has no other row by name.

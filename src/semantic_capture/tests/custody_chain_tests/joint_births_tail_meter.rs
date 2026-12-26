@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Machine-driven Births-tail meter: the real Joint machine runs
 //! its `Births` step over a reseed backlog posed at two
 //! populations (more than one stride of queued images, one fat

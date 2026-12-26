@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* C_GetInterface-needy fixture: C_GetInterface needs an AF_INET socket
  * and fails with CKR_DEVICE_ERROR when creation fails. Trusted records
  * every selection query with its result; isolated records each failure

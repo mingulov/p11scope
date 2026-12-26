@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # provider-matrix-cell.sh P11SCOPE OUTDIR: one provider-matrix cell.
 # Runs the pinned pkcs11-check suite (or a pkcs11-tool probe for
 # reader-less providers) against one provider in three legs ((a) alone,

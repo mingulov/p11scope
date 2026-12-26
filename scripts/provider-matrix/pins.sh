@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # shellcheck shell=bash disable=SC2034  # sourced interface: fetch-provider.sh reads these names
 # Pinned third-party provider artifacts for the provider matrix
 # (scripts/ci/fetch-provider.sh, scripts/provider-matrix/run-matrix.sh).

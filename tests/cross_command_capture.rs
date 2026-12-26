@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Deterministic public renderer/trace consumers; these fixtures are not live captures.
 use p11scope::attach::CapturePolicy;
 use p11scope::metrics::SlotReport;

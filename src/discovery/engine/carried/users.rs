@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Who else uses a file whose last known user ended. A program that loads a
 //! file with hooks brings nothing to hook, so it can stay unnoticed until its
 //! next scan. The hooks stay until the maps of every process were read.

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! ELF table caps end to end: a mapped file with a giant
 //! program-header table refuses with its named gap instead of
 //! blowing up the observer's memory (B1).

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Faults forced on a running capture. Nothing here knows what the disturbed
 //! program calls. A moving mapping is part of the program itself:
 //! `tests/fixtures/forced/move-mapping.h`.

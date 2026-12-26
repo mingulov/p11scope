@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """CI privacy boundary: lane steps run wrapped, uploads are summaries.
 
 Every CI step that can see capture/trace/evidence bytes in the canary

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* E06 statically linked sleeper: a libc-free _start looping the nanosleep
  * syscall, so the child parks (wchan hrtimer_nanosleep) with no `.so`
  * maps at all. Built with the same host gcc the other C fixtures require:

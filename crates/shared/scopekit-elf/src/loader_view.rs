@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The one loader view: where the dynamic loader reads a file's bytes.
 //! Every dynamic-section, string-table, hash, symbol and function-start
 //! read that stands for loader memory maps its virtual address to a file

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 use super::super::{
     Evidence, SkippedOut, metrics_evidence_base_value, scope_summary_with_verbosity, tests,

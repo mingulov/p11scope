@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 """`discovery_retry_classes` twins for scripts/check-capture-evidence.py.
 
 The producer (`src/render.rs::Evidence`) publishes the complete per-class

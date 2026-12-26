@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Two refusal classifications that say different things: why a module was
 //! refused or partially admitted by the plan, and which class of attach-set
 //! growth refusal a gap is deduplicated under.

@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Hash-proof twins: found-but-unresolved names doubt, and the
 //! metadata-only raw-scan fast path skips the exports proof.
 use super::*;

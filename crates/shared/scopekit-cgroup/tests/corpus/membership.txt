@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # case: membership — /proc/<pid>/cgroup bytes => parse outcome (oracle-backed).
 # in=<escaped(+{{R:seg:count}} repeats)> => st=<status> rs=<reason|-> ct=<id:runtime|-> pod=<uid|->
 # ilen=<expanded bytes> isha=<fnv1a/32 of the expanded bytes: both sides expand

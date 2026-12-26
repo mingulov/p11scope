@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Known advisories against the locked dependencies of both Cargo roots. The
 # answer changes when a database changes, not when the code does, so it is
 # never reused: ci runs it for every commit and package-preview before it

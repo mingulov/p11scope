@@ -5,9 +5,8 @@
 use super::*;
 
 /// Test-only Stage A measurement toggle (Task 1d): `P11SCOPE_T3A_DISABLE_HOOKS`
-/// set to exactly `1` refuses the hooks with a named reason, so the ABBA
-/// overhead gate (`scripts/bench-stagea-overhead.sh`) can compare with and
-/// without the hooks on one binary. Anything else, including unset, attaches
+/// set to exactly `1` refuses the hooks with a named reason, so that an
+/// overhead measurement can compare with and without the hooks on one binary. Anything else, including unset, attaches
 /// as usual; default paths are behavior-identical.
 pub(super) const DISABLE_HOOKS_ENV: &str = "P11SCOPE_T3A_DISABLE_HOOKS";
 

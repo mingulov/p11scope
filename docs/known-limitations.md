@@ -3418,7 +3418,8 @@ The old bounds are measurements, not a product startup SLA.
   56 valid samples, ABBA within a round with the starting arm alternating
   per round; off-arm drift under 1% on every resolved cell). Reproduce:
   `flock /var/tmp/p11scope-ws-tmp/privileged.lock
-  scripts/bench-stagea-overhead.sh` on that commit, then
+  scripts/bench-stagea-overhead.sh` on that commit (the two scripts are no
+  longer in the current tree), then
   `scripts/bench-stagea-overhead-analyze.py` on the campaign log with
   `--manifest` (the campaign writes `$WORK/campaign.manifest.json`; the
   pre-manifest 1d log re-validates against a derived manifest with legacy
@@ -4682,7 +4683,7 @@ Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
   in v0.2.0. The fresh v0.1.0 baseline build, the historical-trigger
   reproduction (`trace --system --duration 30`), and the live
   capture-to-sample adapter for `bench-discovery --full` are C3 preflight
-  and did not run.
+  and did not run. That benchmark script is no longer in the tree.
 - Kernels/conditions: all performance comparisons.
 - Disclosure: this row; the short-tier numbers above are absolute, not
   comparative.

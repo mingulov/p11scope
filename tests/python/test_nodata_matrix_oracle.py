@@ -236,6 +236,17 @@ class OracleCase(unittest.TestCase):
         self.assertEqual(rc, 0, text)
         self.assert_result(text, "PASS")
 
+    def test_trace_line_with_a_mechanism_is_counted(self):
+        body = trace_text(EXPECTED_COUNTS).replace(
+            " C_DigestInit -> ", " sess#1 C_DigestInit CKM_SHA256 -> ")
+        self.assertIn("C_DigestInit CKM_SHA256", body)
+        rc, text = self.judge(
+            "trace", "pid", body,
+            stderr_body="note: /work/cells/x/libnodata.so attached\n",
+            extra=("--exact", "{expected}", "--caller-pid", "123"))
+        self.assertEqual(rc, 0, text)
+        self.assert_result(text, "PASS")
+
     # GREEN: healthy inventory --pid cell.
     def test_inventory_pid_pass(self):
         doc = inventory_doc(modules=[inventory_module()],

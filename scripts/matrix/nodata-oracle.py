@@ -25,7 +25,8 @@ import json
 import re
 import sys
 
-EVENT_FN_RE = re.compile(r" (C_[A-Za-z0-9]+) -> ")
+# A mechanism may stand between the function and its result.
+EVENT_FN_RE = re.compile(r" (C_[A-Za-z0-9]+)(?: [A-Za-z0-9_./:=-]+)* -> ")
 TRUNCATED_RE = re.compile(r"^TRUNCATED at \d+ events")
 
 

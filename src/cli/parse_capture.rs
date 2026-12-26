@@ -64,15 +64,11 @@ pub(super) fn parse_inspect(
             other => return Err(unknown_arg(other)),
         }
     }
-    if system && pid.is_some() {
-        return Err(usage_err("--pid and --system are mutually exclusive"));
-    }
     TextVerbosity::resolve(verbose, quiet)?;
-    let scope = match (pid, system) {
-        (Some(pid), false) => InspectScope::Pid(pid),
-        (None, true) => InspectScope::System,
-        (None, false) => return Err(usage_err("inspect requires --pid <n> or --system")),
-        (Some(_), true) => unreachable!("mutual exclusion returns above"),
+    let scope = match resolve_scope(pid, None, system, false)? {
+        ScopeArg::Pid(pid) => InspectScope::Pid(pid),
+        ScopeArg::System => InspectScope::System,
+        ScopeArg::Cgroup(_) => unreachable!("inspect rejects --cgroup as unknown"),
     };
     Ok(InspectArgs {
         scope,
@@ -189,21 +185,7 @@ pub fn parse_capture(
         }
     }
 
-    let scope = match (pid, cgroup, system) {
-        (Some(p), None, false) => ScopeArg::Pid(p),
-        (None, Some(c), false) => ScopeArg::Cgroup(c),
-        (None, None, true) => ScopeArg::System,
-        (None, None, false) => {
-            return Err(usage_err(
-                "exactly one of --pid, --cgroup, or --system is required",
-            ));
-        }
-        _ => {
-            return Err(usage_err(
-                "--pid, --cgroup, and --system are mutually exclusive",
-            ));
-        }
-    };
+    let scope = resolve_scope(pid, cgroup, system, true)?;
 
     if kind == Kind::Profile && common.max_events.is_some() {
         return Err(usage_err(

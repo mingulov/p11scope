@@ -42,6 +42,44 @@ pub(super) fn require_path(
     Ok(PathBuf::from(value))
 }
 
+/// One scope resolver for every scoped command: exactly one of the
+/// scope flags must stand. `inspect` has no `--cgroup`, so it passes
+/// `cgroup_allowed: false` (its `--cgroup` never parses: the flag is
+/// unknown there). The missing-scope refusal uses one wording
+/// everywhere; the conflict refusal names the flags the command
+/// accepts.
+pub(super) fn resolve_scope(
+    pid: Option<u32>,
+    cgroup: Option<PathBuf>,
+    system: bool,
+    cgroup_allowed: bool,
+) -> Result<ScopeArg, CliError> {
+    let selected = usize::from(pid.is_some()) + usize::from(cgroup.is_some()) + usize::from(system);
+    if selected > 1 {
+        if cgroup_allowed {
+            return Err(usage_err(
+                "--pid, --cgroup, and --system are mutually exclusive",
+            ));
+        }
+        return Err(usage_err("--pid and --system are mutually exclusive"));
+    }
+    match (pid, cgroup, system) {
+        (Some(pid), None, false) => Ok(ScopeArg::Pid(pid)),
+        (None, Some(cgroup), false) => Ok(ScopeArg::Cgroup(cgroup)),
+        (None, None, true) => Ok(ScopeArg::System),
+        (None, None, false) => {
+            if cgroup_allowed {
+                Err(usage_err(
+                    "exactly one of --pid, --cgroup, or --system is required",
+                ))
+            } else {
+                Err(usage_err("exactly one of --pid or --system is required"))
+            }
+        }
+        _ => unreachable!("mutual exclusion returns above"),
+    }
+}
+
 /// One parser for every `-o` output path: `-` stays the caller's own
 /// answer (stdout where the mode supports it, refused where it does
 /// not), a value beginning with a dash is refused with a clear

@@ -494,23 +494,7 @@ pub(super) fn parse_inventory(
             other => return Err(unknown_arg(other)),
         }
     }
-    let selected = usize::from(pid.is_some()) + usize::from(cgroup.is_some()) + usize::from(system);
-    if selected > 1 {
-        return Err(usage_err(
-            "--pid, --cgroup, and --system are mutually exclusive",
-        ));
-    }
-    let scope = match (pid, cgroup, system) {
-        (Some(pid), None, false) => ScopeArg::Pid(pid),
-        (None, Some(path), false) => ScopeArg::Cgroup(path),
-        (None, None, true) => ScopeArg::System,
-        (None, None, false) => {
-            return Err(usage_err(
-                "inventory requires --pid <n>, --cgroup <path>, or --system",
-            ));
-        }
-        _ => unreachable!("mutual exclusion returns above"),
-    };
+    let scope = resolve_scope(pid, cgroup, system, true)?;
     if out.as_deref() == Some(std::path::Path::new("-")) {
         return Err(usage_err(
             "-o - writes to stdout, which inventory does not support for its report \

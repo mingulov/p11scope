@@ -133,6 +133,23 @@
         }
     }
 
+    /// 2.40: the missing-scope refusal uses one wording on every
+    /// scoped command, from the one scope resolver.
+    #[test]
+    fn missing_scope_uses_one_wording_on_every_scoped_command() {
+        for argv in [
+            vec!["inventory"],
+            vec!["inspect"],
+            vec!["profile", "--manifest", "m"],
+            vec!["trace"],
+        ] {
+            assert!(
+                matches!(parse(args(&argv)), Err(CliError::Usage { message: m, .. }) if m.contains("exactly one of")),
+                "{argv:?}"
+            );
+        }
+    }
+
     /// Task 6 C5.1: `--capture auto|scan|native`, default `auto` (plan
     /// §10 ruling D1); once only; anything else is a usage error.
     #[test]

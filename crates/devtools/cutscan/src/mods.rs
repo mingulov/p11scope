@@ -13,29 +13,16 @@
 //! `mod` or invoking `include!`. The shared v073-readers resolver will
 //! handle the general case.
 //!
-//! This file also hosts the naive resolution core shared by the strict
-//! reader and the lenient dep-info cross-check (`depcheck`): the
-//! cross-check maps with the naive rules and compares the resulting
-//! file SET against rustc's dep-info EXACTLY, so every naive-rule
-//! deviation (non-root `lib.rs` ownership, aliasing, macro-generated
-//! modules, whatever the filename extension) surfaces as a typed
-//! refusal naming every unexplained file.
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-pub use self::allowlist::*;
-pub use self::census::*;
 pub use self::closure::*;
 pub use self::lenient::*;
 
-#[path = "mods/allowlist.rs"]
-mod allowlist;
-#[path = "mods/census.rs"]
-mod census;
 #[path = "mods/closure.rs"]
 mod closure;
 #[path = "mods/lenient.rs"]
@@ -490,118 +477,4 @@ fn cfg_predicate_list(
 
 fn is_comma(tree: &proc_macro2::TokenTree) -> bool {
     matches!(tree, proc_macro2::TokenTree::Punct(mark) if mark.as_char() == ',')
-}
-
-// ---------------------------------------------------------------------------
-// dep-info parsing + set comparison (`depcheck`).
-// ---------------------------------------------------------------------------
-
-/// Parse dep-info (`.d`) prerequisite paths (all rules unioned).
-/// Handles backslash-newline continuations, `\`-escapes, empty rules
-/// and full-line `#` comments. Anything else malformed is a typed
-/// refusal: ground truth must never be guessed.
-pub fn parse_depinfo(text: &str) -> Result<Vec<String>, String> {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    // Join continuations first (a trailing lone backslash is malformed).
-    let mut logical = Vec::new();
-    let mut current = String::new();
-    let mut continued = false;
-    for line in normalized.split('\n') {
-        // An escaped backslash at end of line is content, not a
-        // continuation: `\\` + newline joins only when the backslash
-        // count before the newline is odd.
-        let backslashes = line.len() - line.trim_end_matches('\\').len();
-        if backslashes % 2 == 1 {
-            current.push_str(&line[..line.len() - 1]);
-            continued = true;
-        } else {
-            current.push_str(line);
-            continued = false;
-        }
-        if !continued {
-            logical.push(std::mem::take(&mut current));
-        }
-    }
-    if continued {
-        return Err("depcheck: malformed dep-info: trailing continuation".to_string());
-    }
-    let mut prereqs = Vec::new();
-    for line in logical {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let Some(colon) = split_rule_colon(trimmed) else {
-            return Err(format!("depcheck: malformed dep-info line: {trimmed:?}"));
-        };
-        for path in split_unescaped(&trimmed[colon..]) {
-            prereqs.push(unescape_depinfo(&path));
-        }
-    }
-    Ok(prereqs)
-}
-
-/// Split a dep-info rule at the first colon followed by whitespace or
-/// end-of-line (a colon inside a filename has no space after it).
-/// Returns the byte index just past the colon.
-fn split_rule_colon(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b':' {
-            let next = index + 1;
-            if next == bytes.len() || bytes[next] == b' ' || bytes[next] == b'\t' {
-                return Some(next);
-            }
-        }
-        index += 1;
-    }
-    None
-}
-
-/// Split on unescaped whitespace, keeping escape sequences for later.
-fn split_unescaped(text: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut chars = text.chars().peekable();
-    let mut in_word = false;
-    while let Some(char) = chars.next() {
-        if char == '\\'
-            && let Some(next) = chars.next()
-        {
-            current.push('\\');
-            current.push(next);
-            in_word = true;
-            continue;
-        }
-        if char == ' ' || char == '\t' {
-            if in_word {
-                parts.push(std::mem::take(&mut current));
-                in_word = false;
-            }
-            continue;
-        }
-        current.push(char);
-        in_word = true;
-    }
-    if in_word {
-        parts.push(current);
-    }
-    parts
-}
-
-/// Resolve `\X` escapes to `X`.
-fn unescape_depinfo(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(char) = chars.next() {
-        if char == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
-            }
-            continue;
-        }
-        out.push(char);
-    }
-    out
 }

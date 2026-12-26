@@ -70,114 +70,12 @@ mod spans;
 #[path = "../../crates/devtools/cutscan/src/mods.rs"]
 mod cutscan_mods;
 
-/// Re-exported for the depcheck twins (`Allowlist`, `parse_depinfo`,
-/// `cfg_tokens_active`) and for parity with the pilot-lane surface
-/// (`AllowRow`, currently unused here: the pilot's fixture unit tests
-/// that built rows directly were superseded by the readers-r1 suite
-/// at integration).
-#[allow(unused_imports)]
-pub(crate) use cutscan_mods::{AllowRow, Allowlist, cfg_tokens_active, parse_depinfo};
-
 pub(crate) use child_graph::*;
 pub(crate) use chunks::*;
 #[allow(unused_imports)]
 pub(crate) use closure::*;
 #[cfg(test)]
 pub(crate) use explicit_root::*;
-
-/// Cross-check the walked file set for the crate rooted at `crate_rel`
-/// against rustc dep-info text EXACTLY. `is_active` decides `#[cfg]`
-/// flags for pruning (the caller states the dep-info unit's cfg
-/// universe); `out_dirs` are the unit's supplied OUT_DIR candidates
-/// for `concat!(env!("OUT_DIR"), ...)` targets (typed provenance;
-/// empty when the walk records no such suffix); `allow` authorizes
-/// data-only mappings by site. Returns the mapped file count; any
-/// unexplained entry (either side, any extension) is a typed refusal
-/// naming the file.
-pub fn depcheck(
-    source_root: &Path,
-    crate_rel: &str,
-    depinfo_text: &str,
-    is_active: &dyn Fn(&str) -> bool,
-    out_dirs: &[PathBuf],
-    allow: &cutscan_mods::Allowlist,
-) -> Result<usize, String> {
-    let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
-    cutscan_mods::depcheck(
-        source_root,
-        crate_rel,
-        depinfo_text,
-        is_active,
-        out_dirs,
-        &fit_allowlist(allow, &closure),
-    )
-}
-
-/// The committed allowlist fitted to the walked closure: generated test
-/// parts authorize themselves by their exact shape (`include!` of a
-/// `part_NNN.rs`, which the walk scans as code), and a `macro-def` row
-/// follows its macro when only the line moved within the file. Every
-/// other include or macro still needs its own committed row.
-fn fit_allowlist(
-    allow: &cutscan_mods::Allowlist,
-    closure: &cutscan_mods::LenientClosure,
-) -> cutscan_mods::Allowlist {
-    let mut fitted = allow.clone();
-    for row in fitted.rows.iter_mut().filter(|row| row.kind == "macro-def") {
-        let Some((file, _)) = row.site.rsplit_once(':') else {
-            continue;
-        };
-        let hits: Vec<_> = closure
-            .macro_defs
-            .iter()
-            .filter(|(rel, hit)| rel == file && hit.name == row.detail)
-            .collect();
-        if let [(rel, hit)] = hits.as_slice() {
-            row.site = format!("{rel}:{}", hit.line);
-        }
-    }
-    for (rel, raw) in &closure.raw {
-        if let cutscan_mods::LenientArgShape::Literal(target) = &raw.shape
-            && raw.path == "include"
-            && is_part_file(target)
-        {
-            fitted.rows.push(AllowRow {
-                site: rel.clone(),
-                kind: "include".to_string(),
-                detail: target.clone(),
-                reason: "generated part of a cut test file".to_string(),
-            });
-        }
-    }
-    fitted
-}
-
-/// Prove every include-adjacent invocation in the walked closure
-/// (pruned by `is_active`, like depcheck) is a modeled form or an
-/// allowlisted R1/R2/R3 site (see
-/// `cutscan_mods::check_include_shapes`).
-pub fn check_include_shapes(
-    source_root: &Path,
-    crate_rel: &str,
-    is_active: &dyn Fn(&str) -> bool,
-    allow: &cutscan_mods::Allowlist,
-) -> Result<(), String> {
-    let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
-    cutscan_mods::check_include_shapes(&closure, crate_rel, &fit_allowlist(allow, &closure))
-}
-
-/// Non-circular scanner census over the walked closure (round 10):
-/// every include-family invocation in each walked file's independently
-/// lexed tokens must be a recorded site (see
-/// `cutscan_mods::check_scanner_census`).
-pub fn check_scanner_census(
-    source_root: &Path,
-    crate_rel: &str,
-    is_active: &dyn Fn(&str) -> bool,
-) -> Result<(), String> {
-    let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
-    cutscan_mods::check_scanner_census(source_root, &closure, crate_rel)
-}
 
 /// Read `rel` plus its whole split closure under an explicit root.
 /// Split-pilot `mod`-driven traversal (verbatim from the pilot lane),

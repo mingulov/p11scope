@@ -19,16 +19,15 @@ use super::*;
 // the isolated test-child names outside their canonical sites, so the
 // explicit golden list lives with the gates in the integration tests,
 // and the self-check there pins declaration enumeration equal to the
-// golden list equal to the files on disk, while the lib dep-info leg
-// pins the enumeration against what rustc compiled. Any drift — a
-// new child, a removed header, a re-resolved `#[path]` — fails loudly
-// instead of silently changing gate coverage.
+// golden list equal to the files on disk. Any drift — a new child, a
+// removed header, a re-resolved `#[path]` — fails loudly instead of
+// silently changing gate coverage.
 //
 // Scope is the RECURSIVE closure: the facade plus every
 // transitively declared file-backed descendant, however deep and
 // wherever `#[path]` points (including outside the module
 // directory and across crates). Each member carries its gating
-// chain so the dep-info leg prunes exactly what rustc prunes.
+// chain.
 // ---------------------------------------------------------------------------
 
 /// One member of a recursively enumerated module closure: the

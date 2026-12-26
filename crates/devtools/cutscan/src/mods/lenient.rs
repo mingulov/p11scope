@@ -613,3 +613,123 @@ impl<'ast> syn::visit::Visit<'ast> for LenientCollector<'_> {
         // macro a second time through `visit_macro`.
     }
 }
+
+/// (Line, column) of include-family `ident!` invocations in
+/// `tokens` (recursing into groups; round-10 Devin 1).
+fn attr_include_lines(tokens: &proc_macro2::TokenStream) -> Vec<(u32, u32)> {
+    fn walk(stream: &proc_macro2::TokenStream, out: &mut Vec<(u32, u32)>) {
+        let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
+        for (index, tree) in trees.iter().enumerate() {
+            if let proc_macro2::TokenTree::Group(group) = tree {
+                walk(&group.stream(), out);
+                continue;
+            }
+            if let (
+                Some(proc_macro2::TokenTree::Ident(name)),
+                Some(proc_macro2::TokenTree::Punct(bang)),
+            ) = (trees.get(index), trees.get(index + 1))
+                && bang.as_char() == '!'
+                && bang.spacing() == proc_macro2::Spacing::Alone
+                && name.to_string().contains("include")
+            {
+                out.push((
+                    name.span().start().line as u32,
+                    name.span().start().column as u32,
+                ));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(tokens, &mut out);
+    out
+}
+
+/// (Line, column) of a macro invocation's final path ident (round
+/// 11: the census matches per occurrence, so multi-segment paths
+/// key by the invocation ident both sides can see identically).
+fn macro_ident_span(node: &syn::Macro) -> (u32, u32) {
+    let start = node
+        .path
+        .segments
+        .last()
+        .map(|segment| segment.ident.span().start())
+        .unwrap_or_else(|| node.span().start());
+    (start.line as u32, start.column as u32)
+}
+
+/// True when `tokens` (recursing into groups) contain a macro
+/// invocation: an identifier followed by a lone `!` (round-9 R3
+/// extension). Catches metavariable forwarders (`$mac!(...)`) as
+/// well as direct calls; `!=` (joint bang) never matches.
+fn macro_body_has_invocation(tokens: &proc_macro2::TokenStream) -> bool {
+    fn walk(stream: &proc_macro2::TokenStream) -> bool {
+        let trees: Vec<proc_macro2::TokenTree> = stream.clone().into_iter().collect();
+        for (index, tree) in trees.iter().enumerate() {
+            if let proc_macro2::TokenTree::Group(group) = tree {
+                if walk(&group.stream()) {
+                    return true;
+                }
+                continue;
+            }
+            if matches!(tree, proc_macro2::TokenTree::Ident(_))
+                && let Some(proc_macro2::TokenTree::Punct(bang)) = trees.get(index + 1)
+                && bang.as_char() == '!'
+                && bang.spacing() == proc_macro2::Spacing::Alone
+            {
+                return true;
+            }
+        }
+        false
+    }
+    walk(tokens)
+}
+
+/// True when any identifier in `tokens` (recursing into groups)
+/// contains `include` or `concat` (round-8 R3 token net).
+fn macro_body_mentions_include(tokens: &proc_macro2::TokenStream) -> bool {
+    fn walk(stream: &proc_macro2::TokenStream) -> bool {
+        stream.clone().into_iter().any(|tree| match tree {
+            proc_macro2::TokenTree::Ident(ident) => {
+                let name = ident.to_string();
+                name.contains("include") || name.contains("concat")
+            }
+            proc_macro2::TokenTree::Group(group) => walk(&group.stream()),
+            _ => false,
+        })
+    }
+    walk(tokens)
+}
+
+/// Render the include-naming part of a `use` tree, if any ident in
+/// it (segments and renames, through groups) contains `include`
+/// (round-8 R2 token net). Globs name nothing and never match.
+fn use_tree_include_path(tree: &syn::UseTree) -> Option<String> {
+    fn idents(tree: &syn::UseTree, out: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                out.push(path.ident.to_string());
+                idents(&path.tree, out);
+            }
+            syn::UseTree::Name(name) => {
+                out.push(name.ident.to_string());
+            }
+            syn::UseTree::Rename(rename) => {
+                out.push(rename.ident.to_string());
+                out.push(rename.rename.to_string());
+            }
+            syn::UseTree::Glob(_) => {}
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    idents(item, out);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    idents(tree, &mut found);
+    if found.iter().any(|ident| ident.contains("include")) {
+        Some(found.join("::"))
+    } else {
+        None
+    }
+}

@@ -114,6 +114,8 @@ fn a_manifest_of_a_changed_file_sets_no_hook_before_the_scan() {
         coordinator.absorb_manifest_targets();
         let hooks = coordinator.attach_set().len();
         assert_eq!(hooks, if changed { 0 } else { 32 });
+        // What is wrong with the file is said once, by the scan.
+        assert_eq!(coordinator.registry().staged_scope_gaps_for_test(), []);
     }
 }
 

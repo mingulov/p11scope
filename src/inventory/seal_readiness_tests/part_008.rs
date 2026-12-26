@@ -80,20 +80,24 @@ fn a_manifest_library_that_changes_during_the_wait_is_named() {
         changing.manifest.module_path.clone(),
     );
     let rewritten = changing_path.clone();
+    let clock = crate::clock::posed::pose();
+    let pauses = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = pauses.clone();
     let (lane, pins) = seal_startup_test::with_start_queue(
         Vec::new(),
         vec![Err(FILE_REFUSED), Ok(tracking_lane())],
         || {
             at_start(move || {
                 touch(&slow_path);
-                std::thread::spawn(move || {
-                    // Each touch begins the reading anew.
-                    for step in 0..60 {
+                // Each touch in a pause of the wait begins the reading anew.
+                crate::clock::posed::meanwhile(move || {
+                    let step = counted.get();
+                    counted.set(step + 1);
+                    if step < 60 {
                         touch(&slow_path);
-                        if step == 20 {
-                            std::fs::write(&rewritten, b"other bytes").unwrap();
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    if step == 20 {
+                        std::fs::write(&rewritten, b"other bytes").unwrap();
                     }
                 });
             });
@@ -101,6 +105,8 @@ fn a_manifest_library_that_changes_during_the_wait_is_named() {
             (lane, seal_startup_test::take_start_pins())
         },
     );
+    drop(clock);
+    assert!(pauses.get() > 20, "the wait was long enough: {}", pauses.get());
     assert!(lane.is_some_and(|lane| !lane.startup_failed()));
     assert_eq!(paths_in(pins.last().unwrap()), sorted_paths(&[&slow]));
     assert_eq!(

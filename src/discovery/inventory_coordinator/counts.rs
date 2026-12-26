@@ -723,6 +723,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             return;
         }
         self.registry.note_counted_use(
+            diagnostic_source.map(|(key, _)| key.counter()),
             caller,
             module,
             count.count,

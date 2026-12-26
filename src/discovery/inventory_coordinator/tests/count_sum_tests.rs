@@ -541,3 +541,51 @@ fn calls_of_a_stale_decision_are_told_once() {
         assert_eq!(told(groups), want, "{groups:?}");
     }
 }
+
+/// The kernel counts each file of a provider by itself, and no call is in both
+/// counts. The one row of the provider has the sum.
+#[test]
+fn calls_of_two_files_add_up_in_one_row() {
+    use Step::*;
+    let cases: [Case<(u64, u64)>; 4] = [
+        (
+            &[&[TwoFiles, Mapped], &[RowOnly(10), Row2(7), Look]],
+            (17, 0),
+        ),
+        (
+            &[&[TwoFiles, Mapped], &[RowOnly(10)], &[Row2(7), Look]],
+            (17, 0),
+        ),
+        // The same number of calls in both.
+        (
+            &[&[TwoFiles, Mapped], &[RowOnly(7), Row2(7), Look]],
+            (14, 0),
+        ),
+        // Both grow before one publication.
+        (
+            &[
+                &[TwoFiles, Mapped],
+                &[RowOnly(10), Row2(12)],
+                &[Count(20), Count2(22)],
+            ],
+            (42, 0),
+        ),
+    ];
+    for (groups, want) in cases {
+        assert_eq!(told(groups), want, "{groups:?}");
+    }
+}
+
+/// Every short order of the counts of two files.
+#[test]
+fn every_short_order_of_two_files_tells_each_call_once() {
+    let steps = ['R', 'C', 'r', 'Q', 'D', 'M', 'S', 'E', 'F'];
+    let (ran, wrong) = wrong_orders(&steps, 3..=5, None);
+    assert!(
+        wrong.is_empty(),
+        "{} of {ran} orders:\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(60)].join("\n")
+    );
+    assert_eq!(ran, 13_356, "the orders that are possible");
+}

@@ -225,6 +225,8 @@ pub(super) enum Mutation {
         note: CoverageNote,
     },
     NoteCountedUse {
+        /// The counter it was read from. Different ones add up.
+        counter: Option<CounterKey>,
         caller: CallerId,
         module: ModuleKey,
         /// The pair's absolute saturating lower bound (never a delta:
@@ -247,6 +249,7 @@ pub(super) enum Mutation {
         base: u64,
     },
     NotePendingCount {
+        counter: Option<CounterKey>,
         /// The coordinator's opaque handle, echoed in the decision.
         pending_id: u64,
         caller: CallerId,

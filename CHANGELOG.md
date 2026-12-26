@@ -46,6 +46,11 @@ versioned separately and are opaque, exact dispatch keys.
   row says that it is complete only through the reading before them. The same
   could happen, without that many counts, when a program's record was read
   several times before its first count was placed.
+- `inventory` lost calls without a word when a provider has its functions in
+  two library files: the kernel counts each file by itself, and the row of the
+  program got only the higher of the two first counts. It now has the sum.
+- The row of a program that ended before its first count was placed now says
+  through when it is complete.
 - Calls that waited for their provider when a program ended just after a
   skipped mapping hook are now released at once, not only at a later limit.
 - With different library files at one path, as in two containers, a report

@@ -937,7 +937,7 @@ fn a_row_whose_last_count_is_refused_is_complete_only_through_the_reading_before
     };
     coordinator.placement.pending_ids.insert(9_000, refused);
     let at = staged_ns + 1_000;
-    coordinator.registry.note_pending_count(
+    coordinator.registry.note_pending_count(None, 
         9_000,
         (caller, None),
         Vec::new(),

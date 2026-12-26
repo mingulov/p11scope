@@ -651,7 +651,7 @@ fn joint_publication_retry_does_not_repeat_admission_or_reducer() {
         .unwrap();
     coordinator
         .registry_mut()
-        .note_counted_use(caller, &module_key, 7, 1, 2, 0);
+        .note_counted_use(None, caller, &module_key, 7, 1, 2, 0);
     let old_revision = coordinator.registry().published_revision();
     let claims = coordinator
         .joint_capture()
@@ -688,7 +688,7 @@ fn joint_publication_retry_does_not_repeat_admission_or_reducer() {
     let coordinator = &mut fixture.scene.real.scene.coordinator;
     coordinator
         .registry_mut()
-        .note_counted_use(caller, &module_key, 4, 3, 4, 7);
+        .note_counted_use(None, caller, &module_key, 4, 3, 4, 7);
     assert!(coordinator.commit_batch(true).is_err());
     assert!(
         coordinator

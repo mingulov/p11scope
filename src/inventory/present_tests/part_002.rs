@@ -361,7 +361,7 @@ fn pending_demoted_marks_coverage_partial_without_rows() {
         harness
             .coordinator_mut()
             .registry_mut()
-            .note_counted_use(live, &key, 5, 110, 120, 3);
+            .note_counted_use(None, live, &key, 5, 110, 120, 3);
     });
     assert_eq!(presentation.pending_aggregate_loss, 1);
     assert!(

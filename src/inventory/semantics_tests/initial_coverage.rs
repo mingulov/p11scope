@@ -24,6 +24,7 @@ fn assert_same_pass_disclosure(physical_first: bool) {
     let coverage = conv.coverage(vec![id]);
     if physical_first {
         conv.scene.coordinator.registry_mut().note_counted_use(
+            None,
             conv.caller,
             &module,
             7,
@@ -36,6 +37,7 @@ fn assert_same_pass_disclosure(physical_first: bool) {
     conv.register(&coverage, id, 220, None);
     if !physical_first {
         conv.scene.coordinator.registry_mut().note_counted_use(
+            None,
             conv.caller,
             &module,
             7,
@@ -95,10 +97,15 @@ fn native_semantic_initial_coverage_delayed_physical_reveal_discloses() {
     conv.register(&coverage, id, 200, None);
     conv.commit();
     assert!(gaps(conv.scene.coordinator.registry()).is_empty());
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_counted_use(conv.caller, &module, 7, 100, 400, 0);
+    conv.scene.coordinator.registry_mut().note_counted_use(
+        None,
+        conv.caller,
+        &module,
+        7,
+        100,
+        400,
+        0,
+    );
     conv.commit();
     assert_eq!(gaps(conv.scene.coordinator.registry()).len(), 1);
     assert_eq!(conv.edge_rows(), vec![(None, 0, false, 0, 0)]);
@@ -124,6 +131,7 @@ fn native_semantic_initial_coverage_requires_strictly_earlier_positive_use() {
         let registry = conv.scene.coordinator.registry_mut();
         match kind {
             "counted" | "zero" => registry.note_counted_use(
+                None,
                 conv.caller,
                 &module,
                 if kind == "zero" { 0 } else { 7 },
@@ -166,15 +174,25 @@ fn native_semantic_initial_coverage_uses_earliest_registration_for_exact_pair() 
     conv.scene
         .coordinator
         .registry_mut()
-        .note_counted_use(sibling, &module, 7, 100, 400, 0);
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_counted_use(conv.caller, &other, 7, 100, 400, 0);
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_counted_use(conv.caller, &module, 7, 300, 400, 0);
+        .note_counted_use(None, sibling, &module, 7, 100, 400, 0);
+    conv.scene.coordinator.registry_mut().note_counted_use(
+        None,
+        conv.caller,
+        &other,
+        7,
+        100,
+        400,
+        0,
+    );
+    conv.scene.coordinator.registry_mut().note_counted_use(
+        None,
+        conv.caller,
+        &module,
+        7,
+        300,
+        400,
+        0,
+    );
     conv.register(&coverage, replacement, 500, None);
     conv.commit();
     assert!(
@@ -210,10 +228,15 @@ fn native_semantic_initial_coverage_refused_registration_cannot_disclose() {
         .coordinator
         .registry_mut()
         .reference_instance_limit(0);
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_counted_use(conv.caller, &module, 7, 100, 300, 0);
+    conv.scene.coordinator.registry_mut().note_counted_use(
+        None,
+        conv.caller,
+        &module,
+        7,
+        100,
+        300,
+        0,
+    );
     conv.register(&coverage, id, 200, None);
     conv.commit();
     let registry = conv.scene.coordinator.registry();
@@ -269,7 +292,7 @@ fn native_semantic_initial_coverage_suppression_stays_bounded() {
         budget: None,
         units: None,
     });
-    registry.note_counted_use(conv.caller, &module, 7, 100, 300, 0);
+    registry.note_counted_use(None, conv.caller, &module, 7, 100, 300, 0);
     registry.note_instance(instance::registration(key.clone(), conv.caller, 200, None));
     registry.publish();
     assert_eq!(registry.gaps().len(), 1);
@@ -292,10 +315,15 @@ fn native_semantic_initial_coverage_stamp_does_not_demote_current_calls() {
     let module = conv.scene.module.clone();
     let id = conv.ids[0];
     let coverage = conv.coverage(vec![id]);
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_counted_use(conv.caller, &module, 7, 100, 300, 0);
+    conv.scene.coordinator.registry_mut().note_counted_use(
+        None,
+        conv.caller,
+        &module,
+        7,
+        100,
+        300,
+        0,
+    );
     conv.register(&coverage, id, 200, None);
     // Actual current coverage authorizes these calls even though their event
     // timestamps precede the registration's later batch observation stamp.
@@ -344,10 +372,15 @@ fn assert_mixed_witness_disclosure(delayed_physical: bool) {
         .coordinator
         .registry_mut()
         .note_witness(conv.caller, &module, 100);
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_counted_use(conv.caller, &module, 7, 300, 400, 0);
+    conv.scene.coordinator.registry_mut().note_counted_use(
+        None,
+        conv.caller,
+        &module,
+        7,
+        300,
+        400,
+        0,
+    );
     conv.feed(
         conv.evidence(1, id, conv.init_slot, conv.init_event(310)),
         CallStanding::Current(&coverage),

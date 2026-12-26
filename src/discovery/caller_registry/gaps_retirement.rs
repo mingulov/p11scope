@@ -4,27 +4,38 @@
 
 use super::*;
 
-/// One edge's demoted growth this publication (round 4, re-place): the
-/// edge's count before this publication's demoted installs plus the
-/// growth segments staged for it. Each segment is `(base, absolute)`
-/// with the observing read's stamps: the install adds the covered
-/// measure (overlaps merge, restages add nothing), so the install is
-/// exact no matter how many reads staged before the commit — including
-/// a mid-publish rebase, whose disjoint segments all accumulate.
+/// One counter of the kernel: the entries of one process image into the
+/// hooked functions of one file, as one loaded BPF object counts them. A
+/// provider with functions in two files has two of them for one row, and no
+/// call is in both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct CounterKey {
+    pub(crate) image: DomainCookie,
+    pub(crate) exec: u64,
+    pub(crate) object: u32,
+}
+
+/// The growth of one counter on one edge in this publication, as
+/// `(base, absolute)`. The edge gets the covered measure: overlaps merge and
+/// a reading that is staged again adds nothing, so the sum is exact no
+/// matter how many reads staged before the commit, also when their segments
+/// are apart.
 #[derive(Debug, Clone, Default)]
 pub(super) struct DemotedGrowth {
-    pub(super) base_edge: u64,
-    pub(super) segments: Vec<(u64, u64, u64, u64)>,
+    segments: Vec<(u64, u64)>,
 }
 
 impl DemotedGrowth {
+    /// Takes one more segment and gives the calls that only it has.
+    pub(super) fn add(&mut self, base: u64, absolute: u64) -> u64 {
+        let before = self.total();
+        self.segments.push((base, absolute));
+        self.total() - before
+    }
+
     /// The covered growth: the union measure of `(base, absolute)`.
-    pub(super) fn total(&self) -> u64 {
-        let mut spans: Vec<(u64, u64)> = self
-            .segments
-            .iter()
-            .map(|&(base, abs, _, _)| (base, abs))
-            .collect();
+    fn total(&self) -> u64 {
+        let mut spans = self.segments.clone();
         spans.sort();
         let mut total = 0u64;
         let mut covered = 0u64;
@@ -35,17 +46,6 @@ impl DemotedGrowth {
             }
         }
         total
-    }
-
-    /// The stamps of the furthest-reaching segment (ties: latest).
-    pub(super) fn stamps(&self) -> (u64, u64) {
-        let mut best = (0u64, 0u64, 0u64);
-        for &(_, abs, first_ns, last_ns) in &self.segments {
-            if abs >= best.0 {
-                best = (abs, first_ns, last_ns);
-            }
-        }
-        (best.1, best.2)
     }
 }
 

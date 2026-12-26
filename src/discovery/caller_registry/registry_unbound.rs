@@ -367,24 +367,35 @@ impl CallerRegistry {
         });
     }
 
-    /// One absolute count install: only a strict advance moves the
-    /// count or last-seen. Equal-or-less re-reads (a stale refresh, a
-    /// repeated first sight) change nothing, so recency always names
-    /// the read that observed the rise. Retired callers are not frozen
-    /// out: like a witness, the count is pre-exit history arriving
-    /// late. Coverage notes never invent edges (one memoized gap).
-    pub(super) fn apply_counted_install(
+    /// Puts one reading of one counter on its edge: the calls after `base`,
+    /// or all of them when that is 0. The counters of several files add up.
+    /// What the edge has of the same counter already adds nothing (a stale
+    /// refresh, a repeated first sight) and is no activity, so the last sight
+    /// always names a read that brought calls. Retired callers are not frozen
+    /// out: like a witness, the count is pre-exit history arriving late.
+    /// Coverage notes never invent edges (one memoized gap).
+    pub(super) fn apply_counted_use(
         &mut self,
-        caller: CallerId,
-        module: &ModuleKey,
-        count: u64,
-        first_ns: u64,
-        last_ns: u64,
+        counter: Option<CounterKey>,
+        (caller, module): (CallerId, &ModuleKey),
+        (base, count): (u64, u64),
+        (first_ns, last_ns): (u64, u64),
     ) {
-        if let Some(id) = self.records.module_id(module) {
+        let id = self.records.module_id(module);
+        if let Some(id) = id {
             self.coverage.pair_changed(caller, id);
+            if let Some(edge) = self.records.edge(caller, id)
+                && base > edge.entry_count
+            {
+                self.push_demoted_placed(module, Some(id));
+            }
         }
         let pass = self.publication.entry_pass();
+        let absolute = base.saturating_add(count);
+        let growth = id.filter(|_| base > 0).map(|id| {
+            let growth = self.publication.demoted_growth((caller, id), counter);
+            growth.add(base, absolute)
+        });
         let (counted_loss, counted_clean_exit) = self.coverage.count_loss();
         let Some(edge) = self.coverage_edge(caller, module) else {
             return;
@@ -392,59 +403,15 @@ impl CallerRegistry {
         if counted_loss {
             edge.coverage.counted_after_loss(counted_clean_exit);
         }
-        if count > edge.entry_count {
-            edge.entry_rose_pass = pass;
-            if count == MAX_EDGE_ENTRY_COUNT {
-                edge.entry_count = MAX_EDGE_ENTRY_COUNT;
-                edge.entry_saturated = true;
-            } else {
-                edge.entry_count = count;
-            }
-            edge.entry_first_seen_ns = Some(
-                edge.entry_first_seen_ns
-                    .map_or(first_ns, |was| was.min(first_ns)),
-            );
-            // Recency survives saturation: the count stops,
-            // last-seen does not.
-            edge.entry_last_seen_ns = Some(last_ns);
-        }
-    }
-
-    /// One demoted count install (round 4, re-place): growth past the
-    /// pair's accounted `base` accumulates onto the edge. The install
-    /// is the edge's publication-start count plus the covered growth
-    /// staged this publication — exact across any number of reads per
-    /// commit — and still honors strict advance (an edge another pair
-    /// already carried past the install keeps its maximum). Growth
-    /// starting past the edge's publication-start count merges into
-    /// the module's counted marker: the placed count is
-    /// segment-relative, so per-segment exactness is unverifiable
-    /// (round 4, window anchor).
-    pub(super) fn apply_demoted_use(
-        &mut self,
-        caller: CallerId,
-        module: &ModuleKey,
-        growth: u64,
-        first_ns: u64,
-        last_ns: u64,
-        base: u64,
-    ) {
-        let id = self.records.module_id(module);
-        let base_edge =
-            id.and_then(|id| self.records.edge(caller, id).map(|edge| edge.entry_count));
-        let Some((id, base_edge)) = id.zip(base_edge) else {
-            let _ = self.coverage_edge(caller, module);
+        if edge.count_calls(counter, absolute, growth) == 0 {
             return;
-        };
-        if base > base_edge {
-            self.push_demoted_placed(module, Some(id));
         }
-        let absolute = base.saturating_add(growth);
-        let state = self.publication.demoted_growth((caller, id), base_edge);
-        state.segments.push((base, absolute, first_ns, last_ns));
-        let (first_ns, last_ns) = state.stamps();
-        let install = state.base_edge.saturating_add(state.total());
-        self.apply_counted_install(caller, module, install, first_ns, last_ns);
+        edge.entry_rose_pass = pass;
+        edge.entry_first_seen_ns = Some(
+            edge.entry_first_seen_ns
+                .map_or(first_ns, |was| was.min(first_ns)),
+        );
+        edge.entry_last_seen_ns = edge.entry_last_seen_ns.max(Some(last_ns));
     }
 }
 

@@ -12,7 +12,7 @@ owned_state! {
         joint_publication: Option<AppliedJointPublication>,
         /// Demoted growth staged per edge this publication (round 4,
         /// re-place): cleared at every `publish`.
-        demoted_place_growth: HashMap<(CallerId, ModuleId), DemotedGrowth>,
+        demoted_place_growth: HashMap<(CallerId, ModuleId, Option<CounterKey>), DemotedGrowth>,
         facts_revision: u64,
         published_revision: u64,
         /// Publication-pass clock for the per-edge rose marks: each
@@ -77,15 +77,12 @@ impl RegistryPublication {
     /// The growth a demoted pair placed on one edge, by segment.
     pub(super) fn demoted_growth(
         &mut self,
-        pair: (CallerId, ModuleId),
-        base_edge: u64,
+        (caller, module): (CallerId, ModuleId),
+        counter: Option<CounterKey>,
     ) -> &mut DemotedGrowth {
         self.demoted_place_growth
-            .entry(pair)
-            .or_insert(DemotedGrowth {
-                base_edge,
-                segments: Vec::new(),
-            })
+            .entry((caller, module, counter))
+            .or_default()
     }
 }
 

@@ -47,7 +47,7 @@ fn count_nine(scene: &mut CaptureScene, caller: CallerId) {
         .key
         .clone();
     let registry = &mut scene.coordinator.registry;
-    registry.note_counted_use(caller, &key, 9, 210, 400, 0);
+    registry.note_counted_use(None, caller, &key, 9, 210, 400, 0);
     registry.note_coverage(caller, &key, CoverageNote::Counted { since_ns: 210 });
     registry.publish();
 }
@@ -191,7 +191,7 @@ fn told_of_a_later_count(
     let module = scene.coordinator.registry.edges().next().unwrap().module;
     let registry = &mut scene.coordinator.registry;
     let key = registry.module(module).unwrap().key.clone();
-    registry.note_counted_use(caller, &key, 25, since_ns, since_ns + 9, 0);
+    registry.note_counted_use(None, caller, &key, 25, since_ns, since_ns + 9, 0);
     registry.note_coverage(caller, &key, CoverageNote::Counted { since_ns });
     registry.publish();
     early_calls_told(scene)

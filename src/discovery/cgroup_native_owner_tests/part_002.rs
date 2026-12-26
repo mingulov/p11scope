@@ -133,7 +133,7 @@ fn cgroup_native_owner_cross_domain_alias_activates_exact_domain() {
     assert!(epochs.complete.is_some());
     assert_eq!(acquired.borrow().calls(), 5);
     // Both settled images keep their physical use, max-wins across
-    // pairs (never summed): the alias pair's 9 surfaces over the
+    // domains (two views of the same calls are never summed): the alias pair's 9 surfaces over the
     // scene pair's 7, while activation still binds the scene image.
     let edge = scene
         .coordinator

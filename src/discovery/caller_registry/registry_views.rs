@@ -706,7 +706,9 @@ impl CallerRegistry {
 
     /// The start of the last reading whose calls the row holds.
     pub(crate) fn counted_until_ns(&self, edge: &EdgeRecord) -> Option<u64> {
-        let since_ns = edge.coverage.counted_since_ns?;
+        // No coverage starts for a process that ended before its first count.
+        let first_ns = edge.entry_first_seen_ns.filter(|_| edge.entry_count > 0);
+        let since_ns = edge.coverage.counted_since_ns.or(first_ns)?;
         edge.coverage
             .counted_until_ns
             .map(|until_ns| until_ns.max(since_ns))

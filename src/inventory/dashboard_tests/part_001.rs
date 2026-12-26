@@ -557,7 +557,7 @@ fn dashboard_coverage_shows_pending_demoted() {
         harness
             .coordinator_mut()
             .registry_mut()
-            .note_counted_use(live, &key, 5, 110, 120, 3);
+            .note_counted_use(None, live, &key, 5, 110, 120, 3);
     });
     assert!(line.contains("1 pending"), "{line}");
 }

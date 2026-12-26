@@ -250,9 +250,9 @@ pub(super) fn demoted_placements_fold_into_one_counted_gap_per_module() {
     registry.note_mapping(CallerId(1), 51, info_a, 100);
     registry.note_mapping(CallerId(2), 52, info_b, 100);
     registry.publish();
-    registry.note_counted_use(CallerId(0), &key_a, 5, 110, 120, 3);
-    registry.note_counted_use(CallerId(1), &key_a, 7, 130, 140, 4);
-    registry.note_counted_use(CallerId(2), &key_b, 9, 150, 160, 2);
+    registry.note_counted_use(None, CallerId(0), &key_a, 5, 110, 120, 3);
+    registry.note_counted_use(None, CallerId(1), &key_a, 7, 130, 140, 4);
+    registry.note_counted_use(None, CallerId(2), &key_b, 9, 150, 160, 2);
     registry.publish();
     assert!(
         !registry

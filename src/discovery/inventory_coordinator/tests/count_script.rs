@@ -452,8 +452,12 @@ fn possible(word: &[char]) -> bool {
     };
     let changes = ['S', 'B', 'W'];
     count('R') == 1
-        && count('C') > 0
-        && word.last().is_some_and(|last| matches!(last, 'R' | 'C'))
+        && count('C') + count('D') > 0
+        && word
+            .last()
+            .is_some_and(|last| matches!(last, 'R' | 'C' | 'Q' | 'D'))
+        && count('Q') <= 1
+        && (count('D') == 0 || count('Q') == 1 && before('Q', 'D'))
         && before('R', 'C')
         && count('M') <= 1
         && changes.iter().map(|change| count(*change)).sum::<usize>() <= 1
@@ -480,7 +484,8 @@ pub(super) fn wrong_orders(
     // R: the kernel's row. C: a later count. M: the provider is mapped.
     // S: a second provider shares the place. B: only the second is mapped.
     // A: a scan sees both. W: the place goes to the second. E: the process
-    // ends. F: no further count may wait. r: the same row again. A bar in the
+    // ends. F: no further count may wait. r: the same row again. Q and D: the
+    // row and a later count of the provider's second file. A bar in the
     // message is a publication.
     let mut ran = 0;
     let mut wrong = Vec::new();
@@ -495,19 +500,26 @@ pub(super) fn wrong_orders(
             for cuts in 0..1usize << (len - 1) {
                 let mut groups = vec![Vec::new()];
                 let mut text = String::new();
-                let mut kernel = 0;
+                let (mut one, mut two) = (0, 0);
+                if word.contains(&'Q') {
+                    groups.insert(0, vec![Step::TwoFiles]);
+                }
                 for (at, step) in word.iter().enumerate() {
                     if at > 0 && cuts >> (at - 1) & 1 == 1 {
                         groups.push(Vec::new());
                         text.push('|');
                     }
                     text.push(*step);
-                    if matches!(step, 'R' | 'C') {
-                        kernel = kernel * 2 + 3;
+                    match step {
+                        'R' | 'C' => one = one * 2 + 3,
+                        'Q' | 'D' => two = two * 2 + 5,
+                        _ => {}
                     }
                     groups.last_mut().unwrap().push(match step {
-                        'R' | 'r' => Step::RowOnly(kernel),
-                        'C' => Step::Count(kernel),
+                        'R' | 'r' => Step::RowOnly(one),
+                        'C' => Step::Count(one),
+                        'Q' => Step::Row2(two),
+                        'D' => Step::Count2(two),
                         'M' => Step::Mapped,
                         'S' => Step::Shared,
                         'B' => Step::OnlyB,
@@ -520,6 +532,7 @@ pub(super) fn wrong_orders(
                 let groups: Vec<&[Step]> = groups.iter().map(Vec::as_slice).collect();
                 let told = report(&groups, end);
                 ran += 1;
+                let kernel = one + two;
                 if told.rows + told.gaps != kernel || end.is_some() && !told.until_is_right() {
                     wrong.push(format!(
                         "{text}: {} in rows, {} in gaps of {kernel}; the row {:?} of {:?}",

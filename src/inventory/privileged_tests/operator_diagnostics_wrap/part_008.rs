@@ -167,21 +167,21 @@ fn operator_diagnostics_wrap_twin_shared_edge_publication_partitioning() -> Resu
             .expect("edge retained")
             .entry_count
     };
-    registry.note_counted_use(CallerId(0), &key, 1, 100, 200, 0);
+    registry.note_counted_use(None, CallerId(0), &key, 1, 100, 200, 0);
     registry.publish();
     ensure!(edge_count(&registry) == 1);
-    registry.note_counted_use(CallerId(0), &key, 1, 300, 400, 2);
+    registry.note_counted_use(None, CallerId(0), &key, 1, 300, 400, 2);
     registry.publish();
     ensure!(edge_count(&registry) == 2);
-    registry.note_counted_use(CallerId(0), &key, 2, 500, 600, 2);
-    registry.note_counted_use(CallerId(0), &key, 1, 510, 610, 3);
+    registry.note_counted_use(None, CallerId(0), &key, 2, 500, 600, 2);
+    registry.note_counted_use(None, CallerId(0), &key, 1, 510, 610, 3);
     registry.publish();
     ensure!(edge_count(&registry) == 4);
-    registry.note_counted_use(CallerId(0), &key, 0, 700, 800, 4);
+    registry.note_counted_use(None, CallerId(0), &key, 0, 700, 800, 4);
     registry.publish();
     ensure!(edge_count(&registry) == 4);
-    registry.note_counted_use(CallerId(0), &key, 2, 900, 910, 2);
-    registry.note_counted_use(CallerId(0), &key, 1, 920, 930, 3);
+    registry.note_counted_use(None, CallerId(0), &key, 2, 900, 910, 2);
+    registry.note_counted_use(None, CallerId(0), &key, 1, 920, 930, 3);
     registry.publish();
     ensure!(edge_count(&registry) == 6);
     Ok(())

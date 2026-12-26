@@ -412,7 +412,7 @@ pub(super) fn settled_aggregates_past_a_full_shared_reserve_suppress_honestly() 
         0,
     );
     registry.record_aggregated_exhaustion(2, 66_000, 65_536);
-    registry.note_counted_use(CallerId(0), &key, 5, 110, 120, 3);
+    registry.note_counted_use(None, CallerId(0), &key, 5, 110, 120, 3);
     registry.note_info_lane_receipt(Some("injected".into()), 3);
     registry.publish();
     assert_eq!(

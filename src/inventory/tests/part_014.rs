@@ -626,7 +626,7 @@ fn stage_observed_s1_edge(coordinator: &mut InventoryCoordinator<OsProcessSource
     );
     coordinator
         .registry_mut()
-        .note_counted_use(caller, &key, 336, 100, 200, 0);
+        .note_counted_use(None, caller, &key, 336, 100, 200, 0);
     coordinator.registry_mut().publish();
     assert_eq!(
         coordinator.registry().counter_census(),

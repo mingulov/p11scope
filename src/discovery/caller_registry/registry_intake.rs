@@ -405,8 +405,10 @@ impl CallerRegistry {
     /// witness it never invents an edge (one memoized gap). When
     /// `base` is nonzero, `count` is growth past that accounted base
     /// and accumulates onto the edge instead of installing absolute.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn note_counted_use(
         &mut self,
+        counter: Option<CounterKey>,
         caller: CallerId,
         module: &ModuleKey,
         count: u64,
@@ -415,6 +417,7 @@ impl CallerRegistry {
         base: u64,
     ) {
         self.intake.staged.push(Mutation::NoteCountedUse {
+            counter,
             caller,
             module: module.clone(),
             count,
@@ -437,6 +440,7 @@ impl CallerRegistry {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn note_pending_count(
         &mut self,
+        counter: Option<CounterKey>,
         pending_id: u64,
         (caller, pid): (CallerId, Option<u32>),
         modules: Vec<ModuleKey>,
@@ -447,6 +451,7 @@ impl CallerRegistry {
         base: u64,
     ) {
         self.intake.staged.push(Mutation::NotePendingCount {
+            counter,
             pending_id,
             caller,
             pid,

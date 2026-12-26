@@ -440,6 +440,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         );
         let who = self.with_pid(caller);
         self.registry.note_pending_count(
+            Some(key.counter()),
             pending_id,
             who,
             modules.to_vec(),

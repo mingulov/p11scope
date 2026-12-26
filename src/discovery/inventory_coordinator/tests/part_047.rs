@@ -86,10 +86,10 @@ fn settled_aggregates_replay_byte_equal_to_the_snapshot() {
         if pass == 1 {
             coordinator
                 .registry_mut()
-                .note_counted_use(caller, &key_a, 5, 110, 120, 3);
+                .note_counted_use(None, caller, &key_a, 5, 110, 120, 3);
             coordinator
                 .registry_mut()
-                .note_counted_use(caller, &key_b, 9, 150, 160, 2);
+                .note_counted_use(None, caller, &key_b, 9, 150, 160, 2);
         }
         coordinator.commit_batch(false).unwrap();
         let report = PassReport {

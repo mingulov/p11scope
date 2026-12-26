@@ -219,6 +219,7 @@ impl CallerRegistry {
                 note,
             } => self.apply_coverage(caller, &module, note),
             Mutation::NotePendingCount {
+                counter,
                 pending_id,
                 caller,
                 pid,
@@ -229,6 +230,7 @@ impl CallerRegistry {
                 since_ns,
                 base,
             } => self.apply_pending_count(
+                counter,
                 pending_id,
                 (caller, pid),
                 &modules,
@@ -239,19 +241,19 @@ impl CallerRegistry {
                 base,
             ),
             Mutation::NoteCountedUse {
+                counter,
                 caller,
                 module,
                 count,
                 first_ns,
                 last_ns,
                 base,
-            } => {
-                if base > 0 {
-                    self.apply_demoted_use(caller, &module, count, first_ns, last_ns, base);
-                } else {
-                    self.apply_counted_install(caller, &module, count, first_ns, last_ns);
-                }
-            }
+            } => self.apply_counted_use(
+                counter,
+                (caller, &module),
+                (base, count),
+                (first_ns, last_ns),
+            ),
             Mutation::NoteProbesAtSight {
                 caller,
                 module,

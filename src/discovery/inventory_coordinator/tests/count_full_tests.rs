@@ -111,7 +111,7 @@ fn calls_of_two_rows_are_told_once() {
 #[test]
 fn a_row_without_room_for_later_calls_ends_at_its_last_reading() {
     use Step::*;
-    let cases: [(&[&[Step]], u64); 9] = [
+    let cases: [(&[&[Step]], u64); 10] = [
         // The same, and the row has earlier counts already.
         (
             &[
@@ -158,6 +158,11 @@ fn a_row_without_room_for_later_calls_ends_at_its_last_reading() {
         (
             &[&[Mapped], &[Row(3)], &[Shared, Count(10), Full, Count(25)]],
             3,
+        ),
+        // The process has ended before its first count is decided.
+        (
+            &[&[Mapped], &[RowOnly(3), Gone, Count(9), Full, Count(21)]],
+            9,
         ),
         // The kernel's row comes again after the refusal.
         (

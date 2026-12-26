@@ -214,6 +214,7 @@ impl CallerRegistry {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_pending_count(
         &mut self,
+        counter: Option<CounterKey>,
         pending_id: u64,
         (caller, pid): (CallerId, Option<u32>),
         modules: &[ModuleKey],
@@ -242,6 +243,7 @@ impl CallerRegistry {
                     in_row = in_row.max(count);
                     self.apply(
                         Mutation::NoteCountedUse {
+                            counter,
                             caller,
                             module: key.clone(),
                             count: count.saturating_sub(told),

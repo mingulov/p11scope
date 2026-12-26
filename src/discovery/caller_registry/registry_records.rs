@@ -273,6 +273,7 @@ impl RegistryRecords {
                 probes_at_sight_ns: None,
                 seen_before_new_watch: false,
                 entry_count: 0,
+                counters: Vec::new(),
                 entry_saturated: false,
                 called_first_ns: None,
                 entry_first_seen_ns: None,

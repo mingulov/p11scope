@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attach::capture::CallsAfterChange;
+use crate::discovery::caller_registry::CounterKey;
 
 /// One CALLER_USE pair (C7 C4): the image that owns the row plus the
 /// object it names. A row and its refresh counts join on this: the
@@ -30,6 +31,15 @@ impl PairKey {
         self,
     ) -> NativePairKey {
         NativePairKey::new(self.image, self.exec, self.object)
+    }
+
+    /// The counter of the kernel that the counts of this pair come from.
+    pub(super) fn counter(self) -> CounterKey {
+        CounterKey {
+            image: self.image,
+            exec: self.exec,
+            object: self.object,
+        }
     }
 
     pub(super) fn of_update(domain: NativeDomainId, update: &CallerCountUpdate) -> Self {

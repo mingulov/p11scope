@@ -57,7 +57,7 @@ fn stage_physical_use(scene: &mut RealScene, caller: CallerId, first_ns: u64, la
         .scene
         .coordinator
         .registry_mut()
-        .note_counted_use(caller, &module, 2, first_ns, last_ns, 0);
+        .note_counted_use(None, caller, &module, 2, first_ns, last_ns, 0);
 }
 
 /// One production discovery pass after the initial bind: the refresh

@@ -331,6 +331,7 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
     registry.publish();
     registry.note_mapping(CallerId(0), 51, b.clone(), 110);
     registry.note_pending_count(
+        None,
         7,
         (CallerId(0), None),
         vec![ka.clone(), kb.clone()],
@@ -367,6 +368,7 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
     assert!(registry.take_pending_count_decisions().is_empty());
     // A single edged module places witness and count together.
     registry.note_pending_count(
+        None,
         8,
         (CallerId(0), None),
         vec![ka.clone()],
@@ -391,6 +393,7 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
     // No mapping edge: the witness goes module-level and the count
     // rejects with it.
     registry.note_pending_count(
+        None,
         9,
         (CallerId(3), None),
         vec![ka.clone()],
@@ -505,7 +508,7 @@ pub(super) fn counted_use_stages_absolute_counts_with_pass_resolution_recency() 
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.note_counted_use(CallerId(0), &keys[0], 5, 100, 200, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 5, 100, 200, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 5);
@@ -523,20 +526,20 @@ pub(super) fn counted_use_stages_absolute_counts_with_pass_resolution_recency() 
     assert_eq!(registry.entry_observation(edge), EntryObservation::Observed);
     // A strict advance moves the count and last-seen; first-seen is
     // the earliest first record.
-    registry.note_counted_use(CallerId(0), &keys[0], 9, 100, 300, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 9, 100, 300, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 9);
     assert_eq!(edge.entry_first_seen_ns, Some(100));
     assert_eq!(edge.entry_last_seen_ns, Some(300));
     // A stale re-read changes nothing: no regression, no recency.
-    registry.note_counted_use(CallerId(0), &keys[0], 7, 100, 400, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 7, 100, 400, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 9);
     assert_eq!(edge.entry_last_seen_ns, Some(300));
     // An equal count re-observed later is not activity either.
-    registry.note_counted_use(CallerId(0), &keys[0], 9, 100, 500, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 9, 100, 500, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 9);
@@ -545,9 +548,8 @@ pub(super) fn counted_use_stages_absolute_counts_with_pass_resolution_recency() 
 
 #[test]
 pub(super) fn thirty_two_first_installs_on_one_edge_yield_one() {
-    // G21 (Sol oracle correction): base == 0 dispatches to the maximum
-    // install, so 32 first sightings at one unit produce A=1, not 32.
-    // Only the first sight sets recency.
+    // One counter read 32 times at one call has one call. Only the first
+    // sight sets recency.
     let mut registry = registry();
     let keys = mapped(
         &mut registry,
@@ -555,7 +557,7 @@ pub(super) fn thirty_two_first_installs_on_one_edge_yield_one() {
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
     for pair in 0..32 {
-        registry.note_counted_use(CallerId(0), &keys[0], 1, 100, 200 + pair, 0);
+        registry.note_counted_use(None, CallerId(0), &keys[0], 1, 100, 200 + pair, 0);
     }
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
@@ -575,11 +577,11 @@ pub(super) fn overlapping_demoted_growth_contributes_one_unit() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.note_counted_use(CallerId(0), &keys[0], 1, 100, 200, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 1, 100, 200, 0);
     registry.publish();
     assert_eq!(edge_of(&registry, CallerId(0), &keys[0]).entry_count, 1);
     for pair in 0..32 {
-        registry.note_counted_use(CallerId(0), &keys[0], 1, 300 + pair, 400 + pair, 1);
+        registry.note_counted_use(None, CallerId(0), &keys[0], 1, 300 + pair, 400 + pair, 1);
     }
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
@@ -596,10 +598,10 @@ pub(super) fn disjoint_demoted_growth_accumulates() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.note_counted_use(CallerId(0), &keys[0], 1, 100, 200, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 1, 100, 200, 0);
     registry.publish();
-    registry.note_counted_use(CallerId(0), &keys[0], 1, 300, 400, 1);
-    registry.note_counted_use(CallerId(0), &keys[0], 1, 310, 410, 2);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 1, 300, 400, 1);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 1, 310, 410, 2);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 3);
@@ -616,11 +618,11 @@ pub(super) fn repeated_first_sight_rereads_change_nothing() {
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
     for pair in 0..32 {
-        registry.note_counted_use(CallerId(0), &keys[0], 1, 100, 200 + pair, 0);
+        registry.note_counted_use(None, CallerId(0), &keys[0], 1, 100, 200 + pair, 0);
     }
     registry.publish();
     for pair in 0..32 {
-        registry.note_counted_use(CallerId(0), &keys[0], 1, 100, 500 + pair, 0);
+        registry.note_counted_use(None, CallerId(0), &keys[0], 1, 100, 500 + pair, 0);
     }
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
@@ -643,7 +645,7 @@ pub(super) fn split_proof_publications_increment_per_proof_bearing_publish() {
         );
         for batch in batches {
             for _ in 0..batch {
-                registry.note_counted_use(CallerId(0), &keys[0], 1, 900, 910, 659);
+                registry.note_counted_use(None, CallerId(0), &keys[0], 1, 900, 910, 659);
             }
             registry.publish();
         }
@@ -660,7 +662,15 @@ pub(super) fn counted_use_saturates_at_the_edge_cap() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.note_counted_use(CallerId(0), &keys[0], MAX_EDGE_ENTRY_COUNT, 100, 200, 0);
+    registry.note_counted_use(
+        None,
+        CallerId(0),
+        &keys[0],
+        MAX_EDGE_ENTRY_COUNT,
+        100,
+        200,
+        0,
+    );
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, MAX_EDGE_ENTRY_COUNT);
@@ -680,7 +690,7 @@ pub(super) fn zero_counted_use_stages_nothing() {
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
     registry.note_witness(CallerId(0), &keys[0], 100);
-    registry.note_counted_use(CallerId(0), &keys[0], 0, 100, 200, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 0, 100, 200, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 0);
@@ -703,7 +713,7 @@ pub(super) fn counted_use_is_history_for_a_retired_caller_but_never_invents_an_e
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
     registry.retire_caller(CallerId(0), "exited".into(), 150);
-    registry.note_counted_use(CallerId(0), &keys[0], 4, 100, 140, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 4, 100, 140, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(edge.entry_count, 4);
@@ -711,9 +721,9 @@ pub(super) fn counted_use_is_history_for_a_retired_caller_but_never_invents_an_e
     // Without a mapping edge the count is dropped with one memoized
     // gap, however often the refresh repeats it.
     let missing = ModuleKey::physical(8, 1, 99, Some("sha0099".into()), "/lib/z.so");
-    registry.note_counted_use(CallerId(0), &missing, 4, 100, 140, 0);
+    registry.note_counted_use(None, CallerId(0), &missing, 4, 100, 140, 0);
     registry.publish();
-    registry.note_counted_use(CallerId(0), &missing, 6, 100, 150, 0);
+    registry.note_counted_use(None, CallerId(0), &missing, 6, 100, 150, 0);
     registry.publish();
     assert_eq!(registry.gaps().len(), 1);
     assert_eq!(
@@ -749,7 +759,7 @@ pub(super) fn pairs_uncounted_demotes_watches_and_keeps_positives() {
         CoverageNote::Watched { since_ns: 100 },
     );
     registry.note_witness(CallerId(0), &keys[2], 110);
-    registry.note_counted_use(CallerId(0), &keys[3], 5, 100, 140, 0);
+    registry.note_counted_use(None, CallerId(0), &keys[3], 5, 100, 140, 0);
     registry.publish();
     let evidence: std::sync::Arc<str> = "CALLER_EVIDENCE[2] PairInsertFailure rose 0->1".into();
     registry.note_pairs_uncounted(evidence.clone(), 140);

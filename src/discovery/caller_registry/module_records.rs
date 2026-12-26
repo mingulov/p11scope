@@ -393,6 +393,17 @@ pub(crate) struct AdmissionChange {
     pub at_ns: u64,
 }
 
+/// What a row has of one counter of the kernel.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CounterInRow {
+    counter: Option<CounterKey>,
+    /// How far it was read. The count is absolute, so what comes again adds
+    /// nothing.
+    through: u64,
+    /// The calls of it that are in the row.
+    calls: u64,
+}
+
 /// One caller/module edge: mapping evidence plus cumulative usage.
 #[derive(Debug)]
 pub(crate) struct EdgeRecord {
@@ -413,6 +424,8 @@ pub(crate) struct EdgeRecord {
     /// The mapping was seen before a loss after which the watch began again.
     pub(super) seen_before_new_watch: bool,
     pub entry_count: u64,
+    /// The counters of the kernel whose calls are in this row.
+    pub(super) counters: Vec<CounterInRow>,
     pub entry_saturated: bool,
     /// The call this caller was admitted on, before it is counted.
     pub(super) called_first_ns: Option<u64>,
@@ -446,6 +459,49 @@ pub(crate) struct EdgeRecord {
 }
 
 impl EdgeRecord {
+    /// Puts the calls of one counter through `absolute` into the row: the
+    /// `growth` that is known to be new, or without it all that the row does
+    /// not have. Gives how many calls the row has more now.
+    ///
+    /// Every loaded BPF object counts all calls, so the first counts of two of
+    /// them are two views and the higher one stands. Within one, each file has
+    /// a counter of its own, and those add up.
+    pub(super) fn count_calls(
+        &mut self,
+        counter: Option<CounterKey>,
+        absolute: u64,
+        growth: Option<u64>,
+    ) -> u64 {
+        let known = self.counters.iter().position(|had| had.counter == counter);
+        let at = known.unwrap_or_else(|| {
+            self.counters.push(CounterInRow {
+                counter,
+                through: 0,
+                calls: 0,
+            });
+            self.counters.len() - 1
+        });
+        let had = &mut self.counters[at];
+        let new = growth.unwrap_or(absolute.saturating_sub(had.through));
+        had.through = had.through.max(absolute);
+        had.calls = had.calls.saturating_add(new);
+        let before = self.entry_count;
+        let count = if growth.is_some() {
+            before.saturating_add(new)
+        } else {
+            let view = |of: Option<CounterKey>| of.map(|counter| counter.image.domain());
+            let same = self
+                .counters
+                .iter()
+                .filter(|had| view(had.counter) == view(counter));
+            let sum = same.fold(0u64, |sum, had| sum.saturating_add(had.calls));
+            sum.max(before)
+        };
+        self.entry_saturated |= count == MAX_EDGE_ENTRY_COUNT;
+        self.entry_count = count;
+        count - before
+    }
+
     /// A scan showed the mapping, and the probes set until then are known.
     pub(crate) fn has_probes_at_sight(&self) -> bool {
         self.probes_at_sight_ns.is_some()

@@ -148,10 +148,12 @@ fn short_tools_run(
     if !hooks_ran {
         // The kernel skipped some of our hooks. That ends the histories of
         // every process, by design: each signature is still counted, with
-        // its key or as one whose key is not known.
+        // its key or as one whose key is not known. After the last call no
+        // history begins again: the view is then partial, and says so.
         println!(
-            "SHORT_TOOLS {}",
-            judge_mt_key_observations(observations, signed)?
+            "SHORT_TOOLS status={} {}",
+            observations["status"],
+            judge_mt_key_counts(observations, signed)?
         );
         return Ok(ShortTools::HooksSkipped);
     }

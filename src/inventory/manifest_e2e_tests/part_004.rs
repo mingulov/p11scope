@@ -617,6 +617,12 @@ fn judge_mt_key_observations(
         status == "populated",
         "object_observations status is {status}, want populated or the pinned refusal"
     );
+    judge_mt_key_counts(observations, ledger_signs)
+}
+
+/// The part of the judgement about the counts: each signature of the ledger
+/// stands in a key row or is named as one whose key is not known.
+fn judge_mt_key_counts(observations: &serde_json::Value, ledger_signs: u64) -> Result<String> {
     let rows = observations
         .get("key_operations")
         .and_then(serde_json::Value::as_array)

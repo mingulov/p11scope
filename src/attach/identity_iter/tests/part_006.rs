@@ -283,7 +283,8 @@ fn raw_syscalls_fail_closed_on_invalid_fds() {
 
 /// The `bpf()` observation seam moves on a real syscall: one
 /// invalid-command probe (EINVAL before any privilege check, no
-/// side effects) advances the counter. `>`, not `== before + 1`:
+/// side effects) advances the counter. The number stays under bit 16, which
+/// newer kernels (7.3) read as a flag and answer with E2BIG. `>`, not `== before + 1`:
 /// sibling tests may issue their own failing probes on other
 /// threads; exactness is pinned by the single-test privileged
 /// denial cell instead.
@@ -291,7 +292,7 @@ fn raw_syscalls_fail_closed_on_invalid_fds() {
 fn bpf_call_counter_observes_real_syscalls() {
     let before = test_bpf_call_count();
     let error =
-        bpf(u32::MAX, std::ptr::null_mut(), 0).expect_err("an invalid bpf() command must fail");
+        bpf(0xffff, std::ptr::null_mut(), 0).expect_err("an invalid bpf() command must fail");
     assert_eq!(
         error.raw_os_error(),
         Some(libc::EINVAL),

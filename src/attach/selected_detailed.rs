@@ -772,7 +772,7 @@ fn select_selected_backend(
         "selected original exited"
     );
     let _host = host()?;
-    let _ = crate::process::raise_nofile();
+    let _ = crate::fd_budget::raise_nofile_soft_to_hard();
     super::select_session_backend(
         selection,
         true,

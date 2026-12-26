@@ -4,10 +4,6 @@
 
 use super::*;
 
-pub(crate) fn raise_nofile() -> io::Result<usize> {
-    scopekit_hostenv::fd::raise_nofile()
-}
-
 /// Accounting only. The same peer follows all strong process custody and every
 /// paired weak view; it cannot establish process or semantic authority.
 pub(crate) struct CustodyCharge {

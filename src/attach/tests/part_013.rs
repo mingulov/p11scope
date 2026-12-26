@@ -488,7 +488,7 @@ fn counter_start_path_raises_nofile_before_first_link() {
         .split_once("\n    }\n")
         .expect("start chain end")
         .0;
-    let raise = chain.find("raise_nofile()").expect("raise site");
+    let raise = chain.find("raise_nofile_soft_to_hard()").expect("raise site");
     let backend = chain.find("start_on_backend(").expect("backend start");
     assert!(
         raise < backend,

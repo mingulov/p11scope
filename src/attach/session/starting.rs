@@ -317,7 +317,7 @@ impl Session {
         // Raise before the first link: every return/entry pair burns fds
         // against RLIMIT_NOFILE, and no tracker (the previous raise site)
         // exists yet at attach time. A 1024 soft limit dies near slot 256.
-        let _ = crate::process::raise_nofile();
+        let _ = crate::fd_budget::raise_nofile_soft_to_hard();
         let SessionBackend { backend, fallback } = select_session_backend(
             selection,
             matches!(scope, Scope::Pid(_)) || selected.is_some(),

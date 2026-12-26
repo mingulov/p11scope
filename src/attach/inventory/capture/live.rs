@@ -90,11 +90,16 @@ impl InventoryCapture {
         // the usage roots and ring, and the reserve fit. The optional
         // INFO ring is not preflighted: its open at activation is the
         // soft probe, degrading the INFO lane alone on failure.
-        let soft_limit = crate::process::raise_nofile().context("reading RLIMIT_NOFILE")?;
+        let nofile = crate::fd_budget::raise_nofile_soft_to_hard();
+        if let Some(error) = nofile.error
+            && nofile.effective_soft == 0
+        {
+            return Err(error).context("reading RLIMIT_NOFILE");
+        }
         fd_preflight(
             backend,
             endpoints.endpoint_limit(),
-            soft_limit as u64,
+            nofile.effective_soft,
             fds_in_use()?,
         )?;
         // The seen set's bound IS the CALLER_USE capacity (pair precondition).

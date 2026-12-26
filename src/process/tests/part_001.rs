@@ -147,32 +147,6 @@
     }
 
     #[test]
-    fn nofile_raise_is_monotonic_and_reports_a_usable_budget() {
-        fn soft_limit() -> libc::rlim_t {
-            let mut limit = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            // SAFETY: same valid-pointer pattern as raise_nofile.
-            assert_eq!(
-                unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
-                0
-            );
-            limit.rlim_cur
-        }
-        let before = soft_limit();
-        let budget = raise_nofile().expect("raise reports a budget");
-        assert!(
-            soft_limit() >= before,
-            "raise must never shrink the soft limit"
-        );
-        assert!(
-            budget >= 64,
-            "budget must cover the descriptors a run keeps free: {budget}"
-        );
-    }
-
-    #[test]
     fn process_view_records_its_monotonic_admission_boundary() {
         let before = crate::attach::monotonic_ns().unwrap();
         let view = ProcessView::open(ProcessViewId::for_test(7), std::process::id()).unwrap();

@@ -7,8 +7,8 @@
 //! allocator tuning.
 //!
 //! Live mechanism for the host-environment parts of `src/fd_budget.rs`,
-//! `src/caps.rs`, `src/userns.rs`, `src/process_access.rs`,
-//! `src/allocator.rs` and `process::raise_nofile`: the application
+//! `src/caps.rs`, `src/userns.rs`, `src/process_access.rs` and
+//! `src/allocator.rs`: the application
 //! forwards those items here (every swap row is in
 //! `architecture/retired-paths.d/hostenv.toml`). The caller inventory,
 //! the served-vs-staying split and every serving shape live in

@@ -5,8 +5,7 @@
 //! soft limit toward the hard limit at startup, count open descriptors,
 //! and judge reserve headroom per tick.
 //!
-//! Ported from `src/fd_budget.rs` (whole-file mechanism) and
-//! `process::raise_nofile` (`src/process.rs:2219`) at base `85a4fb307`.
+//! Ported from `src/fd_budget.rs` at base `85a4fb307`.
 //! Two deliberate shape changes against the in-tree code, both marked
 //! in `CALLERS.md`: injected failures and the outcome's `error` are
 //! `std::io::Error` instead of `String` (typed errors only), and the
@@ -156,29 +155,6 @@ pub fn raise_nofile_soft_to_hard() -> RaiseNofileOutcome {
             Ok(())
         },
     )
-}
-
-/// Raise the `RLIMIT_NOFILE` soft limit to the hard limit, best effort,
-/// and report the usable budget: the form `process::raise_nofile` owns.
-/// A constrained runtime may reject the raise; the current soft limit is
-/// retained and reported instead. Fails only when the limits cannot be
-/// read at all.
-pub fn raise_nofile() -> io::Result<usize> {
-    let (soft, hard) = read_nofile_limits()?;
-    let raised = libc::rlimit {
-        rlim_cur: hard,
-        rlim_max: hard,
-    };
-    // Best effort: a constrained runtime may reject the raise; retain the
-    // current soft limit and continue with a smaller pidfd budget.
-    // rlim_t is 32-bit on ia32, so the u64 cast is needed off LP64.
-    #[allow(clippy::unnecessary_cast)]
-    // SAFETY: setrlimit with a valid rlimit; soft == hard is always permitted.
-    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
-        Ok(hard.min(usize::MAX as libc::rlim_t) as usize)
-    } else {
-        Ok(soft.min(usize::MAX as libc::rlim_t) as usize)
-    }
 }
 
 /// True when fewer than `reserve` fds remain under `soft_limit`: the next
@@ -491,18 +467,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn live_raise_nofile_reports_a_usable_budget() {
-        let (before, _) = read_nofile_limits().expect("limits read");
-        let budget = raise_nofile().expect("raise reports a budget");
-        let (after, _) = read_nofile_limits().expect("limits re-read");
-        assert!(after >= before, "raise must never shrink the soft limit");
-        assert!(budget as u64 >= before.min(u64::from(u32::MAX)));
-    }
-
     /// Child side of the lowered-soft raise case: syscalls plus integer
     /// math only, no allocation, no panic. Returns the process exit
-    /// code: 0 the wrappers report the hard limit exactly, 2 the
+    /// code: 0 the raise reports the hard limit exactly, 2 the
     /// environment cannot lower/raise (skip), 11+ the failing check.
     fn child_raise_case() -> i32 {
         let (_soft_before, hard) = match read_nofile_limits() {
@@ -532,24 +499,10 @@ mod tests {
         if !set_soft(lowered) {
             return 2;
         }
-        #[allow(clippy::unnecessary_cast)]
-        let want = hard.min(usize::MAX as libc::rlim_t) as usize;
-        let budget = match raise_nofile() {
-            Ok(budget) => budget,
-            Err(_) => return 12,
-        };
-        if budget != want {
-            return 13;
-        }
-        // Re-lower: the previous raise left soft at hard, and each
-        // wrapper must observe the lowered state deterministically.
-        if !set_soft(lowered) {
-            return 2;
-        }
         let outcome = raise_nofile_soft_to_hard();
         if outcome.error.is_some()
             || !outcome.raised
-            || outcome.effective_soft != want as u64
+            || outcome.effective_soft != hard
             || outcome.previous_soft != lowered
             || outcome.hard != hard
         {
@@ -558,12 +511,10 @@ mod tests {
         0
     }
 
-    /// The live wrappers report the hard limit when the soft limit
-    /// starts lowered: fork-isolated (the parent's limits never move),
-    /// so the success branches that coincide with the fail-open
-    /// branches at soft == hard are pinned exactly. Kills the
-    /// setrlimit-condition mutants in `raise_nofile` and
-    /// `raise_nofile_soft_to_hard`.
+    /// The live raise reports the hard limit when the soft limit starts
+    /// lowered: fork-isolated (the parent's limits never move), so the
+    /// success branch that coincides with the fail-open branch at
+    /// soft == hard is pinned exactly.
     #[test]
     fn live_raise_reports_hard_from_lowered_soft_in_child() {
         // SAFETY: the child only calls getrlimit/setrlimit and `_exit`;
@@ -668,7 +619,7 @@ mod tests {
     /// other tests of this process only ever raise soft to hard.
     #[test]
     fn limits_and_sample_match_proc_self_limits() {
-        raise_nofile().expect("limits readable");
+        raise_nofile_soft_to_hard();
         let text = std::fs::read_to_string("/proc/self/limits").expect("limits file reads");
         let row = text
             .lines()

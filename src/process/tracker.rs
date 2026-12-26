@@ -40,7 +40,7 @@ impl Tracker {
         // Every return/entry link pair burns fds against RLIMIT_NOFILE, and
         // the capture path never ran through Tracker::new, so raise here:
         // a 1024 soft limit dies near slot 256 otherwise.
-        let _ = raise_nofile();
+        let _ = crate::fd_budget::raise_nofile_soft_to_hard();
         Self {
             history: crate::history::Registry::new(domain, limit),
             #[cfg(test)]

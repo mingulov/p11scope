@@ -321,7 +321,7 @@ fn envelope_refusal(cell: &str, n: u32, phase: &str, verdict: &str) -> Result<()
 fn t7_boundary_cell_gate(n: u32, cell: &'static str) -> Result<()> {
     // Session start raises the soft limit to the hard one: judge the limit
     // the attach will really have, not a shell's soft 1024.
-    let _ = crate::process::raise_nofile();
+    let _ = crate::fd_budget::raise_nofile_soft_to_hard();
     let open_fds = std::fs::read_dir("/proc/self/fd")?
         .collect::<std::io::Result<Vec<_>>>()?
         .len() as u64;

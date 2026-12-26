@@ -315,16 +315,11 @@ fn a_file_keeps_its_hooks_until_nobody_is_found_who_maps_it() {
     let (mut engine, _) = fix3_seed_carrier(930);
     let sleep = std::process::Command::new("sleep").arg("infinity").spawn().unwrap();
     let user = SystemScopeChildGuard::new(sleep);
-    let started = std::time::Instant::now();
-    let inode = loop {
-        assert!(started.elapsed().as_secs() < 60, "the program did not start");
-        let exe = std::fs::metadata(format!("/proc/{}/exe", user.pid())).unwrap();
-        let name = std::fs::read_link(format!("/proc/{}/exe", user.pid())).unwrap();
-        if name != std::env::current_exe().unwrap() {
-            break std::os::unix::fs::MetadataExt::ino(&exe);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
+    // `spawn` returns, and `/proc/PID/exe` names the program, before the kernel
+    // has mapped it.
+    wait_sleep_child_settled(user.pid());
+    let exe = std::fs::metadata(format!("/proc/{}/exe", user.pid())).unwrap();
+    let inode = std::os::unix::fs::MetadataExt::ino(&exe);
     let carrier = engine.publish.modules.iter_mut();
     for module in carrier.filter(|it| it.scanned.view == Engine::CARRIED_VIEW_ID) {
         module.scanned.key.inode = inode;

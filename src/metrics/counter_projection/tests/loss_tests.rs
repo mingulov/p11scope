@@ -303,3 +303,140 @@ fn quarantined_fault_with_loss_publishes_last_good_stale_and_keeps_evidence() {
     crate::render::apply_counter_snapshot(&mut evidence, &stale);
     assert_eq!(evidence.completeness, "PARTIAL");
 }
+
+/// Every kind of cause, alone and together, at the three places a report is
+/// judged: during the capture, and at its end with and without the drain proof.
+#[test]
+fn the_verdict_of_every_kind_of_cause_is_fixed() {
+    use crate::render::{Evidence, QuiescenceState, StopQuiescence};
+    let (_file, plan, pins) = fixture();
+    let stale = {
+        let mut fixture = crate::metrics::ConsumerFixture::new();
+        fixture.fresh(CounterMode::Counts, 1, 5, None).unwrap();
+        let fault = Some(crate::metrics::ConsumerFault::BankGaps);
+        fixture.fresh(CounterMode::Counts, 1, 8, fault).unwrap()
+    };
+    let legacy = CaptureCollection::new(None)
+        .fresh_with(
+            &plan,
+            &pins,
+            true,
+            Ok(None::<()>),
+            |(), _, _, _, _| panic!("ordinary Session must not use counter reader"),
+            || {
+                let gaps = LegacyReadGaps {
+                    slots: crate::metrics::LegacySlotGaps {
+                        unread_stats: 2,
+                        rv_failed: false,
+                        unread_internal: 0,
+                        internal_absent: false,
+                    },
+                    unknown_evidence: 0,
+                };
+                Ok((Vec::new(), KernelEvidence::default(), gaps))
+            },
+            std::num::NonZeroU64::new(1).unwrap(),
+            || Ok(KernelEvidence::default()),
+        )
+        .unwrap();
+    let unread =
+        CaptureSnapshot::degraded_counter("read_rvs", KernelEvidence::default(), "x".into());
+    let unread_legacy = CaptureSnapshot::degraded_legacy("legacy_slots", "x".into());
+
+    // The stages: during the capture; sealed with the drain proven; sealed without.
+    let judge = |edit: fn(&mut Evidence), snapshots: &[&CaptureSnapshot], stage: Option<bool>| {
+        let mut ev = crate::render::tests::evidence();
+        edit(&mut ev);
+        ev.verdict();
+        if let Some(proven) = stage {
+            ev.apply_stop_quiescence(StopQuiescence {
+                state: if proven {
+                    QuiescenceState::Proven
+                } else {
+                    QuiescenceState::Unproven
+                },
+                post_q_events: false,
+                post_q_discovery: false,
+            });
+            ev.settle_terminal(true);
+        }
+        for snapshot in snapshots {
+            crate::render::apply_counter_snapshot(&mut ev, snapshot);
+            crate::render::apply_legacy_gaps(&mut ev, snapshot);
+            crate::render::apply_snapshot_failure(&mut ev, snapshot);
+        }
+        format!(
+            "{} {} {}",
+            ev.completeness,
+            ev.verdict_detail,
+            ev.gap_classes.observation.causes.join(",")
+        )
+    };
+    let none: fn(&mut Evidence) = |_| {};
+    let names_only: fn(&mut Evidence) = |ev| ev.discovery.conflicts = 1;
+    let lost: fn(&mut Evidence) = |ev| ev.event_loss = 1;
+    let cases: [(&str, fn(&mut Evidence), &[&CaptureSnapshot], [&str; 3]); 9] = [
+        (
+            "clean",
+            none,
+            &[],
+            [
+                "COMPLETE clean_but_unproven ",
+                "COMPLETE clean_proven ",
+                "PARTIAL clean_but_unproven ",
+            ],
+        ),
+        (
+            "attribution only",
+            names_only,
+            &[],
+            ["PARTIAL attribution_only "; 3],
+        ),
+        (
+            "concrete gap",
+            lost,
+            &[],
+            ["PARTIAL concrete_gap event_loss"; 3],
+        ),
+        (
+            "stale counters",
+            none,
+            &[&stale],
+            ["PARTIAL concrete_gap counter_collection"; 3],
+        ),
+        (
+            "legacy gap",
+            none,
+            &[&legacy],
+            ["PARTIAL concrete_gap legacy_collection"; 3],
+        ),
+        (
+            "failed read",
+            none,
+            &[&unread],
+            ["PARTIAL concrete_gap snapshot_failure"; 3],
+        ),
+        (
+            "legacy gap and failed read in one snapshot",
+            none,
+            &[&unread_legacy],
+            ["PARTIAL concrete_gap legacy_collection,snapshot_failure"; 3],
+        ),
+        (
+            "stale counters and a legacy gap",
+            none,
+            &[&stale, &legacy],
+            ["PARTIAL concrete_gap counter_collection,legacy_collection"; 3],
+        ),
+        (
+            "names only and a failed read",
+            names_only,
+            &[&unread],
+            ["PARTIAL concrete_gap snapshot_failure"; 3],
+        ),
+    ];
+    for (name, edit, snapshots, expected) in cases {
+        let got = [None, Some(true), Some(false)].map(|stage| judge(edit, snapshots, stage));
+        assert_eq!(got, expected.map(String::from), "{name}");
+    }
+}

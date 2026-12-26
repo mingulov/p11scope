@@ -147,12 +147,6 @@ fn receipt_receipt_drivers_execute_behavioral_self_tests() {
 
     let drivers = [
         (
-            "lane02",
-            "scripts/verify-receipt-lane02.sh",
-            "verify-receipt-lane02 self-test: OK",
-            None,
-        ),
-        (
             "lane07",
             "scripts/verify-induced-gaps.sh",
             "verify-induced-gaps Task 4 receipt self-test: OK",

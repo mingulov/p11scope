@@ -5,7 +5,7 @@
 use super::*;
 
 impl KeyUseReducer {
-    pub(super) fn observe_effect_from_stage(
+    pub(crate) fn observe_effect_from_stage(
         &mut self,
         instance: RegistryInstanceId,
         effect: &OperationEffect,

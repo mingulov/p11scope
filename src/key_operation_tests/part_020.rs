@@ -399,7 +399,7 @@ fn key_operation_rsa_ledger_reference() {
         };
         assert_eq!(fresh.len(), expected, "{name} ({phase}) S1 emission");
         for effect in &fresh {
-            keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+            keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
         }
     }
     assert_eq!(
@@ -505,33 +505,37 @@ fn key_operation_terminals_allocate_nothing() {
 
     // Proved close: reserved bucket, fixed outcome.
     let mut keyuse = KeyUseReducer::with_capacity(1);
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(0),
         &start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
     let ((), blocks, bytes) = count_allocs_during(|| {
-        keyuse.observe_effect(
+        keyuse.observe_effect_from_stage(
             RegistryInstanceId::from_raw(0),
             &end,
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     });
     assert_eq!((blocks, bytes), (0, 0), "proved close allocates nothing");
     // Refused close: fixed summary, counted scalar.
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(1),
         &start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
     let ((), blocks, bytes) = count_allocs_during(|| {
-        keyuse.observe_effect(
+        keyuse.observe_effect_from_stage(
             RegistryInstanceId::from_raw(1),
             &end,
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     });
@@ -543,20 +547,22 @@ fn key_operation_terminals_allocate_nothing() {
     let c = init("C_SignInit", 7, RSA_PKCS, 100);
     feed(&mut edge, &mut bare_sink, &c);
     for effect in bare_sink.clone() {
-        bare.observe_effect(
+        bare.observe_effect_from_stage(
             RegistryInstanceId::from_raw(0),
             &effect,
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     }
     let c = op("C_Sign", 7, 200);
     let terms = feed(&mut edge, &mut bare_sink, &c);
     let ((), blocks, bytes) = count_allocs_during(|| {
-        bare.observe_effect(
+        bare.observe_effect_from_stage(
             RegistryInstanceId::from_raw(0),
             &terms[0],
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     });
@@ -568,10 +574,11 @@ fn key_operation_terminals_allocate_nothing() {
     // Orphan end and refused direct: fixed summaries only.
     let mut orphan = KeyUseReducer::with_capacity(1);
     let ((), blocks, bytes) = count_allocs_during(|| {
-        orphan.observe_effect(
+        orphan.observe_effect_from_stage(
             RegistryInstanceId::from_raw(9),
             &end,
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     });
@@ -597,10 +604,11 @@ fn key_operation_terminals_allocate_nothing() {
         .expect("wrap direct");
     let mut full = KeyUseReducer::with_capacity(0);
     let ((), blocks, bytes) = count_allocs_during(|| {
-        full.observe_effect(
+        full.observe_effect_from_stage(
             RegistryInstanceId::from_raw(0),
             &direct,
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     });

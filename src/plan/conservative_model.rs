@@ -5,7 +5,6 @@
 use super::*;
 
 // consumed by T4: constructed only by graph callers and cursor tests.
-#[allow(dead_code)]
 pub(crate) struct ConservativePlanSources<'a> {
     pub(super) modules: &'a [ReconciledModule],
     pub(super) manifests: &'a [Manifest],
@@ -14,7 +13,6 @@ pub(crate) struct ConservativePlanSources<'a> {
 }
 
 // consumed by T4: constructed only by graph callers and cursor tests.
-#[allow(dead_code)]
 impl<'a> ConservativePlanSources<'a> {
     pub(crate) fn new(
         modules: &'a [ReconciledModule],
@@ -62,7 +60,6 @@ pub(super) struct OwnedPiece {
 }
 
 // consumed by T4: called only by the cursor lowering phase.
-#[allow(dead_code)]
 pub(super) fn own_piece(piece: Discovered<'_>) -> OwnedPiece {
     OwnedPiece {
         object: piece.object,
@@ -95,7 +92,6 @@ pub(super) struct OldModuleInfo {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 // consumed by T4: transitioned only inside the cursor derivation.
-#[allow(dead_code)]
 pub(super) enum ConservativePlanPhase {
     New,
     Measure,
@@ -116,7 +112,6 @@ pub(super) enum ConservativePlanPhase {
 }
 
 // consumed by T4: driven only by graph callers and cursor tests.
-#[allow(dead_code)]
 pub(crate) struct ConservativePlanCursor {
     pub(super) phase: ConservativePlanPhase,
     pub(super) fence: Option<PlanFence>,

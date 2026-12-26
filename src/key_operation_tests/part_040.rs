@@ -607,7 +607,7 @@ impl KeymetaCtx {
         assert_eq!(self.sink.len(), before + 1, "{init_name} starts");
         for effect in &self.sink[before..] {
             self.keyuse
-                .observe_effect(self.instance, effect, Some(&mut self.ledger), None);
+                .observe_effect_from_stage(self.instance, effect, Some(&mut self.ledger), None, None);
         }
         started(self.sink.last().expect("start emits")).0
     }
@@ -650,7 +650,7 @@ impl KeymetaCtx {
             other => panic!("expected Ended, got {other:?}"),
         };
         self.keyuse
-            .observe_effect(self.instance, &rebuilt, Some(&mut self.ledger), None);
+            .observe_effect_from_stage(self.instance, &rebuilt, Some(&mut self.ledger), None, None);
         rebuilt
     }
 
@@ -714,7 +714,7 @@ impl KeymetaCtx {
             other => panic!("expected DirectCompleted, got {other:?}"),
         };
         self.keyuse
-            .observe_effect(self.instance, &rebuilt, Some(&mut self.ledger), None);
+            .observe_effect_from_stage(self.instance, &rebuilt, Some(&mut self.ledger), None, None);
         Some(rebuilt)
     }
 

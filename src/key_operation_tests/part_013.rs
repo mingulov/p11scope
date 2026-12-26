@@ -429,7 +429,7 @@ fn key_operation_schema_contract() {
             .expect("joint replay");
         assert_eq!(start_sink.len(), 1);
         for effect in &start_sink {
-            shape_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+            shape_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
         }
         let mut end_sink = Vec::new();
         let c = op("C_Sign", 7, 800_005 + n as u64 * 10);
@@ -437,7 +437,7 @@ fn key_operation_schema_contract() {
         shape_edge.observe_with_effects(&c, &origin, &mut end_sink);
         assert_eq!(end_sink.len(), 1);
         for effect in &end_sink {
-            shape_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+            shape_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
         }
     }
     let shaped_commit = commit(9, &[&tiny_staging], &tiny.model.project(), &shape_keyuse);
@@ -656,22 +656,25 @@ fn key_operation_schema_contract() {
         .expect("proved start");
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     let mut full_keyuse = KeyUseReducer::with_capacity(2);
-    full_keyuse.observe_effect(
+    full_keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(0),
         &full_start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
-    full_keyuse.observe_effect(
+    full_keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(1),
         &full_start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
-    full_keyuse.observe_effect(
+    full_keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(2),
         &full_start,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert!(full_keyuse.evidence().partial);
@@ -700,10 +703,11 @@ fn key_operation_schema_contract() {
         .find(|effect| matches!(effect, OperationEffect::Ended { .. }))
         .cloned()
         .expect("sign terminal");
-    full_keyuse.observe_effect(
+    full_keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(2),
         &full_end,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert_eq!(full_keyuse.evidence().refused_terminals, 1);

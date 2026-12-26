@@ -343,7 +343,7 @@ fn key_operation_one_projection_three_consumers() {
         s1_edge.observe_with_effects(&c, &origin, &mut direct_sink);
         assert!(!direct_sink.is_empty(), "{name} emits its S1 effect");
         for effect in &direct_sink {
-            keyuse.observe_effect(s1_instance, effect, Some(&mut assoc_ledger), None);
+            keyuse.observe_effect_from_stage(s1_instance, effect, Some(&mut assoc_ledger), None, None);
         }
     }
     let mut direct_sink = Vec::new();
@@ -352,7 +352,7 @@ fn key_operation_one_projection_three_consumers() {
     s1_edge.observe_with_effects(&c, &origin, &mut direct_sink);
     assert!(!direct_sink.is_empty(), "the unbound start emits");
     for effect in &direct_sink {
-        keyuse.observe_effect(s1_instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(s1_instance, effect, Some(&mut assoc_ledger), None, None);
     }
     assert_eq!(keyuse.open().len(), 2);
 
@@ -644,16 +644,18 @@ fn key_operation_refused_row_terminal_replaces_in_stream() {
         .expect("sign terminal");
     // One bucket: instance 0 admits, instance 1 refuses (active).
     let mut keyuse = KeyUseReducer::with_capacity(1);
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(0),
         &start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(1),
         &start,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     let dir = private_tempdir();
@@ -664,10 +666,11 @@ fn key_operation_refused_row_terminal_replaces_in_stream() {
     emitter.emit(&mut writer, &r1, 1_000).unwrap();
     // The refused terminal lands under the same row key: the
     // zero-active terminal row replaces the active row.
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(1),
         &end,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     let r2 = commit(2, &[&staging], &scene.model.project(), &keyuse);

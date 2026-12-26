@@ -789,10 +789,11 @@ fn key_operation_n1c_shared_owner_unsettled_census() {
         .expect("proved start");
     let mut keyuse = KeyUseReducer::new();
     for n in 0..3u32 {
-        keyuse.observe_effect(
+        keyuse.observe_effect_from_stage(
             RegistryInstanceId::from_raw(n),
             &start,
             Some(scene.adapter.ledger_mut()),
+            None,
             None,
         );
     }
@@ -825,10 +826,11 @@ fn key_operation_n1c_shared_owner_unsettled_census() {
         ),
         Err(StagingRefusal::Full)
     );
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(3),
         &start,
         Some(scene.adapter.ledger_mut()),
+        None,
         None,
     );
     assert_eq!(keyuse.open().len(), 3, "fourth assoc refuses");

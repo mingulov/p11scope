@@ -500,7 +500,7 @@ fn keymeta_park_refused_counts_gap_without_partial() {
         .expect("replay");
         assert_eq!(sink.len(), before + 1, "unwrap {n} emits");
         let effect = sink.last().cloned().expect("effect");
-        keyuse.observe_effect(instance, &effect, Some(&mut ledger), None);
+        keyuse.observe_effect_from_stage(instance, &effect, Some(&mut ledger), None, None);
     }
     let evidence = keyuse.key_use_evidence();
     assert_eq!(evidence.parked_refused, 1);

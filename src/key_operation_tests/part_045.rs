@@ -486,7 +486,7 @@ fn key_operation_schema_v1_refuses_same_thread_nested_while_v9_accepts() {
         .expect("nested call replays");
     }
     for effect in &sink {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let scene = JointScene::new();
     let staging = JointStaging::select_s1_only();

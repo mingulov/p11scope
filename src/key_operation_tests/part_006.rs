@@ -465,7 +465,7 @@ fn key_operation_message_unbound_context_rows_message_contexts() {
     let c = op("C_MessageSignFinal", 7, 300);
     feed(&mut s1only, &mut s1only_sink, &c);
     for effect in &s1only_sink {
-        s1only_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        s1only_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     assert!(s1only_keyuse.aggregates().is_empty());
     let s1only_staging = JointStaging::select_s1_only();
@@ -582,7 +582,7 @@ fn key_operation_message_all_categories_count_contexts_direct() {
         "message flows never complete direct"
     );
     for effect in &sink {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     assert!(keyuse.aggregates().is_empty(), "no key bound");
     let scene = JointScene::new();
@@ -737,7 +737,7 @@ fn key_operation_joint_async_pending_then_direct_completion() {
     // The direct carve-out has no tee: the driver feeds the new
     // effects to the key-use reducer itself.
     for effect in &joint_sink[effects_before..] {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     direct.observe_with_effects(&complete, &origin, &mut direct_sink);
     assert_eq!(strip_receipts(&joint_sink), direct_sink);

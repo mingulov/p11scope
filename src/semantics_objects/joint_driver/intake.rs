@@ -8,7 +8,6 @@ impl RawJointQuantum {
     /// Dispose only this allocation, after its ordinary facts reached actual
     /// H0. Capacity/terminal loss may end raw custody while H0 retains its own
     /// unresolved original; that is loss, never provider completion.
-    #[cfg_attr(not(test), allow(dead_code))] // Staged negative-machine port, before ordinary Joint activation.
     #[allow(clippy::result_large_err)] // Refusal preserves the unchanged original and paid buffers.
     pub(crate) fn dispose_without_ingest(
         self,

@@ -606,7 +606,7 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
         &call("C_EncapsulateKey", 9, CkRv::OK.0, 100),
     );
     for effect in &s1only_sink {
-        s1only_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        s1only_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let empty = JointScene::new();
     let s1only_staging = JointStaging::select_s1_only();

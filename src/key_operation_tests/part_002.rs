@@ -724,7 +724,7 @@ fn key_operation_same_thread_nested_terminal_routes() {
     let c = op("C_Verify", 7, 400);
     replay(&mut edge, &mut sink, &c, false);
     for effect in &sink {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let scene = JointScene::new();
     let staging = JointStaging::select_s1_only();
@@ -802,7 +802,7 @@ fn key_operation_same_thread_nested_direct_routes() {
     )
     .expect("nested direct replays");
     for effect in &sink {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let scene = JointScene::new();
     let staging = JointStaging::select_s1_only();

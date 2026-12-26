@@ -726,7 +726,7 @@ fn key_operation_pqc_matrix_negative() {
         call.mechanism = mechanism;
         call.capture = capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL;
         for effect in feed(&mut edge, &mut sink, &call) {
-            keyuse.observe_effect(instance, &effect, Some(&mut assoc_ledger), None);
+            keyuse.observe_effect_from_stage(instance, &effect, Some(&mut assoc_ledger), None, None);
         }
     }
     assert_eq!(

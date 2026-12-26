@@ -256,21 +256,4 @@ impl KeyUseReducer {
             ledger.release_keyassoc(ticket);
         }
     }
-
-    /// Observe one operation effect from one instance: reserve
-    /// aggregate buckets on start (refuse at N+1, never evict),
-    /// close into the reserved buckets on end, complete atomically
-    /// on direct. Terminals move within reserved buckets and fixed
-    /// summaries and allocate nothing (unknown-mechanism detail is
-    /// inline).
-    #[cfg_attr(not(test), allow(dead_code))] // Staged aggregation path: exercised by the key-operation tests; no production feed wires it yet.
-    pub(crate) fn observe_effect(
-        &mut self,
-        instance: RegistryInstanceId,
-        effect: &OperationEffect,
-        shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
-        fallback: Option<&mut crate::semantics_objects::journal::StagingLedger>,
-    ) {
-        self.observe_effect_from_stage(instance, effect, shared, fallback, None);
-    }
 }

@@ -436,7 +436,7 @@ fn key_operation_unknown_key_and_requested_only() {
     let c = op("C_Sign", 7, 200);
     feed(&mut direct, &mut sink, &c);
     for effect in &sink {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     assert!(keyuse.aggregates().is_empty());
     assert_eq!(keyuse.evidence().unknown_key_rows, 1);

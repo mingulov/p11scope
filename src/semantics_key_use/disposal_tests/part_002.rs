@@ -631,7 +631,7 @@
             let mut effects = Vec::new();
             sync_edge.observe_with_effects(head, &head_origin, &mut effects);
             for effect in &effects {
-                sync_keyuse.observe_effect(instance, effect, None, Some(&mut sync_fallback));
+                sync_keyuse.observe_effect_from_stage(instance, effect, None, Some(&mut sync_fallback), None);
             }
         }
         let sync_snapshot = (
@@ -771,7 +771,7 @@
                         internal: false,
                     };
                     if path == 0 {
-                        keyuse.observe_effect(instance, &effect, None, Some(&mut fallback));
+                        keyuse.observe_effect_from_stage(instance, &effect, None, Some(&mut fallback), None);
                     } else {
                         let OperationEffect::Started {
                             id,

@@ -707,7 +707,7 @@ fn key_operation_joint_async_pending_mint_then_unbound_completion() {
     let effects_before = joint_sink.len();
     joint.observe_with_effects(&complete, &origin, &mut joint_sink);
     for effect in &joint_sink[effects_before..] {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     direct.observe_with_effects(&complete, &origin, &mut direct_sink);
     assert_eq!(strip_receipts(&joint_sink), direct_sink);

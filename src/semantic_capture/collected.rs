@@ -113,7 +113,6 @@ impl SemanticCapture {
     /// `Ok(None)`: the validated original has no call waiting here any more
     /// (a pass refresh between hooks resolved it into the lane stash), so
     /// there is nothing to expire or pay for at Q.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn pending_h0_at_q_storage_bytes(
         &self,
         quantum: &crate::semantics_objects::journal::joint_driver::RawJointQuantum,
@@ -323,7 +322,6 @@ impl SemanticCapture {
 
     /// Normal Session forwarding to the same private Capture operation.
     /// Session/Q association precedes all report allocation or route mutation.
-    #[allow(dead_code)] // Pending-at-Q forwarding remains inactive in the ordinary driver.
     #[allow(clippy::too_many_arguments)] // Explicit original custody and caller-owned output.
     pub(crate) fn resolve_collected_pending_at_q(
         &mut self,

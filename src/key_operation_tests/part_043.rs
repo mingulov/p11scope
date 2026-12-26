@@ -48,7 +48,7 @@ fn keymeta_failed_and_cancelled_prove_nothing() {
     assert_eq!(ctx.sink.len(), before + 2, "replacement emits end+start");
     for effect in &ctx.sink[before..] {
         ctx.keyuse
-            .observe_effect(ctx.instance, effect, Some(&mut ctx.ledger), None);
+            .observe_effect_from_stage(ctx.instance, effect, Some(&mut ctx.ledger), None, None);
     }
     let cancelled = ctx
         .sink

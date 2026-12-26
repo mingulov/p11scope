@@ -360,10 +360,11 @@ fn key_operation_refused_terminals_preserve_outcomes() {
     // One bucket: instance 0 admits, instances 1..=4 refuse.
     let mut keyuse = KeyUseReducer::with_capacity(1);
     for n in 0..=4u32 {
-        keyuse.observe_effect(
+        keyuse.observe_effect_from_stage(
             RegistryInstanceId::from_raw(n),
             &start,
             Some(&mut assoc_ledger),
+            None,
             None,
         );
     }
@@ -371,16 +372,18 @@ fn key_operation_refused_terminals_preserve_outcomes() {
     assert_eq!(keyuse.refused_opens().len(), 4);
     // The admitted terminal closes its bucket; each refused
     // terminal preserves its outcome in the fixed summary.
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(0),
         &completed,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(1),
         &completed,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     // Failed: a bad-rv terminal on the same ordinal.
@@ -397,10 +400,11 @@ fn key_operation_refused_terminals_preserve_outcomes() {
             ..
         }
     ));
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(2),
         &failed[0],
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     // Cancelled: a competing Init ends the old machine.
@@ -421,10 +425,11 @@ fn key_operation_refused_terminals_preserve_outcomes() {
             ..
         }
     ));
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(3),
         cancelled_end,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     // Unknown: loss disposal ends the live machine.
@@ -445,10 +450,11 @@ fn key_operation_refused_terminals_preserve_outcomes() {
             ..
         }
     ));
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(4),
         unknown,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
 
@@ -503,7 +509,7 @@ fn key_operation_row_retention_bounds() {
         let origin = EffectOrigin::from(&c);
         edge.observe_with_effects(&c, &origin, &mut sink);
         assert_eq!(sink.len(), 1);
-        keyuse.observe_effect(instance, &sink[0], Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, &sink[0], Some(&mut assoc_ledger), None, None);
     }
     assert!(keyuse.aggregates().is_empty(), "no bucket without a key");
     assert!(!keyuse.evidence().partial, "fixed summaries never refuse");
@@ -582,21 +588,22 @@ fn key_operation_row_retention_bounds() {
     for wave in 0..64u32 {
         for n in 0..1_024u32 {
             let instance = RegistryInstanceId::from_raw(wave * 1_024 + n);
-            keyuse.observe_effect(instance, &start, Some(&mut assoc_ledger), None);
+            keyuse.observe_effect_from_stage(instance, &start, Some(&mut assoc_ledger), None, None);
         }
         for n in 0..1_024u32 {
             let instance = RegistryInstanceId::from_raw(wave * 1_024 + n);
-            keyuse.observe_effect(instance, &end, Some(&mut assoc_ledger), None);
+            keyuse.observe_effect_from_stage(instance, &end, Some(&mut assoc_ledger), None, None);
         }
     }
     assert_eq!(keyuse.aggregates().len(), KEY_OP_ROW_CAPACITY);
     assert!(keyuse.open().is_empty(), "waves close their opens");
     assert!(!keyuse.evidence().partial, "exact fit is not partial");
     // N+1 refuses: S1 still completes, old buckets intact, PARTIAL.
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(65_536),
         &start,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert_eq!(keyuse.aggregates().len(), KEY_OP_ROW_CAPACITY);
@@ -611,10 +618,11 @@ fn key_operation_row_retention_bounds() {
         .expect("history never evicted");
     assert_eq!((first.started, first.active), (1, 0));
     // The refused start's terminal lands counted without a bucket.
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(65_536),
         &end,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert_eq!(keyuse.aggregates().len(), KEY_OP_ROW_CAPACITY);
@@ -627,34 +635,38 @@ fn key_operation_row_retention_bounds() {
     // their bucket allocation-free, N+1 refuses starts and directs.
     let mut keyuse = KeyUseReducer::with_capacity(2);
     assert_eq!(keyuse.capacity(), 2, "injected bound");
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(0),
         &start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(1),
         &start,
         Some(&mut assoc_ledger),
         None,
+        None,
     );
     assert_eq!(keyuse.open().len(), 2, "both starts reserved");
     assert!(!keyuse.evidence().partial);
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(0),
         &end,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert_eq!(keyuse.aggregates().len(), 2, "the end reused its bucket");
     assert!(!keyuse.evidence().partial, "reserved closes never refuse");
     // N+1: a proved start refuses, while receipt-less operations
     // still count in fixed summaries at full budget.
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(2),
         &start,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert_eq!(keyuse.evidence().rows_refused, 1);
@@ -664,16 +676,17 @@ fn key_operation_row_retention_bounds() {
     let c = op("C_GenerateKey", 7, 500_000);
     let origin = EffectOrigin::from(&c);
     edge.observe_with_effects(&c, &origin, &mut sink);
-    keyuse.observe_effect(instance, &sink[0], Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(instance, &sink[0], Some(&mut assoc_ledger), None, None);
     assert_eq!(
         keyuse.evidence().rows_refused,
         1,
         "fixed summaries never refuse"
     );
-    keyuse.observe_effect(
+    keyuse.observe_effect_from_stage(
         RegistryInstanceId::from_raw(2),
         &end,
         Some(&mut assoc_ledger),
+        None,
         None,
     );
     assert_eq!(
@@ -731,19 +744,19 @@ fn key_operation_cross_instance_operation_identity() {
         started(&start_b).0,
         "equal ordinals collide"
     );
-    keyuse.observe_effect(a, &start_a, Some(&mut assoc_ledger), None);
-    keyuse.observe_effect(b, &start_b, Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(a, &start_a, Some(&mut assoc_ledger), None, None);
+    keyuse.observe_effect_from_stage(b, &start_b, Some(&mut assoc_ledger), None, None);
     assert_eq!((ea.started(), eb.started()), (1, 1));
     assert_eq!(keyuse.open().len(), 2, "both custodies retained");
     // Reversed terminals: i11's Verify first, then i10's Sign.
     let c = op("C_Verify", 7, 200);
     let origin = EffectOrigin::from(&c);
     eb.observe_with_effects(&c, &origin, &mut sink);
-    keyuse.observe_effect(b, sink.last().unwrap(), Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(b, sink.last().unwrap(), Some(&mut assoc_ledger), None, None);
     let c = op("C_Sign", 7, 300);
     let origin = EffectOrigin::from(&c);
     ea.observe_with_effects(&c, &origin, &mut sink);
-    keyuse.observe_effect(a, sink.last().unwrap(), Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(a, sink.last().unwrap(), Some(&mut assoc_ledger), None, None);
     assert!(keyuse.open().is_empty());
     // Each terminal closed its own custody: both categories counted,
     // nothing orphaned (a cross-close would orphan one terminal).
@@ -824,16 +837,16 @@ fn key_operation_cross_instance_operation_identity() {
         .cloned()
         .expect("sign terminal");
     let mut keyuse = KeyUseReducer::with_capacity(1);
-    keyuse.observe_effect(a, &start, Some(&mut assoc_ledger), None);
-    keyuse.observe_effect(b, &start, Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(a, &start, Some(&mut assoc_ledger), None, None);
+    keyuse.observe_effect_from_stage(b, &start, Some(&mut assoc_ledger), None, None);
     assert_eq!(keyuse.open().len(), 1);
     assert_eq!(keyuse.refused_opens().len(), 1);
-    keyuse.observe_effect(a, &end, Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(a, &end, Some(&mut assoc_ledger), None, None);
     let buckets: Vec<_> = keyuse.aggregates().iter().collect();
     assert_eq!(buckets.len(), 1);
     assert_eq!((buckets[0].0.instance, buckets[0].0.category), (a, "sign"));
     assert_eq!((buckets[0].1.started, buckets[0].1.completed), (1, 1));
-    keyuse.observe_effect(b, &end, Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(b, &end, Some(&mut assoc_ledger), None, None);
     assert_eq!(
         keyuse.aggregates().len(),
         1,
@@ -859,8 +872,8 @@ fn key_operation_cross_instance_operation_identity() {
         )
         .expect("joint replay");
     let start = sink.last().cloned().unwrap();
-    keyuse.observe_effect(a, &start, Some(&mut assoc_ledger), None);
-    keyuse.observe_effect(a, &start, Some(&mut assoc_ledger), None);
+    keyuse.observe_effect_from_stage(a, &start, Some(&mut assoc_ledger), None, None);
+    keyuse.observe_effect_from_stage(a, &start, Some(&mut assoc_ledger), None, None);
     assert_eq!(keyuse.open().len(), 1);
     assert_eq!(keyuse.evidence().duplicate_starts, 1);
     assert!(keyuse.aggregates().is_empty());

@@ -187,7 +187,7 @@ fn key_operation_same_thread_nested_reason_is_neutral() {
     )
     .expect("nested op replays");
     for effect in &sink {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let scene = JointScene::new();
     let staging = JointStaging::select_s1_only();
@@ -330,7 +330,7 @@ fn key_operation_v9_unknown_row_keeps_blank_inferred_keys() {
         )
         .expect("internal op replays");
     for effect in &sink[before..] {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
     assert_eq!(
@@ -572,7 +572,7 @@ fn key_operation_v9_valued_inferred_validates() {
         )
         .expect("nested op replays");
     for effect in &sink[before..] {
-        keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
     assert_eq!(

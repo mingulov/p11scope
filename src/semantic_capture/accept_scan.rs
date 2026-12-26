@@ -334,7 +334,8 @@ impl SemanticCapture {
         Ok(())
     }
 
-    #[allow(dead_code)] // Thin Session wrapper; ordinary lane selection remains inactive.
+    /// Thin Session wrapper over the same Capture operation; the live
+    /// Joint driver ticks here (see `lane_tick`).
     pub(crate) fn tick_collected(
         &mut self,
         session: &mut Session,

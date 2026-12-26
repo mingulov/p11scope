@@ -374,7 +374,7 @@
                         origin: origin("C_SignInit", 1, 100 + ordinal),
                         internal: false,
                     };
-                    keyuse.observe_effect(instance, &effect, None, Some(&mut fallback));
+                    keyuse.observe_effect_from_stage(instance, &effect, None, Some(&mut fallback), None);
                 }
                 let mut queue = VecDeque::new();
                 for id in &ids {
@@ -396,7 +396,7 @@
                             length: None,
                             corroboration: None,
                         };
-                        keyuse.observe_effect(instance, &effect, None, Some(&mut fallback));
+                        keyuse.observe_effect_from_stage(instance, &effect, None, Some(&mut fallback), None);
                     } else {
                         keyuse.observe_ended_queued_for_disposal(
                             instance, id, &outcome, &None, &None, &mut queue,
@@ -465,7 +465,7 @@
             .preserved
             .as_mut()
             .expect("joint keeps reducers")
-            .observe_effect(instance, &started_old, None, Some(&mut fallback));
+            .observe_effect_from_stage(instance, &started_old, None, Some(&mut fallback), None);
         assert_eq!(fallback.census(), 1, "{tag}: the old assoc is live");
         assert!(
             fallback.mint_keyassoc(16).is_err(),
@@ -678,7 +678,7 @@
                 let mut effects = Vec::new();
                 sync_edge.observe_with_effects(head, &head_origin, &mut effects);
                 for effect in &effects {
-                    sync_keyuse.observe_effect(instance, effect, None, Some(&mut sync_fallback));
+                    sync_keyuse.observe_effect_from_stage(instance, effect, None, Some(&mut sync_fallback), None);
                 }
                 sync_effects.extend(effects);
             }

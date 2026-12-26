@@ -226,7 +226,7 @@ fn key_operation_kem_encapsulate_unproved_twins() {
     let mut call = op("C_EncapsulateKey", 9, 700_000);
     call.mechanism = 0x17;
     for effect in feed(&mut edge, &mut sink, &call) {
-        keyuse.observe_effect(instance, &effect, Some(&mut assoc_ledger), None);
+        keyuse.observe_effect_from_stage(instance, &effect, Some(&mut assoc_ledger), None, None);
     }
     assert_eq!((edge.started(), edge.completed()), (1, 1));
     assert!(keyuse.aggregates().is_empty());
@@ -423,7 +423,7 @@ fn key_operation_kem_conflict_and_attribution_twins() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
     for effect in &rebuilt {
-        fresh_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+        fresh_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
     let tiny_keyuse = fresh_keyuse;
     let committed = commit(2, &[&tiny_staging], &tiny.model.project(), &tiny_keyuse);
@@ -566,7 +566,7 @@ fn key_operation_kem_supported_label_attribution_twins() {
         let instance =
             crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
         for effect in &rebuilt {
-            fresh_keyuse.observe_effect(instance, effect, Some(&mut assoc_ledger), None);
+            fresh_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
         }
         let committed = commit(2, &[&staging], &scene.model.project(), &fresh_keyuse);
         assert!(

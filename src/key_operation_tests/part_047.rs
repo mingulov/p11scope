@@ -403,7 +403,7 @@ fn keymeta_rowless_park_refusal_promotes_to_v9() {
         .expect("replay");
         assert_eq!(sink.len(), before + 1, "unwrap {n} emits");
         let effect = sink.last().cloned().expect("effect");
-        keyuse.observe_effect(instance, &effect, Some(&mut ledger), None);
+        keyuse.observe_effect_from_stage(instance, &effect, Some(&mut ledger), None, None);
     }
     let evidence = keyuse.key_use_evidence();
     assert_eq!(evidence.parked_refused, 1);
@@ -473,7 +473,7 @@ fn keymeta_proved_park_refusal_promotes_to_v7() {
         .expect("replay");
         assert_eq!(sink.len(), before + 1, "unwrap {n} emits");
         let effect = sink.last().cloned().expect("effect");
-        keyuse.observe_effect(instance, &effect, Some(&mut ledger), None);
+        keyuse.observe_effect_from_stage(instance, &effect, Some(&mut ledger), None, None);
     }
     let evidence = keyuse.key_use_evidence();
     assert_eq!(evidence.parked_refused, 1);
@@ -626,7 +626,7 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
         .expect("joint replay");
     assert_eq!(sink.len(), before + 1, "the sign starts");
     for effect in &sink[before..] {
-        keyuse.observe_effect(instance, effect, Some(&mut ledger), None);
+        keyuse.observe_effect_from_stage(instance, effect, Some(&mut ledger), None, None);
     }
     for (n, view) in [ids[1], ids[2]].into_iter().enumerate() {
         let mut receipt =
@@ -651,7 +651,7 @@ fn keymeta_gap_promotes_blank_row_to_v9_with_shape() {
         .expect("replay");
         assert_eq!(sink.len(), before + 1, "unwrap {n} emits");
         let effect = sink.last().cloned().expect("effect");
-        keyuse.observe_effect(instance, &effect, Some(&mut ledger), None);
+        keyuse.observe_effect_from_stage(instance, &effect, Some(&mut ledger), None, None);
     }
     let evidence = keyuse.key_use_evidence();
     assert_eq!(evidence.parked_refused, 1);

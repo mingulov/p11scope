@@ -108,7 +108,6 @@ impl RawJointQuantum {
     /// Original custody for local pending resolution, not completed-Q drain
     /// or admission authority. A bounded original may legitimately end before
     /// Q, and malformed/lost input remains eligible for truthful negatives.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn validate_pending_finish(
         &self,
         adapter: &JournalAdapter,

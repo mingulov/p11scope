@@ -256,17 +256,6 @@ pub enum SelfMappedFallback {
     Inconclusive,
 }
 
-/// Whether `fstatfs` fails on `file`: the filesystem-membership
-/// answers are untrustworthy then (a failing call reports every file
-/// as off-overlay and off-btrfs). Ports `fstatfs_failed`
-/// (`crates/manifest/src/identity/mapping.rs`): only the status is
-/// read. Private: only the fallback decision consults it.
-fn fstatfs_failed(file: &std::fs::File) -> bool {
-    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills `buf` for a valid fd; only the status is read.
-    unsafe { libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) != 0 }
-}
-
 /// [`self_mapped_fallback_key`] with the full probe answer, so the caller
 /// can tell an agreeing rendering from an inconclusive probe. Same
 /// consultation order and budget charges as the key-only form.
@@ -280,7 +269,7 @@ pub fn self_mapped_fallback_detailed(
     budget: &mut dyn ProbeBudget,
     probe: &impl SelfMappingProbe,
 ) -> SelfMappedFallback {
-    if file.metadata().is_err() || fstatfs_failed(file) {
+    if file.metadata().is_err() || file_system_magic(file).is_err() {
         return SelfMappedFallback::Inconclusive;
     }
     if !probe.fd_is_on_overlayfs(file) && !probe.fd_is_on_btrfs(file) {

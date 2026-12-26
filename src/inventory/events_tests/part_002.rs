@@ -397,19 +397,6 @@ fn event_log_eviction_goes_on_past_a_symlink_or_a_directory() {
     }
 }
 
-/// Where inode numbers change, another number proves nothing and retention
-/// goes on deleting.
-#[test]
-fn event_log_eviction_trusts_inode_numbers_only_where_they_stay() {
-    assert!(renumbers(libc::MSDOS_SUPER_MAGIC as u64));
-    assert!(renumbers(0x2011_BAB0));
-    assert!(renumbers(libc::FUSE_SUPER_MAGIC as u64));
-    assert!(renumbers(0xFF53_4D42));
-    assert!(renumbers(0xFE53_4D42));
-    assert!(!renumbers(libc::EXT4_SUPER_MAGIC as u64));
-    assert!(!renumbers(libc::TMPFS_MAGIC as u64));
-}
-
 /// A retained victim this run handed over — to the sudo invoker or to
 /// the explicit `--output-owner` — evicts like the caller's own, but
 /// only as root; any other foreign owner keeps the refusal.

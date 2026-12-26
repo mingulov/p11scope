@@ -6,6 +6,7 @@
 
 use super::*;
 use scopekit_identity::file::allowlist::{NINE_P_MAGIC, OVERLAYFS_SUPER_MAGIC};
+use scopekit_identity::file::opened::file_system_magic_at;
 
 /// Identity of one inspected file: the maps-comparable (device, inode) plus the
 /// stamp of the held fd the inspection was read under. The maps half alone
@@ -117,16 +118,7 @@ pub(in crate::discovery::scan) fn preopen_target_fs(
     use std::os::unix::ffi::OsStrExt as _;
     let bytes = path.as_os_str().as_bytes();
     let cpath = std::ffi::CString::new(bytes).ok()?;
-    // Filesystem magic via `statfs`, like `map_files_entry_file`.
-    let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `statfs` fills `buf` for a valid C path; read only on success.
-    let magic = (unsafe { libc::statfs(cpath.as_ptr(), fs.as_mut_ptr()) } == 0).then(|| {
-        // SAFETY: initialized by the successful `statfs`.
-        let fs = unsafe { fs.assume_init() };
-        #[allow(clippy::unnecessary_cast)]
-        let magic = fs.f_type as u64 & 0xffff_ffff;
-        magic
-    });
+    let magic = file_system_magic_at(path).ok();
     // Mount flags via `statvfs` (x86_64 `statfs` omits them). An
     // unreadable filesystem is never read-only for the gate.
     let mut vfs = std::mem::MaybeUninit::<libc::statvfs>::uninit();

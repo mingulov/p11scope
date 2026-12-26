@@ -133,6 +133,20 @@ pub fn file_system_magic(file: &File) -> std::io::Result<u64> {
     Ok(magic_of(&unsafe { stat.assume_init() }))
 }
 
+/// [`file_system_magic`] of what `path` leads to, links followed. For entries
+/// that are not opened, such as those of `map_files`.
+pub fn file_system_magic_at(path: &std::path::Path) -> std::io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `statfs` fills the buffer on success; the path is a C string.
+    if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the successful call above initialized `stat`.
+    Ok(magic_of(&unsafe { stat.assume_init() }))
+}
+
 /// Whether the file was opened on the file system with this magic; through an
 /// overlay mount that is always overlayfs. `Err` when it could not be asked.
 pub fn is_on(file: &File, fs_magic: u64) -> Result<bool, String> {

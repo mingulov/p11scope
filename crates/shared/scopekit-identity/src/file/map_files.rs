@@ -28,6 +28,7 @@
 
 use crate::file::keys::StatFileId;
 use crate::file::mapped::MappedFile;
+use crate::file::opened::file_system_magic_at;
 use std::os::fd::AsRawFd as _;
 
 /// How the pin-side `map_files` open-and-prove failed, before the caller
@@ -175,22 +176,12 @@ pub fn map_files_entry_identity(entry: &str) -> std::io::Result<StatFileId> {
 }
 
 /// [`map_files_entry_identity`] plus the filesystem magic of the same
-/// entry, read with `statfs` (which follows the link like `stat`).
+/// entry (`statfs` follows the link like `stat`).
 ///
 /// Visibility lift, like [`map_files_entry_identity`].
 pub fn map_files_entry_file(entry: &str) -> std::io::Result<MappedFile> {
     let identity = map_files_entry_identity(entry)?;
-    let fs_magic = std::ffi::CString::new(entry).ok().and_then(|path| {
-        let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-        // SAFETY: `statfs` fills `buf` for a valid C path; read only on success.
-        (unsafe { libc::statfs(path.as_ptr(), buf.as_mut_ptr()) } == 0).then(|| {
-            // SAFETY: initialized by the successful `statfs`. `f_type` is
-            // signed on some ABIs; the magic numbers are 32-bit values.
-            #[allow(clippy::unnecessary_cast)]
-            let magic = (unsafe { buf.assume_init().f_type }) as u64 & 0xffff_ffff;
-            magic
-        })
-    });
+    let fs_magic = file_system_magic_at(entry.as_ref()).ok();
     Ok(MappedFile { identity, fs_magic })
 }
 

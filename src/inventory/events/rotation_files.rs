@@ -3,6 +3,8 @@
 //! split-from: src/inventory/events.rs
 
 use super::*;
+use scopekit_identity::file::allowlist::renumbers;
+use scopekit_identity::file::opened::file_system_magic;
 
 /// Name a stdout transport failure for the shed accounting: a
 /// closed reader reads as broken pipe, never a bare errno.
@@ -262,23 +264,9 @@ pub(super) enum Eviction {
     LeftAnotherFile,
 }
 
-/// FAT, exFAT, FUSE and SMB (when the client numbers files itself) give a file
-/// another inode number once the kernel has forgotten it, so there a changed number is no sign of another file, and
-/// leaving such files would let the rotations grow without end.
+/// Where a number does not outlive the inode in memory, a changed one is no sign
+/// of another file, and leaving such files would let the rotations grow without
+/// end.
 fn keeps_inode_numbers(directory: &File) -> bool {
-    !scopekit_identity::file::opened::file_system_magic(directory).is_ok_and(renumbers)
-}
-
-pub(super) fn renumbers(filesystem: u64) -> bool {
-    const EXFAT_SUPER_MAGIC: u64 = 0x2011_BAB0;
-    const CIFS_SUPER_MAGIC: u64 = 0xFF53_4D42;
-    const SMB2_SUPER_MAGIC: u64 = 0xFE53_4D42;
-    [
-        libc::MSDOS_SUPER_MAGIC as u64,
-        EXFAT_SUPER_MAGIC,
-        libc::FUSE_SUPER_MAGIC as u64,
-        CIFS_SUPER_MAGIC,
-        SMB2_SUPER_MAGIC,
-    ]
-    .contains(&filesystem)
+    !file_system_magic(directory).is_ok_and(renumbers)
 }

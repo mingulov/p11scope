@@ -217,7 +217,7 @@ fn stale_supported_sole_complete_table_keeps_own_layout_evidence() {
     );
     assert_eq!(
         plan.standard_layout_evidence(),
-        ["sole complete table"],
+        ["typed getter export"],
         "the basis is the replacement's own layout leg, not the stale manifest"
     );
     assert!(

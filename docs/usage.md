@@ -341,7 +341,7 @@ prints a note. It will be removed in a later release.
 
 The commands above begin with **passive diagnostics**. A scanned table
 whose standard layout the scan itself proves — an exact `"PKCS 11"`
-interface record naming the table, a sole complete table, or a typed
+interface record naming the table, or a typed
 getter export (`C_GetFunctionList`/`C_GetInterface`) with exact agreement
 between the provider's own `.dynsym` and every retained non-NULL target
 over a version-matched table — needs no manifest: its function slots

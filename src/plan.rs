@@ -210,7 +210,7 @@ pub struct AttachPlan {
     // their number. Empty for synthetic/manifest plans.
     standard_layout_slots: BTreeSet<u32>,
     // Layout-evidence labels behind `standard_layout_slots`
-    // ("interface linkage", "sole complete table", ...), for the one
+    // ("interface linkage", "typed getter export", ...), for the one
     // plain coverage note. Static labels only, never provider data.
     standard_layout_evidence: BTreeSet<&'static str>,
     // Functions whose arguments were read earlier in the capture and are only

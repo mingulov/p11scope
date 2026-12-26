@@ -190,3 +190,29 @@ fn a_finished_scan_that_disagrees_takes_the_probes_back_after_a_kept_rescan() {
     assert!(sign.semantic_authorized);
     assert_eq!(plan.argument_reads(sign), ArgumentReads::AtFirst);
 }
+
+/// One read gives two functions each other's place. Each then has two names,
+/// so only these two stop being read.
+#[test]
+fn functions_seen_under_two_names_stop_being_read_and_no_others() {
+    use crate::metrics::ArgumentReads;
+    let mut plan = plan_of(&sole_complete_module());
+    let mut swapped = also_returned(sole_complete_module());
+    let entries = &mut swapped.scanned.tables[1].entries;
+    let place = |entries: &[ScannedEntry], name| {
+        entries.iter().position(|entry| entry.name == name).unwrap()
+    };
+    let (one, two) = (place(entries, "C_SignInit"), place(entries, "C_FindObjects"));
+    let offset = entries[one].file_offset;
+    entries[one].file_offset = entries[two].file_offset;
+    entries[two].file_offset = offset;
+    assert_eq!(look_again(&mut plan, &swapped).replace.len(), 2);
+    for slot in &plan.slots {
+        let expected = if slot.names.len() == 2 {
+            ArgumentReads::AtFirst
+        } else {
+            ArgumentReads::Always
+        };
+        assert_eq!(plan.argument_reads(slot), expected, "{:?}", slot.names);
+    }
+}

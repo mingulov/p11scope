@@ -267,7 +267,7 @@ fn live_view_standard_layout_mechanisms_carry_the_ruling_notes() {
     // evidence instead of suggesting --manifest.
     let mut ev = evidence();
     ev.standard_layout_slots = 68;
-    ev.standard_layout_evidence = vec!["sole complete table".to_string()];
+    ev.standard_layout_evidence = vec!["typed getter export".to_string()];
     ev.unregistered_standard_layout_mechanisms = 3;
     ev.verdict();
     let mechanisms: BTreeMap<u64, crate::semantics::MechStat> =
@@ -290,7 +290,7 @@ fn live_view_standard_layout_mechanisms_carry_the_ruling_notes() {
     );
     assert!(
         out.contains(
-            "mechanism names from the standard table (layout evidence: sole complete table)"
+            "mechanism names from the standard table (layout evidence: typed getter export)"
         ),
         "{out}"
     );

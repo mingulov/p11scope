@@ -54,20 +54,74 @@ fn a_provider_with_counts_only_is_named_with_the_provider_behind_it() {
     );
     let failed = counts_only_line(&ev, &[proxy_row, refused]);
     assert!(failed.ends_with("so they are unknown.\n"), "{failed}");
+}
 
-    // Read for a time. Whether any session fell into that time is not known
-    // here, so the provider is not called the source of the others.
-    let stopped = row(2, ArgumentReads::AtFirst);
-    let alone = "Read at first only: libsofthsm2.so. p11scope stopped reading mechanisms and \
-         sessions there during the capture; from then on the calls, or some of them, are only \
-         counted. The report has what was seen until then.";
+/// A provider that p11scope stopped reading is not told as a source without a
+/// limit, whether all of its functions stopped or one.
+#[test]
+fn a_provider_read_at_first_only_says_so() {
+    let mut ev = evidence();
+    ev.discovery.modules = vec![
+        provider(2, "x", "/usr/lib64/pkcs11/libsofthsm2.so"),
+        provider(3, "x", "/usr/lib64/opensc-pkcs11.so"),
+    ];
+    let row = |id, name: &str, reads| {
+        let mut row = provider_row(id, 2, 0, 0);
+        row.names = vec![name.into()];
+        row.argument_reads = reads;
+        row
+    };
+    let sign = row(2, "C_SignInit", ArgumentReads::AtFirst);
+    let whole = "Read at first only: libsofthsm2.so. p11scope stopped reading mechanisms and \
+         sessions there during the capture; from then on the calls are only counted. The report \
+         has what was read.";
+    let all = [
+        sign.clone(),
+        row(2, "C_OpenSession", ArgumentReads::AtFirst),
+    ];
+    assert_eq!(counts_only_line(&ev, &all), format!("{whole}\n"));
+
+    let partly = "Read at first only: libsofthsm2.so, some functions. p11scope stopped reading \
+         mechanisms and sessions there for some functions during the capture; from then on the \
+         calls of these are only counted. The report has what was read.";
+    let one = [sign, row(2, "C_OpenSession", ArgumentReads::Always)];
+    assert_eq!(counts_only_line(&ev, &one), format!("{partly}\n"));
+
+    let other = row(3, "C_SignInit", ArgumentReads::Always);
+    let [a, b] = one;
     assert_eq!(
-        counts_only_line(&ev, std::slice::from_ref(&stopped)),
-        format!("{alone}\n")
+        counts_only_line(&ev, &[a, b, other]),
+        format!("{partly} The others in this report are from opensc-pkcs11.so.\n")
     );
-    assert_eq!(
-        counts_only_line(&ev, &[stopped, row(3, ArgumentReads::Always)]),
-        format!("{alone} The others in this report are from opensc-pkcs11.so.\n")
+}
+
+/// The same file name in two containers: one is counted only, one is read.
+#[test]
+fn equal_names_of_a_counted_and_a_read_provider_are_told_apart() {
+    let line = |counted: &str, read: &str| {
+        let mut ev = evidence();
+        ev.discovery.modules = vec![provider(1, "x", counted), provider(2, "x", read)];
+        let mut rows = [provider_row(1, 2, 0, 0), provider_row(2, 2, 0, 0)];
+        for (row, reads) in rows
+            .iter_mut()
+            .zip([ArgumentReads::Never, ArgumentReads::Always])
+        {
+            row.names = vec!["C_SignInit".into()];
+            row.argument_reads = reads;
+        }
+        counts_only_line(&ev, &rows)
+    };
+    let text = line("/a/libsofthsm2.so", "/b/libsofthsm2.so");
+    assert!(text.starts_with("Calls only: /a/libsofthsm2.so. "), "{text}");
+    assert!(text.ends_with(" from /b/libsofthsm2.so.\n"), "{text}");
+    let text = line("/a/libsofthsm2.so", "/a/libsofthsm2.so");
+    assert!(
+        text.starts_with("Calls only: /a/libsofthsm2.so [dev 8:1 ino 11]. "),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(" from /a/libsofthsm2.so [dev 8:1 ino 21].\n"),
+        "{text}"
     );
 }
 

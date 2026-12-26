@@ -604,7 +604,9 @@ fn collected_plan_cursor_matches_removal_only_reference() {
 
     // The removal-only oracle: rebuild from the surviving sources, bind stable
     // IDs, extend the old plan.
-    let old = engine.publish.plan.clone();
+    // What stopped being read stays known, in the reference and in the copy.
+    let mut old = engine.publish.plan.clone();
+    old.stop_reading_for_test();
     let mut rebuilt = old.rebuild_from_sources_broad(
         &surviving,
         &engine.inputs.manifests,
@@ -619,6 +621,9 @@ fn collected_plan_cursor_matches_removal_only_reference() {
     let delta = next.extend_exact_with_stable_module_ids(rebuilt).unwrap();
     assert!(delta.new.is_empty(), "the reference must not grow");
     assert!(delta.replace.is_empty(), "the reference must not replace");
+    for slot in &next.slots {
+        assert_eq!(next.argument_reads(slot), crate::metrics::ArgumentReads::AtFirst);
+    }
     assert_eq!(delta.retire.len(), 1, "the reference retires one slot");
 
     let pool = SemanticResourcePool::default();

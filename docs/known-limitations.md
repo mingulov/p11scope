@@ -1660,6 +1660,20 @@ In 0.8.2 and before, the mechanisms and sessions of SoftHSM 2.7 could be
 missing too: they were lost as soon as the program loaded another provider, as
 p11-kit does with the usual Fedora setup. Fixed in 0.8.3.
 
+`Read at first only:` names a provider whose arguments p11scope stopped reading
+during the capture, for all functions or for some. The calls are still counted,
+and what was read until then stays in the report. It happens when a later look
+no longer proves the function table:
+
+- another function table of the same file was found, or the program loaded the
+  file a second time;
+- the table was changed in memory, so that its entries are no longer the
+  functions that the file exports;
+- rarely, the table changed between two reads, so that one function was seen
+  under the names of two. Only these functions are counted from then on. If it
+  happens at the very start, they are counted only from the start, and no line
+  says so.
+
 ### `trace --system` and `profile` rate ceilings on a small VM
 
 On a 3-vCPU VM (Fedora guest, rc-8 build), `trace --system`

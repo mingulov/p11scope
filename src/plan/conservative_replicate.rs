@@ -618,6 +618,7 @@ impl ConservativePlanCursor {
         // manifest-confirmed after the install.
         out.standard_layout_slots = old.standard_layout_slots.clone();
         out.standard_layout_evidence = old.standard_layout_evidence.clone();
+        out.stopped_reading = old.stopped_reading.clone();
         out.aggregate_owners = std::mem::take(&mut self.output_owners);
         out.entries_seen = self.entries_seen;
         out.module_ambiguous = self.ambiguous_count;

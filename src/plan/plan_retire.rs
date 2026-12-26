@@ -277,6 +277,13 @@ impl AttachPlan {
         assigned
     }
 
+    /// A plan whose functions were read and are only counted now.
+    #[cfg(test)]
+    pub(crate) fn stop_reading_for_test(&mut self) {
+        self.demote_slots_to_count_only();
+        self.stopped_reading = self.slots.iter().map(AttachKey::of).collect();
+    }
+
     /// Remembers the functions whose arguments the plan read until now and the
     /// next `slots` only count, so that the report can say so.
     pub(super) fn note_stopped_reading(&mut self, slots: &[Slot], retired: &BTreeSet<usize>) {

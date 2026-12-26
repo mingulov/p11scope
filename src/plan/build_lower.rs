@@ -34,7 +34,7 @@ pub(super) fn lower_scanned(module: &ReconciledModule) -> Discovered<'_> {
     lower_scanned_with(module, false)
 }
 
-/// The 2.x key-operation entries a sole-complete-table grant requires
+/// The 2.x key-operation entries that `getter_export_authorized` requires
 /// non-NULL and in own code: every 2.x function with an object-capture
 /// descriptor (the decoder's read set). Pinned by test against
 /// `kinds::object_descriptor` over `FUNCTION_LIST_FIELDS`.
@@ -83,9 +83,8 @@ pub(super) fn standard_layout_shape(table: &ScannedTable) -> bool {
 /// into the provider's own object, and no non-NULL slot was moved
 /// aside unpinned — clause 1 constrains every non-NULL slot, so an
 /// unusable or unreconciled target the retained-entry proof never
-/// covered refuses the whole table. The sole-complete and
-/// getter-export legs re-prove this core inside their stricter
-/// predicates; the interface-linkage and live-return legs prove it
+/// covered refuses the whole table. `getter_export_authorized`
+/// checks this core again inside its stricter predicate; the interface-linkage and live-return legs prove it
 /// here, so no leg can grant argument-read authority on linkage
 /// or return evidence alone. A refusal keeps the usable
 /// observations count-only; NULL holes stay admissible.
@@ -144,17 +143,15 @@ fn is_the_only_static_table(tables: &[ScannedTable], index: usize) -> bool {
             .all(|table| table.live_return || table.address == tables[index].address)
 }
 
-/// Typed-getter-export leg (controller ruling 2026-11-11 clause 1): the
-/// sole-complete leg generalized past 68 slots and past the 2.x getter
-/// exclusion. The provider exports `C_GetFunctionList` or
-/// `C_GetInterface`, the one scanned table's version matches its
-/// standard slot count on a full walk, every retained entry is in the
-/// provider's own object and agrees per-ordinal with its exports, and
-/// the same ambient guards as the sole leg hold (no vendor interface
-/// claim, no witness fault, not double-loaded, required key-operation
-/// entries present). Multi-static-table
-/// providers reach authority through interface linkage, not this leg;
-/// live siblings are observations, not rivals.
+/// Whether the file itself proves this table: it is the only static table of
+/// the file, a full walk with the standard slot count of its version (for a
+/// 3.x label also the proven 68 functions of the old layout), and every
+/// entry is the function that the file exports under that name. The file
+/// also exports `C_GetFunctionList` or `C_GetInterface`, no vendor interface
+/// claims the table, no symbol of the file was unreadable, the file is not
+/// loaded twice, and the key-operation entries are there. A file with
+/// several static tables is proven by its interfaces instead. A table that a
+/// getter returned is no rival, and is proven by that return, not here.
 pub(super) fn getter_export_authorized(
     module: &ReconciledModule,
     index: usize,
@@ -207,84 +204,11 @@ pub(super) fn getter_export_authorized(
     score.exports
 }
 
-/// Sole-complete-table scan authority (no-manifest key operations):
-/// a single static 2.x table with no static rival proves the table a
-/// caller reaches without interface linkage. All five legs hold or
-/// nothing grants; anything else stays refused. Every entry must be the
-/// function that the file exports under that name (`score.exports`).
-/// Live siblings are not rivals (the observed return confirms); the live
-/// table itself grants only through the live-return leg.
-pub(super) fn sole_complete_table_authorized(
-    module: &ReconciledModule,
-    index: usize,
-    exports: &ObjectExports<'_>,
-    score: &TableEvidenceScore,
-) -> bool {
-    let scanned = &module.scanned;
-    if !is_the_only_static_table(&scanned.tables, index) {
-        return false;
-    }
-    if scanned
-        .interfaces
-        .iter()
-        .any(|interface| interface.table == Some(index) && interface.name_class != "exact_standard")
-    {
-        return false;
-    }
-    let table = &scanned.tables[index];
-    if published_walk(index, &scanned.tables, &scanned.interfaces, exports) != "full" {
-        return false;
-    }
-    if table.decoded_slot_count() != 68 {
-        return false;
-    }
-    // The 3.x leg is sound: `extension_impossible` proves the full declared
-    // extent was readable with the first structural failure in 68..92,
-    // refuting the 92/104-wide layouts, so the 68-slot legacy prefix is the
-    // complete reachable surface (see `proven_complete_legacy_prefix`).
-    if !(table.version.0 == 2 || (table.version.0 == 3 && table.extension_impossible)) {
-        return false;
-    }
-    if module.getter_present || module.witness_fault {
-        return false;
-    }
-    // The clause-1 core, re-proven inside this stricter predicate so
-    // the verified-forward exemption lives in exactly one place. The
-    // 68-slot shape above implies the core's shape check.
-    if !standard_layout_core(module, index) {
-        return false;
-    }
-    let present: BTreeSet<&str> = table.entries.iter().map(|entry| entry.name).collect();
-    if !SOLE_COMPLETE_REQUIRED_2X
-        .iter()
-        .all(|name| present.contains(name))
-    {
-        return false;
-    }
-    if !module
-        .exports
-        .iter()
-        .any(|(name, _)| name == "C_GetFunctionList")
-    {
-        return false;
-    }
-    if scanned.double_loaded || scanned.same_file_loads != 1 {
-        return false;
-    }
-    // No unresolved-lookalike count is needed here: (a) above already
-    // requires exactly one static table, and a closure array needs more
-    // than `MAX_TABLES_PER_OBJECT` unresolved tables, so any second
-    // static candidate — exports-only or otherwise — refuses at the (a)
-    // gate. Live siblings are observations, not candidates.
-    score.exports
-}
-
 /// Scan lowering with standard-layout semantic authority (owner
 /// 2026-11-11: no manifest needed for standard providers): targets of
 /// name-authorized tables whose standard layout is proven by scan-time
 /// evidence the observer already has — exact interface linkage (the
-/// provider's own "PKCS 11" static data names this table), the
-/// sole-complete-table leg (KO-SOLE), a typed-getter export with full
+/// provider's own "PKCS 11" static data names this table), a typed-getter export with full
 /// per-ordinal export agreement, or an observed typed-getter return —
 /// carry semantic authority in every lowering, so profile/trace
 /// attribute mechanism ids without --manifest. A stale manifest's
@@ -296,9 +220,10 @@ pub(super) fn sole_complete_table_authorized(
 /// A late return cannot upgrade a frozen attached slot, but denying a
 /// confirming return after the scan legs granted downgrades attached
 /// semantic slots to count-only, churning every capture with an observed
-/// return through a detach+reattach static episode. Exact exports
-/// agreement stays names-only here; the per-ordinal exports leg is a
-/// follow-up. Unknown or vendor-shifted tables stay count-only.
+/// return through a detach+reattach static episode. In `profile` and
+/// `trace` the exports of the file are enough for its only table, also from
+/// an unfinished scan; the inventory asks for a finished one. Unknown or
+/// vendor-shifted tables stay count-only.
 pub(super) fn lower_scanned_with(
     module: &ReconciledModule,
     scan_authorized: bool,
@@ -345,11 +270,7 @@ pub(super) fn lower_scanned_with(
         // contribution removed (controller ruling 2026-11-12 05:25): a
         // stale fallback proof lends names only, so a granting arm
         // additionally needs independent publication evidence —
-        // linkage, a live return, or full export agreement. The sole
-        // leg proves layout from scan structure alone, so without this
-        // gate a stale-backed exports-disagreeing replacement would
-        // authorize 68/68 semantic slots while the same replacement
-        // without stale support stays count-only.
+        // linkage, a live return, or full export agreement.
         let semantic_eligible = table_name_authorized(&TableEvidenceScore {
             manifest: false,
             ..score
@@ -359,10 +280,9 @@ pub(super) fn lower_scanned_with(
         // (controller ruling 2026-11-11 clause 1): the version field
         // matches the decoded slot count and every retained entry
         // points into the provider's own object, plus at least one of
-        // exact "PKCS 11" interface linkage, the sole-complete-table
-        // leg, a typed-getter export with full per-ordinal export
-        // agreement (the table reached through the provider's own
-        // exports), or an observed typed-getter return (the main plan
+        // exact "PKCS 11" interface linkage, a typed-getter export with
+        // full per-ordinal export agreement (the one table reached
+        // through the provider's own exports), or an observed typed-getter return (the main plan
         // additionally requires per-ordinal export confirmation; the
         // subset takes heap-first returns). A stale manifest's
         // fallback proof (`manifest_supported`, the only source of
@@ -381,27 +301,21 @@ pub(super) fn lower_scanned_with(
         // every retained entry in the provider's own object, and no
         // unpinned non-NULL slot), hoisted into the first condition
         // below so no present or future leg can grant authority on
-        // its evidence alone; the sole-complete and getter-export
-        // predicates additionally re-prove it inside their stricter
-        // checks. The getter-export leg generalizes the sole leg
-        // past 68 slots under the same ambient guards (see
-        // `getter_export_authorized`).
+        // its evidence alone.
         //
-        // The static legs do not wait for a finished scan here: probes
-        // attached for counting never start to read arguments, so a refusal
-        // would be final, and the exports confirm every entry. The inventory
-        // does wait. It lowers one row for all processes that map the file,
-        // an unfinished row there also means that their views of the tables
-        // differ, and it asks again on the next scan.
-        let static_legs = !scan_authorized || scanned.tables_scan_finished;
+        // The proof from the file does not wait for a finished scan here:
+        // probes attached for counting never start to read arguments, so a
+        // refusal would be final, and the exports confirm every entry. The
+        // inventory does wait. It lowers one row for all processes that map
+        // the file, an unfinished row there can also mean that their views
+        // of the tables differ, and it asks again on the next scan.
+        let file_proof = !scan_authorized || scanned.tables_scan_finished;
         let standard_layout_evidence = if !semantic_eligible || !standard_layout_core(module, index)
         {
             None
         } else if score.linked {
             Some("interface linkage")
-        } else if static_legs && sole_complete_table_authorized(module, index, &exports, &score) {
-            Some("sole complete table")
-        } else if static_legs && getter_export_authorized(module, index, &exports, &score) {
+        } else if file_proof && getter_export_authorized(module, index, &exports, &score) {
             Some("typed getter export")
         } else if score.live_return && (scan_authorized || score.exports) {
             // The subset takes any core-passing return (heap-first

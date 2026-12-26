@@ -538,10 +538,7 @@ pub(super) fn unattributed_provider_line(
                 .get(module.path.as_str())
                 .is_some_and(|count| *count > 1)
             {
-                format!(
-                    "{} [dev {}:{} ino {}]",
-                    module.path, module.dev.0, module.dev.1, module.ino
-                )
+                path_with_file_id(module)
             } else {
                 module.path.clone()
             }
@@ -588,97 +585,156 @@ fn row_is_session_use(report: &SlotReport) -> bool {
     })
 }
 
-/// The files of these providers: each name once, three at most, then how many
-/// more there are.
-fn short_provider_list(modules: &[&DiscoveredModule]) -> String {
+/// A path that several files have is told apart by the file's numbers.
+fn path_with_file_id(module: &DiscoveredModule) -> String {
+    format!(
+        "{} [dev {}:{} ino {}]",
+        module.path, module.dev.0, module.dev.1, module.ino
+    )
+}
+
+/// What the report can say about the mechanisms and sessions of a provider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProviderReads {
+    /// p11-kit's proxy and `pkcs11-spy`: no table in their file.
+    NeverTableInMemory,
+    NeverUnconfirmed,
+    AtFirst,
+    /// Some functions at first, the others to the end.
+    SomeAtFirst,
+    Always,
+}
+
+/// The providers of one kind: each name once, three at most, then how many
+/// more there are. A name that another kind has too is told by its path, and
+/// an equal path by the file's numbers, so that no provider seems to be told
+/// twice.
+fn short_provider_list(told: &[(ProviderReads, &DiscoveredModule)], kind: ProviderReads) -> String {
     const SHOWN: usize = 3;
-    let mut files: Vec<&str> = Vec::new();
-    for module in modules {
-        let file = module.path.rsplit('/').next().unwrap_or(&module.path);
-        if !files.contains(&file) {
-            files.push(file);
+    fn file(module: &DiscoveredModule) -> &str {
+        module.path.rsplit('/').next().unwrap_or(&module.path)
+    }
+    let mut names: Vec<String> = Vec::new();
+    for (_, module) in told.iter().filter(|(of, _)| *of == kind) {
+        let mut others = told.iter().filter(|(of, _)| *of != kind);
+        let name = if others.clone().any(|(_, other)| other.path == module.path) {
+            path_with_file_id(module)
+        } else if others.any(|(_, other)| file(other) == file(module)) {
+            module.path.clone()
+        } else {
+            file(module).to_string()
+        };
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
-    let mut list = files[..files.len().min(SHOWN)].join(", ");
-    if files.len() > SHOWN {
-        list.push_str(&format!(" and {} more", files.len() - SHOWN));
+    let mut list = names[..names.len().min(SHOWN)].join(", ");
+    if names.len() > SHOWN {
+        list.push_str(&format!(" and {} more", names.len() - SHOWN));
     }
     list
+}
+
+/// What the probes of one provider read; `None` when it had no call that
+/// would show a mechanism or a session.
+fn provider_reads(module: &DiscoveredModule, reports: &[SlotReport]) -> Option<ProviderReads> {
+    let rows = || {
+        reports
+            .iter()
+            .filter(|row| row.module == Some(module.id) && row_is_session_use(row))
+    };
+    let used = |reads| rows().any(|row| row.calls > 0 && row.argument_reads == reads);
+    if used(ArgumentReads::AtFirst) {
+        let some = rows().any(|row| row.argument_reads == ArgumentReads::Always);
+        return Some(if some {
+            ProviderReads::SomeAtFirst
+        } else {
+            ProviderReads::AtFirst
+        });
+    }
+    if used(ArgumentReads::Always) {
+        // A call that failed opened no session and started no operation.
+        return rows()
+            .any(|row| row.argument_reads == ArgumentReads::Always && row.calls > row.errors)
+            .then_some(ProviderReads::Always);
+    }
+    let in_memory =
+        |table: &TableSummary| table.linkage == "live_return" && table.file_offset.is_none();
+    used(ArgumentReads::Never).then(|| {
+        if module.tables.iter().any(in_memory) {
+            ProviderReads::NeverTableInMemory
+        } else {
+            ProviderReads::NeverUnconfirmed
+        }
+    })
 }
 
 /// Names the used providers whose calls are counted only, with the reason, and
 /// says where the mechanisms and sessions of the report come from. Without it
 /// a user cannot tell such a provider from one that used none.
 pub(super) fn counts_only_line(ev: &Evidence, reports: &[SlotReport]) -> String {
-    let (mut built_at_run_time, mut unconfirmed) = (Vec::new(), Vec::new());
-    let (mut stopped, mut sources) = (Vec::new(), Vec::new());
-    for module in &ev.discovery.modules {
-        let rows = || {
-            reports
-                .iter()
-                .filter(|row| row.module == Some(module.id) && row.calls > 0)
-                .filter(|row| row_is_session_use(row))
-        };
-        let Some(reads) = rows().map(|row| row.argument_reads).max() else {
-            continue;
-        };
-        match reads {
-            ArgumentReads::AtFirst => stopped.push(module),
-            ArgumentReads::Always => {}
-            // p11-kit's proxy and `pkcs11-spy` have no table in their file.
-            ArgumentReads::Never
-                if module
-                    .tables
-                    .iter()
-                    .any(|table| table.linkage == "live_return" && table.file_offset.is_none()) =>
-            {
-                built_at_run_time.push(module)
-            }
-            ArgumentReads::Never => unconfirmed.push(module),
-        }
-        // A call that failed opened no session and started no operation.
-        if rows().any(|row| row.argument_reads == ArgumentReads::Always && row.calls > row.errors) {
-            sources.push(module);
-        }
-    }
+    let told: Vec<(ProviderReads, &DiscoveredModule)> = ev
+        .discovery
+        .modules
+        .iter()
+        .filter_map(|module| Some((provider_reads(module, reports)?, module)))
+        .collect();
+    let list = |kind| short_provider_list(&told, kind);
+    let any = |kind| told.iter().any(|(of, _)| *of == kind);
     let mut line = String::new();
-    for (list, reason) in [
-        (built_at_run_time, "is built while the program runs"),
+    for (kind, reason) in [
         (
-            unconfirmed,
+            ProviderReads::NeverTableInMemory,
+            "is built while the program runs",
+        ),
+        (
+            ProviderReads::NeverUnconfirmed,
             "could not be confirmed when p11scope attached to it",
         ),
     ] {
-        if !list.is_empty() {
+        if any(kind) {
             line.push_str(&format!(
                 "Calls only: {}. The function table {reason}, so mechanisms and sessions are \
                  not read there. ",
-                short_provider_list(&list)
+                list(kind)
             ));
         }
     }
-    if !stopped.is_empty() {
-        line.push_str(&format!(
-            "Read at first only: {}. p11scope stopped reading mechanisms and sessions there \
-             during the capture; from then on the calls, or some of them, are only counted. The \
-             report has what was seen until then. ",
-            short_provider_list(&stopped)
-        ));
+    for (kind, which, what) in [
+        (
+            ProviderReads::AtFirst,
+            "",
+            "stopped reading mechanisms and sessions there during the capture; from then on \
+             the calls are only counted.",
+        ),
+        (
+            ProviderReads::SomeAtFirst,
+            ", some functions",
+            "stopped reading mechanisms and sessions there for some functions during the \
+             capture; from then on the calls of these are only counted.",
+        ),
+    ] {
+        if any(kind) {
+            line.push_str(&format!(
+                "Read at first only: {}{which}. p11scope {what} The report has what was read. ",
+                list(kind)
+            ));
+        }
     }
     if line.is_empty() {
         return line;
     }
-    if !sources.is_empty() {
-        let which = if stopped.is_empty() { "ones" } else { "others" };
+    let stopped = any(ProviderReads::AtFirst) || any(ProviderReads::SomeAtFirst);
+    if any(ProviderReads::Always) {
+        let which = if stopped { "others" } else { "ones" };
         line.push_str(&format!(
             "The {which} in this report are from {}.",
-            short_provider_list(&sources)
+            list(ProviderReads::Always)
         ));
-    } else if stopped.is_empty() {
+    } else if !stopped {
         line.push_str("No other provider with a session was seen, so they are unknown.");
     }
-    let line = line.trim_end();
-    format!("{}\n", escape_controls(line))
+    format!("{}\n", escape_controls(line.trim_end()))
 }
 
 /// One coverage line for suppressed same-provider calls: without

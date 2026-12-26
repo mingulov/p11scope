@@ -370,18 +370,6 @@
             .status()
             .expect("spawn chown");
         assert!(status.success(), "handing the cell dir to the invoker");
-        // The campaign runner points TMPDIR at a root-only dir, which the
-        // invoker-owned child cannot traverse to reach the cell dir handed
-        // over above (its C_Initialize then fails on the unreadable token).
-        // Grant search-only on TMPDIR itself; names stay hidden (no read
-        // bit) and every higher ancestor is already traversable (the runner
-        // creates OUTDIR default, a lane TMPDIR is invoker-owned).
-        let tmp = std::env::temp_dir();
-        let metadata = std::fs::metadata(&tmp).expect("stat campaign TMPDIR");
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut permissions = metadata.permissions();
-        permissions.set_mode(permissions.mode() | 0o001);
-        std::fs::set_permissions(&tmp, permissions).expect("search bit on campaign TMPDIR");
     }
 
     /// `run` passes `SOFTHSM2_CONF` through to its child environment, so
@@ -421,7 +409,24 @@
         let dir = wrapper_work_path(cell);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("cell dir");
+        let_the_invoker_reach_the_cell_dir();
         dir
+    }
+
+    /// The campaign runner points TMPDIR at a root-only dir. The child runs
+    /// as the invoker and could not open a library or token below it.
+    /// Search only: names stay hidden, and every higher ancestor is
+    /// traversable already.
+    fn let_the_invoker_reach_the_cell_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // SAFETY: reading the effective uid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
+        }
+        let tmp = std::env::temp_dir();
+        let mut permissions = std::fs::metadata(&tmp).expect("stat campaign TMPDIR").permissions();
+        permissions.set_mode(permissions.mode() | 0o001);
+        std::fs::set_permissions(&tmp, permissions).expect("search bit on campaign TMPDIR");
     }
 
     fn wrapper_pkcs11_tool(module: &str) -> Vec<std::ffi::OsString> {

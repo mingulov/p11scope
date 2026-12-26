@@ -217,16 +217,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         key: PairKey,
         recovery: &mut PairRecovery,
     ) {
-        recovery.suspend(match self.pairs.pair_targets.get(&key) {
-            Some(PairTarget::Bound {
-                staged_ns: read_ns, ..
-            })
-            | Some(PairTarget::Pending {
+        recovery.suspend();
+        if let Some(
+            PairTarget::Bound {
+                staged: count,
+                staged_ns: read_ns,
+                ..
+            }
+            | PairTarget::Pending {
+                base: count,
                 base_since: read_ns,
                 ..
-            }) => Some(self.placement.row_end(&key).unwrap_or(*read_ns)),
-            _ => None,
-        });
+            },
+        ) = self.pairs.pair_targets.get(&key)
+        {
+            self.placement.end_row(key, *count, *read_ns);
+        }
         self.pairs.pair_targets.insert(
             key,
             PairTarget::Suspended {

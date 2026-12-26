@@ -733,7 +733,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.registry
             .note_counted_until(caller, module, count.anchor_ns);
         if let Some((key, _)) = diagnostic_source {
-            self.placement.row_goes_on(&key);
+            self.placement.forget_row_end(&key);
         }
         self.registry
             .note_coverage(caller, module, CoverageNote::Counted { since_ns });
@@ -793,10 +793,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // any stale fold memory from an earlier fold-and-revive
                 // cycle no longer describes this incarnation.
                 self.folded_pairs.forget(&key);
-                // The calls that were told last are in a gap.
-                if let Some(recovery) = self.recovery.recoveries.get(&key) {
-                    self.placement.end_row(key, recovery.counted_until_ns());
-                }
                 (*base, *base, *base_since, *base_since)
             }
             // A pruned dropped pair keeps its exact base as a tombstone:

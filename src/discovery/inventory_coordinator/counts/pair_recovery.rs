@@ -85,8 +85,6 @@ pub(in crate::discovery::engine::inventory_coordinator) struct PairRecovery {
     /// Current logical-epoch classification precedes any historical conversion.
     discarded_through: u64,
     watermark: u64,
-    /// The start of the last reading that was added before the pair waited.
-    counted_until_ns: u64,
     blocked: bool,
     recovered: bool,
     deferred_count: bool,
@@ -106,7 +104,7 @@ impl PairRecovery {
         endpoint: u32,
         carrier: ModuleId,
     ) -> Self {
-        Self::first_placed(caller, EndpointId(endpoint), carrier, 0, 0, 0)
+        Self::first_placed(caller, EndpointId(endpoint), carrier, 0, 0)
     }
 }
 
@@ -236,9 +234,6 @@ impl PairRecovery {
     pub(in crate::discovery::engine::inventory_coordinator) fn watermark(&self) -> u64 {
         self.watermark
     }
-    pub(in crate::discovery::engine::inventory_coordinator) fn counted_until_ns(&self) -> u64 {
-        self.counted_until_ns
-    }
     pub(in crate::discovery::engine::inventory_coordinator) fn blocked(&self) -> bool {
         self.blocked
     }
@@ -297,7 +292,6 @@ impl PairRecovery {
         carrier: ModuleId,
         ordinary_checkpoint: u64,
         count: u64,
-        counted_until_ns: u64,
     ) -> Self {
         Self {
             caller,
@@ -312,7 +306,6 @@ impl PairRecovery {
             withheld_through: count,
             discarded_through: count,
             watermark: count,
-            counted_until_ns,
             blocked: false,
             recovered: false,
             deferred_count: false,
@@ -535,23 +528,9 @@ impl PairRecovery {
     }
 
     /// The pair counts for nobody until a proof succeeds.
-    pub(in crate::discovery::engine::inventory_coordinator) fn suspend(
-        &mut self,
-        counted_until_ns: Option<u64>,
-    ) {
+    pub(in crate::discovery::engine::inventory_coordinator) fn suspend(&mut self) {
         self.blocked = true;
         self.recovered = false;
-        if let Some(until_ns) = counted_until_ns {
-            self.counted_until_ns = until_ns;
-        }
-    }
-
-    /// The row has the calls of this reading too, although the pair waits.
-    pub(in crate::discovery::engine::inventory_coordinator) fn counted_through(
-        &mut self,
-        read_ns: u64,
-    ) {
-        self.counted_until_ns = self.counted_until_ns.max(read_ns);
     }
 
     /// A count waits for its row; `shared` when more than one could own it.

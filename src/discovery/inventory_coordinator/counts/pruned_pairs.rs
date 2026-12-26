@@ -392,6 +392,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             let (base, base_since, pid, owner_start) = (*base, *base_since, *pid, *owner_start);
             self.pairs.pair_targets.remove(&key);
+            self.placement.forget_row_end(&key);
             let class = PairKeyClass {
                 domain: key.image.domain(),
                 object: key.object,

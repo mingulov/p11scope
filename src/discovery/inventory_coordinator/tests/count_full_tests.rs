@@ -3,7 +3,9 @@
 //! Only so many counts may wait for one publication. The calls of a count
 //! that cannot wait are named in a gap: once, and the row says that it is
 //! complete only through the reading before them.
-use super::count_sum_tests::{Step, Stop, report, wrong_orders};
+use super::count_script::{Step, Stop, report, wrong_orders};
+use super::tests::NativeScene;
+use super::*;
 
 /// What was wrong in the orders, a few of them in words.
 fn check((ran, wrong): (usize, Vec<String>), possible: usize) {
@@ -201,4 +203,105 @@ fn every_short_order_says_until_when_the_row_is_complete() {
     for end in [Stop::Published, Stop::Waiting] {
         check(wrong_orders(&steps, 2..=5, Some(end)), 4078);
     }
+}
+
+/// The calls that are in the row of the first provider already are not in the
+/// gap of a later count of the second one, which is not admitted yet.
+#[test]
+fn calls_in_a_row_are_not_named_when_the_place_moves_on() {
+    use Step::*;
+    let last = [
+        RowOnly(9),
+        Look,
+        SwapUnresolved,
+        RowOnly(21),
+        Look,
+        Full,
+        Count(45),
+    ];
+    let told = report(&[&[Mapped], &last], None);
+    assert_eq!((told.rows, told.gaps), (9, 36));
+    let told = report(&[&[Mapped], &last, &[Count(95)]], None);
+    assert_eq!((told.rows, told.gaps), (9, 86));
+}
+
+/// A provider with two files has one row. A second provider comes to the
+/// place of the first file, and the calls after that are refused: the row is
+/// complete only through the reading before them, though the second file goes
+/// on.
+#[test]
+fn a_row_of_two_files_ends_before_the_refused_calls_of_one() {
+    use Step::*;
+    for end in [Stop::Published, Stop::Waiting] {
+        let told = report(
+            &[
+                &[TwoFiles, Mapped],
+                &[RowOnly(3), Look],
+                &[Row2(5), Look],
+                &[Shared],
+                &[Count(9), Count2(15), Look],
+            ],
+            Some(end),
+        );
+        assert_eq!(told.gaps, 6, "{end:?}: the later calls of the first file");
+        let (_, until) = told.row.expect("one row");
+        let (named, _) = told.readings[1];
+        assert!(
+            until.is_some_and(|until| until < named),
+            "{end:?}: {told:?}"
+        );
+    }
+}
+
+/// A process is seen again with two files, and only one of them has new
+/// calls. No gap has any calls, so the row is complete through the last
+/// reading.
+#[test]
+fn a_pair_seen_again_without_new_calls_does_not_end_the_row() {
+    use Step::*;
+    for end in [Stop::Published, Stop::Waiting] {
+        for last in [&[Again(5), Row2(2), Look][..], &[Again(1), Row2(6), Look]] {
+            let told = report(
+                &[
+                    &[TwoFiles, Mapped],
+                    &[RowOnly(1), Look],
+                    &[Row2(2), Look],
+                    &[Gone],
+                    &[FoldLate],
+                    last,
+                ],
+                Some(end),
+            );
+            assert_eq!(told.gaps, 0, "{last:?}, {end:?}");
+            let (_, until) = told.row.expect("one row");
+            let readings = told.readings.iter().chain(&told.readings2);
+            let latest = readings.map(|(began, _)| *began).max();
+            assert!(until >= latest, "{last:?}, {end:?}: {told:?}");
+        }
+    }
+}
+
+/// Where a row ended is forgotten with its pair.
+#[test]
+fn ended_processes_leave_no_row_ends() {
+    let (mut native, _) = NativeScene::new();
+    let mut rows = Vec::new();
+    for pid in 100..110 {
+        native.answer(pid, 500, u64::from(pid));
+        native.scene.source.spawn(pid, 500);
+        let adapter = &mut native.scene.coordinator.adapter;
+        adapter.admit(pid, ImageAuthority::ScanPinned, 50).unwrap();
+        let mut row = native.row(u64::from(pid), 1, pid, 100, 0);
+        row.entry_count = 3;
+        rows.push(row);
+    }
+    // No scan found the provider in them: their first counts are refused.
+    native.witness(rows);
+    assert_eq!(native.scene.coordinator.placement.ended_rows_for_test(), 10);
+    for pid in 100..110 {
+        native.scene.source.kill(pid);
+    }
+    let at = native.stamps.tick() + EXEC_STATE_GRACE_NS;
+    native.scene.coordinator.prune_departed_native_state(at);
+    assert_eq!(native.scene.coordinator.placement.ended_rows_for_test(), 0);
 }

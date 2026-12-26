@@ -30,10 +30,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             PairTarget::Bound {
                 module, base_since, ..
             } => (std::slice::from_ref(module), *base_since),
-            _ => return None,
+            PairTarget::Suspended { base_since, .. } => (&[][..], *base_since),
+            PairTarget::Dropped { .. } => return None,
         };
         let before = self.placement.row_end(&key).unwrap_or(base_since);
-        if let [module] = modules
+        // The row that has the earlier calls, when several could take these.
+        let row = self.recovery.recoveries.get(&key);
+        let row = row.and_then(|recovery| self.registry.module(recovery.carrier()));
+        let row = row.map(|record| record.key.clone());
+        let module = match modules {
+            [module] => Some(module),
+            _ => row.as_ref(),
+        };
+        if let Some(module) = module
             && let Some(id) = self.registry.module_id_for(module)
             && let Some(said) = self.placement.said_at_end()
             && let Some(until_ns) = said.rows.get_mut(&(caller, id))
@@ -82,27 +91,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut undecided = HashSet::new();
         for (key, target) in &self.pairs.pair_targets {
             let held = self.pairs.pair_counts.get(key).map(|held| held.read());
-            let row_end = self.placement.row_end(key);
-            let complete = |added: u64, added_ns: u64| match held {
-                _ if row_end.is_some() => row_end.unwrap_or(added_ns),
-                Some(held) if held.count > added => added_ns,
-                Some(held) => all_read_ns.max(held.anchor_ns),
-                None => added_ns,
+            let complete = |told: u64, added: u64, added_ns: u64| {
+                let row_end = self.placement.row_end_before(key, told);
+                row_end.unwrap_or(match held {
+                    Some(held) if held.count > added => added_ns,
+                    Some(held) => all_read_ns.max(held.anchor_ns),
+                    // Seen again, and no reading had more calls since.
+                    None => all_read_ns.max(added_ns),
+                })
             };
             let row = match target {
                 PairTarget::Bound {
                     caller,
                     module,
+                    base,
                     staged,
                     staged_ns,
                     ..
                 } => self
                     .registry
                     .module_id_for(module)
-                    .map(|module| ((*caller, module), complete(*staged, *staged_ns))),
+                    .map(|module| ((*caller, module), complete(*base, *staged, *staged_ns))),
                 PairTarget::Pending {
                     caller,
                     modules,
+                    base,
                     staged,
                     staged_ns,
                     ..
@@ -110,17 +123,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     [module] => self
                         .registry
                         .module_id_for(module)
-                        .map(|module| ((*caller, module), complete(*staged, *staged_ns))),
+                        .map(|module| ((*caller, module), complete(*base, *staged, *staged_ns))),
                     _ => {
                         undecided.insert(*key);
                         None
                     }
                 },
-                PairTarget::Suspended { caller, .. } => {
-                    self.recovery.recoveries.get(key).map(|recovery| {
-                        ((*caller, recovery.carrier()), recovery.counted_until_ns())
-                    })
-                }
+                PairTarget::Suspended { caller, .. } => self
+                    .recovery
+                    .recoveries
+                    .get(key)
+                    .map(|recovery| (*caller, recovery.carrier()))
+                    .zip(self.placement.row_end(key)),
                 PairTarget::Dropped { .. } => None,
             };
             if let Some((row, at_ns)) = row {

@@ -311,7 +311,7 @@ fn demotion_retirement_round6_gone_caller_recovery_settles_without_suspend() {
         .coordinator
         .recovery.recovery_order
         .retain(|ordered| *ordered != key);
-    let mut recovery = PairRecovery::first_placed(gone, endpoint, carrier, checkpoint, 0, 0);
+    let mut recovery = PairRecovery::first_placed(gone, endpoint, carrier, checkpoint, 0);
     recovery.script_reads(watermark, base.saturating_add(2), watermark);
     scene.native.scene.coordinator.recovery.recoveries.insert(key, recovery);
     scene.native.scene.coordinator.recovery.recovery_order.push(key);

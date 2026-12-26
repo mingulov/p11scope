@@ -1,4 +1,3 @@
-
 #[test]
 fn failed_startup_commit_failure_stages_named_gap() {
     // The failed-startup commit failure stages its named gap while
@@ -387,10 +386,7 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.seat_mut().install(lane);
     driver.complete_final_joint_lane();
-    let held = driver
-        .seat()
-        .lane()
-        .expect("the refused lane stays seated");
+    let held = driver.seat().lane().expect("the refused lane stays seated");
     assert_eq!(
         held.joint_decoder_malformed(),
         Some(1),
@@ -403,8 +399,7 @@ fn complete_final_joint_lane_refused_take_keeps_the_old_decoder_total() {
     );
     {
         let (seat, coordinator, _) = driver.step_parts();
-let lane = seat.lane_mut()
-            .expect("the refused lane stays seated");
+        let lane = seat.lane_mut().expect("the refused lane stays seated");
         let wound = lane.poll_wound_down(coordinator, &mut std::io::sink());
         assert!(
             matches!(wound, Ok(true)),
@@ -443,10 +438,7 @@ fn complete_final_joint_lane_not_ready_take_keeps_the_old_decoder_total() {
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.seat_mut().install(lane);
     driver.complete_final_joint_lane();
-    let held = driver
-        .seat()
-        .lane()
-        .expect("the framed lane stays seated");
+    let held = driver.seat().lane().expect("the framed lane stays seated");
     assert!(
         held.has_joint_frame(),
         "the take leaves the framed lane finishable"
@@ -614,4 +606,84 @@ impl crate::inventory_semantics::LaneTestIo for HoldStashStub {
     ) -> crate::inventory_semantics::LaneDrainOutcome {
         crate::inventory_semantics::LaneDrainOutcome::default()
     }
+}
+
+/// The run takes the places a `--manifest` names before its first scan: here
+/// no process has the library, so nothing else could have found them.
+#[test]
+fn inventory_takes_the_places_of_a_manifest_without_a_process() {
+    let dir = private_tempdir();
+    let library = dir.path().join("private-tail.so");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/discover/tests/fixture/version_matrix.c");
+    let built = std::process::Command::new("gcc")
+        .args(["-shared", "-fPIC", "-DCAPACITY_UNIQUE=32"])
+        .arg(source)
+        .arg("-o")
+        .arg(&library)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let manifest = dir.path().join("tail.json");
+    let helper = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "discovery::engine::tests::lifecycle_manifest_helper_entrypoint",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("P11SCOPE_TEST_DISCOVERY_PROVIDER", &library)
+        .env("P11SCOPE_TEST_DISCOVERY_MANIFEST", &manifest)
+        .output()
+        .unwrap();
+    assert!(helper.status.success(), "{helper:?}");
+    let mut stdout = Vec::new();
+    super::native_preparation_test::with(
+        |_, _, _, _| Err(anyhow::anyhow!("no capture in this test")),
+        || {
+            run_with_terminal_budget(
+                InspectScope::Pid(std::process::id()),
+                &[library],
+                &[],
+                &[manifest],
+                &[],
+                &HookRegistry::builtin(),
+                true,
+                Some(1),
+                None,
+                inventory_endpoint_budget(None).unwrap(),
+                None,
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                CaptureMode::Auto,
+                crate::attach::BackendSelection::Singles,
+                None,
+                false,
+                &|| false,
+                &|| false,
+                false,
+                &mut WriterStdout(&mut stdout),
+                &DashboardIo::stdio(),
+                DiagnosticRequest::disabled(),
+                None,
+                &|| Ok(crate::attach::MultiCapableHost::for_test()),
+                None,
+                None,
+                false,
+                false,
+                false,
+                None,
+            )
+        },
+    )
+    .unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(
+        document["budgets"]["inventory_endpoints"]["occupied"], 32,
+        "{document:#}"
+    );
 }

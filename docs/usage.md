@@ -2401,7 +2401,9 @@ Limits that matter in pods:
   library with such entries: `calls of NAME were not counted: its hooks
   were not set before the capture ended`, or for how many of them.
   Libraries named with `--manifest` or `--prearm-module` get their hooks
-  first, those of a `--manifest` before the first scan. Activation-only deferrals, which no
+  first, those of a `--manifest` before the first scan. Only a manifest
+  that names its library as `/proc/PID/root/...` waits for the first scan,
+  which proves that the process is in scope. Activation-only deferrals, which no
   pass receipt ever measured, summarize as `deferred at stop` instead,
   with no pass count or peak. Endpoints that failed to attach
   keep their own `native endpoint attach failed` gap. A stop

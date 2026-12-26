@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// The files of the manifest are good, only nobody has them mapped.
+const COUNT_MANIFEST_UNUSED: &str =
+    "no process that uses the library of this manifest was found at a scan";
+
 /// Actual document reads share the collection's byte and work allowance.
 pub(in crate::inspect_system) struct CountManifestReader<'a> {
     pub(in crate::inspect_system) file: std::fs::File,
@@ -130,7 +134,7 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
     one_shot: bool,
 ) {
     for path in paths {
-        let accepted = (|| -> Result<Manifest> {
+        let accepted = (|| -> Result<Option<Manifest>> {
             collection.budget.spend(1).map_err(anyhow::Error::msg)?;
             let mut manifest = read_count_manifest_file(path, &mut collection.budget)?;
             let units = manifest
@@ -267,10 +271,21 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                 })
                 .map(|(_, _, module)| &module.scanned)
                 .collect();
-            ensure!(
-                !matching.is_empty(),
-                "manifest provider is not exactly mapped in the collected scope"
-            );
+            if matching.is_empty() {
+                // Another file at this path is in use, or one that was there
+                // before: this manifest is not for it.
+                let deleted = format!("{} (deleted)", manifest.module_path);
+                let used = |path: &str| path == manifest.module_path || path == deleted;
+                let mut modules = bound.reconciled.iter();
+                let mut gaps = collection.members.iter().flat_map(|member| &member.gaps);
+                let replaced = modules.any(|(_, _, module)| used(&module.scanned.path))
+                    || gaps.any(|gap| gap.subject == deleted);
+                ensure!(
+                    !replaced,
+                    "manifest provider is not exactly mapped in the collected scope"
+                );
+                return Ok(None);
+            }
             retarget_to_pins(&mut manifest, &matching, &bound.aggregate, &pinning.pins);
             let clone_units = bound
                 .aggregate
@@ -298,10 +313,14 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
             }
             collection.budget.spend(1).map_err(anyhow::Error::msg)?;
             bound.aggregate = candidate;
-            Ok(manifest)
+            Ok(Some(manifest))
         })();
         match accepted {
-            Ok(manifest) => bound.count_manifests.push(manifest),
+            Ok(Some(manifest)) => bound.count_manifests.push(manifest),
+            Ok(None) => collection.scope_gaps.push(PidGap::scope(Skipped {
+                subject: path.display().to_string(),
+                reason: COUNT_MANIFEST_UNUSED.into(),
+            })),
             Err(error) => collection.scope_gaps.push(PidGap::scope(Skipped {
                 subject: path.display().to_string(),
                 reason: format!("count manifest refused: {error:#}"),

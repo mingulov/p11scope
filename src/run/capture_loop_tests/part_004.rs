@@ -1,4 +1,3 @@
-
 struct ProfileDrive {
     state: semantics::State,
     malformed: u64,
@@ -171,6 +170,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
             admission_endpoints: Some(2),
             admission_reasons: Vec::new(),
             admission_history: Vec::new(),
+            hooks: None,
             lifecycle: ModuleLifecycle::Mapped,
             unloaded_observed: false,
             unbound_use: None,
@@ -233,6 +233,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         pending_aggregate_loss: 0,
         notes: Vec::new(),
         notes_suppressed: 0,
+        unclaimed_hooks_waiting: 0,
         excluded_modules: Vec::new(),
         unmatched_excludes: Vec::new(),
         unmatched_modules: Vec::new(),

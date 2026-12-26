@@ -86,6 +86,7 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::super:
         pending_aggregate_loss: 0,
         notes: Vec::new(),
         notes_suppressed: 0,
+        unclaimed_hooks_waiting: 0,
         excluded_modules: Vec::new(),
         unmatched_excludes: Vec::new(),
         unmatched_modules: Vec::new(),

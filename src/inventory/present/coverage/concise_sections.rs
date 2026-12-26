@@ -296,7 +296,7 @@ pub(in crate::inventory_present) fn concise_module_status(
         let began = watch_ns.map_or_else(String::new, |at_ns| {
             let after = at_ns.saturating_sub(presentation.started_ns);
             let after = crate::render::fmt_ns(Some(after));
-            format!(" (the watch began {after} after the start)")
+            format!(" (all functions watched from {after} after the start)")
         });
         match early {
             Some(early) => format!("{status}; {early}{began}"),

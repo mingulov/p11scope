@@ -478,6 +478,7 @@ impl InventoryAttachSet {
             let endpoints = kept + fresh.len();
             let members = self.members_of(wanted, resolved);
             self.record_module(key, endpoints, members);
+            self.keep_named(key, path);
             if pair_keys.contains(&key.object) {
                 outcome.decisions.push(AttachDecisionNote {
                     key: key.object,
@@ -500,6 +501,7 @@ impl InventoryAttachSet {
         let verdict = if kept > 0 && self.modules.contains_key(key) {
             let members = self.members_of(wanted, resolved);
             self.record_module(key, kept, members);
+            self.keep_named(key, path);
             // The plan's growth-omission prefix, so
             // `plan::growth_omitted_count` reads the omitted count.
             AttachVerdict::Admitted {

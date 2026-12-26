@@ -146,3 +146,28 @@ fn groups_are_attached_in_the_order_of_the_attach_set() {
     assert_eq!(links[..4], expected, "{links:?}");
     harness.assert_group_invariants();
 }
+
+/// The capture stops between two links: what is left waits in the same order,
+/// so the next window goes on where this one ended.
+#[test]
+fn what_a_window_leaves_waits_in_the_order_it_was_given() {
+    let (_dir, set, _, mut endpoints) = fx::libraries(&[2000, 1000, 7]);
+    set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
+    let ids = |endpoints: &[AttachEndpoint]| -> Vec<u32> {
+        endpoints.iter().map(|endpoint| endpoint.id.0).collect()
+    };
+    let given = ids(&endpoints);
+    let objects = endpoints.iter().map(|endpoint| endpoint.object);
+    let waiting = TargetDelta {
+        objects: objects.collect::<BTreeSet<_>>().into_iter().collect(),
+        endpoints,
+        ..TargetDelta::default()
+    };
+    let mut harness = Harness::multi(4096, None);
+    harness.io.group_delay = Duration::from_millis(80);
+    let window = ExtendWindow::new(1000, Instant::now() + Duration::from_millis(50)).unwrap();
+    let receipt = harness.extend_with_custody(waiting, &set, window, &mut || Ok(()));
+    let set_now = receipt.attached.len();
+    assert!((1..1000).contains(&set_now), "{set_now}");
+    assert_eq!(ids(&receipt.deferred.endpoints), given[set_now..]);
+}

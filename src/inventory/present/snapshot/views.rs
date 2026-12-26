@@ -3,6 +3,7 @@
 //! split-from: src/inventory/present/snapshot.rs
 
 use super::*;
+use crate::discovery::engine::inventory_coordinator::HookCounts;
 
 /// Trailing window for the dashboard display's "recently observed":
 /// an entry whose last-seen falls inside this window (of the frame's
@@ -245,6 +246,8 @@ pub(crate) struct ModuleView {
     pub admission_endpoints: Option<usize>,
     pub admission_reasons: Vec<String>,
     pub admission_history: Vec<AdmissionChange>,
+    /// How far the capture came with the hooks, once it has ended.
+    pub hooks: Option<HookCounts>,
     pub lifecycle: ModuleLifecycle,
     pub unloaded_observed: bool,
     /// Natively witnessed use no caller edge carries (Task 6 C4).

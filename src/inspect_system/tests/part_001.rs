@@ -1,4 +1,3 @@
-
 /// A writer that fails every write with a distinctive error, so a
 /// report-write failure is attributable to the writer, never the
 /// scan.
@@ -649,7 +648,10 @@ fn prepare_count_manifests_charges_retained_prearm_prior() {
     assert!(bound.count_manifests.is_empty());
     assert_eq!(collection.scope_gaps.len(), 1);
     let reason = &collection.scope_gaps[0].reason;
-    assert!(reason.contains("not exactly mapped"), "{reason}");
+    assert!(
+        reason.contains("no process that uses the library"),
+        "{reason}"
+    );
     assert!(!reason.contains("object limit"), "{reason}");
 }
 

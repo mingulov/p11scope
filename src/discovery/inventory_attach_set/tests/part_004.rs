@@ -589,6 +589,12 @@ pub(crate) fn libraries(
     (dir, set, keys, absorbed.delta.endpoints)
 }
 
+/// The user named this library.
+fn name(set: &mut InventoryAttachSet, key: &AttachModuleKey) {
+    set.named.paths.insert("named".into());
+    set.keep_named(key, "named");
+}
+
 /// The libraries (by place in discovery order) in the order in which their
 /// links come, one entry for each run of endpoints of one library.
 fn turns(endpoints: &[AttachEndpoint]) -> Vec<u32> {
@@ -612,7 +618,7 @@ fn a_named_small_library_is_hooked_before_everything_else() {
                 (&keys[2].object, 1),
             ],
         );
-        set.put_first(&keys[2]);
+        name(&mut set, &keys[2]);
         set.sort_drain_order(&mut endpoints, backend);
         let named = set.by_raw[&keys[2].object][0];
         let done = endpoints
@@ -634,7 +640,7 @@ fn a_named_small_library_is_hooked_before_everything_else() {
 #[test]
 fn a_named_giant_does_not_keep_the_others_waiting() {
     let (_dir, mut set, keys, mut endpoints) = libraries(&[6734, 40, 68]);
-    set.put_first(&keys[0]);
+    name(&mut set, &keys[0]);
     set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
     assert_eq!(turns(&endpoints)[..4], [0, 1, 0, 2]);
 }
@@ -664,4 +670,37 @@ fn a_library_nobody_maps_waits_behind_those_in_use_but_not_for_ever() {
     set.note_mappers(true, [(&keys[1].object, 1), (&keys[2].object, 1)]);
     set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
     assert_eq!(turns(&endpoints), [1, 0, 1, 2]);
+}
+
+/// A package update replaces the library the user named: the new file has the
+/// first place too.
+#[test]
+fn a_named_library_that_is_replaced_keeps_the_first_place() {
+    for named in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let sign = provider(&dir, "sign.so", "provider-1");
+        let mut set = InventoryAttachSet::new(budget(32768));
+        let policy = AdmissionPolicy::Inventory(set.budget());
+        let pins = pass_pins(&[(&sign, "sha-1")]);
+        let plan = lower(&[module(&pins, &sign, &offsets(68))], &pins, policy);
+        if named {
+            set.absorb_named(&plan, &pins);
+        } else {
+            set.absorb(&plan, &pins);
+        }
+        let update = provider(&dir, "update.so", "provider-2");
+        std::fs::rename(&update, &sign).unwrap();
+        let small = provider(&dir, "small.so", "provider-3");
+        let pins = pass_pins(&[(&small, "sha-3"), (&sign, "sha-2")]);
+        let modules = [
+            module(&pins, &small, &offsets(40)),
+            module(&pins, &sign, &offsets(68)),
+        ];
+        let absorbed = set.absorb(&lower(&modules, &pins, policy), &pins);
+        let mut endpoints = absorbed.delta.endpoints;
+        assert_eq!(endpoints.len(), 40 + 68);
+        set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
+        let new = set.by_raw[&module_key(&sign, "sha-2").object][0];
+        assert_eq!(endpoints[0].object == new, named);
+    }
 }

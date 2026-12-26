@@ -263,7 +263,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget()),
             crate::plan::AdmissionScope::Shared,
         );
-        let absorbed = self.attach_set.absorb(&plan, &pins);
+        let absorbed = self.attach_set.absorb_named(&plan, &pins);
         // Declared-key → endpoint-id map, before the delta joins the pending
         // targets: match the fresh endpoints by (retained identity, offset),
         // indexed by offset so the per-endpoint scan stays small.
@@ -283,9 +283,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     self.prearm_watch.prearm_endpoints.insert(*key, endpoint.id);
                 }
             }
-        }
-        for module in absorbed.verdicts.keys() {
-            self.attach_set.put_first(module);
         }
         self.record_absorbed(absorbed);
         self.prearm_watch.prearm_scope_start_ns = Some(scope_start_ns);

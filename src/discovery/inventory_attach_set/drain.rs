@@ -3,32 +3,45 @@
 //! split-from: src/discovery/inventory_attach_set.rs
 
 use super::*;
-use crate::attach::capture::multi_link_sites;
+use crate::attach::capture::{MULTI_LINK_MAX_SITES, multi_link_sites};
 
 /// A library with more endpoints than this is large: it needs several passes
 /// when many processes map it. One this small fits in one pass of single
 /// links (512 endpoints).
 const SMALL_LIBRARY_ENDPOINTS: usize = 512;
 
-/// Of the links set while somebody waits, every fourth goes to the one who
-/// waits: a large or unused library beside the small ones in use, and any
-/// library beside the named ones.
+/// Of the links set while somebody waits, every fourth goes to those who wait.
 const LINKS_BEFORE_A_TURN: usize = 3;
+
+/// The libraries the user named, by every name they were seen under.
+#[derive(Default)]
+pub(super) struct Named {
+    pub(super) paths: BTreeSet<String>,
+    modules: BTreeSet<AttachModuleKey>,
+    objects: BTreeSet<AttachObjectId>,
+}
 
 /// The endpoints of one library that wait for their hooks.
 struct WaitingLibrary {
-    /// A large library, or one no process maps now.
-    takes_turns: bool,
     rank: Rank,
     /// Endpoints of this library that are set already or failed.
     done: usize,
     endpoints: Vec<AttachEndpoint>,
-    /// How many of them go into one link.
+    /// How many of them are set before another library has its turn.
     link: usize,
 }
 
-/// Libraries in use before the others, then small before large.
-type Rank = (std::cmp::Reverse<usize>, usize, AttachObjectId);
+/// The one order of the libraries, the first field first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    not_named: bool,
+    /// No process maps it now.
+    unused: bool,
+    large: bool,
+    mappers: std::cmp::Reverse<usize>,
+    size: usize,
+    object: AttachObjectId,
+}
 
 /// One link's worth of endpoints.
 type Link = Vec<AttachEndpoint>;
@@ -42,47 +55,42 @@ impl WaitingLibrary {
     }
 }
 
-/// All links of `first`, with one of `waiting` after every third.
-fn share(first: Vec<Link>, waiting: Vec<Link>) -> Vec<Link> {
-    let mut out = Vec::with_capacity(first.len() + waiting.len());
-    let (mut first, mut waiting) = (first.into_iter(), waiting.into_iter());
+/// The libraries that lead go one after the other; the rest has every fourth
+/// link. The named ones lead, large or not; when none waits, the small ones in
+/// use do. Of the rest each gets a link before one of them gets all of its
+/// links, the one with the least done first: so all move on, also when a pass
+/// has time for few of them.
+fn in_turns(mut libraries: Vec<WaitingLibrary>) -> Vec<Link> {
+    libraries.sort_by_key(|library| library.rank);
+    let named = libraries.iter().any(|library| !library.rank.not_named);
+    let (lead, mut rest): (Vec<_>, Vec<_>) = libraries.into_iter().partition(|library| {
+        let rank = library.rank;
+        if named {
+            !rank.not_named
+        } else {
+            !rank.unused && !rank.large
+        }
+    });
+    let mut turns: Vec<(usize, Rank, Link)> = Vec::with_capacity(rest.len());
+    for library in &mut rest {
+        let first = library.link.clamp(1, library.endpoints.len());
+        let later = library.endpoints.split_off(first);
+        let link = std::mem::replace(&mut library.endpoints, later);
+        turns.push((library.done, library.rank, link));
+    }
+    turns.sort_by_key(|(done, rank, _)| (*done, *rank));
+    let turns = turns.into_iter().map(|(_, _, link)| link);
+    let mut waiting = turns.chain(rest.into_iter().flat_map(WaitingLibrary::into_links));
+    let mut leading = lead.into_iter().flat_map(WaitingLibrary::into_links);
+    let mut out = Vec::new();
     loop {
         let before = out.len();
-        out.extend(first.by_ref().take(LINKS_BEFORE_A_TURN));
+        out.extend(leading.by_ref().take(LINKS_BEFORE_A_TURN));
         out.extend(waiting.next());
         if out.len() == before {
             return out;
         }
     }
-}
-
-/// The small libraries in use one after the other, the rest in turns beside
-/// them. Each of those gets a link before one of them gets all of its links,
-/// the one with the least done first: so all move on, also when a pass has
-/// time for few of them.
-fn in_turns(mut libraries: Vec<WaitingLibrary>) -> Vec<Link> {
-    libraries.sort_by_key(|library| library.rank);
-    let (mut later, small): (Vec<_>, Vec<_>) = libraries
-        .into_iter()
-        .partition(|library| library.takes_turns);
-    let mut turns: Vec<(usize, Rank, Link)> = Vec::with_capacity(later.len());
-    for library in &mut later {
-        let rest = library
-            .endpoints
-            .split_off(library.link.clamp(1, library.endpoints.len()));
-        let link = std::mem::replace(&mut library.endpoints, rest);
-        turns.push((library.done, library.rank, link));
-    }
-    turns.sort_by_key(|(done, rank, _)| (*done, *rank));
-    let turns = turns.into_iter().map(|(_, _, link)| link);
-    let rest = later.into_iter().flat_map(WaitingLibrary::into_links);
-    share(
-        small
-            .into_iter()
-            .flat_map(WaitingLibrary::into_links)
-            .collect(),
-        turns.chain(rest).collect(),
-    )
 }
 
 impl InventoryAttachSet {
@@ -126,11 +134,27 @@ impl InventoryAttachSet {
 }
 
 impl InventoryAttachSet {
-    /// The user named this library (`--manifest`, `--prearm-module`): its
-    /// hooks come first. With `--module` only the named libraries are read at
-    /// all, so there is nothing to put first.
-    pub(crate) fn put_first(&mut self, module: &AttachModuleKey) {
-        let Some(ModuleMembers::Known(members)) = self.module_members(module) else {
+    /// The same as [`Self::absorb`] for libraries the user named (`--manifest`,
+    /// `--prearm-module`): their hooks come first, also those of a file that
+    /// replaces one of them. With `--module` only the named libraries are read
+    /// at all, so there is nothing to put first.
+    pub(crate) fn absorb_named(
+        &mut self,
+        plan: &AttachPlan,
+        pins: &PinnedObjects,
+    ) -> AbsorbOutcome {
+        let paths = plan.modules.iter().map(|module| module.path.clone());
+        self.named.paths.extend(paths);
+        self.absorb(plan, pins)
+    }
+
+    /// An admitted module is named when its path is, or when its file was
+    /// named before under another path.
+    pub(super) fn keep_named(&mut self, key: &AttachModuleKey, path: &str) {
+        if !self.named.paths.contains(path) && !self.named.modules.contains(key) {
+            return;
+        }
+        let Some(ModuleMembers::Known(members)) = self.module_members(key) else {
             return;
         };
         let objects: Vec<AttachObjectId> = members
@@ -138,17 +162,18 @@ impl InventoryAttachSet {
             .filter_map(|id| self.endpoint(*id))
             .map(|endpoint| endpoint.object)
             .collect();
-        self.named.extend(objects);
+        self.named.objects.extend(objects);
+        self.named.paths.insert(path.to_string());
+        self.named.modules.insert(key.clone());
     }
 
     /// The one order in which waiting endpoints get their hooks; the capture
     /// keeps it link by link. First the libraries the user named, then the
-    /// others. Among each: the small ones that processes map, most mapped
-    /// first and then by size (by size alone with single links, where the
-    /// number of processes does not matter). Large ones and those nobody maps
-    /// now do not wait for the end: they get every fourth link, as do all
-    /// others beside the named ones. Endpoints of one library stay in ID
-    /// order; those no admitted module claims count as a large library.
+    /// others. Among each: those that processes map before those nobody maps,
+    /// small before large, most mapped first (with single links the number of
+    /// processes does not matter), then by size. See [`in_turns`] for how the
+    /// later ones move on beside the first. Endpoints of one library stay in
+    /// ID order; those no admitted module claims count as a large library.
     ///
     /// The number of processes comes from the last pass over the whole system;
     /// without one, or with a limited view, it counts as zero for all.
@@ -174,33 +199,38 @@ impl InventoryAttachSet {
         for ((object, _), endpoints) in &waiting {
             *waiting_of.entry(*object).or_default() += endpoints.len();
         }
-        let (mut named, mut others) = (Vec::new(), Vec::new());
+        let mut libraries = Vec::with_capacity(waiting.len());
         for ((object, size), mut endpoints) in waiting {
             endpoints.sort_by_key(|endpoint| endpoint.id);
-            let (mappers, unused) = match self.mappers(object) {
-                MapperEstimate::System(count) => (count, count == 0),
-                MapperEstimate::ScopeLimited | MapperEstimate::Unknown => (0, false),
+            let estimate = self.mappers(object);
+            let mappers = match (backend, estimate) {
+                (AttachBackend::Multi, MapperEstimate::System(count)) => count,
+                _ => 0,
             };
-            let (use_rank, link) = match backend {
-                AttachBackend::Multi => (mappers, multi_link_sites(self.mappers(object), None)),
-                AttachBackend::Singles => (mappers.min(1), 1),
+            let link = match (backend, estimate) {
+                (AttachBackend::Singles, _) => 1,
+                // The capture finds the size of these links by measuring; a
+                // turn must leave room for the largest.
+                (AttachBackend::Multi, MapperEstimate::ScopeLimited) => MULTI_LINK_MAX_SITES,
+                (AttachBackend::Multi, _) => multi_link_sites(estimate, None),
             };
             let all = known.get(&object).copied().unwrap_or(0);
-            let library = WaitingLibrary {
-                takes_turns: unused || size > SMALL_LIBRARY_ENDPOINTS,
-                rank: (std::cmp::Reverse(use_rank), size, object),
+            libraries.push(WaitingLibrary {
+                rank: Rank {
+                    not_named: !self.named.objects.contains(&object),
+                    unused: estimate == MapperEstimate::System(0),
+                    large: size > SMALL_LIBRARY_ENDPOINTS,
+                    mappers: std::cmp::Reverse(mappers),
+                    size,
+                    object,
+                },
                 done: all.saturating_sub(waiting_of[&object]),
                 endpoints,
                 link,
-            };
-            if self.named.contains(&object) {
-                named.push(library);
-            } else {
-                others.push(library);
-            }
+            });
         }
-        let ordered = share(in_turns(named), in_turns(others));
-        for (place, endpoint) in endpoints.iter_mut().zip(ordered.into_iter().flatten()) {
+        let ordered = in_turns(libraries).into_iter().flatten();
+        for (place, endpoint) in endpoints.iter_mut().zip(ordered) {
             *place = endpoint;
         }
     }

@@ -107,7 +107,7 @@ fn concise_module_status_names_pre_watch_window() {
             );
             assert!(
                 line.contains(
-                    "earlier calls are not counted (the watch began 3.00s after the start)"
+                    "earlier calls are not counted (all functions watched from 3.00s after the start)"
                 ),
                 "concise names the miss and until when:\n{line}"
             );

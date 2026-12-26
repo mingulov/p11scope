@@ -531,116 +531,70 @@ fn concise_inventory_points_short_lived_misses_to_run() {
 /// the summed stop-summary total and the lower-bounds caveat.
 /// Per-receipt rows and finished-late modules contribute nothing.
 #[test]
-fn concise_inventory_names_deferred_at_stop_total() {
+fn concise_inventory_names_the_waiting_hooks_of_no_library() {
     let harness = varied_harness();
-    let mut presentation = Presentation::capture(harness.coordinator(), "workload", 1, 2, 1);
-    presentation.gaps.clear();
-    presentation.gaps_suppressed = 0;
-    for reason in [
-        "attach unfinished at stop: 6734 endpoint(s) deferred over 4 passes (6734 still \
-         deferred at stop); counted uses are lower bounds",
-        "attach unfinished at stop: 5966 endpoint(s) deferred over 4 passes (1383 attached by \
-         stop; 4583 still deferred at stop); counted uses are lower bounds",
-        "attach finished late: 153 endpoint(s) deferred over 1 pass (all attached by stop); \
-         counted uses are lower bounds",
-        "6734 endpoint(s) still deferred when the receipt closed; counted uses are lower bounds",
-    ] {
-        presentation.gaps.push(GapView {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT
-                .into(),
-            reason: reason.into(),
-            budget: None,
-            repeats: 1,
-        });
-    }
+    let mut presentation = capture_for(&harness, &harness.render());
+    presentation.unclaimed_hooks_waiting = 11317;
     let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     assert!(
         out.contains("11317 endpoints still deferred at stop; counted uses are lower bounds."),
-        "concise totals the stop-summary deferrals: {out}"
+        "{out}"
     );
 }
 
-/// A library whose hooks were not set, or not all, is named with the reason.
+/// A library whose hooks were not set, or not all, is named with the reason,
+/// also when nobody called it: then its rows alone do not say which it is.
 #[test]
 fn concise_inventory_names_each_library_that_was_not_counted() {
-    let harness = varied_harness();
-    let mut presentation = Presentation::capture(harness.coordinator(), "workload", 1, 2, 1);
-    presentation.gaps.clear();
-    presentation.modules[0].admission_endpoints = Some(7);
-    presentation.modules[1].admission_endpoints = Some(6734);
-    for (module, reason) in [
-        (
-            0,
-            "attach unfinished at stop: 7 endpoint(s) deferred at stop (7 still deferred at stop); counted uses are lower bounds",
-        ),
-        (
-            1,
-            "attach unfinished at stop: 6734 endpoint(s) deferred over 2 passes (1734 attached by stop; 5000 still deferred at stop); counted uses are lower bounds",
-        ),
-    ] {
-        presentation.gaps.push(GapView {
-            caller: None,
-            module: Some(presentation.modules[module].id),
-            pid: None,
-            subject: crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT
-                .into(),
-            reason: reason.into(),
-            budget: None,
-            repeats: 1,
-        });
-    }
-    let name = |module: usize| module_display_name(&presentation, presentation.modules[module].id);
-    let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
-    for line in [
-        format!(
-            "calls of {} were not counted: its hooks were not set before the capture ended",
-            name(0)
-        ),
-        format!(
-            "calls of {} were counted only in part: 5000 of its 6734 hooks were not set before the capture ended",
-            name(1)
-        ),
-    ] {
-        assert!(out.lines().any(|told| told == line), "{line}\n{out}");
-    }
-    assert!(!out.contains("still deferred at stop"), "{out}");
-}
-
-/// The capture can end before any hook of a library was tried: no gap names
-/// the library then, only its rows do.
-#[test]
-fn concise_inventory_names_a_library_whose_hooks_were_never_tried() {
+    use crate::discovery::engine::inventory_coordinator::HookCounts;
     let harness = varied_harness();
     let mut presentation = capture_for(&harness, &harness.render());
-    presentation.gaps.clear();
-    presentation.edges.truncate(1);
-    let module = presentation.edges[0].module;
-    let edge = &mut presentation.edges[0];
-    edge.entry_count = 0;
-    edge.coverage = UseCoverage::Unknown(UnknownReason::NotAttached);
-    edge.earlier_calls = None;
-    let line = format!(
-        "calls of {} were not counted: its hooks were not set before the capture ended",
-        module_display_name(&presentation, module)
-    );
-    for (hooks, told) in [(68, true), (0, false)] {
-        let view = presentation
-            .modules
-            .iter_mut()
-            .find(|view| view.id == module);
-        let view = view.unwrap();
-        view.admission = AdmissionState::Admitted;
-        view.admission_reasons.clear();
-        view.admission_endpoints = Some(hooks);
+    let name = module_display_name(&presentation, presentation.modules[0].id);
+    for ((set, waiting, failed), told) in [
+        ((68, 0, 0), None),
+        (
+            (0, 68, 0),
+            Some("were not counted: its hooks were not set before the capture ended"),
+        ),
+        (
+            (0, 0, 68),
+            Some("were not counted: its hooks could not be set"),
+        ),
+        (
+            (0, 60, 8),
+            Some(
+                "were not counted: of its 68 hooks 60 were not set before the capture ended and 8 could not be set",
+            ),
+        ),
+        (
+            (67, 1, 0),
+            Some(
+                "were counted only in part: 1 of its 68 hooks were not set before the capture ended",
+            ),
+        ),
+        (
+            (67, 0, 1),
+            Some("were counted only in part: 1 of its 68 hooks could not be set"),
+        ),
+        (
+            (60, 6, 2),
+            Some(
+                "were counted only in part: of its 68 hooks 6 were not set before the capture ended and 2 could not be set",
+            ),
+        ),
+    ] {
+        presentation.modules[0].hooks = Some(HookCounts {
+            set,
+            waiting,
+            failed,
+        });
         let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
-        assert_eq!(
-            out.lines().any(|told| told == line),
-            told,
-            "{hooks}:\n{out}"
-        );
+        let start = format!("calls of {name} ");
+        let lines: Vec<&str> = out
+            .lines()
+            .filter_map(|line| line.strip_prefix(&start))
+            .collect();
+        assert_eq!(lines, told.into_iter().collect::<Vec<_>>(), "{out}");
     }
 }
 

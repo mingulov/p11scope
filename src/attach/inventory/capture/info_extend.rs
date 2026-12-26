@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/capture.rs
 
 use super::*;
+use std::collections::BTreeMap;
 
 /// The incremental entry transaction over any link IO (the fake one in
 /// unit tests), under the book's backend. `custody` is the PID-scope
@@ -526,6 +527,10 @@ pub(super) fn extend_entries_with<I: InventoryLinkIo>(
     now: &mut dyn FnMut() -> u64,
     receipt: &mut ExtendReceipt,
 ) {
+    let mut places = BTreeMap::new();
+    for (place, endpoint) in delta.endpoints.iter().enumerate() {
+        places.entry(endpoint.id).or_insert(place);
+    }
     // A file that is being read again gets its hooks once it is proven. All
     // these files share one wait, and it leaves time for the other hooks.
     let began = crate::clock::now();
@@ -616,6 +621,9 @@ pub(super) fn extend_entries_with<I: InventoryLinkIo>(
             io, targets, links, book, delta, source, window, custody, now, receipt,
         ),
     }
+    // What is left waits in the order in which it was given.
+    let left = &mut receipt.deferred.endpoints;
+    left.sort_by_key(|endpoint| places.get(&endpoint.id).copied());
 }
 
 /// The endpoints of `delta[from..]` this capture has not handled, deferred.

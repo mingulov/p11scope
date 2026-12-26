@@ -128,6 +128,27 @@ pub(crate) struct CaptureCoverage {
     pub(super) stopped: bool,
 }
 
+/// The hooks of one library when the capture ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct HookCounts {
+    pub(crate) set: usize,
+    pub(crate) waiting: usize,
+    pub(crate) failed: usize,
+}
+
+impl CaptureCoverage {
+    /// The count one hook belongs to. A failed one stays failed.
+    fn hook_count<'a>(&self, id: EndpointId, counts: &'a mut HookCounts) -> &'a mut usize {
+        if self.failed.contains(&id) {
+            &mut counts.failed
+        } else if self.attached_at.contains_key(&id) {
+            &mut counts.set
+        } else {
+            &mut counts.waiting
+        }
+    }
+}
+
 /// The loss detail of an edge whose caller's use row lifecycle loss left
 /// unbound (R-C51-3).
 pub(super) const UNBOUND_ROW_LOSS: &str =
@@ -751,8 +772,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .max()
     }
 
-    /// When the last probe of a registry module was set.
-    fn module_probes_set_ns(&self, module: ModuleId) -> Option<u64> {
+    /// The attach set's key of a registry module.
+    fn attach_key(&self, module: ModuleId) -> Option<AttachModuleKey> {
         let ModuleKey::Physical {
             dev_major,
             dev_minor,
@@ -762,7 +783,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         else {
             return None;
         };
-        self.probes_set_ns(&AttachModuleKey {
+        Some(AttachModuleKey {
             object: scopekit_procfs::maps::ObjectKey {
                 device: scopekit_procfs::maps::Device {
                     major: *dev_major,
@@ -772,6 +793,42 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             },
             sha256: sha256.clone(),
         })
+    }
+
+    /// When the last probe of a registry module was set.
+    fn module_probes_set_ns(&self, module: ModuleId) -> Option<u64> {
+        self.probes_set_ns(&self.attach_key(module)?)
+    }
+
+    /// How many hooks of a module were set, failed or still waited when the
+    /// capture ended. `None` before that, and for a module without hooks.
+    pub(crate) fn module_hooks_at_stop(&self, module: ModuleId) -> Option<HookCounts> {
+        let capture = self.coverage.capture.as_ref().filter(|one| one.stopped)?;
+        let key = self.attach_key(module)?;
+        let ModuleMembers::Known(members) = self.attach_set.module_members(&key)? else {
+            return None;
+        };
+        let mut counts = HookCounts::default();
+        for id in members {
+            *capture.hook_count(*id, &mut counts) += 1;
+        }
+        Some(counts)
+    }
+
+    /// The hooks that still waited when the capture ended and that no library
+    /// claims.
+    pub(crate) fn unclaimed_hooks_waiting_at_stop(&self) -> usize {
+        let Some(capture) = self.coverage.capture.as_ref().filter(|one| one.stopped) else {
+            return 0;
+        };
+        let mut counts = HookCounts::default();
+        for endpoint in self.attach_set.endpoints() {
+            let claimed = self.attach_set.modules_with_member(endpoint.id).next();
+            if claimed.is_none() {
+                *capture.hook_count(endpoint.id, &mut counts) += 1;
+            }
+        }
+        counts.waiting
     }
 
     /// What is known of the calls of the edge's program before its watch.

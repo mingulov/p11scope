@@ -3,6 +3,7 @@
 //! split-from: src/inventory/present/coverage.rs
 
 use super::*;
+use crate::discovery::engine::inventory_coordinator::HookCounts;
 
 /// The kernel-thread absence note's plural tail, mirroring the
 /// `inspect_system` producer template (`{n} processes examined are
@@ -482,64 +483,41 @@ pub(in crate::inventory_present) fn concise_short_lived_pointer(
 }
 
 /// One sentence for each library with hooks that were not set when the
-/// capture ended: from the stop summary of its waiting endpoints, or, when the
-/// capture ended before any of them was tried, from the state of its rows.
-/// Endpoints that belong to no listed library are one sum.
+/// capture ended. The waiting ones that belong to no library are one sum.
 pub(in crate::inventory_present) fn concise_unset_hook_lines(
     presentation: &Presentation,
 ) -> Vec<String> {
-    let mut of_library: std::collections::BTreeMap<ModuleId, u64> =
-        std::collections::BTreeMap::new();
-    let mut other = 0u64;
-    for gap in &presentation.gaps {
-        let Some(waiting) = still_deferred(gap) else {
+    let mut lines: Vec<String> = Vec::new();
+    for module in &presentation.modules {
+        let Some(HookCounts {
+            set,
+            waiting,
+            failed,
+        }) = module.hooks
+        else {
             continue;
         };
-        match gap.module {
-            Some(module) => *of_library.entry(module).or_default() += waiting,
-            None => other = other.saturating_add(waiting),
+        if waiting + failed == 0 {
+            continue;
         }
+        let name = module_display_name(presentation, module.id);
+        let all = set + waiting + failed;
+        let late = "not set before the capture ended";
+        let refused = "could not be set";
+        let part = match (waiting, failed) {
+            (_, 0) => format!("{waiting} of its {all} hooks were {late}"),
+            (0, _) => format!("{failed} of its {all} hooks {refused}"),
+            _ => format!("of its {all} hooks {waiting} were {late} and {failed} {refused}"),
+        };
+        lines.push(match (set, waiting, failed) {
+            (0, _, 0) => format!("calls of {name} were not counted: its hooks were {late}"),
+            (0, 0, _) => format!("calls of {name} were not counted: its hooks {refused}"),
+            (0, _, _) => format!("calls of {name} were not counted: {part}"),
+            _ => format!("calls of {name} were counted only in part: {part}"),
+        });
     }
-    for module in &presentation.modules {
-        let hooks = module.admission_endpoints.unwrap_or(0) as u64;
-        let mut rows = presentation
-            .edges
-            .iter()
-            .filter(|edge| edge.module == module.id)
-            .peekable();
-        let none_set = module.admission == AdmissionState::Admitted
-            && module.admission_reasons.is_empty()
-            && hooks > 0
-            && rows.peek().is_some()
-            && rows.all(|edge| {
-                edge.entry_count == 0
-                    && edge.coverage == UseCoverage::Unknown(UnknownReason::NotAttached)
-            });
-        if none_set {
-            of_library.entry(module.id).or_insert(hooks);
-        }
-    }
-    let mut lines: Vec<String> = of_library
-        .into_iter()
-        .map(|(module, waiting)| {
-            let name = module_display_name(presentation, module);
-            let all = presentation
-                .modules
-                .iter()
-                .find(|view| view.id == module)
-                .and_then(|view| view.admission_endpoints)
-                .map(|all| all as u64);
-            match all {
-                Some(all) if waiting < all => format!(
-                    "calls of {name} were counted only in part: {waiting} of its {all} hooks were not set before the capture ended"
-                ),
-                _ => format!(
-                    "calls of {name} were not counted: its hooks were not set before the capture ended"
-                ),
-            }
-        })
-        .collect();
     lines.sort();
+    let other = presentation.unclaimed_hooks_waiting;
     if other > 0 {
         let noun = if other == 1 { "endpoint" } else { "endpoints" };
         lines.push(format!(
@@ -547,17 +525,6 @@ pub(in crate::inventory_present) fn concise_unset_hook_lines(
         ));
     }
     lines
-}
-
-/// The endpoints a stop summary names as still waiting: "({still} still ..."
-/// or "; {still} still ...". A level at the stop, so `repeats` does not count.
-fn still_deferred(gap: &GapView) -> Option<u64> {
-    if gap.subject != crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT {
-        return None;
-    }
-    let (head, _) = gap.reason.split_once(" still deferred at stop")?;
-    let count = head.split_whitespace().next_back()?;
-    count.trim_start_matches('(').parse().ok()
 }
 
 /// One gap subject in plain words (text only; JSON keeps the stored

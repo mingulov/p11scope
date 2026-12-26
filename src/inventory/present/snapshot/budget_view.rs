@@ -229,6 +229,8 @@ pub(crate) struct Presentation {
     /// without publishing a mutable gap identity. Always zero once
     /// the settle disclosure ran.
     pub pending_aggregate_loss: u64,
+    /// Hooks that waited when the capture ended and belong to no library.
+    pub unclaimed_hooks_waiting: usize,
     /// Typed non-loss rows (additive within v1): never counted toward
     /// PARTIAL. Empty on most runs.
     pub notes: Vec<NoteView>,

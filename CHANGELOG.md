@@ -72,8 +72,11 @@ versioned separately and are opaque, exact dispatch keys.
   probes first, then small ones in use; a very large library such as p11-kit
   no longer keeps the others waiting, and moves on in every pass itself. The
   text names each library whose calls were not counted, or only in part,
-  because its probes were not set before the capture ended, and says when the
-  watch of a library that was already in use began.
+  because its probes were not set before the capture ended or could not be
+  set, and says from when all functions of a library that was already in use
+  were watched. A manifest whose library no process uses yet is no longer
+  called refused. A manifest that names its library as `/proc/PID/root/...`
+  still counts from the first scan on.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

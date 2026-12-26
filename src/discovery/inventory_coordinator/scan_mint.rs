@@ -79,12 +79,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// the start of the capture and not from the end of the first scan.
     pub(crate) fn absorb_manifest_targets(&mut self) {
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
+        let held = self.prearm_watch.pinning().map(|prearm| &prearm.pins);
         let inputs = &mut self.scan_mint.semantic_inputs;
-        for (plan, pins) in inputs.count_plans(&mut self.engine, policy) {
-            let absorbed = self.attach_set.absorb(&plan, &pins);
-            for module in absorbed.verdicts.keys() {
-                self.attach_set.put_first(module);
-            }
+        if let Some((plan, pins)) = inputs.count_plan(&mut self.engine, held, policy) {
+            let absorbed = self.attach_set.absorb_named(&plan, &pins);
             self.record_absorbed(absorbed);
         }
     }

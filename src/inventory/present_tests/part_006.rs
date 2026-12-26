@@ -1,4 +1,3 @@
-
 /// No unfinished deferral rows, no note: a finished-late module
 /// attached everything by stop, so there is nothing still deferred.
 #[test]
@@ -30,19 +29,7 @@ fn concise_inventory_omits_deferred_note_when_nothing_still_deferred() {
 fn concise_deferred_note_singularizes_one_endpoint() {
     let harness = varied_harness();
     let mut presentation = Presentation::capture(harness.coordinator(), "workload", 1, 2, 1);
-    presentation.gaps.clear();
-    presentation.gaps_suppressed = 0;
-    presentation.gaps.push(GapView {
-        caller: None,
-        module: None,
-        pid: None,
-        subject: crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT.into(),
-        reason: "attach unfinished at stop: 4 endpoint(s) deferred over 1 pass (3 attached by \
-                 stop; 1 still deferred at stop); counted uses are lower bounds"
-            .into(),
-        budget: None,
-        repeats: 1,
-    });
+    presentation.unclaimed_hooks_waiting = 1;
     let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     assert!(
         out.contains("note: 1 endpoint still deferred at stop; counted uses are lower bounds."),

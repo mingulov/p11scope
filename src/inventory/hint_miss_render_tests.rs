@@ -1,5 +1,5 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
-//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The `--module` miss line says what the scans saw, stands once however
 //! many passes missed, and goes away when the capture has seen the library after all.
 use super::*;

@@ -15,6 +15,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- With `--module-only`, a function whose probe was refused is no longer also
+  reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its
   programs the use is unknown.
 - The `inventory` text no longer says "counted exactly for the last N" about

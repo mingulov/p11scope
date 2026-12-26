@@ -105,6 +105,18 @@ pub(crate) fn add_library_gaps<'a>(
     }
     for module in &plan.modules {
         let names = hooked.remove(&module.id).unwrap_or_default();
+        // What the file has, whether or not a probe on it was accepted.
+        let exported: BTreeSet<&str> = plan
+            .slots
+            .iter()
+            .filter(|slot| slot.module_ids.contains(&module.id))
+            .flat_map(|slot| slot.names.iter().map(String::as_str))
+            .chain(
+                (module.skipped.iter())
+                    .filter(|skip| skip.reason != "null pointer")
+                    .map(|skip| skip.subject.as_str()),
+            )
+            .collect();
         // A table entry that no probe could reach, unless another entry
         // brought a probe to the same function.
         let unreachable = (module.skipped.iter())
@@ -127,8 +139,8 @@ pub(crate) fn add_library_gaps<'a>(
             ));
         }
         if module_only && module.source == "prearm" && module.tables.is_empty() {
-            let not_exported = standard_functions(&names)
-                .filter(|name| !names.contains(name))
+            let not_exported = standard_functions(&exported)
+                .filter(|name| !exported.contains(name))
                 .count();
             if !names.is_empty() && names.iter().all(|name| TABLE_GETTERS.contains(name)) {
                 rows.insert((module.path.clone(), ONLY_TABLE_GETTERS.into()));
@@ -153,8 +165,8 @@ pub(crate) fn add_library_gaps<'a>(
 
 /// The functions every provider has, and those of 3.0 for a file that offers
 /// its interfaces.
-fn standard_functions<'a>(hooked: &BTreeSet<&str>) -> impl Iterator<Item = &'a str> {
-    let interfaces = hooked.contains("C_GetInterface");
+fn standard_functions<'a>(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'a str> {
+    let interfaces = exported.contains("C_GetInterface");
     pkcs11_module::FUNCTION_LIST_FIELDS
         .iter()
         .chain(

@@ -144,12 +144,17 @@ fn a_found_library_without_a_table_or_a_probe_is_named() {
     let mut discovery = engine.publish.discovery().clone();
     let failed = [(engine.publish.plan.slots[0].index, "refused".to_string())];
     crate::render::add_library_gaps(&mut discovery, &engine.publish.plan, true, [], &failed);
+    // The file exports the function whose probe was refused, so this is the
+    // only row about it.
+    let about_whole: Vec<&str> = discovery
+        .modules_skipped
+        .iter()
+        .filter(|row| Some(row.name.as_str()) == whole.to_str())
+        .map(|row| row.reason.as_str())
+        .collect();
     assert_eq!(
-        discovery
-            .modules_skipped
-            .last()
-            .map(|row| row.reason.as_str()),
-        Some("calls may be missing: 1 function of it could not be hooked")
+        about_whole,
+        ["calls may be missing: 1 function of it could not be hooked"]
     );
 }
 

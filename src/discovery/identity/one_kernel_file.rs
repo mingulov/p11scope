@@ -18,6 +18,10 @@
 //! remembered while anybody uses it, so all of these come to one object, under
 //! the name that was there first.
 
+mod question;
+
+pub(super) use self::question::KERNEL_NOT_ASKED;
+use self::question::{Question, may_be_one_file, numbers_leave_it_open, taken_for_one_row};
 use super::*;
 use crate::discovery::instances::MappedFileIdentity;
 use scopekit_uprobe_multi::first_same_file;
@@ -28,6 +32,10 @@ use std::time::{Duration, Instant};
 /// How long files stay apart before the kernel is asked again after it could
 /// not answer.
 const ASK_AGAIN: Duration = Duration::from_secs(5);
+
+/// By digest, and whether the files were taken for one: rows about files that
+/// got no answer.
+type Rows = BTreeMap<(String, bool), Skipped>;
 
 /// How the row about files without an answer begins.
 pub(crate) const NO_ANSWER: &str =
@@ -592,10 +600,9 @@ struct Seen {
     apart: Vec<Vec<Weak<std::fs::File>>>,
     /// By digest: why the kernel did not answer, and when it is asked again.
     unanswered: BTreeMap<String, (String, Instant)>,
-    /// By digest, and whether they were taken for one: the row about files that
-    /// got no answer, until a pass takes it. No object was lost with it, so it
-    /// is not among the rows of [`PinnedObjects::absorb`].
-    untold: BTreeMap<(String, bool), Skipped>,
+    /// Those that no pass has taken yet. No object was lost with them, so they
+    /// are not among the rows of [`PinnedObjects::absorb`].
+    untold: Rows,
     /// The operator chose an identity backend that loads no BPF.
     must_not_ask: bool,
     #[cfg(test)]
@@ -763,171 +770,9 @@ impl Seen {
     }
 }
 
-/// Files with the same bytes to ask about. The known ones come first.
-struct Question {
-    sha256: String,
-    path: String,
-    files: Vec<Candidate>,
-    /// How many of the known ones, all or none, were told apart before.
-    settled: usize,
-}
-
-impl Question {
-    /// The files, and for each the index of the first one that is the same file;
-    /// else the row that it is not known.
-    fn answer(mut self) -> Result<(Vec<Candidate>, Vec<usize>), Skipped> {
-        let mut looked_at = 0;
-        if self.settled == 0 {
-            // A changed file can be looked at, not hooked.
-            self.files.sort_by_key(|it| it.stands);
-            looked_at = self.files.iter().filter(|it| !it.stands).count();
-            self.settled = looked_at;
-        }
-        // Two that are only looked at are not compared with each other.
-        let answer = if looked_at > 1 || self.settled == self.files.len() {
-            Err("more than one of them was changed since".into())
-        } else {
-            ask_kernel(&self)
-        };
-        match answer {
-            Ok(first) => {
-                let files = self.files.iter().enumerate();
-                let apart = files.filter(|(at, _)| first[*at] == *at);
-                let apart = apart.map(|(_, it)| Arc::downgrade(it.file())).collect();
-                with_seen(|seen| seen.note_apart(apart));
-                Ok((self.files, first))
-            }
-            Err(why) => Err(no_answer_row(self.path, &why)),
-        }
-    }
-}
-
-/// Whether the numbers leave it open that two of the files are one. Where the
-/// numbers repeat, no maps row names one file, so files stay apart there.
-fn numbers_leave_it_open(candidates: &[Candidate]) -> bool {
-    if candidates.iter().any(|it| it.name.overlay) {
-        return true;
-    }
-    let files = candidates.iter().map(|it| OpenedFile::of(&**it.file()));
-    let files: Vec<_> = files.collect();
-    files.iter().enumerate().any(|(at, one)| {
-        files[at + 1..]
-            .iter()
-            .any(|other| one.numbers_agree(other) && one.sameness(other) == Sameness::CannotTell)
-    }) && candidates.iter().all(|it| stat_names_the_bytes(it.file()))
-}
-
-/// Files with the same bytes, of which at least one is in `pinned`, whose numbers
-/// do not say whether they are one, and that are not known to be apart.
-fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
-    let mut by_digest: BTreeMap<&str, Vec<PinnedObjectId>> = BTreeMap::new();
-    for (id, entry) in &pinned.by_id {
-        if !entry.sha256.is_empty() {
-            by_digest.entry(&entry.sha256).or_default().push(*id);
-        }
-    }
-    let mut questions = Vec::new();
-    for (sha256, ids) in by_digest {
-        let known = with_seen(|seen| seen.known(sha256));
-        let mut files: Vec<_> = known
-            .iter()
-            .filter_map(|names| Candidate::known(names.clone()))
-            .collect();
-        let apart =
-            files.len() < 2 || with_seen(|seen| seen.are_apart(files.iter().map(Candidate::file)));
-        let settled = if apart { files.len() } else { 0 };
-        files.extend(ids.iter().filter_map(|id| {
-            let entry = &pinned.by_id[id];
-            let is_known = known.iter().any(|names| names.is(&entry.names));
-            (!is_known).then(|| Candidate::of(entry, Some(*id)))
-        }));
-        if files.len() >= 2 && files.len() > settled && numbers_leave_it_open(&files) {
-            questions.push(Question {
-                sha256: sha256.to_string(),
-                path: pinned.by_id[&ids[0]].path.clone(),
-                files,
-                settled,
-            });
-        }
-    }
-    questions
-}
-
-/// For every file the index of the first one that is the same file. Files that
-/// got no answer are not asked about again at once.
-fn ask_kernel(question: &Question) -> Result<Vec<usize>, String> {
-    if with_seen(|seen| seen.must_not_ask) {
-        return Err(KERNEL_NOT_ASKED.into());
-    }
-    let now = crate::clock::now();
-    let waiting = with_seen(|seen| seen.unanswered.get(&question.sha256).cloned());
-    if let Some((why, until)) = waiting
-        && now < until
-    {
-        return Err(why);
-    }
-    let answer = answer_of_kernel(question);
-    with_seen(|seen| match &answer {
-        Ok(_) => drop(seen.unanswered.remove(&question.sha256)),
-        Err(why) => {
-            let until = now + ASK_AGAIN;
-            let unanswered = &mut seen.unanswered;
-            unanswered.retain(|_, (_, until)| now < *until);
-            unanswered.insert(question.sha256.clone(), (why.clone(), until));
-        }
-    });
-    answer
-}
-
-fn answer_of_kernel(question: &Question) -> Result<Vec<usize>, String> {
-    let files = &question.files;
-    #[cfg(test)]
-    if let Some(answer) = with_seen(|seen| seen.script) {
-        return match answer {
-            ScriptedAnswer::OneFile => Ok(vec![0; files.len()]),
-            ScriptedAnswer::Apart => Ok((0..files.len()).collect()),
-            ScriptedAnswer::Unavailable(sha256) if sha256 == question.sha256 => {
-                Err("scripted".into())
-            }
-            ScriptedAnswer::Unavailable(_) => Ok(vec![0; files.len()]),
-        };
-    }
-    let opened: Vec<&std::fs::File> = files.iter().map(|it| it.file().as_ref()).collect();
-    let first = first_same_file(&opened, question.settled).map_err(|error| error.to_string())?;
-    let is_one = first.iter().all(|at| *at == 0);
-    if !is_one && files[question.settled..].iter().any(|it| !it.name.stands()) {
-        // Its hook may have gone into a changed copy, which proves nothing.
-        return Err("one of them changed just now".into());
-    }
-    Ok(first)
-}
-
-pub(super) const KERNEL_NOT_ASKED: &str = "--identity-backend userspace does not ask it";
-
-fn no_answer_row(path: String, why: &str) -> Skipped {
-    Skipped {
-        subject: path,
-        reason: format!(
-            "{NO_ANSWER} ({why}); each is watched on its own, and a call may be counted at more \
-             than one of them"
-        ),
-    }
-}
-
-/// The row about a file that passes for another one.
-fn taken_for_one_row(path: &str) -> Skipped {
-    Skipped {
-        subject: path.into(),
-        reason: format!(
-            "{NO_ANSWER}; they are taken for one, and a call through the other one is missing if \
-             they are two"
-        ),
-    }
-}
-
 /// Gives every object the names of its file: those that are known by the
 /// opened file, and those that the kernel says are the same.
-fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
+fn name_objects(pinned: &mut PinnedObjects) -> Rows {
     for entry in pinned.by_id.values_mut() {
         if entry.sha256.is_empty() {
             continue;
@@ -948,7 +793,7 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
             entry.names = names;
         }
     }
-    let mut rows = with_seen(|seen| std::mem::take(&mut seen.untold));
+    let mut rows = BTreeMap::new();
     for question in may_be_one_file(pinned) {
         let sha256 = question.sha256.clone();
         let (files, first) = match question.answer() {
@@ -993,7 +838,14 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
             }
         });
     }
-    rows.into_values().collect()
+    rows
+}
+
+/// With the rows that came up since the last pass.
+fn all_rows(rows: Rows) -> Vec<Skipped> {
+    let mut all = with_seen(|seen| std::mem::take(&mut seen.untold));
+    all.extend(rows);
+    all.into_values().collect()
 }
 
 /// Makes one object of the files that are one for the kernel. The object that
@@ -1002,12 +854,22 @@ fn name_objects(pinned: &mut PinnedObjects) -> Vec<Skipped> {
 pub fn fold_same_kernel_files(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
     pinned.drop_unused_names();
     let rows = name_objects(pinned);
-    (fold_by_names(pinned), rows)
+    (fold_by_names(pinned), all_rows(rows))
 }
 
 /// The same for files that were opened anew, beside objects that others hold:
 /// the object also gets the name that it has there.
 pub(crate) fn fold_newly_opened(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
+    let (folded, rows) = join(pinned);
+    (folded, all_rows(rows))
+}
+
+/// The same for a caller that reports nothing: the next pass has the rows.
+pub(crate) fn join_newly_opened(pinned: &mut PinnedObjects) {
+    join(pinned);
+}
+
+fn join(pinned: &mut PinnedObjects) -> (usize, Rows) {
     let rows = name_objects(pinned);
     let folded = fold_by_names(pinned);
     pinned.go_on_as_before();

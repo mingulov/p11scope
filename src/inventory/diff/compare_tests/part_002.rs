@@ -107,14 +107,10 @@ fn typed_scale() -> (Snapshot, Snapshot) {
     s.budgets.edges.occupied = 50000;
     s.budgets.endpoints.limit = 40000;
     s.budgets.endpoints.occupied = 40000;
-    s.budgets.inventory_endpoints.as_mut().unwrap().limit = 40000;
-    s.budgets.inventory_endpoints.as_mut().unwrap().occupied = 40000;
-    s.budgets.inventory_attach_modules.as_mut().unwrap().limit = 10000;
-    s.budgets
-        .inventory_attach_modules
-        .as_mut()
-        .unwrap()
-        .occupied = 10000;
+    s.budgets.inventory_endpoints.limit = 40000;
+    s.budgets.inventory_endpoints.occupied = 40000;
+    s.budgets.inventory_attach_modules.limit = 10000;
+    s.budgets.inventory_attach_modules.occupied = 10000;
     s.budgets.counters.observed_edges = 50000;
     s.budgets.semantic_state.unknown_edges = 50000;
     s.budgets.retained_history.retained = 0;
@@ -708,7 +704,7 @@ fn joint_changes_without_equal_complements_remain_visible() {
         for (e, bits) in s.edges.iter_mut().zip(patterns) {
             e.mapping.state = label(if bits & 8 == 0 { "mapped" } else { "uncertain" }, true);
             e.entries.count = if bits & 4 == 0 { 128 } else { 24 };
-            e.coverage.as_mut().unwrap().lossy = Some(bits & 2 != 0);
+            e.coverage.lossy = Some(bits & 2 != 0);
             e.semantics = label(
                 if bits & 1 == 0 {
                     "observed"
@@ -848,10 +844,8 @@ fn shifted_population_times(mut s: Snapshot) -> Snapshot {
         c.image.exec_id = Some(8);
     }
     for m in &mut s.modules {
-        if let Some(h) = &mut m.admission.history {
-            for entry in h {
-                entry.at_ns += 10000;
-            }
+        for entry in &mut m.admission.history {
+            entry.at_ns += 10000;
         }
         if let Some(u) = &mut m.unbound_use {
             u.first_ns += 10000;
@@ -862,11 +856,10 @@ fn shifted_population_times(mut s: Snapshot) -> Snapshot {
         e.mapping.last_seen_ns += 10000;
         e.entries.first_seen_ns = e.entries.first_seen_ns.map(|t| t + 10000);
         e.entries.last_seen_ns = e.entries.last_seen_ns.map(|t| t + 10000);
-        if let Some(c) = &mut e.coverage {
-            c.since_ns = c.since_ns.map(|t| t + 10000);
-            c.until_ns = c.until_ns.map(|t| t + 10000);
-            c.first_ns = c.first_ns.map(|t| t + 10000);
-        }
+        let c = &mut e.coverage;
+        c.since_ns = c.since_ns.map(|t| t + 10000);
+        c.until_ns = c.until_ns.map(|t| t + 10000);
+        c.first_ns = c.first_ns.map(|t| t + 10000);
     }
     s
 }

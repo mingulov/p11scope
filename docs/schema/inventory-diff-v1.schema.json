@@ -189,8 +189,6 @@
           "counts_are_independent_windows",
           "host_boot_continuity_unknown",
           "physical_continuity_unknown",
-          "pre_fold_after",
-          "pre_fold_before",
           "process_continuity_unknown",
           "scope_completeness_unknown",
           "semantic_details_not_compared",
@@ -549,60 +547,43 @@
               ]
             },
             "inventory_attach_modules": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "limit": {
-                      "type": "integer"
-                    },
-                    "occupied": {
-                      "type": "integer"
-                    },
-                    "refused": {
-                      "type": "integer"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "limit",
-                    "occupied",
-                    "refused"
-                  ]
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer"
                 },
-                {
-                  "type": "null"
+                "occupied": {
+                  "type": "integer"
+                },
+                "refused": {
+                  "type": "integer"
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "limit",
+                "occupied",
+                "refused"
               ]
             },
             "inventory_endpoints": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "limit": {
-                      "type": "integer"
-                    },
-                    "occupied": {
-                      "type": "integer"
-                    },
-                    "refused": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ]
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "limit",
-                    "occupied",
-                    "refused"
-                  ]
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer"
                 },
-                {
-                  "type": "null"
+                "occupied": {
+                  "type": "integer"
+                },
+                "refused": {
+                  "type": "integer"
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "limit",
+                "occupied",
+                "refused"
               ]
             },
             "modules": {
@@ -899,84 +880,77 @@
                     "type": "integer"
                   },
                   "coverage": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                      "properties": {
-                        "detail": {
-                          "type": [
-                            "null",
-                            "string"
-                          ]
-                        },
-                        "first_ns": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ],
-                          "minimum": 0
-                        },
-                        "lossy": {
-                          "type": [
-                            "boolean",
-                            "null"
-                          ]
-                        },
-                        "reason": {
-                          "anyOf": [
-                            {
-                              "enum": [
-                                "scan_only",
-                                "not_admitted",
-                                "not_attached",
-                                "attach_failed",
-                                "identity_unavailable",
-                                "scope_membership_unproven",
-                                "capacity_limited",
-                                "loss",
-                                "retired_before_coverage",
-                                "use_before_admission",
-                                "caller_exited_before_match",
-                                "pending_first_use",
-                                "uncounted"
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "since_ns": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "state": {
-                          "type": "string"
-                        },
-                        "until_ns": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ],
-                          "minimum": 0
-                        }
+                    "type": "object",
+                    "properties": {
+                      "detail": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
                       },
-                      "additionalProperties": false,
-                      "required": [
-                        "detail",
-                        "first_ns",
-                        "lossy",
-                        "reason",
-                        "since_ns",
-                        "state",
-                        "until_ns"
-                      ]
+                      "first_ns": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
                       },
-                      {
-                        "type": "null"
+                      "lossy": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "reason": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "scan_only",
+                              "not_admitted",
+                              "not_attached",
+                              "attach_failed",
+                              "identity_unavailable",
+                              "scope_membership_unproven",
+                              "capacity_limited",
+                              "loss",
+                              "retired_before_coverage",
+                              "use_before_admission",
+                              "caller_exited_before_match",
+                              "pending_first_use",
+                              "uncounted"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "since_ns": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "until_ns": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
                       }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "detail",
+                      "first_ns",
+                      "lossy",
+                      "reason",
+                      "since_ns",
+                      "state",
+                      "until_ns"
                     ]
                   },
                   "entries": {
@@ -1027,16 +1001,9 @@
                     "type": "object",
                     "properties": {
                       "evidence": {
-                        "anyOf": [
-                          {
-                            "enum": [
-                              "deep_scan",
-                              "maps_match"
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
+                        "enum": [
+                          "deep_scan",
+                          "maps_match"
                         ]
                       },
                       "first_seen_ns": {
@@ -1124,35 +1091,28 @@
                         ]
                       },
                       "history": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "at_ns": {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "from": {
-                                  "type": "string"
-                                },
-                                "to": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "from",
-                                "to",
-                                "at_ns"
-                              ],
-                              "type": "object"
+                        "type": "array",
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "at_ns": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "from": {
+                              "type": "string"
+                            },
+                            "to": {
+                              "type": "string"
                             }
                           },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                          "required": [
+                            "from",
+                            "to",
+                            "at_ns"
+                          ],
+                          "type": "object"
+                        }
                       },
                       "note": {
                         "type": "string"
@@ -2021,98 +1981,91 @@
               ]
             },
             "native_witnesses": {
-              "anyOf": [
-                {
+              "type": "object",
+              "properties": {
+                "bound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "identity_budget_exhausted": {
+                  "type": "boolean"
+                },
+                "identity_unavailable": {
+                  "type": "integer"
+                },
+                "integrity": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "placement": {
                   "type": "object",
                   "properties": {
-                    "bound": {
+                    "ambiguous": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "identity_budget_exhausted": {
-                      "type": "boolean"
-                    },
-                    "identity_unavailable": {
-                      "type": "integer"
-                    },
-                    "integrity": {
+                    "edge": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "pending": {
+                    "module": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "placement": {
-                      "type": "object",
-                      "properties": {
-                        "ambiguous": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "edge": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "module": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "unresolved": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "ambiguous",
-                        "edge",
-                        "module",
-                        "unresolved"
-                      ]
-                    },
-                    "rows": {
+                    "unresolved": {
                       "type": "integer",
                       "minimum": 0
-                    },
-                    "unbound": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "unbound_images": {
-                      "type": "integer"
-                    },
-                    "unbound_images_saturated": {
-                      "type": "boolean"
-                    },
-                    "unbound_reasons": {
-                      "type": "object",
-                      "patternProperties": {
-                        "^.*$": {
-                          "type": "integer"
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "additionalProperties": false,
                   "required": [
-                    "bound",
-                    "identity_budget_exhausted",
-                    "identity_unavailable",
-                    "integrity",
-                    "pending",
-                    "placement",
-                    "rows",
-                    "unbound",
-                    "unbound_images",
-                    "unbound_images_saturated",
-                    "unbound_reasons"
+                    "ambiguous",
+                    "edge",
+                    "module",
+                    "unresolved"
                   ]
                 },
-                {
-                  "type": "null"
+                "rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound_images": {
+                  "type": "integer"
+                },
+                "unbound_images_saturated": {
+                  "type": "boolean"
+                },
+                "unbound_reasons": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "bound",
+                "identity_budget_exhausted",
+                "identity_unavailable",
+                "integrity",
+                "pending",
+                "placement",
+                "rows",
+                "unbound",
+                "unbound_images",
+                "unbound_images_saturated",
+                "unbound_reasons"
               ]
             }
           },
@@ -2207,98 +2160,91 @@
               ]
             },
             "native_witnesses": {
-              "anyOf": [
-                {
+              "type": "object",
+              "properties": {
+                "bound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "identity_budget_exhausted": {
+                  "type": "boolean"
+                },
+                "identity_unavailable": {
+                  "type": "integer"
+                },
+                "integrity": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "placement": {
                   "type": "object",
                   "properties": {
-                    "bound": {
+                    "ambiguous": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "identity_budget_exhausted": {
-                      "type": "boolean"
-                    },
-                    "identity_unavailable": {
-                      "type": "integer"
-                    },
-                    "integrity": {
+                    "edge": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "pending": {
+                    "module": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "placement": {
-                      "type": "object",
-                      "properties": {
-                        "ambiguous": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "edge": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "module": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "unresolved": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "ambiguous",
-                        "edge",
-                        "module",
-                        "unresolved"
-                      ]
-                    },
-                    "rows": {
+                    "unresolved": {
                       "type": "integer",
                       "minimum": 0
-                    },
-                    "unbound": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "unbound_images": {
-                      "type": "integer"
-                    },
-                    "unbound_images_saturated": {
-                      "type": "boolean"
-                    },
-                    "unbound_reasons": {
-                      "type": "object",
-                      "patternProperties": {
-                        "^.*$": {
-                          "type": "integer"
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "additionalProperties": false,
                   "required": [
-                    "bound",
-                    "identity_budget_exhausted",
-                    "identity_unavailable",
-                    "integrity",
-                    "pending",
-                    "placement",
-                    "rows",
-                    "unbound",
-                    "unbound_images",
-                    "unbound_images_saturated",
-                    "unbound_reasons"
+                    "ambiguous",
+                    "edge",
+                    "module",
+                    "unresolved"
                   ]
                 },
-                {
-                  "type": "null"
+                "rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound_images": {
+                  "type": "integer"
+                },
+                "unbound_images_saturated": {
+                  "type": "boolean"
+                },
+                "unbound_reasons": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "bound",
+                "identity_budget_exhausted",
+                "identity_unavailable",
+                "integrity",
+                "pending",
+                "placement",
+                "rows",
+                "unbound",
+                "unbound_images",
+                "unbound_images_saturated",
+                "unbound_reasons"
               ]
             },
             "passes": {
@@ -2338,30 +2284,23 @@
           ]
         },
         "pid_namespace": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "kernel_pids": {
-                  "type": "string"
-                },
-                "observer": {
-                  "type": "string"
-                },
-                "proc_pids": {
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "kernel_pids",
-                "observer",
-                "proc_pids"
-              ]
+          "type": "object",
+          "properties": {
+            "kernel_pids": {
+              "type": "string"
             },
-            {
-              "type": "null"
+            "observer": {
+              "type": "string"
+            },
+            "proc_pids": {
+              "type": "string"
             }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kernel_pids",
+            "observer",
+            "proc_pids"
           ]
         },
         "refusals": {
@@ -2389,16 +2328,10 @@
                   ]
                 },
                 "inventory_attach_modules": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
+                  "type": "integer"
                 },
                 "inventory_endpoints": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
+                  "type": "integer"
                 },
                 "modules": {
                   "type": [
@@ -2451,9 +2384,6 @@
           "const": "unknown"
         },
         "suppressed_gaps": {
-          "type": "integer"
-        },
-        "gap_links_dropped": {
           "type": "integer"
         }
       },
@@ -2560,60 +2490,43 @@
               ]
             },
             "inventory_attach_modules": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "limit": {
-                      "type": "integer"
-                    },
-                    "occupied": {
-                      "type": "integer"
-                    },
-                    "refused": {
-                      "type": "integer"
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "limit",
-                    "occupied",
-                    "refused"
-                  ]
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer"
                 },
-                {
-                  "type": "null"
+                "occupied": {
+                  "type": "integer"
+                },
+                "refused": {
+                  "type": "integer"
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "limit",
+                "occupied",
+                "refused"
               ]
             },
             "inventory_endpoints": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "limit": {
-                      "type": "integer"
-                    },
-                    "occupied": {
-                      "type": "integer"
-                    },
-                    "refused": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ]
-                    }
-                  },
-                  "additionalProperties": false,
-                  "required": [
-                    "limit",
-                    "occupied",
-                    "refused"
-                  ]
+              "type": "object",
+              "properties": {
+                "limit": {
+                  "type": "integer"
                 },
-                {
-                  "type": "null"
+                "occupied": {
+                  "type": "integer"
+                },
+                "refused": {
+                  "type": "integer"
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "limit",
+                "occupied",
+                "refused"
               ]
             },
             "modules": {
@@ -2910,84 +2823,77 @@
                     "type": "integer"
                   },
                   "coverage": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                      "properties": {
-                        "detail": {
-                          "type": [
-                            "null",
-                            "string"
-                          ]
-                        },
-                        "first_ns": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ],
-                          "minimum": 0
-                        },
-                        "lossy": {
-                          "type": [
-                            "boolean",
-                            "null"
-                          ]
-                        },
-                        "reason": {
-                          "anyOf": [
-                            {
-                              "enum": [
-                                "scan_only",
-                                "not_admitted",
-                                "not_attached",
-                                "attach_failed",
-                                "identity_unavailable",
-                                "scope_membership_unproven",
-                                "capacity_limited",
-                                "loss",
-                                "retired_before_coverage",
-                                "use_before_admission",
-                                "caller_exited_before_match",
-                                "pending_first_use",
-                                "uncounted"
-                              ]
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "since_ns": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "state": {
-                          "type": "string"
-                        },
-                        "until_ns": {
-                          "type": [
-                            "integer",
-                            "null"
-                          ],
-                          "minimum": 0
-                        }
+                    "type": "object",
+                    "properties": {
+                      "detail": {
+                        "type": [
+                          "null",
+                          "string"
+                        ]
                       },
-                      "additionalProperties": false,
-                      "required": [
-                        "detail",
-                        "first_ns",
-                        "lossy",
-                        "reason",
-                        "since_ns",
-                        "state",
-                        "until_ns"
-                      ]
+                      "first_ns": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
                       },
-                      {
-                        "type": "null"
+                      "lossy": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "reason": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "scan_only",
+                              "not_admitted",
+                              "not_attached",
+                              "attach_failed",
+                              "identity_unavailable",
+                              "scope_membership_unproven",
+                              "capacity_limited",
+                              "loss",
+                              "retired_before_coverage",
+                              "use_before_admission",
+                              "caller_exited_before_match",
+                              "pending_first_use",
+                              "uncounted"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "since_ns": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "until_ns": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0
                       }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "detail",
+                      "first_ns",
+                      "lossy",
+                      "reason",
+                      "since_ns",
+                      "state",
+                      "until_ns"
                     ]
                   },
                   "entries": {
@@ -3038,16 +2944,9 @@
                     "type": "object",
                     "properties": {
                       "evidence": {
-                        "anyOf": [
-                          {
-                            "enum": [
-                              "deep_scan",
-                              "maps_match"
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
+                        "enum": [
+                          "deep_scan",
+                          "maps_match"
                         ]
                       },
                       "first_seen_ns": {
@@ -3135,35 +3034,28 @@
                         ]
                       },
                       "history": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "at_ns": {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                "from": {
-                                  "type": "string"
-                                },
-                                "to": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "from",
-                                "to",
-                                "at_ns"
-                              ],
-                              "type": "object"
+                        "type": "array",
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "at_ns": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "from": {
+                              "type": "string"
+                            },
+                            "to": {
+                              "type": "string"
                             }
                           },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                          "required": [
+                            "from",
+                            "to",
+                            "at_ns"
+                          ],
+                          "type": "object"
+                        }
                       },
                       "note": {
                         "type": "string"
@@ -4032,98 +3924,91 @@
               ]
             },
             "native_witnesses": {
-              "anyOf": [
-                {
+              "type": "object",
+              "properties": {
+                "bound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "identity_budget_exhausted": {
+                  "type": "boolean"
+                },
+                "identity_unavailable": {
+                  "type": "integer"
+                },
+                "integrity": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "placement": {
                   "type": "object",
                   "properties": {
-                    "bound": {
+                    "ambiguous": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "identity_budget_exhausted": {
-                      "type": "boolean"
-                    },
-                    "identity_unavailable": {
-                      "type": "integer"
-                    },
-                    "integrity": {
+                    "edge": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "pending": {
+                    "module": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "placement": {
-                      "type": "object",
-                      "properties": {
-                        "ambiguous": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "edge": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "module": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "unresolved": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "ambiguous",
-                        "edge",
-                        "module",
-                        "unresolved"
-                      ]
-                    },
-                    "rows": {
+                    "unresolved": {
                       "type": "integer",
                       "minimum": 0
-                    },
-                    "unbound": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "unbound_images": {
-                      "type": "integer"
-                    },
-                    "unbound_images_saturated": {
-                      "type": "boolean"
-                    },
-                    "unbound_reasons": {
-                      "type": "object",
-                      "patternProperties": {
-                        "^.*$": {
-                          "type": "integer"
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "additionalProperties": false,
                   "required": [
-                    "bound",
-                    "identity_budget_exhausted",
-                    "identity_unavailable",
-                    "integrity",
-                    "pending",
-                    "placement",
-                    "rows",
-                    "unbound",
-                    "unbound_images",
-                    "unbound_images_saturated",
-                    "unbound_reasons"
+                    "ambiguous",
+                    "edge",
+                    "module",
+                    "unresolved"
                   ]
                 },
-                {
-                  "type": "null"
+                "rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound_images": {
+                  "type": "integer"
+                },
+                "unbound_images_saturated": {
+                  "type": "boolean"
+                },
+                "unbound_reasons": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "bound",
+                "identity_budget_exhausted",
+                "identity_unavailable",
+                "integrity",
+                "pending",
+                "placement",
+                "rows",
+                "unbound",
+                "unbound_images",
+                "unbound_images_saturated",
+                "unbound_reasons"
               ]
             }
           },
@@ -4218,98 +4103,91 @@
               ]
             },
             "native_witnesses": {
-              "anyOf": [
-                {
+              "type": "object",
+              "properties": {
+                "bound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "identity_budget_exhausted": {
+                  "type": "boolean"
+                },
+                "identity_unavailable": {
+                  "type": "integer"
+                },
+                "integrity": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "placement": {
                   "type": "object",
                   "properties": {
-                    "bound": {
+                    "ambiguous": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "identity_budget_exhausted": {
-                      "type": "boolean"
-                    },
-                    "identity_unavailable": {
-                      "type": "integer"
-                    },
-                    "integrity": {
+                    "edge": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "pending": {
+                    "module": {
                       "type": "integer",
                       "minimum": 0
                     },
-                    "placement": {
-                      "type": "object",
-                      "properties": {
-                        "ambiguous": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "edge": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "module": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "unresolved": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "ambiguous",
-                        "edge",
-                        "module",
-                        "unresolved"
-                      ]
-                    },
-                    "rows": {
+                    "unresolved": {
                       "type": "integer",
                       "minimum": 0
-                    },
-                    "unbound": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "unbound_images": {
-                      "type": "integer"
-                    },
-                    "unbound_images_saturated": {
-                      "type": "boolean"
-                    },
-                    "unbound_reasons": {
-                      "type": "object",
-                      "patternProperties": {
-                        "^.*$": {
-                          "type": "integer"
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "additionalProperties": false,
                   "required": [
-                    "bound",
-                    "identity_budget_exhausted",
-                    "identity_unavailable",
-                    "integrity",
-                    "pending",
-                    "placement",
-                    "rows",
-                    "unbound",
-                    "unbound_images",
-                    "unbound_images_saturated",
-                    "unbound_reasons"
+                    "ambiguous",
+                    "edge",
+                    "module",
+                    "unresolved"
                   ]
                 },
-                {
-                  "type": "null"
+                "rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unbound_images": {
+                  "type": "integer"
+                },
+                "unbound_images_saturated": {
+                  "type": "boolean"
+                },
+                "unbound_reasons": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^.*$": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
                 }
+              },
+              "additionalProperties": false,
+              "required": [
+                "bound",
+                "identity_budget_exhausted",
+                "identity_unavailable",
+                "integrity",
+                "pending",
+                "placement",
+                "rows",
+                "unbound",
+                "unbound_images",
+                "unbound_images_saturated",
+                "unbound_reasons"
               ]
             },
             "passes": {
@@ -4349,30 +4227,23 @@
           ]
         },
         "pid_namespace": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "kernel_pids": {
-                  "type": "string"
-                },
-                "observer": {
-                  "type": "string"
-                },
-                "proc_pids": {
-                  "type": "string"
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "kernel_pids",
-                "observer",
-                "proc_pids"
-              ]
+          "type": "object",
+          "properties": {
+            "kernel_pids": {
+              "type": "string"
             },
-            {
-              "type": "null"
+            "observer": {
+              "type": "string"
+            },
+            "proc_pids": {
+              "type": "string"
             }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kernel_pids",
+            "observer",
+            "proc_pids"
           ]
         },
         "refusals": {
@@ -4400,16 +4271,10 @@
                   ]
                 },
                 "inventory_attach_modules": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
+                  "type": "integer"
                 },
                 "inventory_endpoints": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
+                  "type": "integer"
                 },
                 "modules": {
                   "type": [
@@ -4462,9 +4327,6 @@
           "const": "unknown"
         },
         "suppressed_gaps": {
-          "type": "integer"
-        },
-        "gap_links_dropped": {
           "type": "integer"
         }
       },

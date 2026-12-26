@@ -147,16 +147,6 @@ pub(super) fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
         .enumerate()
         .map(|(i, p)| (p.as_str(), i))
         .collect();
-    // Mixed-version comparison: one side predates the departed-caller
-    // fold, so its exited callers are live rows where the other side
-    // holds folded aggregates. The report names the older side; the
-    // folded group itself still reports its `departed_use` row change
-    // below.
-    let fold_limitation = match (before.pre_fold_input, after.pre_fold_input) {
-        (true, false) => Some("pre_fold_before"),
-        (false, true) => Some("pre_fold_after"),
-        _ => None,
-    };
     let (br, ar) = ranks(before, after);
     let b = prepare(before, &br);
     let a = prepare(after, &ar);
@@ -300,7 +290,6 @@ pub(super) fn compare(before: &Snapshot, after: &Snapshot) -> DiffReport {
             .into_iter()
             .map(str::to_owned),
         )
-        .chain(fold_limitation.into_iter().map(str::to_owned))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

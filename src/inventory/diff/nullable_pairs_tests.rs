@@ -5,10 +5,7 @@
 //! Each test drives the production `inventory diff` entry point
 //! ([`run_with_writer`]) over committed inventory documents and checks
 //! the rendered report into `tests/fixtures/nullable-pairs/`. Inputs
-//! are real serializer bytes (the inventory pairs plus a v0.7.1
-//! capture); the legacy-coverage pair deletes one `entries.coverage`
-//! key from an input, which the diff reader accepts (missing coverage
-//! maps to `None`) and re-emits as JSON null. The Python
+//! are real serializer bytes (the inventory pairs). The Python
 //! nullable-pairs suite validates every report with a real JSON
 //! Schema 2020-12 validator.
 //!
@@ -113,19 +110,8 @@ fn diff_some_pair() {
 
 #[test]
 fn diff_mixed_pair() {
-    // Legacy-refused shape on both sides: the section is present but
-    // its refused counter is missing (pre-v0.7.1-era).
-    let mut before = inventory_fixture("inventory-none");
-    let mut after = inventory_fixture("inventory-some");
-    for (side, document) in [("before", &mut before), ("after", &mut after)] {
-        let endpoints = document["budgets"]["inventory_endpoints"]
-            .as_object_mut()
-            .expect("endpoints object");
-        assert!(
-            endpoints.remove("refused").is_some(),
-            "{side}: fixture carries refused to omit"
-        );
-    }
+    let before = inventory_fixture("inventory-none");
+    let after = inventory_fixture("inventory-some");
     let report = run_diff(&before, &after, "mixed");
     assert!(
         !report["module_path_changes"]
@@ -150,73 +136,4 @@ fn diff_mixed_reversed_pair() {
         "reversed sides render path changes with null after-digests"
     );
     check_pair("inventory-diff-mixed-reversed", &report);
-}
-
-fn legacy_input(case: &str) -> serde_json::Value {
-    // Legacy-shaped input: keys the current producer always emits but
-    // the diff reader tolerates as missing (pre-v0.7.1-era shapes).
-    // Each omission renders null on its diff side.
-    let mut doc = inventory_fixture("inventory-none");
-    let entries = doc["edges"][0]["entries"]
-        .as_object_mut()
-        .expect("entries object");
-    assert!(
-        entries.remove("coverage").is_some(),
-        "{case}: fixture carries coverage to omit"
-    );
-    let mapping = doc["edges"][0]["mapping"]
-        .as_object_mut()
-        .expect("mapping object");
-    assert!(
-        mapping.remove("evidence").is_some(),
-        "{case}: fixture carries mapping evidence to omit"
-    );
-    let admission = doc["modules"][0]["admission"]
-        .as_object_mut()
-        .expect("admission object");
-    admission.remove("history");
-    let budgets = doc["budgets"].as_object_mut().expect("budgets object");
-    assert!(
-        budgets.remove("inventory_endpoints").is_some(),
-        "{case}: fixture carries inventory_endpoints to omit"
-    );
-    assert!(
-        budgets.remove("inventory_attach_modules").is_some(),
-        "{case}: fixture carries inventory_attach_modules to omit"
-    );
-    assert!(
-        doc.as_object_mut()
-            .expect("document object")
-            .remove("pid_namespace")
-            .is_some(),
-        "{case}: fixture carries pid_namespace to omit"
-    );
-    let observation = doc["observation"]
-        .as_object_mut()
-        .expect("observation object");
-    assert!(
-        observation.remove("native_witnesses").is_some(),
-        "{case}: fixture carries native_witnesses to omit"
-    );
-    doc
-}
-
-#[test]
-fn diff_legacy_coverage_pair() {
-    // Both sides carry legacy omissions so each duplicated schema half
-    // renders null coverage and null mapping evidence.
-    let before = legacy_input("before");
-    let after = legacy_input("after");
-    let report = run_diff(&before, &after, "legacy-coverage");
-    for side in ["before", "after"] {
-        assert!(
-            report[side]["evidence"]["edges"][0]["coverage"].is_null(),
-            "omitted input coverage renders null on {side}"
-        );
-        assert!(
-            report[side]["evidence"]["edges"][0]["mapping"]["evidence"].is_null(),
-            "omitted mapping evidence renders null on {side}"
-        );
-    }
-    check_pair("inventory-diff-legacy-coverage", &report);
 }

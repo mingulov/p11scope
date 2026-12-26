@@ -71,17 +71,11 @@ pub(super) fn prepare(s: &Snapshot, r: &Ranks) -> Prepared {
     ]);
     counters.insert(
         "inventory_endpoints".into(),
-        s.budgets
-            .inventory_endpoints
-            .as_ref()
-            .and_then(|b| b.refused),
+        Some(s.budgets.inventory_endpoints.refused),
     );
     counters.insert(
         "inventory_attach_modules".into(),
-        s.budgets
-            .inventory_attach_modules
-            .as_ref()
-            .map(|b| b.refused),
+        Some(s.budgets.inventory_attach_modules.refused),
     );
     counters.insert(
         "native_preadmission".into(),
@@ -96,7 +90,6 @@ pub(super) fn prepare(s: &Snapshot, r: &Ranks) -> Prepared {
             scope_completeness: "unknown",
             reported_gaps: s.gaps.len(),
             suppressed_gaps: s.gaps_suppressed,
-            gap_links_dropped: s.gap_links_dropped,
             refusals: Refusals {
                 reported_budget_gaps: s.gaps.iter().filter(|g| g.budget.is_some()).count(),
                 budget_counters: counters,

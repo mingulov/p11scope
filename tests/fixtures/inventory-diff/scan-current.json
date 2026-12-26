@@ -193,6 +193,7 @@
       },
       "lifecycle": "mapped",
       "unloaded_observed": false,
+      "departed_use": null,
       "unbound_use": null,
       "initialize": {
         "calls": 0,

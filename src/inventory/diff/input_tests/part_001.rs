@@ -127,38 +127,6 @@ fn unknown_additive_payloads_are_bounded_and_discarded() {
 }
 
 #[test]
-fn legacy_additions_are_optional() {
-    for path in [
-        "/pid_namespace",
-        "/observation/native_witnesses",
-        "/modules/0/admission/history",
-        "/edges/0/mapping/evidence",
-        "/edges/0/entries/coverage",
-        "/gaps/0/repeats",
-        "/budgets/inventory_endpoints",
-        "/budgets/inventory_attach_modules",
-        "/budgets/native_preadmission",
-        "/edges/0/mechanisms",
-        "/edges/0/operations",
-        "/budgets/inventory_endpoints/refused",
-    ] {
-        let mut v = fixture();
-        let (parent, key) = path.rsplit_once('/').unwrap();
-        v.pointer_mut(parent)
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .remove(key);
-        let snapshot = parse_snapshot(&bytes(&v)).unwrap_or_else(|e| panic!("{path}: {e}"));
-        assert_eq!((snapshot.edges[0].caller, snapshot.edges[0].module), (0, 0));
-        assert_eq!(snapshot.gaps[0].repeats, 1);
-        if path.ends_with("coverage") {
-            assert!(snapshot.edges[0].coverage.is_none());
-        }
-    }
-}
-
-#[test]
 fn unknown_labels_stay_unknown() {
     let mut v = fixture();
     v["modules"][0]["admission"]["state"] = json!("future_admission");
@@ -166,7 +134,7 @@ fn unknown_labels_stay_unknown() {
     let snapshot = parse_snapshot(&bytes(&v)).unwrap();
     assert_eq!(snapshot.modules[0].admission.state.raw, "future_admission");
     assert!(!snapshot.modules[0].admission.state.known);
-    let coverage = snapshot.edges[0].coverage.as_ref().unwrap();
+    let coverage = &snapshot.edges[0].coverage;
     assert_eq!(coverage.state.raw, "future_coverage");
     assert!(!coverage.state.known);
 }
@@ -215,8 +183,7 @@ fn native_additions_are_validated_when_present() {
         json!({"selection":"auto","mechanism":"uprobe-multi","fallback":null,"scope_filter":null});
     v["observation"]["lifecycle"] =
         json!({"records":2,"ring_loss":1,"malformed":0,"failed_quanta":0,"recovery_rescans":1});
-    v["modules"][0]["unbound_use"] =
-        json!({"first_ns":123,"rows":1,"reasons":{"no_live_caller":1},"entries":5});
+    v["modules"][0]["unbound_use"] = unbound_use();
     v["budgets"]["native_preadmission"] = json!({"limit":4096,"occupied":1,"refused":0,"pruned":0});
     assert!(parse_snapshot(&bytes(&v)).is_ok());
     for path in [
@@ -225,7 +192,6 @@ fn native_additions_are_validated_when_present() {
         "/observation/retirement",
         "/observation/attach",
         "/observation/lifecycle",
-        "/modules/0/unbound_use",
     ] {
         let mut absent = v.clone();
         let (parent, key) = path.rsplit_once('/').unwrap();
@@ -241,6 +207,7 @@ fn native_additions_are_validated_when_present() {
         rejected(&wrong, path.rsplit('/').next().unwrap());
     }
     for path in [
+        "/modules/0/unbound_use",
         "/observation/lifecycle/ring_loss",
         "/observation/native_witnesses/rows",
         "/modules/0/unbound_use/rows",
@@ -342,131 +309,25 @@ fn departed_use_is_carried_when_present() {
     );
 }
 
-#[test]
-fn departed_use_absent_for_old_captures() {
-    let v = fixture();
-    assert!(v.pointer("/modules/0/departed_use").is_none());
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    assert!(snapshot.modules[0].departed_use.is_none());
-    let mut nulled = v.clone();
-    nulled["modules"][0]["departed_use"] = json!(null);
-    let snapshot = parse_snapshot(&bytes(&nulled)).unwrap();
-    assert!(snapshot.modules[0].departed_use.is_none());
-}
-
-#[test]
-fn pre_fold_detection_needs_both_markers_absent() {
-    // Marker-less, the v0.7.1 shape: pre-fold.
-    let v = fixture();
-    assert!(v.pointer("/modules/0/departed_use").is_none());
-    assert!(v.pointer("/budgets/callers/retired_with_calls").is_none());
-    assert!(parse_snapshot(&bytes(&v)).unwrap().pre_fold_input);
-    // Either marker alone declares a current writer: a null
-    // `departed_use` key counts as present, and so does a zero
-    // `retired_with_calls` counter.
-    let mut nulled = v.clone();
-    nulled["modules"][0]["departed_use"] = json!(null);
-    assert!(!parse_snapshot(&bytes(&nulled)).unwrap().pre_fold_input);
-    let mut retired = v.clone();
-    retired["budgets"]["callers"]["retired_with_calls"] = json!(0);
-    assert!(!parse_snapshot(&bytes(&retired)).unwrap().pre_fold_input);
-    let mut both = nulled.clone();
-    both["budgets"]["callers"]["retired_with_calls"] = json!(0);
-    assert!(!parse_snapshot(&bytes(&both)).unwrap().pre_fold_input);
-    // An empty module list alone is not pre-fold while the writer
-    // marker survives.
-    let mut emptied = both.clone();
-    emptied["modules"] = json!([]);
-    emptied["edges"] = json!([]);
-    emptied["gaps"] = json!([]);
-    assert!(!parse_snapshot(&bytes(&emptied)).unwrap().pre_fold_input);
-}
-
-#[test]
-fn unbound_use_entries_are_carried_when_present() {
-    let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
-        "first_ns": 123, "rows": 2,
-        "reasons": {"no_live_caller": 2}, "entries": 744
-    });
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    assert_eq!(
-        snapshot.modules[0].unbound_use.as_ref().unwrap().entries,
-        744
-    );
-}
-
-#[test]
-fn unbound_use_entries_default_to_zero_for_old_captures() {
-    let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
-        "first_ns": 123, "rows": 2, "reasons": {"no_live_caller": 2}
-    });
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    assert_eq!(snapshot.modules[0].unbound_use.as_ref().unwrap().entries, 0);
-}
-
-#[test]
-fn unbound_use_images_are_carried_when_present() {
-    let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
+fn unbound_use() -> Value {
+    json!({
         "first_ns": 123, "rows": 2,
         "reasons": {"no_live_caller": 2}, "entries": 744,
-        "images": 2, "images_saturated": true
-    });
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    let unbound = snapshot.modules[0].unbound_use.as_ref().unwrap();
-    assert_eq!((unbound.images, unbound.images_saturated), (2, true));
-}
-
-#[test]
-fn unbound_use_images_default_for_old_captures() {
-    let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
-        "first_ns": 123, "rows": 2,
-        "reasons": {"no_live_caller": 2}, "entries": 744
-    });
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    let unbound = snapshot.modules[0].unbound_use.as_ref().unwrap();
-    assert_eq!((unbound.images, unbound.images_saturated), (0, false));
-}
-
-#[test]
-fn native_witness_images_are_carried_when_present() {
-    let mut v = fixture();
-    v["observation"]["native_witnesses"] = json!({
-        "rows": 2, "bound": 0, "unbound": 2, "pending": 0, "integrity": 0,
-        "unbound_reasons": {"no_live_caller": 2},
-        "placement": {"edge": 0, "module": 2, "ambiguous": 0, "unresolved": 0},
-        "unbound_images": 2, "unbound_images_saturated": false,
-        "identity_unavailable": 3, "identity_budget_exhausted": true
-    });
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    let witnesses = snapshot.observation.native_witnesses.as_ref().unwrap();
-    assert_eq!(
-        (
-            witnesses.unbound_images,
-            witnesses.unbound_images_saturated,
-            witnesses.identity_unavailable,
-            witnesses.identity_budget_exhausted
-        ),
-        (2, false, 3, true)
-    );
-}
-
-#[test]
-fn unbound_use_pids_are_carried_when_present() {
-    let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
-        "first_ns": 123, "rows": 2,
-        "reasons": {"no_live_caller": 2}, "entries": 2,
-        "images": 2, "images_saturated": false,
+        "images": 2, "images_saturated": true,
         "pids": [{"pid_host": 9, "first_call_ns": 210},
                  {"pid_host": 11, "first_call_ns": 220}],
-        "pids_dropped": 0
-    });
+        "pids_dropped": 0, "executables": []
+    })
+}
+
+#[test]
+fn unbound_use_counts_and_pids_are_carried() {
+    let mut v = fixture();
+    v["modules"][0]["unbound_use"] = unbound_use();
     let snapshot = parse_snapshot(&bytes(&v)).unwrap();
     let unbound = snapshot.modules[0].unbound_use.as_ref().unwrap();
+    assert_eq!(unbound.entries, 744);
+    assert_eq!((unbound.images, unbound.images_saturated), (2, true));
     assert_eq!(
         unbound
             .pids
@@ -476,20 +337,44 @@ fn unbound_use_pids_are_carried_when_present() {
         [(9, 210), (11, 220)]
     );
     assert_eq!(unbound.pids_dropped, 0);
+    for key in [
+        "entries",
+        "images",
+        "images_saturated",
+        "pids",
+        "pids_dropped",
+        "executables",
+    ] {
+        let mut without = v.clone();
+        without["modules"][0]["unbound_use"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        rejected(&without, key);
+    }
 }
 
 #[test]
-fn unbound_use_pids_default_for_old_captures() {
+fn native_witness_images_are_carried() {
     let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
-        "first_ns": 123, "rows": 2,
-        "reasons": {"no_live_caller": 2}, "entries": 2,
-        "images": 2, "images_saturated": false
+    v["observation"]["native_witnesses"] = json!({
+        "rows": 2, "bound": 0, "unbound": 2, "pending": 0, "integrity": 0,
+        "unbound_reasons": {"no_live_caller": 2},
+        "placement": {"edge": 0, "module": 2, "ambiguous": 0, "unresolved": 0},
+        "unbound_images": 2, "unbound_images_saturated": false,
+        "identity_unavailable": 3, "identity_budget_exhausted": true
     });
     let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    let unbound = snapshot.modules[0].unbound_use.as_ref().unwrap();
-    assert!(unbound.pids.is_empty());
-    assert_eq!(unbound.pids_dropped, 0);
+    let witnesses = &snapshot.observation.native_witnesses;
+    assert_eq!(
+        (
+            witnesses.unbound_images,
+            witnesses.unbound_images_saturated,
+            witnesses.identity_unavailable,
+            witnesses.identity_budget_exhausted
+        ),
+        (2, false, 3, true)
+    );
 }
 
 #[test]
@@ -561,36 +446,6 @@ fn unbound_use_executables_ignore_additive_ambiguity_keys() {
 }
 
 #[test]
-fn unbound_use_executables_default_for_old_captures() {
-    let mut v = fixture();
-    v["modules"][0]["unbound_use"] = json!({
-        "first_ns": 123, "rows": 2,
-        "reasons": {"no_live_caller": 2}, "entries": 2,
-        "images": 2, "images_saturated": false,
-        "pids": [{"pid_host": 9, "first_call_ns": 210}],
-        "pids_dropped": 0
-    });
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    let unbound = snapshot.modules[0].unbound_use.as_ref().unwrap();
-    assert!(unbound.executables.is_empty());
-}
-
-#[test]
-fn native_witness_images_default_for_old_captures() {
-    let snapshot = parse_snapshot(&FIXTURE).unwrap();
-    let witnesses = snapshot.observation.native_witnesses.as_ref().unwrap();
-    assert_eq!(
-        (
-            witnesses.unbound_images,
-            witnesses.unbound_images_saturated,
-            witnesses.identity_unavailable,
-            witnesses.identity_budget_exhausted
-        ),
-        (0, false, 0, false)
-    );
-}
-
-#[test]
 fn invalid_references_fail() {
     for (row, field) in [
         ("callers", "caller id"),
@@ -632,6 +487,24 @@ fn original_fields_are_required_and_wrong_types_are_rejected() {
         "/edges/0/semantics",
         "/edges/0/mapping/reason",
         "/gaps/0/budget",
+        "/pid_namespace",
+        "/observation/native_witnesses",
+        "/observation/native_witnesses/unbound_images",
+        "/observation/native_witnesses/unbound_images_saturated",
+        "/observation/native_witnesses/identity_unavailable",
+        "/observation/native_witnesses/identity_budget_exhausted",
+        "/modules/0/admission/history",
+        "/modules/0/unbound_use",
+        "/modules/0/departed_use",
+        "/edges/0/mapping/evidence",
+        "/edges/0/entries/coverage",
+        "/edges/0/mechanisms",
+        "/edges/0/operations",
+        "/gaps/0/repeats",
+        "/budgets/inventory_endpoints",
+        "/budgets/inventory_endpoints/refused",
+        "/budgets/inventory_attach_modules",
+        "/budgets/native_preadmission",
     ] {
         let mut v = fixture();
         let (parent, key) = path.rsplit_once('/').unwrap();
@@ -640,7 +513,7 @@ fn original_fields_are_required_and_wrong_types_are_rejected() {
             .as_object_mut()
             .unwrap()
             .remove(key);
-        rejected(&v, key);
+        rejected(&v, &format!("{key}: missing required field"));
     }
     for path in [
         "/pid_namespace",
@@ -734,14 +607,6 @@ fn wrong_schema_refusal_names_the_found_schema_and_the_cbom_command() {
     assert!(!error.contains("\\\\n"), "{error}");
 }
 
-/// A null `departed_use` key plus a zero `retired_with_calls`
-/// counter declare a current writer (see
-/// `pre_fold_detection_needs_both_markers_absent`).
-fn current_era(value: &mut Value) {
-    value["modules"][0]["departed_use"] = json!(null);
-    value["budgets"]["callers"]["retired_with_calls"] = json!(0);
-}
-
 const PROFILE: &[u8] =
     include_bytes!("../../../../tests/fixtures/nullable-pairs/profile-some.json");
 const METRICS: &[u8] =
@@ -783,63 +648,16 @@ fn profile_and_metrics_refuse_before_section_parsing() {
 }
 
 #[test]
-fn dangling_gap_caller_links_drop_only_in_current_era() {
-    // A current-era gap may name a caller id whose live row folded
-    // away; the gap (with its pid, subject and reason) survives, only
-    // the link drops, and the drop counts.
-    let mut v = fixture();
-    current_era(&mut v);
-    v["gaps"][0]["caller"] = json!("c99");
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    assert!(!snapshot.pre_fold_input);
-    assert!(snapshot.gaps[0].caller.is_none());
-    assert_eq!(snapshot.gaps[0].module, Some(0));
-    assert_eq!(snapshot.gap_links_dropped, 1);
-    assert_eq!(
-        snapshot.gaps[0].subject,
-        v["gaps"][0]["subject"].as_str().unwrap()
-    );
-    // A resolved link never counts as dropped.
-    let mut v = fixture();
-    current_era(&mut v);
-    assert_eq!(parse_snapshot(&bytes(&v)).unwrap().gap_links_dropped, 0);
-    // Two dangling caller labels count twice.
-    let mut v = fixture();
-    current_era(&mut v);
-    let mut extra = v["gaps"][0].clone();
-    extra["caller"] = json!("c98");
-    v["gaps"][0]["caller"] = json!("c99");
-    v["gaps"].as_array_mut().unwrap().push(extra);
-    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
-    assert_eq!(snapshot.gap_links_dropped, 2);
-}
-
-#[test]
-fn dangling_gap_module_labels_stay_strict() {
-    // Module rows never fold: an `m` label — on either link — in a
-    // current-era file is corruption, not a folded caller.
-    for (pointer, field) in [("/gaps/0/caller", "caller"), ("/gaps/0/module", "module")] {
+fn dangling_gap_links_are_refused() {
+    for (pointer, field, id) in [
+        ("/gaps/0/caller", "caller", json!("c99")),
+        ("/gaps/0/caller", "caller", json!(42)),
+        ("/gaps/0/module", "module", json!("m99")),
+    ] {
         let mut v = fixture();
-        current_era(&mut v);
-        *v.pointer_mut(pointer).unwrap() = json!("m99");
+        *v.pointer_mut(pointer).unwrap() = id;
         rejected(&v, field);
     }
-    // Malformed links still refuse.
-    let mut v = fixture();
-    current_era(&mut v);
-    v["gaps"][0]["caller"] = json!(42);
-    rejected(&v, "caller");
-}
-
-#[test]
-fn pre_fold_dangling_gap_links_stay_strict() {
-    // The marker-less pre-fold shape never folded, so even a
-    // `c`-shaped dangling link refuses exactly as 0.7.1 refused it.
-    let v = fixture();
-    assert!(parse_snapshot(&bytes(&v)).unwrap().pre_fold_input);
-    let mut v = v.clone();
-    v["gaps"][0]["caller"] = json!("c99");
-    rejected(&v, "caller");
 }
 
 #[test]

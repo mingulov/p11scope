@@ -550,7 +550,6 @@
         }
       ]
     },
-    "gap_links_dropped": 0,
     "gaps": [
       {
         "budget": null,
@@ -1402,7 +1401,6 @@
         }
       ]
     },
-    "gap_links_dropped": 0,
     "gaps": [
       {
         "budget": {

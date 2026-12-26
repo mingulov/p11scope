@@ -312,7 +312,7 @@ fn cgroup_membership_uncertainty_is_a_known_label_with_nonempty_evidence() {
         ),
         (1, 1, 1)
     );
-    let coverage = snapshot.edges[0].coverage.as_ref().unwrap();
+    let coverage = &snapshot.edges[0].coverage;
     let reason = coverage.reason.as_ref().unwrap();
     assert_eq!(coverage.state.raw, "unknown");
     assert_eq!(reason.raw, "scope_membership_unproven");

@@ -161,32 +161,11 @@ fn render_caveats(human: &mut Human) -> io::Result<()> {
     Ok(())
 }
 
-/// The mixed-version fold caveat, one sentence per older side: the
-/// pre-fold side holds exited callers as live rows where the other
-/// holds folded aggregates, so the folded group's population, presence
-/// and fold codes may be format only, and groups past the fold's
-/// identity bounds may read removed.
-const PRE_FOLD_BEFORE_NOTE: &str = "the before input predates the departed-caller fold (v0.7.1 or older): exited callers are live rows in the before input and folded aggregates in the after input; `caller_population`/`content_presence`/`departed_use` changes on the folded group may be format only, and groups may read removed when folded identities were dropped.";
-const PRE_FOLD_AFTER_NOTE: &str = "the after input predates the departed-caller fold (v0.7.1 or older): exited callers are live rows in the after input and folded aggregates in the before input; `caller_population`/`content_presence`/`departed_use` changes on the folded group may be format only, and groups may read removed when folded identities were dropped.";
-
-fn pre_fold_note(limitation: &str) -> Option<&'static str> {
-    match limitation {
-        "pre_fold_before" => Some(PRE_FOLD_BEFORE_NOTE),
-        "pre_fold_after" => Some(PRE_FOLD_AFTER_NOTE),
-        _ => None,
-    }
-}
-
-/// Snapshot-specific limitations in plain words: the fixed codes stay out
-/// (the caveats above already state them), the fold caveat prints its
-/// sentence, anything else prints verbatim.
+/// Snapshot-specific limitations: the fixed codes stay out (the caveats
+/// above already state them), anything else prints verbatim.
 fn render_plain_limitations(human: &mut Human, limitations: &[String]) -> io::Result<()> {
     for limitation in limitations {
         if FIXED_LIMITATION_CODES.contains(&limitation.as_str()) {
-            continue;
-        }
-        if let Some(note) = pre_fold_note(limitation) {
-            human.line(2, &format!("Note: {note}"))?;
             continue;
         }
         human.line(2, &format!("Note: {limitation}"))?;
@@ -569,48 +548,44 @@ impl Human<'_> {
         for reason in &module.admission.reasons {
             self.line(4, &format!("Reason: {reason}"))?;
         }
-        match &module.admission.history {
-            Some(history) => {
-                self.line(
-                    4,
-                    &format!(
-                        "Admission history: {} recorded transition{}",
-                        history.len(),
-                        plural(history.len())
-                    ),
-                )?;
-                // The field name is historical. Unknown snapshot units keep
-                // raw values and a finite qualifier; their full string is
-                // already available once in the corresponding side metadata.
-                let timestamp_unit = if clock_unit_is_ns {
-                    "ns"
-                } else {
-                    "(clock unit unknown)"
-                };
-                for transition in history {
-                    self.line(
-                        4,
-                        &format!(
-                            "{}{} -> {}{} at {} {}",
-                            transition.from.raw,
-                            if transition.from.known {
-                                ""
-                            } else {
-                                " (unknown label)"
-                            },
-                            transition.to.raw,
-                            if transition.to.known {
-                                ""
-                            } else {
-                                " (unknown label)"
-                            },
-                            transition.at_ns,
-                            timestamp_unit
-                        ),
-                    )?;
-                }
-            }
-            None => self.line(4, "Admission history: not published")?,
+        let history = &module.admission.history;
+        self.line(
+            4,
+            &format!(
+                "Admission history: {} recorded transition{}",
+                history.len(),
+                plural(history.len())
+            ),
+        )?;
+        // The field name is historical. Unknown snapshot units keep
+        // raw values and a finite qualifier; their full string is
+        // already available once in the corresponding side metadata.
+        let timestamp_unit = if clock_unit_is_ns {
+            "ns"
+        } else {
+            "(clock unit unknown)"
+        };
+        for transition in history {
+            self.line(
+                4,
+                &format!(
+                    "{}{} -> {}{} at {} {}",
+                    transition.from.raw,
+                    if transition.from.known {
+                        ""
+                    } else {
+                        " (unknown label)"
+                    },
+                    transition.to.raw,
+                    if transition.to.known {
+                        ""
+                    } else {
+                        " (unknown label)"
+                    },
+                    transition.at_ns,
+                    timestamp_unit
+                ),
+            )?;
         }
         self.line(
             2,
@@ -716,15 +691,15 @@ impl Human<'_> {
     }
 
     fn activity(&mut self, edge: &EdgeEvidence) -> io::Result<()> {
-        let coverage = edge.coverage.as_ref();
-        if coverage.is_some_and(|c| c.state.known && c.state.raw == "witnessed") {
+        let coverage = &edge.coverage;
+        if coverage.state.known && coverage.state.raw == "witnessed" {
             self.line(6, "Use witnessed; entry count unavailable")?;
-        } else if coverage.is_some_and(|c| c.state.known && c.state.raw == "watched_no_use") {
+        } else if coverage.state.known && coverage.state.raw == "watched_no_use" {
             self.line(6, "No use observed during recorded watch coverage")?;
         } else if edge.entries.observation.known && edge.entries.observation.raw == "observed" {
             // The same words as the live report: no "at least 0".
             if edge.entries.count == 0 {
-                let lossy = coverage.is_some_and(|c| c.lossy == Some(true));
+                let lossy = coverage.lossy == Some(true);
                 self.line(
                     6,
                     if lossy {
@@ -752,36 +727,32 @@ impl Human<'_> {
                 ),
             )?;
         }
-        match coverage {
-            Some(c) if c.state.known && c.state.raw != "unknown" => {
-                self.line(6, &format!("Coverage: {}", c.state.raw))?
-            }
-            Some(c) => self.line(
-                6,
-                &format!("Coverage unknown (reported label: {})", c.state.raw),
-            )?,
-            None => self.line(6, "Coverage unknown (not published)")?,
-        }
-        if let Some(c) = coverage {
-            if c.lossy == Some(true) {
-                self.line(6, "Coverage lossy; observations are lower bounds")?;
-            }
-            if let Some(reason) = &c.reason {
-                self.line(6, &format!("Coverage reason: {}", reason.raw))?;
-            }
-            if let Some(detail) = &c.detail {
-                self.line(6, &format!("Coverage detail: {detail}"))?;
-            }
+        if coverage.state.known && coverage.state.raw != "unknown" {
+            self.line(6, &format!("Coverage: {}", coverage.state.raw))?;
+        } else {
             self.line(
                 6,
-                &format!(
-                    "Coverage window: since {}; until {}; first {}",
-                    optional_number(c.since_ns),
-                    optional_number(c.until_ns),
-                    optional_number(c.first_ns)
-                ),
+                &format!("Coverage unknown (reported label: {})", coverage.state.raw),
             )?;
         }
+        if coverage.lossy == Some(true) {
+            self.line(6, "Coverage lossy; observations are lower bounds")?;
+        }
+        if let Some(reason) = &coverage.reason {
+            self.line(6, &format!("Coverage reason: {}", reason.raw))?;
+        }
+        if let Some(detail) = &coverage.detail {
+            self.line(6, &format!("Coverage detail: {detail}"))?;
+        }
+        self.line(
+            6,
+            &format!(
+                "Coverage window: since {}; until {}; first {}",
+                optional_number(coverage.since_ns),
+                optional_number(coverage.until_ns),
+                optional_number(coverage.first_ns)
+            ),
+        )?;
         if edge.entries.saturated {
             self.line(
                 6,
@@ -839,15 +810,6 @@ impl Human<'_> {
                 side.reported_gaps, side.suppressed_gaps
             ),
         )?;
-        if side.gap_links_dropped > 0 {
-            self.line(
-                2,
-                &format!(
-                    "Dropped gap subject links {} (folded caller labels read as plain gaps)",
-                    side.gap_links_dropped
-                ),
-            )?;
-        }
         for (resource, refused) in &side.refusals.budget_counters {
             match refused {
                 Some(value) if *value > 0 => {
@@ -866,15 +828,14 @@ impl Human<'_> {
                 ),
             )?;
         }
-        if let Some(witnesses) = &side.loss_evidence.native_witnesses {
-            self.line(
-                2,
-                &format!(
-                    "Native witnesses: bound {}; unbound {}; pending {}; integrity {}",
-                    witnesses.bound, witnesses.unbound, witnesses.pending, witnesses.integrity
-                ),
-            )?;
-        }
+        let witnesses = &side.loss_evidence.native_witnesses;
+        self.line(
+            2,
+            &format!(
+                "Native witnesses: bound {}; unbound {}; pending {}; integrity {}",
+                witnesses.bound, witnesses.unbound, witnesses.pending, witnesses.integrity
+            ),
+        )?;
         for gap in &side.gaps {
             self.line(2, &format!("Gap: {}; repeats {}", gap.subject, gap.repeats))?;
             self.line(4, &gap.reason)?;

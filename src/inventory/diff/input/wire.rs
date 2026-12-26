@@ -16,23 +16,13 @@ pub(in crate::inventory_diff) struct Snapshot {
     pub clock: Clock,
     pub observation: Observation,
     pub budgets: Budgets,
-    pub pid_namespace: Option<PidNamespace>,
+    pub pid_namespace: PidNamespace,
     pub callers: Vec<Caller>,
     pub modules: Vec<Module>,
     pub edges: Vec<Edge>,
     pub gaps: Vec<Gap>,
     pub gaps_suppressed: u64,
-    /// Dangling gap caller links dropped to null (a current-era gap
-    /// naming a folded-away caller label): the loss is counted here,
-    /// never silent. Pre-fold files and module links stay strict, so
-    /// they never add to this count.
-    pub gap_links_dropped: usize,
     pub limitations: Vec<String>,
-    /// True when the file predates the departed-caller fold (v0.7.1 or
-    /// older): exited callers are live rows here, folded aggregates in
-    /// current files. Key presence, never content: a current file with
-    /// nothing folded still carries the markers.
-    pub pre_fold_input: bool,
 }
 
 /// Unknown enum labels remain available for diagnostics without becoming an
@@ -70,7 +60,7 @@ pub(in crate::inventory_diff) struct Observation {
     pub retirement: Option<Label>,
     pub attach: Option<Attach>,
     pub lifecycle: Option<Lifecycle>,
-    pub native_witnesses: Option<NativeWitnesses>,
+    pub native_witnesses: NativeWitnesses,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::inventory_diff) struct Attach {
@@ -115,12 +105,6 @@ pub(in crate::inventory_diff) struct Budget {
     pub refused: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory_diff) struct InventoryEndpoints {
-    pub limit: u64,
-    pub occupied: u64,
-    pub refused: Option<u64>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::inventory_diff) struct Counters {
     pub cap: u64,
     pub observed_edges: u64,
@@ -153,8 +137,8 @@ pub(in crate::inventory_diff) struct Budgets {
     pub modules: Budget,
     pub edges: Budget,
     pub endpoints: Budget,
-    pub inventory_endpoints: Option<InventoryEndpoints>,
-    pub inventory_attach_modules: Option<Budget>,
+    pub inventory_endpoints: Budget,
+    pub inventory_attach_modules: Budget,
     pub counters: Counters,
     pub semantic_state: SemanticBudget,
     pub retained_history: RetainedHistory,
@@ -196,7 +180,7 @@ pub(in crate::inventory_diff) struct Admission {
     pub endpoints: Option<u64>,
     pub reasons: Vec<String>,
     pub note: String,
-    pub history: Option<Vec<AdmissionChange>>,
+    pub history: Vec<AdmissionChange>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::inventory_diff) struct AdmissionChange {
@@ -357,7 +341,7 @@ pub(in crate::inventory_diff) struct Module {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(in crate::inventory_diff) struct Mapping {
     pub state: Label,
-    pub evidence: Option<Label>,
+    pub evidence: Label,
     pub reason: Option<String>,
     pub first_seen_ns: u64,
     pub last_seen_ns: u64,
@@ -389,7 +373,7 @@ pub(in crate::inventory_diff) struct Edge {
     pub module: usize,
     pub mapping: Mapping,
     pub entries: Entries,
-    pub coverage: Option<Coverage>,
+    pub coverage: Coverage,
     pub semantics: Label,
     pub mechanisms: Option<Vec<Mechanism>>,
     pub operations: Option<Operations>,

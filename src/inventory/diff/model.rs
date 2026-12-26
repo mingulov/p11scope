@@ -24,11 +24,10 @@ pub(super) struct SnapshotSummary {
     pub scope: String,
     pub clock: input::Clock,
     pub observation: input::Observation,
-    pub pid_namespace: Option<input::PidNamespace>,
+    pub pid_namespace: input::PidNamespace,
     pub scope_completeness: &'static str,
     pub reported_gaps: usize,
     pub suppressed_gaps: u64,
-    pub gap_links_dropped: usize,
     pub refusals: Refusals,
     pub budgets: input::Budgets,
     pub loss_evidence: LossEvidence,
@@ -43,7 +42,7 @@ pub(super) struct Refusals {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct LossEvidence {
     pub lifecycle: Option<input::Lifecycle>,
-    pub native_witnesses: Option<input::NativeWitnesses>,
+    pub native_witnesses: input::NativeWitnesses,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Comparison {
@@ -168,7 +167,7 @@ pub(super) struct EdgeEvidence {
     pub module: ModuleRef,
     pub mapping: input::Mapping,
     pub entries: input::Entries,
-    pub coverage: Option<input::Coverage>,
+    pub coverage: input::Coverage,
     pub semantics: input::Label,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

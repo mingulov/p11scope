@@ -55,24 +55,19 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
         })
         .transpose()?;
     let a = o.object("admission")?;
-    let history = if a.fields.contains_key("history") {
-        Some(
-            a.array("history")?
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let h = Object::new(v, format!("{}.history[{i}]", a.path))?;
-                    Ok(AdmissionChange {
-                        from: h.label("from", ADMISSION)?,
-                        to: h.label("to", ADMISSION)?,
-                        at_ns: h.uint("at_ns")?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?,
-        )
-    } else {
-        None
-    };
+    let history = a
+        .array("history")?
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let h = Object::new(v, format!("{}.history[{i}]", a.path))?;
+            Ok(AdmissionChange {
+                from: h.label("from", ADMISSION)?,
+                to: h.label("to", ADMISSION)?,
+                at_ns: h.uint("at_ns")?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let admission_details = Admission {
         state: a.label("state", ADMISSION)?,
         class: a.text_null("class")?,
@@ -82,85 +77,54 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
         history,
     };
     let unbound_use = o
-        .optional_object("unbound_use", true)?
+        .object_null("unbound_use")?
         .map(|u| {
-            // Captures that predate folded entry counts carry no
-            // `entries` key; they read as zero, never as a refusal.
-            let entries = if u.fields.contains_key("entries") {
-                u.uint("entries")?
-            } else {
-                0
-            };
-            // Slice-1 keys, absent in old captures.
-            let images = if u.fields.contains_key("images") {
-                u.uint("images")?
-            } else {
-                0
-            };
-            let images_saturated = if u.fields.contains_key("images_saturated") {
-                u.boolean("images_saturated")?
-            } else {
-                false
-            };
-            // Part-C keys, absent in old captures.
-            let pids = if u.fields.contains_key("pids") {
-                u.array("pids")?
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        let p = Object::new(v, format!("{}.pids[{i}]", u.path))?;
-                        Ok::<_, anyhow::Error>(UnboundPid {
-                            pid_host: p.uint32("pid_host")?,
-                            first_call_ns: p.uint("first_call_ns")?,
-                        })
+            let pids = u
+                .array("pids")?
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let p = Object::new(v, format!("{}.pids[{i}]", u.path))?;
+                    Ok::<_, anyhow::Error>(UnboundPid {
+                        pid_host: p.uint32("pid_host")?,
+                        first_call_ns: p.uint("first_call_ns")?,
                     })
-                    .collect::<Result<Vec<_>>>()?
-            } else {
-                Vec::new()
-            };
-            let pids_dropped = if u.fields.contains_key("pids_dropped") {
-                u.uint("pids_dropped")?
-            } else {
-                0
-            };
-            // Executable names, absent in old captures.
-            let executables = if u.fields.contains_key("executables") {
-                u.array("executables")?
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        let e = Object::new(v, format!("{}.executables[{i}]", u.path))?;
-                        // The published `{major, minor}` pair, re-encoded
-                        // to the kernel word through the one shared encode
-                        // so diff comparisons stay on the join key.
-                        let dev = e.object("dev")?;
-                        let device = scopekit_procfs::maps::Device {
-                            major: u64::from(dev.uint32("major")?),
-                            minor: u64::from(dev.uint32("minor")?),
-                        };
-                        Ok::<_, anyhow::Error>(UnboundExe {
-                            exe: e.text_null("exe")?,
-                            dev: scopekit_identity::dev::KernelDev::of_pair(device).word(),
-                            ino: e.uint("ino")?,
-                            resolution: e.text("resolution")?,
-                            pid_host: e.uint32("pid_host")?,
-                            first_call_ns: e.uint("first_call_ns")?,
-                            calls_at_least: e.uint("calls_at_least")?,
-                        })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let executables = u
+                .array("executables")?
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let e = Object::new(v, format!("{}.executables[{i}]", u.path))?;
+                    // The published `{major, minor}` pair, re-encoded to
+                    // the kernel word through the one shared encode so diff
+                    // comparisons stay on the join key.
+                    let dev = e.object("dev")?;
+                    let device = scopekit_procfs::maps::Device {
+                        major: u64::from(dev.uint32("major")?),
+                        minor: u64::from(dev.uint32("minor")?),
+                    };
+                    Ok::<_, anyhow::Error>(UnboundExe {
+                        exe: e.text_null("exe")?,
+                        dev: scopekit_identity::dev::KernelDev::of_pair(device).word(),
+                        ino: e.uint("ino")?,
+                        resolution: e.text("resolution")?,
+                        pid_host: e.uint32("pid_host")?,
+                        first_call_ns: e.uint("first_call_ns")?,
+                        calls_at_least: e.uint("calls_at_least")?,
                     })
-                    .collect::<Result<Vec<_>>>()?
-            } else {
-                Vec::new()
-            };
+                })
+                .collect::<Result<Vec<_>>>()?;
             Ok::<_, anyhow::Error>(UnboundUse {
                 first_ns: u.uint("first_ns")?,
                 rows: u.uint("rows")?,
                 reasons: u.u64_map("reasons")?,
-                entries,
-                images,
-                images_saturated,
+                entries: u.uint("entries")?,
+                images: u.uint("images")?,
+                images_saturated: u.boolean("images_saturated")?,
                 pids,
-                pids_dropped,
+                pids_dropped: u.uint("pids_dropped")?,
                 executables,
             })
         })
@@ -181,12 +145,11 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
     })
 }
 
-/// The per-module departed aggregate (additive within v1): absent or
-/// null in captures without a fold. Instants are not compared (times
+/// The per-module departed aggregate: null without a fold. Instants are not compared (times
 /// are not identity); every count, distribution, breakdown row and
 /// named identity is.
 pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> {
-    let Some(d) = o.optional_object("departed_use", true)? else {
+    let Some(d) = o.object_null("departed_use")? else {
         return Ok(None);
     };
     let entries = d.object("entries")?;
@@ -195,10 +158,10 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
     let mapping_state = mapping.object("state")?;
     let mapping_evidence = mapping.object("evidence")?;
     let semantics = d.object("semantics")?;
-    let mechanisms = match d.fields.get("mechanisms") {
-        None | Some(serde_json::Value::Null) => Vec::new(),
-        Some(_) => d
-            .array("mechanisms")?
+    let mechanisms = if d.value("mechanisms")?.is_null() {
+        Vec::new()
+    } else {
+        d.array("mechanisms")?
             .iter()
             .enumerate()
             .map(|(i, v)| {
@@ -222,11 +185,11 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
                     truncated: evidence.boolean("truncated")?,
                 })
             })
-            .collect::<Result<Vec<_>>>()?,
+            .collect::<Result<Vec<_>>>()?
     };
     let overflow = d.object("mechanisms_overflow")?;
     let operations = d
-        .optional_object("operations", true)?
+        .object_null("operations")?
         .map(|o| {
             let evidence = o.object("evidence")?;
             let mut settled_active = o
@@ -269,7 +232,7 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
         .enumerate()
         .map(|(i, v)| {
             let p = Object::new(v, format!("{}.identities[{i}]", d.path))?;
-            let (exe_dev, exe_ino, exe_path) = match p.optional_object("exe", true)? {
+            let (exe_dev, exe_ino, exe_path) = match p.object_null("exe")? {
                 None => (None, None, None),
                 Some(exe) => (
                     Some(exe.uint("dev")?),
@@ -348,26 +311,23 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
 pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result<Edge> {
     let m = o.object("mapping")?;
     let e = o.object("entries")?;
-    let coverage_details = e
-        .optional_object("coverage", false)?
-        .map(|c| {
-            Ok::<_, anyhow::Error>(Coverage {
-                state: c.label(
-                    "state",
-                    &["counted", "witnessed", "watched_no_use", "unknown"],
-                )?,
-                since_ns: c.uint_null("since_ns")?,
-                until_ns: c.uint_null("until_ns")?,
-                first_ns: c.uint_null("first_ns")?,
-                lossy: c.bool_null("lossy")?,
-                reason: c.label_null("reason", UNKNOWN_REASONS)?,
-                detail: c.text_null("detail")?,
-            })
-        })
-        .transpose()?;
-    let mechanisms = match o.fields.get("mechanisms") {
-        None | Some(Value::Null) => None,
-        Some(_) => Some(
+    let c = e.object("coverage")?;
+    let coverage = Coverage {
+        state: c.label(
+            "state",
+            &["counted", "witnessed", "watched_no_use", "unknown"],
+        )?,
+        since_ns: c.uint_null("since_ns")?,
+        until_ns: c.uint_null("until_ns")?,
+        first_ns: c.uint_null("first_ns")?,
+        lossy: c.bool_null("lossy")?,
+        reason: c.label_null("reason", UNKNOWN_REASONS)?,
+        detail: c.text_null("detail")?,
+    };
+    let mechanisms = if o.value("mechanisms")?.is_null() {
+        None
+    } else {
+        Some(
             o.array("mechanisms")?
                 .iter()
                 .enumerate()
@@ -375,10 +335,10 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
                     parse_mechanism(&Object::new(v, format!("{}.mechanisms[{i}]", o.path))?)
                 })
                 .collect::<Result<Vec<_>>>()?,
-        ),
+        )
     };
     let operations = o
-        .optional_object("operations", true)?
+        .object_null("operations")?
         .map(|p| parse_operations(&p))
         .transpose()?;
     Ok(Edge {
@@ -386,7 +346,7 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
         module,
         mapping: Mapping {
             state: m.label("state", &["mapped", "ended", "uncertain"])?,
-            evidence: m.optional_label("evidence", &["deep_scan", "maps_match"])?,
+            evidence: m.label("evidence", &["deep_scan", "maps_match"])?,
             reason: m.text_null("reason")?,
             first_seen_ns: m.uint("first_seen_ns")?,
             last_seen_ns: m.uint("last_seen_ns")?,
@@ -404,7 +364,7 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
                 crate::discovery::caller_registry::EntryObservation::LABELS,
             )?,
         },
-        coverage: coverage_details,
+        coverage,
         semantics: o.label("semantics", SEMANTICS)?,
         mechanisms,
         operations,
@@ -412,7 +372,7 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
 }
 pub(super) fn parse_observation(o: &Object<'_>) -> Result<Observation> {
     let attach = o
-        .optional_object("attach", false)?
+        .optional_object("attach")?
         .map(|a| {
             Ok::<_, anyhow::Error>(Attach {
                 selection: a.label("selection", &["auto", "multi", "singles"])?,
@@ -426,7 +386,7 @@ pub(super) fn parse_observation(o: &Object<'_>) -> Result<Observation> {
         })
         .transpose()?;
     let lifecycle = o
-        .optional_object("lifecycle", false)?
+        .optional_object("lifecycle")?
         .map(|l| {
             Ok::<_, anyhow::Error>(Lifecycle {
                 records: l.uint("records")?,
@@ -437,51 +397,26 @@ pub(super) fn parse_observation(o: &Object<'_>) -> Result<Observation> {
             })
         })
         .transpose()?;
-    let native_witnesses = o
-        .optional_object("native_witnesses", false)?
-        .map(|n| {
-            let p = n.object("placement")?;
-            // Slice-1 keys, absent in old captures.
-            let unbound_images = if n.fields.contains_key("unbound_images") {
-                n.uint("unbound_images")?
-            } else {
-                0
-            };
-            let unbound_images_saturated = if n.fields.contains_key("unbound_images_saturated") {
-                n.boolean("unbound_images_saturated")?
-            } else {
-                false
-            };
-            let identity_unavailable = if n.fields.contains_key("identity_unavailable") {
-                n.uint("identity_unavailable")?
-            } else {
-                0
-            };
-            let identity_budget_exhausted = if n.fields.contains_key("identity_budget_exhausted") {
-                n.boolean("identity_budget_exhausted")?
-            } else {
-                false
-            };
-            Ok::<_, anyhow::Error>(NativeWitnesses {
-                rows: n.uint("rows")?,
-                bound: n.uint("bound")?,
-                unbound: n.uint("unbound")?,
-                pending: n.uint("pending")?,
-                integrity: n.uint("integrity")?,
-                unbound_reasons: n.u64_map("unbound_reasons")?,
-                placement: Placement {
-                    edge: p.uint("edge")?,
-                    module: p.uint("module")?,
-                    ambiguous: p.uint("ambiguous")?,
-                    unresolved: p.uint("unresolved")?,
-                },
-                unbound_images,
-                unbound_images_saturated,
-                identity_unavailable,
-                identity_budget_exhausted,
-            })
-        })
-        .transpose()?;
+    let n = o.object("native_witnesses")?;
+    let placement = n.object("placement")?;
+    let native_witnesses = NativeWitnesses {
+        rows: n.uint("rows")?,
+        bound: n.uint("bound")?,
+        unbound: n.uint("unbound")?,
+        pending: n.uint("pending")?,
+        integrity: n.uint("integrity")?,
+        unbound_reasons: n.u64_map("unbound_reasons")?,
+        placement: Placement {
+            edge: placement.uint("edge")?,
+            module: placement.uint("module")?,
+            ambiguous: placement.uint("ambiguous")?,
+            unresolved: placement.uint("unresolved")?,
+        },
+        unbound_images: n.uint("unbound_images")?,
+        unbound_images_saturated: n.boolean("unbound_images_saturated")?,
+        identity_unavailable: n.uint("identity_unavailable")?,
+        identity_budget_exhausted: n.boolean("identity_budget_exhausted")?,
+    };
     Ok(Observation {
         started_ns: o.uint("started_ns")?,
         ended_ns: o.uint("ended_ns")?,
@@ -506,26 +441,8 @@ pub(super) fn parse_budgets(o: &Object<'_>) -> Result<Budgets> {
     let c = o.object("counters")?;
     let s = o.object("semantic_state")?;
     let r = o.object("retained_history")?;
-    let inventory_endpoints = o
-        .optional_object("inventory_endpoints", false)?
-        .map(|b| {
-            Ok::<_, anyhow::Error>(InventoryEndpoints {
-                limit: b.uint("limit")?,
-                occupied: b.uint("occupied")?,
-                refused: if b.fields.contains_key("refused") {
-                    Some(b.uint("refused")?)
-                } else {
-                    None
-                },
-            })
-        })
-        .transpose()?;
-    let inventory_attach_modules = o
-        .optional_object("inventory_attach_modules", false)?
-        .map(|b| parse_budget(&b))
-        .transpose()?;
     let native_preadmission = o
-        .optional_object("native_preadmission", true)?
+        .object_null("native_preadmission")?
         .map(|b| {
             Ok::<_, anyhow::Error>(Preadmission {
                 limit: b.uint("limit")?,
@@ -540,8 +457,8 @@ pub(super) fn parse_budgets(o: &Object<'_>) -> Result<Budgets> {
         modules: parse_budget(&o.object("modules")?)?,
         edges: parse_budget(&o.object("edges")?)?,
         endpoints: parse_budget(&o.object("endpoints")?)?,
-        inventory_endpoints,
-        inventory_attach_modules,
+        inventory_endpoints: parse_budget(&o.object("inventory_endpoints")?)?,
+        inventory_attach_modules: parse_budget(&o.object("inventory_attach_modules")?)?,
         counters: Counters {
             cap: c.uint("cap")?,
             observed_edges: c.uint("observed_edges")?,

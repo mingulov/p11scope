@@ -45,7 +45,6 @@ SCHEMA_COVERAGE = {
         "inventory-diff-some.json",
         "inventory-diff-mixed.json",
         "inventory-diff-mixed-reversed.json",
-        "inventory-diff-legacy-coverage.json",
     ]),
     "observed-profile-v3.schema.json": ("pairs", [
         "profile-none.json",
@@ -226,8 +225,8 @@ class NullablePairsTests(unittest.TestCase):
 
     def test_diff_limitations_enum_matches_documented_vocabulary(self):
         # The delivered diff schema enumerates every limitation code
-        # the renderer can emit (8 always + 3 input-dependent + 2
-        # sided pre_fold, per the versioned doc).
+        # the renderer can emit (8 always + 3 input-dependent,
+        # per the versioned doc).
         schema = json.loads(self.schema_path(
             "inventory-diff-v1.schema.json").read_text(encoding="utf-8"))
         enum = schema["properties"]["limitations"]["items"]["enum"]
@@ -245,8 +244,6 @@ class NullablePairsTests(unittest.TestCase):
                 "unknown_clock_basis",
                 "unknown_clock_unit",
                 "unknown_start_time_unit",
-                "pre_fold_before",
-                "pre_fold_after",
             })
 
     def test_section_pairs_validate(self):

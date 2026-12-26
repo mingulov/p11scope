@@ -11,26 +11,18 @@ See the [operator examples](../usage.md#offline-inventory-comparison).
 ## Input and compatibility
 
 Each input must be one UTF-8 JSON object with exact schema ID
-`p11scope/inventory/v1`. It must contain `scope`, `clock`, `observation`,
-`budgets`, `callers`, `modules`, `edges`, `gaps`, and `gaps_suppressed`, with
-their required inventory v1 fields. Profiles and inventory-event JSONL are
-unsupported. Duplicate object keys, trailing documents, malformed required
-fields, invalid numeric types or overflow, duplicate caller/module IDs,
-duplicate caller/module edge pairs, and dangling non-null references fail,
-except a current-era gap caller link in `c`-label shape naming a retired
-caller, which drops to null and counts as `gap_links_dropped` (below).
-A non-null SHA-256 must be 64 ASCII hex digits; output normalizes lowercase.
+`p11scope/inventory/v1`, in the shape the current inventory writes. A key the
+writer always writes must be present, also when its value is null; a missing
+one refuses the file with "missing required field". Profiles and
+inventory-event JSONL are unsupported. Duplicate object keys, trailing
+documents, malformed required fields, invalid numeric types or overflow,
+duplicate caller/module IDs, duplicate caller/module edge pairs, and dangling
+non-null references fail. A non-null SHA-256 must be 64 ASCII hex digits;
+output normalizes lowercase.
 
-Legacy additive omissions are accepted: `pid_namespace`; observation `lane`,
-`settlement`, `retirement`, `attach`, `lifecycle`, and `native_witnesses`;
-admission `history`; module `unbound_use`; mapping `evidence`; entries
-`coverage`; edge `mechanisms` and `operations`; and budget
-`inventory_endpoints`, `inventory_attach_modules`, and `native_preadmission`.
-An absent `inventory_endpoints.refused` stays unknown. Missing `gaps[].repeats`
-defaults to 1; a present repeat count must be positive. Missing coverage stays
-unknown. Required nullable fields must still be present; null never becomes
-a synthetic zero. Absent supported optional facts serialize as null in the
-report, except the repeat default.
+Only the live lane writes observation `lane`, `settlement`, `retirement`,
+`attach` and `lifecycle`; absent ones serialize as null in the report.
+A present repeat count must be positive. Null never becomes a synthetic zero.
 
 Unknown additive fields, including their subtrees, consume the same parsing
 limits but are ignored and never copied through. Known optional fields are
@@ -76,7 +68,7 @@ must preserve large integer values rather than rounding through floating point.
 | `limitations` | Sorted, duplicate-free interpretation codes |
 
 Each snapshot has `scope`, `clock`, `observation`, `pid_namespace`,
-`scope_completeness`, `reported_gaps`, `suppressed_gaps`, `gap_links_dropped`,
+`scope_completeness`, `reported_gaps`, `suppressed_gaps`,
 `refusals`, `budgets`, `loss_evidence`, `gaps`, and `evidence`. Input filenames are not report fields.
 
 `clock` has `basis` and `unit`. `observation` has `started_ns`, `ended_ns`,
@@ -91,7 +83,7 @@ supported inventory fields:
   `unbound_reasons` (reason-to-count object), and `placement` with `edge`,
   `module`, `ambiguous`, `unresolved` counts.
 
-`pid_namespace` is null or `{observer, kernel_pids, proc_pids}`.
+`pid_namespace` is `{observer, kernel_pids, proc_pids}`.
 `scope_completeness` is always `unknown`, even when no gaps were reported.
 `reported_gaps` counts gap records; `suppressed_gaps` retains
 `gaps_suppressed`. A gap can report an admission transition, so gap count
@@ -100,13 +92,13 @@ alone does not measure loss or completeness.
 `refusals` has `reported_budget_gaps` (gap records with non-null budget)
 and `budget_counters`: `callers`, `modules`, `edges`, `endpoints`,
 `semantic_state`, `inventory_endpoints`, `inventory_attach_modules`,
-`native_preadmission`. Missing optional counters are null, not zero.
+`native_preadmission`. The last is null without a live capture, not zero.
 `loss_evidence` has `lifecycle` and `native_witnesses`, retaining the same
 objects as `observation` for direct access to loss/settlement evidence.
 
-`budgets` retains `callers`, `modules`, `edges`, `endpoints`, and nullable
-`inventory_attach_modules`, each `{limit, occupied, refused}`; nullable
-`inventory_endpoints` with `{limit, occupied, refused}` (nullable `refused`);
+`budgets` retains `callers`, `modules`, `edges`, `endpoints`,
+`inventory_endpoints` and `inventory_attach_modules`, each
+`{limit, occupied, refused}`;
 `counters` with `{cap, observed_edges, saturated_edges}`; `semantic_state`
 with `{limit, occupied, status, unknown_edges, refused}`; `retained_history`
 with `{limit, retained, suppressed}`; and nullable `native_preadmission`
@@ -114,10 +106,7 @@ with `{limit, occupied, refused, pruned}`.
 
 Each gap has `caller`, `module`, `pid`, `subject`, `reason`, `budget`, and
 `repeats`. References and `pid` may be null; `budget` is null or
-`{resource, limit, requested}`. References resolve in that snapshot's pools,
-except a gap caller link naming a retired (folded-away) caller label, which
-drops to null and counts in the snapshot's `gap_links_dropped`; gap module
-links and edge links stay strict.
+`{resource, limit, requested}`. References resolve in that snapshot's pools.
 
 ## Evidence pools and references
 
@@ -143,24 +132,22 @@ are excluded from the output; indexes are report-local value references.
 | Caller `image.exe` | `dev`, `ino`, `mtime_secs`, `mtime_nanos`, nullable `path` |
 | Module | `paths`, `identity`, `admission`, `lifecycle`, `unloaded_observed`, nullable `unbound_use` |
 | Module `identity` | `device` with `{major, minor}`, `inode`, nullable `sha256`, nullable `build_id`, nullable `source` |
-| Module `admission` | `state`, nullable `class`, nullable `endpoints`, `reasons`, `note`, nullable `history` |
+| Module `admission` | `state`, nullable `class`, nullable `endpoints`, `reasons`, `note`, `history` |
 | Admission history element | `from`, `to`, `at_ns` |
-| Module `unbound_use` | `first_ns`, `rows`, `reasons` (reason-to-count object), `entries` (folded entry-count lower bound; 0 when the capture predates it) |
-| Edge | Caller ref `caller`, module ref `module`, `mapping`, `entries`, nullable `coverage`, `semantics` |
-| Edge `mapping` | `state`, nullable `evidence`, nullable `reason`, `first_seen_ns`, `last_seen_ns`, `interruptions` |
+| Module `unbound_use` | `first_ns`, `rows`, `reasons` (reason-to-count object), `entries` (folded entry-count lower bound) |
+| Edge | Caller ref `caller`, module ref `module`, `mapping`, `entries`, `coverage`, `semantics` |
+| Edge `mapping` | `state`, `evidence`, nullable `reason`, `first_seen_ns`, `last_seen_ns`, `interruptions` |
 | Edge `entries` | `count`, `saturated`, `cap`, nullable `first_seen_ns`, nullable `last_seen_ns`, `in_flight`, `observation` |
 | Edge `coverage` | `state`, nullable `since_ns`, nullable `until_ns`, nullable `first_ns`, nullable `lossy`, nullable `reason`, nullable `detail` |
 
 All labels serialize as strings, including unknown labels; no `known` boolean
 is emitted. Module paths and admission reasons are sorted and duplicate-free.
-Detailed mechanism/operation fields are validated as supported input when
-present but are not included in report pools or compared. Additive load-instance
-and semantic-edge records are likewise not analysed or distributed across
+Detailed mechanism/operation fields are validated as input but are not
+included in report pools or compared. Load-instance and semantic-edge records are likewise not analysed or distributed across
 physical edges. Each original edge's count remains separate.
-The additive `instances[]` and `semantic_edges[]` arrays, and their instance
+The `instances[]` and `semantic_edges[]` arrays, and their instance
 budgets, do not change this physical comparison or its
-`semantic_details_not_compared` disclosure. Inputs without these arrays remain
-compatible with inputs carrying them. The parser still charges their complete
+`semantic_details_not_compared` disclosure. The parser still charges their complete
 bytes, nesting depth and JSON values against input limits; ignoring their
 comparison meaning does not bypass resource limits. Capture-local `iN` values
 are never matched across captures.
@@ -242,12 +229,7 @@ Every report includes `absence_is_not_removal`,
 `host_boot_continuity_unknown`, `physical_continuity_unknown`,
 `process_continuity_unknown`, `scope_completeness_unknown`, and
 `semantic_details_not_compared`. Inputs may add `unknown_clock_basis`,
-`unknown_clock_unit`, and `unknown_start_time_unit`. A mixed-era comparison —
-one side predating the departed-caller fold (no `departed_use` key on any
-module and no `budgets.callers.retired_with_calls` counter) against a current
-side — adds `pre_fold_before` or `pre_fold_after`, naming the older side; the
-folded group itself keeps its `departed_use` row change.
-
+`unknown_clock_unit`, and `unknown_start_time_unit`. 
 Recognized snapshot time is `CLOCK_MONOTONIC` in `ns`; caller start time
 uses `clock_ticks_since_boot`. Unknown units retain raw numbers and the
 corresponding limitation; `_ns` field names do not authorize conversion.

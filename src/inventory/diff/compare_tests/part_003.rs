@@ -508,13 +508,10 @@ fn native_semantic_resource_budgets_do_not_change_physical_diff() {
     }
 }
 
-/// A pre-fold inventory: the steady caller and the exited churn
-/// caller are both live rows on the shared module, with no fold
-/// markers anywhere.
-fn mixed_version_before() -> Value {
-    let mut v = legacy_document();
-    assert!(v.pointer("/modules/0/departed_use").is_none());
-    assert!(v.pointer("/budgets/callers/retired_with_calls").is_none());
+/// The steady caller and the exited churn caller, both live rows on
+/// the shared module.
+fn folded_before() -> Value {
+    let mut v = document();
     let mut churn = v["callers"][0].clone();
     churn["id"] = json!("c1");
     churn["pid"] = json!(4300);
@@ -530,14 +527,12 @@ fn mixed_version_before() -> Value {
     v
 }
 
-/// The same workload folded by a current inventory: the churn caller
-/// left live rows for `departed_use`, with the fold markers a
-/// current writer always emits.
-fn mixed_version_after() -> Value {
-    let mut v = mixed_version_before();
+/// The same workload after the churn caller left the live rows for
+/// `departed_use`.
+fn folded_after() -> Value {
+    let mut v = folded_before();
     v["callers"] = json!([v["callers"][0].clone()]);
     v["edges"] = json!([v["edges"][0].clone()]);
-    v["budgets"]["callers"]["retired_with_calls"] = json!(1);
     v["modules"][0]["departed_use"] = departed_use_json(
         1,
         1,
@@ -570,45 +565,15 @@ fn current_inventory_self_diff_is_empty() {
     assert!(report.module_path_changes.is_empty(), "path diff changed");
 }
 
-fn rendered(report: &model::DiffReport) -> Vec<String> {
-    let mut verbose = Vec::new();
-    render_text(report, &mut verbose).unwrap();
-    let mut concise = Vec::new();
-    render_concise(report, &mut concise).unwrap();
-    vec![
-        String::from_utf8(verbose).unwrap(),
-        String::from_utf8(concise).unwrap(),
-    ]
-}
-
-/// A pre-fold input compared against a folded current input names
-/// the sided fold limitation, keeps the folded group present
-/// on both sides, and leaves the other group on the shared module
-/// unchanged — in both directions, with the full Note sentence pinned.
+/// A group live on one side and folded on the other stays present on
+/// both, names the fold, and marks no other group on the shared module,
+/// in both directions.
 #[test]
-fn mixed_version_fold_marks_only_the_folded_group() {
-    let before = mixed_version_before();
-    let after = mixed_version_after();
-    for (left, right, code, note) in [
-        (
-            &before,
-            &after,
-            "pre_fold_before",
-            "the before input predates the departed-caller fold (v0.7.1 or older): exited callers are live rows in the before input and folded aggregates in the after input; `caller_population`/`content_presence`/`departed_use` changes on the folded group may be format only, and groups may read removed when folded identities were dropped.",
-        ),
-        (
-            &after,
-            &before,
-            "pre_fold_after",
-            "the after input predates the departed-caller fold (v0.7.1 or older): exited callers are live rows in the after input and folded aggregates in the before input; `caller_population`/`content_presence`/`departed_use` changes on the folded group may be format only, and groups may read removed when folded identities were dropped.",
-        ),
-    ] {
+fn a_folded_group_marks_only_itself() {
+    let before = folded_before();
+    let after = folded_after();
+    for (left, right) in [(&before, &after), (&after, &before)] {
         let report = compare(&snapshot(left), &snapshot(right));
-        assert!(
-            report.limitations.contains(&code.to_owned()),
-            "mixed versions name the older side: {:?}",
-            report.limitations
-        );
         assert_eq!(report.summary.application_groups_compared, 2);
         assert_eq!(
             report.application_changes.len(),
@@ -630,60 +595,11 @@ fn mixed_version_fold_marks_only_the_folded_group() {
             change.changes,
             vec!["caller_population", "content_presence", "departed_use"]
         );
-        assert!(
-            !report
-                .application_changes
-                .iter()
-                .any(|row| row.presence != Presence::Both),
-            "no group reads added or removed"
-        );
         assert_eq!(report.module_contents.len(), 1);
         assert!(
             report.module_contents[0].changes.is_empty(),
-            "the module facet ignores the format-only fold: {:?}",
+            "the module facet ignores the fold: {:?}",
             report.module_contents[0].changes
-        );
-        for output in rendered(&report) {
-            // The text renderer hard-wraps at 80 columns, mid-word, so
-            // both sides drop all whitespace before comparing; any word
-            // change still fails.
-            let flat: String = output.split_whitespace().collect();
-            let want: String = format!("Note: {note}").split_whitespace().collect();
-            assert!(
-                flat.contains(&want),
-                "both renderings carry the full fold note: {output}"
-            );
-        }
-    }
-}
-
-/// A dropped gap link is named in the report evidence and in verbose
-/// text, not just nulled: the count rides both sides' summaries.
-#[test]
-fn dropped_gap_links_render_their_count() {
-    let mut v = document();
-    v["gaps"][0]["caller"] = json!("c99");
-    let side = snapshot(&v);
-    assert_eq!(side.gap_links_dropped, 1);
-    let report = compare(&side, &side);
-    assert_eq!(report.before.gap_links_dropped, 1);
-    assert_eq!(report.after.gap_links_dropped, 1);
-    let wire = serde_json::to_value(&report).unwrap();
-    assert_eq!(wire["before"]["gap_links_dropped"], 1);
-    assert_eq!(wire["after"]["gap_links_dropped"], 1);
-    let outputs = rendered(&report);
-    assert!(
-        outputs[0].contains("Dropped gap subject links 1"),
-        "verbose text names the dropped link: {}",
-        outputs[0]
-    );
-    let clean = snapshot(&document());
-    assert_eq!(clean.gap_links_dropped, 0);
-    let report = compare(&clean, &clean);
-    for output in rendered(&report) {
-        assert!(
-            !output.contains("Dropped gap subject links"),
-            "no dropped-link line at zero: {output}"
         );
     }
 }

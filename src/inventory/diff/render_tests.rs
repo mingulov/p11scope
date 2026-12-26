@@ -232,19 +232,12 @@ fn quiet_witnessed_pending_and_missing_coverage_have_distinct_honest_meanings() 
             "pending_first_use",
         ),
         (Some("future_coverage"), None, "Coverage unknown"),
-        (None, None, "Coverage unknown"),
     ] {
         let before = document();
         let mut after = before.clone();
         after["modules"][0]["paths"] = json!(["/changed/m0.so"]);
         after["edges"][0]["entries"]["coverage"]["state"] = json!(state);
         after["edges"][0]["entries"]["coverage"]["reason"] = json!(reason);
-        if state.is_none() {
-            after["edges"][0]["entries"]
-                .as_object_mut()
-                .unwrap()
-                .remove("coverage");
-        }
         let output = text(&report(&before, &after));
         assert!(output.contains(expected), "{state:?}: {output}");
         assert!(
@@ -423,7 +416,9 @@ fn module_evidence_states_folded_unbound_entries() {
     let mut before = document();
     before["modules"][0]["unbound_use"] = json!({
         "first_ns": 111, "rows": 1,
-        "reasons": {"before_admission": 1}, "entries": 10
+        "reasons": {"before_admission": 1}, "entries": 10,
+        "images": 1, "images_saturated": false,
+        "pids": [], "pids_dropped": 0, "executables": []
     });
     let mut after = before.clone();
     after["modules"][0]["unbound_use"]["entries"] = json!(25);

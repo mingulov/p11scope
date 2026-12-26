@@ -102,10 +102,8 @@ pub(super) fn caller_keys(c: &input::Caller) -> Vec<Vec<u8>> {
 /// An ended program is compared by its own identity instead.
 pub(super) fn module_keys(m: &input::Module) -> Vec<Vec<u8>> {
     let mut full = module_evidence(m);
-    if let Some(h) = &mut full.admission.history {
-        for a in h {
-            a.at_ns = 0;
-        }
+    for a in &mut full.admission.history {
+        a.at_ns = 0;
     }
     vec![
         encoded(&full.identity),
@@ -129,13 +127,14 @@ pub(super) fn edge_keys(e: &input::Edge) -> Vec<Vec<u8>> {
     entries.first_seen_ns = None;
     entries.last_seen_ns = None;
     let mut coverage = e.coverage.clone();
-    if let Some(c) = &mut coverage {
-        c.since_ns = None;
-        c.first_ns = None;
-        // Until when a row was counted is a time like the others; a watch
-        // that ended differs from one that goes on.
-        c.until_ns = c.until_ns.filter(|_| c.state.raw != "counted").map(|_| 0);
-    }
+    coverage.since_ns = None;
+    coverage.first_ns = None;
+    // Until when a row was counted is a time like the others; a watch that
+    // ended differs from one that goes on.
+    coverage.until_ns = coverage
+        .until_ns
+        .filter(|_| coverage.state.raw != "counted")
+        .map(|_| 0);
     vec![
         encoded(&mapping),
         encoded(&entries),

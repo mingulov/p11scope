@@ -2,7 +2,6 @@ use super::{
     compare::compare,
     input::{self, Snapshot},
     model::{self, Presence, Side, UnresolvedKind},
-    render::{render_concise, render_text},
 };
 use serde_json::{Value, json};
 
@@ -20,23 +19,7 @@ fn app_path<'a>(r: &'a model::DiffReport, a: &model::ApplicationChange) -> &'a s
 }
 
 const FIXTURE: &[u8] = include_bytes!("../../../../tests/fixtures/inventory-diff/scan-current.json");
-/// The fixture content declared as a current inventory: a current
-/// writer always emits the `departed_use` key (null when nothing
-/// folded) and `budgets.callers.fold.retired_with_calls`, so without
-/// these markers every same-version test below would read as
-/// mixed-version. Mixed-version tests use [`legacy_document`].
 fn document() -> Value {
-    let mut v: Value = serde_json::from_slice(FIXTURE).unwrap();
-    v["budgets"]["callers"]["retired_with_calls"] = json!(0);
-    for module in v["modules"].as_array_mut().unwrap() {
-        module["departed_use"] = Value::Null;
-    }
-    v
-}
-/// The same content in its pre-fold shape: no `departed_use` key on
-/// any module and no `budgets.callers.fold.retired_with_calls`, like a
-/// v0.7.1 inventory.
-fn legacy_document() -> Value {
     serde_json::from_slice(FIXTURE).unwrap()
 }
 fn snapshot(v: &Value) -> Snapshot {
@@ -69,7 +52,7 @@ fn empty() -> Snapshot {
 fn counted(s: &mut Snapshot, count: u64, lossy: bool) {
     s.edges[0].entries.count = count;
     s.edges[0].entries.observation = label("observed", true);
-    s.edges[0].coverage = Some(input::Coverage {
+    s.edges[0].coverage = input::Coverage {
         state: label("counted", true),
         since_ns: Some(110),
         until_ns: None,
@@ -77,7 +60,7 @@ fn counted(s: &mut Snapshot, count: u64, lossy: bool) {
         lossy: Some(lossy),
         reason: None,
         detail: None,
-    });
+    };
 }
 
 #[test]
@@ -395,7 +378,6 @@ fn independent_counts_are_preserved_without_subtraction() {
 fn coverage_missing_witnessed_lossy_pending_and_saturation_stay_distinct() {
     let before = base();
     for variant in [
-        "missing",
         "witnessed",
         "counted_lossy",
         "pending_first_use",
@@ -405,9 +387,8 @@ fn coverage_missing_witnessed_lossy_pending_and_saturation_stay_distinct() {
     ] {
         let mut after = before.clone();
         match variant {
-            "missing" => after.edges[0].coverage = None,
             "witnessed" => {
-                let c = after.edges[0].coverage.as_mut().unwrap();
+                let c = &mut after.edges[0].coverage;
                 c.state = label("witnessed", true);
                 c.first_ns = Some(123);
                 c.reason = None;
@@ -416,7 +397,7 @@ fn coverage_missing_witnessed_lossy_pending_and_saturation_stay_distinct() {
             }
             "counted_lossy" => counted(&mut after, 24, true),
             "pending_first_use" => {
-                let c = after.edges[0].coverage.as_mut().unwrap();
+                let c = &mut after.edges[0].coverage;
                 c.reason = Some(label("pending_first_use", true));
             }
             "saturated" => {
@@ -424,10 +405,10 @@ fn coverage_missing_witnessed_lossy_pending_and_saturation_stay_distinct() {
                 after.edges[0].entries.saturated = true;
             }
             "future_coverage" => {
-                after.edges[0].coverage.as_mut().unwrap().state = label("future_coverage", false);
+                after.edges[0].coverage.state = label("future_coverage", false);
             }
             _ => {
-                let c = after.edges[0].coverage.as_mut().unwrap();
+                let c = &mut after.edges[0].coverage;
                 c.state = label("watched_no_use", true);
                 c.since_ns = Some(110);
                 c.until_ns = Some(190);
@@ -460,10 +441,6 @@ fn root_evidence_is_preserved_and_gap_references_are_resolved() {
     v["observation"]["lifecycle"] =
         json!({"records":3,"ring_loss":2,"malformed":1,"failed_quanta":1,"recovery_rescans":1});
     v["observation"]["native_witnesses"]["integrity"] = json!(4);
-    v["budgets"]["inventory_endpoints"]
-        .as_object_mut()
-        .unwrap()
-        .remove("refused");
     let s = snapshot(&v);
     let report = compare(&s, &s);
     let side = &report.before;
@@ -479,16 +456,10 @@ fn root_evidence_is_preserved_and_gap_references_are_resolved() {
         ),
         (1, 7, 1)
     );
-    assert_eq!(side.refusals.budget_counters["inventory_endpoints"], None);
+    assert_eq!(side.refusals.budget_counters["inventory_endpoints"], Some(0));
+    assert_eq!(side.refusals.budget_counters["native_preadmission"], None);
     assert_eq!(side.loss_evidence.lifecycle.as_ref().unwrap().ring_loss, 2);
-    assert_eq!(
-        side.loss_evidence
-            .native_witnesses
-            .as_ref()
-            .unwrap()
-            .integrity,
-        4
-    );
+    assert_eq!(side.loss_evidence.native_witnesses.integrity, 4);
     let gap = &side.gaps[0];
     assert_eq!(gap.repeats, 9);
     assert_eq!(caller_fact(side, gap.caller.unwrap()).pid, 4242);
@@ -563,11 +534,11 @@ fn swapping_counts_between_known_observations_is_detected() {
 fn changing_only_times_and_local_incarnations_is_not_an_application_change() {
     let mut before = base();
     counted(&mut before, 128, false);
-    before.modules[0].admission.history = Some(vec![input::AdmissionChange {
+    before.modules[0].admission.history = vec![input::AdmissionChange {
         from: label("refused", true),
         to: label("admitted", true),
         at_ns: 111,
-    }]);
+    }];
     before.modules[0].unbound_use = Some(input::UnboundUse {
         first_ns: 111,
         rows: 2,
@@ -612,7 +583,7 @@ fn changing_only_times_and_local_incarnations_is_not_an_application_change() {
     after.callers[0].incarnation = 900;
     after.callers[0].image.task_cookie = Some(42);
     after.callers[0].image.exec_id = Some(8);
-    after.modules[0].admission.history.as_mut().unwrap()[0].at_ns = 11000;
+    after.modules[0].admission.history[0].at_ns = 11000;
     let unbound = after.modules[0].unbound_use.as_mut().unwrap();
     unbound.first_ns = 11000;
     for pid in &mut unbound.pids {
@@ -632,7 +603,7 @@ fn changing_only_times_and_local_incarnations_is_not_an_application_change() {
     after.edges[0].mapping.last_seen_ns = 19000;
     after.edges[0].entries.first_seen_ns = Some(11000);
     after.edges[0].entries.last_seen_ns = Some(19000);
-    after.edges[0].coverage.as_mut().unwrap().since_ns = Some(10100);
+    after.edges[0].coverage.since_ns = Some(10100);
     let report = compare(&before, &after);
     assert!(report.application_changes.is_empty());
     assert!(report.module_contents[0].changes.is_empty());
@@ -670,7 +641,7 @@ fn normalized_evidence_fields_produce_sorted_reason_codes() {
             "mapping" => after.edges[0].mapping.state = label("uncertain", true),
             "lifecycle" => after.callers[0].lifecycle = label("exited", true),
             "coverage" => {
-                after.edges[0].coverage.as_mut().unwrap().reason = Some(label("loss", true))
+                after.edges[0].coverage.reason = Some(label("loss", true))
             }
             "entries" => after.edges[0].entries.count = 17,
             _ => after.edges[0].semantics = label("observed", true),

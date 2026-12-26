@@ -44,6 +44,9 @@ versioned separately and are opaque, exact dispatch keys.
 - When a stop with `--provider-info` or `--key-sizes` used up its time, the
   last rows about libraries, tokens and key sizes could be missing from the
   inventory without a word. They are now taken before the report ends.
+- Ctrl-C right after the first scan of an `inventory` could give an empty
+  report when results were still being put together, though the scan was
+  finished. The programs and libraries it found are now shown.
 - A program that carries its own PKCS#11 function table, has a fixed address
   and was linked with `-z noseparate-code` showed no calls, because the table
   lies beside the code and was not looked for there. 0.8.2 has this fault too.

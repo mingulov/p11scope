@@ -622,9 +622,7 @@
         #[test]
         fn dispose_error_keeps_block_and_first_error() {
             let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[Poll::Pending]);
-            driver.pending_on_collect = true;
-            driver.stop_after_poll = Some(1);
+            let mut driver = Driver::stopped_before_second_apply(&log);
             let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
             let run = outcome.retained.as_ref().unwrap();
             assert_eq!(run.block, Some(RetainedBlock::Collected));

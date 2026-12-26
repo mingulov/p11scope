@@ -136,8 +136,9 @@ impl Driver {
         assert!(outcome.zero_pass.is_none());
         let retained = outcome.retained.as_ref().expect("the same run is retained");
         assert_eq!(retained.discarded_collections, 0);
-        assert!(retained.host_stopped);
-        assert_eq!(self.host_stops, 1, "the F9 gate remains once-only");
+        let waits = retained_completion_tests::first_pass_waits(outcome);
+        assert_eq!(retained.host_stopped, !waits);
+        assert_eq!(self.host_stops, usize::from(!waits), "stopped at most once");
         assert_eq!(self.suspended, 1);
         assert_eq!(self.legacy_stops, 0, "no fresh semantic terminal sequence");
         assert_eq!(self.legacy_commits, 0, "no legacy terminal publication");

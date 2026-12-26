@@ -137,63 +137,41 @@
             assert_eq!(gap_subjects(&log), [format!("gap:{ZERO_PASS_GAP_SUBJECT}")]);
         }
 
-        // C1: an unapplied collection on the retained path is still
-        // discarded, then the zero-pass gap accounts it — while the
-        // synchronous zero-pass stop keeps its collection scan-only
-        // instead (P1-2). The twin below pins that divergence: the
-        // retained path needs its own lifecycle design for a kept pass.
+        // A stop finds the finished first pass behind a publication that still
+        // waits: the pass is shown like the one no publication held up.
         #[test]
-        fn retained_block_c1_discards_while_sync_keeps_scan_only() {
+        fn a_first_pass_behind_a_waiting_publication_is_shown_after_a_stop() {
             let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[Poll::Pending]);
+            let mut driver = Driver::new(&log, false, &[Poll::Pending, Poll::Pending]);
             driver.pending_on_collect = true;
             driver.stop_after_poll = Some(1);
             let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
             driver.assert_retained(&outcome);
-            assert!(error_text(&outcome).is_none());
-            let run = outcome.retained.as_ref().unwrap();
-            assert_eq!(run.block, Some(RetainedBlock::Collected));
-            let RetainedPass::Collected {
-                collected,
-                scan_now_ns,
-            } = &run.pass
-            else {
-                panic!("retain the exact unapplied collection");
-            };
-            assert!(*scan_now_ns > 0);
-            let CollectedPass::Legacy(Ok(catalog)) = collected else {
-                panic!("the original catalog must remain owned");
-            };
-            assert_eq!(catalog.processes.as_ptr() as usize, driver.collected_ptr);
+            assert_eq!(outcome.retained.as_ref().unwrap().block, None);
             assert_eq!((driver.scene.scans, driver.applies), (1, 0));
-            assert_eq!(driver.changes.len(), 1);
 
-            driver.arm_dispose(&[]);
             let now = Instant::now();
-            let outcome = slice(&mut driver, outcome, now, 1);
-            let run = outcome.retained.as_ref().unwrap();
-            assert_eq!(run.block, None);
-            assert!(matches!(
-                run.pass,
-                RetainedPass::Terminal {
-                    phase: RetainedTerminalPhase::ZeroPassGap,
-                }
-            ));
-            assert_eq!(run.discarded_collections, 1);
-            assert_eq!(driver.dispose_calls, 1);
-            assert_eq!(driver.applies, 0, "the collection is never applied");
-            assert_eq!(driver.changes.len(), 1, "no callback replays");
-
-            let outcome = pump_to_final(&mut driver, outcome, now, &mut publish);
+            let outcome = complete(&mut driver, outcome, now);
             assert!(error_text(&outcome).is_none());
-            let zero = outcome.zero_pass.unwrap();
-            assert_eq!(zero.cause, ZeroPassCause::OperatorStop);
-            assert_eq!(zero.discarded, 1);
-            assert_eq!(gap_subjects(&log), [format!("gap:{ZERO_PASS_GAP_SUBJECT}")]);
+            assert!(outcome.zero_pass.is_none(), "a shown pass is a pass");
+            assert_eq!(outcome.stopped.as_ref().unwrap().summary.passes, 1);
+            assert_eq!((driver.applies, driver.emissions), (1, 1));
+            assert_eq!(driver.host_stops, 1);
+            assert_eq!(
+                driver.changes[..4],
+                [false, false, false, driver.report_changed],
+                "two waits, the publication, then the pass itself"
+            );
+            assert_eq!(
+                gap_subjects(&log),
+                [format!("gap:{STOPPED_BEFORE_ATTACH_SUBJECT}")]
+            );
+            assert!(
+                !entries(&log).iter().any(|line| line == "extend[0,1]"),
+                "a list only, no hook"
+            );
 
-            // The synchronous twin keeps its collection scan-only
-            // instead of discarding: it publishes one pass and names
-            // stopped-before-attach, never the zero-pass gap.
+            // The twin without a waiting publication.
             let twin_log = Log::default();
             let mut twin = Driver::new(&twin_log, false, &[]);
             twin.stop_in_collector = true;
@@ -394,17 +372,15 @@
             );
         }
 
-        // Retained C1: a stop during a pending publication retains the
+        // Retained C1: a stop during a pending publication retains a later
         // unapplied collection, and disposal drops it. A provider
         // newcomer in that dropped catalog marks like the sync seam.
         #[test]
         fn retained_c1_discard_with_provider_newcomer_marks_unobserved_calls() {
             let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[Poll::Pending]);
-            driver.scene.joiner = Some((8, 800, 1));
+            let mut driver = Driver::stopped_before_second_apply(&log);
+            driver.scene.joiner = Some((8, 800, 2));
             driver.scene.joiner_tables = true;
-            driver.pending_on_collect = true;
-            driver.stop_after_poll = Some(1);
             let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
             driver.assert_retained(&outcome);
             let run = outcome.retained.as_ref().unwrap();
@@ -425,7 +401,7 @@
 
             let outcome = pump_to_final(&mut driver, outcome, now, &mut publish);
             assert!(error_text(&outcome).is_none());
-            assert_eq!(outcome.zero_pass.as_ref().unwrap().discarded, 1);
+            assert!(outcome.zero_pass.is_none(), "one pass is shown");
             assert!(
                 has_stop_discard_gap(&driver.scene),
                 "a provider newcomer dropped at retained disposal must mark: {:?}",

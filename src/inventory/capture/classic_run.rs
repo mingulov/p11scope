@@ -108,6 +108,38 @@ where
     }
 }
 
+/// Beside the rows of a first pass that a stop ended: its libraries and
+/// programs are shown, their calls were never counted. Only for a run with a
+/// native lane (a scan never counts), and only when there is something to show.
+pub(super) fn note_stopped_first_pass<Pin, D: PassDriver<Pin>>(
+    driver: &mut D,
+    collected: &CollectedPass,
+    cause: ZeroPassCause,
+    elapsed: Duration,
+) {
+    use crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::{Cancelled, Complete};
+    use scopekit_cgroup::walk::CollectionStop::OperatorStop;
+    let shown = match collected {
+        CollectedPass::Cgroup(Ok(collection)) => match collection.outcome() {
+            Complete => "completed collection applied scan-only: modules",
+            Cancelled(OperatorStop) if !collection.scan_only_observed().is_empty() => {
+                "partial collection applied scan-only: scanned modules"
+            }
+            _ => return,
+        },
+        CollectedPass::Cgroup(Err(_)) => return,
+        CollectedPass::Legacy(_) => "completed collection applied scan-only: modules",
+    };
+    driver.host().note_scope_gap(
+        STOPPED_BEFORE_ATTACH_SUBJECT.into(),
+        format!(
+            "{} ({} elapsed); the {shown} and callers shown, counts not attached",
+            ZeroPassStop::cause_event(cause, true),
+            elapsed_secs_2dp(elapsed),
+        ),
+    );
+}
+
 pub(crate) fn run_classic_finalizing<Pin, D, L>(
     driver: &mut D,
     mut lane: Option<NativeLane<L>>,
@@ -364,134 +396,45 @@ where
                         }
                     }
                 }
-                // P1-2: the stop landed during this pass's collection on
-                // a run with no completed pass yet. The completed
-                // collection still applies — scan-only, below — instead
-                // of discarding into an empty view.
-                let mut stopped_before_apply: Option<ZeroPassCause> = None;
-                if control.is_none()
-                    && let Some(cause) = clock.stop_cause()
+                let stopped = clock.stop_cause();
+                if let Some(cause) = stopped
+                    && passes > 0
+                    && control.is_none()
                 {
-                    if passes == 0 {
-                        // Owner rule 2026-11-09: a completed collection is
-                        // scan-valid data (modules + callers shown, counts
-                        // never attached). Attaching after the stop stays
-                        // blocked (F9): the pass applies through
-                        // ScanOnlyIdentity, the host gates right after
-                        // apply (stopped_in_apply), the stopped native
-                        // half stages no new extension, and the loop
-                        // breaks after this pass publishes.
-                        stop_cause.get_or_insert(cause);
-                        stopped_before_apply = Some(cause);
-                    } else {
-                        // The ordinary trailing discard: results exist, so
-                        // the stopped pass stays silent. The diagnostic
-                        // counts discards only when no pass completed, and
-                        // the dropped catalog's unadmitted provider
-                        // newcomers leave a named gap.
-                        stop_cause.get_or_insert(cause);
-                        discarded_collections += 1;
-                        driver.host().note_discarded_collection(&collected);
-                        driver.host().stop_coordinator();
-                        stop_latched = true;
-                        break;
-                    }
+                    // Results exist, so the stopped pass stays silent; what
+                    // only its catalog knew leaves a named gap.
+                    stop_cause.get_or_insert(cause);
+                    discarded_collections += 1;
+                    driver.host().note_discarded_collection(&collected);
+                    driver.host().stop_coordinator();
+                    stop_latched = true;
+                    break;
                 }
-                // The cgroup twin of P1-2 (owner rule 2026-11-09): the
-                // stop landed during (deadline, decoupled for pass 0) or
-                // just after (any stop) pass 0's collection, which
-                // completed. The completed collection still applies
-                // below instead of discarding into an empty view, with
-                // the same stopped-before-attach marker on a live lane.
-                // Attaching after the stop stays blocked: the cgroup
-                // commit hooks already refuse extension past a latched
-                // stop, and the run breaks after this pass publishes.
-                // Any other cancelled collection keeps today's path (no
-                // marker here; the transaction gap names it at commit).
-                if control.is_some()
-                    && passes == 0
-                    && let Some(cause) = clock.stop_cause()
-                    && matches!(
-                        &collected,
-                        CollectedPass::Cgroup(Ok(collection))
-                            if collection.outcome()
-                                == crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Complete
-                    )
-                {
+                // Owner rule 2026-11-09: a stop during the first pass still
+                // shows what that pass found, as a list. Nothing attaches
+                // after a stop (F9): the pass goes in without identities, the
+                // stopped native half and the cgroup commit extend nothing,
+                // and the run ends once this pass is published.
+                let first_stop = stopped.filter(|_| passes == 0);
+                if let Some(cause) = first_stop {
                     stop_cause.get_or_insert(cause);
                     if lane.is_some() {
-                        driver.host().note_scope_gap(
-                            STOPPED_BEFORE_ATTACH_SUBJECT.into(),
-                            format!(
-                                "{} ({} elapsed); the completed collection applied scan-only: \
-                                 modules and callers shown, counts not attached",
-                                ZeroPassStop::cause_event(cause, true),
-                                elapsed_secs_2dp(crate::clock::elapsed(&loop_start)),
-                            ),
+                        note_stopped_first_pass(
+                            driver,
+                            &collected,
+                            cause,
+                            crate::clock::elapsed(&loop_start),
                         );
                     }
                 }
-                // Data-always scan-only: an operator
-                // stop during pass-0's collection still publishes the
-                // members scanned so far. The commit below takes the
-                // scan-only path (no permits, no attach); a live lane
-                // names stopped-before-attach beside the rows. An empty
-                // partial (nothing scanned) keeps today's path above.
-                if control.is_some()
-                    && passes == 0
-                    && let Some(cause) = clock.stop_cause()
-                    && matches!(
-                        &collected,
-                        CollectedPass::Cgroup(Ok(collection))
-                            if collection.outcome()
-                                == crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
-                                    scopekit_cgroup::walk::CollectionStop::OperatorStop,
-                                )
-                                && !collection.scan_only_observed().is_empty()
-                    )
-                {
-                    stop_cause.get_or_insert(cause);
-                    if lane.is_some() {
-                        driver.host().note_scope_gap(
-                            STOPPED_BEFORE_ATTACH_SUBJECT.into(),
-                            format!(
-                                "{} ({} elapsed); the partial collection applied scan-only: \
-                                 scanned modules and callers shown, counts not attached",
-                                ZeroPassStop::cause_event(cause, true),
-                                elapsed_secs_2dp(crate::clock::elapsed(&loop_start)),
-                            ),
-                        );
+                let mut report = match lane.as_mut() {
+                    Some(lane) if control.is_some() || first_stop.is_none() => {
+                        // Probes set since the last pass first: the scan
+                        // is set against them.
+                        lane.flush_tick_progress(driver.host());
+                        driver.apply(collected, lane.identity(), now)?
                     }
-                }
-                let mut report = if let Some(cause) = stopped_before_apply {
-                    // The kept pass-0 collection: scan-only, so no native
-                    // binding can stage from it (ScanOnlyIdentity yields
-                    // no images and no cookies). A live lane that never
-                    // attached names that in the gap beside the rows; a
-                    // scan run's pass needs no marker (it never attaches
-                    // by design).
-                    if lane.is_some() {
-                        driver.host().note_scope_gap(
-                            STOPPED_BEFORE_ATTACH_SUBJECT.into(),
-                            format!(
-                                "{} ({} elapsed); the completed collection applied scan-only: \
-                                 modules and callers shown, counts not attached",
-                                ZeroPassStop::cause_event(cause, true),
-                                elapsed_secs_2dp(crate::clock::elapsed(&loop_start)),
-                            ),
-                        );
-                    }
-                    driver.apply(collected, &mut ScanOnlyIdentity, now)?
-                } else {
-                    match lane.as_mut() {
-                        Some(lane) => {
-                            // Probes set since the last pass first: the scan
-                            // is set against them.
-                            lane.flush_tick_progress(driver.host());
-                            driver.apply(collected, lane.identity(), now)?
-                        }
-                        None => driver.apply(collected, &mut ScanOnlyIdentity, now)?,
-                    }
+                    _ => driver.apply(collected, &mut ScanOnlyIdentity, now)?,
                 };
                 // A stop that landed during apply latches before the
                 // pass's native half: the already-applied owned drain
@@ -742,7 +685,11 @@ where
         // consume this unfinished pass. The caller must keep its SAME
         // driver/coordinator with every original owner returned here.
         driver.on_publication_suspended();
-        if !stop_latched {
+        // A finished first pass still goes in once that publication is out,
+        // and a stopped host takes no pass: the drain gates it right after.
+        let first_pass_waits =
+            error.is_none() && passes == 0 && matches!(pass, RetainedPass::Collected { .. });
+        if !stop_latched && !first_pass_waits {
             driver.host().stop_coordinator();
         }
         return ClassicOutcome {
@@ -751,7 +698,9 @@ where
             zero_pass: None,
             retained: Some(RetainedClassicRun {
                 block: retained_block.or(match &pass {
-                    RetainedPass::Collected { .. } => Some(RetainedBlock::Collected),
+                    RetainedPass::Collected { .. } if !first_pass_waits => {
+                        Some(RetainedBlock::Collected)
+                    }
                     RetainedPass::Applied {
                         phase: AppliedPassPhase::ScopedCompletionFailed,
                         ..
@@ -765,7 +714,7 @@ where
                 discarded_collections,
                 elapsed: crate::clock::elapsed(&loop_start),
                 stop_cause,
-                host_stopped: true,
+                host_stopped: !first_pass_waits,
                 terminal_callback_error: None,
                 loop_started_at: loop_start,
                 service: RetainedServiceCursor::Poll,

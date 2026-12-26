@@ -341,9 +341,11 @@
                     case == 1,
                     &[if case == 2 { Poll::Fail } else { Poll::Pending }],
                 );
-                driver.pending_on_collect = case == 0;
                 driver.stop_after_poll = Some(1);
                 driver.fail_finish = case == 1;
+                if case == 0 {
+                    driver = Driver::stopped_before_second_apply(&log);
+                }
                 let mut outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
                 if case == 1 {
                     driver.stop_after_poll = None;
@@ -371,7 +373,7 @@
                         panic!("retain the exact unapplied collection");
                     };
                     assert_eq!(catalog.processes.as_ptr() as usize, driver.collected_ptr);
-                    assert_eq!(driver.applies, 0);
+                    assert_eq!(driver.applies, 1, "the first pass only");
                 } else {
                     let RetainedPass::Applied { report, phase } = &run.pass else {
                         panic!("retain the exact applied report");
@@ -405,7 +407,7 @@
                 assert_eq!(outcome.retained.as_ref().unwrap().block, Some(want));
                 assert_eq!(driver.changes.len(), calls);
                 assert_eq!(entries(&log), before);
-                assert_eq!(driver.emissions, 0);
+                assert_eq!(driver.emissions, usize::from(case == 0), "the first pass only");
             }
         }
 

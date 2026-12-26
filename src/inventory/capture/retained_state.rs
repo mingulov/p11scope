@@ -84,6 +84,8 @@ pub(crate) struct ClassicOutcome<L> {
 /// These states record once-only work, never inferred from a readiness flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AppliedPassPhase {
+    /// Applied while the run drains: its first commit has not begun.
+    NewlyApplied,
     FirstCommit,
     FirstCommitAttempted,
     FirstPublished,
@@ -163,8 +165,8 @@ pub(crate) enum RetainedPass {
     /// Publication began before any new pass. Never fabricate a collection
     /// or report just to return the existing driver/native ownership.
     BeforeCollection,
-    #[cfg_attr(not(test), allow(dead_code))]
-    // Production matches the variant and discards (C1); only tests read the collection.
+    /// A first pass still goes in once the publication before it is out, as
+    /// long as the host is not stopped. Any other one is thrown away.
     Collected {
         collected: CollectedPass,
         scan_now_ns: u64,

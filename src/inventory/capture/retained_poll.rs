@@ -42,18 +42,6 @@ where
             };
             true
         }
-        // P2: discard the unapplied collection exactly like C1, then report
-        // the retained publication failure.
-        (RetainedBlock::Publication, pass @ RetainedPass::Collected { .. }) => {
-            if let RetainedPass::Collected { collected, .. } = &*pass {
-                driver.host().note_discarded_collection(collected);
-            }
-            *pass = RetainedPass::Terminal {
-                phase: RetainedTerminalPhase::FailureGap,
-            };
-            run.discarded_collections += 1;
-            true
-        }
         // P6: without a collection control there is no startup gap to note;
         // record that own first error, then report the failure gap.
         (
@@ -115,10 +103,14 @@ where
             };
             true
         }
-        // C1: release the unapplied collection's context by dropping it (the
-        // joint raw side stays untouched), count the discard, and continue
-        // with the failure gap on error or the zero-pass gap without one.
-        (RetainedBlock::Collected, pass @ RetainedPass::Collected { .. }) => {
+        // C1, P2: the one place that throws a collected pass away: another
+        // pass is shown already, or the publication before this one failed.
+        // Dropping it releases its context (the joint raw side stays
+        // untouched). Then the failure gap on error, else the zero-pass gap.
+        (
+            RetainedBlock::Collected | RetainedBlock::Publication,
+            pass @ RetainedPass::Collected { .. },
+        ) => {
             if let RetainedPass::Collected { collected, .. } = &*pass {
                 driver.host().note_discarded_collection(collected);
             }
@@ -232,6 +224,47 @@ where
     true
 }
 
+/// The first pass a stop caught behind an unfinished publication goes in now,
+/// as in the running loop: a list, no hooks. The host stops right after it.
+fn apply_waiting_first_pass<Pin, D, L>(
+    driver: &mut D,
+    run: &mut RetainedClassicRun<L>,
+) -> Result<()>
+where
+    D: PassDriver<Pin>,
+    L: CaptureLane<Pin>,
+{
+    let failed = RetainedPass::Terminal {
+        phase: RetainedTerminalPhase::FailureGap,
+    };
+    let RetainedPass::Collected {
+        collected,
+        scan_now_ns,
+    } = std::mem::replace(&mut run.pass, failed)
+    else {
+        unreachable!("only a collected pass waits to be applied");
+    };
+    if let (Some(cause), Some(_)) = (run.stop_cause, &run.native) {
+        note_stopped_first_pass(driver, &collected, cause, run.elapsed);
+    }
+    let applied = driver.apply(collected, &mut ScanOnlyIdentity, scan_now_ns);
+    driver.host().stop_coordinator();
+    run.host_stopped = true;
+    let mut report = applied?;
+    if let Some(RetainedNative::Live(lane)) = run.native.as_mut() {
+        report.events.extend(if run.control.is_some() {
+            lane.before_cgroup_commit(driver.host())
+        } else {
+            lane.after_pass_stopped(driver.host())
+        });
+    }
+    run.pass = RetainedPass::Applied {
+        report,
+        phase: AppliedPassPhase::NewlyApplied,
+    };
+    Ok(())
+}
+
 /// Service an already gated, retained run for one finite cooperative slice.
 /// The same driver/coordinator must remain beside every returned owner. This
 /// never launches another collector or invents a disposition for a failed
@@ -343,17 +376,33 @@ where
                 }
                 Err(next) => failure = Some((RetainedBlock::Publication, next, false)),
             },
-            RetainedPass::Collected { .. } => {
-                // Stop fenced apply. The real driver must dispose/reconcile
-                // this exact collection and its original cgroup context.
+            RetainedPass::Collected { .. } if run.host_stopped => {
                 run.block = Some(RetainedBlock::Collected);
             }
+            RetainedPass::Collected { .. } => match driver
+                .poll_commit_with_acquisition(false, retained_acquisition(&mut run.native))
+            {
+                Ok(PassCommitProgress::Pending) => run.service = RetainedServiceCursor::HoldNative,
+                Ok(PassCommitProgress::Published) => {
+                    if let Err(next) = apply_waiting_first_pass(driver, &mut run) {
+                        error.get_or_insert(next);
+                    }
+                }
+                Err(next) => {
+                    driver.host().stop_coordinator();
+                    run.host_stopped = true;
+                    failure = Some((RetainedBlock::Publication, next, false));
+                }
+            },
             RetainedPass::Applied { report, phase } => match *phase {
-                AppliedPassPhase::FirstCommit => {
+                AppliedPassPhase::NewlyApplied | AppliedPassPhase::FirstCommit => {
+                    // Only the first attempt says that the pass changed the engine.
+                    let changed = *phase == AppliedPassPhase::NewlyApplied && report.engine_changed;
                     *phase = AppliedPassPhase::FirstCommitAttempted;
-                    match driver
-                        .poll_commit_with_acquisition(false, retained_acquisition(&mut run.native))
-                    {
+                    match driver.poll_commit_with_acquisition(
+                        changed,
+                        retained_acquisition(&mut run.native),
+                    ) {
                         Ok(PassCommitProgress::Pending) => {
                             *phase = AppliedPassPhase::FirstCommit;
                             run.service = RetainedServiceCursor::HoldNative;

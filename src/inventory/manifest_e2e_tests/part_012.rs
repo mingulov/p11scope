@@ -21,23 +21,57 @@ impl Drop for ProgramsCgroup {
     }
 }
 
+/// Which of the two programs call the library while the observer runs.
+#[derive(Clone, Copy, PartialEq)]
+enum Calls {
+    Both,
+    /// The first has it loaded and waits.
+    SecondOnly,
+    /// The first ends before the second calls.
+    SecondAfterFirst,
+}
+
 /// Two containers of one image are in one cgroup, each with its own device
 /// number for the library: the report has one line for it, with both programs.
 #[test]
 #[ignore = "privileged: overlay mounts and a cgroup, inventory --cgroup over two views of one library"]
 fn privileged_inventory_cgroup_shows_a_shared_library_once() -> Result<()> {
+    two_views_in_a_cgroup(Calls::Both)
+}
+
+/// Also when the only program that calls is in the second container.
+#[test]
+#[ignore = "privileged: overlay mounts and a cgroup, inventory --cgroup where only the second program calls"]
+fn privileged_inventory_cgroup_judges_a_library_only_the_second_container_calls() -> Result<()> {
+    two_views_in_a_cgroup(Calls::SecondOnly)
+}
+
+/// Also when the program of the first container has ended by then.
+#[test]
+#[ignore = "privileged: overlay mounts and a cgroup, inventory --cgroup where the first program ends first"]
+fn privileged_inventory_cgroup_judges_a_library_after_the_first_container_ended() -> Result<()> {
+    two_views_in_a_cgroup(Calls::SecondAfterFirst)
+}
+
+fn two_views_in_a_cgroup(calls: Calls) -> Result<()> {
     let module = softhsm_path()?;
     let observer = observer_binary()?;
     let workload = E2eWorkload::build_with(&module, &mt_sign_source(), "mt_sign", "twoviews")?;
-    let outcome = cgroup_of_two_views(&workload, &module, &observer);
+    let outcome = cgroup_of_two_views(&workload, &module, &observer, calls);
     keep_workload_on_failure(workload, outcome, "TWO_VIEWS")
 }
 
-fn cgroup_of_two_views(workload: &E2eWorkload, module: &str, observer: &Path) -> Result<()> {
+fn cgroup_of_two_views(
+    workload: &E2eWorkload,
+    module: &str,
+    observer: &Path,
+    calls: Calls,
+) -> Result<()> {
     let views = crate::fixture_guard::TwoViews::of(Path::new(module), "lib.so");
     // Dropped after the programs, as only an empty cgroup can be removed.
     let cgroup;
     let mut programs = Vec::new();
+    let mut gates = Vec::new();
     for view in ["one.so", "two.so"] {
         let library = views.at(view, "lib.so");
         let library = library.to_str().context("library path")?;
@@ -45,13 +79,19 @@ fn cgroup_of_two_views(workload: &E2eWorkload, module: &str, observer: &Path) ->
         let transcript = workload.path(&format!("{view}.out"));
         let mut program = workload.spawn_paced_signer(&transcript, library, &gate)?;
         program.wait_for("READY ", Duration::from_secs(30))?;
-        std::fs::write(&gate, b"open\n")?;
         programs.push(program);
+        gates.push(gate);
     }
     cgroup = ProgramsCgroup::holding(&programs)?;
+    if calls != Calls::SecondOnly {
+        std::fs::write(&gates[0], b"open\n")?;
+    }
+    if calls == Calls::Both {
+        std::fs::write(&gates[1], b"open\n")?;
+    }
     let (out, log) = (workload.path("inv.json"), workload.path("observer.out"));
     let log_file = std::fs::File::create(&log)?;
-    let status = Command::new(observer)
+    let mut observing = Command::new(observer)
         .args(["inventory", "--duration", "15", "--json", "--cgroup"])
         .arg(&cgroup.0)
         .arg("-o")
@@ -60,10 +100,26 @@ fn cgroup_of_two_views(workload: &E2eWorkload, module: &str, observer: &Path) ->
         .stdout(log_file.try_clone()?)
         .stderr(log_file)
         .die_with_parent()
-        .status()?;
+        .spawn()?;
+    if calls != Calls::Both {
+        // The first scan has seen both programs.
+        while max_applied_pass(&log).is_none() {
+            if let Some(status) = observing.try_wait()? {
+                let how = format!("exited {status}");
+                anyhow::bail!("no scan: {}", observer_evidence(&log, &out, &how));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if calls == Calls::SecondAfterFirst {
+            drop(programs.remove(0));
+        }
+        std::fs::write(&gates[1], b"open\n")?;
+    }
+    let status = observing.wait()?;
     let evidence = observer_evidence(&log, &out, &format!("exited {status}"));
     ensure!(status.success(), "{evidence}");
-    let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out)?)?;
+    let text = std::fs::read_to_string(&out)?;
+    let report: serde_json::Value = serde_json::from_str(&text)?;
     let lines: Vec<_> = report["modules"]
         .as_array()
         .context("modules")?
@@ -73,6 +129,8 @@ fn cgroup_of_two_views(workload: &E2eWorkload, module: &str, observer: &Path) ->
     ensure!(lines.len() == 1, "one line for one file: {lines:?}");
     let paths = lines[0]["paths"].as_array().context("paths")?.len();
     ensure!(paths == 2, "both paths of the file: {}", lines[0]);
+    // The library is hooked, so nothing says that it was not looked at.
+    ensure!(!text.contains("did not judge"), "{}", lines[0]);
     let counts: Vec<_> = report["edges"]
         .as_array()
         .context("edges")?
@@ -80,9 +138,16 @@ fn cgroup_of_two_views(workload: &E2eWorkload, module: &str, observer: &Path) ->
         .filter(|edge| edge["module"] == lines[0]["id"])
         .map(|edge| edge["entries"]["count"].as_u64().unwrap_or(0))
         .collect();
+    let called = counts.iter().filter(|count| **count > 0).count();
+    // A program that has ended is no longer among them.
+    let expected = match calls {
+        Calls::Both => (2, 2),
+        Calls::SecondOnly => (2, 1),
+        Calls::SecondAfterFirst => (1, 1),
+    };
     ensure!(
-        counts.len() == 2 && counts.iter().all(|count| *count > 0),
-        "both programs are counted: {counts:?}; {evidence}"
+        (counts.len(), called) == expected,
+        "the programs that call are counted: {counts:?}; {evidence}"
     );
     println!("TWO_VIEWS counts={counts:?}");
     drop(programs);

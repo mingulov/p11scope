@@ -167,6 +167,8 @@
 "discovery::engine::inventory_coordinator::admission::demand_tests::privileged_first_call_in_a_second_container_joins_the_hooked_library": 0,
 "discovery::engine::inventory_coordinator::tests::privileged_a_manifest_is_not_refused_for_another_file_at_its_path_elsewhere": 1,
 "inventory::manifest_e2e_tests::privileged_inventory_cgroup_shows_a_shared_library_once": 25,
+"inventory::manifest_e2e_tests::privileged_inventory_cgroup_judges_a_library_only_the_second_container_calls": 25,
+"inventory::manifest_e2e_tests::privileged_inventory_cgroup_judges_a_library_after_the_first_container_ended": 25,
 "discovery::engine::pressure_native_tests::busy_host_exits_past_the_ledger_bound_leave_no_gap": 7,
 "discovery::engine::pressure_native_tests::busy_host_load_during_closed_additions_is_hooked_later": 4,
 "discovery::engine::pressure_native_tests::busy_host_provider_process_that_dies_mid_scan_is_never_silent": 5,

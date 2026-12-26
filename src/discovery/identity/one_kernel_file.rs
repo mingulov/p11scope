@@ -82,6 +82,11 @@ impl Name {
         !self.overlay && !self.raw.pre_copy_up
     }
 
+    /// Whether anyone but the list of names has the file open.
+    fn is_held_elsewhere(&self) -> bool {
+        Arc::strong_count(self.file.arc()) > 1
+    }
+
     fn same_as(&self, other: &Self) -> bool {
         self.raw == other.raw && self.pin == other.pin && self.fd_dev == other.fd_dev
     }
@@ -181,9 +186,12 @@ impl Names {
     fn add(&self, name: Name) {
         let first = || (name.mapping, name.fd_dev, name.pin);
         self.0.first.get_or_init(first);
+        let is_first = self.0.first.get() == Some(&first());
         let mut list = self.list();
         if !list.iter().any(|known| known.same_as(&name)) {
-            list.push(name);
+            // It was dropped in between, and is found again.
+            let at = if is_first { 0 } else { list.len() };
+            list.insert(at, name);
         }
     }
 
@@ -392,6 +400,17 @@ impl PinnedObjects {
             .is_some_and(|entry| shown(&Name::of(entry)) || entry.names.list().iter().any(shown))
     }
 
+    /// The device and inode under which a scan of all processes reports the
+    /// object. These pins may know fewer programs, and go by another name.
+    pub(crate) fn reported_key(&self, id: PinnedObjectId) -> Option<ObjectKey> {
+        let entry = self.by_id.get(&id)?;
+        let first = entry
+            .names
+            .on_an_overlay()
+            .then(|| entry.names.first_standing());
+        Some(first.flatten().map_or(entry.raw.key, |name| name.raw.key))
+    }
+
     /// Takes `key` from the objects that have another name: another file, or a
     /// contradiction, is there now.
     pub(super) fn take_name_away(&mut self, key: ObjectKey) {
@@ -417,7 +436,8 @@ impl PinnedObjects {
 
     /// Goes on under a name that is in use and still shows the file, and drops
     /// the names no process and no input uses any more: a container that ended
-    /// does not keep its files open here.
+    /// does not keep its files open here. The list is shared, so a name that
+    /// other pins go by stays: they hold its file.
     fn drop_unused_names(&mut self) {
         let used = &self.raw_to_id;
         for (id, entry) in &mut self.by_id {
@@ -433,7 +453,7 @@ impl PinnedObjects {
             entry
                 .names
                 .list()
-                .retain(|name| name.same_as(&own) || in_use(&name.raw));
+                .retain(|name| name.same_as(&own) || in_use(&name.raw) || name.is_held_elsewhere());
         }
     }
 

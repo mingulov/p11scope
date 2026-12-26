@@ -503,6 +503,8 @@ discovery::engine::inventory_coordinator::admission::demand_tests::demand_t1a_ma
 discovery::engine::inventory_coordinator::admission::demand_tests::privileged_first_call_in_a_second_container_joins_the_hooked_library
 discovery::engine::inventory_coordinator::tests::privileged_a_manifest_is_not_refused_for_another_file_at_its_path_elsewhere
 inventory::manifest_e2e_tests::privileged_inventory_cgroup_shows_a_shared_library_once
+inventory::manifest_e2e_tests::privileged_inventory_cgroup_judges_a_library_only_the_second_container_calls
+inventory::manifest_e2e_tests::privileged_inventory_cgroup_judges_a_library_after_the_first_container_ended
 # Stamped-legacy surface cell: a legacy-only fixture whose 68-slot list is
 # stamped 3.0/3.1/3.2 (the Fedora SoftHSM 2.7 shape) decodes to a complete
 # surface with no surface gap. BPF-free; scan, pin, reconcile, plan, verdict.

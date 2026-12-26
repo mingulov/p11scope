@@ -163,6 +163,35 @@
         assert!(!entry.has_names());
     }
 
+    /// Pins that know only the programs of the second container report the file
+    /// as those that know all, whether these are still there or come again.
+    #[test]
+    fn pins_of_one_program_do_not_rename_the_file_for_the_others() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        for others_stay in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (a, b) = (overlay(102), overlay(104));
+            let mut all = two_real_files(&dir, [a, b]);
+            assert_eq!(fold_newly_opened(&mut all).0, 1);
+            let known = all.pinned().next().unwrap().key;
+            let other = if known == a { b } else { a };
+            let mut one = all.clone();
+            one.raw_to_id.retain(|raw, _| raw.key == other);
+            let all = others_stay.then_some(all);
+            fold_same_kernel_files(&mut one);
+            let id = one.pinned().next().unwrap().id;
+            assert_eq!(one.summary(id).unwrap().key, other);
+            let reported = if others_stay { known } else { other };
+            assert_eq!(one.reported_key(id), Some(reported));
+
+            let mut next = two_real_files(&dir, [b, a]);
+            assert_eq!(fold_newly_opened(&mut next).0, 1);
+            assert_eq!(next.pinned().next().unwrap().key, known);
+            assert_eq!(one.reported_key(id), Some(known));
+            drop(all);
+        }
+    }
+
     /// `inventory` reports a file under its key, so the key must not depend on
     /// which path a pass opened first.
     #[test]

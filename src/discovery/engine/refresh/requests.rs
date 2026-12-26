@@ -73,8 +73,7 @@ impl Engine {
 
     /// Why this view waits for a scan, if it does.
     pub(in crate::discovery::engine) fn scan_asked_by(&self, id: ProcessViewId) -> Option<AskedBy> {
-        let mut views = self.view_table.views().iter();
-        let view = views.find(|view| view.id() == id)?;
+        let view = self.view_table.view(id)?;
         Some(self.refresh_queue.get(&view.pid())?.asked_by)
     }
 
@@ -264,12 +263,7 @@ impl Engine {
         let exit_proven =
             || record_hook_ts_ns.is_some_and(|hook| self.recorded_exit_at_or_after(pid, hook));
         if let Some(id) = owner {
-            match self
-                .view_table
-                .views()
-                .iter()
-                .find(|view| view.id() == id && view.pid() == pid)
-            {
+            match self.view_table.view(id).filter(|view| view.pid() == pid) {
                 // Untold keeps the request waiting, like a running view.
                 Some(view) if !matches!(view.life(), Life::Ended(_)) => {
                     if !view.retained_pin().has_pidfd() && exit_proven() {
@@ -374,9 +368,8 @@ impl Engine {
             .iter()
             .filter_map(|view| {
                 self.view_table
-                    .views()
-                    .iter()
-                    .find(|retained| retained.id() == *view && retained.still_the_same())
+                    .view(*view)
+                    .filter(|retained| retained.still_the_same())
                     .map(ProcessView::pid)
             })
             .collect();

@@ -67,11 +67,11 @@ impl Engine {
     /// Room for one more refused table: views that are gone claim nothing.
     fn forget_refusals_of_gone_views(&mut self) {
         if self.selection.gate.refused.len() >= MAX_REFUSED_TABLES {
-            let views = self.view_table.views();
+            let table = &self.view_table;
             self.selection
                 .gate
                 .refused
-                .retain(|key, _| views.iter().any(|view| view.id() == key.view));
+                .retain(|key, _| table.view(key.view).is_some());
         }
     }
 

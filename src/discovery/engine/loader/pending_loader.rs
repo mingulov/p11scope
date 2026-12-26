@@ -114,11 +114,7 @@ impl Engine {
                 .context(key.context)
                 .is_some_and(|context| context.spec.view == key.view)
                 && !self.loader_registry.is_tombstoned(key.context);
-            let position = self
-                .view_table
-                .views()
-                .iter()
-                .position(|view| view.id() == key.view);
+            let position = self.view_table.position(key.view);
             let Some(position) = position.filter(|_| context_current) else {
                 self.record_pending_loader_scan_loss(
                     "a deferred loader memory scan was unresolved at loader context retirement",

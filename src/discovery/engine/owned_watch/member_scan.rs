@@ -322,8 +322,7 @@ impl Engine {
     /// the hooks are still to be set.
     pub(in crate::discovery::engine) fn settle_table_rescans(&mut self) {
         for (view, serial) in std::mem::take(&mut self.owned_watch.table_rescans) {
-            let mut views = self.view_table.views().iter();
-            let Some(pid) = (views.find(|known| known.id() == view)).map(ProcessView::pid) else {
+            let Some(pid) = self.view_table.view(view).map(ProcessView::pid) else {
                 continue;
             };
             let same = (self.refresh_queue.get(&pid)).is_some_and(|it| it.serial == serial);

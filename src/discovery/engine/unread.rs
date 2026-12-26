@@ -85,11 +85,7 @@ impl Engine {
                 .all(|pid| !self.newcomer.still_waits(*pid))
             && unread.retained.iter().all(|(id, admission)| {
                 self.view_table
-                    .views()
-                    .iter()
-                    .find(|view| {
-                        view.id() == *id && view.view_admission().same_allocation(admission)
-                    })
+                    .same_view(*id, admission)
                     .is_none_or(|view| view.original_exited() == Ok(true))
             })
     }

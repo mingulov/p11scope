@@ -42,6 +42,27 @@ impl ViewTable {
         &self.views
     }
 
+    /// The retained process with this view number.
+    pub(in crate::discovery::engine) fn view(&self, id: ProcessViewId) -> Option<&ProcessView> {
+        self.views.iter().find(|view| view.id() == id)
+    }
+
+    /// Where [`Self::view`] stands in [`Self::views`].
+    pub(in crate::discovery::engine) fn position(&self, id: ProcessViewId) -> Option<usize> {
+        self.views.iter().position(|view| view.id() == id)
+    }
+
+    /// [`Self::view`], if it is still the one `admission` was taken from: a
+    /// view number is given out again.
+    pub(in crate::discovery::engine) fn same_view(
+        &self,
+        id: ProcessViewId,
+        admission: &ViewAdmission,
+    ) -> Option<&ProcessView> {
+        self.view(id)
+            .filter(|view| view.view_admission().same_allocation(admission))
+    }
+
     /// The retained processes that a kernel record can be from, with their
     /// positions: those with its number that had not begun after its hook ran.
     /// A number is given out again once its process has ended.
@@ -304,12 +325,7 @@ impl Engine {
 
     pub(in crate::discovery::engine) fn release_view_id(&mut self, id: ProcessViewId) {
         #[cfg(test)]
-        let release_pid = self
-            .view_table
-            .views
-            .iter()
-            .find(|view| view.id() == id)
-            .map(|view| view.pid());
+        let release_pid = self.view_table.view(id).map(|view| view.pid());
         #[cfg(test)]
         self.record_view_log(ViewLogKind::Released, id, release_pid);
         // A retained collected transaction keeps its original ID: under

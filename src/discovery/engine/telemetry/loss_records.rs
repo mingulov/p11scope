@@ -415,12 +415,7 @@ impl Engine {
         view: ProcessViewId,
         subject: LoaderContextGapSubject,
     ) {
-        let admission = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map(ProcessView::view_admission);
+        let admission = self.view_table.view(view).map(ProcessView::view_admission);
         if let Some(admission) = admission {
             self.getter.close_context_gap(view, subject, &admission);
         }
@@ -508,11 +503,10 @@ impl Engine {
                         .bindings()
                         .get(&record.binding_id)
                         .is_some_and(|binding| {
-                            !self.view_table.views().iter().any(|view| {
-                                view.id() == binding.view
-                                    && view.pid() == pid
-                                    && view.still_the_same()
-                            })
+                            !self
+                                .view_table
+                                .view(binding.view)
+                                .is_some_and(|view| view.pid() == pid && view.still_the_same())
                         })
             }
             _ => false,

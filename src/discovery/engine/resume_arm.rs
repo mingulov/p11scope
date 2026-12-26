@@ -230,12 +230,7 @@ impl Engine {
     /// revalidates the view allocation, the live process generation,
     /// the live executable image and the exact module identity set.
     pub(super) fn record_resume_arm(&mut self, view: ProcessViewId) {
-        let Some(position) = self
-            .view_table
-            .views()
-            .iter()
-            .position(|candidate| candidate.id() == view)
-        else {
+        let Some(position) = self.view_table.position(view) else {
             return;
         };
         let admission = self.view_table.views()[position].view_admission();
@@ -387,12 +382,7 @@ impl Engine {
                 self.note_frame_deferral();
                 break;
             }
-            let Some(position) = self
-                .view_table
-                .views()
-                .iter()
-                .position(|candidate| candidate.id() == view)
-            else {
+            let Some(position) = self.view_table.position(view) else {
                 // View gone: its lifecycle owns scheduling; drop
                 // silently rather than rescanning a stranger id.
                 self.resume_arm.resume_arms.queue.remove(&view);

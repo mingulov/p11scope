@@ -243,12 +243,7 @@ impl Engine {
             // so intents only leave through Intake and Consume.
             return idle;
         };
-        if self
-            .view_table
-            .views()
-            .iter()
-            .all(|owner| owner.id() != view)
-        {
+        if self.view_table.view(view).is_none() {
             // No ProcessView: drop the intent now; no ID release at Q.
             self.retire.settle_intent(view);
             return idle;
@@ -263,12 +258,9 @@ impl Engine {
             );
             return idle;
         }
-        let retained = self
-            .view_table
-            .views()
-            .iter()
-            .find(|owner| owner.id() == view)
-            .expect("view presence checked above");
+        let Some(retained) = self.view_table.view(view) else {
+            unreachable!("view presence checked above");
+        };
         let ready = if self.retire.removal_proven(view, cause) {
             Ok(true)
         } else {

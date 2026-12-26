@@ -238,9 +238,7 @@ impl Engine {
             // after the parked prefix is dispatched.
             if let Some(pid) = self
                 .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == *view)
+                .view(*view)
                 .map(ProcessView::pid)
                 .filter(|pid| self.pressure_view_shielded(*pid))
             {
@@ -278,13 +276,7 @@ impl Engine {
             if !complete {
                 done.failed.insert(*view);
                 self.owned_watch.forget_table_rescan(*view);
-                if let Some(pid) = self
-                    .view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == *view)
-                    .map(ProcessView::pid)
-                {
+                if let Some(pid) = self.view_table.view(*view).map(ProcessView::pid) {
                     failed_refresh_pids.insert(pid);
                     self.request_refresh(pid, crate::attach::monotonic_ns());
                 }
@@ -636,13 +628,7 @@ impl Engine {
         // duplicate. The serviced request still completes below.
         let declined_pids: BTreeSet<u32> = declined
             .iter()
-            .filter_map(|view| {
-                self.view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == *view)
-                    .map(ProcessView::pid)
-            })
+            .filter_map(|view| self.view_table.view(*view).map(ProcessView::pid))
             .collect();
         let mut culled = Vec::new();
         new_views.retain(|(view, _, _)| {

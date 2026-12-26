@@ -19,7 +19,7 @@ impl Engine {
         serial: u64,
         candidate: &LiveCandidate,
     ) -> Option<PreparedExecRearm> {
-        let Some(retained) = self.view_table.views().iter().find(|old| old.id() == view) else {
+        let Some(retained) = self.view_table.view(view) else {
             crate::attach::reexec_diagnostic::observe!(session, |diag| {
                 diag.note(
                     DiagnosticPhase::Rearm,
@@ -172,9 +172,7 @@ impl Engine {
     ) -> bool {
         let current = self
             .view_table
-            .views()
-            .iter()
-            .find(|view| view.id() == prepared.view)
+            .view(prepared.view)
             .and_then(|view| self.refresh_queue.get(&view.pid()));
         let renewed = current.is_none_or(|request| {
             request.owner != Some(prepared.view) || request.serial != prepared.serial
@@ -286,9 +284,7 @@ impl Engine {
         for view in marked {
             let serial = self
                 .view_table
-                .views()
-                .iter()
-                .find(|old| old.id() == view)
+                .view(view)
                 .map(ProcessView::pid)
                 .and_then(|pid| serviced.get(&pid).copied());
             let Some(serial) = serial else {
@@ -302,9 +298,7 @@ impl Engine {
             }
             let current = self
                 .view_table
-                .views()
-                .iter()
-                .find(|old| old.id() == view)
+                .view(view)
                 .and_then(|old| self.refresh_queue.get(&old.pid()));
             if current
                 .is_some_and(|request| request.owner == Some(view) && request.serial == serial)

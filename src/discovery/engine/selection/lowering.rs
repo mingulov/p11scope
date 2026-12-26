@@ -48,8 +48,9 @@ impl Engine {
                 ))
             })?;
         let pid = (record.pid_tgid >> 32) as u32;
-        let Some(position) = self.view_table.views().iter().position(|view| {
-            view.id() == binding_view && view.pid() == pid && view.still_the_same()
+        let Some(position) = self.view_table.position(binding_view).filter(|&position| {
+            let view = &self.view_table.views()[position];
+            view.pid() == pid && view.still_the_same()
         }) else {
             self.request_refresh_consumed_for_record(
                 pid,
@@ -345,9 +346,8 @@ impl Engine {
         }
 
         self.view_table
-            .views()
-            .iter()
-            .find(|view| view.id() == binding.view && view.pid() == pid)
+            .view(binding.view)
+            .filter(|view| view.pid() == pid)
     }
 
     #[cfg(test)]
@@ -515,10 +515,10 @@ impl Engine {
             let assessed = (|| -> Result<Vec<LiveInventoryMatch>, ()> {
                 let position = self
                     .view_table
-                    .views()
-                    .iter()
-                    .position(|view| {
-                        view.id() == binding.view && view.pid() == pid && view.still_the_same()
+                    .position(binding.view)
+                    .filter(|&position| {
+                        let view = &self.view_table.views()[position];
+                        view.pid() == pid && view.still_the_same()
                     })
                     .ok_or(())?;
                 let provider = self
@@ -645,9 +645,8 @@ impl Engine {
         {
             let decoded = self
                 .view_table
-                .views()
-                .iter()
-                .find(|view| view.id() == binding.view && view.pid() == pid)
+                .view(binding.view)
+                .filter(|view| view.pid() == pid)
                 .ok_or(())
                 .and_then(|view| {
                     // Provider-scoped decode brackets (before and after

@@ -261,8 +261,7 @@ impl Engine {
         &self,
         view: ProcessViewId,
     ) -> bool {
-        self.retire.exit_proven_views.contains(&view)
-            && !self.view_table.views().iter().any(|live| live.id() == view)
+        self.retire.exit_proven_views.contains(&view) && self.view_table.view(view).is_none()
     }
 
     /// Committed modules whose every committed mapper is one of
@@ -482,9 +481,7 @@ impl Engine {
             .filter_map(|(view, cause)| {
                 let original_current = self
                     .view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == *view)
+                    .view(*view)
                     .is_some_and(ProcessView::still_the_same);
                 (*cause == RetirementCause::ExecRefresh
                     && finalize_batch_retirement_cause(*cause, original_current)

@@ -89,8 +89,7 @@ impl Engine {
                 row.subject.as_str(),
                 "capture discovery" | LOADER_ARMING_SUBJECT
             ) {
-                self.view_table.withdraw_scan_skip(&row);
-                self.publish.withdraw_skip(&row);
+                self.withdraw_gap(&row);
             }
         }
         let sums: Vec<_> = rows(self)
@@ -107,7 +106,7 @@ impl Engine {
             )
         }) {
             for row in sums {
-                self.publish.withdraw_skip(&row);
+                self.withdraw_gap(&row);
             }
         }
     }
@@ -119,11 +118,11 @@ impl Engine {
         waiting: &[ProcessViewId],
         deferred_pids: &mut BTreeSet<u32>,
     ) -> Skipped {
-        let views = self.view_table.views();
+        let table = &self.view_table;
         let deferred: Vec<_> = waiting
             .iter()
             .map(|id| {
-                let view = views.iter().find(|view| view.id() == *id);
+                let view = table.view(*id);
                 deferred_pids.extend(view.map(ProcessView::pid));
                 (*id, view.map(ProcessView::view_admission))
             })
@@ -134,11 +133,7 @@ impl Engine {
                 .into(),
         };
         self.tick.note_quantum_deferral(
-            |owed, admission| {
-                views.iter().any(|view| {
-                    view.id() == *owed && view.view_admission().same_allocation(admission)
-                })
-            },
+            |owed, admission| table.same_view(*owed, admission).is_some(),
             deferred,
             &record,
         );

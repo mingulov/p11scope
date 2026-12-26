@@ -242,9 +242,7 @@ impl Engine {
             if let Some(poison) = self.apply_knobs.fail_candidate_with_pid_for_test {
                 let poisoned = refreshed.iter().any(|(view, _, _)| {
                     self.view_table
-                        .views
-                        .iter()
-                        .find(|candidate| candidate.id() == *view)
+                        .view(*view)
                         .is_some_and(|candidate| candidate.pid() == poison)
                 }) || new_views.iter().any(|(view, _, _)| view.pid() == poison);
                 if poisoned {

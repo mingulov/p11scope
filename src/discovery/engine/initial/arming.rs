@@ -114,12 +114,7 @@ impl Engine {
                     self.initial_arm_counts(views, stale, arms_before, attached),
                 );
             }
-            let Some(position) = self
-                .view_table
-                .views()
-                .iter()
-                .position(|view| view.id() == view_id)
-            else {
+            let Some(position) = self.view_table.position(view_id) else {
                 stale = stale.saturating_add(1);
                 continue;
             };

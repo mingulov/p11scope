@@ -515,13 +515,7 @@ impl Engine {
             if !removed.contains(&view) {
                 refreshed_ok.insert(view);
             }
-            if let Some(pid) = self
-                .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == view)
-                .map(ProcessView::pid)
-            {
+            if let Some(pid) = self.view_table.view(view).map(ProcessView::pid) {
                 self.request_refresh(pid, crate::attach::monotonic_ns());
             }
         }
@@ -583,9 +577,7 @@ impl Engine {
                 !removed.contains(view)
                     && self
                         .view_table
-                        .views()
-                        .iter()
-                        .find(|candidate| candidate.id() == *view)
+                        .view(*view)
                         .is_some_and(ProcessView::still_the_same)
             })
             .collect();
@@ -596,9 +588,7 @@ impl Engine {
                 removed.contains(view)
                     || !self
                         .view_table
-                        .views()
-                        .iter()
-                        .find(|candidate| candidate.id() == *view)
+                        .view(*view)
                         .is_some_and(ProcessView::still_the_same)
             }));
         let mut pre_candidate_records = Vec::new();
@@ -953,13 +943,11 @@ impl Engine {
             self.retry_failed_static_views(&outcome, &mut failed_refresh_pids);
         }
         if conservative_only || !*additions_allowed {
-            failed_refresh_pids.extend(retirement_views.iter().filter_map(|view| {
-                self.view_table
-                    .views()
+            failed_refresh_pids.extend(
+                retirement_views
                     .iter()
-                    .find(|candidate| candidate.id() == *view)
-                    .map(ProcessView::pid)
-            }));
+                    .filter_map(|view| self.view_table.view(*view).map(ProcessView::pid)),
+            );
             failed_refresh_pids.extend(new_view_pids);
         }
         self.release_removed_views(&removed, &refreshed_ok);

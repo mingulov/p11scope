@@ -229,17 +229,11 @@ impl Engine {
             return;
         }
         for view in views {
-            let Some(view_data) = self
-                .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == view)
-                .map(|candidate| CgroupAdmission {
-                    pid: candidate.pid(),
-                    admitted_ns: candidate.admitted_ns(),
-                    closed_ns: None,
-                })
-            else {
+            let Some(view_data) = self.view_table.view(view).map(|candidate| CgroupAdmission {
+                pid: candidate.pid(),
+                admitted_ns: candidate.admitted_ns(),
+                closed_ns: None,
+            }) else {
                 continue;
             };
             let pid = view_data.pid;

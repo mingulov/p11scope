@@ -136,9 +136,7 @@ impl Engine {
         }
         let view = self
             .view_table
-            .views()
-            .iter()
-            .find(|view| view.id() == owner)
+            .view(owner)
             .ok_or_else(|| anyhow!("staged inventory owner has no retained view"))?;
         if view.pid() != proof.pid() || !view.still_the_same() {
             let error = anyhow!("staged owner liveness or pid changed at activation commit");
@@ -238,9 +236,7 @@ impl Engine {
         let image = record.image;
         let pin = Arc::clone(
             self.view_table
-                .views()
-                .iter()
-                .find(|view| view.id() == owner)
+                .view(owner)
                 .ok_or_else(|| anyhow!("scoped refresh owner has no retained view"))?
                 .retained_pin_arc(),
         );
@@ -304,9 +300,7 @@ impl Engine {
             }
             let view = self
                 .view_table
-                .views()
-                .iter()
-                .find(|view| view.id() == owner)
+                .view(owner)
                 .ok_or_else(|| anyhow!("scoped refresh owner has no retained view"))?;
             if view.pid() != proof.pid() || !view.still_the_same() {
                 bail!("scoped refresh owner liveness or pid changed at refresh commit");

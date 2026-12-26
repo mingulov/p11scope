@@ -33,12 +33,7 @@ impl Engine {
                 .selection
                 .bindings()
                 .get(&record.binding_id)
-                .and_then(|binding| {
-                    self.view_table
-                        .views()
-                        .iter()
-                        .find(|view| view.id() == binding.view)
-                })
+                .and_then(|binding| self.view_table.view(binding.view))
                 .is_some_and(|view| {
                     protection.pids.insert(view.pid());
                     true
@@ -73,9 +68,7 @@ impl Engine {
                             admission.pid == pid
                                 && self
                                     .view_table
-                                    .views()
-                                    .iter()
-                                    .find(|candidate| candidate.id() == *view)
+                                    .view(*view)
                                     .is_some_and(ProcessView::still_the_same)
                         }
                     })

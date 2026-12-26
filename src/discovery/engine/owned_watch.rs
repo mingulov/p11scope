@@ -630,9 +630,8 @@ impl Engine {
             && self.intake.is_lossless()
             && self
                 .view_table
-                .views()
-                .iter()
-                .any(|retained| retained.id() == view && retained.still_the_same())
+                .view(view)
+                .is_some_and(|retained| retained.still_the_same())
             && self
                 .loader_registry
                 .context(initial.context)
@@ -668,9 +667,8 @@ impl Engine {
             && self.intake.is_lossless()
             && self
                 .view_table
-                .views()
-                .iter()
-                .any(|retained| retained.id() == view && retained.still_the_same())
+                .view(view)
+                .is_some_and(|retained| retained.still_the_same())
             && self
                 .loader_registry
                 .context(initial.context)

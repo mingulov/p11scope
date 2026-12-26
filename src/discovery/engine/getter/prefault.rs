@@ -133,12 +133,7 @@ impl Engine {
         if objects.is_empty() {
             return;
         }
-        let Some(position) = self
-            .view_table
-            .views()
-            .iter()
-            .position(|candidate| candidate.id() == view)
-        else {
+        let Some(position) = self.view_table.position(view) else {
             return;
         };
         if !self.view_table.views()[position].still_the_same() {

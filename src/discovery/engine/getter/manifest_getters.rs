@@ -35,12 +35,7 @@ impl Engine {
         if sites.is_empty() {
             return Ok(sites);
         }
-        let Some(position) = self
-            .view_table
-            .views()
-            .iter()
-            .position(|candidate| candidate.id() == view)
-        else {
+        let Some(position) = self.view_table.position(view) else {
             return Ok(Vec::new());
         };
         let maps = Self::read_maps(&self.view_table.views()[position], &mut self.budget)?;
@@ -131,9 +126,7 @@ impl Engine {
             }
             let live = self
                 .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == view_id)
+                .view(view_id)
                 .is_some_and(|view| view.still_the_same());
             if !live {
                 continue;
@@ -216,12 +209,7 @@ impl Engine {
         if self.original_ending(view) {
             return Ok(GetterOwner::Ending);
         }
-        let Some(position) = self
-            .view_table
-            .views()
-            .iter()
-            .position(|candidate| candidate.id() == view)
-        else {
+        let Some(position) = self.view_table.position(view) else {
             return Ok(GetterOwner::Ending);
         };
         if !self.loader_registry.ids_for_view(view).is_empty() {
@@ -492,12 +480,7 @@ impl Engine {
     ) {
         let owed = std::mem::take(&mut self.getter.getter_pass_owed);
         for view in owed {
-            if !self
-                .view_table
-                .views()
-                .iter()
-                .any(|candidate| candidate.id() == view)
-            {
+            if self.view_table.view(view).is_none() {
                 continue;
             }
             if self.frame_work_exhausted() {
@@ -528,13 +511,7 @@ impl Engine {
     /// no retry is owed; a view that already left resolves no pid and
     /// stamps nothing. The single stamping site for every deferral.
     pub(in crate::discovery::engine) fn stamp_deferred_rearm(&mut self, view_id: ProcessViewId) {
-        let Some(pid) = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view_id)
-            .map(ProcessView::pid)
-        else {
+        let Some(pid) = self.view_table.view(view_id).map(ProcessView::pid) else {
             return;
         };
         self.request_refresh(pid, crate::attach::monotonic_ns());

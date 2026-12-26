@@ -64,9 +64,8 @@ impl Engine {
     pub(in crate::discovery::engine) fn owned_run_view(&self, view_id: ProcessViewId) -> bool {
         self.owned_run.child_pid().is_some_and(|owned| {
             self.view_table
-                .views()
-                .iter()
-                .any(|view| view.id() == view_id && view.pid() == owned)
+                .view(view_id)
+                .is_some_and(|view| view.pid() == owned)
         })
     }
 

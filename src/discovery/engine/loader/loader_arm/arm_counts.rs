@@ -26,12 +26,7 @@ impl Engine {
                 .expect("a retained attached context");
             let spec = context.spec.clone();
             let cookie = context.cookie;
-            let Some(position) = self
-                .view_table
-                .views()
-                .iter()
-                .position(|view| view.id() == spec.view)
-            else {
+            let Some(position) = self.view_table.position(spec.view) else {
                 continue;
             };
             if self.retire.intents().contains_key(&spec.view)

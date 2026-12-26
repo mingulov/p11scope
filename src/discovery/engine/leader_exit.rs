@@ -561,14 +561,10 @@ impl Engine {
         let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
             return false;
         };
-        self.view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .is_some_and(|retained| {
-                self.group_quiet_since(retained.pid(), exit_ns)
-                    && retained.original_exited() == Ok(true)
-            })
+        self.view_table.view(view).is_some_and(|retained| {
+            self.group_quiet_since(retained.pid(), exit_ns)
+                && retained.original_exited() == Ok(true)
+        })
     }
 
     /// Settle any pending leader-exit assessment for views about to be retired.
@@ -592,15 +588,10 @@ impl Engine {
             if !self.leader_exit.pending_leader_exit_views.contains(&view) {
                 continue;
             }
-            let original_exited = self
-                .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == view)
-                .map_or_else(
-                    || Err("retained process view is no longer available".to_string()),
-                    ProcessView::original_exited,
-                );
+            let original_exited = self.view_table.view(view).map_or_else(
+                || Err("retained process view is no longer available".to_string()),
+                ProcessView::original_exited,
+            );
             settle_leader_exit_view(
                 &mut self.leader_exit.pending_leader_exit_views,
                 &mut self.leader_exit.counted_leader_exit_views,
@@ -678,11 +669,7 @@ impl Engine {
         let Some(Some(exit_ns)) = self.leader_exit.leader_exit_hook_ns.get(&view).copied() else {
             return;
         };
-        if let Some(retained) = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
+        if let Some(retained) = self.view_table.view(view)
             && retained.original_exited() == Ok(true)
         {
             self.leader_exit
@@ -774,15 +761,10 @@ impl Engine {
             .get(&view)
             .copied()
             .flatten();
-        let result = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map_or_else(
-                || Err("retained process view is no longer available".to_string()),
-                ProcessView::original_exited,
-            );
+        let result = self.view_table.view(view).map_or_else(
+            || Err("retained process view is no longer available".to_string()),
+            ProcessView::original_exited,
+        );
         let assessment = settle_leader_exit_view(
             &mut self.leader_exit.pending_leader_exit_views,
             &mut self.leader_exit.counted_leader_exit_views,
@@ -807,13 +789,7 @@ impl Engine {
                 closure.fail();
                 self.invalidate_causal_timing();
                 self.close_owned_selection_for_view(view);
-                if let Some(pid) = self
-                    .view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == view)
-                    .map(ProcessView::pid)
-                {
+                if let Some(pid) = self.view_table.view(view).map(ProcessView::pid) {
                     if self.pid_exec_after_leader_exit(view, pid, exit_hook_ts_ns) {
                         // Keep this batch closed: protected old-context
                         // records still use its admission flag. Only the

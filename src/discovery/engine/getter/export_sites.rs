@@ -517,9 +517,7 @@ impl Engine {
                 }
                 let deferred = self
                     .view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == view)
+                    .view(view)
                     .and_then(|found| self.refresh_queue.get(&found.pid()))
                     .is_some_and(|request| request.deferred_rearm == Some(view));
                 if deferred {

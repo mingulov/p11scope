@@ -41,12 +41,7 @@ impl Engine {
                 skipped.push(self.defer_rescans(&ordered[index..], &mut deferred_pids));
                 break;
             }
-            let Some(position) = self
-                .view_table
-                .views()
-                .iter()
-                .position(|view| view.id() == *view_id)
-            else {
+            let Some(position) = self.view_table.position(*view_id) else {
                 // A refresh set can name a view retired after the set was
                 // built (stale loader context): skip it and disclose PARTIAL
                 // instead of aborting the whole capture.
@@ -210,7 +205,7 @@ impl Engine {
     /// admission-ledger entries are the one exception: they close at
     /// eviction like any other removal.
     pub(in crate::discovery::engine) fn exploratory_evictable(&self, id: ProcessViewId) -> bool {
-        let Some(view) = self.view_table.views().iter().find(|view| view.id() == id) else {
+        let Some(view) = self.view_table.view(id) else {
             return false;
         };
         if !view.still_the_same() {
@@ -406,13 +401,7 @@ impl Engine {
     ) {
         let mut gained = false;
         for (view, modules, _) in scans {
-            let Some(pid) = self
-                .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == *view)
-                .map(ProcessView::pid)
-            else {
+            let Some(pid) = self.view_table.view(*view).map(ProcessView::pid) else {
                 continue;
             };
             if self.turnover.settle_poll(pid) && !modules.is_empty() {
@@ -423,13 +412,7 @@ impl Engine {
             self.turnover.settle_poll(*pid);
         }
         for view in removed {
-            if let Some(pid) = self
-                .view_table
-                .views()
-                .iter()
-                .find(|candidate| candidate.id() == *view)
-                .map(ProcessView::pid)
-            {
+            if let Some(pid) = self.view_table.view(*view).map(ProcessView::pid) {
                 self.turnover.settle_poll(pid);
             }
         }
@@ -475,12 +458,7 @@ impl Engine {
             let logged: Vec<(ProcessViewId, Option<u32>)> = victims
                 .iter()
                 .map(|id| {
-                    let pid = self
-                        .view_table
-                        .views
-                        .iter()
-                        .find(|view| view.id() == *id)
-                        .map(|view| view.pid());
+                    let pid = self.view_table.view(*id).map(|view| view.pid());
                     (*id, pid)
                 })
                 .collect();
@@ -489,7 +467,7 @@ impl Engine {
             }
         }
         for id in &victims {
-            if let Some(view) = self.view_table.views().iter().find(|view| view.id() == *id) {
+            if let Some(view) = self.view_table.view(*id) {
                 self.scheduler.note_evicted(view.pid());
             }
         }
@@ -541,7 +519,7 @@ impl Engine {
             .get(&selected)
             .and_then(|request| request.owner);
         self.exploratory_evictable_views().into_iter().find(|id| {
-            let Some(view) = self.view_table.views().iter().find(|view| view.id() == *id) else {
+            let Some(view) = self.view_table.view(*id) else {
                 return false;
             };
             if view.pid() == selected || Some(*id) == owner {
@@ -689,13 +667,7 @@ impl Engine {
                 // eligibility when their cooldown expires.
                 let victim_pids: BTreeSet<u32> = victims
                     .iter()
-                    .filter_map(|id| {
-                        self.view_table
-                            .views()
-                            .iter()
-                            .find(|view| view.id() == *id)
-                            .map(|view| view.pid())
-                    })
+                    .filter_map(|id| self.view_table.view(*id).map(|view| view.pid()))
                     .collect();
                 self.evict_exploratory_views(&victims);
                 // Polling runs after eviction so victims are never polled.

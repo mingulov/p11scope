@@ -386,12 +386,7 @@ impl Engine {
     ) -> bool {
         self.loader_registry
             .context(context)
-            .and_then(|context| {
-                self.view_table
-                    .views()
-                    .iter()
-                    .find(|view| view.id() == context.spec.view)
-            })
+            .and_then(|context| self.view_table.view(context.spec.view))
             .is_some_and(|view| {
                 pids.insert(view.pid());
                 true

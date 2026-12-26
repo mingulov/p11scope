@@ -210,11 +210,7 @@ impl Engine {
                             .map(|(id, _)| *id)
                     });
                 let Some(id) = next else { break };
-                if let Some(position) = self
-                    .view_table
-                    .views()
-                    .iter()
-                    .position(|view| view.id() == id)
+                if let Some(position) = self.view_table.position(id)
                     && self.trace_provider_associated(&self.view_table.views()[position])
                 {
                     work.check(proof)?;

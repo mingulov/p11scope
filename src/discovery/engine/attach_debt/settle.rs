@@ -158,11 +158,7 @@ impl Engine {
                         })
                 })
                 .map(|module| {
-                    let live = self
-                        .view_table
-                        .views()
-                        .iter()
-                        .find(|view| view.id() == module.scanned.view);
+                    let live = self.view_table.view(module.scanned.view);
                     (
                         module.scanned.view,
                         live.filter(|view| view.still_the_same())
@@ -196,9 +192,8 @@ impl Engine {
             if debt.static_seeds.is_empty()
                 || !self
                     .view_table
-                    .views()
-                    .iter()
-                    .any(|candidate| candidate.id() == *view && candidate.still_the_same())
+                    .view(*view)
+                    .is_some_and(|candidate| candidate.still_the_same())
             {
                 continue;
             }

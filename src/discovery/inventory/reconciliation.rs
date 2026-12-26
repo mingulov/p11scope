@@ -33,9 +33,7 @@ impl Engine {
         self.check_inventory_image(&identity, guard)?;
         let view = self
             .view_table
-            .views()
-            .iter()
-            .find(|view| view.id() == lease.owner)
+            .view(lease.owner)
             .expect("checked retained view");
         let before_refusals = self.budget.refusal_counts();
         let mut counters = DiscoveryCounters::default();
@@ -130,12 +128,7 @@ impl Engine {
         };
         self.check_inventory_image(&facts.identity, guard)?;
         let id = facts.identity.owner;
-        let view = self
-            .view_table
-            .views()
-            .iter()
-            .find(|view| view.id() == id)
-            .expect("checked retained view");
+        let view = self.view_table.view(id).expect("checked retained view");
         if facts
             .modules
             .iter()

@@ -97,11 +97,7 @@ impl Engine {
                 complete = false;
                 break;
             }
-            let position = self
-                .view_table
-                .views()
-                .iter()
-                .position(|view| view.id() == key.view);
+            let position = self.view_table.position(key.view);
             let Some(position) = position else {
                 // The view retired: the retirement path owns the evidence.
                 self.loader.pending_loader_arm_scans.remove(&key);

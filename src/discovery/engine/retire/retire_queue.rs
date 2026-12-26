@@ -63,12 +63,7 @@ impl Engine {
     /// means the generation is unreadable — fail closed (keep pins
     /// + named gap) instead of retiring it.
     pub(crate) fn retirement_proof_for(&self, view: ProcessViewId) -> Option<RetirementProof> {
-        let Some(live) = self
-            .view_table
-            .views()
-            .iter()
-            .find(|held| held.id() == view)
-        else {
+        let Some(live) = self.view_table.view(view) else {
             return classify_retirement(false, Life::Unknown("untracked".into()));
         };
         classify_retirement(true, live.life())
@@ -89,11 +84,7 @@ impl Engine {
 
     /// The admission of the view retained under this number now.
     fn view_admission_of(&self, view: ProcessViewId) -> Option<ViewAdmission> {
-        let views = self.view_table.views();
-        views
-            .iter()
-            .find(|retained| retained.id() == view)
-            .map(ProcessView::view_admission)
+        self.view_table.view(view).map(ProcessView::view_admission)
     }
 
     /// Whether an inventory preflight's stale views include a generation
@@ -328,13 +319,7 @@ impl Engine {
             .and_modify(|current| *current = current.merge(cause))
             .or_insert(cause);
 
-        if let Some(pid) = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map(ProcessView::pid)
-        {
+        if let Some(pid) = self.view_table.view(view).map(ProcessView::pid) {
             match cause {
                 RetirementCause::ExpectedRemoval => {
                     self.clear_refresh_for_view(view, pid);
@@ -358,11 +343,7 @@ impl Engine {
                 // one bounded witness, without per-record/per-PID history in
                 // multi-process captures. This is a later observation, not a
                 // replacement for the check that originally refused authority.
-                let retained = self
-                    .view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == view);
+                let retained = self.view_table.view(view);
                 let pid = retained.map_or(0, ProcessView::pid);
                 let original = match retained.map(ProcessView::life) {
                     Some(Life::Runs) => "Current",
@@ -415,9 +396,7 @@ impl Engine {
             return work.spend(1);
         }
         self.view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
+            .view(view)
             .is_some_and(|retained| matches!(retained.life_within_budget(work), Life::Ended(_)))
     }
 
@@ -491,12 +470,7 @@ impl Engine {
             && no_refreshed_views
             && self.retire.pending_rejected_keys.is_empty()
             && self.retire.pending_retirements.iter().all(|view| {
-                !self
-                    .view_table
-                    .views()
-                    .iter()
-                    .any(|retained| retained.id() == *view)
-                    || self.original_ending_within(*view, work)
+                self.view_table.view(*view).is_none() || self.original_ending_within(*view, work)
             })
     }
 
@@ -509,9 +483,7 @@ impl Engine {
             return answer == Ok(true);
         }
         self.view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
+            .view(view)
             .is_some_and(|retained| retained.original_exited() == Ok(true))
     }
 
@@ -526,11 +498,7 @@ impl Engine {
         if let Some(answer) = self.pop_pin_probe_state() {
             return answer;
         }
-        self.view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map(ProcessView::life)
+        self.view_table.view(view).map(ProcessView::life)
     }
 
     #[track_caller]

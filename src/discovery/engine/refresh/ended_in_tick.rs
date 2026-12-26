@@ -183,11 +183,7 @@ impl Engine {
         if outcome.disposition != ApplyDisposition::Deferred {
             return;
         }
-        let mut views = self.view_table.views().iter();
-        if let Some(pid) = views
-            .find(|view| view.id() == subject)
-            .map(ProcessView::pid)
-        {
+        if let Some(pid) = self.view_table.view(subject).map(ProcessView::pid) {
             self.request_refresh(pid, crate::attach::monotonic_ns());
         }
         if brought {

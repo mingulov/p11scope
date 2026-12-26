@@ -370,13 +370,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
     ) -> (bool, bool, bool, bool) {
-        let Some(pid) = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map(ProcessView::pid)
-        else {
+        let Some(pid) = self.view_table.view(view).map(ProcessView::pid) else {
             lose_unperformed_dynamic_work(&mut self.timings, work);
             return (true, false, false, false);
         };
@@ -407,9 +401,7 @@ impl Engine {
             let attach = generation_checked_mutation(
                 || {
                     self.view_table
-                        .views()
-                        .iter()
-                        .find(|candidate| candidate.id() == view)
+                        .view(view)
                         .is_some_and(ProcessView::still_the_same)
                 },
                 || {

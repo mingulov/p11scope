@@ -95,9 +95,7 @@ impl Engine {
                         refreshed_serial = Some(serial);
                         let binding = self
                             .view_table
-                            .views()
-                            .iter()
-                            .find(|retained| retained.id() == view)
+                            .view(view)
                             .and_then(|retained| session.bind_exec(retained, serial, record));
                         self.refresh_queue
                             .record_exec_binding(pid, binding, record.hook_ts_ns);
@@ -741,12 +739,7 @@ impl Engine {
                     self.retire.intend(view, cause);
                     continue;
                 }
-                let Some(retained) = self
-                    .view_table
-                    .views()
-                    .iter()
-                    .find(|candidate| candidate.id() == view)
-                else {
+                let Some(retained) = self.view_table.view(view) else {
                     self.retire.settle_intent(view);
                     // Deferred reclamation: the intent was the reason this ID
                     // stayed allocated past the tick that dropped its view
@@ -877,9 +870,7 @@ impl Engine {
                         .cloned()
                         .collect();
                     self.view_table
-                        .views()
-                        .iter()
-                        .find(|owner| owner.id() == view)
+                        .view(view)
                         .and_then(|owner| session.prepare_ended_pid_retirement(owner, &slots))
                 } else {
                     None

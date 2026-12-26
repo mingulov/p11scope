@@ -488,9 +488,7 @@ impl Engine {
         let staged_provisional = owner.staged || owner.scoped_refresh;
         let view = self
             .view_table
-            .views()
-            .iter()
-            .find(|view| view.id() == identity.owner)
+            .view(identity.owner)
             .ok_or_else(|| anyhow!("inventory owner has no retained lifetime pin"))?;
         let scope_ok = staged_provisional || self.inventory_scope_contains(view.pid());
         let checked = if view.still_the_same() && scope_ok {

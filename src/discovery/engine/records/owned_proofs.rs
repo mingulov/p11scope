@@ -51,11 +51,7 @@ impl Engine {
                     // newcomer): a module whose prover is already gone
                     // carries no pidfd to name under later, so it
                     // proves nothing this apply.
-                    let proven = self
-                        .view_table
-                        .views()
-                        .iter()
-                        .any(|view| view.id() == module.scanned.view)
+                    let proven = self.view_table.view(module.scanned.view).is_some()
                         || extra_views
                             .iter()
                             .any(|view| view.id() == module.scanned.view);

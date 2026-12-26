@@ -137,12 +137,7 @@ impl Engine {
         // repeated identical gaps stay visible.
         #[cfg(test)]
         {
-            let pid = self
-                .view_table
-                .views
-                .iter()
-                .find(|live| live.id() == view)
-                .map(|live| live.pid());
+            let pid = self.view_table.view(view).map(|live| live.pid());
             self.record_arm_outcome(view, pid, ArmOutcomeKind::OrdinaryFailure);
         }
         Ok(false)

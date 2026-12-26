@@ -281,46 +281,38 @@ impl Engine {
         let preservation_ok = !self.cancellation_requested()
             && !session.mutation_stopped()
             && candidate.exec_preservations.iter().all(|prepared| {
-                self.view_table
-                    .views()
-                    .iter()
-                    .find(|view| view.id() == prepared.view)
-                    .is_some_and(|view| {
-                        self.refresh_queue.get(&view.pid()).is_some_and(|request| {
-                            request.owner == Some(prepared.view)
-                                && request.serial == prepared.serial
-                                && request.exec_binding.as_ref().is_some_and(|binding| {
-                                    session.validate_preservation(
-                                        &prepared.receipt,
-                                        binding,
-                                        view,
-                                        prepared.serial,
-                                        &candidate.pinned,
-                                    )
-                                })
-                        })
+                self.view_table.view(prepared.view).is_some_and(|view| {
+                    self.refresh_queue.get(&view.pid()).is_some_and(|request| {
+                        request.owner == Some(prepared.view)
+                            && request.serial == prepared.serial
+                            && request.exec_binding.as_ref().is_some_and(|binding| {
+                                session.validate_preservation(
+                                    &prepared.receipt,
+                                    binding,
+                                    view,
+                                    prepared.serial,
+                                    &candidate.pinned,
+                                )
+                            })
                     })
+                })
             })
             && candidate.exec_completions.iter().all(|prepared| {
-                self.view_table
-                    .views()
-                    .iter()
-                    .find(|view| view.id() == prepared.view)
-                    .is_some_and(|view| {
-                        self.refresh_queue.get(&view.pid()).is_some_and(|request| {
-                            request.owner == Some(prepared.view)
-                                && request.serial == prepared.serial
-                                && request.exec_binding.as_ref().is_some_and(|binding| {
-                                    session.validate_completed_rearm(
-                                        &prepared.receipt,
-                                        binding,
-                                        view,
-                                        prepared.serial,
-                                        &candidate.pinned,
-                                    )
-                                })
-                        })
+                self.view_table.view(prepared.view).is_some_and(|view| {
+                    self.refresh_queue.get(&view.pid()).is_some_and(|request| {
+                        request.owner == Some(prepared.view)
+                            && request.serial == prepared.serial
+                            && request.exec_binding.as_ref().is_some_and(|binding| {
+                                session.validate_completed_rearm(
+                                    &prepared.receipt,
+                                    binding,
+                                    view,
+                                    prepared.serial,
+                                    &candidate.pinned,
+                                )
+                            })
                     })
+                })
             })
             && !self.cancellation_requested()
             && !session.mutation_stopped();

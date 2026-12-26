@@ -230,3 +230,13 @@ impl PublishState {
         std::mem::take(&mut self.counters.noise)
     }
 }
+
+impl Engine {
+    /// A gap was settled later: its row leaves every book, or the report
+    /// stays partial. `false` when publication held none.
+    pub(in crate::discovery::engine) fn withdraw_gap(&mut self, row: &Skipped) -> bool {
+        self.cgroup.withdraw_base_skip(row);
+        self.view_table.withdraw_scan_skip(row);
+        self.publish.withdraw_skip(row)
+    }
+}

@@ -230,12 +230,7 @@ impl Engine {
         cause: LoaderContextGapCause,
         subject: LoaderContextGapSubject,
     ) {
-        let admission = self
-            .view_table
-            .views()
-            .iter()
-            .find(|candidate| candidate.id() == view)
-            .map(ProcessView::view_admission);
+        let admission = self.view_table.view(view).map(ProcessView::view_admission);
         let Some(admission) = admission else {
             self.getter.loader_context_gap_unsettled.insert(subject);
             return;
@@ -287,12 +282,10 @@ impl Engine {
     /// keeps nothing: the keep-row files only with a withdrawn row, so
     /// a second settle files nothing more.
     pub(super) fn withdraw_landed_loader_context_gaps(&mut self) {
-        let views = self.view_table.views();
+        let table = &self.view_table;
         let mut departed = Vec::new();
         self.getter.loader_context_gap_views.retain(|owed| {
-            let retained = views.iter().any(|view| {
-                view.id() == owed.view && view.view_admission().same_allocation(&owed.admission)
-            });
+            let retained = table.same_view(owed.view, &owed.admission).is_some();
             if !retained {
                 departed.push(owed.subject);
             }
@@ -332,8 +325,7 @@ impl Engine {
             {
                 continue;
             }
-            self.view_table.withdraw_scan_skip(&record);
-            let filed = self.publish.withdraw_skip(&record);
+            let filed = self.withdraw_gap(&record);
             if !filed {
                 continue;
             }

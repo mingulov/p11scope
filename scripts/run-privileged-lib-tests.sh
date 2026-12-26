@@ -799,6 +799,10 @@ inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_af
 # stayed provider must seat the seal and the stable workload's rows must
 # populate. Prints KEYOPS_CHURN lines (about two minutes).
 inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn
+# Three libraries in use; one is rewritten and one deleted while key tracking
+# loads. The rewritten one is named, the others are tracked in full. Prints a
+# KEYOPS_REWRITTEN line (about two minutes).
+inventory::manifest_e2e_tests::privileged_inventory_key_tracking_starts_without_a_library_rewritten_meanwhile
 # A signer that runs all the time and forty short tools beside it: the tools end
 # before they can be followed, and every signature of the signer stays in its one
 # key row. Prints SHORT_TOOLS lines (about a minute).
@@ -1147,6 +1151,7 @@ MEASURED_CELLS=(
     "109 discovery::engine::pressure_native_tests::pressure_live256_unparked_head_control_admits"
     "94 discovery::engine::pressure_native_tests::pressure_live256_all_blocked_twin_refuses_once"
     "92 inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn"
+    "92 inventory::manifest_e2e_tests::privileged_inventory_key_tracking_starts_without_a_library_rewritten_meanwhile"
     "64 metrics::k0_live_cells::k0_live_detail_matches_ledger_counts_lp64"
     "64 metrics::k0_live_cells::k0_live_run_detail_matches_ledger_counts_lp64"
     "61 inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak"

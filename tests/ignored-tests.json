@@ -1619,6 +1619,12 @@
     },
     {
       "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_key_tracking_starts_without_a_library_rewritten_meanwhile",
+      "reason": "privileged: a library is rewritten and another deleted while key tracking starts",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/manifest_e2e_tests.rs",
       "path": "inventory::manifest_e2e_tests::privileged_inventory_system_short_tools_leave_the_signers_key_row_whole",
       "reason": "privileged: short tools beside a signer that runs all the time, --system key rows",
       "cell": "privileged"

@@ -240,6 +240,7 @@
 "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_live_sign_reports_size": 30,
 "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_off_live_sign_reports_no_size": 31,
 "inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn": 93,
+"inventory::manifest_e2e_tests::privileged_inventory_key_tracking_starts_without_a_library_rewritten_meanwhile": 93,
 "inventory::manifest_e2e_tests::privileged_inventory_system_short_tools_leave_the_signers_key_row_whole": 90,
 "inventory::manifest_e2e_tests::privileged_inventory_system_manifest_e2e_softhsm_edges_lp64": 26,
 "inventory::manifest_e2e_tests::privileged_inventory_system_manifest_scale4097_lateprovider_lp64": 40,

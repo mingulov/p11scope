@@ -220,7 +220,10 @@ fn a_changed_manifest_provider_leaves_the_others_tracked() {
     .collect();
     assert_eq!(named.len(), 1, "{named:?}");
     assert!(
-        named[0].starts_with(&format!("{}: changed before", changing.manifest.module_path)),
+        named[0].starts_with(&format!(
+            "{}: changed before",
+            changing.manifest.module_path
+        )),
         "{named:?}"
     );
     let gaps = gaps_for_subject(&mut coordinator, "key operations unavailable");

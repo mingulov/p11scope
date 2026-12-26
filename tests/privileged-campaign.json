@@ -49,6 +49,7 @@
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_off_live_sign_reports_no_size",
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config",
       "inventory::manifest_e2e_tests::privileged_inventory_system_key_operations_seat_through_provider_churn",
+      "inventory::manifest_e2e_tests::privileged_inventory_key_tracking_starts_without_a_library_rewritten_meanwhile",
       "inventory::manifest_e2e_tests::privileged_inventory_system_short_tools_leave_the_signers_key_row_whole",
       "inventory::manifest_e2e_tests::privileged_inventory_pid_key_sizes_canary_no_payload_leak"
     ]

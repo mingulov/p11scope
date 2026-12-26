@@ -182,10 +182,8 @@ fn libraries_that_change_one_after_another_do_not_hold_the_start() {
     let load = std::time::Duration::from_secs(1);
     let refused = || (0..20).map(|_| Err(FILE_REFUSED));
     let began = crate::clock::now();
-    let (lane, journals) = seal_startup_test::with_start_queue(
-        Vec::new(),
-        refused().collect(),
-        || {
+    let (lane, journals) =
+        seal_startup_test::with_start_queue(Vec::new(), refused().collect(), || {
             for fixture in &changing {
                 let path = fixture.manifest.module_path.clone();
                 at_start(move || {
@@ -195,8 +193,7 @@ fn libraries_that_change_one_after_another_do_not_hold_the_start() {
             }
             let lane = start_for_keys(&mut coordinator, true);
             (lane, seal_startup_test::take_start_journals())
-        },
-    );
+        });
     let took = crate::clock::elapsed(&began);
     drop(clock);
     // The first load, the time of the start with one load that it still
@@ -242,7 +239,10 @@ fn a_file_without_an_answer_in_time_is_left_out_as_not_checked() {
     drop(clock);
     let seated = mint(&mut coordinator);
     let behind = coordinator.left_behind(true, Some(&seated));
-    let rows: Vec<_> = behind.iter().map(|one| (one.path.clone(), one.why)).collect();
+    let rows: Vec<_> = behind
+        .iter()
+        .map(|one| (one.path.clone(), one.why))
+        .collect();
     assert_eq!(rows, vec![(path.clone(), NotTracked::NotChecked)]);
     let row = super::scan_seal_left_out_reason(&path, NotTracked::NotChecked);
     assert!(row.contains("could not be checked in time") && !row.contains("changed"));

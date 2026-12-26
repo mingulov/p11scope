@@ -66,16 +66,6 @@ def load_workload():
     return module
 
 
-def load_sweep():
-    spec = importlib.util.spec_from_file_location(
-        "upgrade_mutation_sweep_under_test",
-        ROOT / "scripts/upgrade-mutation-sweep.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def artifact_pin(name):
     """Read one committed sha256 pin (single source: the manifest file)."""
     manifest = json.loads((ROOT / "scripts/upgrade-artifact-pins.json").read_text())
@@ -3025,12 +3015,7 @@ class UpgradeJsonSchemaConformanceTests(unittest.TestCase):
 
 
 class UpgradeTagSchemaMatrixTests(unittest.TestCase):
-    """Real tag-vs-HEAD profile matrix (suite-only: needs the git history).
-
-    Deliberately excluded from the mutation-sweep control set, which runs
-    from a plain file copy without .git. The sweep's schema mutants are
-    killed by the validator-level tests above instead.
-    """
+    """Real tag-vs-HEAD profile matrix (suite-only: needs the git history)."""
 
     @classmethod
     def setUpClass(cls):
@@ -6413,8 +6398,7 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
         cls.gate6 = load_gate6()
 
     def test_b1_vocabularies_are_fresh(self):
-        # History-dependent (reads the v0.7.1 tag); lives here, outside the
-        # sweep control set, with the other tag-comparison tests.
+        # History-dependent: reads the v0.7.1 tag.
         committed = json.loads(self.gate6.VOCABULARIES_MANIFEST.read_text())
         fresh = load_vocab_generator().derive_reason_vocabularies()
         self.assertEqual(fresh, committed)
@@ -6422,7 +6406,7 @@ class UpgradeSchemaDeltaTests(unittest.TestCase):
     def test_tag_v071_has_no_inventory_schema(self):
         # v0.7.1 shipped prose (.md) but no machine-readable inventory
         # schema, so the B1 schema comparison's v071 side is vacuous.
-        # History-dependent: lives here, outside the sweep control set.
+        # History-dependent.
         with self.assertRaises(subprocess.CalledProcessError):
             self.git_show("v0.7.1", "docs/schema/inventory-v1.schema.json")
 
@@ -6660,60 +6644,6 @@ class UpgradeWorkloadLoopTests(unittest.TestCase):
                 (ledger_dir / f"child-{last:02d}.json").read_text())
             self.assertEqual(record["exit_code"], 1)
             self.assertIsNone(record["digests_completed"])
-
-
-class UpgradeSweepControlTests(unittest.TestCase):
-    def test_control_covers_pure_killers(self):
-        sweep = load_sweep()
-        self.assertIn("UpgradeGate6PureTests", sweep.CONTROL_TESTS)
-
-    def test_control_covers_ledger_killers(self):
-        sweep = load_sweep()
-        self.assertIn("UpgradeGate6LedgerTests", sweep.CONTROL_TESTS)
-
-    def test_control_test_count_parses(self):
-        sweep = load_sweep()
-        self.assertEqual(sweep.control_tests_ran("Ran 36 tests in 1s\nOK\n"), 36)
-        self.assertEqual(sweep.control_tests_ran("nope"), 0)
-
-    def test_mutation_table_self_check_passes(self):
-        sweep = load_sweep()
-        checked = sweep.validate_mutations(sweep.MUTATIONS)
-        self.assertEqual(len(checked), len(sweep.MUTATIONS))
-
-    def test_mutation_table_self_check_lists_every_bad_row(self):
-        sweep = load_sweep()
-        good = sweep.MUTATIONS[0]
-        bad = [
-            {
-                "site": "absent needle",
-                "file": good["file"],
-                "old": "def no_such_guard_needs_killing()",
-                "new": "",
-                "killer": good["killer"],
-            },
-            {
-                "site": "ambiguous needle",
-                "file": good["file"],
-                "old": "\n",
-                "new": "",
-                "killer": good["killer"],
-            },
-            {
-                "site": "dangling killer",
-                "file": good["file"],
-                "old": good["old"],
-                "new": "",
-                "killer": "NoSuchClass.no_such_test",
-            },
-        ]
-        with self.assertRaises(sweep.MutationTableError) as ctx:
-            sweep.validate_mutations(bad)
-        self.assertEqual(len(ctx.exception.bad_rows), 3)
-        message = str(ctx.exception)
-        self.assertIn("absent needle", message)
-        self.assertIn("ambiguous needle", message)
-        self.assertIn("dangling killer", message)
 
 
 class UpgradeWorkflowVersionPinTests(unittest.TestCase):

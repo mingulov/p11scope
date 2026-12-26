@@ -3,7 +3,6 @@
 //! split-from: src/attach/prearm_witness.rs
 
 use super::*;
-use crate::attach::bpf_sys::BPF_OBJ_GET_INFO_BY_FD;
 use crate::bpf_maps::map_key;
 
 /// Live kernel backend: real aya maps + held attach links.
@@ -147,54 +146,6 @@ impl WitnessBackend for LiveBackend {
     }
 }
 
-/// `bpf_prog_info` prefix through `recursion_misses` (mirrors instance.rs).
-#[repr(C)]
-pub(super) struct WitnessProgInfo {
-    pub(super) head: [u8; 192],
-    pub(super) run_time_ns: u64,
-    pub(super) run_cnt: u64,
-    pub(super) recursion_misses: u64,
-}
-
-pub(super) fn witness_prog_misses(
-    fd: std::os::fd::BorrowedFd<'_>,
-) -> std::result::Result<u64, String> {
-    use std::os::unix::io::AsRawFd as _;
-    #[repr(C)]
-    #[derive(Default)]
-    struct Attr {
-        bpf_fd: u32,
-        info_len: u32,
-        info: u64,
-    }
-    let mut info = WitnessProgInfo {
-        head: [0; 192],
-        run_time_ns: 0,
-        run_cnt: 0,
-        recursion_misses: 0,
-    };
-    let mut attr = Attr {
-        bpf_fd: fd.as_raw_fd() as u32,
-        info_len: size_of_val(&info) as u32,
-        info: (&mut info as *mut WitnessProgInfo) as u64,
-    };
-    // SAFETY: BPF_OBJ_GET_INFO_BY_FD with a live attr and buffer.
-    let rc = unsafe {
-        crate::attach::bpf_sys::bpf_raw(
-            BPF_OBJ_GET_INFO_BY_FD,
-            &mut attr as *mut Attr,
-            size_of_val(&attr),
-        )
-    };
-    if rc == -1 {
-        return Err(format!("prog info: {}", std::io::Error::last_os_error()));
-    }
-    if attr.info_len < 216 {
-        return Err("prog info omits recursion misses".into());
-    }
-    Ok(info.recursion_misses)
-}
-
 impl FinalizeBackend for LiveBackend {
     type Error = String;
     fn run_walk(&mut self) -> Result<WalkOutcome, String> {
@@ -283,6 +234,8 @@ impl FinalizeBackend for LiveBackend {
         let Ok(fd) = prog.fd() else {
             return Ok(0);
         };
-        witness_prog_misses(fd.as_fd())
+        crate::attach::instance::prog_stats(fd.as_fd())
+            .map(|stats| stats.recursion_misses)
+            .map_err(|error| format!("{error:#}"))
     }
 }

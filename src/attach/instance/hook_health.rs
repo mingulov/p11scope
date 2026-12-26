@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attach::bpf_sys::BPF_OBJ_GET_INFO_BY_FD;
+use crate::attach::identity_iter::ObjGetInfoAttr;
 
 /// `bpf_prog_info` prefix through `recursion_misses` (offset 208, Linux
 /// 5.12+); the kernel fills only the supplied length.
@@ -15,22 +16,14 @@ pub(super) struct ProgInfoPrefix {
     pub(super) recursion_misses: u64,
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub(super) struct ObjInfoAttr {
-    pub(super) bpf_fd: u32,
-    pub(super) info_len: u32,
-    pub(super) info: u64,
-}
-
-pub(super) fn prog_stats(fd: BorrowedFd<'_>) -> Result<HookStats> {
+pub(in crate::attach) fn prog_stats(fd: BorrowedFd<'_>) -> Result<HookStats> {
     let mut info = ProgInfoPrefix {
         head: [0; 192],
         run_time_ns: 0,
         run_cnt: 0,
         recursion_misses: 0,
     };
-    let mut attr = ObjInfoAttr {
+    let mut attr = ObjGetInfoAttr {
         bpf_fd: fd.as_raw_fd() as u32,
         info_len: size_of_val(&info) as u32,
         info: (&mut info as *mut ProgInfoPrefix) as u64,
@@ -39,7 +32,7 @@ pub(super) fn prog_stats(fd: BorrowedFd<'_>) -> Result<HookStats> {
     let rc = unsafe {
         crate::attach::bpf_sys::bpf_raw(
             BPF_OBJ_GET_INFO_BY_FD,
-            &mut attr as *mut ObjInfoAttr,
+            &mut attr as *mut ObjGetInfoAttr,
             size_of_val(&attr),
         )
     };

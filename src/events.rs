@@ -6,6 +6,7 @@
 //! must be visible as a `malformed` count, never guessed at via a
 //! transmute of the wrong number of bytes.
 
+use crate::attach::detailed_identity::ProofTap;
 use crate::bpf_maps::Ebpf;
 use anyhow::{Context as _, Result};
 use aya::maps::MapData;

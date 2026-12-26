@@ -19,6 +19,12 @@ pub(crate) enum DiscoveryItem {
     Malformed,
 }
 
+impl DiscoveryItem {
+    pub(super) fn decode(bytes: &[u8]) -> Self {
+        decode_discovery(bytes).map_or(Self::Malformed, Self::Record)
+    }
+}
+
 /// One ring's records, one at a time. `RingBuf::next` lends each record for
 /// as long as the ring stays borrowed, so this is a lending method rather
 /// than an `Iterator`; the scripted test source hands out owned bytes.
@@ -122,17 +128,8 @@ impl OwnedDrain {
     /// second reader would desynchronize this value's in-memory position.
     pub(crate) fn for_session(ebpf: &Ebpf, domain: &EventsDomain) -> Result<Self> {
         let ring = crate::bpf_maps::rings::events::reader(ebpf, &domain.0)?;
-        Ok(Self {
-            source: StagedEvents::with_caps(ring, EVENTS_STAGE_ENTRIES, EVENTS_STAGE_BYTES),
-            malformed: 0,
-            malformed_reported: 0,
-            consumed: 0,
-            calls_taken: CallsTaken::default(),
-            domain: Some(domain.clone()),
-            trace_tap: None,
-            object_transport: None,
-            cut_lineage: OnceLock::new(),
-        })
+        let source = StagedEvents::with_caps(ring, EVENTS_STAGE_ENTRIES, EVENTS_STAGE_BYTES);
+        Ok(Self::new(source, Some(domain.clone())))
     }
 
     /// The same retained cursor with the producer's verified transport rows.

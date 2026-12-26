@@ -88,21 +88,11 @@ impl<S: RecordSource> EventDrain<S> {
             for _ in 0..quantum {
                 let progress = match self.source.bounded_record(p.producer)? {
                     BoundedRecord::Item(item) => {
-                        self.consumed = self.consumed.saturating_add(1);
-                        match decode_transport_record(&item, self.object_transport.as_deref())
-                            .map(|record| record.event)
-                        {
-                            Some(event) => {
-                                note_taken(&self.calls_taken, self.trace_tap.as_ref(), &event);
-                                reduce(event)?;
-                            }
-                            None => {
-                                self.malformed += 1;
-                                if let Some(tap) = &self.trace_tap {
-                                    tap.observe_failure();
-                                }
-                            }
-                        }
+                        self.tally
+                            .record(&item, self.object_transport.as_deref(), |record| {
+                                reduce(record.event)
+                            })
+                            .transpose()?;
                         drop(item);
                         RootTailProgress::Yielded
                     }
@@ -137,7 +127,7 @@ impl<S: RecordSource> EventDrain<S> {
         })();
         if result.is_err() {
             tail.failed = true;
-            if let Some(tap) = &self.trace_tap {
+            if let Some(tap) = &self.tally.trace_tap {
                 tap.observe_failure();
             }
         }
@@ -149,16 +139,9 @@ impl<S: RecordSource> EventDrain<S> {
 /// caller-supplied closure and counting the rest as malformed.
 pub struct EventDrain<S> {
     pub(super) source: S,
-    pub(super) malformed: u64,
+    pub(super) tally: Tally,
     pub(super) malformed_reported: u64,
-    /// Records taken off the ring through any poll path, malformed ones
-    /// included: the userspace half of the per-ring cross-check. Staged
-    /// queue pops count on consumption (see `ring_exited` for the
-    /// ring-exit total while items sit staged).
-    pub(super) consumed: u64,
-    pub(super) calls_taken: CallsTaken,
     pub(super) domain: Option<EventsDomain>,
-    pub(super) trace_tap: Option<crate::attach::detailed_identity::ProofTap>,
     pub(super) object_transport: Option<ObjectTransportRows>,
     pub(super) cut_lineage: OnceLock<Option<u64>>,
 }
@@ -182,7 +165,7 @@ impl<S: BoundedRecordSource> EventDrain<S> {
         {
             return Err(EventsCutRefusal::Positions);
         }
-        if self.malformed == u64::MAX || self.source.discarded() == u64::MAX {
+        if self.tally.malformed == u64::MAX || self.source.discarded() == u64::MAX {
             return Err(EventsCutRefusal::Exhausted);
         }
         let cursor = self
@@ -201,7 +184,7 @@ impl<S: BoundedRecordSource> EventDrain<S> {
             cursor,
             consumer: positions.consumer,
             producer: positions.producer,
-            malformed: self.malformed,
+            malformed: self.tally.malformed,
             discarded: self.source.discarded(),
         })
     }
@@ -219,22 +202,23 @@ impl<S: RecordSource> EventDrain<S> {
         {
             return Err(crate::attach::detailed_identity::TraceProofUnknown::DomainMismatch);
         }
-        self.trace_tap = Some(tap);
+        self.tally.trace_tap = Some(tap);
         Ok(())
     }
-    #[cfg(test)]
-    pub(crate) fn over(source: S) -> Self {
+    pub(super) fn new(source: S, domain: Option<EventsDomain>) -> Self {
         Self {
             source,
-            malformed: 0,
+            tally: Tally::default(),
             malformed_reported: 0,
-            consumed: 0,
-            calls_taken: CallsTaken::default(),
-            domain: None,
-            trace_tap: None,
+            domain,
             object_transport: None,
             cut_lineage: OnceLock::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn over(source: S) -> Self {
+        Self::new(source, None)
     }
 
     #[cfg(test)]
@@ -248,17 +232,7 @@ impl<S: RecordSource> EventDrain<S> {
 
     #[cfg(test)]
     pub(crate) fn over_domain(source: S, domain: EventsDomain) -> Self {
-        Self {
-            source,
-            malformed: 0,
-            malformed_reported: 0,
-            consumed: 0,
-            calls_taken: CallsTaken::default(),
-            domain: Some(domain),
-            trace_tap: None,
-            object_transport: None,
-            cut_lineage: OnceLock::new(),
-        }
+        Self::new(source, Some(domain))
     }
     #[cfg(test)]
     pub(crate) fn over_test_domain(source: S, id: u64) -> Self {
@@ -277,17 +251,47 @@ impl<S: RecordSource> EventDrain<S> {
     /// sitting in the staging queue left the ring but are not counted
     /// here yet (see `ring_exited`).
     pub(crate) fn consumed(&self) -> u64 {
-        self.consumed
+        self.tally.consumed
     }
 
     #[cfg(test)]
     pub(crate) fn calls_taken(&self) -> CallsTaken {
-        self.calls_taken.clone()
+        self.tally.calls_taken.clone()
     }
 
     /// Count into `taken` from now on: called before the first read.
     pub(crate) fn count_calls_into(&mut self, taken: CallsTaken) {
-        self.calls_taken = taken;
+        self.tally.calls_taken = taken;
+    }
+
+    /// One reading of the calls: every way to read them is this with its own
+    /// step, `None` for a record that could not be decoded.
+    fn read(
+        &mut self,
+        quantum: Option<usize>,
+        mut step: impl FnMut(&mut Tally, &[u8]) -> Option<ControlFlow<()>>,
+    ) -> DispatchPoll {
+        let Self { source, tally, .. } = self;
+        read_records(source, quantum, |bytes| {
+            step(tally, bytes).unwrap_or(ControlFlow::Continue(()))
+        })
+    }
+
+    /// The same up to the position `stop`.
+    pub(super) fn read_to(
+        &mut self,
+        stop: usize,
+        quantum: Option<usize>,
+        mut step: impl FnMut(&mut Tally, &[u8]) -> Option<ControlFlow<()>>,
+    ) -> Result<(bool, bool)>
+    where
+        S: BoundedRecordSource,
+    {
+        let Self { source, tally, .. } = self;
+        let tap = tally.trace_tap.clone();
+        read_records_to(source, stop, quantum, tap.as_ref(), |bytes| {
+            step(tally, bytes).unwrap_or(ControlFlow::Continue(()))
+        })
     }
 
     /// Drains up to `quantum` records without blocking; `None` reads the
@@ -301,134 +305,51 @@ impl<S: RecordSource> EventDrain<S> {
         quantum: Option<usize>,
         mut f: impl FnMut(Event) -> ControlFlow<()>,
     ) -> bool {
-        let mut left = quantum;
-        loop {
-            if left == Some(0) {
-                return true;
-            }
-            let Some(item) = self.source.next_record() else {
-                return false;
-            };
-            if let Some(left) = left.as_mut() {
-                *left -= 1;
-            }
-            self.consumed = self.consumed.saturating_add(1);
-            match decode_transport_record(&item, self.object_transport.as_deref())
-                .map(|record| record.event)
-            {
-                Some(event) => {
-                    note_taken(&self.calls_taken, self.trace_tap.as_ref(), &event);
-                    if f(event).is_break() {
-                        return true;
-                    }
-                }
-                None => {
-                    self.malformed = self.malformed.saturating_add(1);
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_failure();
-                    }
-                }
-            }
-        }
+        self.poll_records(quantum, |record| f(record.event))
     }
 
     /// `poll` delivering whole records, private continuity included, for the
-    /// load-instance router (Task 3 Stage A). Same bound, malformed counting
-    /// and stop semantics as `poll`.
-    #[allow(dead_code)] // Task 6 native seam (DR-T3A-1); privileged gates today.
+    /// load-instance router (Task 3 Stage A).
     pub(crate) fn poll_records(
         &mut self,
         quantum: Option<usize>,
         mut f: impl FnMut(EventRecord) -> ControlFlow<()>,
     ) -> bool {
-        let mut left = quantum;
-        loop {
-            if left == Some(0) {
-                return true;
-            }
-            let Some(item) = self.source.next_record() else {
-                return false;
-            };
-            if let Some(left) = left.as_mut() {
-                *left -= 1;
-            }
-            self.consumed = self.consumed.saturating_add(1);
-            match decode_transport_record(&item, self.object_transport.as_deref()) {
-                Some(record) => {
-                    note_taken(&self.calls_taken, self.trace_tap.as_ref(), &record.event);
-                    if f(record).is_break() {
-                        return true;
-                    }
-                }
-                None => {
-                    self.malformed = self.malformed.saturating_add(1);
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_failure();
-                    }
-                }
-            }
-        }
+        let rows = self.object_transport.clone();
+        self.read(quantum, |tally, bytes| {
+            tally.record(bytes, rows.as_deref(), &mut f)
+        })
+        .backlog
     }
 
     /// `poll_records` delivering whole records with the optional
     /// validated object tail intact (slice D transport). The caller
     /// supplies the frozen receipt-bound descriptor table: only the
-    /// reviewed allowlisted attested lane decodes 608-byte records;
-    /// malformed tails and lengths count exactly like before, through
-    /// this same single cursor. Bare consumers keep `poll_records`.
+    /// reviewed allowlisted attested lane decodes 608-byte records.
+    /// Bare consumers keep `poll_records`.
     pub(crate) fn poll_object_records(
         &mut self,
         quantum: Option<usize>,
-        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        descriptors: &DescriptorRows,
         mut f: impl FnMut(DecodedEventRecord) -> ControlFlow<()>,
     ) -> bool {
-        let mut left = quantum;
-        loop {
-            if left == Some(0) {
-                return true;
-            }
-            let Some(item) = self.source.next_record() else {
-                return false;
-            };
-            if let Some(left) = left.as_mut() {
-                *left -= 1;
-            }
-            self.consumed = self.consumed.saturating_add(1);
-            match decode_object_record(&item, descriptors) {
-                Some(record) => {
-                    note_taken(
-                        &self.calls_taken,
-                        self.trace_tap.as_ref(),
-                        &record.base.event,
-                    );
-                    if f(record).is_break() {
-                        return true;
-                    }
-                }
-                None => {
-                    self.malformed = self.malformed.saturating_add(1);
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_failure();
-                    }
-                }
-            }
-        }
+        self.read(quantum, |tally, bytes| {
+            tally.object_record(bytes, descriptors, &mut f)
+        })
+        .backlog
     }
 
     /// One-cursor dispatch poll (H8): each consumed record goes to exactly
     /// one consumer by length — 368/608-byte forms through the existing
     /// object decoder to `ordinary`, journal forms through the frozen
     /// journal validators, with UNJOURNALED ENDs normalized to `ordinary`
-    /// and tracked forms sent to `journal` — with the same quantum, malformed
-    /// counting and stop semantics as the single-consumer polls. No second
-    /// cursor and no decoded-count inference: consumption order is
-    /// reservation order for every form. Activation-gated: production H0/H3
-    /// call sites keep their polls until the producer wires.
-    #[allow(dead_code)]
+    /// and tracked forms sent to `journal`. No second cursor and no
+    /// decoded-count inference: consumption order is reservation order for
+    /// every form.
     pub(crate) fn poll_dispatched_records(
         &mut self,
         quantum: Option<usize>,
-        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        descriptors: &DescriptorRows,
         ordinary: impl FnMut(DecodedEventRecord) -> ControlFlow<()>,
         journal: impl FnMut(JournalRecord) -> ControlFlow<()>,
     ) -> bool {
@@ -439,86 +360,18 @@ impl<S: RecordSource> EventDrain<S> {
     pub(crate) fn poll_dispatched_quantum(
         &mut self,
         quantum: Option<usize>,
-        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        descriptors: &DescriptorRows,
         mut ordinary: impl FnMut(DecodedEventRecord) -> ControlFlow<()>,
         mut journal: impl FnMut(JournalRecord) -> ControlFlow<()>,
     ) -> DispatchPoll {
-        use p11scope_ebpf_common::object_journal::{
-            JOURNAL_ABANDON_BYTES, JOURNAL_BEGIN_BYTES, JOURNAL_END_COMPACT_BYTES,
-            JOURNAL_END_FULL_BYTES, JOURNAL_END_LENGTH_BYTES,
-        };
-        let mut left = quantum;
-        let mut attempted = 0usize;
-        loop {
-            if left == Some(0) {
-                return DispatchPoll {
-                    attempted,
-                    backlog: true,
-                };
-            }
-            let Some(item) = self.source.next_record() else {
-                return DispatchPoll {
-                    attempted,
-                    backlog: false,
-                };
-            };
-            if let Some(left) = left.as_mut() {
-                *left -= 1;
-            }
-            attempted = attempted.saturating_add(1);
-            self.consumed = self.consumed.saturating_add(1);
-            let delivered = match item.len() {
-                JOURNAL_BEGIN_BYTES
-                | JOURNAL_END_FULL_BYTES
-                | JOURNAL_END_COMPACT_BYTES
-                | JOURNAL_END_LENGTH_BYTES
-                | JOURNAL_ABANDON_BYTES => {
-                    decode_journal_record(&item, descriptors).and_then(|record| {
-                        if let JournalRecord::End(end) = &record {
-                            let completed = project_journal_end_payload(end, descriptors)?;
-                            note_taken(
-                                &self.calls_taken,
-                                self.trace_tap.as_ref(),
-                                &completed.base.event,
-                            );
-                            if end.unjournaled() {
-                                return Some(ordinary(completed));
-                            }
-                        }
-                        Some(journal(record))
-                    })
-                }
-                _ => decode_object_record(&item, descriptors).map(|record| {
-                    note_taken(
-                        &self.calls_taken,
-                        self.trace_tap.as_ref(),
-                        &record.base.event,
-                    );
-                    ordinary(record)
-                }),
-            };
-            match delivered {
-                Some(flow) => {
-                    if flow.is_break() {
-                        return DispatchPoll {
-                            attempted,
-                            backlog: true,
-                        };
-                    }
-                }
-                None => {
-                    self.malformed = self.malformed.saturating_add(1);
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_failure();
-                    }
-                }
-            }
-        }
+        self.read(quantum, |tally, bytes| {
+            tally.dispatched_record(bytes, descriptors, &mut ordinary, &mut journal)
+        })
     }
 
     /// Records rejected by the size or affiliation check so far.
     pub fn malformed(&self) -> u64 {
-        self.malformed
+        self.tally.malformed
     }
 
     /// Kernel-discarded reservations the retained reader consumed so
@@ -533,8 +386,8 @@ impl<S: RecordSource> EventDrain<S> {
     /// session, callers sum these per-poll deltas instead of the
     /// fresh-drain totals they summed before.
     pub fn take_malformed_delta(&mut self) -> u64 {
-        let delta = self.malformed.saturating_sub(self.malformed_reported);
-        self.malformed_reported = self.malformed;
+        let delta = self.tally.malformed.saturating_sub(self.malformed_reported);
+        self.malformed_reported = self.tally.malformed;
         delta
     }
 }

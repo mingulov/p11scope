@@ -138,8 +138,7 @@ impl RawJointQuantum {
         let Some(stop) = stop else {
             return Ok(drain.poll_dispatched_quantum(Some(work), rows, ordinary, journal));
         };
-        let delivered = Cell::new(0usize);
-        let malformed = drain.malformed();
+        let consumed = drain.consumed();
         let (stop, last) = match stop {
             EventsStop::AtQ(stop) => (stop, true),
             EventsStop::Checked(stop) => (stop, false),
@@ -149,14 +148,8 @@ impl RawJointQuantum {
             stop,
             Some(work),
             rows,
-            |record| {
-                delivered.set(delivered.get() + 1);
-                ordinary(record)
-            },
-            |record| {
-                delivered.set(delivered.get() + 1);
-                journal(record)
-            },
+            ordinary,
+            journal,
         );
         let (post_stop, backlog) = match polled {
             // The producers still run: a record may be reserved and not yet
@@ -166,7 +159,7 @@ impl RawJointQuantum {
         };
         anyhow::ensure!(!(last && post_stop), "records beyond original terminal cut");
         Ok(crate::events::DispatchPoll {
-            attempted: delivered.get() + drain.malformed().saturating_sub(malformed) as usize,
+            attempted: (drain.consumed() - consumed) as usize,
             backlog,
         })
     }

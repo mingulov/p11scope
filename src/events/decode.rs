@@ -137,7 +137,7 @@ impl DecodedEventRecord {
 /// its Event prefix looks valid. Bare `decode_record` stays 368-only.
 pub(crate) fn decode_object_record(
     bytes: &[u8],
-    descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+    descriptors: &DescriptorRows,
 ) -> Option<DecodedEventRecord> {
     if bytes.len() == size_of::<EventRecord>() {
         return decode_record(bytes).map(|base| DecodedEventRecord {
@@ -168,13 +168,14 @@ pub(crate) fn decode_object_record(
     })
 }
 
-pub(super) type ObjectTransportRows = Arc<[ObjectDescriptorWire; MAX_DESCRIPTORS as usize]>;
+pub(super) type DescriptorRows = [ObjectDescriptorWire; MAX_DESCRIPTORS as usize];
+pub(super) type ObjectTransportRows = Arc<DescriptorRows>;
 
 /// Ordinary consumers receive the base only after the entire producer record
 /// validates. Transport rows authorize its wire form, never semantic admission.
 pub(super) fn decode_transport_record(
     bytes: &[u8],
-    descriptors: Option<&[ObjectDescriptorWire; MAX_DESCRIPTORS as usize]>,
+    descriptors: Option<&DescriptorRows>,
 ) -> Option<EventRecord> {
     match descriptors {
         Some(rows) => decode_object_record(bytes, rows).map(|record| record.base),
@@ -188,7 +189,7 @@ pub(super) fn decode_transport_record(
 /// validate their reconstructed tail against the same frozen descriptor rows.
 pub(crate) fn project_journal_end_payload(
     end: &ValidatedJournalEnd,
-    descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+    descriptors: &DescriptorRows,
 ) -> Option<DecodedEventRecord> {
     let payload = end.payload_bytes();
     if end.tail_absent() {

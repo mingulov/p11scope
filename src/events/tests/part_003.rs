@@ -10,7 +10,7 @@ fn malformed_counter_saturates_instead_of_wrapping() {
     // LOW: published counters saturate — a wrap would corrupt evidence
     // and a debug overflow would abort the capture mid-drain.
     let mut drain = EventDrain::over(ScriptedRecords::records([vec![0u8; 3]], 1));
-    drain.malformed = u64::MAX;
+    drain.tally.malformed = u64::MAX;
     drain.poll(None, |_| ControlFlow::Continue(()));
     assert_eq!(drain.malformed(), u64::MAX);
 }
@@ -29,7 +29,7 @@ fn dispatched_raw_malformed_saturation_is_counter_unprovable() {
         events.clone(),
     );
     let mut drain = EventDrain::over_domain(ScriptedRecords::records([], 0), events);
-    drain.malformed = u64::MAX;
+    drain.tally.malformed = u64::MAX;
     let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
     let quantum = crate::semantics_objects::journal::joint_driver::RawJointQuantum::collect(
         &mut drain,
@@ -248,7 +248,7 @@ fn unjournaled_end_is_exact_ordinary_once_before_live_and_q_callbacks() {
                 let mut ordinary = |decoded: DecodedEventRecord| {
                     assert!(decoded.same_decoded_payload(&expected));
                     assert!(decoded.joint_resource.is_none());
-                    assert_eq!(cursor.get(), if bounded { 8 } else { 0 });
+                    assert_eq!(cursor.get(), 0);
                     staged.push(JournalIngestItem::Ordinary(decoded));
                     ControlFlow::Continue(())
                 };
@@ -383,7 +383,7 @@ fn unjournaled_break_and_quantum_preserve_wire_order() {
                     assert_eq!(record_bytes(&record.base), record_bytes(&expected.base));
                     assert_eq!(record.object.is_some(), index == 0);
                     assert!(record.joint_resource.is_none());
-                    assert_eq!(cursor.get(), (index + usize::from(bounded)) * 8);
+                    assert_eq!(cursor.get(), index * 8);
                     delivered.borrow_mut().push("ordinary");
                     if index == 0 {
                         ControlFlow::Break(())
@@ -394,7 +394,7 @@ fn unjournaled_break_and_quantum_preserve_wire_order() {
                 let mut on_journal = |record| {
                     assert_eq!(index, 1);
                     assert!(matches!(record, JournalRecord::End(_)));
-                    assert_eq!(cursor.get(), (index + usize::from(bounded)) * 8);
+                    assert_eq!(cursor.get(), index * 8);
                     delivered.borrow_mut().push("journal");
                     ControlFlow::Continue(())
                 };
@@ -596,7 +596,7 @@ fn dispatched_end_trace_precedes_original_live_and_bounded_callback() {
             let mut journal = |record| {
                 assert!(matches!(record, JournalRecord::End(_)));
                 assert_eq!(proof.test_witness(pending.id()), Some((11, 0, 101)));
-                assert_eq!(cursor.get(), if bounded { 8 } else { 0 });
+                assert_eq!(cursor.get(), 0);
                 seen += 1;
                 ControlFlow::Continue(())
             };
@@ -656,7 +656,7 @@ fn unjournaled_trace_precedes_the_original_ordinary_callback_at_live_and_q_bound
                 assert!(record.object.is_none());
                 assert!(record.joint_resource.is_none());
                 assert_eq!(proof.test_witness(pending.id()), Some((11, 0, 101)));
-                assert_eq!(cursor.get(), if bounded { 8 } else { 0 });
+                assert_eq!(cursor.get(), 0);
                 seen += 1;
                 ControlFlow::Continue(())
             };
@@ -776,8 +776,8 @@ fn cgroup_trace_bracket_all_actual_event_routes_preserve_delivery() {
             seen += 1;
             assert_eq!(
                 cursor.get(),
-                if route == 2 { 8 } else { 0 },
-                "retain each route's existing item release boundary"
+                0,
+                "a record keeps its place until its callback is done"
             );
             assert_eq!(proof.test_witness(pending.id()), Some((11, 0, 101)));
             assert_eq!(proof.usage(), (1, 0), "tap only mutates charged metadata");

@@ -21,25 +21,29 @@ pub(crate) struct DiscoveryDrain<S> {
     /// count.
     pub(super) drained_at: Option<u64>,
     pub(super) _domain: Option<DiscoveryDomain>,
-    pub(super) trace_tap: Option<crate::attach::detailed_identity::ProofTap>,
+    pub(super) trace_tap: Option<ProofTap>,
     pub(super) pid_lifecycle_tap: Option<crate::attach::PidLifecycleTap>,
 }
 
 impl OwnedDiscoveryDrain {
     pub(crate) fn for_session(ebpf: &Ebpf, domain: &DiscoveryDomain) -> Result<Self> {
         let ring = crate::bpf_maps::rings::discovery::reader(ebpf, &domain.0)?;
-        Ok(Self {
-            source: ring,
-            consumed: 0,
-            drained_at: None,
-            _domain: Some(domain.clone()),
-            trace_tap: None,
-            pid_lifecycle_tap: None,
-        })
+        Ok(Self::new(ring, Some(domain.clone())))
     }
 }
 
 impl<S: RecordSource> DiscoveryDrain<S> {
+    fn new(source: S, domain: Option<DiscoveryDomain>) -> Self {
+        Self {
+            source,
+            consumed: 0,
+            drained_at: None,
+            _domain: domain,
+            trace_tap: None,
+            pid_lifecycle_tap: None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn same_domain(&self, expected: &DiscoveryDomain) -> bool {
         self._domain
@@ -71,7 +75,7 @@ impl<S: RecordSource> DiscoveryDrain<S> {
 
     pub(crate) fn attach_trace_tap(
         &mut self,
-        tap: crate::attach::detailed_identity::ProofTap,
+        tap: ProofTap,
     ) -> Result<(), crate::attach::detailed_identity::TraceProofUnknown> {
         if !self
             ._domain
@@ -85,26 +89,12 @@ impl<S: RecordSource> DiscoveryDrain<S> {
     }
     #[cfg(test)]
     pub(crate) fn over_domain(source: S, domain: DiscoveryDomain) -> Self {
-        Self {
-            source,
-            consumed: 0,
-            drained_at: None,
-            _domain: Some(domain),
-            trace_tap: None,
-            pid_lifecycle_tap: None,
-        }
+        Self::new(source, Some(domain))
     }
 
     #[cfg(test)]
     pub(crate) fn over(source: S) -> Self {
-        Self {
-            source,
-            consumed: 0,
-            drained_at: None,
-            _domain: None,
-            trace_tap: None,
-            pid_lifecycle_tap: None,
-        }
+        Self::new(source, None)
     }
 
     #[cfg(test)]
@@ -152,10 +142,7 @@ impl<S: RecordSource> DiscoveryDrain<S> {
         let decoded = self
             .source
             .next_record()
-            .map(|item| match decode_discovery(&item) {
-                Some(record) => DiscoveryItem::Record(record),
-                None => DiscoveryItem::Malformed,
-            });
+            .map(|item| DiscoveryItem::decode(&item));
         if decoded.is_some() {
             self.consumed = self.consumed.saturating_add(1);
         }
@@ -229,10 +216,8 @@ pub(crate) fn discovery_pending_bytes(positions: aya::maps::ring_buf::RingBufPos
 }
 
 /// Drains one bounded discovery quantum up to the producer `stop`
-/// position read at Q, never consuming past it. Same
-/// `(post_q_record, backlog)` contract as the EVENTS drain, including the
-/// `BoundedDrainError::UngatedWriterBeforeQ` failure on a BUSY record
-/// below `stop`.
+/// position read at Q; see [`read_records_to`]. An empty end is reported to
+/// the proof with the time before the read that found it.
 pub(crate) fn poll_discovery_to_position<S: BoundedRecordSource>(
     drain: &mut DiscoveryDrain<S>,
     stop: usize,
@@ -240,73 +225,29 @@ pub(crate) fn poll_discovery_to_position<S: BoundedRecordSource>(
     mut f: impl FnMut(DiscoveryItem) -> ControlFlow<()>,
 ) -> Result<(bool, bool)> {
     drain.invalidate_pid_lifecycle_terminal();
-    let mut left = quantum;
-    loop {
-        if left == Some(0) {
-            return Ok((false, true));
-        }
-        // Decode to an owned item first: matching the borrowed item
-        // directly keeps the source borrow alive across the match,
-        // blocking the post-Reached positions read below.
-        let started = drain.trace_tap.as_ref().and_then(|tap| tap.read_started());
-        let record: BoundedRecord<DiscoveryItem> = match drain.source.bounded_record(stop) {
-            Ok(bounded) => match bounded {
-                BoundedRecord::Item(item) => BoundedRecord::Item(match decode_discovery(&item) {
-                    Some(record) => DiscoveryItem::Record(record),
-                    None => DiscoveryItem::Malformed,
-                }),
-                BoundedRecord::Reached => BoundedRecord::Reached,
-                BoundedRecord::Pending => BoundedRecord::Pending,
-            },
-            Err(error) => {
-                if let Some(tap) = &drain.trace_tap {
-                    tap.observe_failure();
-                }
-                return Ok((map_bounded_error(error)?, false));
-            }
-        };
-        match record {
-            BoundedRecord::Item(item) => {
-                if let Some(left) = left.as_mut() {
-                    *left -= 1;
-                }
-                drain.consumed = drain.consumed.saturating_add(1);
-                if let Some(tap) = &drain.trace_tap {
-                    match &item {
-                        DiscoveryItem::Record(record) => tap.observe_discovery(record),
-                        DiscoveryItem::Malformed => tap.observe_failure(),
-                    }
-                }
-                if f(item).is_break() {
-                    return Ok((false, true));
-                }
-            }
-            BoundedRecord::Reached => {
-                let positions = drain.source.positions();
-                let post_q_record = positions.producer != stop;
-                if let Some(tap) = &drain.trace_tap {
-                    tap.observe_empty(
-                        started,
-                        !post_q_record && positions.producer == positions.consumer,
-                    );
-                }
-                return Ok((post_q_record, false));
-            }
-            BoundedRecord::Pending => {
-                // Below the Q stop the producer must still hold data: it
-                // only advances, so it stands at or past the recorded stop.
-                // Pending is therefore necessarily a BUSY uncommitted
-                // record: the ungated-writer signature. At the stop the
-                // boundary is reached and clean.
-                let consumer = drain.source.consumer();
-                if consumer != stop {
-                    if let Some(tap) = &drain.trace_tap {
-                        tap.observe_failure();
-                    }
-                    return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
-                }
-                return Ok((false, false));
+    let DiscoveryDrain {
+        source,
+        consumed,
+        trace_tap,
+        ..
+    } = drain;
+    let tap = trace_tap.as_ref();
+    let mut started = tap.and_then(ProofTap::read_started);
+    let ended = read_records_to(source, stop, quantum, tap, |bytes| {
+        *consumed = consumed.saturating_add(1);
+        let item = DiscoveryItem::decode(bytes);
+        if let Some(tap) = tap {
+            match &item {
+                DiscoveryItem::Record(record) => tap.observe_discovery(record),
+                DiscoveryItem::Malformed => tap.observe_failure(),
             }
         }
+        f(item)?;
+        started = tap.and_then(ProofTap::read_started);
+        ControlFlow::Continue(())
+    })?;
+    if let (Some(tap), (post_q_record, false)) = (tap, ended) {
+        tap.observe_empty(started, !post_q_record);
     }
+    Ok(ended)
 }

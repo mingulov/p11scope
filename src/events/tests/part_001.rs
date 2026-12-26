@@ -42,7 +42,7 @@ fn joint_consumption_cut_refuses_invalid_and_exhausted_snapshots() {
         ));
     }
     let mut drain = EventDrain::over_test_domain(ScriptedRecords::records([], 0), 0xb112);
-    drain.malformed = u64::MAX;
+    drain.tally.malformed = u64::MAX;
     assert!(matches!(
         drain.consumption_cut(),
         Err(EventsCutRefusal::Exhausted)

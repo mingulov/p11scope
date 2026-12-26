@@ -63,366 +63,132 @@ pub(crate) fn drive_until_idle<E>(
     Ok(None)
 }
 
-/// Drains one bounded EVENTS quantum up to the producer `stop` position
-/// read at Q, never consuming past it. Returns `(post_q_record, backlog)`:
-/// `post_q_record` when the producer has moved past `stop` — under a
-/// proven Q no admitted body remains, so that is an invariant violation
-/// (an ungated writer); `backlog` when the quantum ran out or the
-/// callback broke early, so the caller re-polls. Fails with
-/// `BoundedDrainError::UngatedWriterBeforeQ` when an uncommitted (BUSY)
-/// record stands below `stop`: the other ungated-writer signature.
+/// Reads a ring until it is empty, `quantum` records are taken or `step`
+/// breaks. `step` gets the bytes of one record, whole or not, and the ring gives
+/// its place free only after it. A record that is begun and not finished ends
+/// the reading like an empty ring: the last reading must look at
+/// [`events_head_pending`] too. Discarded records are passed by the source.
+pub(super) fn read_records<S: RecordSource>(
+    source: &mut S,
+    quantum: Option<usize>,
+    mut step: impl FnMut(&[u8]) -> ControlFlow<()>,
+) -> DispatchPoll {
+    let mut attempted = 0;
+    while quantum != Some(attempted) {
+        let Some(item) = source.next_record() else {
+            return DispatchPoll {
+                attempted,
+                backlog: false,
+            };
+        };
+        attempted += 1;
+        if step(&item).is_break() {
+            break;
+        }
+    }
+    DispatchPoll {
+        attempted,
+        backlog: true,
+    }
+}
+
+/// Reads a ring up to the producer position `stop` read at Q, never past it.
+/// Returns `(post_q_record, backlog)`: `post_q_record` when the producer has
+/// moved past `stop` — under a proven Q no admitted body remains, so that is
+/// an invariant violation (an ungated writer); `backlog` when the quantum ran
+/// out or `step` broke, so the caller re-polls. A record begun and not
+/// finished below `stop` fails as `BoundedDrainError::UngatedWriterBeforeQ`:
+/// the other ungated-writer signature. Whatever keeps the reading from `stop`
+/// leaves a doubt in the proof behind `tap`.
+pub(super) fn read_records_to<S: BoundedRecordSource>(
+    source: &mut S,
+    stop: usize,
+    quantum: Option<usize>,
+    tap: Option<&ProofTap>,
+    mut step: impl FnMut(&[u8]) -> ControlFlow<()>,
+) -> Result<(bool, bool)> {
+    let mut taken = 0;
+    let read = loop {
+        if quantum == Some(taken) {
+            return Ok((false, true));
+        }
+        match source.bounded_record(stop) {
+            Ok(BoundedRecord::Item(item)) => {
+                taken += 1;
+                if step(&item).is_break() {
+                    return Ok((false, true));
+                }
+            }
+            Ok(BoundedRecord::Reached) => break Ok(true),
+            Ok(BoundedRecord::Pending) => break Ok(false),
+            Err(error) => break Err(error),
+        }
+    };
+    let ended = match read {
+        Ok(true) => return Ok((source.positions().producer != stop, false)),
+        // The producer only advances, so it stands at or past `stop`: what is
+        // pending below is a record that was begun and not finished. At the
+        // stop the boundary is reached and clean.
+        Ok(false) => match source.consumer() {
+            consumer if consumer == stop => return Ok((false, false)),
+            consumer => Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into()),
+        },
+        Err(error) => map_bounded_error(error).map(|post_q_record| (post_q_record, false)),
+    };
+    if let Some(tap) = tap {
+        tap.observe_failure();
+    }
+    ended
+}
+
+/// [`EventDrain::poll`] up to a position; see [`read_records_to`].
 pub(crate) fn poll_events_to_position<S: BoundedRecordSource>(
     drain: &mut EventDrain<S>,
     stop: usize,
     quantum: Option<usize>,
     mut f: impl FnMut(Event) -> ControlFlow<()>,
 ) -> Result<(bool, bool)> {
-    let mut left = quantum;
-    loop {
-        if left == Some(0) {
-            return Ok((false, true));
-        }
-        // Decode to an owned event first: matching the borrowed item
-        // directly keeps the source borrow alive across the match,
-        // blocking the post-Reached positions read below.
-        let record: BoundedRecord<Option<Event>> = match drain.source.bounded_record(stop) {
-            Ok(bounded) => match bounded {
-                BoundedRecord::Item(item) => BoundedRecord::Item(
-                    decode_transport_record(&item, drain.object_transport.as_deref())
-                        .map(|record| record.event),
-                ),
-                BoundedRecord::Reached => BoundedRecord::Reached,
-                BoundedRecord::Pending => BoundedRecord::Pending,
-            },
-            Err(error) => {
-                if let Some(tap) = &drain.trace_tap {
-                    tap.observe_failure();
-                }
-                return Ok((map_bounded_error(error)?, false));
-            }
-        };
-        match record {
-            BoundedRecord::Item(event) => {
-                if let Some(left) = left.as_mut() {
-                    *left -= 1;
-                }
-                drain.consumed = drain.consumed.saturating_add(1);
-                match event {
-                    Some(event) => {
-                        note_taken(&drain.calls_taken, drain.trace_tap.as_ref(), &event);
-                        if f(event).is_break() {
-                            return Ok((false, true));
-                        }
-                    }
-                    None => {
-                        drain.malformed = drain.malformed.saturating_add(1);
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_failure();
-                        }
-                    }
-                }
-            }
-            BoundedRecord::Reached => {
-                let post_q_record = drain.source.positions().producer != stop;
-                return Ok((post_q_record, false));
-            }
-            BoundedRecord::Pending => {
-                // Below the Q stop the producer must still hold data: it
-                // only advances, so it stands at or past the recorded stop.
-                // Pending is therefore necessarily a BUSY uncommitted
-                // record: the ungated-writer signature. At the stop the
-                // boundary is reached and clean.
-                let consumer = drain.source.consumer();
-                if consumer != stop {
-                    if let Some(tap) = &drain.trace_tap {
-                        tap.observe_failure();
-                    }
-                    return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
-                }
-                return Ok((false, false));
-            }
-        }
-    }
+    poll_records_to_position(drain, stop, quantum, |record| f(record.event))
 }
 
-/// The full-`EventRecord` counterpart of [`poll_events_to_position`]:
-/// the same proven-Q bounded drain over the same owned consumer, but
-/// delivering whole records with the private continuity tail intact
-/// instead of decoding it away to `Event`. The Detailed lane's
-/// terminal drain consumes its own cursor through here, in bounded
-/// quanta, never creating another consumer. Same contract:
-/// `(post_q_record, backlog)`, same `UngatedWriterBeforeQ` failure,
-/// same malformed accounting.
+/// [`EventDrain::poll_records`] up to a position; see [`read_records_to`].
 pub(crate) fn poll_records_to_position<S: BoundedRecordSource>(
     drain: &mut EventDrain<S>,
     stop: usize,
     quantum: Option<usize>,
     mut f: impl FnMut(EventRecord) -> ControlFlow<()>,
 ) -> Result<(bool, bool)> {
-    let mut left = quantum;
-    loop {
-        if left == Some(0) {
-            return Ok((false, true));
-        }
-        // Decode to an owned record first: matching the borrowed item
-        // directly keeps the source borrow alive across the match,
-        // blocking the post-Reached positions read below.
-        let record: BoundedRecord<Option<EventRecord>> = match drain.source.bounded_record(stop) {
-            Ok(bounded) => match bounded {
-                BoundedRecord::Item(item) => BoundedRecord::Item(decode_transport_record(
-                    &item,
-                    drain.object_transport.as_deref(),
-                )),
-                BoundedRecord::Reached => BoundedRecord::Reached,
-                BoundedRecord::Pending => BoundedRecord::Pending,
-            },
-            Err(error) => {
-                if let Some(tap) = &drain.trace_tap {
-                    tap.observe_failure();
-                }
-                return Ok((map_bounded_error(error)?, false));
-            }
-        };
-        match record {
-            BoundedRecord::Item(record) => {
-                if let Some(left) = left.as_mut() {
-                    *left -= 1;
-                }
-                drain.consumed = drain.consumed.saturating_add(1);
-                match record {
-                    Some(record) => {
-                        note_taken(&drain.calls_taken, drain.trace_tap.as_ref(), &record.event);
-                        if f(record).is_break() {
-                            return Ok((false, true));
-                        }
-                    }
-                    None => {
-                        drain.malformed = drain.malformed.saturating_add(1);
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_failure();
-                        }
-                    }
-                }
-            }
-            BoundedRecord::Reached => {
-                let post_q_record = drain.source.positions().producer != stop;
-                return Ok((post_q_record, false));
-            }
-            BoundedRecord::Pending => {
-                let consumer = drain.source.consumer();
-                if consumer != stop {
-                    if let Some(tap) = &drain.trace_tap {
-                        tap.observe_failure();
-                    }
-                    return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
-                }
-                return Ok((false, false));
-            }
-        }
-    }
+    let rows = drain.object_transport.clone();
+    drain.read_to(stop, quantum, |tally, bytes| {
+        tally.record(bytes, rows.as_deref(), &mut f)
+    })
 }
 
-/// `poll_records_to_position` delivering whole records with the
-/// optional validated object tail intact (slice D stop-time transport).
-/// Same proven-Q contract, same malformed accounting, same single
-/// cursor; the frozen receipt-bound table gates 608-byte records.
+/// [`EventDrain::poll_object_records`] up to a position; see
+/// [`read_records_to`].
 pub(crate) fn poll_object_records_to_position<S: BoundedRecordSource>(
     drain: &mut EventDrain<S>,
     stop: usize,
     quantum: Option<usize>,
-    descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+    descriptors: &DescriptorRows,
     mut f: impl FnMut(DecodedEventRecord) -> ControlFlow<()>,
 ) -> Result<(bool, bool)> {
-    let mut left = quantum;
-    loop {
-        if left == Some(0) {
-            return Ok((false, true));
-        }
-        // Decode to an owned record first: matching the borrowed item
-        // directly keeps the source borrow alive across the match,
-        // blocking the post-Reached positions read below.
-        let record: BoundedRecord<Option<DecodedEventRecord>> =
-            match drain.source.bounded_record(stop) {
-                Ok(bounded) => match bounded {
-                    BoundedRecord::Item(item) => {
-                        BoundedRecord::Item(decode_object_record(&item, descriptors))
-                    }
-                    BoundedRecord::Reached => BoundedRecord::Reached,
-                    BoundedRecord::Pending => BoundedRecord::Pending,
-                },
-                Err(error) => {
-                    if let Some(tap) = &drain.trace_tap {
-                        tap.observe_failure();
-                    }
-                    return Ok((map_bounded_error(error)?, false));
-                }
-            };
-        match record {
-            BoundedRecord::Item(record) => {
-                if let Some(left) = left.as_mut() {
-                    *left -= 1;
-                }
-                drain.consumed = drain.consumed.saturating_add(1);
-                match record {
-                    Some(record) => {
-                        note_taken(
-                            &drain.calls_taken,
-                            drain.trace_tap.as_ref(),
-                            &record.base.event,
-                        );
-                        if f(record).is_break() {
-                            return Ok((false, true));
-                        }
-                    }
-                    None => {
-                        drain.malformed = drain.malformed.saturating_add(1);
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_failure();
-                        }
-                    }
-                }
-            }
-            BoundedRecord::Reached => {
-                let post_q_record = drain.source.positions().producer != stop;
-                return Ok((post_q_record, false));
-            }
-            BoundedRecord::Pending => {
-                let consumer = drain.source.consumer();
-                if consumer != stop {
-                    if let Some(tap) = &drain.trace_tap {
-                        tap.observe_failure();
-                    }
-                    return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
-                }
-                return Ok((false, false));
-            }
-        }
-    }
+    drain.read_to(stop, quantum, |tally, bytes| {
+        tally.object_record(bytes, descriptors, &mut f)
+    })
 }
 
-/// `poll_object_records_to_position` dispatching journal forms (H8): the
-/// same proven-Q bounded drain over the same owned consumer, but each
-/// record goes to exactly one consumer by length — 368/608-byte forms
-/// through the existing object decoder to `ordinary`, journal forms
-/// through the frozen journal validators, with UNJOURNALED ENDs normalized
-/// to `ordinary` and tracked forms sent to `journal`. Same proven-Q
-/// contract, same malformed accounting, same single cursor. In
-/// particular a BUSY (Pending) record below no admitted writer stops the
-/// drain with the cursor held: the journal frontier cannot pass it.
-/// Activation-gated alongside the dispatch poll.
-#[allow(dead_code)]
+/// [`EventDrain::poll_dispatched_quantum`] up to a position; see
+/// [`read_records_to`].
 pub(crate) fn poll_dispatched_records_to_position<S: BoundedRecordSource>(
     drain: &mut EventDrain<S>,
     stop: usize,
     quantum: Option<usize>,
-    descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+    descriptors: &DescriptorRows,
     mut ordinary: impl FnMut(DecodedEventRecord) -> ControlFlow<()>,
     mut journal: impl FnMut(JournalRecord) -> ControlFlow<()>,
 ) -> Result<(bool, bool)> {
-    use p11scope_ebpf_common::object_journal::{
-        JOURNAL_ABANDON_BYTES, JOURNAL_BEGIN_BYTES, JOURNAL_END_COMPACT_BYTES,
-        JOURNAL_END_FULL_BYTES, JOURNAL_END_LENGTH_BYTES,
-    };
-    let mut left = quantum;
-    loop {
-        if left == Some(0) {
-            return Ok((false, true));
-        }
-        // Decode to an owned outcome first: matching the borrowed item
-        // directly keeps the source borrow alive across the match,
-        // blocking the post-Reached positions read below.
-        enum Delivered {
-            Ordinary(DecodedEventRecord),
-            Journal(JournalRecord),
-            Malformed,
-        }
-        let record: BoundedRecord<Delivered> = match drain.source.bounded_record(stop) {
-            Ok(bounded) => match bounded {
-                BoundedRecord::Item(item) => BoundedRecord::Item(match item.len() {
-                    JOURNAL_BEGIN_BYTES
-                    | JOURNAL_END_FULL_BYTES
-                    | JOURNAL_END_COMPACT_BYTES
-                    | JOURNAL_END_LENGTH_BYTES
-                    | JOURNAL_ABANDON_BYTES => match decode_journal_record(&item, descriptors) {
-                        Some(JournalRecord::End(end)) if end.unjournaled() => {
-                            project_journal_end_payload(&end, descriptors)
-                                .map_or(Delivered::Malformed, Delivered::Ordinary)
-                        }
-                        Some(record) => Delivered::Journal(record),
-                        None => Delivered::Malformed,
-                    },
-                    _ => decode_object_record(&item, descriptors)
-                        .map_or(Delivered::Malformed, Delivered::Ordinary),
-                }),
-                BoundedRecord::Reached => BoundedRecord::Reached,
-                BoundedRecord::Pending => BoundedRecord::Pending,
-            },
-            Err(error) => {
-                if let Some(tap) = &drain.trace_tap {
-                    tap.observe_failure();
-                }
-                return Ok((map_bounded_error(error)?, false));
-            }
-        };
-        match record {
-            BoundedRecord::Item(delivered) => {
-                if let Some(left) = left.as_mut() {
-                    *left -= 1;
-                }
-                drain.consumed = drain.consumed.saturating_add(1);
-                match delivered {
-                    Delivered::Ordinary(record) => {
-                        note_taken(
-                            &drain.calls_taken,
-                            drain.trace_tap.as_ref(),
-                            &record.base.event,
-                        );
-                        if ordinary(record).is_break() {
-                            return Ok((false, true));
-                        }
-                    }
-                    Delivered::Journal(record) => {
-                        if let JournalRecord::End(end) = &record {
-                            let Some(completed) = project_journal_end_payload(end, descriptors)
-                            else {
-                                drain.malformed = drain.malformed.saturating_add(1);
-                                if let Some(tap) = &drain.trace_tap {
-                                    tap.observe_failure();
-                                }
-                                continue;
-                            };
-                            note_taken(
-                                &drain.calls_taken,
-                                drain.trace_tap.as_ref(),
-                                &completed.base.event,
-                            );
-                        }
-                        if journal(record).is_break() {
-                            return Ok((false, true));
-                        }
-                    }
-                    Delivered::Malformed => {
-                        drain.malformed = drain.malformed.saturating_add(1);
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_failure();
-                        }
-                    }
-                }
-            }
-            BoundedRecord::Reached => {
-                let post_q_record = drain.source.positions().producer != stop;
-                return Ok((post_q_record, false));
-            }
-            BoundedRecord::Pending => {
-                let consumer = drain.source.consumer();
-                if consumer != stop {
-                    if let Some(tap) = &drain.trace_tap {
-                        tap.observe_failure();
-                    }
-                    return Err(BoundedDrainError::UngatedWriterBeforeQ { consumer, stop }.into());
-                }
-                return Ok((false, false));
-            }
-        }
-    }
+    drain.read_to(stop, quantum, |tally, bytes| {
+        tally.dispatched_record(bytes, descriptors, &mut ordinary, &mut journal)
+    })
 }

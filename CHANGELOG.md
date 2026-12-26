@@ -15,6 +15,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `inventory --key-operations` could start without key sizes, or not at all
+  for a while, because one library's file changed or was deleted between the
+  scan and the setting of the hooks. A library with other bytes, or whose file
+  could not be checked in time, is now left out alone and named in the report;
+  the others are tracked in full. A deleted file with the same bytes is tracked
+  for the programs that still use it.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

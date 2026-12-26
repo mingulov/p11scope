@@ -54,7 +54,7 @@ Live capture needs root and usable uprobe_multi host capability (normally Linux 
 Ctrl-C or SIGTERM ends capture cleanly and writes the final -o report.
 --output-owner UID[:GID] trusts -o directories owned by UID and hands the report to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o.
 Default text output is concise: totals, coverage, and the function and mechanism tables. -v, --verbose adds every gap and reason, Evidence, and timing plus informational stderr notes. --quiet prints only the totals and coverage. Evidence counts probes: one entry and one return probe per watched function, so probes run at twice functions.
-exit codes: 0 ok (partial results still exit 0); 1 the capture, its report, or probe detach failed; 2 wrong arguments; 130 a second Ctrl-C abandoned cleanup.
+exit codes: 0 ok (partial results still exit 0); 1 the capture, its report, or probe detach failed; 2 wrong arguments; 130 a second Ctrl-C or SIGTERM abandoned cleanup.
 ";
 
 /// `p11scope trace --help`: scoped syntax, examples and evidence limits.
@@ -105,7 +105,7 @@ pub(super) const TRACE_HELP_TAIL: &str = "-o copies the trace to a file; -o - us
 --output-owner UID[:GID] trusts -o directories owned by UID and hands the report to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o.
 Ctrl-C or SIGTERM ends capture cleanly.
 Trace events print the same at every verbosity; -v, --verbose additionally shows informational stderr notes (discovery, timing) and restores the EVIDENCE record on stdout.
-exit codes: 0 ok (partial results still exit 0); 1 the capture, its report, or probe detach failed; 2 wrong arguments; 130 a second Ctrl-C abandoned cleanup.
+exit codes: 0 ok (partial results still exit 0); 1 the capture, its report, or probe detach failed; 2 wrong arguments; 130 a second Ctrl-C or SIGTERM abandoned cleanup.
 ";
 
 /// `p11scope run --help`: scoped syntax, examples and evidence limits.
@@ -164,7 +164,7 @@ Default text output is concise: totals, coverage, and the function and mechanism
 -v/--verbose prints one line naming the run-as identity (running CMD as USER (uid N); the sudo-drop path adds (groups and home restored)).
 --user <name|uid> (root only, like strace -u) starts CMD as that account with its groups and home environment; --user root stays root on purpose.
 --output-owner UID[:GID] trusts -o directories owned by UID and hands the report to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o.
-exit codes: the command's exit status; 1 if observing, the report, or probe detach failed; 2 for wrong arguments; 130 a second Ctrl-C abandoned observer cleanup.
+exit codes: the command's exit status; 1 if observing, the report, or probe detach failed; 2 for wrong arguments; 130 a second Ctrl-C or SIGTERM abandoned observer cleanup.
 ";
 
 /// `p11scope inspect --help`: scoped syntax, examples and evidence limits.

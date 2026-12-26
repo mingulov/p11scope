@@ -692,7 +692,7 @@ pub(super) fn settle_after_quiesce_error(
     }
 }
 
-/// Detaches the producers; a second SIGINT cuts the wait short.
+/// Detaches the producers; a second stop cuts the wait short.
 pub(super) fn detach_capture_producers(
     session: &mut Session,
     interrupted: &SignalState,

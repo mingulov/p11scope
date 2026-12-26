@@ -50,7 +50,7 @@ pub(crate) struct CleanupWorker {
     // their original owners; only the join receipt settles the worker.
     shutdown_sent: bool,
     // A failed submission remains owned. Never close its potentially blocking
-    // native handles on the foreground thread, including on second SIGINT.
+    // native handles on the foreground thread, including on a second stop.
     unsubmitted: Mutex<Vec<SubmissionFailure>>,
 }
 
@@ -366,7 +366,7 @@ impl Drop for CleanupWorker {
         // The channel has refused these already-transferred handles. Its
         // receipt reports them uncertain, and no replacement can pass their
         // Session quarantine. Abandon only at worker destruction: closing here
-        // could block stop/second SIGINT. The kernel closes them at process exit.
+        // could block a first or second stop. The kernel closes them at process exit.
         let links = std::mem::take(
             self.unsubmitted
                 .get_mut()

@@ -679,7 +679,7 @@ fn a_second_signal_abandon_survives_every_stop_path_combinator() {
         // DR-RETRO-C6-2: the abandon is named once, never repeated by
         // the typed outer context that keeps exit 130.
         assert_eq!(
-            format!("{error:#}").matches("second SIGINT").count(),
+            format!("{error:#}").matches("second stop signal").count(),
             1,
             "{name}: {error:#}"
         );
@@ -697,7 +697,7 @@ fn also_failed_names_a_second_signal_abandon_once_and_keeps_its_context() {
         anyhow::Error::new(crate::attach::CleanupInterrupted).context("closing 3 links");
     let combined = also_failed(anyhow!("loop failed"), secondary, "detaching");
     let rendered = format!("{combined:#}");
-    assert_eq!(rendered.matches("second SIGINT").count(), 1, "{rendered}");
+    assert_eq!(rendered.matches("second stop signal").count(), 1, "{rendered}");
     assert!(
         rendered.contains("detaching also failed: closing 3 links: loop failed"),
         "{rendered}"

@@ -37,7 +37,7 @@ fn main() {
             // unreadable target, a stale manifest, an environment without BPF.
             // Never `eprintln!`: a closed stderr would turn exit 1 into a
             // panic (HIGH-4), so a failed diagnostic write is dropped. A link
-            // cleanup abandoned by a second SIGINT already printed its
+            // cleanup abandoned by a second stop already printed its
             // progress and "cleanup incomplete", and exits 130 like any
             // shell-interrupted command (SG-I7).
             if !failure_already_reported(&e) {

@@ -1056,15 +1056,28 @@ kernel finishes the remaining closes as the process exits — the `-o` report
 is already written and stays intact (stdout delivery stays bounded as
 above).
 
-Ctrl-C (SIGINT), SIGTERM and SIGHUP mean the same in every command:
+Ctrl-C (SIGINT), SIGTERM and SIGHUP mean the same in `profile`, `trace`, `run`
+and `inventory`:
 
-- The first one asks for a clean stop. A scan of the machine that is running
-  begins no further process, and what was found is reported. Only the first
-  scan of an `inventory` may go on for up to 1 s, because without it the
-  report is empty.
-- A second one, of any of the three, cuts the rest short.
+- The first one asks for a clean stop and a complete report. A scan of the
+  machine that is running begins no further process. The first scan of an
+  `inventory` may go on until 1 s after the signal, because without it the
+  report is empty; it shows what it looked at and how many processes it did not.
+  `profile` and `trace` stopped during their first scan have nothing to report:
+  they say so and exit with 1. Stopped while the probes are loaded, they load no
+  further program, say "stopped before the probes were attached; no call was
+  counted" on stderr and write a report without calls; one program is always
+  loaded to its end, which takes up to about 1 s.
+- A second one, of any of the three, cuts the rest short, also the writing of
+  the report to a slow reader. It does not shorten the removal of the hooks of
+  an `inventory`, which takes at most 10 s.
 - Two within 100 ms are one: `timeout` signals both p11scope and its process
   group, and a service manager may send SIGHUP right behind SIGTERM.
+- In the `inventory` dashboard Ctrl-C is a key like `q`: it ends the dashboard
+  and is not counted as a signal.
+
+`inspect`, `doctor` and `manifest` only look and attach nothing that stays: a
+signal ends them at once, without output.
 
 `run` captures the command with its child processes: before release the
 child is placed in a dedicated cgroup under the observer's own cgroup;

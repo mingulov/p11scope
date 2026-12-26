@@ -50,15 +50,23 @@ versioned separately and are opaque, exact dispatch keys.
   table and module labels of `inventory diff` count terminal columns, so names
   with wide letters no longer run over, and an unnamed program reads "Unknown
   executable" everywhere.
-- Ctrl-C, SIGTERM and SIGHUP mean the same in every command: the first asks
-  for a clean stop, a second one cuts the rest short, and two within 100 ms
-  are one. Until now a second SIGTERM was ignored by `profile`, `trace` and
-  `run`, and `inventory` took the two signals that `timeout` sends for two
-  stops.
+- Ctrl-C, SIGTERM and SIGHUP mean the same in `profile`, `trace`, `run` and
+  `inventory`: the first asks for a clean stop, a second one cuts the rest
+  short, and two within 100 ms are one. Until now a second SIGTERM was ignored
+  by `profile`, `trace` and `run`, and `inventory` took the two signals that
+  `timeout` sends for two stops.
 - A stop during a scan of the machine is heard before the next process is
   looked at, not when the scan is over. Only the first scan of an `inventory`
-  may go on for up to 1 s; the report then shows the programs looked at until
-  then and names how many were not. On a large machine that report was empty.
+  may go on until 1 s after the signal; the report then shows the programs
+  looked at until then and names how many were not, in one row. On a large
+  machine that report was empty.
+- A stop while `profile`, `trace` or `run` loads its probes ends the command
+  after the program being loaded, with a report without calls and the line
+  "stopped before the probes were attached" on stderr. Until now all programs
+  were loaded first, more slowly than without the signal, which could take
+  longer than the 10 s that `docker stop` waits before it kills p11scope.
+- The first stop of an `inventory` that is already ending by itself no longer
+  cuts its report on stdout; only a second one does.
 
 ### Fixed
 

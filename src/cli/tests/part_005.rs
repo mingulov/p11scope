@@ -467,8 +467,9 @@
         // 3150/0x2652cac918725293 pin is exactly ` (130 when a second
         // Ctrl-C abandoned observer cleanup)` on the exit-codes line
         // (+54); no other drift.
-        assert_eq!(USAGE.len(), 3204);
-        assert_eq!(hash, 0xdc26231ff48b5f5c);
+        // 3215 / 0x2f914fa58db7f308 (second stop): ` or SIGTERM` in that clause (+11).
+        assert_eq!(USAGE.len(), 3215);
+        assert_eq!(hash, 0x2f914fa58db7f308);
         assert_eq!(HelpTopic::Global.text(), USAGE.to_string());
     }
 

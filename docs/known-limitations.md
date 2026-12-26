@@ -4254,9 +4254,8 @@ The old bounds are measurements, not a product startup SLA.
   accepts bytes, even when the complete document takes more than five
   seconds. Five seconds without a positive write fails stdout; a reader
   pausing at least that long can receive only a prefix and lose the suffix.
-  A later delivered SIGINT/SIGTERM/SIGHUP cancels final stdout; the signal
-  already used to stop capture permits healthy output. A first signal after
-  a duration/key stop begins finalization also cancels. Incomplete output
+  A second SIGINT/SIGTERM/SIGHUP cancels final stdout. The first one never
+  does, also when it comes after a duration/key stop. Incomplete output
   gives exit 1. Dashboard text has no final stdout document.
 - Kernels/conditions: ordinary Linux pipe/FIFO and TTY/PTY backpressure
   waits. Regular-file/block-device or arbitrary driver writes already in

@@ -213,7 +213,7 @@ pub(crate) enum CleanupExit {
     Interrupted(CleanupProgress),
 }
 
-/// A link cleanup abandoned by a second SIGINT (SG-I7): the report is
+/// A link cleanup abandoned by a second stop signal (SG-I7): the report is
 /// already published and the kernel finishes the remaining closes at
 /// process exit. Returned up the stop path so destructors and
 /// post-cleanup reporting still run; `main` maps it to exit 130.
@@ -223,7 +223,7 @@ pub struct CleanupInterrupted;
 impl std::fmt::Display for CleanupInterrupted {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(
-            "link cleanup interrupted by a second SIGINT; the kernel finishes the \
+            "link cleanup interrupted by a second stop signal; the kernel finishes the \
              remaining closes at exit",
         )
     }

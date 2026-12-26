@@ -559,5 +559,5 @@ examples:
   sudo p11scope profile --pid 4242 --duration 30s -o profile.json
   sudo p11scope inventory --system --duration 30s
 
-exit codes: 0 ok; 1 the command failed; 2 wrong arguments. run exits with its command's status (130 when a second Ctrl-C abandoned observer cleanup).
+exit codes: 0 ok; 1 the command failed; 2 wrong arguments. run exits with its command's status (130 when a second Ctrl-C or SIGTERM abandoned observer cleanup).
 ";

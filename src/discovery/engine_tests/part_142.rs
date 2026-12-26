@@ -302,6 +302,8 @@ fn merge_ownership_e1_reused_view_id_releases_while_carried_row_rides() {
     let module_n = overlay_module(overlay_key(u64::from(fresh.get())));
     assert_eq!(module_n.view, fresh);
     let mut pins_n = overlay_view_pin(&module_n, 1004, OVERLAY_SHA, 4, false);
+    let dir = tempfile::tempdir().unwrap();
+    crate::discovery::identity::test_fixture::reback(&mut pins_n, &crate::discovery::identity::test_fixture::backing_file(&dir, "new.so"));
     record_scan_ownership(&mut pins_n, fresh, module_n.key, &module_n.path);
     // Strict-bind evidence for the rebuild choke (see the shared-pin parts).
     pins_n.prove_scanned_entries_for_test(std::slice::from_ref(&module_n));

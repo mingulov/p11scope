@@ -170,6 +170,8 @@ fn files_without_an_answer_do_not_make_a_quiet_tick_build_a_plan() {
     let mut second = overlay_module(overlay_key(102));
     second.view = ProcessViewId::for_test(102);
     let mut pins = overlay_pins(&[(second.key, OVERLAY_SHA, 1)]);
+    let dir = tempfile::tempdir().unwrap();
+    crate::discovery::identity::test_fixture::reback(&mut pins, &crate::discovery::identity::test_fixture::backing_file(&dir, "second.so"));
     own_all_raws(&mut pins);
     overlay_pin_as_opened(&mut pins);
     pins.prove_scanned_entries_for_test(std::slice::from_ref(&second));

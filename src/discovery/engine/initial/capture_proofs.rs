@@ -210,7 +210,6 @@ impl CaptureFacts {
         }
 
         let mut remap = BTreeMap::new();
-        let mut stable_ids = BTreeSet::new();
         for module in &candidate.modules {
             let stable = stable_by_object[&module.object];
             if remap
@@ -222,10 +221,12 @@ impl CaptureFacts {
                     module.id
                 );
             }
-            if !stable_ids.insert(stable) {
-                bail!("candidate contains the same exact provider more than once");
-            }
         }
+        // A provider that got two ids is one module, and its slots are its own.
+        let mut stable_ids = BTreeSet::new();
+        candidate
+            .modules
+            .retain(|module| stable_ids.insert(remap[&module.id]));
         let mut losses = Vec::new();
         let mut remapped_slots = Vec::with_capacity(candidate.slots.len());
         for slot in &candidate.slots {
@@ -248,13 +249,13 @@ impl CaptureFacts {
             } else if remapped.is_empty() {
                 losses.push(SlotBindingLoss {
                     slot: slot.index,
-                    dropped: true,
+                    why: SlotLoss::NoOwner,
                 });
                 remapped_slots.push(slot.clone());
             } else {
                 losses.push(SlotBindingLoss {
                     slot: slot.index,
-                    dropped: false,
+                    why: SlotLoss::FewerOwners,
                 });
                 let mut slot = slot.clone();
                 slot.module_ids = remapped;
@@ -266,7 +267,7 @@ impl CaptureFacts {
             module.id = remap[&module.id];
         }
         for loss in &losses {
-            if loss.dropped {
+            if loss.why == SlotLoss::NoOwner {
                 candidate.deactivate(loss.slot);
             }
         }

@@ -246,6 +246,31 @@ impl PinnedObjects {
             .is_some_and(|entry| !entry.sha256.is_empty())
     }
 
+    /// For each of `ids` the first of them that is the same file with the same
+    /// bytes. One without a proven digest is not in the answer.
+    pub(crate) fn first_id_of_each_file(
+        &self,
+        ids: &BTreeSet<PinnedObjectId>,
+    ) -> BTreeMap<PinnedObjectId, PinnedObjectId> {
+        let mut by_digest: BTreeMap<&str, Vec<(PinnedObjectId, &Entry)>> = BTreeMap::new();
+        let mut first_id = BTreeMap::new();
+        for id in ids {
+            let Some(entry) = self.by_id.get(id).filter(|it| !it.sha256.is_empty()) else {
+                continue;
+            };
+            let files = by_digest.entry(&entry.sha256).or_default();
+            let known = files
+                .iter()
+                .find(|(_, known)| known.sameness(entry) == Sameness::Same);
+            let first = known.map_or(*id, |(first, _)| *first);
+            if first == *id {
+                files.push((*id, entry));
+            }
+            first_id.insert(*id, first);
+        }
+        first_id
+    }
+
     pub(crate) fn owned_timing_key(&self, id: PinnedObjectId) -> Option<PinnedTimingKey> {
         let entry = self.by_id.get(&id)?;
         let (mapping, fd_dev, pin) = entry.known_as();

@@ -168,21 +168,19 @@ pub(super) fn lower_manifest_selection_tables(
 }
 
 pub(super) fn slot_binding_loss_skip(loss: &SlotBindingLoss) -> Skipped {
-    if loss.dropped {
-        Skipped {
-            subject: "discovery plan binding".into(),
-            reason: format!(
-                "slot {} dropped: its provider exited before binding; calls through it are not counted",
-                loss.slot
+    let slot = loss.slot;
+    Skipped {
+        subject: "discovery plan binding".into(),
+        reason: match loss.why {
+            SlotLoss::NoOwner => format!(
+                "slot {slot} dropped: its provider exited before binding; calls through it are not counted"
             ),
-        }
-    } else {
-        Skipped {
-            subject: "discovery plan binding".into(),
-            reason: format!(
-                "slot {} lost a vanished provider owner; calls remain counted under survivors",
-                loss.slot
+            SlotLoss::FewerOwners => format!(
+                "slot {slot} lost a vanished provider owner; calls remain counted under survivors"
             ),
-        }
+            SlotLoss::SecondOnItsPlace => format!(
+                "slot {slot} dropped: another slot counts the same function of the same file, and the calls stand there"
+            ),
+        },
     }
 }

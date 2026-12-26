@@ -642,7 +642,11 @@ fn mo_sole_pin_parts() -> MoSolePin {
     let module_r = overlay_module(overlay_key(u64::from(MO_VIEW_R)));
     let module_b = overlay_module(overlay_key(u64::from(MO_VIEW_B)));
     let mut pins = overlay_view_pin(&module_r, 999, OVERLAY_SHA, 1, false);
-    let skips = pins.absorb(overlay_view_pin(&module_b, 1001, OVERLAY_SHA, 2, false));
+    // Two files with the same bytes.
+    let dir = tempfile::tempdir().unwrap();
+    let mut other = overlay_view_pin(&module_b, 1001, OVERLAY_SHA, 2, false);
+    crate::discovery::identity::test_fixture::reback(&mut other, &crate::discovery::identity::test_fixture::backing_file(&dir, "other.so"));
+    let skips = pins.absorb(other);
     assert!(skips.is_empty(), "{skips:?}");
     record_scan_ownership(&mut pins, module_b.view, module_b.key, &module_b.path);
     let object_r = pins

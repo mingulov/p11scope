@@ -225,15 +225,23 @@ pub(in crate::discovery::engine) fn record_selection_in(
     !was_truncated && history.selection_truncated
 }
 
-/// One active slot whose owners vanished before stable-ID binding: the
-/// provider exited between the scan and the bind, so its module is gone
-/// from the candidate while the slot is still active. `dropped` slots had
-/// no surviving owner and were deactivated; pruned slots kept their
-/// surviving owners. Retired history never reports here.
+/// One active slot that did not come through stable-ID binding whole. Retired
+/// history never reports here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::discovery::engine) struct SlotBindingLoss {
     pub(in crate::discovery::engine) slot: u32,
-    pub(in crate::discovery::engine) dropped: bool,
+    pub(in crate::discovery::engine) why: SlotLoss,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::discovery::engine) enum SlotLoss {
+    /// The provider exited between the scan and the bind. The slot is dropped.
+    NoOwner,
+    /// One of several providers did. The slot stays under the others.
+    FewerOwners,
+    /// Another slot counts the same function of the same file, which got two
+    /// ids. The slot is dropped.
+    SecondOnItsPlace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

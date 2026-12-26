@@ -303,7 +303,7 @@ fn bind_drops_an_active_slot_whose_module_vanished_instead_of_aborting() {
         .unwrap();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].slot, 0);
-    assert!(losses[0].dropped);
+    assert_eq!(losses[0].why, SlotLoss::NoOwner);
     assert!(!plan.is_active(0), "the orphaned slot is dropped, not kept");
     let skip = slot_binding_loss_skip(&losses[0]);
     assert_eq!(skip.subject, "discovery plan binding");
@@ -312,6 +312,60 @@ fn bind_drops_an_active_slot_whose_module_vanished_instead_of_aborting() {
         "the gap names the dropped slot: {:?}",
         skip.reason
     );
+}
+
+/// A file under two ids: its function is counted once, and everything else that
+/// is new comes in. The slot that counts already is the one that stays.
+#[test]
+fn a_second_slot_on_one_place_is_left_out_and_the_others_come_in() {
+    use crate::discovery::identity::test_fixture::real_scan_pin;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("provider.so");
+    std::fs::write(&path, b"one file under two maps keys").unwrap();
+    let mut pinned = real_scan_pin(&path, None, 1, "provider-digest");
+    let first = pinned.pinned().next().unwrap().id;
+    let alias = ObjectKey {
+        device: Device {
+            major: 0,
+            minor: 4021,
+        },
+        inode: 987654,
+    };
+    assert!(
+        pinned
+            .absorb(real_scan_pin(&path, Some(alias), 2, "provider-digest"))
+            .is_empty()
+    );
+    let second = pinned.pinned().map(|pin| pin.id).find(|id| *id != first);
+    let second = second.unwrap();
+    let plan_of = |places: &[(PinnedObjectId, u64)]| {
+        let slots = places.iter().zip(0..).map(|(&(object, file_offset), index)| {
+            let mut slot = plan_with(1, 0).slots.remove(0);
+            (slot.index, slot.object, slot.file_offset) = (index, object, file_offset);
+            slot.module_ids.clear();
+            slot
+        });
+        plan::AttachPlan::from_slots(slots.collect())
+    };
+    for kept in [first, second] {
+        let mut engine = Engine::empty();
+        engine.publish.plan = plan_of(&[(kept, 64)]);
+        let mut rebuilt = plan_of(&[(first, 64), (second, 64), (second, 128)]);
+        let losses = engine
+            .publish
+            .number_modules(&mut rebuilt, &[], &[], &pinned)
+            .unwrap();
+        let of_place: Vec<_> = losses
+            .iter()
+            .filter(|loss| loss.why == SlotLoss::SecondOnItsPlace)
+            .collect();
+        assert_eq!(of_place.len(), 1, "{losses:?}");
+        let left_out = &rebuilt.slots[of_place[0].slot as usize];
+        assert_ne!(left_out.object, kept);
+        assert_eq!(left_out.file_offset, 64);
+        assert!(slot_binding_loss_skip(of_place[0]).reason.contains("counts the same function"));
+        assert!(rebuilt.is_active(2));
+    }
 }
 
 #[test]
@@ -324,7 +378,7 @@ fn fresh_build_bind_loss_extends_without_aborting_and_keeps_the_gap() {
         .unwrap();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].slot, 0);
-    assert!(losses[0].dropped);
+    assert_eq!(losses[0].why, SlotLoss::NoOwner);
     let skip = slot_binding_loss_skip(&losses[0]);
     assert_eq!(skip.subject, "discovery plan binding");
     assert!(

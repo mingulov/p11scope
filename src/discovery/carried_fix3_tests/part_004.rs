@@ -16,11 +16,14 @@ fn carried_fix4_carrier_retirement_paces_sixty_four_per_assembly() {
     let view_v = ProcessView::open(id_v, me).unwrap();
     let mut modules = Vec::with_capacity(CARRIERS);
     let mut pins = PinnedObjects::empty();
+    let dir = tempfile::tempdir().unwrap();
     for index in 0..CARRIERS {
         let key = overlay_key(9130 + index as u64);
         let mut module = overlay_module(key);
         module.view = id_v;
-        let mpins = overlay_view_pin(&module, 8100 + index as u64, OVERLAY_SHA, 1, false);
+        let mut mpins = overlay_view_pin(&module, 8100 + index as u64, OVERLAY_SHA, 1, false);
+        let file = crate::discovery::identity::test_fixture::backing_file(&dir, &format!("{index}.so"));
+        crate::discovery::identity::test_fixture::reback(&mut mpins, &file);
         let skips = pins.absorb(mpins);
         assert!(skips.is_empty(), "{skips:?}");
         record_scan_ownership(&mut pins, id_v, key, &module.path);

@@ -207,8 +207,54 @@ impl PublishState {
         manifests: &[Manifest],
         pinned: &PinnedObjects,
     ) -> Result<Vec<SlotBindingLoss>> {
-        self.capture_facts
-            .bind_plan_module_ids(plan, modules, manifests, pinned)
+        let mut losses = self.drop_second_slots(plan, pinned);
+        losses.extend(
+            self.capture_facts
+                .bind_plan_module_ids(plan, modules, manifests, pinned)?,
+        );
+        Ok(losses)
+    }
+
+    /// One function of one file is counted by one slot. Its hooks fire for
+    /// every process that uses the file, so a second slot for it, under another
+    /// id of the same file, would count each call twice. The one that counts
+    /// already stays.
+    fn drop_second_slots(
+        &self,
+        plan: &mut plan::AttachPlan,
+        pinned: &PinnedObjects,
+    ) -> Vec<SlotBindingLoss> {
+        let objects: BTreeSet<PinnedObjectId> = plan.slots.iter().map(|slot| slot.object).collect();
+        let first_id = pinned.first_id_of_each_file(&objects);
+        if first_id.iter().all(|(id, first)| id == first) {
+            return Vec::new();
+        }
+        let counted: BTreeSet<_> = self
+            .plan
+            .slots
+            .iter()
+            .filter(|slot| self.plan.is_active(slot.index))
+            .map(plan::AttachKey::of)
+            .collect();
+        let mut slots: Vec<_> = plan
+            .slots
+            .iter()
+            .filter(|slot| plan.is_active(slot.index) && first_id.contains_key(&slot.object))
+            .collect();
+        slots.sort_by_key(|slot| !counted.contains(&plan::AttachKey::of(slot)));
+        let mut places = BTreeSet::new();
+        let losses: Vec<_> = slots
+            .iter()
+            .filter(|slot| !places.insert((first_id[&slot.object], slot.file_offset)))
+            .map(|slot| SlotBindingLoss {
+                slot: slot.index,
+                why: SlotLoss::SecondOnItsPlace,
+            })
+            .collect();
+        for loss in &losses {
+            plan.deactivate(loss.slot);
+        }
+        losses
     }
 
     /// [`Self::number_modules`] for the committed rows.

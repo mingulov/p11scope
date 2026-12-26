@@ -595,7 +595,7 @@ fn a_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
 /// A phased stop with an owed exit decision past its deadline
 /// finishes exact: like the blocking driver, the deadline re-entry
 /// consults the last staged sweep through the shared step instead of
-/// misreporting a refresh loss after exact sweeps.
+/// misreporting a refresh loss after exact sweeps, and takes the held rows.
 #[test]
 fn a_phased_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
     let log = Log::default();
@@ -603,6 +603,7 @@ fn a_phased_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
     host.owed_always = true;
     let mut lane = ScriptedLane::new(&log);
     lane.read_delay = Duration::from_millis(10);
+    lane.info_ring_cap = Some(400);
     let bounded = LaneWindows {
         terminal_sweep_budget: Duration::from_millis(50),
         ..windows()
@@ -611,6 +612,9 @@ fn a_phased_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
         .map_err(|(_, reason)| reason)
         .unwrap();
     started.after_pass(&mut host);
+    started.capture.arrive_info(30);
+    started.collecting_tick(true);
+    assert_eq!(started.held_info.len(), 1, "a tick holds the rows");
     let mut stop = started
         .into_finite_stop(NativeStopDisposition::Completed, None)
         .ok()
@@ -679,6 +683,13 @@ fn a_phased_stop_with_an_owed_exit_decision_past_its_deadline_finishes_exact() {
         "one exact refresh stages, then the deadline re-entry decides: {reads}"
     );
     assert_eq!(host.finishes, 1, "the deadline finishes the domain");
+    // The library, token and key-size rows a tick held are taken before the
+    // domain ends, then the last cut: a finish without them loses both unsaid.
+    let info: Vec<_> = log[stopped_at..]
+        .iter()
+        .filter(|entry| *entry == "stage:info" || *entry == "stage:finish")
+        .collect();
+    assert_eq!(info, ["stage:info", "stage:info", "stage:finish"]);
     assert!(
         host.refresh_losses.is_empty(),
         "an exact refresh never reports a loss: {:?}",

@@ -41,6 +41,9 @@ versioned separately and are opaque, exact dispatch keys.
   watched library on another file system has the same inode number.
 - An `--exclude-module` input that excluded only files of programs too short
   for a scan is no longer reported as matching nothing.
+- When a stop with `--provider-info` or `--key-sizes` used up its time, the
+  last rows about libraries, tokens and key sizes could be missing from the
+  inventory without a word. They are now taken before the report ends.
 - A program that carries its own PKCS#11 function table, has a fixed address
   and was linked with `-z noseparate-code` showed no calls, because the table
   lies beside the code and was not looked for there. 0.8.2 has this fault too.

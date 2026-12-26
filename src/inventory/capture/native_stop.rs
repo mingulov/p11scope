@@ -567,11 +567,12 @@ impl<L> NativeStop<L> {
                     let (witness_exact, refresh_exact) =
                         self.staged_post_witness.unwrap_or((false, false));
                     let exact = terminal_pair_exact(witness_exact, refresh_exact);
-                    self.phase = match terminal_refresh_step(exact, owed, true) {
+                    let next = match terminal_refresh_step(exact, owed, true) {
                         TerminalRefreshStep::ReadOn => NativeStopPhase::PostWitness,
-                        TerminalRefreshStep::FinishExact => NativeStopPhase::Finish,
+                        TerminalRefreshStep::FinishExact => NativeStopPhase::InfoDrain,
                         TerminalRefreshStep::RefreshLoss => NativeStopPhase::RefreshLoss,
                     };
+                    self.enter(next, now);
                 } else {
                     let batch = self
                         .lane

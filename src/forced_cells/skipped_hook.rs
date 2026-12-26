@@ -16,8 +16,7 @@ const BURST_MS: u32 = 2_500;
 /// What one recording with skipped hooks gave.
 struct Recording {
     status: ExitStatus,
-    /// The observer said why it gave up its last publication.
-    /// All it said: a failed cell is judged from its log.
+    /// All the observer said: a failed cell is judged from its log.
     said: String,
     report: serde_json::Value,
     inode: u64,
@@ -249,12 +248,13 @@ fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
     // before the program starts, and every call is collected.
     pkcs11::print_waits(report);
     pkcs11::print_refused_inputs(report);
+    pkcs11::print_forced_end(report);
     let (rows, named) = pkcs11::key_operation_calls(report, inode, signer);
     let stop = pkcs11::stop_line(&recording.said);
     let made = made.len() as u64;
     eprintln!(
-        "made {made} collected {}: rows {rows} named {named} not accepted {}",
-        stop.collected, stop.not_accepted
+        "made {made} collected {}: rows {rows} named {named} no key operation {}",
+        stop.collected, stop.no_key_operation
     );
     assert_eq!(
         stop.collected, made,
@@ -262,9 +262,14 @@ fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
         recording.said
     );
     assert_eq!(
-        rows + named + stop.not_accepted,
-        stop.collected,
+        rows + named + stop.no_key_operation,
+        made,
         "calls are lost without a word: {}",
+        recording.said
+    );
+    assert!(
+        !recording.said.contains("fault in the count"),
+        "calls are told twice: {}",
         recording.said
     );
 }

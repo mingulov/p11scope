@@ -182,9 +182,27 @@ impl ClassicDriver<'_> {
     /// final count, after every lane stopped, through the one shared
     /// finish function. Commits only when something staged, so an
     /// unaccumulated run keeps its commit count.
+    ///
+    /// A lane that is still at work here, seated or winding down, gets no
+    /// tick any more: its ring is read to the end first, so the balance of
+    /// the calls has these as well.
     pub(in crate::inventory) fn commit_settled_aggregate_disclosure(&mut self) {
+        if let Some(lane) = self.seat.lane_mut() {
+            self.coordinator.read_ring_to_end(lane);
+        }
+        let winding = self.selected.winding_mut();
+        if let Some(lane) = winding.and_then(|winding| winding.lane_mut()) {
+            self.coordinator.read_ring_to_end(lane);
+        }
         if self.coordinator.disclose_settled_aggregates_for_final() {
             self.commit_tail_disclosure("settled aggregate disclosure");
+        }
+        let untold = self.coordinator.registry().calls_untold();
+        if untold < 0 {
+            self.warn(&format!(
+                "p11scope: fault in the count: {} calls are told twice",
+                -untold
+            ));
         }
     }
 

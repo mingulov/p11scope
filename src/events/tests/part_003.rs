@@ -689,12 +689,12 @@ fn unjournaled_trace_precedes_the_original_ordinary_callback_at_live_and_q_bound
     }
 }
 
-/// What a forced end finds in the ring: every call once, whether it stands
-/// there as one record or as the end of a followed one, and whether the end
-/// of the ring was reached.
+/// The reader counts every call once when it leaves the ring, whether it
+/// stands there as one record or as the end of a followed one, on every way
+/// to read it. The last reading says whether the end was reached.
 #[test]
-fn unread_calls_are_counted_once_by_their_image() {
-    use crate::inventory_semantics::count_unread_calls;
+fn every_call_that_leaves_the_ring_is_counted_once() {
+    use crate::inventory_semantics::read_to_end;
     use p11scope_ebpf_common::object_journal::JOURNAL_END_UNJOURNALED;
     use p11scope_ebpf_common::object_wire::publish_object_descriptors;
     use std::time::Duration;
@@ -720,33 +720,47 @@ fn unread_calls_are_counted_once_by_their_image() {
     ];
     let rows = publish_object_descriptors();
     let soon = || crate::clock::now() + Duration::from_secs(5);
-    let count = |records: Vec<Vec<u8>>, stop, until| {
-        let mut drain = EventDrain::over(ScriptedRecords::records(records, usize::MAX));
-        count_unread_calls(&mut drain, Some(&rows), stop, until)
+    let drain_of = |records| EventDrain::over(ScriptedRecords::records(records, usize::MAX));
+    let read = |records: Vec<Vec<u8>>, stop, until| {
+        let mut drain = drain_of(records);
+        let reached = read_to_end(&mut drain, Some(&rows), stop, until);
+        (drain.calls_taken().get(), reached)
     };
-    let all = count(wires.clone(), 5 * 8, soon());
-    let by_image = [((41, 1), 2), ((42, 1), 1), ((43, 1), 1)];
-    assert_eq!(all.images, by_image.into());
-    assert!(!all.more, "the end of the ring was reached");
+    assert_eq!(read(wires.clone(), 5 * 8, soon()), (4, true));
     // One more was written behind the place where the read stops.
-    assert!(count(wires.clone(), 4 * 8, soon()).more);
+    assert!(!read(wires.clone(), 4 * 8, soon()).1);
     // A place that was taken and never written ends the read early.
-    let early = count(wires.clone(), 6 * 8, soon());
-    assert_eq!(early.images, by_image.into());
-    assert!(early.more);
+    assert_eq!(read(wires.clone(), 6 * 8, soon()), (4, false));
     // A record nobody can read may have been a call.
-    assert!(count(vec![vec![0u8; 3]], 8, soon()).more);
+    assert_eq!(read(vec![vec![0u8; 3]], 8, soon()), (0, false));
     // The time is over with much still in the ring.
     let many = vec![event_bytes(&call(41)); 5000];
-    let late = count(many.clone(), 5000 * 8, crate::clock::now());
-    assert_eq!((late.images[&(41, 1)], late.more), (4096, true));
-    let whole = count(many, 5000 * 8, soon());
-    assert_eq!((whole.images[&(41, 1)], whole.more), (5000, false));
+    let late = read(many.clone(), 5000 * 8, crate::clock::now());
+    assert_eq!(late, (4096, false));
+    assert_eq!(read(many, 5000 * 8, soon()), (5000, true));
     // Without key histories the ring holds plain records only.
     let plain = vec![event_bytes(&call(41)), event_bytes(&other)];
-    let mut drain = EventDrain::over(ScriptedRecords::records(plain, usize::MAX));
-    let plain = count_unread_calls(&mut drain, None, 2 * 8, soon());
-    assert_eq!((plain.images, plain.more), ([((41, 1), 1)].into(), false));
+    let mut drain = drain_of(plain.clone());
+    assert!(read_to_end(&mut drain, None, 2 * 8, soon()));
+    assert_eq!(drain.calls_taken().get(), 1);
+    // The live reads, which know no end.
+    let go_on = || std::ops::ControlFlow::<()>::Continue(());
+    let mut drain = drain_of(wires);
+    drain.poll_dispatched_records(None, &rows, |_| go_on(), |_| go_on());
+    assert_eq!(drain.calls_taken().get(), 4);
+    for way in 0..5 {
+        let mut drain = drain_of(plain.clone());
+        match way {
+            0 => drop(drain.poll(None, |_| go_on())),
+            1 => drop(drain.poll_records(None, |_| go_on())),
+            2 => drop(drain.poll_object_records(None, &rows, |_| go_on())),
+            3 => drop(poll_events_to_position(&mut drain, 16, None, |_| go_on())),
+            _ => drop(poll_object_records_to_position(&mut drain, 16, None, &rows, |_| {
+                go_on()
+            })),
+        }
+        assert_eq!(drain.calls_taken().get(), 1, "{way}");
+    }
 }
 
 #[test]

@@ -113,6 +113,11 @@ impl Session {
         self.joint_collection_io()
     }
 
+    /// The calls this session takes from its ring, readable after it is gone.
+    pub(crate) fn calls_taken(&self) -> events::CallsTaken {
+        self.events.calls_taken()
+    }
+
     /// Borrow the EVENTS map descriptor for readiness waits. The idle
     /// wait polls this fd (wake on data or timeout); draining still
     /// goes through `event_drain`, the single consumer.

@@ -165,6 +165,8 @@ impl ClassicDriver<'_> {
                 *disclosed = true;
             }
         }
+        // Whatever ends this lane, nobody reads its ring after this.
+        coordinator.read_ring_to_end(&mut lane);
         if !lane.is_finished()
             && latched
             && let Ok(batch) =

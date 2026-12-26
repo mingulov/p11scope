@@ -90,7 +90,6 @@ impl AttestedSemanticLane {
                 stash: &mut live.stashed_refresh,
                 scans: &mut live.scans,
             }),
-            tally: &mut live.tally,
         };
         let summary = run_semantic_drain(
             &mut io,
@@ -299,7 +298,6 @@ impl AttestedSemanticLane {
             pins: Vec::new(),
             domain,
             stash: None,
-            tally: &mut live.tally,
         };
         let batch = io.finish_h0();
         live.gate.finish();

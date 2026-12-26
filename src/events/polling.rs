@@ -109,9 +109,7 @@ pub(crate) fn poll_events_to_position<S: BoundedRecordSource>(
                 drain.consumed = drain.consumed.saturating_add(1);
                 match event {
                     Some(event) => {
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_call(&event);
-                        }
+                        note_taken(&drain.calls_taken, drain.trace_tap.as_ref(), &event);
                         if f(event).is_break() {
                             return Ok((false, true));
                         }
@@ -190,9 +188,7 @@ pub(crate) fn poll_records_to_position<S: BoundedRecordSource>(
                 drain.consumed = drain.consumed.saturating_add(1);
                 match record {
                     Some(record) => {
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_call(&record.event);
-                        }
+                        note_taken(&drain.calls_taken, drain.trace_tap.as_ref(), &record.event);
                         if f(record).is_break() {
                             return Ok((false, true));
                         }
@@ -263,9 +259,11 @@ pub(crate) fn poll_object_records_to_position<S: BoundedRecordSource>(
                 drain.consumed = drain.consumed.saturating_add(1);
                 match record {
                     Some(record) => {
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_call(&record.base.event);
-                        }
+                        note_taken(
+                            &drain.calls_taken,
+                            drain.trace_tap.as_ref(),
+                            &record.base.event,
+                        );
                         if f(record).is_break() {
                             return Ok((false, true));
                         }
@@ -365,9 +363,11 @@ pub(crate) fn poll_dispatched_records_to_position<S: BoundedRecordSource>(
                 drain.consumed = drain.consumed.saturating_add(1);
                 match delivered {
                     Delivered::Ordinary(record) => {
-                        if let Some(tap) = &drain.trace_tap {
-                            tap.observe_call(&record.base.event);
-                        }
+                        note_taken(
+                            &drain.calls_taken,
+                            drain.trace_tap.as_ref(),
+                            &record.base.event,
+                        );
                         if ordinary(record).is_break() {
                             return Ok((false, true));
                         }
@@ -382,9 +382,11 @@ pub(crate) fn poll_dispatched_records_to_position<S: BoundedRecordSource>(
                                 }
                                 continue;
                             };
-                            if let Some(tap) = &drain.trace_tap {
-                                tap.observe_call(&completed.base.event);
-                            }
+                            note_taken(
+                                &drain.calls_taken,
+                                drain.trace_tap.as_ref(),
+                                &completed.base.event,
+                            );
                         }
                         if journal(record).is_break() {
                             return Ok((false, true));

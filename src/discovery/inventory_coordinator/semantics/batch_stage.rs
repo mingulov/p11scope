@@ -525,8 +525,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Disclose the calls of one dropped batch: the shed ones, and the
-    /// joined ones that now never reach a row.
+    /// Disclose the shed calls of one dropped batch. The joined ones that now
+    /// never reach a row are in the balance at the end.
     pub(super) fn publish_drop_shed(
         &mut self,
         lane: &mut crate::inventory_semantics::AttestedSemanticLane,
@@ -534,23 +534,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         drop: &'static str,
         dropped: DroppedCalls,
     ) {
-        self.name_lost_images(domain, dropped.joined_images, CallLoss::BatchDropped);
-        let unread: u64 = dropped.unread.images.values().sum();
-        lane.note_shed_calls(unread);
-        self.name_lost_images(domain, dropped.unread.images, CallLoss::NotRead);
-        if dropped.unread.more {
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: crate::discovery::caller_registry::CALLS_WITHOUT_ROW_SUBJECT.into(),
-                reason: format!(
-                    "at least {unread} calls: the recording ended before the last records were read"
-                ),
-                budget: None,
-                units: None,
-            });
-        }
         let counted = dropped.shed;
         let total: u64 = counted
             .values()
@@ -575,6 +558,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             units: None,
         });
+        self.registry.note_calls_told_in_gaps(total);
         self.account_shed_calls(lane, domain, total, dropped.shed_images);
     }
 

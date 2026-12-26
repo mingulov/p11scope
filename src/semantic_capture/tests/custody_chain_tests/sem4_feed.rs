@@ -723,7 +723,7 @@ fn the_stop_line_counts_what_the_rows_count() {
     );
     let line = &lines[0];
     assert!(line.contains("collected 5, joined 3, shed 0,"), "{line}");
-    assert!(line.ends_with("calls not accepted 2"), "{line}");
+    assert!(line.contains("calls not accepted 2,"), "{line}");
 }
 
 /// The process changes its program after its caller was found and before the

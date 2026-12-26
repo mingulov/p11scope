@@ -314,7 +314,6 @@ pub(super) struct LiveStopIo<'a> {
     pub(super) pins: Vec<Arc<PidPin>>,
     pub(super) domain: NativeDomainId,
     pub(super) stash: Option<LiveStashDrain<'a>>,
-    pub(super) tally: &'a mut LiveTally,
 }
 
 impl SemanticStopIo for LiveStopIo<'_> {
@@ -333,7 +332,6 @@ impl SemanticStopIo for LiveStopIo<'_> {
             .capture
             .tick(&mut *self.session, &self.pins)
             .map_err(|_| SemanticRefusal::Unavailable)?;
-        self.tally.note_collected(report.collected_calls as u64);
         // Quiet evidence stashed since the last tick joins this
         // terminal quantum behind its own: a stop before the next tick
         // still registers it. The merge runs before the emptiness
@@ -417,7 +415,6 @@ impl SemanticStopIo for LiveStopIo<'_> {
 
     fn finish_h0(&mut self) -> SemanticBatch {
         let report = self.capture.stop();
-        self.tally.note_collected(report.collected_calls as u64);
         SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns())
             .expect("H0 stop batches respect lane bounds")
     }
@@ -444,7 +441,6 @@ pub(super) fn terminal_io_for<'a>(
             stash: &mut live.stashed_refresh,
             scans: &mut live.scans,
         }),
-        tally: &mut live.tally,
     }
 }
 

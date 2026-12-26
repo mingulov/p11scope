@@ -93,9 +93,7 @@ impl<S: RecordSource> EventDrain<S> {
                             .map(|record| record.event)
                         {
                             Some(event) => {
-                                if let Some(tap) = &self.trace_tap {
-                                    tap.observe_call(&event);
-                                }
+                                note_taken(&self.calls_taken, self.trace_tap.as_ref(), &event);
                                 reduce(event)?;
                             }
                             None => {
@@ -158,6 +156,7 @@ pub struct EventDrain<S> {
     /// queue pops count on consumption (see `ring_exited` for the
     /// ring-exit total while items sit staged).
     pub(super) consumed: u64,
+    pub(super) calls_taken: CallsTaken,
     pub(super) domain: Option<EventsDomain>,
     pub(super) trace_tap: Option<crate::attach::detailed_identity::ProofTap>,
     pub(super) object_transport: Option<ObjectTransportRows>,
@@ -230,6 +229,7 @@ impl<S: RecordSource> EventDrain<S> {
             malformed: 0,
             malformed_reported: 0,
             consumed: 0,
+            calls_taken: CallsTaken::default(),
             domain: None,
             trace_tap: None,
             object_transport: None,
@@ -253,6 +253,7 @@ impl<S: RecordSource> EventDrain<S> {
             malformed: 0,
             malformed_reported: 0,
             consumed: 0,
+            calls_taken: CallsTaken::default(),
             domain: Some(domain),
             trace_tap: None,
             object_transport: None,
@@ -277,6 +278,16 @@ impl<S: RecordSource> EventDrain<S> {
     /// here yet (see `ring_exited`).
     pub(crate) fn consumed(&self) -> u64 {
         self.consumed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn calls_taken(&self) -> CallsTaken {
+        self.calls_taken.clone()
+    }
+
+    /// Count into `taken` from now on: called before the first read.
+    pub(crate) fn count_calls_into(&mut self, taken: CallsTaken) {
+        self.calls_taken = taken;
     }
 
     /// Drains up to `quantum` records without blocking; `None` reads the
@@ -306,9 +317,7 @@ impl<S: RecordSource> EventDrain<S> {
                 .map(|record| record.event)
             {
                 Some(event) => {
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_call(&event);
-                    }
+                    note_taken(&self.calls_taken, self.trace_tap.as_ref(), &event);
                     if f(event).is_break() {
                         return true;
                     }
@@ -346,9 +355,7 @@ impl<S: RecordSource> EventDrain<S> {
             self.consumed = self.consumed.saturating_add(1);
             match decode_transport_record(&item, self.object_transport.as_deref()) {
                 Some(record) => {
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_call(&record.event);
-                    }
+                    note_taken(&self.calls_taken, self.trace_tap.as_ref(), &record.event);
                     if f(record).is_break() {
                         return true;
                     }
@@ -389,9 +396,11 @@ impl<S: RecordSource> EventDrain<S> {
             self.consumed = self.consumed.saturating_add(1);
             match decode_object_record(&item, descriptors) {
                 Some(record) => {
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_call(&record.base.event);
-                    }
+                    note_taken(
+                        &self.calls_taken,
+                        self.trace_tap.as_ref(),
+                        &record.base.event,
+                    );
                     if f(record).is_break() {
                         return true;
                     }
@@ -467,9 +476,11 @@ impl<S: RecordSource> EventDrain<S> {
                     decode_journal_record(&item, descriptors).and_then(|record| {
                         if let JournalRecord::End(end) = &record {
                             let completed = project_journal_end_payload(end, descriptors)?;
-                            if let Some(tap) = &self.trace_tap {
-                                tap.observe_call(&completed.base.event);
-                            }
+                            note_taken(
+                                &self.calls_taken,
+                                self.trace_tap.as_ref(),
+                                &completed.base.event,
+                            );
                             if end.unjournaled() {
                                 return Some(ordinary(completed));
                             }
@@ -478,9 +489,11 @@ impl<S: RecordSource> EventDrain<S> {
                     })
                 }
                 _ => decode_object_record(&item, descriptors).map(|record| {
-                    if let Some(tap) = &self.trace_tap {
-                        tap.observe_call(&record.base.event);
-                    }
+                    note_taken(
+                        &self.calls_taken,
+                        self.trace_tap.as_ref(),
+                        &record.base.event,
+                    );
                     ordinary(record)
                 }),
             };

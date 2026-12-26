@@ -43,6 +43,7 @@ pub(crate) mod metadata;
 
 mod adapter_types;
 mod aggregates;
+mod call_balance;
 mod caller_adapter_admit;
 mod caller_adapter_lifecycle;
 mod caller_identity;
@@ -195,6 +196,7 @@ pub(crate) struct CallerRegistry {
     records: registry_records::RegistryRecords,
     retired: RetiredCallers,
     gap_log: registry_gaps::GapLog,
+    call_balance: call_balance::CallBalance,
     intake: registry_intake::RegistryIntake,
     publication: registry_publish::RegistryPublication,
     disposal: instance_input::StagedDisposalState,

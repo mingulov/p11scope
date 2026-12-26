@@ -194,6 +194,7 @@ impl CallerRegistry {
             records: registry_records::RegistryRecords::new(limits),
             retired: RetiredCallers::default(),
             gap_log: registry_gaps::GapLog::new(),
+            call_balance: call_balance::CallBalance::default(),
             intake: registry_intake::RegistryIntake::new(),
             publication: registry_publish::RegistryPublication::new(),
             disposal: instance_input::StagedDisposalState::new(),

@@ -227,9 +227,10 @@ pub(crate) trait LaneTestIo {
     fn take_refresh_counts(&mut self) -> Option<RefreshCounts> {
         None
     }
-    /// The calls left in the scripted ring at a forced end.
-    fn read_unread_calls(&mut self) -> UnreadCalls {
-        UnreadCalls::default()
+    /// The calls left in the scripted ring at a forced end, and whether its
+    /// end was reached.
+    fn read_ring_to_end(&mut self) -> (u64, bool) {
+        (0, true)
     }
     /// Whether stashed evidence awaits a tick (the stop pre-flush gate).
     fn has_pending_evidence(&self) -> bool;

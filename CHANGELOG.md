@@ -99,9 +99,12 @@ versioned separately and are opaque, exact dispatch keys.
   number and the reason; calls that reached no row at all have the new gap
   `calls missing from the key operations`.
 - When a recording with `inventory --key-operations` had to give up its last
-  results at the stop, the calls that had not been read by then were missing
+  results at the stop, calls that were not worked through by then were missing
   from the key operations without a word. Version 0.8.2 has this fault too.
-  They are now counted and named in the same gap.
+  Every call is now counted when it is read, and those the report cannot tell
+  are one row of the same gap: `N calls were read but could not be told when
+  the recording ended`. The line `semantic calls:` ends with the calls that
+  are no key operation, such as `C_GetFunctionList`.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

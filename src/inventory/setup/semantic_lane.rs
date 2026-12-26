@@ -51,7 +51,6 @@ pub(in crate::inventory) struct SemanticStopCounts {
     pub(in crate::inventory) refusals: [u64; 12],
     pub(in crate::inventory) overflow_refusals: u64,
     pub(in crate::inventory) collected: u64,
-    pub(in crate::inventory) joined: u64,
     pub(in crate::inventory) shed: u64,
     pub(in crate::inventory) lost: u64,
     pub(in crate::inventory) bindings: u64,
@@ -85,7 +84,7 @@ impl SemanticStopCounts {
         coordinator.drain_retry_unarmed_at_cap(lane);
         let refusals = lane.scan_refusal_counts();
         let overflow_refusals = lane.admission_overflow_refusals();
-        let (collected, joined, shed, refused) = lane.semantic_stop_call_counts();
+        let (collected, _, shed, refused) = lane.semantic_stop_call_counts();
         let lost = lane.events_ring_loss_disclosed();
         let bindings = coordinator.semantic_binding_count() as u64;
         let (hook_misses, eras, instances) = lane.semantic_era_counts();
@@ -101,7 +100,6 @@ impl SemanticStopCounts {
             refusals,
             overflow_refusals,
             collected,
-            joined,
             shed,
             lost,
             bindings,
@@ -130,9 +128,8 @@ impl SemanticStopCounts {
         &mut self,
         lane: &crate::inventory_semantics::AttestedSemanticLane,
     ) {
-        let (collected, joined, shed, _) = lane.semantic_stop_call_counts();
+        let (collected, _, shed, _) = lane.semantic_stop_call_counts();
         self.collected = self.collected.max(collected);
-        self.joined = self.joined.max(joined);
         self.shed = self.shed.max(shed);
         self.lost = self.lost.max(lane.events_ring_loss_disclosed());
     }
@@ -196,8 +193,8 @@ pub(in crate::inventory) fn record_semantic_stop_gaps(
 }
 
 /// The lines of the stop disclosure. `joined` is what the report's rows
-/// count, so they belong behind the last commit that can add calls; what the
-/// lane handed over and the report did not take is named beside it.
+/// count, so they belong behind the last commit that can add calls; what has
+/// neither a row nor a place among the shed ones is named beside it.
 pub(in crate::inventory) fn write_semantic_stop_lines(
     counts: &SemanticStopCounts,
     coordinator: &InventoryCoordinator<OsProcessSource>,
@@ -214,7 +211,10 @@ pub(in crate::inventory) fn write_semantic_stop_lines(
         counts.hook_misses,
         counts.eras,
         counts.instances,
-        counts.joined.saturating_sub(joined),
+        counts
+            .collected
+            .saturating_sub(joined.saturating_add(counts.shed)),
+        coordinator.registry().calls_refused_by_rule(counts.domain),
     ));
     // Diagnostic-only settlement latency rides the same disclosure:
     // cumulative since enabling, silent unless the toggle enabled it.

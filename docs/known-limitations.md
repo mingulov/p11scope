@@ -2334,14 +2334,16 @@ the calls of `semantic calls unrouted` again, for every process that is
 known: the latter is the total, so do not add the two. `calls missing from
 the key operations` has the other calls that reached no row: the load could
 not be confirmed in time, the record did not fit its process and provider,
-the function could not be matched to a key operation, the batch that held
-them was dropped, more came at once than one step takes, or the recording
-was given up at its end before they were read. If the last records could not
-be read to their end, one more row says `at least N calls`. Version 0.8.2
-and older did not tell of the calls that were never read. Those of a process
-that is not known share one row without a process. Up to 64 processes are
+the function could not be matched to a key operation, or more came at once
+than one step takes. Those of a process that is not known share one row
+without a process. When a recording had to be given up at its end, one row
+says `N calls were read but could not be told when the recording ended`;
+their processes are not known any more. If the last records could not be read,
+one more row says that more calls may be missing, without a number. Version
+0.8.2 and older did not tell of these calls. Up to 64 processes are
 named for each reason; the calls of the others are in one more row. The
-plain usage counts are not affected.
+plain usage counts are not affected. The key-operation rows do not say when
+their recording began, so calls made before it are not named there.
 
 The memory of refused processes holds 16,448 entries. Past that, every
 new untracked caller keeps the plain per-call view with the same

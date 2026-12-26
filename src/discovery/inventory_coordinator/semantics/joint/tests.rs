@@ -298,9 +298,12 @@ fn stage_next_sheds_only_genuine_refusals() {
     };
     use crate::discovery::caller_registry::{CALLS_WITHOUT_ROW_SUBJECT, CallerId};
 
-    fn batch(entries: &[(u64, ConversionRefusal)]) -> PreparedSemanticBatch {
+    fn batch(
+        domain: NativeDomainId,
+        entries: &[(u64, ConversionRefusal)],
+    ) -> PreparedSemanticBatch {
         PreparedSemanticBatch::new(
-            NativeDomainId::mint(),
+            domain,
             entries
                 .iter()
                 .map(|(token, refusal)| {
@@ -321,7 +324,8 @@ fn stage_next_sheds_only_genuine_refusals() {
     /// (caller, subject, reason) of one staged gap.
     type StagedGap = (Option<CallerId>, String, String);
     fn staged(entries: &[(u64, ConversionRefusal)]) -> (Option<u64>, Vec<StagedGap>) {
-        let mut batch = batch(entries);
+        let domain = NativeDomainId::mint();
+        let mut batch = batch(domain, entries);
         batch.dispose_claims_s1();
         let mut registry = empty_registry();
         let mut seal_admission = None;
@@ -352,6 +356,7 @@ fn stage_next_sheds_only_genuine_refusals() {
         );
         let setup = refused(ConversionRefusal::CountOnlyIrrelevant);
         assert_eq!(missing.is_empty(), setup == entries.len());
+        assert_eq!(registry.calls_refused_by_rule(domain), setup as u64);
         (batch.into_h3().shed_floor, gaps)
     }
     let gap = |reason: &str| {

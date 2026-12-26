@@ -442,7 +442,9 @@ impl PreparedSemanticBatch {
                 // its position is already among the staged positions.
                 // Every other refusal sheds its position as an H3 loss
                 // barrier.
-                if !reason.disposes_h3_position() {
+                if reason.disposes_h3_position() {
+                    registry.note_call_refused_by_rule(self.domain);
+                } else {
                     self.h3.shed_floor = Some(
                         self.h3
                             .shed_floor

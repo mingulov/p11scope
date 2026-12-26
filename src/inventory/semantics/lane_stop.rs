@@ -323,7 +323,6 @@ impl AttestedSemanticLane {
         if !self.joint_finish_disposition_required() {
             return Err(SemanticRefusal::Unavailable);
         }
-        self.give_up_unread_calls();
         let domain = self.domain;
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
@@ -341,7 +340,6 @@ impl AttestedSemanticLane {
                     pins: Vec::new(),
                     domain,
                     stash: None,
-                    tally: &mut live.tally,
                 };
                 io.finish_h0()
             }
@@ -380,7 +378,6 @@ impl AttestedSemanticLane {
         if !self.stop.collected_finish_requested() {
             return None;
         }
-        self.give_up_unread_calls();
         let domain = self.domain;
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
@@ -401,7 +398,6 @@ impl AttestedSemanticLane {
                     pins: Vec::new(),
                     domain,
                     stash: None,
-                    tally: &mut live.tally,
                 };
                 io.finish_h0()
             }

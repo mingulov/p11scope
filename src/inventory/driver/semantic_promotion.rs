@@ -242,6 +242,7 @@ impl ClassicDriver<'_> {
             .install_selected_lane(proof, lane, capacity)
         {
             Ok(live) => {
+                self.coordinator.count_calls_of(&live);
                 self.seat.install(live);
                 // D5: lane B initializes before its first service.
                 self.initialize_joint_lane();

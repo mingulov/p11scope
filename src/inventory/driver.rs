@@ -102,6 +102,9 @@ pub(super) struct DriverSetup<'a> {
 
 impl<'a> ClassicDriver<'a> {
     pub(super) fn new(setup: DriverSetup<'a>) -> Self {
+        if let Some(lane) = &setup.lane {
+            setup.coordinator.count_calls_of(lane);
+        }
         Self {
             coordinator: setup.coordinator,
             inventory_scope: setup.inventory_scope,

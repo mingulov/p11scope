@@ -158,6 +158,11 @@ impl CallerRegistry {
         counted.copied().unwrap_or(0)
     }
 
+    /// The same for all rings of the run. Folding a row takes nothing away.
+    pub(in crate::discovery::caller_registry) fn calls_counted_in_all(&self) -> u64 {
+        self.instance_state.calls_counted.values().sum()
+    }
+
     /// Count one call refused before application for an unproven or
     /// unbound instance (R-59). Registration refusals never count:
     /// only the pre-`api_returns` returns of `apply_instance_call`

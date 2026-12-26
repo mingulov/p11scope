@@ -27,6 +27,7 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) use self::calls_taken::*;
 pub(crate) use self::consumption_cut::*;
 pub use self::decode::*;
 pub(crate) use self::discovery_drain::*;
@@ -42,6 +43,7 @@ pub use self::staged::*;
 p11scope_ebpf_common::never_implements!(std::fmt::Debug: DecodedEventRecord);
 p11scope_ebpf_common::never_implements!(serde::Serialize: DecodedEventRecord);
 
+mod calls_taken;
 mod consumption_cut;
 mod decode;
 mod discovery_drain;

@@ -127,6 +127,7 @@ impl OwnedDrain {
             malformed: 0,
             malformed_reported: 0,
             consumed: 0,
+            calls_taken: CallsTaken::default(),
             domain: Some(domain.clone()),
             trace_tap: None,
             object_transport: None,

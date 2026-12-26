@@ -209,7 +209,6 @@ impl AttestedSemanticLane {
         live.tally.note_tick();
         live.scans.note_refusals(&report.scan_refusals);
         live.scans.forget_retired(bindings, &report);
-        live.tally.note_collected(report.collected_calls as u64);
         live.drain
             .note_continuity_cuts(live.capture.continuity_cuts());
         // Quiet no-call registrations stashed since the last tick join
@@ -324,7 +323,6 @@ impl AttestedSemanticLane {
         live.tally.note_tick();
         live.scans.note_refusals(&report.scan_refusals);
         live.scans.forget_retired(bindings, &report);
-        live.tally.note_collected(report.collected_calls as u64);
         live.drain
             .note_continuity_cuts(live.capture.continuity_cuts());
         live.scans.note_shed(shed);

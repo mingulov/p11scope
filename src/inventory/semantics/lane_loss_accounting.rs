@@ -461,6 +461,11 @@ impl AttestedSemanticLane {
         self.ring_loss.disclosed()
     }
 
+    /// The calls this lane takes from its ring.
+    pub(crate) fn calls_taken(&self) -> CallsTaken {
+        self.calls_taken.clone()
+    }
+
     /// Lifetime (collected, joined, shed, refused) call counters for
     /// the honest stop line. Joined is H0's cumulative router count;
     /// without a live lane only finalized sheds are known.
@@ -468,20 +473,24 @@ impl AttestedSemanticLane {
         #[cfg(test)]
         if let Some(scripted) = &self.posed.scripted_stop_counts {
             return (
-                scripted.collected_calls,
+                scripted.collected_calls + self.calls_taken.get(),
                 scripted.joined_calls,
                 self.shed.disclosed(),
                 scripted.scan_refusals,
             );
         }
-        let (collected, joined, refused) = self.live.as_ref().map_or((0, 0, 0), |live| {
+        let (joined, refused) = self.live.as_ref().map_or((0, 0), |live| {
             (
-                live.tally.collected_calls(),
                 live.capture.router().counters().joined,
                 live.scans.refusals(),
             )
         });
-        (collected, joined, self.shed.disclosed(), refused)
+        (
+            self.calls_taken.get(),
+            joined,
+            self.shed.disclosed(),
+            refused,
+        )
     }
 
     /// Lifetime hook recursion misses, fault eras and instance IDs minted

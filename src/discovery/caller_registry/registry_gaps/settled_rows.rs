@@ -49,6 +49,9 @@ impl CallerRegistry {
         if calls == 0 {
             return;
         }
+        if why.subject() == CALLS_WITHOUT_ROW_SUBJECT {
+            self.note_calls_told_in_gaps(calls);
+        }
         let lost = self.gap_log.lost_calls.entry(why).or_default();
         let key = (caller, module);
         let total =
@@ -64,6 +67,7 @@ impl CallerRegistry {
     /// each cause has them all.
     pub(crate) fn count_lost_calls_of_unknown(&mut self, calls: u64, why: CallLoss) {
         if calls != 0 {
+            self.note_calls_told_in_gaps(calls);
             let unknown = &mut self.gap_log.lost_calls.entry(why).or_default().unknown;
             *unknown = unknown.saturating_add(calls);
         }
@@ -207,7 +211,10 @@ impl CallerRegistry {
     /// finds empty accumulators and stages nothing. A note-only shed
     /// still stages: the note row must retain too.
     pub(crate) fn stage_settled_aggregates(&mut self) -> bool {
-        if self.pending_aggregate_loss() == 0 && !self.shed_notes_pending() {
+        if self.pending_aggregate_loss() == 0
+            && !self.shed_notes_pending()
+            && self.calls_untold() <= 0
+        {
             return false;
         }
         self.intake.stage(Mutation::DiscloseSettledAggregates);
@@ -284,6 +291,7 @@ impl CallerRegistry {
         labels: Vec<(String, u64)>,
         bindings: usize,
     ) {
+        self.note_calls_told_in_gaps(total);
         let aggregate = self
             .gap_log
             .unrouted_aggregates
@@ -331,6 +339,9 @@ impl CallerRegistry {
     /// headroom it has always used. Draining makes a repeat
     /// disclosure a silent no-op.
     pub(in crate::discovery::caller_registry) fn disclose_settled_aggregates(&mut self) {
+        // Everything staged before this step is applied, so what is still
+        // untold stays so.
+        self.tell_untold_calls();
         #[cfg(test)]
         self.note_registry_visits(self.gap_log.shed_aggregates.len());
         for ((subject, note), aggregate) in std::mem::take(&mut self.gap_log.shed_aggregates) {

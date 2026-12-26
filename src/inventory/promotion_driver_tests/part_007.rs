@@ -118,7 +118,7 @@ fn escalate_hold_discloses_ring_loss_on_stop_line_and_summary() {
     assert_eq!(staged.len(), 1, "the hold stages the named gap: {staged:?}");
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(68, 0, 7, 9, 0, 12, 0, 0, 0, 5)],
+        vec![crate::inventory_semantics::semantic_stop_line(68, 0, 7, 9, 0, 12, 0, 0, 0, 61, 0)],
         "the stop line carries the hold-polled loss"
     );
     let summary = driver.semantic_summary();
@@ -180,58 +180,6 @@ fn escalate_hold_finishes_an_unlatched_lane_with_a_named_gap() {
     );
 }
 
-/// A finish is given up while calls still stand in the event ring, once
-/// because it was refused and once because its time ended. They count as
-/// collected and as shed, and the report names them.
-#[test]
-fn a_forced_end_tells_the_calls_nobody_read() {
-    for (refused, more) in [(true, false), (false, false), (false, true)] {
-        take_warned_for_test();
-        let mut coordinator = coordinator();
-        let headless = headless_display();
-        let mut driver = driver_with_display(&mut coordinator, headless.display);
-        let mut io = WindDownIo::completing();
-        io.unread.images = [((41, 1), 5), ((0, 0), 2)].into();
-        io.unread.more = more;
-        let mut lane = joint_lane(io, false);
-        let counts = scripted_nonzero_stop_counts();
-        lane.set_scripted_stop_counts_for_test(Some(counts));
-        lane.mark_collected_finish_requested();
-        if refused {
-            lane.note_joint_finish_failure(
-                crate::inventory_semantics::SemanticRefusal::ProviderStorage,
-            );
-        }
-        assert_eq!(lane.joint_finish_disposition_required(), refused);
-        driver.seat_mut().install(lane);
-        driver.seat_mut().set_finish(JointFinishDriver::Polling);
-        driver.escalate_joint_finish("joint finish settle bound reached");
-        assert!(driver.seat().is_empty(), "the lane is held for exit");
-        let told = take_warned_for_test();
-        let collected = format!("collected {},", counts.collected_calls + 7);
-        assert!(
-            told.iter()
-                .any(|line| line.contains(&collected) && line.contains(" shed 7,")),
-            "{refused} {more}: {told:?}"
-        );
-        let registry = driver.coordinator_mut().registry_mut();
-        registry.stage_settled_aggregates();
-        registry.publish();
-        let mut rows: Vec<_> = registry
-            .settled_gaps_for_test()
-            .iter()
-            .filter(|gap| gap.subject == "calls missing from the key operations")
-            .map(|gap| gap.reason.as_str())
-            .collect();
-        rows.sort_unstable();
-        let mut expected = vec!["7 calls of unknown processes: the recording ended before they were read"];
-        if more {
-            expected.push("at least 7 calls: the recording ended before the last records were read");
-        }
-        assert_eq!(rows, expected);
-    }
-}
-
 #[test]
 fn disclose_prints_settlement_line_while_diagnostic_enabled() {
     // The diagnostic settlement line rides the stop disclosure
@@ -252,7 +200,6 @@ fn disclose_prints_settlement_line_while_diagnostic_enabled() {
         refusals: [0; 12],
         overflow_refusals: 0,
         collected: 5,
-        joined: 5,
         shed: 0,
         lost: 0,
         bindings: 1,
@@ -276,7 +223,7 @@ fn disclose_prints_settlement_line_while_diagnostic_enabled() {
     assert_eq!(
         take_warned_for_test(),
         vec![
-            crate::inventory_semantics::semantic_stop_line(5, 0, 0, 0, 1, 0, 0, 0, 0, 5),
+            crate::inventory_semantics::semantic_stop_line(5, 0, 0, 0, 1, 0, 0, 0, 0, 5, 0),
             "p11scope: settlement latency: samples=0 p50=- p99=- \
                  max=0ms overflow=0 unknown_ts=0 (1ms buckets, entry-based)"
                 .to_string(),
@@ -331,7 +278,6 @@ fn stop_disclosure_drains_audit_voids_whose_completion_never_ran() {
         refusals: [0; 12],
         overflow_refusals: 0,
         collected: 0,
-        joined: 0,
         shed: 0,
         lost: 0,
         bindings: 0,
@@ -733,7 +679,7 @@ fn latched_abandon_hold_discloses_ring_loss_on_its_stop_line() {
     );
     assert_eq!(
         take_warned_for_test(),
-        vec![crate::inventory_semantics::semantic_stop_line(68, 0, 7, 9, 0, 12, 0, 0, 0, 5)],
+        vec![crate::inventory_semantics::semantic_stop_line(68, 0, 7, 9, 0, 12, 0, 0, 0, 61, 0)],
         "the stop line carries the hold-polled loss"
     );
 }
@@ -975,16 +921,14 @@ fn the_closing_line_follows_the_last_commits() {
     lane.set_scripted_stop_counts_for_test(Some(scripted));
     lane.note_shed_calls(7);
     let mut counts = SemanticStopCounts::read(&mut lane, &mut coordinator);
-    let before = (counts.collected, counts.joined, counts.shed, counts.lost);
+    let before = (counts.collected, counts.shed, counts.lost);
     scripted.collected_calls += 4;
-    scripted.joined_calls += 1;
     lane.set_scripted_stop_counts_for_test(Some(scripted));
     lane.note_shed_calls(3);
     lane.note_events_ring_loss(2);
     counts.follow_last_commits(&lane);
-    let after = (before.0 + 4, before.1 + 1, before.2 + 3, before.3 + 2);
-    let shown =
-        |counts: &SemanticStopCounts| (counts.collected, counts.joined, counts.shed, counts.lost);
+    let after = (before.0 + 4, before.1 + 3, before.2 + 2);
+    let shown = |counts: &SemanticStopCounts| (counts.collected, counts.shed, counts.lost);
     assert_eq!(shown(&counts), after);
     lane.set_scripted_stop_counts_for_test(None);
     counts.follow_last_commits(&lane);

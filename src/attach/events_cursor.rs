@@ -14,6 +14,8 @@ owned_state! {
         /// it never borrows `ebpf`; `None` until the first drain keeps
         /// metrics-mode sessions (which never drain) free of reader setup.
         events_consumer: Option<events::OwnedDrain>,
+        /// The calls that reader took.
+        calls_taken: events::CallsTaken,
     }
 }
 
@@ -21,6 +23,7 @@ impl EventsCursor {
     pub(super) fn new() -> Self {
         Self {
             events_consumer: None,
+            calls_taken: events::CallsTaken::default(),
         }
     }
 
@@ -33,8 +36,13 @@ impl EventsCursor {
         self.events_consumer.as_mut()
     }
 
+    pub(super) fn calls_taken(&self) -> events::CallsTaken {
+        self.calls_taken.clone()
+    }
+
     /// Retain the first drain.
-    pub(super) fn install(&mut self, consumer: events::OwnedDrain) {
+    pub(super) fn install(&mut self, mut consumer: events::OwnedDrain) {
+        consumer.count_calls_into(self.calls_taken.clone());
         self.events_consumer = Some(consumer);
     }
 }

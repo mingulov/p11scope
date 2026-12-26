@@ -18,3 +18,4 @@ include!("joint_cells_machine/part_005.rs");
 include!("joint_cells_machine/part_006.rs");
 include!("joint_cells_machine/part_007.rs");
 include!("joint_cells_machine/part_008.rs");
+include!("joint_cells_machine/part_009.rs");

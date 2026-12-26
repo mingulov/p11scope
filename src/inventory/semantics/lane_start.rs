@@ -54,6 +54,7 @@ impl AttestedSemanticLane {
             wind_down: WindDown::default(),
             coverage: CoverageLatch::default(),
             cadence: CommitCadence::default(),
+            calls_taken: CallsTaken::default(),
             shed: CallShed::default(),
             ring_loss: RingLoss::default(),
             length_loss: LengthLoss::default(),
@@ -130,6 +131,7 @@ impl AttestedSemanticLane {
         let Some(domain) = session.native_domain() else {
             return Err((session, SemanticRefusal::Unavailable));
         };
+        let calls_taken = session.calls_taken();
         let capture = match SemanticCapture::new(&session, TickLimits::default()) {
             Ok(capture) => capture,
             Err(_) => return Err((session, SemanticRefusal::Unavailable)),
@@ -153,6 +155,7 @@ impl AttestedSemanticLane {
             wind_down: WindDown::default(),
             coverage: CoverageLatch::default(),
             cadence: CommitCadence::default(),
+            calls_taken,
             shed: CallShed::default(),
             ring_loss: RingLoss::default(),
             length_loss: LengthLoss::default(),

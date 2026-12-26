@@ -195,8 +195,9 @@ pub(crate) struct WindDownIo {
     /// Whether the scripted audit refusal above already latched.
     /// Shared so the test observes the latch past the hold.
     pub(crate) audit_latched: Rc<Cell<bool>>,
-    /// The calls that stand in the event ring at a forced end.
-    pub(crate) unread: crate::inventory_semantics::UnreadCalls,
+    /// The calls that stand in the event ring at a forced end, and whether
+    /// its end can be reached.
+    pub(crate) left_in_ring: (u64, bool),
 }
 
 impl Drop for WindDownIo {
@@ -227,7 +228,7 @@ impl WindDownIo {
             ring_loss: std::collections::VecDeque::new(),
             validate_audit_latch: None,
             audit_latched: Rc::new(Cell::new(false)),
-            unread: Default::default(),
+            left_in_ring: (0, true),
         }
     }
 
@@ -253,7 +254,7 @@ impl WindDownIo {
             ring_loss: std::collections::VecDeque::new(),
             validate_audit_latch: None,
             audit_latched: Rc::new(Cell::new(false)),
-            unread: Default::default(),
+            left_in_ring: (0, true),
         }
     }
 
@@ -448,8 +449,8 @@ impl crate::inventory_semantics::LaneTestIo for WindDownIo {
         crate::inventory_semantics::LaneDrainOutcome::default()
     }
 
-    fn read_unread_calls(&mut self) -> crate::inventory_semantics::UnreadCalls {
-        std::mem::take(&mut self.unread)
+    fn read_ring_to_end(&mut self) -> (u64, bool) {
+        std::mem::replace(&mut self.left_in_ring, (0, true))
     }
 
     fn events_ring_loss(&mut self) -> Option<u64> {

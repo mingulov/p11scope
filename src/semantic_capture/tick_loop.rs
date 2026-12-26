@@ -117,7 +117,10 @@ impl SemanticCapture {
                 }));
                 continue;
             }
-            report.collected_calls += 1;
+            #[cfg(test)]
+            {
+                report.collected_calls += 1;
+            }
             let endpoint = io.endpoint(record.base.event.slot);
             let Some(token) = position else {
                 self.emit(

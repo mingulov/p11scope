@@ -145,6 +145,7 @@ impl ClassicDriver<'_> {
                         (true, false) => SeatedLane::Ordinary,
                         (true, true) => SeatedLane::KeyTracking,
                     };
+                    self.coordinator.count_calls_of(&lane);
                     self.seat.install(lane);
                     self.scan_seal.pending = false;
                     self.disclose_scan_seal_settle();

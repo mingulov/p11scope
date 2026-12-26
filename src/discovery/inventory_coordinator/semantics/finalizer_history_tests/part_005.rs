@@ -597,15 +597,29 @@ fn missing_calls_of(
         .collect()
 }
 
-/// A batch is dropped with calls in it. The report names their process with
-/// both kinds: those with no proven provider load, and those that had one.
+/// A batch is dropped with calls in it. The report names the process of those
+/// with no proven provider load. The others would have got a row, so only
+/// their number is left.
 #[test]
 fn calls_of_a_dropped_batch_name_their_process() {
-    let expected = [
-        (NAMED, "2 calls: no scan proved the provider load they used"),
-        (NO_ROW, "1 calls: the batch that held them was dropped"),
-    ]
-    .map(|(subject, reason)| (subject.to_string(), reason.to_string()));
+    let expected = [(
+        NAMED.to_string(),
+        "2 calls: no scan proved the provider load they used".to_string(),
+    )];
+    let untold = |coordinator: &InventoryCoordinator<OsProcessSource>| -> Vec<_> {
+        let gaps = coordinator.registry().settled_gaps_for_test();
+        gaps.iter()
+            .filter(|gap| gap.subject == NO_ROW)
+            .map(|gap| (gap.caller, gap.pid, gap.reason.clone()))
+            .collect()
+    };
+    let number = "3 calls were read but could not be told when the recording ended";
+    let number = [(None, None, number.to_string())];
+    let six_taken = |coordinator: &mut InventoryCoordinator<OsProcessSource>| {
+        let taken = crate::events::CallsTaken::default();
+        taken.add(6);
+        coordinator.registry_mut().count_calls_of_ring(taken);
+    };
     let image = ImageIdentity {
         task_cookie: 41,
         exec_id: 3,
@@ -626,31 +640,25 @@ fn calls_of_a_dropped_batch_name_their_process() {
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
     coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
     bind_image(&mut coordinator, domain, 9, image);
+    six_taken(&mut coordinator);
     coordinator.stage_semantic_batch(calls(domain));
     coordinator.abandon_stranded_semantic_batches(&mut lane);
     assert_eq!(lane.shed_calls_disclosed(), 3);
     assert_eq!(missing_calls_of(&mut coordinator, CallerId(9)), expected);
-    let gaps = coordinator.registry().settled_gaps_for_test();
-    let unknown: Vec<_> = gaps
-        .iter()
-        .filter(|gap| gap.subject == NO_ROW && gap.caller.is_none())
-        .map(|gap| (gap.pid, gap.reason.as_str()))
-        .collect();
-    assert_eq!(
-        unknown,
-        [(None, "2 calls of unknown processes: the batch that held them was dropped")]
-    );
+    assert_eq!(untold(&coordinator), number);
     // Refused when it came, and told by the next commit.
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
     coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
     bind_image(&mut coordinator, domain, 9, image);
     coordinator.joint_domain.refused_semantic_domains.insert(domain);
+    six_taken(&mut coordinator);
     coordinator.stage_semantic_batch(calls(domain));
     coordinator
         .commit_batch_with_semantics(false, Some(&mut lane))
         .unwrap();
     assert_eq!(lane.shed_calls_disclosed(), 3);
     assert_eq!(missing_calls_of(&mut coordinator, CallerId(9)), expected);
+    assert_eq!(untold(&coordinator), number);
 }
 
 /// The key history of the only process is refused, and a scan then misses the

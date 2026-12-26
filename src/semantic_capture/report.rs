@@ -96,16 +96,13 @@ pub(crate) fn unjoined_shed_counts(outcomes: &[TickOutcome]) -> BTreeMap<&'stati
     counts
 }
 
-/// The calls that go with a dropped batch or report: the shed ones by route
-/// label, and all of them by the program image that made them (zero when it
-/// is not known), so that the drop can still name the process.
+/// The shed calls that go with a dropped batch or report: by route label, and
+/// by the program image that made them (zero when it is not known), so that
+/// the drop can still name the process.
 #[derive(Default)]
 pub(crate) struct DroppedCalls {
     pub(crate) shed: BTreeMap<&'static str, u64>,
     pub(crate) shed_images: BTreeMap<(u64, u64), u64>,
-    pub(crate) joined_images: BTreeMap<(u64, u64), u64>,
-    /// Those a forced end left in the event ring.
-    pub(crate) unread: crate::inventory_semantics::UnreadCalls,
 }
 
 impl DroppedCalls {
@@ -118,12 +115,12 @@ impl DroppedCalls {
             let TickOutcome::Call(call) = outcome else {
                 continue;
             };
+            if matches!(call.route(), Route::Joined(_)) {
+                continue;
+            }
             let image = call.image();
-            let images = match call.route() {
-                Route::Joined(_) => &mut dropped.joined_images,
-                Route::Unknown(_) | Route::Pending => &mut dropped.shed_images,
-            };
-            *images
+            *dropped
+                .shed_images
                 .entry((image.task_cookie, image.exec_id))
                 .or_default() += 1;
         }
@@ -132,9 +129,6 @@ impl DroppedCalls {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.shed.is_empty()
-            && self.joined_images.is_empty()
-            && self.unread.images.is_empty()
-            && !self.unread.more
     }
 
     pub(crate) fn add(&mut self, other: Self) {
@@ -146,9 +140,6 @@ impl DroppedCalls {
         }
         sum(&mut self.shed, other.shed);
         sum(&mut self.shed_images, other.shed_images);
-        sum(&mut self.joined_images, other.joined_images);
-        sum(&mut self.unread.images, other.unread.images);
-        self.unread.more |= other.unread.more;
     }
 }
 
@@ -365,6 +356,8 @@ impl std::fmt::Debug for ReloadNotExcludedReport {
 pub(crate) struct TickReport {
     pub(super) outcomes: Vec<TickOutcome>,
     pub(super) current: Vec<CurrentPartitionReceipt>,
+    /// The product counts at the ring.
+    #[cfg(test)]
     pub(crate) collected_calls: usize,
     pub(crate) scans: usize,
     pub(crate) observations: Vec<ObserveOutcome>,

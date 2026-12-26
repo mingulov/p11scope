@@ -53,12 +53,13 @@ pub(crate) fn semantic_stop_line(
     eras: u64,
     instances: u64,
     not_accepted: u64,
+    no_key_operation: u64,
 ) -> String {
     format!(
         "p11scope: semantic calls: collected {collected}, joined {joined}, \
          shed {shed}, lost {lost}, bindings {bindings}, refused {refused}, \
          hook misses {hook_misses}, eras {eras}, instances {instances}, \
-         calls not accepted {not_accepted}"
+         calls not accepted {not_accepted}, of them no key operation {no_key_operation}"
     )
 }
 

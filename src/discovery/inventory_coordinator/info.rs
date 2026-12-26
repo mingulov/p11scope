@@ -573,6 +573,25 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         staged | self.flush_joint_loss_window_for_final()
     }
 
+    /// The report answers for every call this lane takes from its ring.
+    /// Called when a lane is seated.
+    pub(crate) fn count_calls_of(
+        &mut self,
+        lane: &crate::inventory_semantics::AttestedSemanticLane,
+    ) {
+        self.registry.count_calls_of_ring(lane.calls_taken());
+    }
+
+    /// Take what the ring of a lane that ends by force still holds.
+    pub(crate) fn read_ring_to_end(
+        &mut self,
+        lane: &mut crate::inventory_semantics::AttestedSemanticLane,
+    ) {
+        if !lane.read_ring_to_end() {
+            self.registry.note_ring_end_not_reached();
+        }
+    }
+
     /// Enter the terminal/stop-time gap phase: gaps staged from now on
     /// carry the terminal flag and may use the headroom above the bound.
     /// The lane enters it when stopping (stop request, plus the lane stop

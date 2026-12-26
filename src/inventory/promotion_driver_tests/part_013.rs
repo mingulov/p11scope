@@ -184,3 +184,70 @@ fn retained_entry_names_a_promotion_still_under_way() {
     assert_eq!(ended_at_stop(&mut driver), 1, "{:?}", gaps(&mut driver));
     release.send(()).expect("the worker waits");
 }
+
+/// A lane is given up while calls still stand in the event ring: its finish
+/// was refused, its time ended, a commit of it was stuck, or it was still
+/// seated when the report was closed. The report tells their number.
+#[test]
+fn a_forced_end_tells_the_calls_nobody_read() {
+    for (end, reached) in [
+        ("refused", true),
+        ("late", true),
+        ("late", false),
+        ("stuck", true),
+        ("seated", true),
+        ("seated", false),
+    ] {
+        take_warned_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        let mut io = WindDownIo::completing();
+        io.left_in_ring = (7, reached);
+        let mut lane = joint_lane(io, false);
+        driver.coordinator_mut().count_calls_of(&lane);
+        match end {
+            "refused" => {
+                lane.mark_collected_finish_requested();
+                lane.note_joint_finish_failure(
+                    crate::inventory_semantics::SemanticRefusal::ProviderStorage,
+                );
+            }
+            "late" => lane.mark_collected_finish_requested(),
+            _ => {}
+        }
+        driver.seat_mut().install(lane);
+        match end {
+            "refused" | "late" => {
+                driver.seat_mut().set_finish(JointFinishDriver::Polling);
+                driver.escalate_joint_finish("joint finish settle bound reached");
+            }
+            "stuck" => driver.hold_stuck_retained_joint_publication(Duration::from_secs(60)),
+            _ => {}
+        }
+        assert_eq!(driver.seat().is_empty(), end != "seated");
+        driver.commit_settled_aggregate_disclosure();
+        let told = take_warned_for_test();
+        assert_eq!(
+            told.iter().any(|line| line.contains("collected 7,")),
+            end != "seated",
+            "{end}: {told:?}"
+        );
+        assert!(!told.iter().any(|line| line.contains("told twice")));
+        let registry = driver.coordinator_mut().registry_mut();
+        let mut rows: Vec<_> = registry
+            .settled_gaps_for_test()
+            .iter()
+            .filter(|gap| gap.subject == "calls missing from the key operations")
+            .map(|gap| gap.reason.as_str())
+            .collect();
+        rows.sort_unstable();
+        let mut expected =
+            vec!["7 calls were read but could not be told when the recording ended"];
+        if !reached {
+            expected.push("more calls may be missing: the last records could not be read");
+        }
+        assert_eq!(rows, expected, "{end}");
+        assert_eq!(registry.calls_untold(), 0);
+    }
+}

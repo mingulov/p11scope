@@ -473,7 +473,8 @@ pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u6
 
 /// The calls of one library file that the recorder of key operations has in
 /// its rows, or in the total of ended programs once a row went there, and
-/// those of `process` it names in a gap because they got none.
+/// those without a row that a gap tells: of `process`, or of no process where
+/// nothing but the number is left of them.
 /// Prints both one by one, so that a failed comparison shows where the calls
 /// went.
 pub(super) fn key_operation_calls(
@@ -527,15 +528,16 @@ pub(super) fn key_operation_calls(
     let named = list(report, "gaps")
         .iter()
         .filter(|gap| {
-            gap["pid"] == process
-                && (gap["subject"] == UNROUTED_CALLER_SUBJECT
-                    || gap["subject"] == CALLS_WITHOUT_ROW_SUBJECT)
+            let of_process = gap["pid"] == process;
+            of_process && gap["subject"] == UNROUTED_CALLER_SUBJECT
+                || (of_process || gap["pid"].is_null())
+                    && gap["subject"] == CALLS_WITHOUT_ROW_SUBJECT
         })
         .map(|gap| {
             let reason = gap["reason"].as_str().expect("a gap has a reason");
             eprintln!("named, {} times: {reason}", gap["repeats"]);
             let calls: u64 = reason
-                .split_once(" calls: ")
+                .split_once(" calls")
                 .and_then(|(calls, _)| calls.parse().ok())
                 .unwrap_or_else(|| panic!("lost calls without their number: {reason}"));
             calls * number(&gap["repeats"], "repeats")
@@ -559,20 +561,29 @@ fn calls_of_an_ended_program_are_read_from_the_total_of_its_library() {
                 "instances": { "api_returns": 25486 },
             },
         }],
-        "gaps": [{
-            "pid": 41,
-            "subject": "calls without a proven provider load",
-            "reason": "8517 calls: no scan proved the provider load they used",
-            "repeats": 1,
-        }],
+        "gaps": [
+            {
+                "pid": 41,
+                "subject": "calls without a proven provider load",
+                "reason": "8517 calls: no scan proved the provider load they used",
+                "repeats": 1,
+            },
+            {
+                "pid": null,
+                "subject": "calls missing from the key operations",
+                "reason": "12 calls were read but could not be told when the recording ended",
+                "repeats": 1,
+            },
+        ],
     });
-    assert_eq!(key_operation_calls(&report, 7, 41), (25486, 8517));
+    assert_eq!(key_operation_calls(&report, 7, 41), (25486, 8529));
 }
 
 /// The numbers of the stop line that the report must tell of.
 pub(super) struct StopLine {
     pub(super) collected: u64,
-    pub(super) not_accepted: u64,
+    /// Refused by a known rule: they ask for functions, not for a key.
+    pub(super) no_key_operation: u64,
 }
 
 pub(super) fn stop_line(said: &str) -> StopLine {
@@ -589,7 +600,24 @@ pub(super) fn stop_line(said: &str) -> StopLine {
     };
     StopLine {
         collected: number("collected "),
-        not_accepted: number("not accepted "),
+        no_key_operation: number("no key operation "),
+    }
+}
+
+/// Print whether the recording had to be given up at its end, and why.
+pub(super) fn print_forced_end(report: &serde_json::Value) {
+    let mut forced = false;
+    for gap in list(report, "gaps") {
+        let subject = gap["subject"].as_str().unwrap_or_default();
+        if subject.starts_with("joint finish abandoned")
+            || subject == "retained joint publication timed out"
+        {
+            forced = true;
+            eprintln!("forced end: {subject}: {}", gap["reason"]);
+        }
+    }
+    if !forced {
+        eprintln!("no forced end");
     }
 }
 

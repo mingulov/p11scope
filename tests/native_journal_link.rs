@@ -47,42 +47,27 @@ fn selected() -> bool {
     }
 }
 
-fn requested(name: &str, value: Option<&str>) -> Option<bool> {
-    switches::parse(name, value.map(OsStr::new), false)
+/// A switch as it stood when this test was built, read as the build reads it.
+macro_rules! switch {
+    ($name:literal, $true_is_on:literal) => {
+        switches::parse($name, option_env!($name).map(OsStr::new), $true_is_on)
+    };
 }
 
 /// Independent build-selection expectations from the switch requests and
 /// the build inputs, never from the build's own output.
-fn small_build_requested() -> bool {
-    [
-        ("P11SCOPE_SMALL_RING", option_env!("P11SCOPE_SMALL_RING")),
-        (
-            "P11SCOPE_SMALL_STATE_MAPS",
-            option_env!("P11SCOPE_SMALL_STATE_MAPS"),
-        ),
-        (
-            "P11SCOPE_SMALL_DISCOVERY_RING",
-            option_env!("P11SCOPE_SMALL_DISCOVERY_RING"),
-        ),
-    ]
-    .into_iter()
-    .any(|(name, value)| switches::parse(name, value.map(OsStr::new), true) == Some(true))
-}
-
 fn expected_journal_selected() -> bool {
     let carriable = !cfg!(feature = "unsafe-unvalidated-metadata")
-        && !small_build_requested()
+        && switch!("P11SCOPE_SMALL_RING", true) != Some(true)
+        && switch!("P11SCOPE_SMALL_STATE_MAPS", true) != Some(true)
+        && switch!("P11SCOPE_SMALL_DISCOVERY_RING", true) != Some(true)
         && option_env!("P11SCOPE_JOURNAL_PROOF") != Some("1")
         && option_env!("P11SCOPE_COUNTER_ARTIFACTS") != Some("1");
-    requested("P11SCOPE_JOURNAL", option_env!("P11SCOPE_JOURNAL")).unwrap_or(carriable)
+    switch!("P11SCOPE_JOURNAL", false).unwrap_or(carriable)
 }
 
 fn expected_marker_enabled() -> bool {
-    requested(
-        "P11SCOPE_BIRTH_MARKER",
-        option_env!("P11SCOPE_BIRTH_MARKER"),
-    )
-    .unwrap_or_else(expected_journal_selected)
+    switch!("P11SCOPE_BIRTH_MARKER", false).unwrap_or_else(expected_journal_selected)
 }
 
 #[test]
@@ -196,17 +181,10 @@ fn preflight(
 /// one asked for.
 #[test]
 fn an_unknown_word_in_any_switch_stops_the_build_before_any_tool() {
-    for name in [
-        "P11SCOPE_SMALL_RING",
-        "P11SCOPE_SMALL_STATE_MAPS",
-        "P11SCOPE_SMALL_DISCOVERY_RING",
-        "P11SCOPE_COUNTER_ARTIFACTS",
-        "P11SCOPE_COUNTER_OBJECTS",
-        "P11SCOPE_JOURNAL_PROOF",
-        "P11SCOPE_JOURNAL",
-        "P11SCOPE_BIRTH_MARKER",
-        "P11SCOPE_LOADER_GATE",
-    ] {
+    let switches = "SMALL_RING SMALL_STATE_MAPS SMALL_DISCOVERY_RING COUNTER_ARTIFACTS \
+        COUNTER_OBJECTS JOURNAL_PROOF JOURNAL BIRTH_MARKER LOADER_GATE";
+    for name in switches.split_whitespace() {
+        let name = &*format!("P11SCOPE_{name}");
         let (output, reached, entries) = preflight(None, &[(name, "yes")]);
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(&format!("{name} must be unset")),

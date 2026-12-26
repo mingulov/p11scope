@@ -261,3 +261,43 @@ fn a_look_without_time_reads_nothing() {
     }
     assert_eq!(library.ask(), FileAnswer::Proven);
 }
+
+/// Where metadata cannot name one file, a new mode is a changed file for a new
+/// hook. The hooks that are in it only ask for its bytes, which are read in
+/// steps and once.
+#[test]
+fn the_bytes_are_asked_apart_where_metadata_is_no_proof() {
+    let bytes = vec![7; 3 << 20];
+    let library = library(&bytes);
+    let look = |time| {
+        library
+            .proof
+            .ask_bytes(&library.file, &library.digest, false, time)
+            .unwrap()
+    };
+    assert_eq!(look(Duration::ZERO), FileAnswer::Proven);
+    library.chmod(0o700);
+    assert_eq!(
+        look(Duration::ZERO),
+        FileAnswer::Reading,
+        "one step of many"
+    );
+    let start = Instant::now();
+    while look(STEP_TIME) == FileAnswer::Reading {
+        assert!(start.elapsed() < LONG);
+    }
+    assert_eq!(look(Duration::ZERO), FileAnswer::Proven, "not read again");
+    let own = library.proof.ask(&library.file, &library.digest, false);
+    assert_eq!(
+        own,
+        Ok(FileAnswer::Changed),
+        "a new hook needs another proof"
+    );
+
+    std::thread::sleep(TICK);
+    library.overwrite(b"x");
+    while look(STEP_TIME) == FileAnswer::Reading {
+        assert!(start.elapsed() < LONG);
+    }
+    assert_eq!(look(Duration::ZERO), FileAnswer::Changed);
+}

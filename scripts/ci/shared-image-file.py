@@ -407,6 +407,11 @@ def copied_up(case):
     return expect(report, one, two, late) + f", {before} before the change"
 
 
+def is_the_provider(report, row):
+    ours = [it for it in report["capture"]["modules"] if it["path"].endswith("/provider.so")]
+    return row["target"]["object"]["sha256"] in [it["sha256"] for it in ours]
+
+
 def copied_up_and_old_ends(case):
     """The last program with the old file ends while a new one goes on with the
     changed copy, which has the same inode number. The old hooks go and the look
@@ -433,8 +438,10 @@ def copied_up_and_old_ends(case):
     files = case.held_links()
     report = case.stop()
     evidence = report["evidence"]
-    if evidence["active_slots"] != 0:
-        raise Failure(f"{evidence['active_slots']} hooks are left, open files {files}")
+    # Other programs of the machine can have hooked libraries of their own.
+    hooked = [row for row in report["functions"] if is_the_provider(report, row)]
+    if evidence["coverage_retired_slots"] < len(hooked) or not hooked:
+        raise Failure(f"hooks are left of {len(hooked)}, open files {files}")
     if not any("identity is ambiguous" in row["reason"] for row in evidence["skipped"]):
         raise Failure(f"{late.made} calls through the copy are missing and not named")
     return expect(report, one) + (

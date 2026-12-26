@@ -866,3 +866,21 @@
         held.changed.set(true);
         assert!(!answers(&held));
     }
+
+    /// A file that is changed for good does not hide the next one.
+    #[test]
+    fn a_second_changed_file_is_seen_beside_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pinned = PinnedObjects::empty();
+        let files = ["first.so", "second.so"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            assert!(pinned.absorb(super::test_fixture::real_scan_pin(&path, None, 1, name)).is_empty());
+            path
+        });
+        for (at, path) in files.iter().enumerate() {
+            std::fs::write(path, b"other bytes of another size").unwrap();
+            assert_eq!(pinned.check_unchanged(), Ok(false));
+            assert_eq!(pinned.hooks_in_doubt(|_| true).len(), at + 1);
+        }
+    }

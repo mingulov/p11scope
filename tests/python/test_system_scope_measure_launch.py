@@ -56,6 +56,14 @@ def require_root_observer_launch(privilege):
             f"observer must use owned_launch root, got {privilege!r}")
 
 
+def load_measure():
+    spec = importlib.util.spec_from_file_location(
+        "system_scope_measure", ROOT / "scripts/system-scope-measure.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class FakeObserverProc:
     """Minimal stand-in for the Popen object wait_attach polls."""
 

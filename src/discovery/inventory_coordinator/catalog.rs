@@ -466,6 +466,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.pairs.observe_unread(caller);
                 continue;
             }
+            // It waits for its turn in the cgroup and maps the files it mapped
+            // when a pass looked at it: what that pass showed stands.
+            if self.waits_unchanged(catalog, process) {
+                self.semantic_tail.stands_unchanged(caller);
+                self.pairs.observe_unread(caller);
+                continue;
+            }
             if !process.status.attributable() {
                 // Live members only: an exited member's caller endpoint
                 // has ended, so a kept `Mapped` edge would be

@@ -385,3 +385,40 @@ fn owner_terminal_failed_publication_does_not_start_or_claim_early_retirement() 
     );
     assert!(!scene.h0.0.borrow().terminal_published);
 }
+
+#[test]
+fn owner_admission_cgroup_member_that_waits_for_its_turn_keeps_its_scope() {
+    use crate::discovery::engine::inventory_coordinator::tests::spawn_cgroup_provider_child;
+
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    scene.pass();
+    scene.assert_admitted();
+    let dir = scene.dir.path().to_path_buf();
+    let library = dir.join("other-provider.so");
+    let mut bytes = std::fs::read(dir.join("scoped-provider.so")).unwrap();
+    bytes.push(0);
+    std::fs::write(&library, bytes).unwrap();
+    let other = spawn_cgroup_provider_child(&dir, &library, "ready-other");
+    let members = format!("{}\n{}\n", scene.child.id(), other.id());
+    std::fs::write(dir.join("cgroup.procs"), members).unwrap();
+    scene.scan_limit = Some(1);
+    let mut waited = 0;
+    for _ in 0..6 {
+        let collected = scene.collect();
+        let CollectedPass::Cgroup(Ok(collection)) = &collected else {
+            panic!("a genuine owned Cgroup collection is required");
+        };
+        waited += usize::from(!collection.taken().contains(&scene.child.id()));
+        scene.apply(collected);
+        let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+        assert!(binding.unwrap().scope_current(), "after {waited} waits");
+    }
+    assert!(waited >= 2, "it had to wait for the other: {waited}");
+    assert_eq!(
+        scene.h0.0.borrow().capture.continuity_cuts(),
+        0,
+        "waiting loses nothing"
+    );
+}

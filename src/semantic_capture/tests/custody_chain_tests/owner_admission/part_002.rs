@@ -440,6 +440,8 @@ struct AdmissionScene {
     scope: Scope,
     continuation: CgroupWalkState,
     control: CollectionControl,
+    /// How many members a cgroup pass scans.
+    scan_limit: Option<usize>,
     child: OwnedStoppedChild,
     dir: tempfile::TempDir,
     _attestations: tempfile::TempDir,
@@ -498,6 +500,7 @@ impl AdmissionScene {
             scope,
             continuation: CgroupWalkState::default(),
             control: CollectionControl::new(None),
+            scan_limit: None,
             child,
             dir,
             _attestations: held._dir,
@@ -517,7 +520,7 @@ impl AdmissionScene {
                     std::mem::take(&mut self.continuation),
                     CgroupWalkLimits::default(),
                     self.control.clone(),
-                    None,
+                    self.scan_limit,
                     scopekit_cgroup::walk::CollectionProgress::new(),
                 )
                 .unwrap()();

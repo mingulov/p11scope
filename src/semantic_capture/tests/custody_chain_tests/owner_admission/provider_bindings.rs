@@ -131,6 +131,7 @@ impl ProviderScene {
                 scope,
                 continuation: CgroupWalkState::default(),
                 control: CollectionControl::new(None),
+                scan_limit: None,
                 child,
                 dir,
                 _attestations: held._dir,

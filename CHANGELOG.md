@@ -97,6 +97,10 @@ versioned separately and are opaque, exact dispatch keys.
 - A program that carries its own PKCS#11 function table, has a fixed address
   and was linked with `-z noseparate-code` showed no calls, because the table
   lies beside the code and was not looked for there. 0.8.2 has this fault too.
+- `inventory --cgroup --key-operations` showed no keys at all for a group with
+  more than 32 programs: each pass can look at a part of such a group only, and
+  took the tracking away from all the others. They now keep it until their turn
+  comes. Libraries first seen after key tracking began are still not tracked.
 - `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
   and Rocky Linux; it refused there with "unsealed or forged release
   environment".

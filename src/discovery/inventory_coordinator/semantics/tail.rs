@@ -17,6 +17,9 @@ owned_state! {
         /// Callers with complete same-custody caller/provider/full-image
         /// proof this publication: the suppression source.
         complete_scanned: BTreeSet<CallerId>,
+        /// Callers not scanned in this publication whose maps are those an
+        /// earlier complete read showed.
+        unchanged: BTreeSet<CallerId>,
         /// Latest observed exec per Detailed ticket: H0-association proof
         /// for gap minting, keyed conservatively for refusal.
         proven_images: HashMap<(NativeDomainId, u64), u64>,
@@ -29,6 +32,7 @@ impl SemanticTail {
             pending_adjudication: BTreeMap::new(),
             tail_uncertain: BTreeSet::new(),
             complete_scanned: BTreeSet::new(),
+            unchanged: BTreeSet::new(),
             proven_images: HashMap::new(),
         }
     }
@@ -43,14 +47,22 @@ impl SemanticTail {
         self.complete_scanned.insert(caller);
     }
 
+    /// The caller was not scanned in this publication, but it maps the files
+    /// that an earlier complete read showed.
+    pub(crate) fn stands_unchanged(&mut self, caller: CallerId) {
+        self.unchanged.insert(caller);
+    }
+
     /// The complete read no longer counts: its owner is gone.
     pub(crate) fn owner_lost(&mut self, caller: CallerId) {
         self.complete_scanned.remove(&caller);
+        self.unchanged.remove(&caller);
     }
 
     /// A new publication starts: earlier complete reads prove nothing in it.
     pub(crate) fn publication_began(&mut self) {
         self.complete_scanned.clear();
+        self.unchanged.clear();
     }
 
     /// Decide the caller's physical identity at the end of the commit.
@@ -66,6 +78,7 @@ impl SemanticTail {
     pub(crate) fn forget_caller(&mut self, caller: CallerId) {
         self.tail_uncertain.remove(&caller);
         self.complete_scanned.remove(&caller);
+        self.unchanged.remove(&caller);
         self.pending_adjudication.remove(&caller);
     }
 
@@ -157,8 +170,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             let live = self.adapter.live_id(pid) == Some(caller);
-            if publication_complete && live && self.semantic_tail.complete_scanned.contains(&caller)
-            {
+            let read = self.semantic_tail.complete_scanned.contains(&caller)
+                || self.semantic_tail.unchanged.contains(&caller);
+            if publication_complete && live && read {
                 continue;
             }
             self.registry.note_member_unscanned(caller);

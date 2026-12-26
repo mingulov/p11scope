@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::discovery::caller_registry::GapClass;
-use crate::discovery::scan_pass::{LookedMembers, MemberOutcome, MemberTask};
+use crate::discovery::scan_pass::{LookedMembers, MappedFiles, MemberOutcome, MemberTask};
+use crate::inspect_system::MemberStatus;
 
 owned_state! {
     /// Whom the passes looked at, and the filed rows that say whom they did
@@ -81,6 +82,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Whether `pid` was looked at and maps nothing new since.
     pub(super) fn looked_at(&self, catalog: &crate::inspect_system::Catalog, pid: u32) -> bool {
         (self.looked_rows.looked).still_holds(pid, catalog.seen.files.get(&pid).copied())
+    }
+
+    /// Whether a cgroup pass left this member for a later one, and it maps the
+    /// files it mapped when it was looked at.
+    pub(super) fn waits_unchanged(
+        &self,
+        catalog: &crate::inspect_system::Catalog,
+        process: &crate::inspect_system::ProcessRecord,
+    ) -> bool {
+        matches!(self.engine.inputs.scope(), Scope::Cgroup { .. })
+            && matches!(process.status, MemberStatus::NotSelected { loss: None })
+            && matches!(
+                catalog.seen.files.get(&process.pid),
+                Some(MappedFiles::Files(_))
+            )
+            && self.looked_at(catalog, process.pid)
     }
 
     /// Takes back the rows of earlier passes that say something was not

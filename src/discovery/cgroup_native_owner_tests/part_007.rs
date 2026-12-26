@@ -265,3 +265,79 @@ fn cgroup_native_owner_unrecovered_activation_stays_a_loss_row() {
         2
     );
 }
+
+// --- Passes that look at a part of the cgroup ------------------------------
+
+impl ScopedNativeScene {
+    /// One pass that scans a single member: whom it took, and how it ended.
+    /// `tickets` holds each member's native ticket.
+    fn commit_share_pass(&mut self, tickets: &[(u32, u64)]) -> (u32, ScopedCollectionOutcome) {
+        let collection = self
+            .coordinator
+            .cgroup_collector(
+                std::mem::take(&mut self.state),
+                CgroupWalkLimits::default(),
+                CollectionControl::new(None),
+                Some(1),
+                scopekit_cgroup::walk::CollectionProgress::new(),
+            )
+            .unwrap()();
+        let taken: Vec<u32> = collection.taken().into_iter().collect();
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let ticket = (tickets.iter().find(|(pid, _)| *pid == taken[0])).map_or(99, |known| known.1);
+        self.set_scripted_acquisition(&(1..=10).map(|n| (n, ticket, 1)).collect::<Vec<_>>());
+        self.coordinator
+            .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
+            .unwrap();
+        self.commit_scene_batch();
+        let completion = self.coordinator.take_cgroup_completion().unwrap();
+        self.state = completion.state;
+        (taken[0], completion.outcome)
+    }
+}
+
+#[test]
+fn cgroup_native_owner_pass_over_a_part_proves_that_part_only() {
+    let waits = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
+    let mut scene = ScopedNativeScene::new();
+    let provider = scene.build_second_provider();
+    (scene.coordinator.engine.inputs.module_hints).push(provider.clone());
+    let child = scene.spawn_second_child_with_provider("ready-b", &provider);
+    let (second, second_pid, _) = scene.admit_and_settle_distinct_member(child, &provider, 42, 3);
+    let (first, first_pid) = (scene.caller, scene.child_id());
+    let tickets = [(first_pid, 41), (second_pid, 42)];
+    let caller_of = |pid| if pid == first_pid { first } else { second };
+
+    let (taken, outcome) = scene.commit_share_pass(&tickets);
+    assert_eq!(outcome, waits);
+    assert!(
+        scene.coordinator.owner_of(caller_of(taken)).is_some(),
+        "the member that was looked at gets its owner: {:#?}",
+        scene.coordinator.registry().gaps()
+    );
+    // Whoever waits has none yet, and keeps it once it has one.
+    for _ in 0..4 {
+        let (_, outcome) = scene.commit_share_pass(&tickets);
+        assert_eq!(outcome, waits);
+    }
+    assert!(scene.coordinator.owner_of(first).is_some());
+    assert!(scene.coordinator.owner_of(second).is_some());
+    assert_no_suspended_gap(&scene);
+
+    // The first member leaves and another one comes. Whichever of the two
+    // that are left waits, the pass still shows that the first is gone.
+    let newcomer = scene.spawn_second_child("ready-c");
+    let left = BTreeSet::from([second_pid, newcomer.id()]);
+    scene.extra_children.push(newcomer);
+    scene.rewrite_membership(&left.iter().copied().collect::<Vec<_>>());
+    let mut taken = BTreeSet::new();
+    for _ in 0..2 {
+        let (pid, outcome) = scene.commit_share_pass(&tickets);
+        assert_eq!(outcome, waits);
+        taken.insert(pid);
+        assert_eq!(scene.coordinator.owner_of(first), None);
+        assert!(scene.coordinator.owner_of(second).is_some());
+    }
+    assert_eq!(taken, left);
+    assert_suspended_gap(&scene, first, first_pid, SUSPENDED_ABSENT_REASON);
+}

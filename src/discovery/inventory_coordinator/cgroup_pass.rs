@@ -245,6 +245,21 @@ pub(crate) fn member_exited_mid_scan_reason(pid: u32, decoded: usize, total: usi
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The callers of the members this pass left for a later one.
+    pub(super) fn waiting_callers(
+        &self,
+        collection: &crate::inspect_system::inventory_cgroup::CgroupCollection,
+    ) -> BTreeSet<CallerId> {
+        (collection.waiting())
+            .filter_map(|(pid, generation)| {
+                let caller = self.adapter.live_id(pid)?;
+                let record = self.adapter.record(caller)?;
+                (record.start_time == generation.start_time && record.exe == generation.exe)
+                    .then_some(caller)
+            })
+            .collect()
+    }
+
     /// Install a carried scan bundle directly (presentation twins of the
     /// terminal in-progress row).
     #[cfg(test)]

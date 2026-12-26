@@ -476,6 +476,22 @@ impl CgroupCollection {
         }
         stopped.map_or(self.outcome, ScopedCollectionOutcome::from)
     }
+    /// Nothing failed: what this pass proved about the members it looked at
+    /// holds, also when others still wait for their turn.
+    pub(crate) fn proves_its_share(&self) -> bool {
+        matches!(
+            self.outcome(),
+            ScopedCollectionOutcome::Complete
+                | ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt)
+        )
+    }
+    /// The members that were in the cgroup when this pass began and that it
+    /// did not look at: it says nothing about them.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = (u32, &MemberGeneration)> {
+        (self.originals.iter())
+            .filter(|(pid, _)| !self.ready.contains(pid) && !self.invalidated.contains(pid))
+            .map(|(pid, member)| (*pid, &member.generation))
+    }
     fn note(&mut self, outcome: ScopedCollectionOutcome) {
         // Anything that failed says more than processes still waiting.
         if matches!(

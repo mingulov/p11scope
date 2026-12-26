@@ -68,7 +68,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut scoped_semantic_successors = Vec::new();
         let mut scoped_admitted = 0;
         let mut scoped_scan_callers = 0;
-        let mut cgroup_proof_complete = false;
+        let mut cgroup_share_proven = false;
         if let Some((collection, now_ns)) = &mut publishing_cgroup {
             // Data-always scan-only: an operator stop
             // during the first pass publishes the members it actually
@@ -550,7 +550,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // state, so a further permitted member defers
             // deterministically to a later pass with its staged state
             // released.
-            let transaction_complete = collection.outcome() == ScopedCollectionOutcome::Complete;
+            let transaction_complete = collection.proves_its_share();
             #[cfg(test)]
             scoped_commit_gate_test::notify(scoped_commit_gate_test::Phase::GateSampled);
             let mut commits_used = 0;
@@ -612,7 +612,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                                 *now_ns,
                                 &mut invalidated_owners,
                             );
-                            if lost && collection.outcome() == ScopedCollectionOutcome::Complete {
+                            if lost && collection.proves_its_share() {
                                 allowed_callers.remove(&caller);
                                 lost_owners.insert(caller);
                             }
@@ -630,8 +630,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         // the outcome non-complete and marks
                         // nobody; that is work state, not a lost
                         // member, and never an exec change.
-                        let still_complete =
-                            collection.outcome() == ScopedCollectionOutcome::Complete;
+                        let still_complete = collection.proves_its_share();
                         let caller = staged.caller;
                         self.abandon_scoped_native_refresh(
                             caller,
@@ -664,7 +663,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // proof charges inside the loop can latch cancellation
             // or work exhaustion after the pre-loop sample, and a
             // transaction no longer complete suspends nobody.
-            if collection.outcome() == ScopedCollectionOutcome::Complete {
+            if collection.proves_its_share() {
+                // Who only waits for its turn keeps what it had.
+                allowed_callers.extend(self.waiting_callers(collection));
                 self.suspend_absent_scoped_owners(
                     &allowed_callers,
                     &invalidated_owners,
@@ -702,7 +703,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     units: None,
                 });
             } else if outcome != ScopedCollectionOutcome::Complete {
-                allowed_callers.clear();
+                cgroup_share_proven = collection.proves_its_share();
+                if !cgroup_share_proven {
+                    allowed_callers.clear();
+                }
                 // A shared-work stop with genuine resumable progress
                 // records no terminal verdict here: the per-pass view
                 // already names the continuation, and the live terminal
@@ -750,7 +754,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                 }
             } else {
-                cgroup_proof_complete = true;
+                cgroup_share_proven = true;
             }
             // A prior binding is not current membership. Suspend failed
             // members and cut their live operations before any queued owner
@@ -760,7 +764,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Provisional adjudication runs at the end of the commit's catalog
         // work, before any semantic input stages: suppression needs a
         // complete publication's proof, never less.
-        self.adjudicate_provisional_unscanned(cgroup_proof_complete);
+        self.adjudicate_provisional_unscanned(cgroup_share_proven);
         Ok(PublicationCompletion {
             cgroup: publishing_cgroup,
             events: scoped_events,

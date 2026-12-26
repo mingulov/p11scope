@@ -585,7 +585,7 @@ pub(crate) fn cgroup_provider_scene() -> (
     (dir, child, coordinator)
 }
 
-fn spawn_cgroup_provider_child(
+pub(crate) fn spawn_cgroup_provider_child(
     dir: &std::path::Path,
     provider: &std::path::Path,
     ready_name: &str,

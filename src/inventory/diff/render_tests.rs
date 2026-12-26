@@ -198,6 +198,22 @@ fn independent_counts_loss_and_saturation_agree_with_the_typed_report() {
 }
 
 #[test]
+fn an_edge_with_no_counted_entry_is_not_told_as_at_least_zero() {
+    for (lossy, expected) in [
+        (false, "No entries observed"),
+        (true, "Activity unknown; capture incomplete"),
+    ] {
+        let before = document();
+        let mut after = before.clone();
+        after["modules"][0]["paths"] = json!(["/changed/m0.so"]);
+        counted(&mut after, 0, lossy);
+        let output = text(&report(&before, &after));
+        assert!(output.contains(expected), "{lossy}: {output}");
+        assert!(!output.contains("at least 0 entries"), "{output}");
+    }
+}
+
+#[test]
 fn quiet_witnessed_pending_and_missing_coverage_have_distinct_honest_meanings() {
     for (state, reason, expected) in [
         (

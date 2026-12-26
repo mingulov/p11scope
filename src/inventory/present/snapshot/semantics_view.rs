@@ -4,13 +4,6 @@
 
 use super::*;
 
-/// What an edge's semantic column reads while its per-edge feed stays
-/// withheld but its instance children hold claims: the per-edge summary
-/// is unknown, never the observed feed. Wording only; the S1 shape and
-/// the childless withheld rendering are unchanged.
-pub(in crate::inventory_present) const SEMANTIC_WITHHELD_WITH_CLAIMED_CHILDREN: &str =
-    "unknown (per-edge summary withheld; see semantic children)";
-
 /// One edge's semantic label: the reducer's own label when state is
 /// materialized, else the withheld rendering (naming claimed instance
 /// children when the edge has any). Shared by the view builder and
@@ -22,7 +15,7 @@ pub(crate) fn edge_semantic_label(
     match state {
         None => {
             if claimed_children {
-                SEMANTIC_WITHHELD_WITH_CLAIMED_CHILDREN
+                crate::semantics_edge::SEMANTIC_WITHHELD_WITH_CLAIMED_CHILDREN
             } else {
                 SEMANTIC_UNKNOWN
             }

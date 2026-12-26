@@ -150,15 +150,7 @@ pub(super) const UNKNOWN_REASONS: &[&str] = &[
     "uncounted",
     "scope_membership_unproven",
 ];
-pub(super) const SEMANTICS: &[&str] = &[
-    "observed",
-    "unknown (semantic capture withheld)",
-    "unknown (unauthoritative module)",
-    "unknown (ambiguous descriptor)",
-    "unknown (count-only slot)",
-    "unknown (no operation evidence)",
-    "unknown (same-file double-load)",
-];
+pub(super) const SEMANTICS: &[&str] = crate::semantics_edge::EDGE_SEMANTIC_LABELS;
 
 pub(super) fn convert_snapshot(value: &Value, limits: InputLimits) -> Result<Snapshot> {
     let root = Object::new(value, "root")?;

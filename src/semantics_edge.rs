@@ -681,6 +681,22 @@ pub(crate) const SEMANTIC_UNKNOWN_AMBIGUOUS: &str = "unknown (ambiguous descript
 pub(crate) const SEMANTIC_UNKNOWN_COUNT_ONLY: &str = "unknown (count-only slot)";
 pub(crate) const SEMANTIC_UNKNOWN_NO_EVIDENCE: &str = "unknown (no operation evidence)";
 pub(crate) const SEMANTIC_UNKNOWN_DOUBLE_LOAD: &str = "unknown (same-file double-load)";
+/// The edge has no summary of its own, but its instances below it do.
+pub(crate) const SEMANTIC_WITHHELD_WITH_CLAIMED_CHILDREN: &str =
+    "unknown (per-edge summary withheld; see semantic children)";
+
+/// Every label an edge's `semantics` field can carry. Whoever writes a
+/// new one adds it here; `inventory diff` reads this list.
+pub(crate) const EDGE_SEMANTIC_LABELS: &[&str] = &[
+    SEMANTIC_OBSERVED,
+    crate::discovery::caller_registry::SEMANTIC_UNKNOWN,
+    SEMANTIC_UNKNOWN_UNAUTHORIZED,
+    SEMANTIC_UNKNOWN_AMBIGUOUS,
+    SEMANTIC_UNKNOWN_COUNT_ONLY,
+    SEMANTIC_UNKNOWN_NO_EVIDENCE,
+    SEMANTIC_UNKNOWN_DOUBLE_LOAD,
+    SEMANTIC_WITHHELD_WITH_CLAIMED_CHILDREN,
+];
 
 /// How one tracked operation ended. Completed ⟺ ended by an `OK`
 /// return; cancelled ⟺ ended by cancel/replacement/scope end;

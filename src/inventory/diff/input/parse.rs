@@ -401,13 +401,7 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
             in_flight: e.boolean("in_flight")?,
             observation: e.label(
                 "observation",
-                &[
-                    "observed",
-                    "unknown (not admitted)",
-                    "unknown (usage observation unavailable)",
-                    "unknown (count unavailable; use witnessed)",
-                    "unknown (usage observation lossy)",
-                ],
+                crate::discovery::caller_registry::EntryObservation::LABELS,
             )?,
         },
         coverage: coverage_details,

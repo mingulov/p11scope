@@ -172,6 +172,15 @@ fn unknown_labels_stay_unknown() {
 }
 
 #[test]
+fn the_labels_our_inventory_writes_are_known() {
+    let mut v = fixture();
+    v["edges"][0]["semantics"] =
+        json!("unknown (per-edge summary withheld; see semantic children)");
+    let snapshot = parse_snapshot(&bytes(&v)).unwrap();
+    assert!(snapshot.edges[0].semantics.known);
+}
+
+#[test]
 fn unknown_clock_and_start_time_units_are_not_reinterpreted() {
     let mut v = fixture();
     v["clock"]["basis"] = json!("future_clock");

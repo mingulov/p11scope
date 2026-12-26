@@ -28,6 +28,9 @@ versioned separately and are opaque, exact dispatch keys.
 - The `inventory` dashboard says `last=1.2s ago` as the report does, not a
   raw clock number, and writes a gap with the same words and the same
   `(N times)` count as the report.
+- `inventory diff` knows every label `inventory` writes (it called "per-edge
+  summary withheld" an unknown label), and says "No entries observed" instead
+  of "at least 0 entries observed".
 
 ### Fixed
 

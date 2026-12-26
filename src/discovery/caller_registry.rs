@@ -119,6 +119,16 @@ pub(crate) enum EntryObservation {
 }
 
 impl EntryObservation {
+    /// Every text `entries.observation` can carry; `inventory diff`
+    /// reads this list.
+    pub(crate) const LABELS: &[&str] = &[
+        Self::Observed.label(),
+        Self::UnknownNotAdmitted.label(),
+        Self::UnknownUnavailable.label(),
+        Self::UnknownCountUnavailable.label(),
+        Self::UnknownLossy.label(),
+    ];
+
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Observed => "observed",

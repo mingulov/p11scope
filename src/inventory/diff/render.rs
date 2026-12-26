@@ -722,10 +722,23 @@ impl Human<'_> {
         } else if coverage.is_some_and(|c| c.state.known && c.state.raw == "watched_no_use") {
             self.line(6, "No use observed during recorded watch coverage")?;
         } else if edge.entries.observation.known && edge.entries.observation.raw == "observed" {
-            self.line(
-                6,
-                &format!("at least {} entries observed", edge.entries.count),
-            )?;
+            // The same words as the live report: no "at least 0".
+            if edge.entries.count == 0 {
+                let lossy = coverage.is_some_and(|c| c.lossy == Some(true));
+                self.line(
+                    6,
+                    if lossy {
+                        "Activity unknown; capture incomplete"
+                    } else {
+                        "No entries observed"
+                    },
+                )?;
+            } else {
+                self.line(
+                    6,
+                    &format!("at least {} entries observed", edge.entries.count),
+                )?;
+            }
         } else {
             self.line(
                 6,

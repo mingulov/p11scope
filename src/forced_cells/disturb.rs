@@ -212,7 +212,8 @@ pub(super) fn hook_skips(prefix: &str) -> Option<u64> {
 pub(super) fn needs_a_kernel_that_interrupts_itself() {
     let modes = std::fs::read_to_string("/sys/kernel/debug/sched/preempt").unwrap_or_default();
     if never_interrupts_itself(&modes) {
-        println!("P11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself");
+        // On a line of its own: the test's name stands before the first output.
+        println!("\nP11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself");
         panic!(
             "not tested here: the kernel does not interrupt its own code (preempt: {}), so it \
              never skips the hook",

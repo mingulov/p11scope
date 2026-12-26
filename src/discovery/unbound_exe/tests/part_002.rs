@@ -228,9 +228,10 @@ fn privileged_shortlived_tool_run_names_its_executable() {
         .copied()
         .find(|path| std::path::Path::new(path).is_file())
         .expect("a SoftHSM2 provider must be installed for the cell");
+    let dir = tempfile::tempdir().expect("cell dir");
+    exename_provable_tool(tool, &dir.path().join("plain"));
     let id = real_maps_identity(tool).expect("the tool maps");
     let (device, ino) = (id.device(), id.ino());
-    let dir = tempfile::tempdir().expect("cell dir");
     let tokens = dir.path().join("tokens");
     std::fs::create_dir_all(&tokens).expect("token dir");
     let conf = dir.path().join("softhsm2.conf");
@@ -330,6 +331,40 @@ fn privileged_shortlived_tool_run_names_its_executable() {
         }
     }
     panic!("no passing attempt ({last})");
+}
+
+/// Before Linux 6.8, a file on an overlay with layers on several file systems
+/// and no `xino` has no numbers that prove it, so its short runs stay unnamed
+/// (a published limit). A virtme guest's `/usr` is such an overlay, a server's
+/// own disk is not: there, a copy of `tool` on a plain file system is bound
+/// over it, for this thread and what it starts.
+fn exename_provable_tool(tool: &str, plain: &Path) {
+    let parent = Path::new(tool).parent().expect("the tool has a directory");
+    let own = std::fs::metadata(tool).expect("the tool").dev();
+    let shown = std::fs::metadata(parent).expect("its directory").dev();
+    let mapped = real_maps_identity(tool).expect("the tool maps").device();
+    let overlay = Device {
+        major: libc::major(shown).into(),
+        minor: libc::minor(shown).into(),
+    };
+    if !is_overlay(parent) || own == shown || mapped == overlay {
+        return;
+    }
+    // SAFETY: affects this thread's file-system context only.
+    assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNS) }, 0, "needs root");
+    let private = libc::MS_REC | libc::MS_PRIVATE;
+    mount_at(Path::new("none"), Path::new("/"), "none", private, "");
+    std::fs::create_dir(plain).expect("plain dir");
+    mount_at(Path::new("t"), plain, "tmpfs", 0, "");
+    let copy = plain.join("tool");
+    std::fs::copy(tool, &copy).expect("copy the tool");
+    mount_at(&copy, Path::new(tool), "none", libc::MS_BIND, "");
+    // The bind keeps the tmpfs alive; the cell dir can be removed.
+    let plain = std::ffi::CString::new(plain.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid C string that outlives the call.
+    let rc = unsafe { libc::umount2(plain.as_ptr(), libc::MNT_DETACH) };
+    assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    eprintln!("{tool}: on an overlay that cannot prove it; running a plain copy");
 }
 
 /// A child reaped on every exit path: the runner kills the cell on

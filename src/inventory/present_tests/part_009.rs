@@ -866,3 +866,15 @@ fn provider_display_name_keeps_deleted_marker() {
         "/opt/gone/prov.so (deleted)"
     );
 }
+
+/// A line is cut to what a terminal shows: a wide letter takes two
+/// columns, so counting letters would let the line run over.
+#[test]
+fn gap_lines_with_wide_letters_stay_within_the_columns() {
+    use unicode_width::UnicodeWidthStr as _;
+    let wide = "\u{5bc6}\u{9470}".repeat(30);
+    for subject in [format!("/opt/{wide}/libp11.so"), format!("{wide} {wide}")] {
+        let line = gap_group_line(1, &subject, "not examined");
+        assert!(line.width() <= 100, "{} columns: {line}", line.width());
+    }
+}

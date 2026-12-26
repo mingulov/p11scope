@@ -38,7 +38,7 @@ pub(crate) fn truncate_cell(text: &str, width: usize) -> String {
 /// gap path rule for width-bounded cells: the dashboard shows full
 /// provider paths, and a truncated head would hide the file name the
 /// row is about. Callers escape controls before layout.
-pub(super) fn truncate_path_tail(text: &str, width: usize) -> String {
+pub(crate) fn truncate_path_tail(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_string();
     }

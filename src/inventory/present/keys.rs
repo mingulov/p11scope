@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::semantics_key_use::PQC_SETS;
+use unicode_width::UnicodeWidthStr as _;
 
 /// One operation category's terminal counts across the proved and
 /// unknown buckets: completed, failed and active with the category's
@@ -620,19 +621,18 @@ pub(super) fn key_detail_line(
     shrink_name: bool,
 ) -> String {
     let rest = format!(": {segment}{suffix}");
-    let fixed = 2 + rest.chars().count();
-    if name.chars().count() + fixed <= SUMMARY_LINE_MAX_CHARS {
+    let fixed = 2 + rest.width();
+    if name.width() + fixed <= SUMMARY_LINE_MAX_CHARS {
         return format!("  {name}{rest}");
     }
     let budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(fixed);
     let shown_name = if shrink_name && budget >= 4 {
-        let kept: String = name.chars().take(budget - 3).collect();
-        format!("{kept}...")
+        ellipsize_to(name, budget)
     } else {
         name.to_string()
     };
     let line = format!("  {shown_name}{rest}");
-    if line.chars().count() <= SUMMARY_LINE_MAX_CHARS {
+    if line.width() <= SUMMARY_LINE_MAX_CHARS {
         return line;
     }
     // The tally stays exact, so only the verbose suffix can still
@@ -645,7 +645,7 @@ pub(super) fn key_detail_line(
         return line;
     };
     let head = format!("  {shown_name}: {segment}");
-    let suffix_budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(head.chars().count());
+    let suffix_budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(head.width());
     if suffix_budget >= 6 {
         let shrunk = ellipsize_to(inner, suffix_budget - 3);
         return format!("{head} ({shrunk})");
@@ -659,13 +659,13 @@ pub(super) fn key_detail_line(
         return line;
     }
     // 2 indent + ": " + segment + " (...)".
-    let name_budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(2 + 2 + segment.chars().count() + 6);
+    let name_budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(2 + 2 + segment.width() + 6);
     if name_budget < 4 {
         return line;
     }
     let shown_name = ellipsize_to(name, name_budget);
     let head = format!("  {shown_name}: {segment}");
-    let suffix_budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(head.chars().count());
+    let suffix_budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(head.width());
     if suffix_budget < 6 {
         return line;
     }

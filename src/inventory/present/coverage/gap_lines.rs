@@ -3,6 +3,8 @@
 //! split-from: src/inventory/present/coverage.rs
 
 use super::*;
+use crate::inventory_dashboard::{TRUNCATION_MARK, truncate_cell, truncate_path_tail};
+use unicode_width::UnicodeWidthStr as _;
 
 /// The readable summary blocks (key operations, gaps) keep every line
 /// at most this many chars: one item per line, with unbounded names
@@ -10,35 +12,27 @@ use super::*;
 /// counts are never truncated — exact digits win over the cap.
 pub(in crate::inventory_present) const SUMMARY_LINE_MAX_CHARS: usize = 100;
 
-/// Char-safe truncation to `max_chars` chars, marked with `...`. Fits
-/// already return unchanged.
-pub(in crate::inventory_present) fn ellipsize_to(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(max_chars.saturating_sub(3)).collect();
-    format!("{kept}...")
+/// Cut to `max_width` terminal columns, marked with `...`: the
+/// dashboard's cut, so wide letters do not run over in either view.
+pub(in crate::inventory_present) fn ellipsize_to(text: &str, max_width: usize) -> String {
+    truncate_cell(text, max_width)
 }
 
-/// Char-safe truncation to `max_chars` chars on a word boundary, marked
-/// with `...`. Cuts at the last space within the budget so titles read
-/// whole; a text without spaces in range falls back to a char cut so
-/// long machine names still fit. Fits already return unchanged.
-pub(in crate::inventory_present) fn ellipsize_words_to(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    if max_chars < 4 {
-        return ellipsize_to(text, max_chars);
-    }
-    let kept: String = text.chars().take(max_chars - 3).collect();
-    if let Some(last_space) = kept.rfind(' ') {
+/// [`ellipsize_to`] on a word boundary: cuts at the last space within
+/// the budget so titles read whole; a text without spaces in range
+/// falls back to a letter cut so long machine names still fit.
+pub(in crate::inventory_present) fn ellipsize_words_to(text: &str, max_width: usize) -> String {
+    let cut = truncate_cell(text, max_width);
+    if cut != text
+        && let Some(kept) = cut.strip_suffix(TRUNCATION_MARK)
+        && let Some(last_space) = kept.rfind(' ')
+    {
         let trimmed = kept[..last_space].trim_end();
         if !trimmed.is_empty() {
-            return format!("{trimmed}...");
+            return format!("{trimmed}{TRUNCATION_MARK}");
         }
     }
-    ellipsize_to(text, max_chars)
+    cut
 }
 
 /// One concise gap group line: `  {count} x {subject} - {reason}`.
@@ -71,43 +65,23 @@ pub(in crate::inventory_present) fn gap_line_with_head(
     reason: &str,
 ) -> String {
     let tail = format!(" - {reason}");
-    let fixed = head.chars().count() + tail.chars().count();
-    if subject.chars().count() + fixed <= SUMMARY_LINE_MAX_CHARS {
+    let fixed = head.width() + tail.width();
+    if subject.width() + fixed <= SUMMARY_LINE_MAX_CHARS {
         return format!("{head}{subject}{tail}");
     }
     let budget = SUMMARY_LINE_MAX_CHARS.saturating_sub(fixed);
     /// Subjects at most this long are never cut: the whole-line
     /// fallback below trims the reason instead.
     const SHORT_SUBJECT_KEEP: usize = 32;
-    if subject.chars().count() <= SHORT_SUBJECT_KEEP || budget < 4 {
+    if subject.width() <= SHORT_SUBJECT_KEEP || budget < 4 {
         return ellipsize_words_to(&format!("{head}{subject}{tail}"), SUMMARY_LINE_MAX_CHARS);
     }
-    if subject.starts_with('/') {
-        let chars: Vec<char> = subject.chars().collect();
-        let tail_start = chars.len().saturating_sub(budget - 3);
-        let mut cut = tail_start;
-        while cut < chars.len() && chars[cut] != '/' {
-            cut += 1;
-        }
-        let shown: String = if cut < chars.len() {
-            chars[cut..].iter().collect()
-        } else {
-            chars[tail_start..].iter().collect()
-        };
-        if shown.chars().count() >= 2 {
-            return format!("{head}...{shown}{tail}");
-        }
-    }
-    let kept_full: String = subject.chars().take(budget - 3).collect();
-    // Cut prose on a word boundary so titles read whole; a subject
-    // without spaces still fits via the char cut.
-    if let Some(last_space) = kept_full.rfind(' ') {
-        let trimmed = kept_full[..last_space].trim_end();
-        if !trimmed.is_empty() {
-            return format!("{head}{trimmed}...{tail}");
-        }
-    }
-    format!("{head}{kept_full}...{tail}")
+    let shown = if subject.starts_with('/') {
+        truncate_path_tail(subject, budget)
+    } else {
+        ellipsize_words_to(subject, budget)
+    };
+    format!("{head}{shown}{tail}")
 }
 
 /// True for a gap naming a running copy whose file was replaced on

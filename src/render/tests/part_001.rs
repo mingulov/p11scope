@@ -717,7 +717,7 @@ fn exit_rescan_coverage_line_names_processes_with_a_cap() {
         "{concise}"
     );
     assert!(
-        concise.contains("pid 4000 (executable unknown): 0 captured calls"),
+        concise.contains("pid 4000 (Unknown executable): 0 captured calls"),
         "{concise}"
     );
     assert!(
@@ -725,7 +725,7 @@ fn exit_rescan_coverage_line_names_processes_with_a_cap() {
         "{concise}"
     );
     assert!(
-        concise.contains("pid 4002 (executable unknown): 4 captured calls; a provider mapping was not scanned"),
+        concise.contains("pid 4002 (Unknown executable): 4 captured calls; a provider mapping was not scanned"),
         "{concise}"
     );
     assert!(!concise.contains("pid 4003"), "{concise}");
@@ -733,11 +733,11 @@ fn exit_rescan_coverage_line_names_processes_with_a_cap() {
     assert!(!concise.contains("discovery step"), "{concise}");
     let verbose = coverage_line(&ev, true);
     assert!(
-        verbose.contains("pid 4003 (executable unknown): 6 captured calls"),
+        verbose.contains("pid 4003 (Unknown executable): 6 captured calls"),
         "{verbose}"
     );
     assert!(
-        verbose.contains("pid 4004 (executable unknown): 8 captured calls"),
+        verbose.contains("pid 4004 (Unknown executable): 8 captured calls"),
         "{verbose}"
     );
     assert!(!verbose.contains("more"), "{verbose}");

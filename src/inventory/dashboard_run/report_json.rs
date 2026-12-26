@@ -229,36 +229,22 @@ pub(in crate::inventory) fn module_json(
 pub(in crate::inventory) fn departed_use_json(
     departed: &crate::discovery::caller_registry::DepartedUse,
 ) -> serde_json::Value {
-    let mechanisms = if departed.mechs.is_empty() {
-        serde_json::Value::Null
-    } else {
-        serde_json::Value::Array(
-            departed
-                .mechs
-                .iter()
-                .map(|(id, row)| {
-                    serde_json::json!({
-                        "mechanism": id,
-                        "mechanism_hex": format!("0x{id:x}"),
-                        "name": crate::mechanism_names::mechanism_name(*id),
-                        "operations": row.ops.iter().copied().collect::<Vec<_>>(),
-                        "calls": row.calls,
-                        "errors": row.errors,
-                        "last_seen_ns": row.last_seen_ns,
-                        "evidence": {
-                            "functions": row.functions.iter().cloned().collect::<Vec<_>>(),
-                            "returns": row.returns.iter().map(|rv| serde_json::json!({
-                                "rv": rv,
-                                "rv_hex": format!("0x{rv:x}"),
-                                "name": crate::semantics_edge::rv_name(*rv),
-                            })).collect::<Vec<_>>(),
-                            "truncated": row.truncated,
-                        },
-                    })
-                })
-                .collect(),
-        )
-    };
+    let folded: Vec<crate::inventory_present::MechanismView> = departed
+        .mechs
+        .iter()
+        .map(|(id, row)| crate::inventory_present::MechanismView {
+            id: *id,
+            name: crate::mechanism_names::mechanism_name(*id),
+            operations: row.ops.iter().copied().collect(),
+            calls: row.calls,
+            errors: row.errors,
+            last_seen_ns: row.last_seen_ns,
+            functions: row.functions.iter().cloned().collect(),
+            returns: row.returns.iter().copied().collect(),
+            truncated: row.truncated,
+        })
+        .collect();
+    let mechanisms = mechanisms_json(&folded);
     let operations = if departed.has_claims {
         let ops = &departed.operations;
         serde_json::json!({
@@ -272,17 +258,7 @@ pub(in crate::inventory) fn departed_use_json(
             "dropped": ops.dropped,
             "last_seen_ns": ops.last_seen_ns,
             "active": [],
-            "evidence": {
-                "state_reconciliations": ops.evidence.state_reconciliations,
-                "session_cancel_ambiguities": ops.evidence.session_cancel_ambiguities,
-                "session_cancel_unknown_flags": ops.evidence.session_cancel_unknown_flags,
-                "operation_state_imports": ops.evidence.operation_state_imports,
-                "auth_state_ambiguities": ops.evidence.auth_state_ambiguities,
-                "semantic_capture_failures": ops.evidence.semantic_capture_failures,
-                "async_duplicates": ops.evidence.async_duplicates,
-                "async_evictions": ops.evidence.async_evictions,
-                "unmatched_closes": ops.evidence.unmatched_closes,
-            },
+            "evidence": evidence_json(&ops.evidence),
             "settled_machines": ops.settled_machines,
             "settled_pending": ops.settled_pending,
             "settled_detached": ops.settled_detached,
@@ -561,6 +537,21 @@ pub(in crate::inventory) fn mechanisms_json(
     )
 }
 
+/// The evidence counters of an edge or of folded edges.
+fn evidence_json(evidence: &crate::semantics_edge::EdgeEvidence) -> serde_json::Value {
+    serde_json::json!({
+        "state_reconciliations": evidence.state_reconciliations,
+        "session_cancel_ambiguities": evidence.session_cancel_ambiguities,
+        "session_cancel_unknown_flags": evidence.session_cancel_unknown_flags,
+        "operation_state_imports": evidence.operation_state_imports,
+        "auth_state_ambiguities": evidence.auth_state_ambiguities,
+        "semantic_capture_failures": evidence.semantic_capture_failures,
+        "async_duplicates": evidence.async_duplicates,
+        "async_evictions": evidence.async_evictions,
+        "unmatched_closes": evidence.unmatched_closes,
+    })
+}
+
 /// S1 operation aggregates: separate API-call and operation counts,
 /// explicit end states, unknown-origin orphans, bound refusals, and
 /// the live machines. `null` exactly when the edge holds no claims.
@@ -585,17 +576,7 @@ pub(in crate::inventory) fn operations_json(
             "state": op.state,
             "count": op.count,
         })).collect::<Vec<_>>(),
-        "evidence": {
-            "state_reconciliations": operations.evidence.state_reconciliations,
-            "session_cancel_ambiguities": operations.evidence.session_cancel_ambiguities,
-            "session_cancel_unknown_flags": operations.evidence.session_cancel_unknown_flags,
-            "operation_state_imports": operations.evidence.operation_state_imports,
-            "auth_state_ambiguities": operations.evidence.auth_state_ambiguities,
-            "semantic_capture_failures": operations.evidence.semantic_capture_failures,
-            "async_duplicates": operations.evidence.async_duplicates,
-            "async_evictions": operations.evidence.async_evictions,
-            "unmatched_closes": operations.evidence.unmatched_closes,
-        },
+        "evidence": evidence_json(&operations.evidence),
     })
 }
 

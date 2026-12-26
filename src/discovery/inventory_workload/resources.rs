@@ -22,8 +22,7 @@ pub fn count_fds() -> usize {
 /// Resident set size in bytes (`/proc/self/statm`).
 pub fn rss_bytes() -> u64 {
     let statm = std::fs::read_to_string("/proc/self/statm").expect("/proc/self/statm is readable");
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    assert!(page > 0, "page size is positive");
+    let page = scopekit_hostenv::kernel::page_size();
     let kb = scopekit_procfs::stat::parse_statm_rss_kb(&statm, page as u64 / 1024)
         .expect("statm carries resident pages");
     kb.saturating_mul(1024)

@@ -69,8 +69,7 @@ impl StateControl {
         Ok(Self(fd.try_clone_to_owned()?))
     }
     fn with_cell<R>(&self, run: impl FnOnce(&AtomicU64) -> R) -> Result<R> {
-        let len = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })?;
-        ensure!(len >= 8, "invalid selected state page size");
+        let len = scopekit_hostenv::kernel::page_size();
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),

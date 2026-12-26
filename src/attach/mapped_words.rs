@@ -39,9 +39,8 @@ impl MappedWords {
     }
 
     fn map(words: usize, flags: i32, fd: i32) -> Result<Self> {
-        let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
-            .context("querying the page size")?;
-        let len = (words * size_of::<u64>()).next_multiple_of(page);
+        let len =
+            (words * size_of::<u64>()).next_multiple_of(scopekit_hostenv::kernel::page_size());
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),

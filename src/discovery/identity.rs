@@ -299,8 +299,7 @@ impl SelfMappingProbe for PaddedOverlayProbe {
         if !scopekit_identity::file::probe::has_mappable_bytes(file) {
             return None;
         }
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let len = usize::try_from(page).unwrap_or(4096).max(1);
+        let len = scopekit_hostenv::kernel::page_size();
         // SAFETY: one private read-only page of a borrowed valid fd
         // at offset 0; never PROT_EXEC; unmapped by the guard below.
         let base = unsafe {

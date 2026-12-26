@@ -89,6 +89,11 @@ impl Drop for CoverageControl {
     fn drop(&mut self) {
         self.fail();
         // SAFETY: exactly the retained page mapping created in new.
-        unsafe { libc::munmap(self.address.as_ptr().cast(), 4096) };
+        unsafe {
+            libc::munmap(
+                self.address.as_ptr().cast(),
+                scopekit_hostenv::kernel::page_size(),
+            )
+        };
     }
 }

@@ -1,11 +1,18 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
-//! What the running kernel says about itself in `/proc/sys`.
+//! What the running kernel says about itself.
 
 use std::io;
 
 const FTRACE_ENABLED: &str = "/proc/sys/kernel/ftrace_enabled";
+
+/// The kernel's page size: 4 KiB on x86-64, 4, 16 or 64 KiB on ARM64.
+pub fn page_size() -> usize {
+    // SAFETY: sysconf has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    usize::try_from(page).unwrap_or(4096).max(1)
+}
 
 /// The running kernel's release, without the trailing newline.
 pub fn release() -> io::Result<String> {

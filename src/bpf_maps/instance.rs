@@ -52,7 +52,7 @@ pub(crate) mod generation {
         let address = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
-                4096,
+                scopekit_hostenv::kernel::page_size(),
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_SHARED,
                 map.fd().as_fd().as_raw_fd(),

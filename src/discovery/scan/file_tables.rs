@@ -19,7 +19,6 @@ use scopekit_elf::{
 
 /// Data searched in one step.
 const STEP: usize = 1024 * 1024;
-const PAGE: u64 = 4096;
 /// What is searched of any file. Above that it depends on the bytes the file
 /// really holds: one full of holes can claim any length. A file system that
 /// packs its files names fewer bytes than there are, so several times as much
@@ -50,13 +49,15 @@ fn mappings_of(
     abi: ElfAbi,
     key: ObjectKey,
 ) -> Option<Vec<(MapEntry, u64)>> {
+    // The loader places segments by whole pages of this kernel.
+    let page = scopekit_hostenv::kernel::page_size() as u64;
     let segments = || segments.iter().filter(|(load, _)| load.memsz > 0);
-    let low = segments().map(|(load, _)| load.vaddr).min()? & !(PAGE - 1);
+    let low = segments().map(|(load, _)| load.vaddr).min()? & !(page - 1);
     let mut high = low;
     for (load, _) in segments() {
         high = high.max(load.vaddr.checked_add(load.memsz)?);
     }
-    let length = high.checked_next_multiple_of(PAGE)? - low;
+    let length = high.checked_next_multiple_of(page)? - low;
     let limit = match abi {
         ElfAbi::Lp64 => 1 << 47,
         ElfAbi::Ilp32 => 1 << 32,
@@ -68,12 +69,12 @@ fn mappings_of(
     segments()
         .filter(|(load, _)| load.filesz > 0)
         .map(|(load, writable)| {
-            let skew = load.vaddr % PAGE;
+            let skew = load.vaddr % page;
             let start = place + (load.vaddr - skew - low);
             let backed_end = start + skew + load.filesz.min(load.memsz);
             let entry = MapEntry {
                 start,
-                end: backed_end.next_multiple_of(PAGE),
+                end: backed_end.next_multiple_of(page),
                 file_offset: load.offset.checked_sub(skew)?,
                 permissions: [
                     b'r',

@@ -122,11 +122,12 @@ impl InstanceMaps<'_> {
 /// Bounded checked CAS on the mmapable fault cell, the only userspace writer
 /// path that cannot lose a concurrent native compare-exchange raise.
 pub(crate) fn raise_mmapped_fault(fd: BorrowedFd<'_>) -> Result<(u64, bool)> {
+    let page = scopekit_hostenv::kernel::page_size();
     // SAFETY: a shared mapping of the BPF_F_MMAPABLE array's first page.
     let address = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
-            4096,
+            page,
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_SHARED,
             fd.as_raw_fd(),
@@ -143,7 +144,7 @@ pub(crate) fn raise_mmapped_fault(fd: BorrowedFd<'_>) -> Result<(u64, bool)> {
     let cell = unsafe { &*(address as *const std::sync::atomic::AtomicU64) };
     let raised = raise_fault_cell_won(cell);
     // SAFETY: exactly the mapping created above.
-    unsafe { libc::munmap(address, 4096) };
+    unsafe { libc::munmap(address, page) };
     raised
 }
 
@@ -228,11 +229,12 @@ pub(in crate::attach) fn mint_attach_cell(cell: &std::sync::atomic::AtomicU64) -
 /// exec), so the bounded CAS cannot lose to a native writer.
 pub(crate) fn fetch_add_mmapped_attach(fd: BorrowedFd<'_>) -> Result<u64> {
     use p11scope_ebpf_common::instance::GEN_ATTACH;
+    let page = scopekit_hostenv::kernel::page_size();
     // SAFETY: a shared mapping of the BPF_F_MMAPABLE array's first page.
     let address = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
-            4096,
+            page,
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_SHARED,
             fd.as_raw_fd(),
@@ -251,7 +253,7 @@ pub(crate) fn fetch_add_mmapped_attach(fd: BorrowedFd<'_>) -> Result<u64> {
     };
     let minted = mint_attach_cell(cell);
     // SAFETY: exactly the mapping created above.
-    unsafe { libc::munmap(address, 4096) };
+    unsafe { libc::munmap(address, page) };
     minted
 }
 

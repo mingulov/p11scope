@@ -209,12 +209,14 @@ pub(super) fn calibrate(
         0,
     )?;
     let result = (|| -> Result<(InstanceFileKey, MappedFileIdentity)> {
+        // One whole page: `map_files` names the mapping by its full extent.
+        let page = scopekit_hostenv::kernel::page_size();
         // SAFETY: a fresh private read-only mapping of an open regular file;
         // it is unmapped below and never dereferenced.
         let address = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
-                4096,
+                page,
                 libc::PROT_READ,
                 libc::MAP_PRIVATE,
                 file.as_raw_fd(),
@@ -229,10 +231,10 @@ pub(super) fn calibrate(
         let identity = map_file_identity(
             Path::new("/proc/self/map_files"),
             address as u64,
-            address as u64 + 4096,
+            address as u64 + page as u64,
         );
         // SAFETY: exactly the mapping created above.
-        unsafe { libc::munmap(address, 4096) };
+        unsafe { libc::munmap(address, page) };
         let identity = identity.map_err(anyhow::Error::msg)?;
         let record = calib.get(&0, 0)?;
         ensure!(

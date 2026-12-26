@@ -366,11 +366,13 @@ pub(crate) fn start_with<B: WitnessBackend>(
             .write_cfg(&cfg)
             .map_err(|error| Unavailable::Calibration(format!("witness calib cfg: {error:?}")))?;
         use std::os::unix::io::AsRawFd as _;
+        // One whole page: `map_files` names the mapping by its full extent.
+        let page = scopekit_hostenv::kernel::page_size();
         // SAFETY: fresh private read-only mapping of an open regular file.
         let addr = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
-                4096,
+                page,
                 libc::PROT_READ,
                 libc::MAP_PRIVATE,
                 fd.as_raw_fd(),
@@ -386,9 +388,9 @@ pub(crate) fn start_with<B: WitnessBackend>(
         // Prefer the mapped-range identity (as instance calibrate does);
         // fall back to the held fd's fstat when map_files is unreadable
         // (unprivileged unit tests; same file either way).
-        let identity = map_file_identity(start, start + 4096).unwrap_or((dev, ino));
+        let identity = map_file_identity(start, start + page as u64).unwrap_or((dev, ino));
         // SAFETY: exactly the mapping created above.
-        unsafe { libc::munmap(addr, 4096) };
+        unsafe { libc::munmap(addr, page) };
         let slot = backend
             .read_calib(index as u32)
             .map_err(|error| Unavailable::Calibration(format!("witness calib read: {error:?}")))?;

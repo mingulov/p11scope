@@ -444,6 +444,15 @@ impl DrainCtx<'_> {
                     return (true, parsed);
                 }
             };
+            if self.tail_is_over(window) {
+                // This event and the rest of the read stay undecided.
+                close_unread_tail(buf, offset, len);
+                self.state.lost_tail.store(true, Ordering::Release);
+                self.state
+                    .loss_tail_deadline
+                    .fetch_add(1, Ordering::Relaxed);
+                return (false, parsed);
+            }
             offset += event.total_len;
             parsed += 1;
             if !self.process_event(event, window) {
@@ -452,6 +461,22 @@ impl DrainCtx<'_> {
             }
         }
         (true, parsed)
+    }
+
+    /// Whether the end-of-capture drain has used up its time. One read
+    /// holds some two thousand events, far more than a slow machine
+    /// decides between the deadline and the join bound, so the deadline is
+    /// asked for each event, also for those of a read that the stop found
+    /// in work.
+    fn tail_is_over(&self, window: SendWindow) -> bool {
+        let deadline = match window {
+            SendWindow::Final(deadline) => deadline,
+            SendWindow::Live if self.state.shutdown.load(Ordering::Acquire) => {
+                tail_deadline_from(self.state)
+            }
+            SendWindow::Live => return false,
+        };
+        crate::clock::now() >= deadline
     }
 
     pub(super) fn send(&self, msg: LearnMsg, window: SendWindow) -> bool {

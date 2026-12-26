@@ -851,3 +851,53 @@ fn learn_overflow_event_parses_without_fds() {
     assert_eq!(event.fd, -1);
     assert_eq!(event.pidfd, None);
 }
+/// The drain asks for its deadline for each event, so a read that the stop
+/// finds in work does not carry it past the join bound: before the deadline
+/// every event is decided, after it the rest is closed and counted.
+/// (Unprivileged: synthetic records and a posed clock.)
+#[test]
+fn learn_read_past_the_tail_deadline_is_left_undecided_and_counted() {
+    use std::io::Read as _;
+    use std::os::unix::io::IntoRawFd as _;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    super::real_time_limits::ask();
+    let _clock = crate::clock::posed::pose();
+    for in_the_tail in [false, true] {
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(16);
+        let state = std::sync::Arc::new(super::LearnShutdownState::default());
+        let stopped_at = crate::clock::now();
+        *state.stop.lock().unwrap() = Some(stopped_at);
+        state.shutdown.store(true, Ordering::Release);
+        let window = if in_the_tail {
+            super::SendWindow::Final(stopped_at + super::FINAL_DRAIN_BOUND)
+        } else {
+            super::SendWindow::Live
+        };
+        let mut ctx = super::DrainCtx {
+            group: -1,
+            tx: &tx,
+            state: &state,
+            self_pid: std::process::id(),
+            fionread_unit: super::FANOTIFY_META_LEN,
+            fionread_exact: true,
+            cache: super::LearnCache::new(),
+            stats: super::DrainStats::default(),
+            ignore_marks: 0,
+            marked_this_period: std::collections::HashSet::new(),
+        };
+        let two = [synthetic_open_record(), synthetic_open_record()].concat();
+        assert_eq!(ctx.process_read(&two, window), (true, 2));
+
+        crate::clock::sleep(super::FINAL_DRAIN_BOUND + Duration::from_millis(1));
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let mut record = synthetic_open_record();
+        record[16..20].copy_from_slice(&writer.into_raw_fd().to_ne_bytes());
+        assert_eq!(ctx.process_read(&record, window), (false, 0));
+        assert_eq!(ctx.stats.events, 2, "nothing is decided past the deadline");
+        assert_eq!(state.loss_tail_deadline.load(Ordering::Relaxed), 1);
+        assert!(state.lost_tail.load(Ordering::Acquire));
+        // The end of the pipe: the writing side of the event was closed.
+        assert_eq!(reader.read(&mut [0u8; 1]).unwrap(), 0);
+    }
+}

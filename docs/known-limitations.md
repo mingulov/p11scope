@@ -940,8 +940,8 @@ read again keeps its probes, and the report says so. Other providers are not
 affected.
 
 In a container a change makes a copy of the file in its own layer. A program
-that loaded the library before keeps the old copy and is not counted any more
-when the bytes of the new one are others.
+that loaded the library before keeps the old copy, and when the bytes of the
+new one are others, its later calls can be missing.
 
 The file is not hooked again on kernels before 6.6, and with `--module-only`,
 which reads no process a second time. A file named with `--prearm-module` or a manifest

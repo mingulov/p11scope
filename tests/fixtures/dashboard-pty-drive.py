@@ -320,7 +320,7 @@ def app_first_mode() -> int:
             mark = len(output)
             os.write(master, b"\t")
             gaps = complete_frame(mark, 24, lambda text: "showing gaps" in text)
-            assert "exact image authority unavailable" in gaps, gaps
+            assert "exact image authority unavailable" in " ".join(gaps.split()), gaps
             excerpts.append(("80x24 recorded gap ledger", gaps))
             mark = len(output)
             os.write(master, b"\t")
@@ -367,7 +367,7 @@ def app_first_mode() -> int:
             mark = len(output)
             os.write(master, b"k")
             gaps = complete_frame(mark, compact_height, lambda text: text.splitlines()[-1].startswith("gaps 1-"))
-            assert "exact image authority unavailable" in gaps, gaps
+            assert "exact image authority unavailable" in " ".join(gaps.split()), gaps
             assert all(len(line) <= compact_width for line in gaps.splitlines()), gaps
             excerpts.append(("48x12 recorded gap ledger", gaps))
             mark = len(output)

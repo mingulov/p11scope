@@ -247,6 +247,15 @@ impl ScriptedSource {
         self.state.borrow().weak_pins.contains(pin)
     }
 
+    /// Nothing can be told about the process now pinned under `pid`: its pin
+    /// is a tick-only one and its record cannot be read.
+    pub(crate) fn untellable(&self, pid: u32) {
+        let mut state = self.state.borrow_mut();
+        let start = state.processes[&pid].start_time;
+        state.weak_pins.insert((pid, start));
+        state.processes.get_mut(&pid).unwrap().readable = false;
+    }
+
     /// Poison every future numeric-PID reopen; held pins are unaffected.
     pub(crate) fn poison_reopen(&self) {
         self.state.borrow_mut().reopen_poisoned = true;
@@ -283,20 +292,18 @@ impl ProcessSource for ScriptedSource {
         Ok(pin)
     }
 
-    fn still_the_same(&self, pin: &Self::Pin) -> bool {
-        self.runs(pin) == Some(true)
-    }
-
-    fn runs(&self, pin: &Self::Pin) -> Option<bool> {
+    fn life(&self, pin: &Self::Pin) -> crate::process::Life {
         let weak = self.pin_is_weak(pin);
         let state = self.state.borrow();
         let process = state.processes.get(&pin.0);
         // As the real pin: without a pidfd an unreadable record proves
         // nothing about a process that holds the number.
         if weak && process.is_some_and(|process| process.alive && !process.readable) {
-            return None;
+            return crate::process::Life::Unknown("scripted unreadable record".into());
         }
-        Some(process.is_some_and(|process| process.alive && process.start_time == pin.1))
+        crate::process::Life::for_test(
+            process.is_some_and(|process| process.alive && process.start_time == pin.1),
+        )
     }
 
     fn start_time(&self, pid: u32) -> Option<u64> {
@@ -449,8 +456,8 @@ impl ProcessSource for FlappingSource {
     fn open(&mut self, pid: u32) -> Result<Self::Pin, String> {
         Ok((pid, 22))
     }
-    fn still_the_same(&self, _: &Self::Pin) -> bool {
-        true
+    fn life(&self, _: &Self::Pin) -> crate::process::Life {
+        crate::process::Life::for_test(true)
     }
     fn start_time(&self, _: u32) -> Option<u64> {
         Some(22)

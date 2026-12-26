@@ -142,7 +142,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                     && tracked
                         .pin
                         .as_ref()
-                        .is_some_and(|pin| self.source.still_the_same(pin))
+                        .is_some_and(|pin| self.source.proven_running(pin))
                     && record
                         .start_time
                         .is_some_and(|was| self.source.start_time(pid) == Some(was))
@@ -331,7 +331,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             exe: self.source.exe_identity(pid),
         };
         if self.source.gone(pid)
-            || !self.source.still_the_same(&pin)
+            || !self.source.proven_running(&pin)
             || generation != *preparation.generation()
         {
             return Err(failed(
@@ -376,7 +376,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         if prepared.pid != permit.pid()
             || prepared.generation != *permit.generation()
             || !permit.check()
-            || !self.source.still_the_same(&prepared.pin)
+            || !self.source.proven_running(&prepared.pin)
             || !permit.finish_check()
             || self.live_id(prepared.pid) != prepared.existing
         {
@@ -512,7 +512,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         if pid != permit.pid()
             || generation != *permit.generation()
             || !permit.check()
-            || !self.source.still_the_same(&pin)
+            || !self.source.proven_running(&pin)
             || !permit.finish_check()
         {
             return Err(failed(
@@ -640,7 +640,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             .callers
             .get(&caller)
             .and_then(|tracked| tracked.pin.as_ref())
-            .is_some_and(|pin| self.source.still_the_same(pin));
+            .is_some_and(|pin| self.source.proven_running(pin));
         if !live {
             return Err(failed(
                 "retained caller custody lapsed before native authority installation",

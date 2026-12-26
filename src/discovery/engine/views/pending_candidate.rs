@@ -320,11 +320,13 @@ impl Engine {
             let Some(binding) = self.selection.bindings().get(&key.binding_id) else {
                 return false;
             };
-            // A declined view is retained but known-stale: its claims
+            // A process keeps its claims until it is known to have ended. A
+            // declined view is retained but known-stale: its claims
             // survive like a live view's, or the rebuild below retires
             // their sole-owned endpoints with no accepted removal.
             let live_view = self.view_table.views().iter().any(|view| {
-                view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())
+                view.id() == key.view
+                    && (declined.contains(&key.view) || !matches!(view.life(), Life::Ended(_)))
             });
             let binding_live = binding.attached
                 && !binding.retired
@@ -351,7 +353,8 @@ impl Engine {
         let mut selection_tables = self.selection.tables().clone();
         selection_tables.retain(|key, _| {
             self.view_table.views().iter().any(|view| {
-                view.id() == key.view && (declined.contains(&key.view) || view.still_the_same())
+                view.id() == key.view
+                    && (declined.contains(&key.view) || !matches!(view.life(), Life::Ended(_)))
             }) && modules.iter().any(|module| {
                 module.scanned.view == key.view
                     && pinned

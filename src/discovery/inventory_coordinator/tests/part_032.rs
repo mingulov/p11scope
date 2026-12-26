@@ -251,7 +251,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
         assert_ne!(successor, old);
         let (_, pin) = coordinator.adapter.live_pin(pid).unwrap();
         assert!(
-            OsProcessSource.still_the_same(pin),
+            OsProcessSource.proven_running(pin),
             "the successor rides original custody"
         );
         assert_eq!(coordinator.adapter.len(), 2);

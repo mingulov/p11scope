@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/inventory_coordinator.rs
 
+use super::successor::HandoffRefusal;
 use super::*;
 
 /// What one batch commit published: both revisions, which the ordering
@@ -117,7 +118,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     };
                     let verified = self.verify_pending_successor(pending);
                     let (mint_start, mint_exe) = (pending.mint_start, pending.mint_exe.clone());
-                    if let Err(failure) = verified {
+                    // Untold is no end: the handoff stays held.
+                    if let Err(HandoffRefusal::Untold(_)) = verified {
+                        continue;
+                    }
+                    if let Err(HandoffRefusal::Refused(failure)) = verified {
                         self.successor.take(old);
                         collection.preparation_failed();
                         scoped_events.push(CallerEvent::AdmitFailed {
@@ -348,6 +353,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     self.successor.hold(old, pending);
                     continue;
                 };
+                if matches!(
+                    self.adapter.source().life(&pending.custody),
+                    Life::Unknown(_)
+                ) {
+                    self.successor.hold(old, pending);
+                    continue;
+                }
                 let semantic = pending.semantic;
                 match self.adapter.commit_handoff_caller(
                     pid,

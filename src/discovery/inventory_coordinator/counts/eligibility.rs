@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator/counts.rs
 
 use super::*;
+use crate::process::Life;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// One step of the last rounds: the last reading may bring calls for many
@@ -156,16 +157,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     units: None,
                 });
             }
+            let mut untold = false;
             let live = self
                 .adapter
                 .record(recovery.caller())
                 .filter(|record| {
                     !record.retired
                         && self.adapter.live_id(record.pid) == Some(recovery.caller())
-                        && self
-                            .adapter
-                            .live_pin(record.pid)
-                            .is_some_and(|(_, pin)| self.adapter.source().still_the_same(pin))
+                        && self.adapter.live_pin(record.pid).is_some_and(|(_, pin)| {
+                            let life = self.adapter.source().life(pin);
+                            untold = matches!(life, Life::Unknown(_));
+                            life == Life::Runs
+                        })
                 })
                 .cloned();
             // A clean exit excuses only the liveness leg: the caller's death
@@ -195,7 +198,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let original_exit_history = (exit_clean || classification_pending)
                 && self.original_pid_exit_matches(key, &recovery);
             let canceled = recovery.receipt_refused()
-                || (live.is_none() && !exit_clean && !classification_pending)
+                || (live.is_none() && !untold && !exit_clean && !classification_pending)
                 || !self.binder.domain_active(key.image.domain())
                 || self.coverage.capture().is_some_and(|capture| {
                     capture.stopped
@@ -238,7 +241,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.recovery.recoveries.insert(key, recovery);
                 continue;
             }
-            if classification_pending {
+            // Nothing says the process ended, and nothing proves it runs:
+            // the pair waits as it is until a later pass can tell.
+            if classification_pending || untold && !exit_clean {
                 self.diagnostic_recovery_wait(
                     key,
                     &mut recovery,

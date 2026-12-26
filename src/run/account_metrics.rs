@@ -3,6 +3,7 @@
 //! split-from: src/run.rs
 
 use super::*;
+use crate::process::Life;
 
 /// Counter read inputs for this capture: counter policies with a Counters
 /// plan read through bounded inputs (rows from the endpoint budget, RV
@@ -451,35 +452,41 @@ pub(crate) fn resolve_pid_caller(
         // A finished program that nobody has collected still has its number:
         // it has ended too, and is not hidden.
         |pid| crate::process::number_is_free(pid) || crate::process::look(pid).gone(),
-        || pin.is_none_or(|pin| pin.still_the_same()),
+        || pin.map_or(Life::Runs, |pin| pin.life()),
     )
 }
 
 /// [`resolve_pid_caller`] over an injected observation, so every outcome
-/// is unit-testable without live `/proc` state. The `still_same` bracket
-/// mirrors `ProcessView::run_while_same`: false before the read, or
-/// after it, discards the path and names the exit. The observation carries
+/// is unit-testable without live `/proc` state. The `life` bracket
+/// mirrors `ProcessView::run_while_same`: not proven running before the read,
+/// or after it, discards the path and names why. The observation carries
 /// path and identity together from one held object, inside the same
 /// bracket.
 pub(super) fn resolve_pid_caller_with(
     pid: u32,
     read_exe: impl Fn(&str) -> Option<ExeObservation>,
     proven_exited: impl Fn(u32) -> bool,
-    mut still_same: impl FnMut() -> bool,
+    mut life: impl FnMut() -> Life,
 ) -> render::CaptureCaller {
-    let exited = || render::CaptureCaller {
+    let unnamed = |reason| render::CaptureCaller {
         exe: None,
-        exe_unknown_reason: Some(TARGET_CALLER_EXITED),
+        exe_unknown_reason: Some(reason),
         exe_id: None,
         exec_to_exe: None,
     };
-    if !still_same() {
-        return exited();
+    // Unproven, a name could be another process's, and no exit is known.
+    let not_running = |life| match life {
+        Life::Runs => None,
+        Life::Ended(_) => Some(unnamed(TARGET_CALLER_EXITED)),
+        Life::Unknown(_) => Some(unnamed(TARGET_CALLER_EXE_UNREADABLE)),
+    };
+    if let Some(caller) = not_running(life()) {
+        return caller;
     }
     let path = format!("/proc/{pid}/exe");
     let observed = read_exe(&path);
-    if !still_same() {
-        return exited();
+    if let Some(caller) = not_running(life()) {
+        return caller;
     }
     if let Some(observed) = observed {
         return render::CaptureCaller {
@@ -494,12 +501,7 @@ pub(super) fn resolve_pid_caller_with(
     } else {
         TARGET_CALLER_EXE_UNREADABLE
     };
-    render::CaptureCaller {
-        exe: None,
-        exe_unknown_reason: Some(reason),
-        exe_id: None,
-        exec_to_exe: None,
-    }
+    unnamed(reason)
 }
 
 /// The pid-scope target line, printed on stderr beside the readiness

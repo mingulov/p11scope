@@ -58,12 +58,14 @@ impl CallerRecord {
 pub(crate) trait ProcessSource {
     type Pin;
     fn open(&mut self, pid: u32) -> Result<Self::Pin, String>;
-    fn still_the_same(&self, pin: &Self::Pin) -> bool;
-    /// Whether `pin`'s process runs; `None` when that cannot be told, which
-    /// is no reason to take a row away. A scripted source that always knows
-    /// keeps the default.
-    fn runs(&self, pin: &Self::Pin) -> Option<bool> {
-        Some(self.still_the_same(pin))
+    /// Whether `pin`'s process runs, has ended, or that cannot be told. What
+    /// is held for a process is given up only on `Ended`; on `Unknown` it
+    /// stays and a later pass asks again.
+    fn life(&self, pin: &Self::Pin) -> Life;
+    /// For setting something up for a process, where `Unknown` refuses like
+    /// `Ended`. Its `false` is no proof of an end.
+    fn proven_running(&self, pin: &Self::Pin) -> bool {
+        matches!(self.life(pin), Life::Runs)
     }
     fn start_time(&self, pid: u32) -> Option<u64>;
     fn exe_identity(&self, pid: u32) -> Option<ExeIdentity>;
@@ -544,16 +546,8 @@ impl ProcessSource for OsProcessSource {
         PidPin::open(pid)
     }
 
-    fn still_the_same(&self, pin: &PidPin) -> bool {
-        pin.still_the_same()
-    }
-
-    fn runs(&self, pin: &PidPin) -> Option<bool> {
-        match pin.life() {
-            Life::Runs => Some(true),
-            Life::Ended(_) => Some(false),
-            Life::Unknown(_) => None,
-        }
+    fn life(&self, pin: &PidPin) -> Life {
+        pin.life()
     }
 
     fn start_time(&self, pid: u32) -> Option<u64> {

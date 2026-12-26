@@ -275,10 +275,16 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 budget: None,
             });
         };
-        if !self.source.still_the_same(&pin) {
+        let refused = match self.source.life(&pin) {
+            Life::Runs => None,
+            Life::Ended(_) => Some(
+                "original process custody lost: the process exited or the pid was reused".into(),
+            ),
+            Life::Unknown(why) => Some(format!("the original process cannot be checked: {why}")),
+        };
+        if let Some(reason) = refused {
             return Err(AdmitFailure {
-                reason: "original process custody lost: the process exited or the pid was reused"
-                    .into(),
+                reason,
                 budget: None,
             });
         }
@@ -439,7 +445,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 self.callers
                     .get(id)
                     .and_then(|tracked| tracked.pin.as_ref())
-                    .is_some_and(|pin| self.source.runs(pin) == Some(false))
+                    .is_some_and(|pin| matches!(self.source.life(pin), Life::Ended(_)))
             })
             .map(|(pid, id)| (*pid, *id))
             .collect();
@@ -502,9 +508,10 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         {
             // Nothing is proven either way: the caller stays as it is and
             // the next pass asks again.
-            Some(pin) => match self.source.runs(pin) {
-                Some(runs) => runs,
-                None => return events,
+            Some(pin) => match self.source.life(pin) {
+                Life::Runs => true,
+                Life::Ended(_) => false,
+                Life::Unknown(_) => return events,
             },
             None => false,
         };

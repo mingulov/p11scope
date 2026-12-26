@@ -31,7 +31,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// pair that already counts for a caller are that caller's, also when it
     /// ended meanwhile.
     ///
-    /// True only after the stop and for a process that is gone or replaced:
+    /// True only after the stop and for a process that is not proven to run
+    /// (gone, replaced, or it cannot be told: the key decides all three):
     /// before the stop a pass records the end, and a caller that still runs
     /// needs no such rule. A process that ran another program just before the
     /// stop still runs, so its last calls wait for the ownership index.
@@ -53,7 +54,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     && self
                         .adapter
                         .live_pin(record.pid)
-                        .is_some_and(|(_, pin)| !self.adapter.source().still_the_same(pin))
+                        .is_some_and(|(_, pin)| !self.adapter.source().proven_running(pin))
             })
     }
 

@@ -545,6 +545,7 @@ fn target_exec_line_escapes_both_exes_controls() {
 
 #[test]
 fn resolve_pid_caller_with_names_all_outcomes() {
+    use crate::process::Life;
     // Named: the observed path wins without consulting the exit proof.
     let named = resolve_pid_caller_with(
         7,
@@ -555,16 +556,16 @@ fn resolve_pid_caller_with_names_all_outcomes() {
             })
         },
         |_| panic!("a readable observation never consults the exit proof"),
-        || true,
+        || Life::Runs,
     );
     assert_eq!(named.exe.as_deref(), Some("/bin/app"));
     assert_eq!(named.exe_unknown_reason, None);
     // Unreadable plus proven exit: the exit is named.
-    let exited = resolve_pid_caller_with(7, |_| None, |_| true, || true);
+    let exited = resolve_pid_caller_with(7, |_| None, |_| true, || Life::Runs);
     assert_eq!(exited.exe, None);
     assert_eq!(exited.exe_unknown_reason, Some(TARGET_CALLER_EXITED));
     // Unreadable but live: unreadable, never presumed exited.
-    let hidden = resolve_pid_caller_with(7, |_| None, |_| false, || true);
+    let hidden = resolve_pid_caller_with(7, |_| None, |_| false, || Life::Runs);
     assert_eq!(hidden.exe, None);
     assert_eq!(
         hidden.exe_unknown_reason,
@@ -577,7 +578,7 @@ fn resolve_pid_caller_with_names_all_outcomes() {
         7,
         |_| panic!("a changed generation never consults the observation"),
         |_| panic!("a changed generation never consults the exit proof"),
-        || false,
+        || Life::for_test(false),
     );
     assert_eq!(changed.exe, None);
     assert_eq!(changed.exe_unknown_reason, Some(TARGET_CALLER_EXITED));
@@ -593,7 +594,7 @@ fn resolve_pid_caller_with_names_all_outcomes() {
             })
         },
         |_| panic!("a changed generation never consults the exit proof"),
-        || std::mem::replace(&mut first, false),
+        || Life::for_test(std::mem::replace(&mut first, false)),
     );
     assert_eq!(raced.exe, None);
     assert_eq!(raced.exe_unknown_reason, Some(TARGET_CALLER_EXITED));
@@ -672,7 +673,7 @@ fn resolve_pid_caller_with_carries_the_exe_file_identity() {
             })
         },
         |_| panic!("a readable observation never consults the exit proof"),
-        || true,
+        || crate::process::Life::Runs,
     );
     assert_eq!(caller.exe.as_deref(), Some("/bin/app"));
     assert_eq!(caller.exe_id, Some((9, 9)));
@@ -691,4 +692,14 @@ fn resolve_pid_caller_stats_the_live_exe_identity() {
     assert!(!exe.is_empty(), "{caller:?}");
     let meta = std::fs::metadata(format!("/proc/{pid}/exe")).expect("statting the test exe");
     assert_eq!(caller.exe_id, Some((meta.dev(), meta.ino())), "{caller:?}");
+}
+
+/// A pin that cannot be checked proves no exit, so none is reported.
+#[test]
+fn a_target_that_cannot_be_checked_is_not_reported_as_exited() {
+    let pid = std::process::id();
+    let pin = crate::process::PidPin::test_pidfd_fallback(pid, None);
+    let caller = resolve_pid_caller(pid, Some(&pin));
+    assert_eq!(caller.exe, None);
+    assert_eq!(caller.exe_unknown_reason, Some(TARGET_CALLER_EXE_UNREADABLE));
 }

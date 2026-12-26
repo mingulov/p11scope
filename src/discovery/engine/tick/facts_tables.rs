@@ -93,7 +93,7 @@ impl Engine {
             let from = graph.facts.index;
             let until = views_len.min(from.saturating_add(GRAPH_STRIDE));
             for view in &self.view_table.views()[from..until] {
-                if view.still_the_same() {
+                if !matches!(view.life(), Life::Ended(_)) {
                     graph.facts.live_views.insert(view.id());
                 }
             }

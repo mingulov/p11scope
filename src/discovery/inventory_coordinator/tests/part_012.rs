@@ -317,14 +317,14 @@ impl crate::discovery::caller_registry::ProcessSource for ReturningLivenessSourc
     fn open(&mut self, pid: u32) -> Result<Self::Pin, String> {
         OsProcessSource.open(pid)
     }
-    fn still_the_same(&self, pin: &Self::Pin) -> bool {
+    fn life(&self, pin: &Self::Pin) -> crate::process::Life { crate::process::Life::for_test({
         // The fallback branch performs the same actual /proc start-time
         // operation as PidPin's documented fallback, without changing the
         // ordinary source or forcing the host's pidfd capability off.
         let same = if self.proc_fallback {
             crate::process::process_start_time(pin.pid()).ok() == pin.start_time()
         } else {
-            OsProcessSource.still_the_same(pin)
+            OsProcessSource.proven_running(pin)
         };
         if self.armed.get() {
             self.returned.set(self.returned.get() + 1);
@@ -340,7 +340,7 @@ impl crate::discovery::caller_registry::ProcessSource for ReturningLivenessSourc
             }
         }
         same
-    }
+    }) }
     fn start_time(&self, pid: u32) -> Option<u64> {
         OsProcessSource.start_time(pid)
     }

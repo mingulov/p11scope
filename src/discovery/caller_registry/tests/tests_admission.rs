@@ -343,9 +343,12 @@ pub(super) fn a_caller_that_cannot_be_checked_keeps_its_row() {
 pub(super) fn the_os_source_tells_nothing_of_a_pin_that_proves_nothing() {
     let own = std::process::id();
     let pin = crate::process::PidPin::test_pidfd_fallback(own, None);
-    assert_eq!(OsProcessSource.runs(&pin), None);
+    assert!(matches!(
+        OsProcessSource.life(&pin),
+        crate::process::Life::Unknown(_)
+    ));
     let pin = crate::process::PidPin::open(own).unwrap();
-    assert_eq!(OsProcessSource.runs(&pin), Some(true));
+    assert_eq!(OsProcessSource.life(&pin), crate::process::Life::Runs);
 }
 
 #[test]

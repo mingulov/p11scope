@@ -640,9 +640,9 @@ impl ProcessSource for RefusingSharedCustodySource {
     fn open(&mut self, pid: u32) -> Result<Self::Pin, String> {
         OsProcessSource.open(pid)
     }
-    fn still_the_same(&self, pin: &Self::Pin) -> bool {
-        OsProcessSource.still_the_same(pin)
-    }
+    fn life(&self, pin: &Self::Pin) -> crate::process::Life { crate::process::Life::for_test({
+        OsProcessSource.proven_running(pin)
+    }) }
     fn start_time(&self, pid: u32) -> Option<u64> {
         OsProcessSource.start_time(pid)
     }

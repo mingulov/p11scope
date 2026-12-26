@@ -20,6 +20,17 @@ pub enum Life {
     Unknown(String),
 }
 
+#[cfg(any(test, feature = "test-hook"))]
+impl Life {
+    /// A scripted process source that always knows the answer.
+    pub fn for_test(runs: bool) -> Self {
+        match runs {
+            true => Self::Runs,
+            false => Self::Ended(EndProof::for_test(0, false)),
+        }
+    }
+}
+
 /// That one process has ended. Made only here, from a ready pidfd, from its
 /// `stat` record or from its number being free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

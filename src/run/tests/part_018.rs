@@ -187,9 +187,7 @@ fn resolve_pid_caller_withholds_a_renamed_path_when_an_exec_lands_between_its_re
     let pid = child.0.id();
     wait_for_exe_suffix(pid, "race-A", "the gated fixture never exec'd race-A");
     let pin = crate::process::PidPin::open(pid).expect("pinning the live child");
-    let attach = resolve_pid_caller_with(pid, read_exe_observation, twin_proven_exited, || {
-        pin.still_the_same()
-    });
+    let attach = resolve_pid_caller_with(pid, read_exe_observation, twin_proven_exited, || pin.life());
     assert!(
         attach
             .exe
@@ -212,7 +210,7 @@ fn resolve_pid_caller_withholds_a_renamed_path_when_an_exec_lands_between_its_re
             })
         },
         twin_proven_exited,
-        || pin.still_the_same(),
+        || pin.life(),
     );
     assert!(
         end.exe
@@ -282,7 +280,7 @@ fn resolve_pid_caller_withholds_a_mixed_attach_when_an_exec_lands_between_its_re
             })
         },
         twin_proven_exited,
-        || pin.still_the_same(),
+        || pin.life(),
     );
     let meta_a = std::fs::metadata(&race_a).expect("statting race-A");
     let meta_b = std::fs::metadata(&race_b).expect("statting race-B");
@@ -299,9 +297,7 @@ fn resolve_pid_caller_withholds_a_mixed_attach_when_an_exec_lands_between_its_re
         Some((meta_a.dev(), meta_a.ino())),
         "the held descriptor pins the pre-exec object: {attach:?}"
     );
-    let end = resolve_pid_caller_with(pid, read_exe_observation, twin_proven_exited, || {
-        pin.still_the_same()
-    });
+    let end = resolve_pid_caller_with(pid, read_exe_observation, twin_proven_exited, || pin.life());
     assert!(
         end.exe.as_deref().unwrap_or_default().ends_with("race-B"),
         "{end:?}"

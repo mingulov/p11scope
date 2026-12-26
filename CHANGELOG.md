@@ -18,6 +18,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup` counted no library in a pass in which one library's
   file had changed, was deleted or could not be read. Only that file is now
   left out and named in the report, as without `--cgroup`.
+- A running program could be taken for an ended one when p11scope could not
+  check it (no pidfd for it, and `/proc` not readable just then): later calls
+  could lose their row or hooks, and the report said that the program had
+  ended. Now what is held for it stays until a later pass can tell.
 - `inventory --key-operations` could start without key sizes, or not at all
   for a while, because one library's file changed or was deleted between the
   scan and the setting of the hooks. A library with other bytes, or whose file

@@ -270,7 +270,8 @@ impl Engine {
                 .iter()
                 .find(|view| view.id() == id && view.pid() == pid)
             {
-                Some(view) if view.still_the_same() => {
+                // Untold keeps the request waiting, like a running view.
+                Some(view) if !matches!(view.life(), Life::Ended(_)) => {
                     if !view.retained_pin().has_pidfd() && exit_proven() {
                         return WaiterProof::EndedGeneration;
                     }
@@ -293,7 +294,7 @@ impl Engine {
             .view_table
             .views()
             .iter()
-            .any(|view| view.pid() == pid && view.still_the_same())
+            .any(|view| view.pid() == pid && !matches!(view.life(), Life::Ended(_)))
         {
             WaiterProof::LiveView
         } else if self.view_table.views().iter().any(|view| view.pid() == pid) {

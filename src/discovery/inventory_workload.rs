@@ -162,11 +162,13 @@ impl ProcessSource for ScriptedSource {
         Ok((pid, process.start_time))
     }
 
-    fn still_the_same(&self, pin: &Self::Pin) -> bool {
-        self.state
-            .borrow()
-            .get(&pin.0)
-            .is_some_and(|process| process.alive && process.start_time == pin.1)
+    fn life(&self, pin: &Self::Pin) -> crate::process::Life {
+        crate::process::Life::for_test({
+            self.state
+                .borrow()
+                .get(&pin.0)
+                .is_some_and(|process| process.alive && process.start_time == pin.1)
+        })
     }
 
     fn start_time(&self, pid: u32) -> Option<u64> {

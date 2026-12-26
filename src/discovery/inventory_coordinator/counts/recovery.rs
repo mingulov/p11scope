@@ -27,7 +27,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             || self
                 .adapter
                 .live_pin(record.pid)
-                .is_none_or(|(_, pin)| !self.adapter.source().still_the_same(pin))
+                .is_none_or(|(_, pin)| !self.adapter.source().proven_running(pin))
             || !self.binder.domain_active(key.image.domain())
         {
             return false;

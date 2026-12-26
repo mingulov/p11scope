@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+use crate::process::Life;
 
 owned_state! {
     /// Exec handoffs held until they can commit.
@@ -43,6 +44,13 @@ impl<Pin> ExecSuccessors<Pin> {
     }
 }
 
+/// Why a held handoff cannot commit now.
+pub(super) enum HandoffRefusal {
+    /// Whether its process still runs cannot be told: ask again later.
+    Untold(String),
+    Refused(AdmitFailure),
+}
+
 /// One held exec handoff (H6 slice 2): the ended incarnation's identity
 /// and revision, its original held custody, and the native transition
 /// evidence. Minted only by the coordinator's ended-incarnation path
@@ -68,17 +76,20 @@ pub(super) struct PendingExecSuccessor<Pin> {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Release held exec handoffs whose original custody died (H6 slice
-    /// 2): a dead pin can never commit, so the handoff drops now instead
+    /// Release held exec handoffs whose original process has ended (H6
+    /// slice 2): a dead pin can never commit, so the handoff drops now instead
     /// of holding its FD for a re-entry that cannot come. Live-but-absent
-    /// handoffs stay held: the member may re-enter.
+    /// handoffs stay held: the member may re-enter. So do those of which it
+    /// cannot be told, until it can or the run stops.
     pub(super) fn release_dead_handoffs(&mut self) {
         self.semantic_bindings.release_dead_successors();
         let dead: Vec<CallerId> = self
             .successor
             .pending_successors
             .iter()
-            .filter(|(_, pending)| !self.adapter.source().still_the_same(&pending.custody))
+            .filter(|(_, pending)| {
+                matches!(self.adapter.source().life(&pending.custody), Life::Ended(_))
+            })
             .map(|(old, _)| *old)
             .collect();
         for old in dead {
@@ -88,7 +99,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     module: None,
                     pid: Some(pending.pid),
                     subject: "held exec handoff released".into(),
-                    reason: "original process custody died while the handoff was held; \
+                    reason: "the original process ended while the handoff was held; \
                          no successor commits and the pin is released"
                         .into(),
                     budget: None,
@@ -281,7 +292,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 events
             }
-            Err(failure) => vec![CallerEvent::AdmitFailed {
+            // Only outside a scope transaction does this consume: no later
+            // pass commits there, and the next one looks at the process anew.
+            Err(HandoffRefusal::Untold(why)) => vec![CallerEvent::AdmitFailed {
+                pid,
+                reason: format!(
+                    "the exec successor is not set up: the original process cannot be checked: {why}"
+                ),
+                budget: None,
+            }],
+            Err(HandoffRefusal::Refused(failure)) => vec![CallerEvent::AdmitFailed {
                 pid,
                 reason: failure.reason,
                 budget: failure.budget,
@@ -298,10 +318,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(super) fn verify_pending_successor(
         &self,
         pending: &PendingExecSuccessor<Source::Pin>,
-    ) -> Result<Option<CallerId>, AdmitFailure> {
-        let failed = |reason: &str| AdmitFailure {
-            reason: reason.into(),
-            budget: None,
+    ) -> Result<Option<CallerId>, HandoffRefusal> {
+        let failed = |reason: &str| {
+            HandoffRefusal::Refused(AdmitFailure {
+                reason: reason.into(),
+                budget: None,
+            })
         };
         // The held evidence names this handoff's ended incarnation (the
         // binder's domain-carrying proof; never rendered, only matched).
@@ -320,10 +342,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 "stale exec handoff: the ended incarnation changed since the handoff was minted",
             ));
         }
-        if !self.adapter.source().still_the_same(&pending.custody) {
-            return Err(failed(
-                "original process custody lost: the process exited or the pid was reused",
-            ));
+        match self.adapter.source().life(&pending.custody) {
+            Life::Runs => {}
+            Life::Ended(_) => {
+                return Err(failed(
+                    "original process custody lost: the process exited or the pid was reused",
+                ));
+            }
+            Life::Unknown(why) => return Err(HandoffRefusal::Untold(why)),
         }
         if self.adapter.source().start_time(pending.pid) != pending.mint_start
             || self.adapter.source().exe_identity(pending.pid) != pending.mint_exe

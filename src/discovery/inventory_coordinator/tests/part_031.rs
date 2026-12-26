@@ -285,8 +285,8 @@ impl crate::discovery::caller_registry::ProcessSource for CountingSource {
         self.inner.open(pid)
     }
 
-    fn still_the_same(&self, pin: &Self::Pin) -> bool {
-        self.inner.still_the_same(pin)
+    fn life(&self, pin: &Self::Pin) -> crate::process::Life {
+        self.inner.life(pin)
     }
 
     fn start_time(&self, pid: u32) -> Option<u64> {

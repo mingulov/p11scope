@@ -95,6 +95,11 @@ class Program:
             raise Failure(f"program {self.name}: {answer}")
         self.other += 1  # C_Initialize
 
+    def number(self):
+        """The device and inode under which the kernel lists its provider."""
+        maps = pathlib.Path(f"/proc/{self.pid}/maps").read_text().splitlines()
+        return next(it.split()[3:5] for it in maps if it.endswith("/provider.so"))
+
     def is_hooked(self):
         """Whether the kernel has put a hook on `C_GetInfo` in this program. One
         that ended or has no provider yet misses none."""
@@ -474,9 +479,10 @@ def the_copy_is_named(report):
 
 
 def touched_then_late(case):
-    """A container changes its file, and a new program there loads the copy, which
-    has the number of the old file. The calls of the program that has the old file
-    are all counted; those through the copy are not, and the report says so."""
+    """A container changes its file, and a new program there loads the copy. Since
+    Linux 6.8 it has the number of the old file: the calls of the program that has
+    the old file are all counted, those through the copy are not, and the report
+    says so. An older kernel gives it a number of its own, and all calls count."""
     first = case.overlay("one", case.layer("lower"))
     one = case.program("one", first)
     one.load()
@@ -489,7 +495,10 @@ def touched_then_late(case):
     late.load()
     case.wait()
     work(one, late)
+    own_number = one.number() != late.number()
     report = case.stop()
+    if own_number:
+        return expect(report, one, late) + ", the copy has a number of its own"
     the_copy_is_named(report)
     return expect(report, one)
 
@@ -501,10 +510,11 @@ def is_the_provider(report, row):
 
 def copied_up_and_old_ends(case):
     """The last program with the old file ends while a new one goes on with the
-    changed copy, which has the same inode number. The old hooks go, unless the
-    file of the image itself was learned: then they wait for its next program. The
-    copy is not hooked (docs/known-limitations.md, "A provider file rewritten during
-    a capture has a gap"), and the report says so."""
+    changed copy. The old hooks go, unless the file of the image itself was
+    learned: then they wait for its next program. Since Linux 6.8 the copy has the
+    same inode number and is not hooked (docs/known-limitations.md, "A provider
+    file rewritten during a capture has a gap"), and the report says so. An older
+    kernel gives it a number of its own, and its calls count."""
     first = case.overlay("one", case.layer("lower"))
     one = case.program("one", first)
     one.load()
@@ -515,6 +525,8 @@ def copied_up_and_old_ends(case):
     late.load()
     case.wait()
     work(late)
+    own_number = one.number() != late.number()
+    copy = int(late.number()[1])
     one.quit()
     case.wait()
     before = case.cpu_seconds()
@@ -528,12 +540,15 @@ def copied_up_and_old_ends(case):
     evidence = report["evidence"]
     # Other programs of the machine can have hooked libraries of their own.
     hooked = [row for row in report["functions"] if is_the_provider(report, row)]
+    if own_number:
+        hooked = [row for row in hooked if row["target"]["object"]["ino"] != copy]
     gone = evidence["coverage_retired_slots"] >= len(hooked)
     learned = any("/lower/" in name for name in files)
     if not hooked or not (gone or learned):
         raise Failure(f"hooks are left of {len(hooked)}, open files {files}")
-    the_copy_is_named(report)
-    return expect(report, one) + (
+    if not own_number:
+        the_copy_is_named(report)
+    return expect(report, one, *([late] if own_number else [])) + (
         f", hooks {'gone' if gone else 'left in the image file'}, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
     )
 

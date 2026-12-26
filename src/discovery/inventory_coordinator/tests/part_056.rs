@@ -284,32 +284,6 @@ fn a_program_too_large_for_a_pass_is_named_and_does_not_stop_the_others() {
     );
 }
 
-/// The selection queue: a program that was scanned and waits for its next scan
-/// does not go before one that no pass has scanned.
-#[test]
-fn a_program_scanned_before_is_never_overdue() {
-    let mut scene = OwnCopies::new(6);
-    scene.list(0..3);
-    let mut scanned = BTreeSet::new();
-    for pass in 1..=14 {
-        let tiers = scene.coordinator.tiers_for_selection();
-        let wrong: Vec<_> = tiers
-            .overdue
-            .keys()
-            .filter(|pid| scanned.contains(*pid))
-            .collect();
-        assert!(wrong.is_empty(), "pass {pass}: {wrong:?}");
-        scene.pass();
-        scanned.extend(
-            scene
-                .hooked()
-                .iter()
-                .map(|index| scene.children[*index].id()),
-        );
-    }
-    assert_eq!(scanned.len(), 3);
-}
-
 /// `--system`: processes that can never be read fill the scan limit.
 #[test]
 fn processes_that_cannot_be_read_do_not_displace_those_that_can() {

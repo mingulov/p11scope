@@ -19,7 +19,8 @@ fn generation_liveness_reclaims_only_on_proof() {
 }
 
 use super::{
-    BUDGET_STOP_DEMOTE_AFTER, ChargeOutcome, MemberOutcome, ScanPassOwner, demotion_gap_subject,
+    BUDGET_STOP_DEMOTE_AFTER, ChargeOutcome, MemberOutcome, ResumeCursor, ScanPassOwner,
+    demotion_gap_subject,
 };
 use crate::discovery::scan::{
     COLLECTION_STOP_REASON, CollectionWork, IO_CEILING_REASON, InventoryWindowLimits,
@@ -872,4 +873,40 @@ fn owner2_cursor_accumulates_own_spend_and_clears_on_reuse() {
             .contains_key(&(10, Some(100))),
         "the old incarnation's spend never transfers"
     );
+}
+
+/// A process that waits longer than a round goes first only while no pass
+/// ever scanned it.
+#[test]
+fn only_a_process_never_scanned_becomes_overdue() {
+    let mut cursor = ResumeCursor::default();
+    let (scanned, never, other) = ((1, Some(10)), (2, Some(20)), (3, Some(30)));
+    cursor.note_member_outcomes(&[(scanned, MemberOutcome::Decoded, 1)]);
+    for _ in 0..6 {
+        cursor.note_member_outcomes(&[
+            (scanned, MemberOutcome::Unattempted, 0),
+            (never, MemberOutcome::Unattempted, 0),
+            (other, MemberOutcome::Decoded, 1),
+        ]);
+    }
+    let tiers = cursor.tiers_for_selection(|pid| Some(u64::from(pid) * 10));
+    assert_eq!(tiers.overdue.keys().copied().collect::<Vec<_>>(), [2]);
+}
+
+/// The next round of a cgroup begins once each listed process had its turn,
+/// and only then.
+#[test]
+fn a_round_ends_when_each_listed_process_had_its_turn() {
+    let mut cursor = ResumeCursor::default();
+    let listed = BTreeSet::from([1, 2]);
+    cursor.note_turns([(1, Some(10))]);
+    assert!(!cursor.new_round_when_done(&listed));
+    assert!(cursor.had_turn(&(1, Some(10))) && cursor.had_turn(&(1, None)));
+    assert!(
+        !cursor.had_turn(&(1, Some(11))),
+        "another process with that pid"
+    );
+    cursor.note_turns([(2, None)]);
+    assert!(cursor.new_round_when_done(&listed));
+    assert!(!cursor.had_turn(&(1, Some(10))) && !cursor.had_turn(&(2, None)));
 }

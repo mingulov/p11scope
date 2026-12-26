@@ -42,6 +42,7 @@ pub(crate) fn empty_catalog() -> Catalog {
         sweep_digests: BTreeMap::new(),
         seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),
+        stopped: false,
     }
 }
 

@@ -435,6 +435,7 @@ fn t5_catalog(pid: u32, start_time: Option<u64>, stamp: u64) -> crate::inspect_s
         sweep_digests: BTreeMap::new(),
         seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),
+        stopped: false,
     }
 }
 

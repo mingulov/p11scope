@@ -35,18 +35,6 @@ pub(in crate::inspect_system) fn comparison_listing(
     (listed, cut)
 }
 
-/// The gap that names the processes a stopped scan did not look at.
-pub(in crate::inspect_system) const STOPPED_SCAN_SUBJECT: &str = "scan stopped";
-
-impl Catalog {
-    /// The user's stop ended this scan before every process was looked at.
-    pub(crate) fn stopped(&self) -> bool {
-        self.skipped
-            .iter()
-            .any(|gap| gap.subject == STOPPED_SCAN_SUBJECT)
-    }
-}
-
 /// Enumerate the machine, sweep over the cap, deep-scan every selected
 /// member fail-open, pin every view. Progress goes to stderr; stdout stays
 /// empty until the final render, so `--json` stays parseable.
@@ -308,10 +296,12 @@ pub(in crate::inspect_system) fn collect_members_identity(
     // stop tripped with nothing preceding it counts as the member's own
     // exhaustion.
     let allowance_baseline = budget.consumption_snapshot();
+    let mut stopped = false;
     for (index, pid) in selected.iter().enumerate() {
         if budget.user_stopped() {
+            stopped = true;
             scope_gaps.push(PidGap::scope(Skipped {
-                subject: STOPPED_SCAN_SUBJECT.into(),
+                subject: "scan stopped".into(),
                 reason: format!(
                     "the recording was stopped during the scan: {} of {} processes were not looked at",
                     selected.len() - index,
@@ -395,6 +385,7 @@ pub(in crate::inspect_system) fn collect_members_identity(
             digests,
             generations,
             unchanged,
+            stopped,
         },
         custody,
     )

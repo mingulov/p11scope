@@ -211,6 +211,7 @@
             digests: BTreeMap::new(),
             generations: BTreeMap::new(),
             unchanged: Default::default(),
+            stopped: false,
         }
     }
 
@@ -686,6 +687,41 @@
             "verified absence is a note, never a loss: {:?}",
             catalog.skipped
         );
+    }
+
+    /// A stopped scan looked at almost nothing: one row gives the number of
+    /// processes, not one row for each.
+    #[test]
+    fn a_stopped_scan_counts_the_unexamined_processes_in_one_row() {
+        let checks = Checks {
+            changed: false,
+            nonunique: None,
+        };
+        for stopped in [false, true] {
+            let mut collection = over_cap(&[]);
+            // Nobody read any library but the provider itself.
+            for member in &mut collection.members {
+                member.examined.clear();
+            }
+            collection.stopped = stopped;
+            let catalog = catalog_with(collection, &checks);
+            let rows = |member: bool| {
+                (catalog.skipped.iter())
+                    .filter(|gap| gap.pid.is_some() == member)
+                    .collect::<Vec<_>>()
+            };
+            let unexamined = catalog.unexamined;
+            assert!(unexamined > 100, "{unexamined}");
+            assert_eq!(rows(true).len(), if stopped { 0 } else { unexamined });
+            let counted = format!("; {unexamined} processes map ");
+            assert!(
+                rows(false)
+                    .iter()
+                    .any(|gap| gap.reason.contains(&counted)),
+                "{:?}",
+                catalog.skipped
+            );
+        }
     }
 
     #[test]

@@ -865,6 +865,7 @@
             digests: BTreeMap::new(),
             generations: BTreeMap::new(),
             unchanged: Default::default(),
+            stopped: false,
         };
         let catalog = catalog_of(collection, HashMap::new(), false);
         assert!(catalog.objects.is_empty(), "no object was proven");

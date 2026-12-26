@@ -272,6 +272,7 @@ pub(crate) fn collect_with(
         digests: Default::default(),
         generations,
         unchanged: Default::default(),
+        stopped: false,
     };
     let mut bound = if work.charge(
         collection

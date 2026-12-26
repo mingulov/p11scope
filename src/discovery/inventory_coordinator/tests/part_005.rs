@@ -200,6 +200,7 @@ pub(super) fn capture_catalog(
         sweep_digests: std::collections::BTreeMap::new(),
         seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),
+        stopped: false,
     }
 }
 

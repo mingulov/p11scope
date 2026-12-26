@@ -392,6 +392,8 @@ pub(super) struct Collection {
     /// Members this pass did not scan because their maps are the prior
     /// pass's: that pass's verdict about them stands.
     pub(super) unchanged: BTreeSet<u32>,
+    /// The user's stop ended the scan before every process was looked at.
+    pub(super) stopped: bool,
 }
 
 impl Collection {
@@ -786,6 +788,7 @@ pub(crate) fn collect_pid_with_count_manifests(
         digests: BTreeMap::new(),
         generations: BTreeMap::new(),
         unchanged: BTreeSet::new(),
+        stopped: false,
     };
     let mut bound = bind_collection(&mut collection);
     prepare_count_manifests(

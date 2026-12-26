@@ -64,6 +64,7 @@ fn proc_list_error_names_the_failed_listing() {
         digests: BTreeMap::new(),
         generations: BTreeMap::new(),
         unchanged: Default::default(),
+        stopped: false,
     };
     let error = format!("{:#}", proc_list_system_error(&collection));
     assert!(error.contains("cannot inspect system"), "{error}");

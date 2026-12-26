@@ -789,6 +789,7 @@ fn catalog_with(objects: Vec<CatalogObject>) -> Catalog {
         sweep_digests: BTreeMap::new(),
         seen: Default::default(),
         unchanged: Default::default(),
+        stopped: false,
     }
 }
 

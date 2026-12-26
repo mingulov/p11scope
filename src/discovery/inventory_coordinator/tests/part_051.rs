@@ -124,7 +124,7 @@ fn a_stopped_scan_of_the_machine_begins_no_further_process() {
             scopekit_cgroup::walk::CollectionProgress::new(),
         )()
         .unwrap();
-        assert_eq!(catalog.stopped(), ends, "{stops} {first}");
+        assert_eq!(catalog.stopped, ends, "{stops} {first}");
         if ends {
             assert_eq!((catalog.scanned, catalog.scan_status), (0, "partial"));
             assert!(catalog.skipped.iter().any(|gap| gap.reason

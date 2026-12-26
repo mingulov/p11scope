@@ -677,6 +677,7 @@ impl Scene {
             sweep_digests: std::collections::BTreeMap::new(),
             seen: Default::default(),
             unchanged: Default::default(),
+            stopped: false,
         }
     }
 

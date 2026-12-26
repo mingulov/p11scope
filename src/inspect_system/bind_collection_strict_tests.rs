@@ -88,6 +88,7 @@ fn collection_with(
         digests: BTreeMap::new(),
         generations: BTreeMap::new(),
         unchanged: Default::default(),
+        stopped: false,
     }
 }
 

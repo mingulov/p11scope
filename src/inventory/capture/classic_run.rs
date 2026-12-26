@@ -128,7 +128,7 @@ pub(super) fn note_stopped_first_pass<Pin, D: PassDriver<Pin>>(
             _ => return,
         },
         CollectedPass::Cgroup(Err(_)) => return,
-        CollectedPass::Legacy(Ok(catalog)) if catalog.stopped() => {
+        CollectedPass::Legacy(Ok(catalog)) if catalog.stopped => {
             "partial collection applied scan-only: scanned modules"
         }
         CollectedPass::Legacy(_) => "completed collection applied scan-only: modules",

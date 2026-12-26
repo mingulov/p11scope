@@ -757,6 +757,7 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
         digests: BTreeMap::new(),
         generations: BTreeMap::new(),
         unchanged: Default::default(),
+        stopped: false,
     };
     let scanned = crate::discovery::scan::ScannedModule {
         mapped_identity: None,

@@ -272,6 +272,8 @@ pub(crate) struct Catalog {
     pub seen: crate::discovery::scan_pass::MapsSeen,
     /// [`Collection::unchanged`]: not scanned because nothing changed.
     pub unchanged: BTreeSet<u32>,
+    /// [`Collection::stopped`]: the user's stop cut this scan. Never rendered.
+    pub stopped: bool,
     /// Monotonic launch instant of this collection, stamped by the
     /// collection funnel at its entry. The demand-admission shield
     /// compares it against a caller's first-observed instant: a call
@@ -771,8 +773,11 @@ pub(super) fn assemble(
         // or not — keeps its own gap, so only pids with nothing
         // unexamined can fold. The map holds exactly the nonzero
         // counts, members included, so this replaces the members loop
-        // with identical text for members.
-        for (pid, count) in &attributed.attribution.unexamined {
+        // with identical text for members. After a stop that is nearly
+        // every process, and the "discovery capped" row has their number.
+        for (pid, count) in
+            (attributed.attribution.unexamined.iter()).filter(|_| !collection.stopped)
+        {
             gaps.push(unexamined_maps_gap(*pid, *count));
         }
         // Unselected pids whose phase-1 maps snapshot was unavailable:
@@ -977,6 +982,7 @@ pub(super) fn assemble(
         sweep_digests,
         seen,
         unchanged: collection.unchanged,
+        stopped: collection.stopped,
         // The funnels stamp the launch instant post-hoc (they own the
         // entry clock); assemble leaves it unmeasured.
         collection_start_ns: None,

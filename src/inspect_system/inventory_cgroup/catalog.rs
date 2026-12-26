@@ -40,19 +40,17 @@ impl CgroupCollection {
         bound
             .bind_gaps
             .retain(|gap| gap.pid.is_none_or(|pid| allowed.contains(&pid)));
+        // Before the rows of those an earlier pass looked at are left out.
+        let seen = maps_seen(&collection, attributed.as_ref());
         // Past the deep-scan limit: who maps something that no scan of this
         // pass or an earlier one has examined.
         let not_looked: BTreeSet<u32> = attributed
             .iter()
             .flat_map(|attributed| attributed.attribution.unexamined.keys())
             .chain(collection.sweep_unavailable.iter())
-            // Who was looked at, and maps what it mapped then, is done.
             .filter(|pid| {
-                let done = self.looked_earlier.get(pid).is_some_and(|then| {
-                    let now = collection.digests.get(pid);
-                    then.is_none_or(|then| now.is_none_or(|now| *now == then))
-                });
-                !done && !collection.selected.contains(pid)
+                let now = seen.files.get(pid).copied();
+                !self.looked_earlier.still_holds(**pid, now) && !collection.selected.contains(pid)
             })
             .copied()
             .collect();
@@ -116,6 +114,7 @@ impl CgroupCollection {
                 }
             }
         }
+        catalog.seen = seen;
         catalog.stage_timings = std::mem::take(&mut self.timings);
         catalog
     }

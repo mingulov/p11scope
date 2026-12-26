@@ -309,7 +309,7 @@ fn original_matches(member: &MemberTransaction) -> bool {
 #[derive(Default)]
 pub(crate) struct CgroupRound {
     pub(crate) tiers: crate::discovery::scan_pass::MemberTiers,
-    pub(crate) looked: BTreeMap<u32, Option<u64>>,
+    pub(crate) looked: crate::discovery::scan_pass::LookedMembers,
 }
 
 /// The job owns its continuation and immutable scan policy. Cg4 moves this
@@ -368,7 +368,7 @@ pub(crate) struct CgroupCollection {
     ready: BTreeSet<u32>,
     invalidated: BTreeSet<u32>,
     eligible: BTreeSet<u32>,
-    looked_earlier: BTreeMap<u32, Option<u64>>,
+    looked_earlier: crate::discovery::scan_pass::LookedMembers,
     /// The walk returned every member in this one pass.
     whole_scope: bool,
     timings: StageTimings,

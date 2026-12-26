@@ -4,6 +4,8 @@
 
 use super::successor::HandoffRefusal;
 use super::*;
+use crate::inspect_system::inventory_cgroup::ScopedCollectionGap;
+use scopekit_cgroup::walk::CgroupIncomplete;
 
 /// What one batch commit published: both revisions, which the ordering
 /// test pins as advanced synchronously with the commit return.
@@ -693,26 +695,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // enter the terminal history.
                 let translated = matches!(
                     outcome,
-                    ScopedCollectionOutcome::Incomplete(
-                        crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                            scopekit_cgroup::walk::CgroupIncomplete::WorkLimit
-                        )
-                    )
+                    ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
+                        CgroupIncomplete::WorkLimit
+                    ))
                 ) && self
                     .cgroup_pass
                     .file_facts()
                     .scan_progress_totals()
                     .is_some();
-                let nobody_waits = self.scan_pass.all_looked()
+                let nobody_waits = self.looked_rows.all_looked()
                     && outcome
-                        == ScopedCollectionOutcome::Incomplete(
-                            crate::inspect_system::inventory_cgroup::ScopedCollectionGap::NotAllLookedAt,
-                        );
+                        == ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
                 if translated {
                     // Not silent: counted until a complete walk follows.
                     self.cgroup_pass.count_resumable_walk();
                 } else if !nobody_waits {
-                    self.registry.record_gap(RegistryGap {
+                    let row = RegistryGap {
                         caller: None,
                         module: None,
                         pid: None,
@@ -720,7 +718,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         reason: outcome.reason().into(),
                         budget: None,
                         units: None,
-                    });
+                    };
+                    if matches!(
+                        outcome,
+                        ScopedCollectionOutcome::Incomplete(
+                            ScopedCollectionGap::NotAllLookedAt
+                                | ScopedCollectionGap::Membership(CgroupIncomplete::WorkLimit)
+                        )
+                    ) {
+                        // The passes that follow go on where this one ended.
+                        self.record_until_next_look(row);
+                    } else {
+                        self.registry.record_gap(row);
+                    }
                 }
             } else {
                 cgroup_proof_complete = true;

@@ -845,7 +845,7 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
         ready: BTreeSet::new(),
         invalidated: BTreeSet::new(),
         eligible: BTreeSet::new(),
-        looked_earlier: BTreeMap::new(),
+        looked_earlier: Default::default(),
         whole_scope: true,
         timings: Default::default(),
         observer: None,

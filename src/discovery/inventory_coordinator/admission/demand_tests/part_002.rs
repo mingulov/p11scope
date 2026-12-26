@@ -433,6 +433,7 @@ fn t5_catalog(pid: u32, start_time: Option<u64>, stamp: u64) -> crate::inspect_s
         exclude_inputs: Vec::new(),
         stage_timings: crate::timing::StageTimings::new(),
         sweep_digests: BTreeMap::new(),
+        seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),
     }
 }

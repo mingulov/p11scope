@@ -226,12 +226,8 @@ pub(crate) fn collect_with(
         members.push(member);
     }
     noise.report();
-    // The maps digests tell a later pass who still maps what was examined.
-    let digests = sweep
-        .iter()
-        .filter(|(_, maps)| work.charge(maps.len()))
-        .map(|(pid, maps)| (*pid, crate::inspect_system::digest_maps_snapshot(maps)))
-        .collect();
+    // For what the pass remembers of each map ([`maps_seen`]).
+    work.charge(sweep.iter().map(|(_, maps)| maps.len()).sum());
     let generations = pinned
         .iter()
         .filter_map(|(pid, member)| Some((*pid, member.generation.start_time?)))
@@ -247,7 +243,7 @@ pub(crate) fn collect_with(
         sweep,
         sweep_unavailable,
         budget,
-        digests,
+        digests: Default::default(),
         generations,
         unchanged: Default::default(),
     };

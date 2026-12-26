@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+use crate::discovery::scan_pass::MemberOutcome;
 use crate::inspect_system::MemberStatus;
 
 owned_state! {
@@ -506,6 +507,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .work_allowance_for_scheduling();
         let taken = self.cgroup_pass.take_taken();
         let mut outcomes = Vec::with_capacity(catalog.processes.len());
+        let mut turns = Vec::new();
         for process in &catalog.processes {
             let task = (
                 process.pid,
@@ -520,29 +522,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if unchanged_unread(catalog, process) {
                 continue;
             }
-            // The same for a cgroup member this pass did not take.
-            let taken_now = taken.as_ref().map(|taken| taken.contains(&process.pid));
-            if taken_now == Some(false) && !matches!(process.status, MemberStatus::MapsMatched) {
-                // It waited once more; what was known about it stays.
-                if !self
-                    .engine
-                    .budget
-                    .pass_owner_ref()
-                    .cursor()
-                    .is_examined(&task)
-                {
-                    let outcome = crate::discovery::scan_pass::MemberOutcome::Unattempted;
-                    outcomes.push((task, outcome, 0));
-                }
-                continue;
-            }
             let mut outcome = Self::member_outcome(process, &cut_short, hog_threshold);
-            // A cgroup member that was taken and could not be read had its
-            // turn: it does not stay ahead of those still waiting.
-            if taken_now == Some(true)
-                && outcome == crate::discovery::scan_pass::MemberOutcome::Unattempted
-            {
-                outcome = crate::discovery::scan_pass::MemberOutcome::Examined;
+            // Each member of a cgroup has one turn in a round: it is taken,
+            // or the scans of others examined all it maps.
+            match taken.as_ref().map(|taken| taken.contains(&process.pid)) {
+                None => {}
+                Some(true) => {
+                    turns.push(task);
+                    // It could not be read: that was its turn.
+                    if outcome == MemberOutcome::Unattempted {
+                        outcome = MemberOutcome::Examined;
+                    }
+                }
+                Some(false) if catalog.seen.covered.contains(&process.pid) => {
+                    turns.push(task);
+                    outcome = MemberOutcome::Examined;
+                }
+                Some(false) => {
+                    // It waited once more, unless it had its turn: then what
+                    // is known about it stays.
+                    let cursor = self.engine.budget.pass_owner_ref().cursor();
+                    if !cursor.had_turn(&task) {
+                        outcomes.push((task, MemberOutcome::Unattempted, 0));
+                    }
+                    continue;
+                }
             }
             outcomes.push((task, outcome, process.own_work));
         }
@@ -562,7 +566,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
         }
         self.note_looked_members(catalog, &outcomes, taken.as_ref());
-        self.retire_examined_rows(catalog, taken.as_ref());
+        self.retire_looked_rows(catalog, taken.as_ref());
         // Demoted tasks whose scan completes this pass: their
         // scheduling note clears (the demotion ended).
         let completed_demoted: Vec<u32> = {
@@ -585,11 +589,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .cursor_mut()
             .prune_to_live(&live_pids);
         if taken.is_some() {
-            self.engine
-                .budget
-                .pass_owner()
-                .cursor_mut()
-                .new_round_when_done(&listed);
+            let cursor = self.engine.budget.pass_owner().cursor_mut();
+            cursor.note_turns(turns);
+            cursor.new_round_when_done(&listed);
         }
         // The demotion row is scheduling, never a loss: the budget
         // stops that caused it keep their own rows. A typed note while
@@ -607,113 +609,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
         }
         self.evict_enumerated_overflow();
-    }
-
-    /// Records whom this pass looked at: whoever it scanned to the end, the
-    /// cgroup members it took, and whoever maps nothing left unexamined.
-    fn note_looked_members(
-        &mut self,
-        catalog: &crate::inspect_system::Catalog,
-        outcomes: &[(
-            crate::discovery::scan_pass::MemberTask,
-            crate::discovery::scan_pass::MemberOutcome,
-            u64,
-        )],
-        taken: Option<&BTreeSet<u32>>,
-    ) {
-        use crate::discovery::scan_pass::MemberOutcome;
-        let unexamined: BTreeSet<u32> = (catalog.skipped.iter())
-            .filter(|gap| crate::inspect_system::is_unexamined_maps_gap(gap))
-            .filter_map(|gap| gap.pid)
-            .collect();
-        let matched: BTreeSet<u32> = (catalog.processes.iter())
-            .filter(|process| matches!(process.status, MemberStatus::MapsMatched))
-            .map(|process| process.pid)
-            .collect();
-        let looked = outcomes.iter().filter(|(task, outcome, _)| {
-            *outcome == MemberOutcome::Decoded
-                || taken.is_some_and(|taken| taken.contains(&task.0))
-                || (matched.contains(&task.0) && !unexamined.contains(&task.0))
-        });
-        let looked: Vec<_> = looked
-            .map(|(task, _, _)| {
-                let digest = catalog
-                    .sweep_digests
-                    .get(&task.0)
-                    .map(|(_, digest)| *digest);
-                (*task, digest)
-            })
-            .collect();
-        self.scan_pass.note_looked(looked);
-    }
-
-    /// Whether `pid` was looked at and, as far as this pass knows, maps what
-    /// it mapped then.
-    pub(super) fn looked_unchanged(
-        looked: &BTreeMap<u32, Option<u64>>,
-        catalog: &crate::inspect_system::Catalog,
-        pid: u32,
-    ) -> bool {
-        looked.get(&pid).is_some_and(|then| {
-            let now = catalog.sweep_digests.get(&pid).map(|(_, digest)| *digest);
-            then.is_none_or(|then| now.is_none_or(|now| now == then))
-        })
-    }
-
-    /// Takes back the rows of earlier passes that say something was not
-    /// looked at, once it has been. A row stays for a process no pass looked
-    /// at; the rows about the whole scope stay while there is one.
-    fn retire_examined_rows(
-        &mut self,
-        catalog: &crate::inspect_system::Catalog,
-        taken: Option<&BTreeSet<u32>>,
-    ) {
-        use crate::discovery::caller_registry::GapClass;
-        let looked = self.scan_pass.looked();
-        let done = |pid: u32| Self::looked_unchanged(&looked, catalog, pid);
-        let mut waiting = (catalog.skipped.iter())
-            .filter(|gap| crate::inspect_system::is_unexamined_maps_gap(gap))
-            .any(|gap| gap.pid.is_some_and(|pid| !done(pid)));
-        let mut retired = Vec::new();
-        let mut scope = Vec::new();
-        for (gap, class) in (self.registry.gaps().iter()).zip(self.registry.gap_classes()) {
-            if *class != GapClass::Loss {
-                continue;
-            }
-            match gap.pid {
-                Some(pid)
-                    if crate::inspect_system::is_unexamined_maps_row(&gap.subject, &gap.reason) =>
-                {
-                    if done(pid) {
-                        retired.push(gap.clone());
-                    } else {
-                        waiting = true;
-                    }
-                }
-                None if (gap.subject == "discovery capped"
-                    && !gap.reason.starts_with("attribution complete"))
-                    || (taken.is_some()
-                        && gap.subject == "cgroup scope transaction incomplete"
-                        && (gap.reason.ends_with("has been looked at yet")
-                            || gap.reason.ends_with("shared work allowance exhausted"))) =>
-                {
-                    scope.push(gap.clone());
-                }
-                _ => {}
-            }
-        }
-        // A cgroup pass that could not hook looked at nobody, and a pass that
-        // could not read someone's maps cannot say all were looked at.
-        let all_looked = !waiting
-            && taken.is_none_or(|taken| !taken.is_empty())
-            && catalog.snapshots_unavailable == 0;
-        self.scan_pass.set_all_looked(all_looked);
-        if all_looked {
-            retired.append(&mut scope);
-        }
-        for gap in retired {
-            self.registry.classify_gap(gap, GapClass::Cleared);
-        }
     }
 
     /// Terminal EXEC-newcomer disclosure: hooks still pending after the

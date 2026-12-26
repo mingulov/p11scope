@@ -29,6 +29,20 @@ pub(crate) struct ResumeCursor {
     waits: BTreeMap<MemberTask, Wait>,
     /// The tasks a pass ever got to: a later wait of theirs is a rescan's.
     attempted: BTreeSet<MemberTask>,
+    /// Who had its turn in the present round of a cgroup, however it ended.
+    turned: BTreeSet<MemberTask>,
+}
+
+/// Whether `tasks` holds this process. Without a start time any of its pid
+/// counts: a pass that did not scan a process may not know its start time.
+fn holds(tasks: &BTreeSet<MemberTask>, task: &MemberTask) -> bool {
+    match task.1 {
+        Some(_) => tasks.contains(task) || tasks.contains(&(task.0, None)),
+        None => tasks
+            .range((task.0, None)..=(task.0, Some(u64::MAX)))
+            .next()
+            .is_some(),
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -82,6 +96,7 @@ impl ResumeCursor {
                 self.own_spend.retain(|held, _| !superseded(held));
                 self.waits.retain(|held, _| !superseded(held));
                 self.attempted.retain(|held| !superseded(held));
+                self.turned.retain(|held| !superseded(held));
             }
             if matches!(outcome, MemberOutcome::Unattempted) {
                 let wait = self.waits.entry(*task).or_insert(Wait { passes: 0, round });
@@ -145,10 +160,13 @@ impl ResumeCursor {
         newly_demoted
     }
 
-    /// Whether `task` has been scanned to the end or matched since it last
-    /// waited.
-    pub(crate) fn is_examined(&self, task: &MemberTask) -> bool {
-        self.examined.contains(task)
+    /// These processes of a cgroup had their turn in the present round.
+    pub(crate) fn note_turns(&mut self, tasks: impl IntoIterator<Item = MemberTask>) {
+        self.turned.extend(tasks);
+    }
+
+    pub(crate) fn had_turn(&self, task: &MemberTask) -> bool {
+        holds(&self.turned, task)
     }
 
     /// Orders tasks for this pass: never-attempted first, then
@@ -242,22 +260,18 @@ impl ResumeCursor {
             .chain(self.own_spend.keys().map(|task| task.0))
             .chain(self.waits.keys().map(|task| task.0))
             .chain(self.attempted.iter().map(|task| task.0))
+            .chain(self.turned.iter().map(|task| task.0))
             .collect()
     }
 
-    /// Once every listed process has been scanned, they all wait again, so
-    /// that each is scanned again in turn and a library it has loaded since
-    /// is found.
+    /// Once every listed process has had its turn, they all wait again, so
+    /// that each is scanned again and a library it has loaded since is found.
+    /// How a turn ended does not matter: one process that never scans to the
+    /// end would otherwise end the rounds of all.
     pub(crate) fn new_round_when_done(&mut self, listed: &BTreeSet<u32>) {
-        let done: BTreeSet<u32> = (self.examined.iter())
-            .map(|task| task.0)
-            .chain(
-                (self.streaks.iter())
-                    .filter(|(_, streak)| **streak >= BUDGET_STOP_DEMOTE_AFTER)
-                    .map(|(task, _)| task.0),
-            )
-            .collect();
+        let done: BTreeSet<u32> = self.turned.iter().map(|task| task.0).collect();
         if listed.is_subset(&done) {
+            self.turned.retain(|task| !listed.contains(&task.0));
             self.examined.retain(|task| !listed.contains(&task.0));
             self.decoded.retain(|task| !listed.contains(&task.0));
         }
@@ -273,6 +287,7 @@ impl ResumeCursor {
         self.own_spend.retain(|task, _| live_pids.contains(&task.0));
         self.waits.retain(|task, _| live_pids.contains(&task.0));
         self.attempted.retain(|task| live_pids.contains(&task.0));
+        self.turned.retain(|task| live_pids.contains(&task.0));
     }
 
     /// Projects the tiers to pid sets for selection: recorded tasks
@@ -309,6 +324,9 @@ impl ResumeCursor {
         for task in self.decoded.iter().filter(|task| live(task)) {
             tiers.decoded.insert(task.0);
         }
+        for task in self.turned.iter().filter(|task| live(task)) {
+            tiers.turned.insert(task.0);
+        }
         for task in self.fresh.iter().filter(|task| live(task)) {
             tiers.retry.insert(task.0);
         }
@@ -328,7 +346,7 @@ impl ResumeCursor {
                 .or_insert(*spend);
         }
         for (task, wait) in self.waits.iter().filter(|(task, _)| live(task)) {
-            if wait.passes >= wait.round && !self.attempted.contains(task) {
+            if wait.passes >= wait.round && !holds(&self.attempted, task) {
                 tiers.overdue.insert(task.0, wait.passes);
             }
         }
@@ -352,6 +370,8 @@ pub(crate) struct MemberTiers {
     pub(crate) retry: BTreeSet<u32>,
     pub(crate) demoted: BTreeSet<u32>,
     pub(crate) spend: BTreeMap<u32, u64>,
+    /// Pids that had their turn in the present round of a cgroup.
+    pub(crate) turned: BTreeSet<u32>,
     /// Pids that have waited a full round, with the passes they waited.
     pub(crate) overdue: BTreeMap<u32, u32>,
     /// `/proc` start-time reads performed while projecting these tiers.
@@ -362,9 +382,14 @@ pub(crate) struct MemberTiers {
 impl MemberTiers {
     /// Pids selection treats as already scanned for rarity tiering:
     /// examined plus demoted (demoted members sort with the
-    /// all-scanned groups, after never-scanned ones).
+    /// all-scanned groups, after never-scanned ones), plus those that had
+    /// their turn in this round of a cgroup.
     pub(crate) fn scanned_equivalent(&self) -> BTreeSet<u32> {
-        self.examined.union(&self.demoted).copied().collect()
+        (self.examined.iter())
+            .chain(&self.demoted)
+            .chain(&self.turned)
+            .copied()
+            .collect()
     }
 
     /// Orders pids for an under-cap pass: never-attempted first,
@@ -378,7 +403,7 @@ impl MemberTiers {
         let mut examined = Vec::new();
         for pid in pids {
             let spend = self.spend.get(pid).copied().unwrap_or(0);
-            if self.examined.contains(pid) {
+            if self.examined.contains(pid) || self.turned.contains(pid) {
                 examined.push((spend, *pid));
             } else if self.demoted.contains(pid) {
                 demoted.push((spend, *pid));

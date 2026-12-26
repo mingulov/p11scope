@@ -719,39 +719,33 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // so per-pid gaps for retained members drop, and the scope capped
         // loss drops only when every unexamined pid it summarizes was
         // retained and the pass carries no other maps loss.
+        use crate::inspect_system::{CoverageRow, coverage_row};
         let unexamined_pids: BTreeSet<u32> = catalog
             .skipped
             .iter()
-            .filter(|gap| crate::inspect_system::is_unexamined_maps_gap(gap))
-            .filter_map(|gap| gap.pid)
+            .filter_map(|gap| match coverage_row(gap) {
+                Some(CoverageRow::Unexamined(pid)) => Some(pid),
+                _ => None,
+            })
             .collect();
-        let other_maps_loss = catalog.skipped.iter().any(|gap| {
-            gap.subject == "maps attribution" && !crate::inspect_system::is_unexamined_maps_gap(gap)
-        });
+        let other_maps_loss = (catalog.skipped.iter())
+            .any(|gap| gap.subject == "maps attribution" && coverage_row(gap).is_none());
         // So is a claim about a member an earlier pass looked at.
-        let looked = self.scan_pass.looked();
-        let vacuous =
-            |pid: u32| retained.contains(&pid) || Self::looked_unchanged(&looked, catalog, pid);
-        let capped_vacuous = !unexamined_pids.is_empty()
-            && unexamined_pids.iter().all(|pid| vacuous(*pid))
-            && !other_maps_loss;
+        let vacuous: BTreeSet<u32> = (unexamined_pids.iter())
+            .filter(|pid| retained.contains(pid) || self.looked_at(catalog, **pid))
+            .copied()
+            .collect();
+        let capped_vacuous =
+            !unexamined_pids.is_empty() && vacuous == unexamined_pids && !other_maps_loss;
         let mut staged_capped_loss = false;
         for gap in catalog.skipped.iter().chain(notes.iter()) {
-            if gap.subject == "maps attribution"
-                && let Some(pid) = gap.pid
-                && crate::inspect_system::is_unexamined_maps_gap(gap)
-                && vacuous(pid)
-            {
-                continue;
+            let says = coverage_row(gap);
+            match says {
+                Some(CoverageRow::Unexamined(pid)) if vacuous.contains(&pid) => continue,
+                Some(CoverageRow::Capped) if capped_vacuous => continue,
+                _ => {}
             }
-            if capped_vacuous
-                && gap.pid.is_none()
-                && gap.subject == "discovery capped"
-                && !gap.reason.starts_with("attribution complete")
-            {
-                continue;
-            }
-            self.registry.record_gap(RegistryGap {
+            let row = RegistryGap {
                 caller: gap.pid.and_then(|pid| self.adapter.live_id(pid)),
                 module: None,
                 pid: gap.pid,
@@ -759,12 +753,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 reason: gap.reason.clone(),
                 budget: None,
                 units: None,
-            });
-            if gap.pid.is_none()
-                && gap.subject == "discovery capped"
-                && !gap.reason.starts_with("attribution complete")
-            {
-                staged_capped_loss = true;
+            };
+            match says {
+                Some(CoverageRow::Unexamined(_)) => self.record_until_looked(row),
+                Some(CoverageRow::Capped) => {
+                    staged_capped_loss = true;
+                    self.record_until_looked(row);
+                }
+                Some(CoverageRow::Complete) | None => self.registry.record_gap(row),
             }
         }
         // A capped loss supersedes earlier completeness claims: an

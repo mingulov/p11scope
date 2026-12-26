@@ -3,6 +3,7 @@
 //! split-from: src/inspect_system/assemble.rs
 
 use super::*;
+use crate::discovery::scan_pass::{MappedFiles, MapsSeen};
 
 /// What C1b concluded for the unselected members, plus the objects whose
 /// sweep matching was refused or dropped (their gaps).
@@ -173,6 +174,37 @@ pub(in crate::inspect_system) fn attribute_sweep_with(
     })
 }
 
+/// What this pass read of the memory maps, and whom its scans of others cover.
+pub(in crate::inspect_system) fn maps_seen(
+    collection: &Collection,
+    attributed: Option<&Attributed>,
+) -> MapsSeen {
+    let mut seen = MapsSeen::default();
+    for (pid, entries) in &collection.sweep {
+        let files = if collection.sweep_unavailable.contains(pid) {
+            MappedFiles::Unreadable
+        } else {
+            MappedFiles::of(entries)
+        };
+        seen.files.insert(*pid, files);
+    }
+    if let Some(attributed) = attributed {
+        let found = &attributed.attribution;
+        let selected: BTreeSet<u32> = collection.selected.iter().copied().collect();
+        seen.covered = (seen.files.iter())
+            .filter(|(pid, files)| {
+                **files != MappedFiles::Unreadable
+                    && !selected.contains(pid)
+                    && !found.unexamined.contains_key(pid)
+                    && !found.member_losses.contains_key(pid)
+                    && !found.exited.contains(pid)
+            })
+            .map(|(pid, _)| *pid)
+            .collect();
+    }
+    seen
+}
+
 /// The capped-or-complete record's shared prefix: what was deep-scanned
 /// and what was attributed by maps identity.
 pub(in crate::inspect_system) fn coverage_prefix(
@@ -206,17 +238,27 @@ pub(in crate::inspect_system) fn unexamined_maps_gap(pid: u32, count: usize) -> 
     )
 }
 
-/// Whether a gap is one pid's "shared objects no deep scan examined this
-/// pass" record (as opposed to the no-snapshot or scope-loss shapes): the
-/// coordinator drops these for members whose unchanged maps make the
-/// claim vacuous, and keeps every other maps gap.
-pub(crate) fn is_unexamined_maps_gap(gap: &PidGap) -> bool {
-    gap.pid.is_some() && is_unexamined_maps_row(&gap.subject, &gap.reason)
+/// What a catalog row says about how far the pass got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CoverageRow {
+    /// This process maps shared objects no deep scan examined.
+    Unexamined(u32),
+    /// The scan limit left something uncovered.
+    Capped,
+    /// The scan limit was reached and nothing was left uncovered.
+    Complete,
 }
 
-/// The words of such a record, for one already filed.
-pub(crate) fn is_unexamined_maps_row(subject: &str, reason: &str) -> bool {
-    subject == "maps attribution" && crate::inspect_system::is_unexamined_maps_reason(reason)
+/// The one place that knows these rows, for whoever files or drops them.
+pub(crate) fn coverage_row(gap: &PidGap) -> Option<CoverageRow> {
+    match gap.pid {
+        Some(pid) => (gap.subject == "maps attribution"
+            && crate::inspect_system::is_unexamined_maps_reason(&gap.reason))
+        .then_some(CoverageRow::Unexamined(pid)),
+        None if gap.subject != "discovery capped" => None,
+        None if gap.reason.starts_with("attribution complete") => Some(CoverageRow::Complete),
+        None => Some(CoverageRow::Capped),
+    }
 }
 
 /// The sweep-refusal gap reason for an object sweep matching cannot use:

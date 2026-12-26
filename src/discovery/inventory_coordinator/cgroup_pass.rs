@@ -519,7 +519,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let carried = std::mem::take(&mut self.cgroup_pass.cgroup_file_facts);
         let round = crate::inspect_system::inventory_cgroup::CgroupRound {
             tiers: self.tiers_for_selection(),
-            looked: self.scan_pass.looked(),
+            looked: self.looked_rows.looked().clone(),
         };
         let request = CgroupCollectRequest {
             round,

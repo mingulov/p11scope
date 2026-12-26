@@ -198,6 +198,7 @@ pub(super) fn capture_catalog(
         exclude_inputs: Vec::new(),
         stage_timings: crate::timing::StageTimings::new(),
         sweep_digests: std::collections::BTreeMap::new(),
+        seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),
     }
 }

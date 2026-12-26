@@ -90,6 +90,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             admission: admission::Admission::default(),
             attach_set: InventoryAttachSet::new(endpoint_budget),
             scan_pass: scan_pass::ScanPass::new(),
+            looked_rows: looked_rows::LookedRows::new(),
             coverage: coverage::CoverageState::new(),
             deferral: coverage::DeferralFolds::new(),
             binder: NativeBinder::new(BinderLimits::default()),

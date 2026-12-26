@@ -97,6 +97,8 @@ use count_eligibility::{
 
 #[path = "inventory_coordinator/leader_exit.rs"]
 mod leader_exit;
+#[path = "inventory_coordinator/looked_rows.rs"]
+mod looked_rows;
 #[path = "inventory_coordinator/metadata.rs"]
 mod metadata;
 #[path = "inventory_coordinator/semantics.rs"]
@@ -196,6 +198,7 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     admission: admission::Admission,
     attach_set: InventoryAttachSet,
     scan_pass: scan_pass::ScanPass,
+    looked_rows: looked_rows::LookedRows,
     coverage: coverage::CoverageState,
     deferral: coverage::DeferralFolds,
     /// The native witness binder (Task 6 C4): every native row enters

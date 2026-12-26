@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 mod decode_cursor;
 mod decode_cursor_store;
+mod looked;
 mod member_outcome;
 mod owner_cursors;
 mod owner_io;
@@ -36,6 +37,7 @@ mod resume_cursor;
 mod resume_history;
 pub(crate) use self::decode_cursor::*;
 pub(crate) use self::decode_cursor_store::*;
+pub(crate) use self::looked::*;
 pub(crate) use self::member_outcome::*;
 pub(crate) use self::owner_io::*;
 use self::owner_window::*;

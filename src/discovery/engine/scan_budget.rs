@@ -46,7 +46,11 @@ pub(crate) fn select_excluding_given(
         .filter(|(pid, _)| !excluded.contains(pid))
         .cloned()
         .collect();
-    if tiers.examined.is_empty() && tiers.retry.is_empty() && tiers.demoted.is_empty() {
+    if tiers.examined.is_empty()
+        && tiers.retry.is_empty()
+        && tiers.demoted.is_empty()
+        && tiers.turned.is_empty()
+    {
         select_scan_candidates(&eligible, cap, ScanPreference::LowestPid)
     } else {
         select_scan_candidates(&eligible, cap, ScanPreference::Tiers(tiers))

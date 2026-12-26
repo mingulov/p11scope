@@ -23,9 +23,10 @@ pub(in crate::inspect_system) use observations::{
 pub(in crate::inspect_system) use sweep::retain_refused_to_unselected;
 pub(in crate::inspect_system) use sweep::{
     Attributed, attribute_sweep, attribute_sweep_with, collector_admission_scope, coverage_prefix,
-    refused_sweep_gap_reason, sweep_has_proof_plan, sweep_proof_prefix, unexamined_maps_gap,
+    maps_seen, refused_sweep_gap_reason, sweep_has_proof_plan, sweep_proof_prefix,
+    unexamined_maps_gap,
 };
-pub(crate) use sweep::{is_unexamined_maps_gap, is_unexamined_maps_row};
+pub(crate) use sweep::{CoverageRow, coverage_row};
 
 /// Per-object admission: the plan's verdict for a pinned object, or the
 /// bind loss for a scanned module that earned no comparable identity.
@@ -267,6 +268,8 @@ pub(crate) struct Catalog {
     /// Per-swept-pid (generation start-time, maps digest): the next pass's
     /// deep-scan skip priors. Internal capture memory, never rendered.
     pub sweep_digests: BTreeMap<u32, (Option<u64>, u64)>,
+    /// What this pass read of the memory maps. Never rendered.
+    pub seen: crate::discovery::scan_pass::MapsSeen,
     /// [`Collection::unchanged`]: not scanned because nothing changed.
     pub unchanged: BTreeSet<u32>,
     /// Monotonic launch instant of this collection, stamped by the
@@ -941,6 +944,7 @@ pub(super) fn assemble(
     // Next pass's skip priors: this pass's sweep digests paired with
     // the start-times read beside them, covering every swept pid.
     let sweep_digests = pair_priors(&collection.digests, &collection.generations);
+    let seen = maps_seen(&collection, attributed.as_ref());
     Catalog {
         lowering: Some(CatalogLowering {
             plan,
@@ -971,6 +975,7 @@ pub(super) fn assemble(
         exclude_inputs,
         stage_timings: StageTimings::new(),
         sweep_digests,
+        seen,
         unchanged: collection.unchanged,
         // The funnels stamp the launch instant post-hoc (they own the
         // entry clock); assemble leaves it unmeasured.

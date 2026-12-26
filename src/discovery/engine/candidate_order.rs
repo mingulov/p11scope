@@ -49,13 +49,16 @@ pub(crate) fn select_scan_candidates(
     }
     let (mut groups, unmapped) = groups_by_rarity(sweep);
     let none = BTreeSet::new();
-    let scanned;
+    let (scanned, standing);
     let (later, decoded) = match preference {
         ScanPreference::LowestPid => (&none, &none),
         ScanPreference::NotStale(stale) => (stale, &none),
         ScanPreference::Tiers(tiers) => {
             scanned = tiers.scanned_equivalent();
-            (&scanned, &tiers.decoded)
+            // In a cgroup's round a member that had its turn does not stand
+            // for one that is still waiting.
+            standing = &tiers.decoded - &tiers.turned;
+            (&scanned, &standing)
         }
     };
     let first = |pid: &u32| !later.contains(pid);

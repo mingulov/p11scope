@@ -38,6 +38,8 @@ SCHEMA_COVERAGE = {
         "inventory-none.json",
         "inventory-some.json",
         "inventory-scan.json",
+        "../inventory-diff/scan-current.json",
+        "../cbom/inventory-with-crypto.json",
     ]),
     "inventory-diff-v1.schema.json": ("pairs", [
         "inventory-diff-none.json",

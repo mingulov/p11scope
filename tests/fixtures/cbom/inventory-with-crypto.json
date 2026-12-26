@@ -23,7 +23,25 @@
         "module": 0,
         "ambiguous": 0,
         "unresolved": 0
-      }
+      },
+      "identity_budget_exhausted": false,
+      "identity_unavailable": 0,
+      "unbound_images": 0,
+      "unbound_images_saturated": false
+    },
+    "semantic_capture": {
+      "status": "stopped",
+      "admitted_endpoints": 8,
+      "refused_endpoints": 0,
+      "events_lost": 0,
+      "continuity_cuts": 0,
+      "unrouted_returns": 0,
+      "length_insert_failures": 0,
+      "length_stash_mismatches": 0,
+      "hook_misses": 0,
+      "continued_across_misses": 0,
+      "stop_quiescence": "quiesced",
+      "final_drain": true
     }
   },
   "budgets": {
@@ -79,6 +97,49 @@
       "occupied": 0,
       "refused": 0,
       "pruned": 0
+    },
+    "instances": {
+      "limit": 4096,
+      "occupied": 1,
+      "refused": 0,
+      "folded": 0
+    },
+    "instance_negative_state": {
+      "limit": 4096,
+      "occupied": 0,
+      "refused": 0,
+      "exhausted": false
+    },
+    "instance_semantic_state": {
+      "limit": 4096,
+      "occupied": 0,
+      "refused": 0,
+      "shared_limit": 32768,
+      "shared_occupied": 2,
+      "unknown_edges": 0
+    },
+    "instance_semantic_resources": {
+      "charged_bytes": 1049056,
+      "limit_bytes": 167772160,
+      "peak_charged_bytes": 1049056,
+      "refused": 0,
+      "occupancy": {
+        "active_machines": 0,
+        "async_function_bytes": 0,
+        "async_function_capacity_bytes": 0,
+        "detached_calls": 0,
+        "mechanisms": 0,
+        "open_bindings": 0,
+        "operation_categories": 0,
+        "origin_capacity_elements": 0,
+        "origin_elements": 0,
+        "origin_vectors": 0,
+        "pending_calls": 0,
+        "provenance_function_bytes": 0,
+        "provenance_function_capacity_bytes": 0,
+        "provenance_functions": 0,
+        "provenance_returns": 0
+      }
     }
   },
   "callers": [
@@ -105,7 +166,11 @@
       "lifecycle_reason": null,
       "first_seen_ns": 110,
       "last_seen_ns": 190,
-      "retired": false
+      "retired": false,
+      "launched_by": [],
+      "launched_by_gap": null,
+      "launched_by_origin": "gap",
+      "launched_by_unit": null
     },
     {
       "id": "c1",
@@ -130,7 +195,11 @@
       "lifecycle_reason": null,
       "first_seen_ns": 120,
       "last_seen_ns": 195,
-      "retired": false
+      "retired": false,
+      "launched_by": [],
+      "launched_by_gap": null,
+      "launched_by_origin": "gap",
+      "launched_by_unit": null
     }
   ],
   "modules": [
@@ -159,7 +228,15 @@
       },
       "lifecycle": "mapped",
       "unloaded_observed": false,
-      "unbound_use": null
+      "unbound_use": null,
+      "initialize": {
+        "calls": 0,
+        "ok": 0,
+        "already_initialized": 0,
+        "last_error_rv": null,
+        "status": "unknown",
+        "detail": "semantic lane unavailable"
+      }
     },
     {
       "id": "m1",
@@ -186,7 +263,15 @@
       },
       "lifecycle": "mapped",
       "unloaded_observed": false,
-      "unbound_use": null
+      "unbound_use": null,
+      "initialize": {
+        "calls": 0,
+        "ok": 0,
+        "already_initialized": 0,
+        "last_error_rv": null,
+        "status": "unknown",
+        "detail": "semantic lane unavailable"
+      }
     }
   ],
   "edges": [
@@ -765,5 +850,25 @@
     "observer": "initial",
     "kernel_pids": "initial",
     "proc_pids": "observer"
-  }
+  },
+  "caller_metadata": {
+    "mode": "none",
+    "budget_refusals": "0",
+    "discarded": "0",
+    "historical": 0,
+    "peak_retained_bytes": "0",
+    "pending": 0,
+    "refresh_failures": "0",
+    "retained_bytes": "0",
+    "sampled": 0,
+    "stale": 0,
+    "started": "0",
+    "unknown": 0
+  },
+  "layer_totals": {
+    "forwarding_entries": 0,
+    "logical_entries": 50,
+    "made_by_recorded": false
+  },
+  "prearm": []
 }

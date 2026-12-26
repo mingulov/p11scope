@@ -48,7 +48,7 @@ pub(super) fn parse_inventory_diff(
                             CliError::Usage { message, .. } => error(&message),
                             other => other,
                         })?;
-                    if path == PathBuf::from("-") {
+                    if path.as_os_str() == "-" {
                         return Err(error("-o - is unsupported; use --json for JSON on stdout"));
                     }
                     out = Some(path);
@@ -166,7 +166,7 @@ pub(super) fn parse_inventory_cbom(
                             CliError::Usage { message, .. } => error(&message),
                             other => other,
                         })?;
-                    if path == PathBuf::from("-") {
+                    if path.as_os_str() == "-" {
                         return Err(error("-o - is unsupported; use --json for JSON on stdout"));
                     }
                     out = Some(path);

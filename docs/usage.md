@@ -2397,7 +2397,11 @@ Limits that matter in pods:
   count (and the per-pass peak when it differs) and whether every
   endpoint had attached by stop (otherwise how many attached, failed
   or were still deferred at stop), while `--json` keeps every per-receipt
-  row plus the appended summary. Activation-only deferrals, which no
+  row plus the appended summary. Below the gaps the text names each
+  library with such entries: `calls of NAME were not counted: its hooks
+  were not set before the capture ended`, or for how many of them.
+  Libraries named with `--manifest` or `--prearm-module` get their hooks
+  first, those of a `--manifest` before the first scan. Activation-only deferrals, which no
   pass receipt ever measured, summarize as `deferred at stop` instead,
   with no pass count or peak. Endpoints that failed to attach
   keep their own `native endpoint attach failed` gap. A stop

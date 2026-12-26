@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/capture.rs
 
 use super::*;
+use std::collections::HashSet;
 
 /// A group's key: the local object id and the entry program.
 pub(super) type GroupKey = (u32, &'static str);
@@ -208,9 +209,12 @@ pub(super) fn return_group_links<L>(links: &[InventoryLinked<L>], serial: u32) -
 }
 
 /// Multi: the window's new entries are admitted (published) first, then
-/// attached as one immutable uprobe-multi group per (object, entry
-/// program), in object order. Nothing here detaches, replaces, or extends
-/// an existing group: a later extend's entries form new groups.
+/// attached as immutable uprobe-multi groups, one per entry program for each
+/// run of entries of one object, in the order of the delta: that order is the
+/// attach set's decision (`sort_drain_order`), and a grouping by object number
+/// would let a large library with a low number take the whole window. Nothing
+/// here detaches, replaces, or extends an existing group: a later extend's
+/// entries form new groups.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn extend_groups_with<I: InventoryLinkIo>(
     io: &mut I,
@@ -227,10 +231,11 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
     // Admission: the same per-entry transaction and window as Singles.
     let mut attempted = 0usize;
     let mut admitted: Vec<(AttachEndpoint, InventoryEndpoint)> = Vec::new();
+    let mut admitted_ids: HashSet<u32> = HashSet::new();
     for (index, endpoint) in delta.endpoints.iter().enumerate() {
         // An endpoint submitted twice in one delta is admitted once (the
         // Singles path finds it attached by then).
-        if book.knows(endpoint.id.0) || admitted.iter().any(|(seen, _)| seen.id == endpoint.id) {
+        if book.knows(endpoint.id.0) || admitted_ids.contains(&endpoint.id.0) {
             receipt.known.push(endpoint.id);
             continue;
         }
@@ -239,7 +244,7 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
             // handled here (review I1): known, never also deferred, so
             // the receipt keeps exactly one bucket per entry.
             let in_extend = |endpoint: &&AttachEndpoint| {
-                book.knows(endpoint.id.0) || admitted.iter().any(|(seen, _)| seen.id == endpoint.id)
+                book.knows(endpoint.id.0) || admitted_ids.contains(&endpoint.id.0)
             };
             let rest = &delta.endpoints[index..];
             let unknown: Vec<AttachEndpoint> = rest
@@ -255,26 +260,29 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
         }
         attempted += 1;
         if let Some(entry) = admit_entry(io, targets, book, endpoint, source, receipt) {
+            admitted_ids.insert(endpoint.id.0);
             admitted.push((*endpoint, entry));
         }
     }
-    // Grouping: one group per (object, entry program), in delta order,
-    // attached in links sized by `multi_link_sites` as they go. Every
+    // Attached in links sized by `multi_link_sites` as they go. Every
     // member's binding is already published.
-    let mut groups: BTreeMap<GroupKey, Vec<GroupMember>> = BTreeMap::new();
-    for (endpoint, entry) in admitted {
-        // Keymeta Task 7 (spec §17.4, fix8 I1): the info endpoints
-        // split out of their usage groups into their own groups per
-        // (object, info entry program).
-        groups
-            .entry((
-                entry.object.0,
-                entry_program_for(entry.abi, entry.info_kind),
-            ))
-            .or_default()
-            .push((endpoint, entry));
+    let mut pending: Vec<(GroupKey, Vec<GroupMember>)> = Vec::new();
+    for run in admitted.chunk_by(|(_, one), (_, next)| one.object == next.object) {
+        let mut groups: BTreeMap<GroupKey, Vec<GroupMember>> = BTreeMap::new();
+        for (endpoint, entry) in run {
+            // Keymeta Task 7 (spec §17.4, fix8 I1): the info endpoints
+            // split out of their usage groups into their own groups per
+            // (object, info entry program).
+            groups
+                .entry((
+                    entry.object.0,
+                    entry_program_for(entry.abi, entry.info_kind),
+                ))
+                .or_default()
+                .push((*endpoint, *entry));
+        }
+        pending.extend(groups);
     }
-    let mut pending: Vec<(GroupKey, Vec<GroupMember>)> = groups.into_iter().collect();
     pending.reverse();
     while let Some(((object, program), mut members)) = pending.pop() {
         // One link's worth; the rest of the group goes back first in line,

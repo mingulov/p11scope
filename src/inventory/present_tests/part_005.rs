@@ -1,4 +1,3 @@
-
 #[test]
 fn f7_snapshot_high_cardinality_allocation_baseline() {
     // Exercise the real renderer with all 4096 edges/children, rather than
@@ -564,14 +563,68 @@ fn concise_inventory_names_deferred_at_stop_total() {
     );
 }
 
+/// A library whose hooks were not set, or not all, is named with the reason.
+#[test]
+fn concise_inventory_names_each_library_that_was_not_counted() {
+    let harness = varied_harness();
+    let mut presentation = Presentation::capture(harness.coordinator(), "workload", 1, 2, 1);
+    presentation.gaps.clear();
+    presentation.modules[0].admission_endpoints = Some(7);
+    presentation.modules[1].admission_endpoints = Some(6734);
+    for (module, reason) in [
+        (
+            0,
+            "attach unfinished at stop: 7 endpoint(s) deferred at stop (7 still deferred at stop); counted uses are lower bounds",
+        ),
+        (
+            1,
+            "attach unfinished at stop: 6734 endpoint(s) deferred over 2 passes (1734 attached by stop; 5000 still deferred at stop); counted uses are lower bounds",
+        ),
+    ] {
+        presentation.gaps.push(GapView {
+            caller: None,
+            module: Some(presentation.modules[module].id),
+            pid: None,
+            subject: crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT
+                .into(),
+            reason: reason.into(),
+            budget: None,
+            repeats: 1,
+        });
+    }
+    let name = |module: usize| module_display_name(&presentation, presentation.modules[module].id);
+    let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    for line in [
+        format!(
+            "calls of {} were not counted: its hooks were not set before the capture ended",
+            name(0)
+        ),
+        format!(
+            "calls of {} were counted only in part: 5000 of its 6734 hooks were not set before the capture ended",
+            name(1)
+        ),
+    ] {
+        assert!(out.lines().any(|told| told == line), "{line}\n{out}");
+    }
+    assert!(!out.contains("still deferred at stop"), "{out}");
+}
+
 /// Once the counting has ended, a counted row says for how long it counted
 /// and how long ago that ended, not that it has counted until the report.
 #[test]
 fn counted_rows_say_when_the_counting_ended() {
     const S: u64 = 1_000_000_000;
     for (count, lossy, expected) in [
-        (9, false, "counted exactly for 4.00s (counting ended 3.00s ago)"),
-        (0, false, "counted exactly for 4.00s (counting ended 3.00s ago)"),
+        (
+            9,
+            false,
+            "counted exactly for 4.00s (counting ended 3.00s ago)",
+        ),
+        (
+            0,
+            false,
+            "counted exactly for 4.00s (counting ended 3.00s ago)",
+        ),
         (
             9,
             true,
@@ -601,7 +654,10 @@ fn counted_rows_say_when_the_counting_ended() {
         for start in ["edge ", "application "] {
             if start == "edge " || count == 0 {
                 let line = text.lines().find(|line| line.starts_with(start));
-                told.push(line.unwrap_or_else(|| panic!("no {start:?}:\n{text}")).into());
+                told.push(
+                    line.unwrap_or_else(|| panic!("no {start:?}:\n{text}"))
+                        .into(),
+                );
             }
         }
         for line in told {

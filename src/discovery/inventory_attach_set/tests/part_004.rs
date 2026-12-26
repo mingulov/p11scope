@@ -1,4 +1,3 @@
-
 #[test]
 fn an_impostor_under_a_stale_alias_key_leaves_the_object_extendable() {
     let dir = tempfile::tempdir().unwrap();
@@ -551,4 +550,118 @@ fn a_left_out_file_of_another_aggregate_is_still_refused() {
     let prepared = set.prepare_absorption(&pins, |_| true).unwrap();
     assert!(prepared.absorb(&plan, &other, |_| true).is_err());
     assert_eq!(set.len(), 0);
+}
+
+/// Libraries with that many endpoints each, in discovery order: the attach
+/// set, the key of each, and all their endpoints in ID order.
+pub(crate) fn libraries(
+    sizes: &[u64],
+) -> (
+    tempfile::TempDir,
+    InventoryAttachSet,
+    Vec<AttachModuleKey>,
+    Vec<AttachEndpoint>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<(PathBuf, String)> = (0..sizes.len())
+        .map(|n| {
+            let path = provider(&dir, &format!("l{n}.so"), &format!("provider-{n}"));
+            (path, format!("sha-{n}"))
+        })
+        .collect();
+    let borrowed: Vec<(&Path, &str)> = files
+        .iter()
+        .map(|(path, sha)| (path.as_path(), sha.as_str()))
+        .collect();
+    let pins = pass_pins(&borrowed);
+    let modules: Vec<_> = files
+        .iter()
+        .zip(sizes)
+        .map(|((path, _), size)| module(&pins, path, &offsets(*size)))
+        .collect();
+    let mut set = InventoryAttachSet::new(budget(32768));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    let absorbed = set.absorb(&lower(&modules, &pins, policy), &pins);
+    let keys = files
+        .iter()
+        .map(|(path, sha)| module_key(path, sha))
+        .collect();
+    (dir, set, keys, absorbed.delta.endpoints)
+}
+
+/// The libraries (by place in discovery order) in the order in which their
+/// links come, one entry for each run of endpoints of one library.
+fn turns(endpoints: &[AttachEndpoint]) -> Vec<u32> {
+    endpoints
+        .chunk_by(|one, next| one.object == next.object)
+        .map(|run| run[0].object.0)
+        .collect()
+}
+
+#[test]
+fn a_named_small_library_is_hooked_before_everything_else() {
+    // The library the user named is found last, after p11-kit that 200
+    // processes map and a small one that more processes use.
+    for backend in [AttachBackend::Multi, AttachBackend::Singles] {
+        let (_dir, mut set, keys, mut endpoints) = libraries(&[6734, 40, 68]);
+        set.note_mappers(
+            true,
+            [
+                (&keys[0].object, 200),
+                (&keys[1].object, 9),
+                (&keys[2].object, 1),
+            ],
+        );
+        set.put_first(&keys[2]);
+        set.sort_drain_order(&mut endpoints, backend);
+        let named = set.by_raw[&keys[2].object][0];
+        let done = endpoints
+            .iter()
+            .rposition(|endpoint| endpoint.object == named)
+            .unwrap();
+        assert_eq!(endpoints[0].object, named, "{backend:?}");
+        // All at once in one link, or three of four single links.
+        let most = if backend == AttachBackend::Multi {
+            68
+        } else {
+            68 * 4 / 3
+        };
+        assert!(done < most, "{backend:?}: {done}");
+        assert_eq!(endpoints.len(), 6734 + 40 + 68);
+    }
+}
+
+#[test]
+fn a_named_giant_does_not_keep_the_others_waiting() {
+    let (_dir, mut set, keys, mut endpoints) = libraries(&[6734, 40, 68]);
+    set.put_first(&keys[0]);
+    set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
+    assert_eq!(turns(&endpoints)[..4], [0, 1, 0, 2]);
+}
+
+#[test]
+fn every_large_library_moves_on_in_each_round() {
+    let (_dir, mut set, keys, mut waiting) = libraries(&[2000, 2000, 2000, 2000]);
+    let mapped: Vec<_> = keys.iter().map(|key| (&key.object, 30)).collect();
+    set.note_mappers(true, mapped);
+    let link = 96;
+    // Each round has time for two links only.
+    let mut served = Vec::new();
+    for _ in 0..4 {
+        set.sort_drain_order(&mut waiting, AttachBackend::Multi);
+        let done: Vec<_> = waiting.drain(..2 * link).collect();
+        served.extend(turns(&done));
+    }
+    assert_eq!(served, [0, 1, 2, 3, 0, 1, 2, 3]);
+    // With time for more, each gets one link before one gets the rest.
+    set.sort_drain_order(&mut waiting, AttachBackend::Multi);
+    assert_eq!(turns(&waiting)[..4], [0, 1, 2, 3]);
+}
+
+#[test]
+fn a_library_nobody_maps_waits_behind_those_in_use_but_not_for_ever() {
+    let (_dir, mut set, keys, mut endpoints) = libraries(&[20, 300, 300]);
+    set.note_mappers(true, [(&keys[1].object, 1), (&keys[2].object, 1)]);
+    set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
+    assert_eq!(turns(&endpoints), [1, 0, 1, 2]);
 }

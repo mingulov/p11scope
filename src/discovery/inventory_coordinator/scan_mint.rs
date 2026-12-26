@@ -74,6 +74,21 @@ impl ScanMint {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Puts what the `--manifest` files prove on their own into the attach set
+    /// before any pass, so that the calls of these libraries are counted from
+    /// the start of the capture and not from the end of the first scan.
+    pub(crate) fn absorb_manifest_targets(&mut self) {
+        let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
+        let inputs = &mut self.scan_mint.semantic_inputs;
+        for (plan, pins) in inputs.count_plans(&mut self.engine, policy) {
+            let absorbed = self.attach_set.absorb(&plan, &pins);
+            for module in absorbed.verdicts.keys() {
+                self.attach_set.put_first(module);
+            }
+            self.record_absorbed(absorbed);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn set_semantic_manifests(&mut self, manifests: Vec<PathBuf>) {
         self.set_manifests(manifests);

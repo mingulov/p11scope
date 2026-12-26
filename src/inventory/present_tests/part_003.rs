@@ -3,7 +3,6 @@ use crate::discovery::caller_registry::EarlierCalls;
 /// Calls before 100 are not counted.
 const MISSED: EarlierCalls = EarlierCalls::Missing { before_ns: 100 };
 
-
 /// Item 38: a watched edge whose mapping predates the watch discloses
 /// the pre-watch window: calls before the watch started are not
 /// counted. A program with nothing missing keeps the plain
@@ -84,6 +83,7 @@ fn concise_module_status_names_pre_watch_window() {
         let harness = varied_harness();
         let mut presentation = capture_for(&harness, &harness.render());
         presentation.edges.truncate(1);
+        presentation.started_ns = 5_000_000_000;
         let edge = &mut presentation.edges[0];
         edge.entry_count = 0;
         edge.entry_saturated = false;
@@ -91,7 +91,9 @@ fn concise_module_status_names_pre_watch_window() {
             since_ns: 100,
             until_ns: None,
         };
-        edge.earlier_calls = discloses.then_some(MISSED);
+        edge.earlier_calls = discloses.then_some(EarlierCalls::Missing {
+            before_ns: 8_000_000_000,
+        });
         let snapshot =
             render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
         let line = snapshot
@@ -104,8 +106,10 @@ fn concise_module_status_names_pre_watch_window() {
                 "concise names the window:\n{line}"
             );
             assert!(
-                line.contains("earlier calls are not counted"),
-                "concise names the miss:\n{line}"
+                line.contains(
+                    "earlier calls are not counted (the watch began 3.00s after the start)"
+                ),
+                "concise names the miss and until when:\n{line}"
             );
         } else {
             assert!(
@@ -157,12 +161,14 @@ fn concise_module_status_counts_pre_watch_mappings_across_edges() {
 /// set: a time before them is no proof, because it is when the pass began.
 #[test]
 fn counted_rows_name_the_calls_missed_before_the_watch() {
-    const MISSING: &str =
-        "mapped before the watch started, earlier calls are not counted";
+    const MISSING: &str = "mapped before the watch started, earlier calls are not counted";
     const MAYBE: &str = "calls before the watch started may be missing";
     for (earlier, named) in [
         (Some(MISSED), Some(MISSING)),
-        (Some(EarlierCalls::MayBeMissing { before_ns: 100 }), Some(MAYBE)),
+        (
+            Some(EarlierCalls::MayBeMissing { before_ns: 100 }),
+            Some(MAYBE),
+        ),
         (None, None),
     ] {
         let harness = varied_harness();

@@ -345,7 +345,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         if let Some(line) = concise_short_lived_pointer(&presentation.gaps) {
             let _ = writeln!(out, "{line}");
         }
-        if let Some(line) = concise_deferred_pointer(&presentation.gaps) {
+        for line in concise_unset_hook_lines(presentation) {
             let _ = writeln!(out, "{line}");
         }
         let _ = writeln!(out, "{}", crate::cli::VERBOSE_HINT);

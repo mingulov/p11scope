@@ -3,12 +3,87 @@
 //! split-from: src/discovery/inventory_attach_set.rs
 
 use super::*;
+use crate::attach::capture::multi_link_sites;
 
-// Modules with at most this many endpoints drain before larger ones on
-// the Multi backend: a module this small fits in one Singles pass (512
-// endpoints), so leading with them keeps token providers from starving
-// behind a heavily-mapped giant's multi-pass tail.
-const SMALL_MODULE_DRAIN_ENDPOINTS: usize = 512;
+/// A library with more endpoints than this is large: it needs several passes
+/// when many processes map it. One this small fits in one pass of single
+/// links (512 endpoints).
+const SMALL_LIBRARY_ENDPOINTS: usize = 512;
+
+/// Of the links set while somebody waits, every fourth goes to the one who
+/// waits: a large or unused library beside the small ones in use, and any
+/// library beside the named ones.
+const LINKS_BEFORE_A_TURN: usize = 3;
+
+/// The endpoints of one library that wait for their hooks.
+struct WaitingLibrary {
+    /// A large library, or one no process maps now.
+    takes_turns: bool,
+    rank: Rank,
+    /// Endpoints of this library that are set already or failed.
+    done: usize,
+    endpoints: Vec<AttachEndpoint>,
+    /// How many of them go into one link.
+    link: usize,
+}
+
+/// Libraries in use before the others, then small before large.
+type Rank = (std::cmp::Reverse<usize>, usize, AttachObjectId);
+
+/// One link's worth of endpoints.
+type Link = Vec<AttachEndpoint>;
+
+impl WaitingLibrary {
+    fn into_links(self) -> Vec<Link> {
+        self.endpoints
+            .chunks(self.link.max(1))
+            .map(<[AttachEndpoint]>::to_vec)
+            .collect()
+    }
+}
+
+/// All links of `first`, with one of `waiting` after every third.
+fn share(first: Vec<Link>, waiting: Vec<Link>) -> Vec<Link> {
+    let mut out = Vec::with_capacity(first.len() + waiting.len());
+    let (mut first, mut waiting) = (first.into_iter(), waiting.into_iter());
+    loop {
+        let before = out.len();
+        out.extend(first.by_ref().take(LINKS_BEFORE_A_TURN));
+        out.extend(waiting.next());
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// The small libraries in use one after the other, the rest in turns beside
+/// them. Each of those gets a link before one of them gets all of its links,
+/// the one with the least done first: so all move on, also when a pass has
+/// time for few of them.
+fn in_turns(mut libraries: Vec<WaitingLibrary>) -> Vec<Link> {
+    libraries.sort_by_key(|library| library.rank);
+    let (mut later, small): (Vec<_>, Vec<_>) = libraries
+        .into_iter()
+        .partition(|library| library.takes_turns);
+    let mut turns: Vec<(usize, Rank, Link)> = Vec::with_capacity(later.len());
+    for library in &mut later {
+        let rest = library
+            .endpoints
+            .split_off(library.link.clamp(1, library.endpoints.len()));
+        let link = std::mem::replace(&mut library.endpoints, rest);
+        turns.push((library.done, library.rank, link));
+    }
+    turns.sort_by_key(|(done, rank, _)| (*done, *rank));
+    let turns = turns.into_iter().map(|(_, _, link)| link);
+    let rest = later.into_iter().flat_map(WaitingLibrary::into_links);
+    share(
+        small
+            .into_iter()
+            .flat_map(WaitingLibrary::into_links)
+            .collect(),
+        turns.chain(rest).collect(),
+    )
+}
 
 impl InventoryAttachSet {
     /// Record one pass's mapper counts by raw object key (a catalog's
@@ -50,51 +125,83 @@ impl InventoryAttachSet {
     }
 }
 
-/// The read side the capture facade (Task 6 C3) attaches through. Until it
-/// lands, only tests read it.
-#[cfg_attr(not(test), allow(dead_code))]
 impl InventoryAttachSet {
-    /// Drain order for one extend window, per attach backend. On Multi,
-    /// small modules (at most [`SMALL_MODULE_DRAIN_ENDPOINTS`] endpoints)
-    /// drain first — most-mapped first among them, then
-    /// smallest-module-first (shortest-job-first), endpoint-ID tiebreak —
-    /// and larger modules follow most-mapped-first: a heavily-mapped
-    /// giant's tail spans passes, so leading with it would starve the
-    /// token providers queued behind it. On Singles the previous
-    /// smallest-module-first order holds (mapper counts never apply):
-    /// at 512 endpoints per pass the giant takes the whole run, so small
-    /// providers must not wait behind it. Endpoints no admitted module
-    /// claims drain last. Mapper counts come from the latest whole-system
-    /// pass; a scope-limited view or a pass that has not reported counts
-    /// every object at zero, so those keep smallest-module-first. This
-    /// decides only the attempt order within one window, never what
-    /// attaches: the backlog merges ahead of the fresh delta as sort
-    /// input, and the sort then interleaves both, so a fresh small module
-    /// still sorts ahead of an old giant tail.
+    /// The user named this library (`--manifest`, `--prearm-module`): its
+    /// hooks come first. With `--module` only the named libraries are read at
+    /// all, so there is nothing to put first.
+    pub(crate) fn put_first(&mut self, module: &AttachModuleKey) {
+        let Some(ModuleMembers::Known(members)) = self.module_members(module) else {
+            return;
+        };
+        let objects: Vec<AttachObjectId> = members
+            .iter()
+            .filter_map(|id| self.endpoint(*id))
+            .map(|endpoint| endpoint.object)
+            .collect();
+        self.named.extend(objects);
+    }
+
+    /// The one order in which waiting endpoints get their hooks; the capture
+    /// keeps it link by link. First the libraries the user named, then the
+    /// others. Among each: the small ones that processes map, most mapped
+    /// first and then by size (by size alone with single links, where the
+    /// number of processes does not matter). Large ones and those nobody maps
+    /// now do not wait for the end: they get every fourth link, as do all
+    /// others beside the named ones. Endpoints of one library stay in ID
+    /// order; those no admitted module claims count as a large library.
+    ///
+    /// The number of processes comes from the last pass over the whole system;
+    /// without one, or with a limited view, it counts as zero for all.
     pub(crate) fn sort_drain_order(
         &self,
         endpoints: &mut [AttachEndpoint],
         backend: AttachBackend,
     ) {
-        match backend {
-            AttachBackend::Multi => {
-                endpoints.sort_by_key(|endpoint| {
-                    let size = self.drain_size(endpoint);
-                    let mappers = match self.mappers(endpoint.object) {
-                        MapperEstimate::System(count) => count,
-                        MapperEstimate::ScopeLimited | MapperEstimate::Unknown => 0,
-                    };
-                    (
-                        size > SMALL_MODULE_DRAIN_ENDPOINTS,
-                        std::cmp::Reverse(mappers),
-                        size,
-                        endpoint.id.0,
-                    )
-                });
+        let mut known: BTreeMap<AttachObjectId, usize> = BTreeMap::new();
+        for endpoint in &self.endpoints {
+            *known.entry(endpoint.object).or_default() += 1;
+        }
+        // An object can hold endpoints of a small and of a large module.
+        let mut waiting: BTreeMap<(AttachObjectId, usize), Vec<AttachEndpoint>> = BTreeMap::new();
+        for endpoint in endpoints.iter() {
+            let size = self.drain_size(endpoint);
+            waiting
+                .entry((endpoint.object, size))
+                .or_default()
+                .push(*endpoint);
+        }
+        let mut waiting_of: BTreeMap<AttachObjectId, usize> = BTreeMap::new();
+        for ((object, _), endpoints) in &waiting {
+            *waiting_of.entry(*object).or_default() += endpoints.len();
+        }
+        let (mut named, mut others) = (Vec::new(), Vec::new());
+        for ((object, size), mut endpoints) in waiting {
+            endpoints.sort_by_key(|endpoint| endpoint.id);
+            let (mappers, unused) = match self.mappers(object) {
+                MapperEstimate::System(count) => (count, count == 0),
+                MapperEstimate::ScopeLimited | MapperEstimate::Unknown => (0, false),
+            };
+            let (use_rank, link) = match backend {
+                AttachBackend::Multi => (mappers, multi_link_sites(self.mappers(object), None)),
+                AttachBackend::Singles => (mappers.min(1), 1),
+            };
+            let all = known.get(&object).copied().unwrap_or(0);
+            let library = WaitingLibrary {
+                takes_turns: unused || size > SMALL_LIBRARY_ENDPOINTS,
+                rank: (std::cmp::Reverse(use_rank), size, object),
+                done: all.saturating_sub(waiting_of[&object]),
+                endpoints,
+                link,
+            };
+            if self.named.contains(&object) {
+                named.push(library);
+            } else {
+                others.push(library);
             }
-            AttachBackend::Singles => {
-                endpoints.sort_by_key(|endpoint| (self.drain_size(endpoint), endpoint.id.0));
-            }
+        }
+        let ordered = share(in_turns(named), in_turns(others));
+        for (place, endpoint) in endpoints.iter_mut().zip(ordered.into_iter().flatten()) {
+            *place = endpoint;
         }
     }
 

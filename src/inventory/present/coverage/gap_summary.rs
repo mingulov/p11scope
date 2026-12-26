@@ -481,47 +481,63 @@ pub(in crate::inventory_present) fn concise_short_lived_pointer(
     }
 }
 
-/// Concise pointer for endpoints still deferred at stop: the `limits:`
-/// line can read "(0 refused)" while thousands of endpoints never
-/// attached, so the stop-summary total reads here in one plain line
-/// with the lower-bounds caveat. Sums the `{still} still deferred at
-/// stop` count of every deferred-attach stop summary — one row per
-/// module, so the sum is exact across modules; per-receipt rows and
-/// finished-late modules contribute nothing. Still-deferred is a
-/// stop-time level, not an event count, so `repeats` never multiplies
-/// it. `None` when nothing was still deferred.
-pub(in crate::inventory_present) fn concise_deferred_pointer(gaps: &[GapView]) -> Option<String> {
-    const STILL_DEFERRED: &str = " still deferred at stop";
-    let mut total = 0u64;
-    let mut unparsable = false;
-    for gap in gaps.iter().filter(|gap| {
-        gap.subject == crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT
-    }) {
-        let Some((head, _)) = gap.reason.split_once(STILL_DEFERRED) else {
+/// One sentence for each library with hooks that were not set when the
+/// capture ended, from the stop summary of its waiting endpoints. Endpoints
+/// that belong to no listed library are one sum.
+pub(in crate::inventory_present) fn concise_unset_hook_lines(
+    presentation: &Presentation,
+) -> Vec<String> {
+    let mut of_library: std::collections::BTreeMap<ModuleId, u64> =
+        std::collections::BTreeMap::new();
+    let mut other = 0u64;
+    for gap in &presentation.gaps {
+        let Some(waiting) = still_deferred(gap) else {
             continue;
         };
-        // The count reads "({still} still ..." or "; {still} still ...":
-        // the token keeps a leading paren in the first shape.
-        match head
-            .split_whitespace()
-            .next_back()
-            .map(|count| count.trim_start_matches('('))
-            .and_then(|count| count.parse::<u64>().ok())
-        {
-            Some(still) => total = total.saturating_add(still),
-            None => unparsable = true,
+        match gap.module {
+            Some(module) => *of_library.entry(module).or_default() += waiting,
+            None => other = other.saturating_add(waiting),
         }
     }
-    if total > 0 {
-        let noun = if total == 1 { "endpoint" } else { "endpoints" };
-        Some(format!(
-            "note: {total} {noun} still deferred at stop; counted uses are lower bounds."
-        ))
-    } else if unparsable {
-        Some("note: endpoints were still deferred at stop; counted uses are lower bounds.".into())
-    } else {
-        None
+    let mut lines: Vec<String> = of_library
+        .into_iter()
+        .map(|(module, waiting)| {
+            let name = module_display_name(presentation, module);
+            let all = presentation
+                .modules
+                .iter()
+                .find(|view| view.id == module)
+                .and_then(|view| view.admission_endpoints)
+                .map(|all| all as u64);
+            match all {
+                Some(all) if waiting < all => format!(
+                    "calls of {name} were counted only in part: {waiting} of its {all} hooks were not set before the capture ended"
+                ),
+                _ => format!(
+                    "calls of {name} were not counted: its hooks were not set before the capture ended"
+                ),
+            }
+        })
+        .collect();
+    lines.sort();
+    if other > 0 {
+        let noun = if other == 1 { "endpoint" } else { "endpoints" };
+        lines.push(format!(
+            "note: {other} {noun} still deferred at stop; counted uses are lower bounds."
+        ));
     }
+    lines
+}
+
+/// The endpoints a stop summary names as still waiting: "({still} still ..."
+/// or "; {still} still ...". A level at the stop, so `repeats` does not count.
+fn still_deferred(gap: &GapView) -> Option<u64> {
+    if gap.subject != crate::discovery::engine::inventory_coordinator::DEFERRED_ATTACH_SUBJECT {
+        return None;
+    }
+    let (head, _) = gap.reason.split_once(" still deferred at stop")?;
+    let count = head.split_whitespace().next_back()?;
+    count.trim_start_matches('(').parse().ok()
 }
 
 /// One gap subject in plain words (text only; JSON keeps the stored

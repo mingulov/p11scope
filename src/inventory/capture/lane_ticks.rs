@@ -64,10 +64,8 @@ impl<L> NativeLane<L> {
     /// nothing more (the batch bound covers empty quanta, which charge
     /// zero records but still cost a shell); the backlog extend still
     /// runs when asked (it is bounded by its own tick window, not the
-    /// held bounds). Ticks take the backlog's prefix without re-sorting;
-    /// a cutoff inside a tick returns the prefix tail in facade order,
-    /// so the order can drift within one prefix until the next pass
-    /// re-sorts (`sort_drain_order` still decides every pass window).
+    /// held bounds). Ticks take the backlog's prefix without re-sorting:
+    /// what a tick leaves stays in drain order.
     /// Then one bounded INFO quantum (D1) into held INFO batches,
     /// sharing both caps: its records count in `held_records`, its
     /// shell in `held_batches`. Empty complete quanta hold nothing

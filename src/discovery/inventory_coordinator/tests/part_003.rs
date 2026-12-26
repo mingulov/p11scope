@@ -1,4 +1,3 @@
-
 #[test]
 fn prearm_mapped_requires_matching_digest() {
     // Digest negative: the same physical key (device, inode) with a
@@ -10,7 +9,8 @@ fn prearm_mapped_requires_matching_digest() {
     let mut coordinator = coordinator();
     coordinator.set_prearm_pinning(pinning);
     let summary = coordinator
-        .prearm_watch.prearm
+        .prearm_watch
+        .prearm
         .as_ref()
         .expect("pre-arm retained")
         .pins
@@ -357,6 +357,50 @@ fn count_manifest_enters_the_collector_before_shared_admission() {
         module.admission == AdmissionState::Admitted
             && module.admission_class.as_deref() == Some("operator")
     }));
+}
+
+/// What the manifest proves is there for the hooks before any process was
+/// looked at, and the first scan finds the same places, not new ones.
+#[test]
+fn count_manifest_targets_wait_for_hooks_before_the_first_scan() {
+    let fixture = CountManifestFixture::new();
+    let pid = fixture.child.0.id();
+    let mut coordinator = fixture.coordinator(Scope::Pid(pid));
+    coordinator.set_manifests(vec![fixture.manifest.clone()]);
+    coordinator.absorb_manifest_targets();
+    assert_eq!(coordinator.take_target_delta().endpoints.len(), 32);
+    coordinator
+        .scan_pass(
+            &InventoryScope::Pid(pid),
+            None,
+            &mut UnavailableImageGuard,
+            &mut ScanOnlyIdentity,
+            u64::MAX,
+            crate::discovery::caller_registry::now_ns(),
+        )
+        .unwrap();
+    coordinator.commit_batch(false).unwrap();
+    assert_eq!(coordinator.take_target_delta().endpoints.len(), 0);
+    assert_eq!(coordinator.attach_set().len(), 32);
+    assert!(coordinator.registry().modules().all(|module| {
+        module.admission == AdmissionState::Admitted
+            && module.admission_class.as_deref() == Some("operator")
+    }));
+}
+
+/// A manifest of a file that is not the one it describes sets no hook early.
+#[test]
+fn a_manifest_of_a_changed_file_sets_no_hook_before_the_scan() {
+    let fixture = CountManifestFixture::new();
+    let mut bytes = std::fs::read(&fixture.provider).unwrap();
+    bytes.push(0);
+    let changed = fixture._dir.path().join("changed.so");
+    std::fs::write(&changed, bytes).unwrap();
+    std::fs::rename(&changed, &fixture.provider).unwrap();
+    let mut coordinator = fixture.coordinator(Scope::Pid(fixture.child.0.id()));
+    coordinator.set_manifests(vec![fixture.manifest.clone()]);
+    coordinator.absorb_manifest_targets();
+    assert_eq!(coordinator.attach_set().len(), 0);
 }
 
 #[test]

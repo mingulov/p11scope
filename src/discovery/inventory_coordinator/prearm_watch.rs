@@ -284,6 +284,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
             }
         }
+        for module in absorbed.verdicts.keys() {
+            self.attach_set.put_first(module);
+        }
         self.record_absorbed(absorbed);
         self.prearm_watch.prearm_scope_start_ns = Some(scope_start_ns);
         // Plan-level refusals never reach the attach set as modules (the

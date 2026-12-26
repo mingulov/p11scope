@@ -66,6 +66,14 @@ versioned separately and are opaque, exact dispatch keys.
   could happen to any provider first seen while a scan was cut short. The
   report now names a provider whose calls are only counted, such as
   p11-kit's proxy.
+- `inventory` counts the calls of a library named with `--manifest` from the
+  start of the capture, no longer only from the end of the first scan of all
+  processes. Libraries named with `--manifest` or `--prearm-module` get their
+  probes first, then small ones in use; a very large library such as p11-kit
+  no longer keeps the others waiting, and moves on in every pass itself. The
+  text names each library whose calls were not counted, or only in part,
+  because its probes were not set before the capture ended, and says when the
+  watch of a library that was already in use began.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

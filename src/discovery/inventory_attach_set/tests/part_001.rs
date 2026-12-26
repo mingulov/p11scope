@@ -1,4 +1,3 @@
-
 fn budget(endpoints: u64) -> InventoryBudget {
     InventoryBudget::new(endpoints, endpoints * 8).unwrap()
 }
@@ -485,17 +484,44 @@ fn drain_order_small_modules_first_despite_a_heavily_mapped_giant() {
     let kit_ids: Vec<u32> = (0..6734).collect();
     let other_ids: Vec<u32> = (6904..7904).collect();
     let boundary513_ids: Vec<u32> = (8416..8929).collect();
+    let small: Vec<u32> = ids
+        .iter()
+        .copied()
+        .filter(|id| (6734..6904).contains(id) || (7904..8416).contains(id))
+        .collect();
     assert_eq!(
-        ids,
-        ykcs11_ids
-            .into_iter()
-            .chain(boundary512_ids)
-            .chain(opensc_ids)
-            .chain(kit_ids)
-            .chain(other_ids)
-            .chain(boundary513_ids)
-            .collect::<Vec<_>>(),
-        "small providers drain first (most-mapped among them, exact-512 in the small tier), then p11-kit before the other large providers"
+        small,
+        [ykcs11_ids, boundary512_ids, opensc_ids].concat(),
+        "small providers keep their order (most-mapped first, exact-512 among them)"
+    );
+    let large: Vec<u32> = ids
+        .iter()
+        .copied()
+        .filter(|id| !small.contains(id))
+        .collect();
+    let link = |object: &ObjectKey| {
+        let id = set.by_raw[object][0];
+        crate::attach::capture::multi_link_sites(set.mappers(id), None)
+    };
+    let (kit, other, last) = (link(&kit_key), link(&other_key), link(&boundary513_key));
+    assert_eq!(
+        large,
+        [
+            &kit_ids[..kit],
+            &other_ids[..other],
+            &boundary513_ids[..last],
+            &kit_ids[kit..],
+            &other_ids[other..],
+            &boundary513_ids[last..],
+        ]
+        .concat(),
+        "each large provider gets one link, then p11-kit goes before the others"
+    );
+    assert_eq!(ids[0], 6804, "a small provider leads");
+    let waited = ids.iter().position(|id| *id == 0).unwrap();
+    assert!(
+        waited <= 3 * 96,
+        "p11-kit waits for three links, not for all small providers: {waited}"
     );
 }
 

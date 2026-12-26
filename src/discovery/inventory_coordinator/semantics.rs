@@ -76,6 +76,8 @@ mod bindings;
 mod candidate;
 #[path = "semantics/joint_domain.rs"]
 mod joint_domain;
+#[path = "semantics/named_counts.rs"]
+mod named_counts;
 #[path = "semantics/ring_loss.rs"]
 mod ring_loss;
 #[path = "semantics/start_files.rs"]

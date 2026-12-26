@@ -281,10 +281,7 @@ impl<L> NativeLane<L> {
     /// merging the whole receipt into the buffer for the next pass to
     /// forward. Skips when the backlog is empty or an extend already
     /// refused (no progress possible). The backlog is the receipt's
-    /// deferred (the prefix tail) plus the untouched suffix; a cutoff
-    /// inside the tick returns the tail in facade order (admission tail,
-    /// then group-key order on Multi), so the backlog can drift from
-    /// drain order within one prefix until the next pass re-sorts it.
+    /// deferred (the prefix tail, in drain order) plus the untouched suffix.
     /// `targets` must not borrow this lane (host targets); cached ticks
     /// use [`Self::tick_extend_cached`].
     pub(super) fn tick_extend_backlog<Pin>(&mut self, targets: &dyn CaptureTargets)

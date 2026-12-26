@@ -97,6 +97,8 @@ pub(crate) struct InventoryAttachSet {
     /// Exactly one entry per endpoint (`usize::MAX` until first admitted),
     /// so bounded by the endpoint budget like `endpoints`.
     drain_hint: Vec<usize>,
+    /// The objects of the libraries the user named: their hooks come first.
+    named: BTreeSet<AttachObjectId>,
     /// `(module, refusal kind)` pairs already recorded as a gap, bounded
     /// by the endpoint budget; past the bound one overflow gap is
     /// recorded and further refusals live in module verdicts only.
@@ -138,6 +140,7 @@ impl InventoryAttachSet {
             memberships: 0,
             by_member: BTreeMap::new(),
             drain_hint: Vec::new(),
+            named: BTreeSet::new(),
             reported: BTreeSet::new(),
             reported_overflow: false,
             endpoint_refusals: 0,

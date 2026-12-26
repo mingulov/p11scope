@@ -1,4 +1,3 @@
-
 /// Keymeta Task 7 ring gate, drain half (5k zero-loss): five thousand
 /// writer-built records across token and mechanism rows flow through
 /// the bounded INFO service, decode, and join with no loss, no
@@ -115,4 +114,35 @@ fn info_drain_absorbs_five_thousand_records_without_loss() {
         observations.gaps,
         crate::inventory_provider_info::ProviderGaps::default()
     );
+}
+
+/// The kernel attach keeps the order of the attach set: the giant that was
+/// found first has the lowest object number and must not take the window.
+#[test]
+fn groups_are_attached_in_the_order_of_the_attach_set() {
+    let (_dir, set, _, mut endpoints) = fx::libraries(&[2000, 1000, 7]);
+    let (kit, kit2, sign) = (endpoints[0], endpoints[2000], endpoints[3000]);
+    set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
+    let of_endpoint: BTreeMap<u32, AttachObjectId> = endpoints
+        .iter()
+        .map(|endpoint| (endpoint.id.0, endpoint.object))
+        .collect();
+    let objects = endpoints.iter().map(|endpoint| endpoint.object);
+    let waiting = TargetDelta {
+        objects: objects.collect::<BTreeSet<_>>().into_iter().collect(),
+        endpoints,
+        ..TargetDelta::default()
+    };
+    let mut harness = Harness::multi(4096, None);
+    let window = long_window(4096);
+    let receipt = harness.extend_with_custody(waiting, &set, window, &mut || Ok(()));
+    assert_eq!(receipt.attached.len(), 3007);
+    let links: Vec<AttachObjectId> = harness
+        .group_ops()
+        .iter()
+        .map(|(_, members)| of_endpoint[&members[0]])
+        .collect();
+    let expected = [sign, kit2, kit, kit2].map(|endpoint| endpoint.object);
+    assert_eq!(links[..4], expected, "{links:?}");
+    harness.assert_group_invariants();
 }

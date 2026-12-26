@@ -287,6 +287,9 @@ pub(super) fn run_with_terminal_budget(
         // so the capture attaches them through the existing native lane.
         coordinator.absorb_prearm_plan(started_ns);
     }
+    if !manifests.is_empty() {
+        coordinator.absorb_manifest_targets();
+    }
     // F4 (review): a document with no `exact` flag still says, as a
     // scope-level gap, that /proc PIDs are not the kernel's here.
     stage_numbering_gap(&mut coordinator, &numbering);

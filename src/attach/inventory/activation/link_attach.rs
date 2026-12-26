@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/activation.rs
 
 use super::*;
+use crate::attach::ProbeSide;
 use crate::bpf_maps::map_key;
 
 pub(in crate::attach::inventory) enum InventoryAttachRequest<'a> {
@@ -253,97 +254,79 @@ pub(in crate::attach::inventory) fn attach_roots_with<I: InventoryLinkIo>(
     Ok(())
 }
 
-/// Attaches one entry whose ENDPOINT_OBJECT binding is already published:
-/// pin unchanged before, the link registered immediately, then the
-/// post-acquisition custody check and the pin unchanged after. A failure
-/// leaves any acquired link in `links`.
+/// Attaches one entry whose ENDPOINT_OBJECT binding is already published.
+/// Info endpoints link the inventory info entry; every other endpoint keeps
+/// its usage entry (spec §17.4).
 pub(in crate::attach::inventory) fn attach_published_entry_with<I: InventoryLinkIo>(
     io: &mut I,
     targets: &InventoryTargets,
     entry: &InventoryEndpoint,
     links: &mut Vec<InventoryLinked<I::Link>>,
 ) -> Result<()> {
-    let pin = targets
-        .pins
-        .get(&entry.object)
-        .context("missing Inventory target pin")?;
-    targets
-        .check_pin(entry.object)
-        .with_context(|| format!("before Inventory entry {}", entry.id))?;
-    // Keymeta Task 7 (spec §17.4): info endpoints link the
-    // inventory info entry pair; every other endpoint keeps its
-    // usage entry.
     let program = match (entry.abi, entry.info_kind) {
         (ElfAbi::Lp64, Some(_)) => "p11_info_entry_lp64",
         (ElfAbi::Ilp32, Some(_)) => "p11_info_entry_ia32",
         (ElfAbi::Lp64, None) => "p11_usage_entry_lp64",
         (ElfAbi::Ilp32, None) => "p11_usage_entry_ia32",
     };
-    let hook = pin.renewed().hook_file().clone();
-    let path = hook.path();
-    let cookie =
-        (u64::from(p11scope_ebpf_common::INVENTORY_COOKIE_TAG) << 32) | u64::from(entry.id);
-    let mut handle = io
-        .attach(InventoryAttachRequest::Entry {
-            program,
-            path: &path,
-            file_offset: entry.file_offset,
-            cookie,
-        })
-        .with_context(|| format!("attaching Inventory entry {}", entry.id))?;
-    if let Err(changed) = hook.check()
-        && io.detach(&mut handle).is_ok()
-    {
-        // The target remembers the change as well.
-        return Err(match targets.check_pin(entry.object) {
-            Err(error) => error.context(changed),
-            Ok(()) => changed.into(),
-        });
-    }
-    // Register immediately, before any other post-attach check can fail.
-    links.push(InventoryLinked {
-        target: InventoryLinkIdentity::Entry(entry.id),
-        handle,
-    });
-    if let Some(error) = io.attachment_error(&links.last().unwrap().handle) {
-        bail!(error);
-    }
-    targets
-        .check_pin(entry.object)
-        .with_context(|| format!("during Inventory entry {} attachment", entry.id))
+    attach_published_site_with(io, targets, entry, links, ProbeSide::Entry, program)
 }
 
-/// Keymeta Task 7 (spec §17.4): attaches one info return whose entry
-/// already linked: pin unchanged before, the link registered
-/// immediately, then the post-acquisition custody check and the pin
-/// unchanged after. A failure leaves any acquired link in `links`.
-/// Callers handle EMFILE (defer + named gap, the endpoint still
-/// attaches) apart from deterministic refusals (fail disclosed).
+/// Attaches one info return (spec §17.4) whose entry already linked. Callers
+/// handle EMFILE (defer + named gap, the endpoint still attaches) apart from
+/// deterministic refusals (fail disclosed).
 pub(in crate::attach::inventory) fn attach_published_return_with<I: InventoryLinkIo>(
     io: &mut I,
     targets: &InventoryTargets,
     entry: &InventoryEndpoint,
     links: &mut Vec<InventoryLinked<I::Link>>,
 ) -> Result<()> {
+    let program = "p11_info_return";
+    attach_published_site_with(io, targets, entry, links, ProbeSide::Return, program)
+}
+
+/// One link at an endpoint's site: pin unchanged before, the link registered
+/// immediately, then the post-acquisition custody check and the pin unchanged
+/// after. A failure leaves any acquired link in `links`.
+fn attach_published_site_with<I: InventoryLinkIo>(
+    io: &mut I,
+    targets: &InventoryTargets,
+    entry: &InventoryEndpoint,
+    links: &mut Vec<InventoryLinked<I::Link>>,
+    side: ProbeSide,
+    program: &'static str,
+) -> Result<()> {
+    let noun = match side {
+        ProbeSide::Entry => "entry",
+        ProbeSide::Return => "return",
+    };
     let pin = targets
         .pins
         .get(&entry.object)
         .context("missing Inventory target pin")?;
     targets
         .check_pin(entry.object)
-        .with_context(|| format!("before Inventory return {}", entry.id))?;
+        .with_context(|| format!("before Inventory {noun} {}", entry.id))?;
     let hook = pin.renewed().hook_file().clone();
     let path = hook.path();
     let cookie =
         (u64::from(p11scope_ebpf_common::INVENTORY_COOKIE_TAG) << 32) | u64::from(entry.id);
     let mut handle = io
-        .attach(InventoryAttachRequest::Return {
-            program: "p11_info_return",
-            path: &path,
-            file_offset: entry.file_offset,
-            cookie,
+        .attach(match side {
+            ProbeSide::Entry => InventoryAttachRequest::Entry {
+                program,
+                path: &path,
+                file_offset: entry.file_offset,
+                cookie,
+            },
+            ProbeSide::Return => InventoryAttachRequest::Return {
+                program,
+                path: &path,
+                file_offset: entry.file_offset,
+                cookie,
+            },
         })
-        .with_context(|| format!("attaching Inventory return {}", entry.id))?;
+        .with_context(|| format!("attaching Inventory {noun} {}", entry.id))?;
     if let Err(changed) = hook.check()
         && io.detach(&mut handle).is_ok()
     {
@@ -354,16 +337,17 @@ pub(in crate::attach::inventory) fn attach_published_return_with<I: InventoryLin
         });
     }
     // Register immediately, before any other post-attach check can fail.
-    links.push(InventoryLinked {
-        target: InventoryLinkIdentity::Return(entry.id),
-        handle,
-    });
+    let target = match side {
+        ProbeSide::Entry => InventoryLinkIdentity::Entry(entry.id),
+        ProbeSide::Return => InventoryLinkIdentity::Return(entry.id),
+    };
+    links.push(InventoryLinked { target, handle });
     if let Some(error) = io.attachment_error(&links.last().unwrap().handle) {
         bail!(error);
     }
     targets
         .check_pin(entry.object)
-        .with_context(|| format!("during Inventory return {} attachment", entry.id))
+        .with_context(|| format!("during Inventory {noun} {} attachment", entry.id))
 }
 
 pub(super) fn stop_inventory_links_with<I: InventoryLinkIo>(
@@ -449,6 +433,74 @@ impl AyaInventoryLinkIo<'_> {
             },
         })
     }
+
+    /// One uprobe-multi or uretprobe-multi group (see
+    /// [`InventoryLinkIo::attach_entry_group`]).
+    fn attach_group_side(
+        &mut self,
+        request: InventoryGroupRequest<'_>,
+        side: ProbeSide,
+    ) -> std::result::Result<InventoryGroupAttach<KernelInventoryLink>, BisectHalt> {
+        use std::os::fd::{AsFd as _, AsRawFd as _};
+        let InventoryGroupRequest {
+            program,
+            path,
+            sites,
+        } = request;
+        // Both sides' group programs are loaded for uprobe-multi; a missing or
+        // unloaded one refuses every site, never the backend.
+        let prog_fd = (|| -> Result<std::os::fd::RawFd> {
+            let probe: &mut UProbe = self
+                .ebpf
+                .program_mut(program)
+                .context(program)?
+                .try_into()?;
+            Ok(probe.fd()?.as_fd().as_raw_fd())
+        })();
+        let prog_fd = match prog_fd {
+            Ok(fd) => fd,
+            Err(error) => {
+                return Ok(InventoryGroupAttach {
+                    links: Vec::new(),
+                    refused: (0..sites.len())
+                        .map(|index| {
+                            (
+                                index,
+                                std::io::Error::other(format!("Inventory {program}: {error:#}")),
+                            )
+                        })
+                        .collect(),
+                });
+            }
+        };
+        // System scope: pid 0, every process. PID scope: the target, so the
+        // kernel filter (proven to cover every thread before `prepare`
+        // admitted Multi) keeps the breakpoint and the program out of
+        // every other process, including one that reuses the PID; the
+        // in-BPF PID_FILTER guard in `scope_auth` stays as a second check.
+        // One rule with the classic session (`multi_link_pid`).
+        let pid = crate::attach::multi_link_pid(self.entry_scope);
+        let is_return = side == ProbeSide::Return;
+        let (links, refused) = scopekit_uprobe_multi::bisect_attach_counted(
+            &mut |slice| {
+                let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
+                scopekit_uprobe_multi::attach_group(
+                    prog_fd, pid, path, &offsets, &cookies, is_return,
+                )
+            },
+            sites,
+        )?;
+        Ok(InventoryGroupAttach {
+            links: links
+                .into_iter()
+                .map(|fd| KernelInventoryLink::Fds(vec![InventoryFd::Multi(fd)]))
+                .collect(),
+            refused: refused
+                .into_iter()
+                .map(|site| (site.index, site.error))
+                .collect(),
+        })
+    }
 }
 
 impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
@@ -486,23 +538,15 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
                     },
                 })
             }
+            // The program's ELF section makes a return a uretprobe; both
+            // attach the same way, at the same site and cookie.
             InventoryAttachRequest::Entry {
                 program,
                 path,
                 file_offset,
                 cookie,
-            } => Self::attach_uprobe(
-                self.ebpf,
-                program,
-                path,
-                file_offset,
-                cookie,
-                self.entry_scope,
-            ),
-            // Keymeta Task 7 (spec §17.4): the info return attaches
-            // exactly like an entry (the ELF section makes it a
-            // uretprobe), at the same site and cookie.
-            InventoryAttachRequest::Return {
+            }
+            | InventoryAttachRequest::Return {
                 program,
                 path,
                 file_offset,
@@ -550,143 +594,18 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
         &mut self,
         request: InventoryGroupRequest<'_>,
     ) -> std::result::Result<InventoryGroupAttach<Self::Link>, BisectHalt> {
-        use std::os::fd::{AsFd as _, AsRawFd as _};
-        let InventoryGroupRequest {
-            program,
-            path,
-            sites,
-        } = request;
-        // The program was loaded for uprobe-multi (`load_multi`); a missing
-        // or unloaded program refuses every site, never the backend.
-        let prog_fd = (|| -> Result<std::os::fd::RawFd> {
-            let probe: &mut UProbe = self
-                .ebpf
-                .program_mut(program)
-                .context(program)?
-                .try_into()?;
-            Ok(probe.fd()?.as_fd().as_raw_fd())
-        })();
-        let prog_fd = match prog_fd {
-            Ok(fd) => fd,
-            Err(error) => {
-                return Ok(InventoryGroupAttach {
-                    links: Vec::new(),
-                    refused: (0..sites.len())
-                        .map(|index| {
-                            (
-                                index,
-                                std::io::Error::other(format!("Inventory {program}: {error:#}")),
-                            )
-                        })
-                        .collect(),
-                });
-            }
-        };
-        // System scope: pid 0, every process. PID scope: the target, so the
-        // kernel filter (proven to cover every thread before `prepare`
-        // admitted Multi) keeps the breakpoint and the program out of
-        // every other process, including one that reuses the PID; the
-        // in-BPF PID_FILTER guard in `scope_auth` stays as a second check.
-        // One rule with the classic session (`multi_link_pid`).
-        let pid = crate::attach::multi_link_pid(self.entry_scope);
-        let (links, refused) = scopekit_uprobe_multi::bisect_attach_counted(
-            &mut |slice| {
-                let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
-                scopekit_uprobe_multi::attach_group(prog_fd, pid, path, &offsets, &cookies, false)
-            },
-            sites,
-        )?;
-        Ok(InventoryGroupAttach {
-            links: links
-                .into_iter()
-                .map(|fd| KernelInventoryLink::Fds(vec![InventoryFd::Multi(fd)]))
-                .collect(),
-            refused: refused
-                .into_iter()
-                .map(|site| (site.index, site.error))
-                .collect(),
-        })
+        self.attach_group_side(request, ProbeSide::Entry)
     }
 
     fn attach_return_group(
         &mut self,
         request: InventoryGroupRequest<'_>,
     ) -> std::result::Result<InventoryGroupAttach<Self::Link>, BisectHalt> {
-        use std::os::fd::{AsFd as _, AsRawFd as _};
-        let InventoryGroupRequest {
-            program,
-            path,
-            sites,
-        } = request;
-        // The return program was loaded plainly; a missing or
-        // unloaded program refuses every site, never the backend.
-        let prog_fd = (|| -> Result<std::os::fd::RawFd> {
-            let probe: &mut UProbe = self
-                .ebpf
-                .program_mut(program)
-                .context(program)?
-                .try_into()?;
-            Ok(probe.fd()?.as_fd().as_raw_fd())
-        })();
-        let prog_fd = match prog_fd {
-            Ok(fd) => fd,
-            Err(error) => {
-                return Ok(InventoryGroupAttach {
-                    links: Vec::new(),
-                    refused: (0..sites.len())
-                        .map(|index| {
-                            (
-                                index,
-                                std::io::Error::other(format!("Inventory {program}: {error:#}")),
-                            )
-                        })
-                        .collect(),
-                });
-            }
-        };
-        let pid = crate::attach::multi_link_pid(self.entry_scope);
-        let (links, refused) = scopekit_uprobe_multi::bisect_attach_counted(
-            &mut |slice| {
-                let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
-                scopekit_uprobe_multi::attach_group(prog_fd, pid, path, &offsets, &cookies, true)
-            },
-            sites,
-        )?;
-        Ok(InventoryGroupAttach {
-            links: links
-                .into_iter()
-                .map(|fd| KernelInventoryLink::Fds(vec![InventoryFd::Multi(fd)]))
-                .collect(),
-            refused: refused
-                .into_iter()
-                .map(|site| (site.index, site.error))
-                .collect(),
-        })
+        self.attach_group_side(request, ProbeSide::Return)
     }
 
     fn publish_info_kind(&mut self, endpoint: u32, kind: u8) -> Result<()> {
-        struct MapIo<'b> {
-            ebpf: &'b mut Ebpf,
-        }
-        impl super::super::InfoKindIo for MapIo<'_> {
-            fn read_kind(&mut self, endpoint: u32) -> Result<u64> {
-                let map: Array<_, u64> = Array::try_from(
-                    self.ebpf
-                        .map(map_key!("INFO_KIND"))
-                        .context("INFO_KIND map")?,
-                )?;
-                Ok(map.get(&endpoint, 0)?)
-            }
-            fn write_kind(&mut self, endpoint: u32, value: u64) -> Result<()> {
-                let mut map: Array<_, u64> = Array::try_from(
-                    self.ebpf
-                        .map_mut(map_key!("INFO_KIND"))
-                        .context("INFO_KIND map")?,
-                )?;
-                Ok(map.set(endpoint, value, 0)?)
-            }
-        }
-        super::super::publish_info_kind_with(&mut MapIo { ebpf: self.ebpf }, endpoint, kind)
+        super::super::publish_info_kind_with(&mut InfoKindMap(self.ebpf), endpoint, kind)
     }
 
     fn revoke_info_kind(
@@ -696,33 +615,32 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
         deadline: Instant,
         now: &mut dyn FnMut() -> Instant,
     ) -> Result<super::super::RevokeStepOutcome> {
-        struct MapIo<'b> {
-            ebpf: &'b mut Ebpf,
-        }
-        impl super::super::InfoKindIo for MapIo<'_> {
-            fn read_kind(&mut self, endpoint: u32) -> Result<u64> {
-                let map: Array<_, u64> = Array::try_from(
-                    self.ebpf
-                        .map(map_key!("INFO_KIND"))
-                        .context("INFO_KIND map")?,
-                )?;
-                Ok(map.get(&endpoint, 0)?)
-            }
-            fn write_kind(&mut self, endpoint: u32, value: u64) -> Result<()> {
-                let mut map: Array<_, u64> = Array::try_from(
-                    self.ebpf
-                        .map_mut(map_key!("INFO_KIND"))
-                        .context("INFO_KIND map")?,
-                )?;
-                Ok(map.set(endpoint, value, 0)?)
-            }
-        }
         super::super::revoke_info_kind_step(
-            &mut MapIo { ebpf: self.ebpf },
+            &mut InfoKindMap(self.ebpf),
             endpoint,
             resume,
             deadline,
             now,
         )
+    }
+}
+
+/// The loaded object's INFO_KIND map.
+struct InfoKindMap<'a>(&'a mut Ebpf);
+
+impl super::super::InfoKindIo for InfoKindMap<'_> {
+    fn read_kind(&mut self, endpoint: u32) -> Result<u64> {
+        let map: Array<_, u64> =
+            Array::try_from(self.0.map(map_key!("INFO_KIND")).context("INFO_KIND map")?)?;
+        Ok(map.get(&endpoint, 0)?)
+    }
+
+    fn write_kind(&mut self, endpoint: u32, value: u64) -> Result<()> {
+        let mut map: Array<_, u64> = Array::try_from(
+            self.0
+                .map_mut(map_key!("INFO_KIND"))
+                .context("INFO_KIND map")?,
+        )?;
+        Ok(map.set(endpoint, value, 0)?)
     }
 }

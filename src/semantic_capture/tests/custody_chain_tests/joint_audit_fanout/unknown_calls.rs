@@ -81,6 +81,26 @@ impl HandleScene {
             .sum()
     }
 
+    /// Uses told with a key that is not the old one.
+    fn uses_of_a_new_key(&self) -> u64 {
+        let registry = self.machine.scene.real.scene.coordinator.registry();
+        let rows = registry.keyuse_for_test().aggregates().iter();
+        rows.filter(|(key, _)| key.object != self.old_key)
+            .map(|(_, row)| row.started)
+            .sum()
+    }
+
+    /// The lane of this fixture has no capture of its own, so the request for
+    /// a new history is carried to the capture here, as a running lane does.
+    fn carry_the_request(&mut self) {
+        let real = &mut self.machine.scene.real;
+        let asked = real.lane.reseed_rearm_calls_for_test();
+        if let Some(image) = asked.last().copied() {
+            let capture = &mut real.h0.0.borrow_mut().capture;
+            capture.rearm_image_for_reseed(image);
+        }
+    }
+
     /// Reads what was pushed, `own` calls of this process, together with a
     /// call of another process that stays unsettled in this batch. The batch
     /// must end, so that the next one can settle that call.
@@ -230,6 +250,34 @@ fn an_unknown_call_that_waited_closes_the_old_key() {
         scene.unknown(name);
         scene.unknown("C_WrapKeyAuthenticated");
     });
+}
+
+/// A program that only goes on with its handle gets a key again: another one,
+/// because nobody knows whether the handle still names the old object.
+#[test]
+fn a_later_use_gets_a_key_again() {
+    for name in FREES_HANDLES {
+        let mut scene = Box::new(HandleScene::new());
+        scene.unknown(name);
+        scene.commit();
+        assert_eq!(scene.mode(), FeedMode::S1Only, "{name}");
+        let passes = (1..=8).find(|_| {
+            scene.carry_the_request();
+            scene.known("C_SignInit");
+            scene.commit();
+            scene.uses_of_a_new_key() > 0
+        });
+        assert!(
+            passes.is_some_and(|passes| passes <= 3),
+            "{name}: a key again after {passes:?} passes"
+        );
+        assert_eq!(scene.mode(), FeedMode::Joint, "{name}");
+        assert_eq!(scene.uses_of_old_key(), 1, "{name}");
+        let told = scene.uses_of_a_new_key();
+        scene.known("C_SignInit");
+        scene.commit();
+        assert_eq!(scene.uses_of_a_new_key(), told + 1, "{name}: and keeps it");
+    }
 }
 
 /// Another process has a call whose state is not settled yet, so the batch

@@ -587,59 +587,77 @@ fn joint_machine_same_incarnation_native_refusal_retains_s1_history() {
     // never a whole-section ending.
     assert_eq!(observations.status, ObsStatus::Partial);
 
-    for (sequences, count) in [([5, 6], 6), ([7, 8], 8)] {
-        for sequence in sequences {
-            scene.scene.push(pid, 0, "C_SignInit", sequence);
-        }
-        scene.machine.begin_commit(true).unwrap();
-        reach_any(&mut scene, &["Births"]);
-        let coordinator = &scene.scene.real.scene.coordinator;
-        let prepared = coordinator.prepared_semantic_batch().unwrap();
-        assert_eq!(prepared.admissions().count(), 2);
-        for input in prepared.admissions() {
-            assert!(
-                proof.matches_admitted(input),
-                "actual same-key S1Only original"
-            );
-            assert!(input.joint_resource_origin().is_some());
-            assert!(coordinator.registry().admitted_feed_is_s1only(input));
-        }
-        reach_any(&mut scene, &["Audited"]);
-        let audit = scene.machine.diagnostic_audit_for_test().unwrap();
-        assert_eq!(audit.0, Some(JournalGap::DomainTainted));
-        scene.published_labeled("same-incarnation-s1only-history", None);
-        assert!(matches!(
-            scene.poll_commit(0).unwrap(),
-            JointCommitProgress::Published(_)
-        ));
-        let coordinator = &scene.scene.real.scene.coordinator;
-        let registry = coordinator.registry();
-        let history = registry.joint_history_targets().collect::<Vec<_>>();
-        assert_eq!(history.len(), 1);
-        assert_eq!(history[0].0.id(), target.id());
-        assert!(history[0].0.bootstrap() == target.bootstrap());
-        assert_eq!(history[0].1, FeedMode::S1Only);
-        let records = registry.instance_semantic_edges().collect::<Vec<_>>();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].api_returns, Some(count));
-        assert_eq!(registry.joint_feeds(), 0);
-        // The fail-once native fault may recover through a later
-        // rebirth; the point stands either way: the S1 history above
-        // is retained and no Joint feed resumes.
-        assert!(
-            coordinator
-                .joint_capture()
-                .adapter()
-                .proof_refused_for_test(proof)
-        );
-        let observations = registry.joint_observations(registry.published_revision());
-        eprintln!(
-            "same_incarnation s1only_subject audit={audit:?} observation={:?}/{}",
-            observations.status, observations.reason
-        );
-        assert_eq!(observations.status, ObsStatus::Partial);
-        scene.scene.assert_claims(&[]);
+    for sequence in [5, 6] {
+        scene.scene.push(pid, 0, "C_SignInit", sequence);
     }
+    scene.machine.begin_commit(true).unwrap();
+    reach_any(&mut scene, &["Births"]);
+    let coordinator = &scene.scene.real.scene.coordinator;
+    let prepared = coordinator.prepared_semantic_batch().unwrap();
+    assert_eq!(prepared.admissions().count(), 2);
+    for input in prepared.admissions() {
+        assert!(
+            proof.matches_admitted(input),
+            "actual same-key S1Only original"
+        );
+        assert!(input.joint_resource_origin().is_some());
+        assert!(coordinator.registry().admitted_feed_is_s1only(input));
+    }
+    reach_any(&mut scene, &["Audited"]);
+    let audit = scene.machine.diagnostic_audit_for_test().unwrap();
+    assert_eq!(audit.0, Some(JournalGap::DomainTainted));
+    scene.published_labeled("same-incarnation-s1only-history", None);
+    assert!(matches!(
+        scene.poll_commit(0).unwrap(),
+        JointCommitProgress::Published(_)
+    ));
+    let coordinator = &scene.scene.real.scene.coordinator;
+    let registry = coordinator.registry();
+    let history = registry.joint_history_targets().collect::<Vec<_>>();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].0.id(), target.id());
+    assert!(history[0].0.bootstrap() == target.bootstrap());
+    assert_eq!(history[0].1, FeedMode::S1Only);
+    let records = registry.instance_semantic_edges().collect::<Vec<_>>();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].api_returns, Some(6));
+    assert_eq!(registry.joint_feeds(), 0);
+    assert!(
+        coordinator
+            .joint_capture()
+            .adapter()
+            .proof_refused_for_test(proof)
+    );
+    let observations = registry.joint_observations(registry.published_revision());
+    eprintln!(
+        "same_incarnation s1only_subject audit={audit:?} observation={:?}/{}",
+        observations.status, observations.reason
+    );
+    assert_eq!(observations.status, ObsStatus::Partial);
+    scene.scene.assert_claims(&[]);
+
+    // The fail-once native fault is over: the next calls begin another
+    // history. The refused one stays refused.
+    for sequence in [7, 8] {
+        scene.scene.push(pid, 0, "C_SignInit", sequence);
+    }
+    scene.machine.begin_commit(true).unwrap();
+    scene.published_labeled("same-incarnation-successor", None);
+    let coordinator = &scene.scene.real.scene.coordinator;
+    let registry = coordinator.registry();
+    let targets = registry.joint_feed_targets().collect::<Vec<_>>();
+    assert_eq!(targets.len(), 1, "the program gets its keys back");
+    let successor = targets[0].bootstrap().proof();
+    assert!(successor.reseed_supersedes(&proof));
+    assert!(
+        coordinator
+            .joint_capture()
+            .adapter()
+            .proof_refused_for_test(proof)
+    );
+    let records = registry.instance_semantic_edges().collect::<Vec<_>>();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].api_returns, Some(8));
 }
 
 fn add_initial_machine_image(scene: &mut MachineScene, pid: u32, image: ImageIdentity) {

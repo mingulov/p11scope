@@ -269,15 +269,25 @@ impl JournalAdapter {
     /// never reseeds — the shed-then-bind refusal without a lift stays.
     /// Untracked images never reseed.
     pub(crate) fn novelty_broken_reseed_eligible(&self, image: (u64, u64)) -> bool {
+        self.history_begins_by(image, self.stream.voided_through())
+    }
+
+    /// The same for the successor of a history that ended without a void:
+    /// what came before is behind the fence of that end. Without this, a
+    /// program started under the capture would never get another history.
+    pub(crate) fn successor_reseed_eligible(&self, proof: &JournalDomainProof) -> bool {
+        self.inherited_fallback_fence(proof.key)
+            .is_some_and(|fence| self.history_begins_by((proof.key.cookie, proof.key.exec), fence))
+    }
+
+    fn history_begins_by(&self, image: (u64, u64), fence: u64) -> bool {
         if self.image_taint_blocks(image, self.stream.voided_through()) {
             return false;
         }
         let Some(sighting) = self.domains.sightings().get(&image) else {
             return false;
         };
-        sighting
-            .first_affecting
-            .is_none_or(|at| at <= self.stream.voided_through())
+        sighting.first_affecting.is_none_or(|at| at <= fence)
     }
 
     /// Promote one image's taint to permanent for independent

@@ -504,7 +504,8 @@ impl SemanticCapture {
                         || adapter.novelty_broken_reseed_eligible((
                             image.task_cookie,
                             image.exec_id,
-                        ))) =>
+                        ))
+                        || adapter.successor_reseed_eligible(proof)) =>
             {
                 // Shed-then-bind (browser-bootstrap) or void reseed: a
                 // fresh exec whose READY marker verified above, but whose
@@ -515,7 +516,9 @@ impl SemanticCapture {
                 // cut instead; pre-cut history stays first-observed /
                 // not attributed. Only lifted or first-affecting-fenced
                 // images fall back; unfenced sheds without a lift,
-                // absences and contradiction taints keep refusing. The
+                // absences and contradiction taints keep refusing. A
+                // successor of a history that ended without a void has its
+                // past behind the fence of that end. The
                 // fallback birth's seal still refuses staged history
                 // the cut does not cover, so a post-void call staged
                 // before the cut cannot certify through the fallback.

@@ -3564,6 +3564,10 @@ They are superseded by this entry and remain in the Git history of this file.
 - A call whose start was not seen could hold up the key tracking for 6 seconds
   while a call of another process was not settled yet, and the calls beside it
   lost their keys; 0.8.2 can do so too.
+- With `--key-operations`, a program that was started during the capture never
+  got its keys back once its key tracking had ended for good; the later uses
+  stood without a key. It now gets a new history like any other program. 0.8.2
+  has this fault too.
 - When a capture stopped with many calls still unread, only the first part of
   them was reported in detail and the rest as one number, although the stop had
   time left. They are now read in detail until that time is over; the stop does

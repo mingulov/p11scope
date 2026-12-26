@@ -393,3 +393,21 @@ fn a_scan_that_finds_no_user_lets_the_hooks_go() {
     assert!(engine.carried_rows_would_drop());
     assert!(engine.refresh_queue.is_empty(), "nobody is asked again");
 }
+
+/// The look at who still maps a file has a time limit. When it runs out nothing
+/// is proven, so the hooks stay, and a later tick looks again.
+#[test]
+fn a_look_that_runs_out_of_time_keeps_the_hooks_until_the_next_one() {
+    use crate::discovery::engine::rewritten_files::maps_time;
+
+    let (mut engine, _) = fix3_seed_carrier(933);
+    let me = std::process::id();
+    let view = ProcessView::open(engine.allocate_view_id().unwrap(), me).unwrap();
+    engine.view_table.views.push(view);
+
+    let time = maps_time::of_this_test();
+    maps_time::set(std::time::Duration::ZERO);
+    assert!(!engine.carried_rows_would_drop(), "its maps were not read");
+    maps_time::set(time);
+    assert!(engine.carried_rows_would_drop(), "nobody maps the file");
+}

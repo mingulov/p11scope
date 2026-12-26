@@ -6,7 +6,7 @@
 //! opened the file is scanned until its table was read.
 
 use super::*;
-use crate::discovery::engine::rewritten_files::{MAPS_TIME, pin_maps};
+use crate::discovery::engine::rewritten_files::{maps_deadline, pin_maps};
 
 const SECOND: u64 = 1_000_000_000;
 const LONGEST_PAUSE: u64 = 60 * SECOND;
@@ -316,7 +316,7 @@ impl Engine {
         due.sort_unstable();
         let mut scans = MAX_POLLING_RESCANS;
         let mut looks = LOOKS_PER_TICK;
-        let deadline = crate::clock::now() + MAPS_TIME;
+        let deadline = maps_deadline();
         for (_, key) in due {
             match self.settle_read_table(key) {
                 None => {}

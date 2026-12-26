@@ -5,7 +5,7 @@
 //! next scan. The hooks stay until the maps of every process were read.
 
 use super::*;
-use crate::discovery::engine::rewritten_files::{MAPS_TIME, read_maps_of};
+use crate::discovery::engine::rewritten_files::{maps_deadline, read_maps_of};
 
 /// The processes that were looked at for the files in `objects`.
 #[derive(Debug, Default)]
@@ -132,7 +132,7 @@ impl Engine {
             .filter(|module| self.carried.users.objects.contains(&module.object))
             .map(|module| module.scanned.key.inode)
             .collect();
-        let deadline = crate::clock::now() + MAPS_TIME;
+        let deadline = maps_deadline();
         let mut found = Vec::new();
         for view in self.view_table.views() {
             let users = &self.carried.users;

@@ -22,8 +22,8 @@ fn pause_after(readings: u32) -> u64 {
 }
 
 /// For all maps that one tick reads to see who still has a file.
-pub(in crate::discovery::engine) const MAPS_TIME: std::time::Duration =
-    std::time::Duration::from_millis(100);
+#[cfg(not(test))]
+const MAPS_TIME: std::time::Duration = std::time::Duration::from_millis(100);
 const MAPS_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Default)]
@@ -82,6 +82,35 @@ impl RewrittenFile {
         self.asked = false;
         self.proved = false;
         self.views.clear();
+    }
+}
+
+/// When the readings of maps that start now give up.
+pub(in crate::discovery::engine) fn maps_deadline() -> std::time::Instant {
+    #[cfg(not(test))]
+    let time = MAPS_TIME;
+    #[cfg(test)]
+    let time = maps_time::of_this_test();
+    crate::clock::now() + time
+}
+
+/// In a test [`MAPS_TIME`] does not run out: on a busy machine one look would
+/// fail now and then, and hooks that the test expects to go would stay. A test
+/// of the limit sets it.
+#[cfg(test)]
+pub(in crate::discovery::engine) mod maps_time {
+    use std::{cell::Cell, time::Duration};
+
+    thread_local! {
+        static TIME: Cell<Duration> = const { Cell::new(Duration::from_secs(3600)) };
+    }
+
+    pub(in crate::discovery::engine) fn of_this_test() -> Duration {
+        TIME.get()
+    }
+
+    pub(in crate::discovery::engine) fn set(time: Duration) {
+        TIME.set(time);
     }
 }
 
@@ -333,7 +362,7 @@ impl Engine {
             .filter(|(_, file)| file.due.is_some_and(|due| due <= now))
             .map(|(key, _)| *key)
             .collect();
-        let deadline = crate::clock::now() + MAPS_TIME;
+        let deadline = maps_deadline();
         for key in due {
             if self.rewritten_files.files[&key].asked {
                 let users = if self.has_hooks_in_its_new_bytes(key) {

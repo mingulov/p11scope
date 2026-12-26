@@ -579,6 +579,39 @@ fn calls_of_an_ended_program_are_read_from_the_total_of_its_library() {
     assert_eq!(key_operation_calls(&report, 7, 41), (25486, 8529));
 }
 
+/// A report of one library whose ended programs are folded into one total.
+#[cfg(test)]
+fn ended_programs(processes: &[u32]) -> serde_json::Value {
+    let identities: Vec<_> = processes
+        .iter()
+        .map(|pid| serde_json::json!({ "pid": pid }))
+        .collect();
+    serde_json::json!({
+        "callers": [],
+        "semantic_edges": [],
+        "modules": [{
+            "id": "m0",
+            "identity": { "inode": 7 },
+            "departed_use": {
+                "identities": identities,
+                "identities_dropped": 0,
+                "mechanisms": [{ "last_seen_ns": 5 }, { "last_seen_ns": 9 }],
+            },
+        }],
+    })
+}
+
+#[test]
+fn mechanisms_of_an_ended_program_are_read_from_the_total_of_its_library() {
+    assert_eq!(mechanism_use(&ended_programs(&[41]), 7), vec![(41, 9)]);
+}
+
+#[test]
+#[should_panic(expected = "cannot say when each last used a mechanism")]
+fn the_total_of_two_ended_programs_gives_no_time_for_either() {
+    mechanism_use(&ended_programs(&[41, 42]), 7);
+}
+
 /// A report of one library with one row of key operations.
 #[cfg(test)]
 fn one_row_of(process: u32) -> serde_json::Value {
@@ -808,16 +841,34 @@ pub(super) fn print_waits(report: &serde_json::Value) {
 /// each last used a mechanism.
 pub(super) fn mechanism_use(report: &serde_json::Value, inode: u64) -> Vec<(u32, u64)> {
     let module = module(report, inode);
-    list(report, "semantic_edges")
+    let mut told: Vec<(u32, u64)> = list(report, "semantic_edges")
         .iter()
         .filter(|edge| edge["module"] == module["id"] && edge["mechanisms"].is_array())
         .map(|edge| {
-            let last = list(edge, "mechanisms")
-                .iter()
-                .filter_map(|mechanism| mechanism["last_seen_ns"].as_u64())
-                .max()
-                .unwrap_or(0);
+            let last = last_seen(list(edge, "mechanisms"));
             (process_of(report, &edge["caller"]), last)
         })
-        .collect()
+        .collect();
+    // The row of a program that ended may be folded into its library.
+    let departed = &module["departed_use"];
+    let ended = departed["mechanisms"].as_array();
+    if let Some(mechanisms) = ended.filter(|mechanisms| !mechanisms.is_empty()) {
+        let processes = list(departed, "identities");
+        assert!(
+            processes.len() == 1 && number(&departed["identities_dropped"], "dropped") == 0,
+            "the total of several ended programs has one set of times for all of them, \
+             so it cannot say when each last used a mechanism: {departed}"
+        );
+        let process = number(&processes[0]["pid"], "pid") as u32;
+        told.push((process, last_seen(mechanisms)));
+    }
+    told
+}
+
+fn last_seen(mechanisms: &[serde_json::Value]) -> u64 {
+    mechanisms
+        .iter()
+        .filter_map(|mechanism| mechanism["last_seen_ns"].as_u64())
+        .max()
+        .unwrap_or(0)
 }

@@ -180,6 +180,9 @@ jobs:
           mkdir -p "$out/bin"
           cp -p "$lib" "$out/lib-tests"
           cp -p target/debug/p11scope target/debug/p11scope-discover "$out/bin/"
+          # One pause cell judges times that only the release program keeps.
+          cargo +"$toolchain" build --locked --offline --release -p p11scope
+          cp -p target/release/p11scope "$out/bin/p11scope-release"
           # The curated list verifies itself against the binary's own
           # ignored-test list and fails on drift.
           scripts/run-privileged-lib-tests.sh --list "$out/lib-tests" >"$out/list.txt"
@@ -204,7 +207,7 @@ jobs:
             default) test "$count" -eq "$declared" ;;
             long|all) test "$count" -eq $((declared + long_declared)) ;;
           esac
-          (cd "$out" && sha256sum lib-tests bin/p11scope bin/p11scope-discover selectors.txt >SHA256SUMS)
+          (cd "$out" && sha256sum lib-tests bin/p11scope bin/p11scope-discover bin/p11scope-release selectors.txt >SHA256SUMS)
           cat "$out/SHA256SUMS"
       - name: Prove the default object carries no gate
         shell: bash

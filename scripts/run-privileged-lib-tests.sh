@@ -66,6 +66,10 @@
 #     already-set directory (a controller-delivered verified prebuilt)
 #     is used as is and nothing is rebuilt. Without cc or python3
 #     those cells SKIP with a reason instead of failing.
+#   P11SCOPE_E2E_RELEASE_OBSERVER: the p11scope of `cargo build --release`,
+#     passed through sudo env by the caller; the short-proxy pause cell drives
+#     it, since the unoptimised program can miss a pause's half second. The
+#     cell fails naming the variable when it is unset.
 #   P11SCOPE_GETTER_STATIC_APP: an already-set path (a
 #     controller-delivered prebuilt `cc -static` build of the static
 #     getter fixture for hosts without libc.a) is forwarded to exactly

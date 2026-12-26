@@ -192,13 +192,6 @@ int main(void) {
         (prepared.expect("prepared before the run"), outcome, document)
     }
 
-    fn run_built(
-        dir: &std::path::Path,
-        program: std::path::PathBuf,
-    ) -> (crate::run::OwnedRunOutcome, serde_json::Value) {
-        run_prepared(dir, program, || ())
-    }
-
     fn run_prepared(
         dir: &std::path::Path,
         program: std::path::PathBuf,

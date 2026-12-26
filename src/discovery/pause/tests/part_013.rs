@@ -267,6 +267,32 @@ int main(void) {
         )
     }
 
+    /// The release program under test. A pause gives the stopped program half
+    /// a second for each step; the unoptimised program that cargo builds for
+    /// tests can need more than that to read what the proxy loads.
+    fn release_observer() -> std::path::PathBuf {
+        std::env::var_os("P11SCOPE_E2E_RELEASE_OBSERVER")
+            .expect("set P11SCOPE_E2E_RELEASE_OBSERVER to p11scope of `cargo build --release`")
+            .into()
+    }
+
+    /// `run` of the release program over `program`: its report.
+    fn run_released(dir: &std::path::Path, program: &std::path::Path) -> serde_json::Value {
+        let report = dir.join("report.json");
+        let run = std::process::Command::new(release_observer())
+            .args(["run", "--duration", "60s", "-o"])
+            .arg(&report)
+            .arg("--")
+            .arg(program)
+            .output()
+            .expect("the release program runs");
+        let said = String::from_utf8_lossy(&run.stderr);
+        eprintln!("{said}");
+        assert!(run.status.success(), "the run failed: {}", run.status);
+        let text = std::fs::read(&report).expect("report exists");
+        serde_json::from_slice(&text).expect("valid JSON")
+    }
+
     /// p11-kit's shape, used by a short program: the getter loads eight
     /// modules, about 24 stops, and hands out a table that exists only in
     /// memory. The program is still held when the getter returns, so the
@@ -276,11 +302,10 @@ int main(void) {
     #[test]
     #[ignore = "privileged: a short program calls a proxy whose getter loads eight providers, and each call is counted (root, BPF, cc)"]
     fn privileged_pause_short_proxy_calls_are_all_counted_lp64() {
-        let _signal_guard = crate::run::ActualSignalTestGuard::hold();
         let dir = wrapper_work_dir("short-proxy");
         let proxy = build_proxy(&dir, 8);
         let program = build_child_of("short-proxy", &dir, SHORT_PROXY_USER, &proxy);
-        let (outcome, document) = run_built(&dir, program);
+        let document = run_released(&dir, &program);
         let modules = document["capture"]["modules"].as_array().expect("modules");
         let digest = modules
             .iter()
@@ -294,13 +319,13 @@ int main(void) {
             .filter(|function| &function["module"]["sha256"] == digest)
             .map(|function| function["calls"].as_u64().unwrap())
             .sum();
-        let evidence = &outcome.evidence;
+        let evidence = &document["evidence"];
+        let stops = evidence["pause_confirmed"].as_u64().expect("pause_confirmed");
         assert_eq!(
-            (counted, evidence.pause_partial),
-            (1 + 21, 0),
-            "{} stops, {:?}",
-            evidence.pause_confirmed,
-            evidence.skipped
+            (counted, evidence["pause_partial"].as_u64()),
+            (1 + 21, Some(0)),
+            "{stops} stops, {}",
+            evidence["skipped"]
         );
-        assert!(evidence.pause_confirmed > u64::from(MAX_SUCCESSORS_PER_ARM) + 1);
+        assert!(stops > u64::from(MAX_SUCCESSORS_PER_ARM) + 1);
     }

@@ -52,7 +52,8 @@ jobs:
           in="$RUNNER_TEMP/privileged-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
-          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover"
+          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover" \
+            "$in/bin/p11scope-release"
           python3 -I scripts/ci/privileged_shards.py "$in/selectors.txt" "${{ matrix.shard }}" "$SHARDS" >"$RUNNER_TEMP/shard.txt"
           echo "shard ${{ matrix.shard }} of $SHARDS campaign $CAMPAIGN: $(wc -l <"$RUNNER_TEMP/shard.txt") cells"
           test -s "$RUNNER_TEMP/shard.txt"
@@ -77,6 +78,7 @@ jobs:
           mapfile -t cells <"$RUNNER_TEMP/shard.txt"
           sudo -n env PKCS11_HEADER_DIR="$header" \
             P11SCOPE_E2E_OBSERVER="$in/bin/p11scope" \
+            P11SCOPE_E2E_RELEASE_OBSERVER="$in/bin/p11scope-release" \
             P11SCOPE_DISCOVER_BIN="$in/bin/p11scope-discover" \
             P11SCOPE_KNOWN_FAILING_RESULTS="$out/run/known-failing-results.json" \
             P11SCOPE_KNOWN_FAILING_HOST=github \

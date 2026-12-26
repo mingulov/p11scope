@@ -36,6 +36,22 @@ impl Engine {
         self.learn.is_queued(stamp.numbers()) || self.learned_is_settled(stamp)
     }
 
+    /// Whether the operator's `--module` and `--exclude-module` leave this
+    /// file out. One that `--prearm-module` or `--manifest` names is observed
+    /// also when `--module` names others.
+    pub(in crate::discovery::engine) fn learned_is_left_out(
+        &self,
+        candidate: &crate::fanotify::LearnedCandidate,
+    ) -> bool {
+        let numbers = candidate.stamp.numbers();
+        let named = self.inputs.pin_sets().any(|pins| holds_file(pins, numbers));
+        // The path of a file that was replaced since. The scan compares the
+        // path before the replacement too.
+        let path = &candidate.display_path;
+        let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+        self.outside_module_selection(&candidate.file, path.as_bytes(), named)
+    }
+
     /// Records one settled learned file under a hard bound: past
     /// the cap its numbers are not retained (a re-sent candidate then
     /// dedupes by pinned identity at staging, and a re-refused one

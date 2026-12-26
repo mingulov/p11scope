@@ -497,6 +497,16 @@ impl Engine {
                     if self.learned_is_settled(candidate.stamp) {
                         continue;
                     }
+                    // Asked before any limit, so that a file the operator does
+                    // not want takes no room and leaves no gap. The files that
+                    // a scan or a stopped process found were asked there.
+                    if self.learned_is_left_out(&candidate) {
+                        self.learn
+                            .learned_load_tally
+                            .remove(&candidate.stamp.numbers());
+                        self.note_learned_settled(candidate.stamp);
+                        continue;
+                    }
                     // No spelling pre-check here: a file the witness or
                     // the operator staged first still gains the loader
                     // note (post-pin classification below), and a

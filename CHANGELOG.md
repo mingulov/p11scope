@@ -42,6 +42,10 @@ versioned separately and are opaque, exact dispatch keys.
   after the first look, name a file of the same name that is in use, and
   begin the summary with it. A path through a symbolic link that exists only
   on the host, given in a container, now finds its file.
+- `profile --system` and `trace --system` now keep to `--module` and
+  `--exclude-module` for a provider that they notice only when a program opens
+  its file. Before, such a file was hooked and shown although it was excluded or
+  was not among the named ones, and it could make the report partial.
 - `--track-short-lived` on btrfs (the default of Fedora) showed
   every program that ended early as `unknown`; it now says what the program
   links to there as on other file systems. Kernels of openSUSE show other

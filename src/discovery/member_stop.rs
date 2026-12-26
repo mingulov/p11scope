@@ -827,7 +827,7 @@ impl Engine {
                 // is no provider for this capture, so it clears like a
                 // non-provider (no staging, no hold, no first-use row).
                 Ok(crate::fanotify::Proof::Provider(_))
-                    if self.outside_module_selection(&file, &row.path) =>
+                    if self.outside_module_selection(&file, &row.path, false) =>
                 {
                     cleared.push(row.key);
                 }
@@ -862,8 +862,14 @@ impl Engine {
     /// with `--module` it must be one of the named files (the mapped
     /// path verbatim, or the same file identity as a hint, followed like
     /// the scan's hints), and no `--exclude-module` input may match it
-    /// (identity, basename or soname, as in the scan).
-    fn outside_module_selection(&self, file: &std::fs::File, mapped_path: &[u8]) -> bool {
+    /// (identity, basename or soname, as in the scan). A file that is
+    /// `named_otherwise` need not be among the `--module` files.
+    pub(in crate::discovery) fn outside_module_selection(
+        &self,
+        file: &std::fs::File,
+        mapped_path: &[u8],
+        named_otherwise: bool,
+    ) -> bool {
         use std::os::unix::ffi::OsStrExt as _;
         use std::os::unix::fs::MetadataExt as _;
         let identity = file.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
@@ -872,7 +878,8 @@ impl Engine {
                 && crate::discovery::module_input::identity(input).map(|(dev, ino, _)| (dev, ino))
                     == identity
         };
-        if !self.inputs.module_hints().is_empty()
+        if !named_otherwise
+            && !self.inputs.module_hints().is_empty()
             && !self
                 .inputs
                 .module_hints()

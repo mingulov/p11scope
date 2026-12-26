@@ -1001,7 +1001,11 @@ and later runs of one-shot tools whose provider no running program
 holds: file opens are watched, opened files are proved from their own
 held bytes, and provider files attach for all later processes. The
 learned provider is listed with its path and the program that first
-loaded it; that first use itself stays a named, missed interval. The
+loaded it; that first use itself stays a named, missed interval.
+`--module` and `--exclude-module` hold for these files as for any other: a
+file they leave out is not attached and is no gap. When only programs too
+short-lived for a scan opened an excluded file, the list of excluded files
+does not have it, and its exclusion reads as one that matched nothing. The
 function tables a provider file holds in its own data are read from the
 file, so a tool that lives a fraction of a second is counted too. A table
 that needs another library or is made while the provider runs is read from

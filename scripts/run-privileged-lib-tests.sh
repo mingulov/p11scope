@@ -847,6 +847,7 @@ forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_af
 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
 forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
 forced_cells::file_change::privileged_forced_stop_after_a_file_change_counts_every_call
+forced_cells::file_change::privileged_forced_rewrite_in_an_idle_trace_takes_the_hooks_off
 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
 forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row
 # Typed counter readers: real anonymous native maps, with no program load,
@@ -1280,6 +1281,7 @@ discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_calibr
 discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_copyup_between_start_and_pin_refuses_proof
 discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_pin_without_copyup_keeps_proof
 discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_calibration_accepts_metacopy_upper
+discovery::sweep_attribution::tests::d4_overlay_cells::privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one
 )
 
 # Expected-failure campaign cells: run only with

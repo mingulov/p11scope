@@ -31,6 +31,7 @@ PROVIDERS = (
 )
 READY = {"profile": "capturing:", "inventory": "p11scope: pass 0:"}
 PATIENCE = 120
+BREAKPOINT = b"\xcc"
 
 
 class Failure(Exception):
@@ -47,6 +48,15 @@ def read_line(stream, what):
     if not line:
         raise Failure(f"{what}: no answer")
     return line.strip()
+
+
+def address_of(function, library):
+    """Where the library has the function, counted from its first byte."""
+    symbols = subprocess.run(
+        ["nm", "-D", "--defined-only", library], check=True, stdout=subprocess.PIPE, text=True
+    ).stdout
+    found = [line.split()[0] for line in symbols.splitlines() if line.split()[-1] == function]
+    return int(found[0], 16)
 
 
 class Program:
@@ -69,6 +79,7 @@ class Program:
             env={**os.environ, "SOFTHSM2_CONF": str(case.conf)},
         )
         self.name = name
+        self.function = address_of("C_GetInfo", merged / "provider.so")
         self.pid = int(self.answer().removeprefix("pid "))
 
     def answer(self):
@@ -83,6 +94,20 @@ class Program:
         if (answer := self.step("load")) != "loaded":
             raise Failure(f"program {self.name}: {answer}")
         self.other += 1  # C_Initialize
+
+    def is_hooked(self):
+        """Whether the kernel has put a hook on `C_GetInfo` in this program. One
+        that ended or has no provider yet misses none."""
+        try:
+            maps = pathlib.Path(f"/proc/{self.pid}/maps").read_text().splitlines()
+            first = next((it for it in maps if it.endswith("/provider.so")), None)
+            if first is None:
+                return True
+            with open(f"/proc/{self.pid}/mem", "rb") as memory:
+                memory.seek(int(first.split("-")[0], 16) + self.function)
+                return memory.read(1) == BREAKPOINT
+        except OSError:
+            return True
 
     def call(self, threads, count):
         want = threads * count
@@ -188,8 +213,26 @@ class Case:
             self.wait()  # The hooks of the first pass come after its line.
 
     def wait(self):
-        """Gives the capture time to see a program that loaded the provider."""
+        """Gives the capture time to see a program that loaded the provider: until
+        a hook is in every one that runs, or for long where none will come."""
+        end = time.monotonic() + 5 * self.settle
         time.sleep(self.settle)
+        while time.monotonic() < end and not all(it.is_hooked() for it in self.programs):
+            time.sleep(0.2)
+
+    def wait_until_open(self, path):
+        """Until the capture has opened the file at `path`."""
+        file = os.stat(path)
+        end = time.monotonic() + PATIENCE
+        while time.monotonic() < end:
+            for link in pathlib.Path(f"/proc/{self.capture.pid}/fd").iterdir():
+                try:
+                    if os.path.samestat(os.stat(link), file):
+                        return
+                except OSError:
+                    continue
+            time.sleep(0.2)
+        raise Failure(f"the capture never opened {path}")
 
     def stop(self):
         self.capture.send_signal(2)
@@ -407,6 +450,50 @@ def copied_up(case):
     return expect(report, one, two, late) + f", {before} before the change"
 
 
+def touched_then_second(case):
+    """One container changes its file, and only then the other one loads the
+    shared file. The hooks of the first are in that file already."""
+    one, two, first, second = pair(case)
+    one.load()
+    case.start("profile")
+    case.wait()
+    work(one)
+    os.utime(first / "provider.so")
+    case.wait()
+    two.load()
+    case.wait_until_open(second / "provider.so")
+    case.wait()
+    work(one, two)
+    return expect(case.stop(), one, two)
+
+
+def the_copy_is_named(report):
+    reasons = [row["reason"] for row in report["evidence"]["skipped"]]
+    if not any("loaded a changed copy" in reason for reason in reasons):
+        raise Failure(f"calls through the copy are missing and not named: {reasons}")
+
+
+def touched_then_late(case):
+    """A container changes its file, and a new program there loads the copy, which
+    has the number of the old file. The calls of the program that has the old file
+    are all counted; those through the copy are not, and the report says so."""
+    first = case.overlay("one", case.layer("lower"))
+    one = case.program("one", first)
+    one.load()
+    case.start("profile")
+    case.wait()
+    work(one)
+    os.utime(first / "provider.so")
+    case.wait()
+    late = case.program("late", first)
+    late.load()
+    case.wait()
+    work(one, late)
+    report = case.stop()
+    the_copy_is_named(report)
+    return expect(report, one)
+
+
 def is_the_provider(report, row):
     ours = [it for it in report["capture"]["modules"] if it["path"].endswith("/provider.so")]
     return row["target"]["object"]["sha256"] in [it["sha256"] for it in ours]
@@ -414,9 +501,10 @@ def is_the_provider(report, row):
 
 def copied_up_and_old_ends(case):
     """The last program with the old file ends while a new one goes on with the
-    changed copy, which has the same inode number. The old hooks go and the look
-    for other users ends. The copy is not hooked (docs/known-limitations.md, "A
-    provider file rewritten during a capture has a gap"), and the report says so."""
+    changed copy, which has the same inode number. The old hooks go, unless the
+    file of the image itself was learned: then they wait for its next program. The
+    copy is not hooked (docs/known-limitations.md, "A provider file rewritten during
+    a capture has a gap"), and the report says so."""
     first = case.overlay("one", case.layer("lower"))
     one = case.program("one", first)
     one.load()
@@ -440,12 +528,13 @@ def copied_up_and_old_ends(case):
     evidence = report["evidence"]
     # Other programs of the machine can have hooked libraries of their own.
     hooked = [row for row in report["functions"] if is_the_provider(report, row)]
-    if evidence["coverage_retired_slots"] < len(hooked) or not hooked:
+    gone = evidence["coverage_retired_slots"] >= len(hooked)
+    learned = any("/lower/" in name for name in files)
+    if not hooked or not (gone or learned):
         raise Failure(f"hooks are left of {len(hooked)}, open files {files}")
-    if not any("identity is ambiguous" in row["reason"] for row in evidence["skipped"]):
-        raise Failure(f"{late.made} calls through the copy are missing and not named")
+    the_copy_is_named(report)
     return expect(report, one) + (
-        f", no hook is left, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
+        f", hooks {'gone' if gone else 'left in the image file'}, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
     )
 
 
@@ -587,6 +676,8 @@ CASES = {
         one_ends_no_container,
         copied_up,
         copied_up_and_old_ends,
+        touched_then_second,
+        touched_then_late,
         look_alikes,
         inventory_named,
         inventory_prearmed,

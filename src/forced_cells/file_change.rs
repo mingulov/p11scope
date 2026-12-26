@@ -251,3 +251,65 @@ fn privileged_forced_stop_after_a_file_change_counts_every_call() {
     // it begins to count, C_GetFunctionList and C_Initialize, are told as well.
     assert_eq!(all + gaps, short_made + 2, "the program that has ended");
 }
+
+/// The BPF links that the process `pid` holds.
+fn links_of(pid: u32) -> std::collections::BTreeSet<String> {
+    let folder = std::fs::read_dir(format!("/proc/{pid}/fdinfo")).expect("open files");
+    folder
+        .filter_map(|file| std::fs::read_to_string(file.ok()?.path()).ok())
+        .filter_map(|text| {
+            let mut lines = text.lines();
+            lines
+                .find(|line| line.starts_with("link_id:"))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// A program has a library and calls nothing, and nothing else happens in the
+/// scope of the trace. Its loop still finds the rewritten file and takes the
+/// hooks off.
+#[test]
+#[ignore = "privileged: a library rewritten during an idle trace (root, BPF, SoftHSM)"]
+fn privileged_forced_rewrite_in_an_idle_trace_takes_the_hooks_off() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let folder = folder.path().canonicalize().expect("the folder's own path");
+    let config = pkcs11::softhsm_config(&folder);
+    let client = pkcs11::client(&folder);
+    let library = pkcs11::softhsm_copy(&folder, "libidle.so");
+    let gate = folder.join("go");
+    let mut program = pkcs11::call(
+        &client,
+        &config,
+        &[
+            library.as_os_str(),
+            "info".as_ref(),
+            "1".as_ref(),
+            "10000".as_ref(),
+            gate.as_os_str(),
+        ],
+    );
+    program.wait_for("ready ", Duration::from_secs(20));
+    let scope = program.pid().to_string();
+    let mut observer = pkcs11::observe(&["trace".as_ref(), "--pid".as_ref(), scope.as_ref()]);
+    observer.wait_for("capturing:", Duration::from_secs(90));
+    std::thread::sleep(Duration::from_secs(3));
+    let hooks = links_of(observer.pid());
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(links_of(observer.pid()), hooks, "the trace is not idle");
+    assert!(!hooks.is_empty());
+
+    disturb::change(&library, Change::Rewrite);
+    let changed = std::time::Instant::now();
+    while links_of(observer.pid()).is_superset(&hooks) {
+        assert!(
+            changed.elapsed() < Duration::from_secs(10),
+            "old hooks stay"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!("old hooks are off after {:?}", changed.elapsed());
+    std::fs::write(&gate, []).expect("open the gate");
+    program.finish(Duration::from_secs(20));
+    observer.stop(Duration::from_secs(90));
+}

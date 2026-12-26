@@ -262,10 +262,8 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
                 .map(|row| crate::semantics_edge::rv_label(row["rv"].as_u64().unwrap()))
                 .collect::<Vec<_>>()
                 .join(",");
-            // Snapshot recency is relative (`last=X ago`); JSON keeps
-            // the raw `last_seen_ns`, and the dashboard still shows it
-            // raw (the interactive screen is outside the CLI-1 text
-            // contract).
+            // Recency is relative in both text views (`last=X ago`);
+            // JSON keeps the raw `last_seen_ns`.
             let last_seen_ns = mech["last_seen_ns"].as_u64().unwrap();
             let last =
                 crate::render::fmt_ns(Some(presentation.ended_ns.saturating_sub(last_seen_ns)));
@@ -285,12 +283,9 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
             );
             // The dashboard shows the first 8 mechs per edge, then an
             // explicit marker — both pinned against this edge's block.
-            // Dashboard recency stays raw (see above).
             if index < crate::inventory_dashboard::DASHBOARD_MAX_MECHS {
-                let raw_segment =
-                    segment.replace(&format!("last={last} ago"), &format!("last={last_seen_ns}"));
                 assert!(
-                    block.contains(&format!("mech {raw_segment}")),
+                    block.contains(&format!("mech {segment}")),
                     "dashboard mech {id} for {caller}->{module}: {block}"
                 );
             }
@@ -336,8 +331,8 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
                 ops["calls"], ops["started"], ops["completed"], ops["cancelled"],
             ),
             format!(
-                "ops failed={} unknown={} orphans={} dropped={} last={}",
-                ops["failed"], ops["unknown"], ops["orphans"], ops["dropped"], ops["last_seen_ns"],
+                "ops failed={} unknown={} orphans={} dropped={} last={ops_last} ago",
+                ops["failed"], ops["unknown"], ops["orphans"], ops["dropped"],
             ),
         ] {
             assert!(

@@ -404,3 +404,41 @@ pub(in crate::inventory_present) fn is_concise_redundant_per_key_off_gap(gap: &G
     gap.subject == "per-key tracking is off; this capture keeps S1 mechanisms and API results"
         && gap.reason == "joint_journal_unavailable"
 }
+
+/// One gap as its full line, written here for the report and the
+/// dashboard: plain words with the machine token beside them, escaped,
+/// with the budget or the count of repeats it stands for.
+pub(crate) fn gap_text_line(gap: &GapView) -> String {
+    // Subjects and reasons carry target-controlled strings (paths,
+    // error text), so both are escaped.
+    let plain_subject = gap_plain_subject(&gap.subject, &gap.reason);
+    let plain_reason = gap_plain_reason(&gap.subject, &gap.reason);
+    let mut subject = escape_controls(plain_subject).into_owned();
+    if plain_subject != gap.subject {
+        subject = format!("{subject} ({})", escape_controls(&gap.subject));
+    }
+    let mut reason = escape_controls(plain_reason).into_owned();
+    if plain_reason != gap.reason {
+        reason = format!("{reason} ({})", escape_controls(&gap.reason));
+    }
+    if let Some(refusal) = gap.budget {
+        return format!(
+            "gap [{subject}] {reason} (budget {}: limit {}, requested {})",
+            refusal.resource, refusal.limit, refusal.requested,
+        );
+    }
+    // Rows that merge many events into one say how many: re-armed
+    // continuations, lost calls of one cause, and folded scan-budget
+    // trips. (JSON carries `repeats` for every row.)
+    let merged_rearms = gap.subject == crate::inventory_semantics::RUNNING_REARM_SUBJECT;
+    let merged_retained_s1 = gap.subject == JOINT_RETAINED_S1_SUBJECT
+        && ["joint_void_", "joint_unretained_", "joint_unclaimable_"]
+            .iter()
+            .any(|prefix| gap.reason.starts_with(prefix));
+    let merged_folded = gap.reason == SCAN_BUDGET_EXHAUSTED_REASON;
+    if gap.repeats > 1 && (merged_rearms || merged_retained_s1 || merged_folded) {
+        format!("gap [{subject}] {reason} ({} times)", gap.repeats)
+    } else {
+        format!("gap [{subject}] {reason}")
+    }
+}

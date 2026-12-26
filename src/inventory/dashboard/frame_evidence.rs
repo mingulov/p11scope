@@ -37,6 +37,7 @@ pub(super) fn render_edge_block(
         items.extend(semantic_mech_items(
             &edge.semantics.mechanisms,
             budget.mech_rows,
+            presentation.ended_ns,
         ));
         let evidence = evidence_items(operations);
         if budget.show_evidence {
@@ -47,7 +48,11 @@ pub(super) fn render_edge_block(
     }
     let riding = &context.riding_gaps;
     if budget.show_gaps {
-        items.extend(riding.iter().map(|gap| gap_item(gap)));
+        items.extend(
+            riding
+                .iter()
+                .map(|gap| crate::inventory_present::gap_text_line(gap)),
+        );
     } else if !riding.is_empty() {
         items.push(format!("gaps +{} hidden", riding.len()));
     }
@@ -59,12 +64,12 @@ pub(super) fn render_edge_block(
             operations.calls, operations.started, operations.completed, operations.cancelled,
         ));
         items.push(format!(
-            "ops failed={} unknown={} orphans={} dropped={} last={}",
+            "ops failed={} unknown={} orphans={} dropped={} last={} ago",
             operations.failed,
             operations.unknown,
             operations.orphans,
             operations.dropped,
-            operations.last_seen_ns,
+            crate::inventory_present::age(operations.last_seen_ns, presentation.ended_ns),
         ));
         let active = if operations.active.is_empty() {
             "active none".to_string()
@@ -115,6 +120,7 @@ pub(super) fn render_edge_block(
             items.extend(semantic_mech_items(
                 &child.semantics.mechanisms,
                 budget.mech_rows,
+                presentation.ended_ns,
             ));
             items.push(format!(
                 "ops calls={} started={} completed={} cancelled={}",
@@ -385,7 +391,10 @@ pub(super) fn gap_block_lines(
 ) -> Vec<String> {
     let head = format!("gap {}/{} {}", index + 1, total, gap_head_attribution(gap),);
     let mut block = vec![truncate_cell(&head, width)];
-    for line in wrap_words(&gap_item(gap), width.saturating_sub(2).max(1)) {
+    for line in wrap_words(
+        &crate::inventory_present::gap_text_line(gap),
+        width.saturating_sub(2).max(1),
+    ) {
         block.push(truncate_cell(&format!("  {line}"), width));
     }
     block

@@ -97,6 +97,34 @@ pub(in crate::inventory_present) fn semantics_view(
     }
 }
 
+/// How long before the end of the capture something was last seen.
+pub(crate) fn age(then_ns: u64, now_ns: u64) -> String {
+    crate::render::fmt_ns(Some(now_ns.saturating_sub(then_ns)))
+}
+
+/// One mechanism's facts, as the report and the dashboard write them.
+pub(crate) fn mechanism_fields(mech: &MechanismView, now_ns: u64) -> String {
+    let id = match mech.name {
+        Some(name) => format!("{name}/0x{:x}", mech.id),
+        None => crate::mechanism_names::mechanism_label(mech.id),
+    };
+    let by = escape_controls(&mech.functions.join(",")).into_owned();
+    let rv = mech
+        .returns
+        .iter()
+        .map(|&rv| crate::semantics_edge::rv_label(rv))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{id} {} calls={} errors={} last={} ago by=[{by}] rv=[{rv}]{}",
+        mech.operations.join(","),
+        mech.calls,
+        mech.errors,
+        age(mech.last_seen_ns, now_ns),
+        if mech.truncated { " truncated" } else { "" },
+    )
+}
+
 /// One edge's semantic snapshot segment: the label, plus — when the
 /// edge holds claims — every mechanism row (verbatim id, name,
 /// categories, counts, recency, provenance) and the operation
@@ -112,29 +140,11 @@ pub(in crate::inventory_present) fn snapshot_semantics_view_at(
     let Some(operations) = semantics.operations.as_ref() else {
         return semantics.label.to_string();
     };
-    let ago = |then_ns: u64| crate::render::fmt_ns(Some(now_ns.saturating_sub(then_ns)));
-    let mut mechs = Vec::with_capacity(semantics.mechanisms.len());
-    for mech in &semantics.mechanisms {
-        let id = match mech.name {
-            Some(name) => format!("{name}/0x{:x}", mech.id),
-            None => crate::mechanism_names::mechanism_label(mech.id),
-        };
-        let by = escape_controls(&mech.functions.join(",")).into_owned();
-        let rv = mech
-            .returns
-            .iter()
-            .map(|&rv| crate::semantics_edge::rv_label(rv))
-            .collect::<Vec<_>>()
-            .join(",");
-        mechs.push(format!(
-            "[{id} {} calls={} errors={} last={} ago by=[{by}] rv=[{rv}]{}]",
-            mech.operations.join(","),
-            mech.calls,
-            mech.errors,
-            ago(mech.last_seen_ns),
-            if mech.truncated { " truncated" } else { "" },
-        ));
-    }
+    let mechs: Vec<String> = semantics
+        .mechanisms
+        .iter()
+        .map(|mech| format!("[{}]", mechanism_fields(mech, now_ns)))
+        .collect();
     let active = operations
         .active
         .iter()
@@ -154,7 +164,7 @@ pub(in crate::inventory_present) fn snapshot_semantics_view_at(
         operations.unknown,
         operations.orphans,
         operations.dropped,
-        ago(operations.last_seen_ns),
+        age(operations.last_seen_ns, now_ns),
         evidence.state_reconciliations,
         evidence.session_cancel_ambiguities,
         evidence.session_cancel_unknown_flags,

@@ -702,55 +702,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     // Every row renders on its own line below; no size wording
     // remains to fold.
     for gap in &folded {
-        // Subjects and reasons carry target-controlled strings (paths,
-        // error text): escaped like every other snapshot field (DR-11).
-        // Known machine subjects/reasons render in plain words with the
-        // machine token beside them (JSON keeps the stored strings).
-        let plain_subject = gap_plain_subject(&gap.subject, &gap.reason);
-        let plain_reason = gap_plain_reason(&gap.subject, &gap.reason);
-        let mut subject = escape_controls(plain_subject).into_owned();
-        if plain_subject != gap.subject {
-            subject = format!("{subject} ({})", escape_controls(&gap.subject));
-        }
-        let mut reason = escape_controls(plain_reason).into_owned();
-        if plain_reason != gap.reason {
-            reason = format!("{reason} ({})", escape_controls(&gap.reason));
-        }
-        // The re-arm gap merges every continuation into one row: show
-        // its count in text, so a long run cannot hide hundreds of
-        // interruptions behind one line. The retained-S1 claim gaps
-        // merge per caller and cause, so their repeats stand for lost
-        // calls; capture-wide void rows repeat for that many voids. (JSON
-        // carries `repeats` for every row.)
-        let merged_rearms =
-            gap.subject == crate::inventory_semantics::RUNNING_REARM_SUBJECT && gap.repeats > 1;
-        let merged_retained_s1 = gap.subject == JOINT_RETAINED_S1_SUBJECT
-            && (gap.reason.strip_prefix("joint_void_").is_some()
-                || gap.reason.strip_prefix("joint_unretained_").is_some()
-                || gap.reason.strip_prefix("joint_unclaimable_").is_some())
-            && gap.repeats > 1;
-        // A folded noise row counts its whole family once, at its
-        // first row; a lone folded row renders bare, like any other
-        // single row. The shared fold above already summed each
-        // family, so every row here renders exactly once.
-        let folded_family = gap.budget.is_none() && gap.reason == SCAN_BUDGET_EXHAUSTED_REASON;
-        let repeats = gap.repeats;
-        let merged_folded = folded_family && repeats > 1;
-        match gap.budget {
-            Some(refusal) => {
-                let _ = writeln!(
-                    out,
-                    "gap [{subject}] {reason} (budget {}: limit {}, requested {})",
-                    refusal.resource, refusal.limit, refusal.requested,
-                );
-            }
-            None if merged_rearms || merged_retained_s1 || merged_folded => {
-                let _ = writeln!(out, "gap [{subject}] {reason} ({} times)", repeats);
-            }
-            None => {
-                let _ = writeln!(out, "gap [{subject}] {reason}");
-            }
-        }
+        let _ = writeln!(out, "{}", gap_text_line(gap));
     }
     if presentation.gaps_suppressed > 0 {
         let _ = writeln!(out, "more gaps not shown: {}", presentation.gaps_suppressed);

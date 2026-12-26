@@ -796,7 +796,7 @@ fn dashboard_widths_count_cells_without_losing_gap_pages() {
         .flat_map(|line| line.chars())
         .filter(|ch| !ch.is_whitespace())
         .collect();
-    let original: String = gap_item(&presentation.gaps[0])
+    let original: String = crate::inventory_present::gap_text_line(&presentation.gaps[0])
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect();

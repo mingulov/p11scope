@@ -253,6 +253,7 @@ pub(super) const DASHBOARD_MAX_INSTANCES: usize = 8;
 pub(super) fn semantic_mech_items(
     mechanisms: &[crate::inventory_present::MechanismView],
     mech_rows: usize,
+    now_ns: u64,
 ) -> Vec<String> {
     let mut items = vec![if mechanisms.is_empty() {
         "mechs 0: none".to_string()
@@ -260,25 +261,8 @@ pub(super) fn semantic_mech_items(
         format!("mechs {}", mechanisms.len())
     }];
     for mech in mechanisms.iter().take(mech_rows) {
-        let id = match mech.name {
-            Some(name) => format!("{name}/0x{:x}", mech.id),
-            None => crate::mechanism_names::mechanism_label(mech.id),
-        };
-        let by = escape_controls(&mech.functions.join(",")).into_owned();
-        let rv = mech
-            .returns
-            .iter()
-            .map(|&rv| crate::semantics_edge::rv_label(rv))
-            .collect::<Vec<_>>()
-            .join(",");
-        items.push(format!(
-            "mech [{id} {} calls={} errors={} last={} by=[{by}] rv=[{rv}]{}]",
-            mech.operations.join(","),
-            mech.calls,
-            mech.errors,
-            mech.last_seen_ns,
-            if mech.truncated { " truncated" } else { "" },
-        ));
+        let fields = crate::inventory_present::mechanism_fields(mech, now_ns);
+        items.push(format!("mech [{fields}]"));
     }
     let hidden = mechanisms.len().saturating_sub(mech_rows);
     if hidden > 0 {
@@ -335,26 +319,6 @@ pub(super) fn riding_gaps<'a>(
                 && gap.module.is_none_or(|module| module == edge.module)
         })
         .collect()
-}
-
-/// One gap as its snapshot line verbatim (`gap [{subject}] {reason}`
-/// plus the budget clause when the gap records a refusal, or the
-/// `(N times)` count when merged re-arms share one row),
-/// control-escaped for the terminal.
-pub(super) fn gap_item(gap: &crate::inventory_present::GapView) -> String {
-    let subject = escape_controls(&gap.subject);
-    let reason = escape_controls(&gap.reason);
-    // Like the snapshot text: a merged re-arm row shows its count.
-    let merged_rearms =
-        gap.subject == crate::inventory_semantics::RUNNING_REARM_SUBJECT && gap.repeats > 1;
-    match gap.budget {
-        Some(refusal) => format!(
-            "gap [{subject}] {reason} (budget {}: limit {}, requested {})",
-            refusal.resource, refusal.limit, refusal.requested,
-        ),
-        None if merged_rearms => format!("gap [{subject}] {reason} ({} times)", gap.repeats),
-        None => format!("gap [{subject}] {reason}"),
-    }
 }
 
 /// Reserve the physical reference before truncating its independent label.

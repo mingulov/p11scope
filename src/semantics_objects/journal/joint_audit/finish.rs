@@ -157,9 +157,10 @@ impl IngestedJointQuantum {
         let (registry, owner, _, _, _) = ports.split();
         let (adapter, _) = owner.parts();
         for consumer in &self.consumers {
-            if let Some(calls) = registry.take_unfenced_end(&consumer.target) {
-                let target = &consumer.target;
-                super::deliver::fence_ended_key(registry, adapter, target, self.frontier, calls);
+            let target = &consumer.target;
+            if let Some(end) = registry.take_unfenced_end(target) {
+                let at = self.frontier;
+                super::deliver::fence_ended_key(registry, adapter, target, at, None, end);
             }
         }
     }

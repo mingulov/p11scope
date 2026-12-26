@@ -103,11 +103,11 @@ impl IngestedJointQuantum {
                     self.advance_consumer(ConsumerState::Delivered);
                     Ok(self.progress())
                 }
-                SealBatchProgress::Ended { calls, .. } => {
+                SealBatchProgress::Ended { .. } => {
                     // The old handles stay with the old key: what is seen
                     // next belongs to its successor.
-                    if registry.take_unfenced_end(&target).is_some() {
-                        fence_ended_key(registry, adapter, &target, self.frontier, calls);
+                    if let Some(end) = registry.take_unfenced_end(&target) {
+                        fence_ended_key(registry, adapter, &target, self.frontier, None, end);
                     }
                     self.active = None;
                     self.advance_consumer(ConsumerState::Delivered);
@@ -316,10 +316,12 @@ impl IngestedJointQuantum {
                 // capture-ended close names its calls in its own gap
                 // below instead: no successor can follow an ended
                 // capture, and one loss is never named twice.
-                let unfenced = registry.take_unfenced_end(&target).is_some();
-                if unfenced && ended_take.is_none() && !batch.ended_without_loss() {
-                    let calls = batch.delivered_units() as u64;
-                    fence_ended_key(registry, adapter, &target, self.frontier, calls);
+                if let Some(end) = registry.take_unfenced_end(&target)
+                    && ended_take.is_none()
+                    && !batch.ended_without_loss()
+                {
+                    let calls = Some(batch.delivered_units() as u64);
+                    fence_ended_key(registry, adapter, &target, self.frontier, calls, end);
                 }
                 // A take refused because the capture ended (stop at
                 // Finish, spent authority, failed coverage) is final:
@@ -503,22 +505,30 @@ impl IngestedJointQuantum {
 }
 
 /// Fence the key of a segment that ended for good, and name the decision with
-/// the calls passed without their keys. Once per key.
+/// the calls passed without their keys (`calls`, or those since the doubt) and
+/// the unknown call that ended it, if one did. Once per key.
 pub(super) fn fence_ended_key(
     registry: &mut crate::discovery::caller_registry::CallerRegistry,
     adapter: &mut JournalAdapter,
     target: &crate::discovery::caller_registry::instance_input::JointFeedTarget,
     frontier: ConsumptionOrdinal,
-    calls: u64,
+    calls: Option<u64>,
+    end: crate::semantics_key_use::UnfencedEnd,
 ) {
     let proof = target.bootstrap().proof();
     if let Some(decision) = adapter.fence_destroyed_proof(&proof, frontier.0) {
+        let since_doubt = end.doubt.as_ref().map_or(0, |doubt| doubt.calls);
+        let mut reason = decision.gap_reason(calls.unwrap_or(since_doubt));
+        if let Some(doubt) = end.doubt {
+            let (function, since) = (doubt.function, doubt.since_ns);
+            reason += &format!(" unknown_call={function} keys_unknown_since_ns={since}");
+        }
         registry.record_gap(crate::discovery::caller_registry::RegistryGap {
             caller: Some(target.caller()),
             module: None,
             pid: None,
             subject: FALLBACK_FENCED_SUBJECT.to_string(),
-            reason: decision.gap_reason(calls),
+            reason,
             budget: None,
             units: None,
         });

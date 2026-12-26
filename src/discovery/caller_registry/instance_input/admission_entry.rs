@@ -145,7 +145,6 @@ pub(crate) fn admit_call_from_evidence(
         journal_invocation: JournalInvocationIdentity::from_event(&evidence.event),
         collected_origin: evidence.collected_origin,
         object,
-        lost_beginning: joint_resource.is_none(),
         joint_resource,
         plain_s1: None,
         details_lost: None,

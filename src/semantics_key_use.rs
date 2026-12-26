@@ -55,6 +55,7 @@ pub(crate) use disposal_cursor::*;
 pub(crate) use labels::*;
 pub(crate) use sizes::*;
 pub(crate) use tees::*;
+pub(crate) use waiting_calls::UnfencedEnd;
 use waiting_calls::WaitingCalls;
 
 /// At most 1,024 unsettled staged payloads per feed: one bound, two
@@ -169,7 +170,6 @@ pub(crate) enum SealBatchProgress {
     Ended {
         replayed: usize,
         disposed: usize,
-        calls: u64,
     },
     Yielded {
         replayed: usize,
@@ -273,14 +273,18 @@ struct StagedCall {
     position: u64,
     resource_native: Option<crate::attach::capture::NativeDomainId>,
     resource_origin: Option<crate::semantics_objects::journal::StagedResourceOrigin>,
-    /// The journal never learns what this call did to the handles.
-    lost_beginning: bool,
     /// Retained from the actual collected END, never reconstructed from S1
     /// shape. It lets the owner dispose the exact completed H8 row in O(log N).
     original_invocation: Option<(u64, u64)>,
 }
 
 impl StagedCall {
+    /// A collected call that the journal does not have: it never learns what
+    /// the call did to the handles.
+    fn lost_beginning(&self) -> bool {
+        self.resource_native.is_some() && self.original_invocation.is_none()
+    }
+
     /// Duplicate bytes charged to the shared ledger: the entry plus
     /// both function-name heaps (facts and origin carry separate
     /// copies). Capacities bound the heaps from above.

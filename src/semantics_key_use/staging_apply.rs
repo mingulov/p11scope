@@ -171,14 +171,9 @@ impl JointStaging {
         let (mut replayed, mut disposed, mut refused) = (0, 0, 0u64);
         loop {
             if self.staged.is_empty() && batch.effects_complete() {
-                if let Some(calls) = self.staged.doubt() {
+                if self.staged.doubt().is_some() {
                     self.close_segment(false, false, None);
-                    let ended = SealBatchProgress::Ended {
-                        replayed,
-                        disposed,
-                        calls,
-                    };
-                    return (ended, refused);
+                    return (SealBatchProgress::Ended { replayed, disposed }, refused);
                 }
                 return (SealBatchProgress::Complete { replayed, disposed }, refused);
             }

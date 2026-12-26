@@ -596,7 +596,6 @@ impl JointStaging {
             position,
             resource_native: None,
             resource_origin: None,
-            lost_beginning: false,
             original_invocation: None,
         });
     }

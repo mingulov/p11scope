@@ -29,6 +29,13 @@ impl HandleScene {
                 "C_Finalize",
                 "C_Logout",
                 "C_WrapKeyAuthenticated",
+                "C_Initialize",
+                "C_SetAttributeValue",
+                "C_OpenSession",
+                "C_Login",
+                "C_FindObjectsInit",
+                "C_FindObjects",
+                "C_GenerateKey",
             ],
             true,
         );
@@ -220,6 +227,26 @@ const OVER: End = End {
     asks_for_a_new_one: true,
 };
 
+/// The report says which call ended the history, and when.
+#[test]
+fn the_unknown_call_that_ended_a_history_is_named_with_its_time() {
+    use crate::semantics_objects::journal::joint_audit::FALLBACK_FENCED_SUBJECT;
+    let mut scene = HandleScene::new();
+    let (_, end) = scene.encoded("C_Logout");
+    scene.push(&end[24..392]);
+    let returned_ns = u64::from_le_bytes(end[24..32].try_into().unwrap());
+    scene.use_again();
+    let registry = scene.machine.scene.real.scene.coordinator.registry_mut();
+    let staged = registry.staged_gaps_for_test().to_vec();
+    let gaps: Vec<_> = (registry.gaps().iter().chain(&staged))
+        .filter(|gap| gap.subject == FALLBACK_FENCED_SUBJECT)
+        .map(|gap| gap.reason.clone())
+        .collect();
+    let cause = format!(" unknown_call=C_Logout keys_unknown_since_ns={returned_ns}");
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!(gaps[0].ends_with(&cause), "{gaps:?}");
+}
+
 /// Every call of [`FREES_HANDLES`] in a course of events, then two uses.
 #[track_caller]
 fn assert_all_end_the_history(course: impl Fn(&mut HandleScene, &str)) {
@@ -250,6 +277,37 @@ fn an_unknown_call_that_waited_closes_the_old_key() {
         scene.unknown(name);
         scene.unknown("C_WrapKeyAuthenticated");
     });
+}
+
+/// What the call did to the object behind a handle, or to all of them, stays
+/// unknown: a new start of the library, and an attribute that was changed.
+#[test]
+fn an_unknown_call_that_may_change_an_object_closes_the_old_key() {
+    for name in ["C_Initialize", "C_SetAttributeValue"] {
+        let mut scene = Box::new(HandleScene::new());
+        scene.unknown(name);
+        scene.use_again();
+        assert_eq!(scene.end(), OVER, "{name}");
+    }
+}
+
+/// These calls give out handles and take none back.
+#[test]
+fn a_history_goes_on_after_an_unknown_call_that_frees_no_handle() {
+    for name in [
+        "C_OpenSession",
+        "C_Login",
+        "C_FindObjectsInit",
+        "C_FindObjects",
+        "C_CreateObject",
+        "C_GenerateKey",
+    ] {
+        let mut scene = Box::new(HandleScene::new());
+        scene.unknown(name);
+        scene.use_again();
+        assert_eq!(scene.uses_of_old_key(), 3, "{name}");
+        assert_eq!((scene.mode(), scene.fences()), (FeedMode::Joint, 0));
+    }
 }
 
 /// A program that only goes on with its handle gets a key again: another one,

@@ -138,6 +138,50 @@ pub(in crate::semantics_objects::journal) fn disposes_unclaimable_original(funct
     )
 }
 
+/// Whether an unknown call may have freed a handle for another object, or
+/// changed the object behind one. Opening sessions, logging in, searching and
+/// creating only give handles out, and a function the journal does not follow
+/// takes none that is in use. A return that names an invalid handle or session
+/// tells of an end that was not seen.
+pub(crate) fn call_may_free_a_handle(function: u32, rv: u64) -> bool {
+    endpoint_class(function) == Some(EndpointClass::ModeledAffecting)
+        && !call_leaves_key_history_whole(function, rv)
+        && !(only_gives_handles_out(function)
+            && super::super::super::state::return_leaves_no_lifecycle_effect(function, rv))
+}
+
+fn only_gives_handles_out(function: u32) -> bool {
+    use p11scope_ebpf_common::lifecycle;
+    use p11scope_ebpf_common::object_policy::{ObjectAction, object_descriptor};
+    if let Some(descriptor) = object_descriptor(function) {
+        return matches!(
+            descriptor.action,
+            ObjectAction::Create
+                | ObjectAction::Copy
+                | ObjectAction::Generate
+                | ObjectAction::GeneratePair
+                | ObjectAction::Derive
+                | ObjectAction::Unwrap
+                | ObjectAction::Encapsulate
+                | ObjectAction::Decapsulate
+                | ObjectAction::Find
+        );
+    }
+    usize::try_from(function)
+        .ok()
+        .and_then(pkcs11_module::function_name)
+        .and_then(crate::kinds::descriptor)
+        .is_some_and(|slot| {
+            matches!(
+                slot.lifecycle,
+                lifecycle::OPEN_SESSION
+                    | lifecycle::LOGIN
+                    | lifecycle::FIND_INIT
+                    | lifecycle::FIND_FINAL
+            )
+        })
+}
+
 /// Whether a call without its original may be passed while the history of its
 /// keys goes on: neither the function nor what it returned can change what a
 /// handle or a session names afterwards.

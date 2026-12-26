@@ -4,9 +4,8 @@
 //! may go on after them.
 
 use super::StagedCall;
-use crate::semantics_objects::journal::{
-    EndpointClass, call_leaves_key_history_whole, endpoint_class,
-};
+use crate::semantics_edge::SemanticCall;
+use crate::semantics_objects::journal::call_may_free_a_handle;
 use std::collections::VecDeque;
 
 /// The queue of one feed. A call leaves it with its proof or without one, and
@@ -16,8 +15,22 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub(super) struct WaitingCalls {
     calls: VecDeque<StagedCall>,
-    /// Calls taken without a proof since the doubt, the doubtful one included.
-    doubt: Option<u64>,
+    doubt: Option<Doubt>,
+}
+
+/// A history that ended for good and has no fence yet.
+pub(crate) struct UnfencedEnd {
+    /// What ended it, if that was a call without its beginning.
+    pub(crate) doubt: Option<Doubt>,
+}
+
+/// The call after which a handle may name another key, for the report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Doubt {
+    pub(crate) function: String,
+    pub(crate) since_ns: u64,
+    /// Calls taken without a proof since then, the doubtful one included.
+    pub(crate) calls: u64,
 }
 
 impl WaitingCalls {
@@ -31,7 +44,7 @@ impl WaitingCalls {
 
     pub(super) fn without_beginning(&self) -> usize {
         let calls = self.calls.iter();
-        calls.filter(|call| call.lost_beginning).count()
+        calls.filter(|call| call.lost_beginning()).count()
     }
 
     pub(super) fn front(&self) -> Option<&StagedCall> {
@@ -64,7 +77,7 @@ impl WaitingCalls {
     /// journal still tells what it did if it has the beginning.
     pub(super) fn take_unproved(&mut self) -> Option<StagedCall> {
         let call = self.calls.pop_front()?;
-        self.left(&call, !call.lost_beginning);
+        self.left(&call, !call.lost_beginning());
         Some(call)
     }
 
@@ -77,29 +90,29 @@ impl WaitingCalls {
 
     fn left(&mut self, call: &StagedCall, has_beginning: bool) {
         if !has_beginning {
-            self.note_lost_beginning(&call.facts.function, call.facts.rv);
+            self.note_lost_beginning(&call.facts);
         }
-        if let Some(calls) = &mut self.doubt {
-            *calls += 1;
+        if let Some(doubt) = &mut self.doubt {
+            doubt.calls += 1;
         }
     }
 
-    /// A call without its beginning, whether it waited or not. A function the
-    /// journal does not follow cannot free a handle that is in use.
-    pub(super) fn note_lost_beginning(&mut self, function: &str, rv: u64) {
-        let harmless = crate::kinds::function_id(function).is_some_and(|function| {
-            endpoint_class(function) != Some(EndpointClass::ModeledAffecting)
-                || call_leaves_key_history_whole(function, rv)
-        });
+    /// A call without its beginning, whether it waited or not.
+    pub(super) fn note_lost_beginning(&mut self, call: &SemanticCall) {
+        let harmless = crate::kinds::function_id(&call.function)
+            .is_some_and(|function| !call_may_free_a_handle(function, call.rv));
         if !harmless {
-            self.doubt.get_or_insert(0);
+            self.doubt.get_or_insert_with(|| Doubt {
+                function: call.function.clone(),
+                since_ns: call.ts_ns,
+                calls: 0,
+            });
         }
     }
 
-    /// Whether a handle may name another key now, and how many calls were
-    /// passed without a proof since.
-    pub(super) fn doubt(&self) -> Option<u64> {
-        self.doubt
+    /// Whether a handle may name another key now, and since which call.
+    pub(super) fn doubt(&self) -> Option<&Doubt> {
+        self.doubt.as_ref()
     }
 
     /// Another history begins: none of its handles is an old one.

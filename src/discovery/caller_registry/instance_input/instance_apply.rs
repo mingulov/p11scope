@@ -461,7 +461,7 @@ impl CallerRegistry {
     /// beginning that does not wait for the journal is a doubt about the
     /// handles at once; one that waits carries the doubt with it.
     fn note_lost_beginning(&mut self, input: &AdmittedInstanceCall) {
-        if !input.lost_beginning {
+        if input.joint_resource.is_some() {
             return;
         }
         let Some(id) = self.instance_state.by_key.get(&input.key) else {

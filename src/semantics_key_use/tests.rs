@@ -189,7 +189,6 @@ fn flowing_backlog_heads_never_expire() {
             position,
             resource_native: None,
             resource_origin: None,
-            lost_beginning: false,
             original_invocation: None,
         }
     }
@@ -274,7 +273,7 @@ fn a_history_that_ended_for_good_asks_for_one_fence() {
                 let mut feed = JointStaging::select_s1_only();
                 feed.close_segment(loss, segment_resumable_after(*gap), None);
                 let asks = feed.take_unfenced_end().is_some();
-                assert_eq!(feed.take_unfenced_end(), None, "one end, one fence");
+                assert!(feed.take_unfenced_end().is_none(), "one end, one fence");
                 asks
             })
             .collect::<Vec<_>>()
@@ -313,10 +312,15 @@ fn a_doubt_about_the_handles_ends_with_a_new_history() {
     let mut feed = JointStaging::select_joint(Some(&old));
     feed.close_segment(false, true, None);
     feed.note_lost_beginning(&returned("C_SignInit"), 5);
-    assert_eq!(feed.take_unfenced_end(), None);
+    assert!(feed.take_unfenced_end().is_none());
     assert!(feed.segment_resumable);
     feed.note_lost_beginning(&returned("C_DestroyObject"), 6);
-    assert_eq!(feed.take_unfenced_end(), Some(0));
+    let end = feed.take_unfenced_end().expect("the history ended");
+    let doubt = end.doubt.expect("the call that ended it");
+    assert_eq!(
+        (doubt.function.as_str(), doubt.calls),
+        ("C_DestroyObject", 0)
+    );
     assert!(!feed.resume_joint(), "the old key stays closed");
     let same = BootstrapReceipt::scripted(proof(1, 1, 1), BirthKind::AttachObserved, 9, 0);
     assert_eq!(
@@ -329,4 +333,82 @@ fn a_doubt_about_the_handles_ends_with_a_new_history() {
     // The next pause of the new history is not the end of it.
     feed.close_segment(false, true, None);
     assert!(feed.resume_joint());
+}
+
+/// A void took all handles with it, so a call that comes after it is no doubt:
+/// the next birth above the fence is taken at once. Without a void the old
+/// handles are still there, and the same birth may not go on with them.
+#[test]
+fn an_unknown_call_after_a_void_does_not_refuse_the_next_birth() {
+    let destroy = SemanticCall {
+        function: "C_DestroyObject".into(),
+        ..SemanticCall::default()
+    };
+    let above = BootstrapReceipt::scripted(proof(1, 1, 1), BirthKind::AttachObserved, 12, 0);
+    let answer = |fence: Option<u64>| {
+        let mut feed = JointStaging::select_joint(Some(&receipt(proof(1, 1, 1))));
+        feed.close_segment(true, false, fence);
+        feed.note_lost_beginning(&destroy, 11);
+        feed.try_reselect_joint(&above)
+    };
+    assert_eq!(answer(Some(10)), Ok(()));
+    assert_eq!(answer(None), Err(ReselectRefusal::SegmentUnresumable));
+}
+
+/// Which calls without a beginning leave every handle with its object, by what
+/// they do and by what they returned.
+#[test]
+fn only_a_call_that_may_free_a_handle_is_a_doubt() {
+    const OK: u64 = 0;
+    const FUNCTION_FAILED: u64 = 6;
+    const KEY_HANDLE_INVALID: u64 = 0x60;
+    const OBJECT_HANDLE_INVALID: u64 = 0x82;
+    const SESSION_HANDLE_INVALID: u64 = 0xb3;
+    let in_doubt = |function: &str, rv: u64| {
+        let mut feed = JointStaging::select_joint(Some(&receipt(proof(1, 1, 1))));
+        let call = SemanticCall {
+            function: function.into(),
+            rv,
+            ..SemanticCall::default()
+        };
+        feed.note_lost_beginning(&call, 5);
+        feed.staged.doubt().is_some()
+    };
+    let sessions = ["C_OpenSession", "C_Login", "C_LoginUser"];
+    let searches = ["C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal"];
+    let creating = [
+        "C_CreateObject",
+        "C_CopyObject",
+        "C_GenerateKey",
+        "C_GenerateKeyPair",
+        "C_DeriveKey",
+        "C_UnwrapKey",
+        "C_EncapsulateKey",
+        "C_DecapsulateKey",
+    ];
+    let uses = ["C_SignInit", "C_Sign", "C_GetAttributeValue"];
+    for function in [&sessions[..], &searches, &creating, &uses].concat() {
+        for rv in [OK, FUNCTION_FAILED] {
+            assert!(!in_doubt(function, rv), "{function} returned {rv:#x}");
+        }
+        assert!(in_doubt(function, SESSION_HANDLE_INVALID), "{function}");
+    }
+    for (function, rv) in [
+        ("C_CopyObject", OBJECT_HANDLE_INVALID),
+        ("C_DeriveKey", KEY_HANDLE_INVALID),
+        ("C_SignInit", KEY_HANDLE_INVALID),
+    ] {
+        assert!(in_doubt(function, rv), "{function} returned {rv:#x}");
+    }
+    for function in [
+        "C_Initialize",
+        "C_SetAttributeValue",
+        "C_DestroyObject",
+        "C_CloseSession",
+        "C_CloseAllSessions",
+        "C_Finalize",
+        "C_Logout",
+    ] {
+        assert!(in_doubt(function, OK), "{function}");
+    }
 }

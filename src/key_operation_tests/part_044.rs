@@ -543,9 +543,12 @@ fn a_doubt_about_a_handle_ends_with_its_own_history() {
         7,
     );
     assert!(
-        matches!(progress, SealBatchProgress::Ended { calls: 2, .. }),
+        matches!(progress, SealBatchProgress::Ended { .. }),
         "{progress:?}"
     );
+    let end = staging.take_unfenced_end().expect("the history ended");
+    let doubt = end.doubt.expect("by the unknown call");
+    assert_eq!((doubt.function.as_str(), doubt.calls), ("C_DestroyObject", 2));
     assert_eq!(named_uses(&keyuse), 1, "no key behind the unknown call");
     assert_eq!(staging.mode(), FeedMode::S1Only);
 

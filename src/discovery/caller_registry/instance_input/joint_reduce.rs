@@ -109,7 +109,6 @@ impl CallerRegistry {
                         input.position.ordinal,
                         input.position.domain,
                         input.joint_resource,
-                        input.lost_beginning,
                         &mut *ledger,
                     ) {
                         Ok(()) => StageAction::Staged,

@@ -370,6 +370,42 @@ fn upper_is_metacopy_accepts_any_present_value_size() {
 }
 
 #[test]
+fn start_does_not_open_what_is_not_a_file() {
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pipe.so");
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: an owned path with a user-only mode, then a new inotify
+    // descriptor owned here and a watch on that path.
+    let mut watcher = unsafe {
+        assert_eq!(libc::mkfifo(name.as_ptr(), 0o600), 0);
+        let raw = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+        assert!(raw >= 0);
+        let watcher = std::fs::File::from_raw_fd(raw);
+        assert!(libc::inotify_add_watch(watcher.as_raw_fd(), name.as_ptr(), libc::IN_OPEN) >= 0);
+        watcher
+    };
+    let backend = ScriptBackend::new(calib_for(&path), 1);
+    let refused = super::start_with(
+        std::slice::from_ref(&path),
+        3,
+        0,
+        0,
+        false,
+        super::DepartFamily::Pair,
+        backend,
+        || 7,
+        &mut crate::discovery::scan::CaptureWorkBudget::default(),
+    );
+    assert_eq!(refused.err().map(|error| error.class()), Some("btf"));
+    let opens = std::io::Read::read(&mut watcher, &mut [0; 512]);
+    assert!(
+        matches!(&opens, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "the FIFO was opened: {opens:?}"
+    );
+}
+
+#[test]
 fn start_requires_departure_calibration_and_watched_keys() {
     let (_dir, path) = temp_prearm_file("liby.so");
     let good = calib_for(&path);

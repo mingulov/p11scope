@@ -117,7 +117,8 @@ pub fn open_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
 
 /// The one shared pinned-reopen mechanics: a readable `O_CLOEXEC`
 /// descriptor for the held inode through `/proc/self/fd`, never a
-/// pathname re-resolve. Plain, rooted and host opens all end here; the
+/// pathname re-resolve. `O_NONBLOCK`: another program's write lease makes
+/// the open fail at once instead of holding us until the lease is broken. Plain, rooted and host opens all end here; the
 /// caller supplies the error constructor so each path keeps its own
 /// byte-identical reason.
 pub(crate) fn reopen_pinned<E>(
@@ -126,7 +127,7 @@ pub(crate) fn reopen_pinned<E>(
 ) -> Result<std::fs::File, E> {
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_CLOEXEC)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
         .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
         .map_err(describe)
 }
@@ -364,5 +365,29 @@ mod tests {
             ),
             "metadata failed: stale"
         );
+    }
+
+    #[test]
+    fn a_leased_file_is_refused_at_once() {
+        let dir = lane_tempdir("lease");
+        let path = dir.join("leased.so");
+        std::fs::write(&path, b"bytes").unwrap();
+        let holder = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        // The notice of the break goes to a signal that is ignored by default.
+        // SAFETY: plain commands on a descriptor owned here.
+        unsafe {
+            assert_eq!(
+                libc::fcntl(holder.as_raw_fd(), 10 /* F_SETSIG */, libc::SIGURG),
+                0
+            );
+            assert_eq!(
+                libc::fcntl(holder.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK),
+                0
+            );
+        }
+        let error = open_regular(&path).unwrap_err();
+        assert_eq!(error.errno(), Some(libc::EWOULDBLOCK), "{error}");
+        drop(holder);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -8,9 +8,9 @@
 //! file stays watched for the others.
 
 use super::*;
+use scopekit_heldfile::{HeldError, OpenKind};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 
 /// Where a path that was named in advance leads.
 #[derive(Debug, PartialEq, Eq)]
@@ -231,13 +231,18 @@ fn leads_to(entry: &Entry, raw: &RawObjectInstance, opened_at: &Path) -> LeadsTo
     if is_another_file(entry, &named, &now) {
         return LeadsTo::AnotherFile;
     }
-    let opened = std::fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
-        .open(opened_at);
-    let opened = match opened {
+    // Something else may stand there by now; a device is not opened.
+    let opened = match scopekit_heldfile::open_regular(opened_at) {
         Ok(opened) => opened,
-        Err(error) => return cannot(error),
+        Err(HeldError::Open(refusal)) if refusal.kind() == OpenKind::NotRegular => {
+            return LeadsTo::AnotherFile;
+        }
+        Err(refusal) => {
+            return match refusal.errno() {
+                Some(errno) => cannot(std::io::Error::from_raw_os_error(errno)),
+                None => LeadsTo::Unknown(refusal.reason().to_owned()),
+            };
+        }
     };
     match entry.is_file_for_kernel(&opened) {
         Ok(true) => LeadsTo::TheFile,

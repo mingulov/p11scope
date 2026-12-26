@@ -3,6 +3,7 @@
 //! split-from: src/attach/prearm_witness.rs
 
 use super::*;
+use scopekit_heldfile::{HeldError, OpenKind};
 use scopekit_identity::Stamp;
 
 /// Startup gates: file count, PID namespace, ftrace, LTO (addendum §8.1).
@@ -286,7 +287,6 @@ pub(crate) fn start_with<B: WitnessBackend>(
         return Err(Unavailable::TooManyFiles);
     }
     // Open each path, require a regular file, keep fd + stamp.
-    use std::os::unix::fs::OpenOptionsExt as _;
     let mut opened: Vec<(std::path::PathBuf, std::os::fd::OwnedFd, Stamp)> = Vec::new();
     for path in paths {
         // The pre-open stamp: a copy-up landing between open() and the
@@ -300,24 +300,18 @@ pub(crate) fn start_with<B: WitnessBackend>(
         let pre = Stamp::of(&std::fs::metadata(path).map_err(|_| {
             Unavailable::Calibration(format!("witness cannot stat {}", path.display()))
         })?);
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
-            .open(path)
-            .map_err(|_| {
-                Unavailable::Calibration(format!("witness cannot open {}", path.display()))
-            })?;
+        // Never opens a device or a FIFO that stands at the path.
+        let file = scopekit_heldfile::open_regular(path).map_err(|error| match &error {
+            HeldError::Open(refusal) if refusal.kind() == OpenKind::NotRegular => {
+                Unavailable::Btf(format!("witness needs regular files: {}", path.display()))
+            }
+            _ => Unavailable::Calibration(format!("witness cannot open {}", path.display())),
+        })?;
         #[cfg(test)]
         open_race_test::fired(path);
         let meta = file
             .metadata()
             .map_err(|_| Unavailable::Calibration("witness fstat failed".into()))?;
-        if !meta.file_type().is_file() {
-            return Err(Unavailable::Btf(format!(
-                "witness needs regular files: {}",
-                path.display()
-            )));
-        }
         // The open-time stamp condition 4 joins against the pre-arm pin's
         // held baseline: recorded here, and required to equal the
         // pre-open stamp, so a copy-up inside the open window refuses.

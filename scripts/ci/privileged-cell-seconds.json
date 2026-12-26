@@ -164,6 +164,7 @@
 "discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_serial_production_probe": 1,
 "discovery::engine::flood_admission_tests::privileged_profile_system_flood_shortlived_exact_per_window": 123,
 "discovery::engine::inventory_coordinator::admission::demand_tests::demand_t1a_mapped_provider_admits_with_edge": 0,
+"discovery::engine::inventory_coordinator::admission::demand_tests::privileged_first_call_in_a_second_container_joins_the_hooked_library": 0,
 "discovery::engine::pressure_native_tests::busy_host_exits_past_the_ledger_bound_leave_no_gap": 7,
 "discovery::engine::pressure_native_tests::busy_host_load_during_closed_additions_is_hooked_later": 4,
 "discovery::engine::pressure_native_tests::busy_host_provider_process_that_dies_mid_scan_is_never_silent": 5,

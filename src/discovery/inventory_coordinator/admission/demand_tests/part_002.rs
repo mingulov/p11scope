@@ -17,15 +17,14 @@ fn lane_over_unmapped_file(
 /// the slot's object path. Returns the lane and the required
 /// object id.
 fn lane_over_file(path: &std::path::Path, label: &str) -> (AttestedSemanticLane, PinnedObjectId) {
-    lane_over_file_shown_as(path, label, None)
+    lane_over_file_with(path, label, |_| {})
 }
 
-/// [`lane_over_file`], where the kernel's maps may also show the file under
-/// another device and inode, as an overlay does on older kernels.
-fn lane_over_file_shown_as(
+/// [`lane_over_file`], where `change` says more about the file.
+fn lane_over_file_with(
     path: &std::path::Path,
     label: &str,
-    shown_as: Option<(u64, u64, u64)>,
+    change: impl FnOnce(&mut crate::discovery::identity::PinnedObjects),
 ) -> (AttestedSemanticLane, PinnedObjectId) {
     use p11scope_manifest::identity::{inspect_file, mapping_file_key};
     use p11scope_manifest::manifest::*;
@@ -106,11 +105,7 @@ fn lane_over_file_shown_as(
     assert!(pinning.stale.is_empty());
     assert_eq!(pinning.pins.pinned().count(), 1);
     let object = pinning.pins.pinned().next().unwrap().id;
-    if let Some((major, minor, inode)) = shown_as {
-        pinning
-            .pins
-            .show_in_maps_for_test(object, major, minor, inode);
-    }
+    change(&mut pinning.pins);
     let slot = crate::plan::Slot {
         index: SLOT,
         descriptor_index: 0,
@@ -505,13 +500,8 @@ fn a_native_scan_older_than_the_first_call_ends_no_mapping() {
     let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
         pid, 11, 1, SLOT, first_call,
     )]);
-    let admission = coordinator.admit_demand_sources(
-        &lane,
-        &raw,
-        NOW,
-        &mut detected_now(),
-        &mut allowance(4),
-    );
+    let admission =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert_eq!(admission.attempted.len(), 1);
     let module = coordinator
         .registry()
@@ -628,11 +618,11 @@ fn a_call_into_one_library_does_not_date_the_first_call_into_another() {
 fn a_call_dates_the_row_that_is_mapped_and_not_one_that_ended() {
     let mut coordinator = coordinator_for_demand();
     let (major, minor, inode) = (77, 7, 7);
-    let (lane, object) = lane_over_file_shown_as(
-        &self_mapped_shared_object(),
-        "demand-two-rows",
-        Some((major, minor, inode)),
-    );
+    let (lane, object) =
+        lane_over_file_with(&self_mapped_shared_object(), "demand-two-rows", |pins| {
+            let object = pins.pinned().next().unwrap().id;
+            pins.show_in_maps_for_test(object, major, minor, inode);
+        });
     let pid = std::process::id();
     let start = crate::attach::monotonic_ns().expect("a test clock reads");
     let caller = preedge_caller_for_demand(&mut coordinator, &lane, pid, object, start);

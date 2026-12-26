@@ -77,6 +77,8 @@ versioned separately and are opaque, exact dispatch keys.
   were watched. A manifest whose library no process uses yet is no longer
   called refused. A manifest that names its library as `/proc/PID/root/...`
   still counts from the first scan on.
+- A program in a container whose first call comes before the next scan is no
+  longer shown at a second line of a library that another container shares.
 - With `--module-only`, a function whose probe was refused is no longer also
   reported as one the file does not export.
 - A library line of `inventory` with a total now says for how many of its

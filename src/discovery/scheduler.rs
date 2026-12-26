@@ -834,6 +834,20 @@ impl DiscoveryScheduler {
         self.last_tick_start_ns = checkpoint.last_tick_start_ns;
     }
 
+    /// The scheduler of an engine. In a test its wall-time quanta, of a tick
+    /// and of a reconcile slice, do not run out: on a busy machine a scan
+    /// would be put off that the test expects. A test of a quantum sets it.
+    pub(crate) fn of_an_engine() -> Self {
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut scheduler = Self::new();
+        #[cfg(test)]
+        {
+            scheduler.set_quantum_ns_for_test(u64::MAX);
+            scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+        }
+        scheduler
+    }
+
     pub(crate) fn quantum_ns(&self) -> u64 {
         self.quantum_ns
     }

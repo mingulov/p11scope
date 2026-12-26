@@ -34,7 +34,7 @@ impl Engine {
             loader: LoaderState::empty(),
             teardown_deferral: TeardownDeferralBudget::new(),
             refresh_queue: RefreshQueue::new(),
-            scheduler: DiscoveryScheduler::new(),
+            scheduler: DiscoveryScheduler::of_an_engine(),
             timings: CausalTimings::default(),
             stage_timings: crate::timing::StageTimings::new(),
             newcomer: NewcomerState::empty(),

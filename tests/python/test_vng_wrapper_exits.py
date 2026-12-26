@@ -52,6 +52,7 @@ write_minimal() {
     echo '{"cell":"stub","pass":true,"qualification":"qualified","detail":"stub"}' > "$out/minimal-cells/results.jsonl"
     echo "minimal_exit=$1" > "$out/minimal.log"
     echo "nest_exit=${2-0}" > "$out/nest.log"
+    echo "shared_exit=${3-0}" > "$out/shared-image.log"
 }
 write_qual() {
     mkdir -p "$out/cells"; echo "SUMMARY pass=1 fail=0" > "$out/cells/summary.txt"
@@ -81,7 +82,7 @@ case "$mode" in
         echo "cells-done runtree_exit=0"
         exit 0;;
     cli-pass-*) n="${mode#cli-pass-}";;
-    cli-minimal-fail|cli-nest-*) n=0;;
+    cli-minimal-fail|cli-nest-*|cli-shared-*) n=0;;
     cli-smoke-minimal-fail) n=2;;
     cli-minimal-missing) n=0;;
     cli-no-summary) echo "qual_exit=0" > "$out/qual.log"; exit 0;;
@@ -101,6 +102,8 @@ case "$mode" in
     cli-minimal-missing) write_qual 0;;
     cli-nest-fail) write_qual 0; write_minimal 0 1;;
     cli-nest-missing) write_qual 0; write_minimal 0 "";;
+    cli-shared-fail) write_qual 0; write_minimal 0 0 1;;
+    cli-shared-missing) write_qual 0; write_minimal 0 0 "";;
     c1b-pass-*)
         { [ "$n" = 0 ] && echo "VERDICT: PASS" || echo "VERDICT: FAIL"; } > "$out/cells.log"
         echo "cells_exit=$n" >> "$out/cells.log";;
@@ -218,6 +221,13 @@ class VngWrapperExitTests(unittest.TestCase):
                 result, _ = self.run_wrapper(CLI_WRAPPER, mode=mode)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("nested-call leg failed", result.stderr)
+
+    def test_cli_shared_image_failure_or_silence_exits_one(self):
+        for mode in ("cli-shared-fail", "cli-shared-missing"):
+            with self.subTest(mode=mode):
+                result, _ = self.run_wrapper(CLI_WRAPPER, mode=mode)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("shared-image leg failed", result.stderr)
 
     def test_cli_silent_hang_trips_the_boot_watchdog(self):
         # Same zero-byte signature as the run-tree leg: a silent vng

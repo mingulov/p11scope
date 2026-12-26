@@ -5,7 +5,8 @@
 # inside a virtme-ng guest booted on KERNEL (a mainline tag such as v6.1.188, or a vmlinuz path),
 # then the least-privilege cell (scripts/ci/minimal-setcap.sh: the observer as the unprivileged
 # `nobody` user with exactly the minimal setcap set, no sudo, no CAP_SYS_ADMIN), then, on mainline
-# kernels, the nested-call cell (scripts/ci/nest-verify-keysize.sh).
+# kernels, the nested-call cell (scripts/ci/nest-verify-keysize.sh) and the inventory cases for
+# containers of one image (scripts/ci/shared-image-file.py).
 # The guest shares the host rootfs read-only and hides /tmp and /var/tmp, so the binary and
 # OUTDIR must live under /home. Take the VM lane lock around this script.
 # Rocky vendor kernels (rocky-<distro>-<kver>) boot the cached vmlinuz
@@ -30,7 +31,7 @@
 # (the F1 carve-out allowance); mainline legs never set it.
 # Exit codes: the guest's qualify exit (0 qualifies, 1 fails, 2 is the
 # documented nonqualifying smoke); 1 when vng itself fails, when the results
-# are missing, or when the minimal-setcap or the nested-call leg fails (such a
+# are missing, or when the minimal-setcap, the nested-call or the shared-image leg fails (such a
 # failure dominates even a nonqualifying-smoke qualify exit).
 # P11SCOPE_STARTUP_BOUND_S, when set, is forwarded for the startup-to-capturing cell.
 set -u
@@ -182,6 +183,13 @@ TMPDIR=/tmp/nest LOCK=/tmp/nest.lock NESTVK_UNSEEN_DRIVERS=named flock /tmp/nest
 } > $OUT/nest.log 2>&1
 echo "nest_exit=\$?" >> $OUT/nest.log
 cp -r /tmp/qual/nest-cells $OUT/nest-cells
+# Before Linux 6.8 maps and stat show a file on an overlay under two numbers, so
+# the host kernel alone cannot show that a named library stays one library. The
+# cases make overlays, which cannot lie on an overlay.
+{ mkdir -m 755 /tmp/shared && mount -t tmpfs -o mode=755 tmpfs /tmp/shared &&
+TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/shared-image-file.py --observer $BIN --out /tmp/shared/out inventory-named inventory-prearmed inventory-first-calls inventory-keys
+} > $OUT/shared-image.log 2>&1
+echo "shared_exit=\$?" >> $OUT/shared-image.log
 INNER
 s=$(date +%s)
 run_qual_vng --rwdir "$OUT" sh "$OUT/inner.sh"
@@ -201,6 +209,12 @@ if [ "$ROCKY_DISK" -eq 0 ]; then
     case "$nest_exit" in
         0) ;;
         *) echo "qualify-public-cli-vng: nested-call leg failed (nest_exit=$nest_exit)" >&2; exit 1;;
+    esac
+    shared_exit=$(sed -n 's/^shared_exit=//p' "$OUT/shared-image.log" 2>/dev/null | tail -n 1)
+    grep -E '^(PASS|FAIL) ' "$OUT/shared-image.log" 2>/dev/null
+    case "$shared_exit" in
+        0) ;;
+        *) echo "qualify-public-cli-vng: shared-image leg failed (shared_exit=$shared_exit)" >&2; exit 1;;
     esac
 fi
 qual_exit=$(sed -n 's/^qual_exit=//p' "$OUT/qual.log" 2>/dev/null | tail -n 1)

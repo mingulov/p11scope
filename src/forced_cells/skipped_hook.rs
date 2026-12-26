@@ -31,6 +31,10 @@ struct Recording {
 /// A program signs while bursts of program starts make the kernel skip the
 /// hook on a program change; the capture is stopped after the program ends.
 fn record_skips() -> Recording {
+    disturb::until_forced(record_once)
+}
+
+fn record_once() -> Result<Recording, disturb::NotForced> {
     let folder = tempfile::tempdir().expect("tempdir");
     let folder = folder.path().canonicalize().expect("the folder's own path");
     let library = pkcs11::sign_provider(&folder);
@@ -99,7 +103,13 @@ fn record_skips() -> Recording {
     let said = observer.said();
     let kept = pkcs11::KeptWhenRed::new(&folder, &said);
     let Some(skipped_by) = skipped_by else {
-        disturb::not_run("the kernel ran the program-change hook at every start");
+        assert!(
+            status.success(),
+            "the capture failed without the fault: {status}; it said:\n{said}"
+        );
+        return Err(disturb::NotForced(
+            "the kernel ran the program-change hook at every start",
+        ));
     };
     let report = pkcs11::report(&out);
     let stop_line = said.lines().find(|line| line.contains("semantic calls: "));
@@ -112,7 +122,7 @@ fn record_skips() -> Recording {
             &[("gate", gate_ns), ("last call", *last)],
         );
     }
-    Recording {
+    Ok(Recording {
         status,
         said,
         report,
@@ -122,7 +132,7 @@ fn record_skips() -> Recording {
         gate_ns,
         skipped_by,
         _kept: kept,
-    }
+    })
 }
 
 /// The plain count: every call is in a row or in a gap, or it was made before

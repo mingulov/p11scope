@@ -204,9 +204,56 @@ pub(super) fn hook_skips(prefix: &str) -> Option<u64> {
     skips
 }
 
-/// The fault could not be forced, so the cell has judged nothing. The runner
-/// records such a cell as not run, never as passed.
-pub(super) fn not_run(why: &str) -> ! {
+/// Nothing was wrong, but the fault did not happen, so nothing was judged.
+#[derive(Debug)]
+pub(super) struct NotForced(pub(super) &'static str);
+
+/// How often a cell tries to force its fault.
+const TRIES: u32 = 3;
+
+/// Try until the fault happened. Only its absence is worth another try: any
+/// other failure panics in `attempt` and is red at once. A cell that never got
+/// its fault is recorded by the runner as not run, never as passed.
+pub(super) fn until_forced<T>(mut attempt: impl FnMut() -> Result<T, NotForced>) -> T {
+    let mut last = "";
+    for number in 1..=TRIES {
+        match attempt() {
+            Ok(judged) => {
+                eprintln!("forced at try {number} of {TRIES}");
+                return judged;
+            }
+            Err(NotForced(why)) => {
+                eprintln!("try {number} of {TRIES}, not forced: {why}");
+                last = why;
+            }
+        }
+    }
     println!("P11SCOPE_CELL_NOT_RUN=not-forced");
-    panic!("NOT RUN, the fault could not be forced: {why}");
+    panic!("NOT RUN, the fault could not be forced in {TRIES} tries: {last}");
+}
+
+#[test]
+fn only_a_fault_that_did_not_happen_is_tried_again() {
+    let mut left = 2;
+    let judged = until_forced(|| {
+        left -= 1;
+        if left == 0 {
+            Ok("judged")
+        } else {
+            Err(NotForced("no luck"))
+        }
+    });
+    assert_eq!((judged, left), ("judged", 0));
+    let tries_until_red = |attempt: fn() -> Result<(), NotForced>| {
+        let mut tries = 0;
+        let red = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            until_forced(|| {
+                tries += 1;
+                attempt()
+            })
+        }));
+        (tries, red.is_err())
+    };
+    assert_eq!(tries_until_red(|| Err(NotForced("no luck"))), (TRIES, true));
+    assert_eq!(tries_until_red(|| panic!("a call is lost")), (1, true));
 }

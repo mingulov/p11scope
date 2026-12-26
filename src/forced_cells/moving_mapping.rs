@@ -19,6 +19,10 @@ const HOOK_AFTER_NS: u64 = 8_000_000_000;
 #[test]
 #[ignore = "privileged: a mapping that moves while its program is scanned (root, BPF, SoftHSM, trace probes)"]
 fn privileged_forced_moving_mapping_is_hooked_soon_after_it_stops() {
+    disturb::until_forced(move_and_judge);
+}
+
+fn move_and_judge() -> Result<(), disturb::NotForced> {
     let folder = tempfile::tempdir().expect("tempdir");
     let folder = folder.path().canonicalize().expect("the folder's own path");
     let library = pkcs11::softhsm_copy(&folder, "libmoving.so");
@@ -63,7 +67,7 @@ fn privileged_forced_moving_mapping_is_hooked_soon_after_it_stops() {
         .collect();
     assert!(made.len() > 1200, "the truth has {} calls", made.len());
     if !observer.saw("mapping changed during acquisition") {
-        disturb::not_run("no scan met the moving mapping");
+        return Err(disturb::NotForced("no scan met the moving mapping"));
     }
     let report = pkcs11::report(&out);
     let hooked = pkcs11::hooked(&report, &library).unwrap_or_else(|| {
@@ -103,4 +107,5 @@ fn privileged_forced_moving_mapping_is_hooked_soon_after_it_stops() {
         );
     }
     assert_eq!(report["evidence"]["completeness"], "PARTIAL");
+    Ok(())
 }

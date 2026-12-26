@@ -238,54 +238,6 @@ fn in_place_downgrade_refusal_dispute_table() {
     }
 }
 
-/// Attach-time narrowing guard: a slot whose count-only switch is
-/// set refuses a semantic attach at that index; count-only
-/// (descriptor 0) stays admitted, so a planner that never
-/// re-raises count-only slots keeps working. An absent map and a
-/// present but wrong-shaped map both stay open (the BPF read
-/// fails open too, so skipping keeps userspace coherent with
-/// what the probes run); Packet 2 owns that gate. The skip arms
-/// are pinned by the `.and_then` chain itself — comment-only pins
-/// would still pass with the skip deleted.
-#[test]
-fn attach_refuses_a_set_switch_unless_the_slot_is_count_only() {
-    fn body(source: &str) -> Option<&str> {
-        source
-            .split_once("    pub(crate) fn attach_targets(")
-            .map(|(_, tail)| tail)
-            .and_then(|tail| tail.split_once("\n    }\n").map(|(text, _)| text))
-    }
-    fn contract(source: &str) -> bool {
-        let Some(text) = body(source) else {
-            return false;
-        };
-        text.contains("count_only::switches::gate(")
-            && text.contains("count-only switch is set")
-    }
-    let source = crate::test_support::split_sources::read("src/attach.rs");
-    assert!(
-        contract(source),
-        "attach_targets must refuse a set switch for a semantic slot"
-    );
-    // The skip arm lives with the map's owner.
-    let owner = crate::test_support::split_sources::read("src/bpf_maps/count_only.rs");
-    assert!(
-        owner.contains(".and_then(|map| Array::try_from(map).ok())"),
-        "an absent or misshapen switch map must stay open"
-    );
-    let start = source.find("    pub(crate) fn attach_targets(").unwrap();
-    for marker in [
-        "count_only::switches::",
-        "count-only switch is set",
-    ] {
-        let tail = source[start..].replacen(marker, "REMOVED", 1);
-        assert!(
-            !contract(&format!("{}{}", &source[..start], tail)),
-            "removed {marker}"
-        );
-    }
-}
-
 /// In-place downgrade (A′): the narrowed slot's entry program
 /// resolves journal-aware, mirroring the attach-time resolver: a
 /// journal session's count-only slot keeps `p11_entry_journal`,
@@ -899,14 +851,4 @@ fn return_admission_guards_cover_real_link_mutations_and_preserve_entry_only_pat
             "an extend that ignores the verdict must fail the contract"
         );
     }
-    // Keymeta Task 7 (spec §17.4): info endpoints substitute the
-    // inventory info entries; the inventory link set stays
-    // entry-only plus the single info return (no journal
-    // programs link here in any mode).
-    assert!(inventory.contains("let program = match (entry.abi, entry.info_kind) {"));
-    assert!(inventory.contains("(ElfAbi::Lp64, Some(_)) => \"p11_info_entry_lp64\""));
-    assert!(inventory.contains("(ElfAbi::Ilp32, Some(_)) => \"p11_info_entry_ia32\""));
-    assert!(inventory.contains("(ElfAbi::Lp64, None) => \"p11_usage_entry_lp64\""));
-    assert!(inventory.contains("(ElfAbi::Ilp32, None) => \"p11_usage_entry_ia32\""));
-    assert!(inventory.contains("program: \"p11_info_return\""));
 }

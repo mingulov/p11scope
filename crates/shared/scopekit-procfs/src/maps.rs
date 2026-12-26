@@ -152,6 +152,11 @@ pub fn parse_maps(bytes: &[u8]) -> Result<Vec<MapEntry>, MapsParseError> {
         .collect()
 }
 
+/// One maps line, checked in full. Its error says line 1.
+pub fn parse_maps_line(line: &[u8]) -> Result<MapEntry, MapsParseError> {
+    parse_line(line).map_err(|kind| MapsParseError { line: 1, kind })
+}
+
 /// Lexical keys for executable mappings in a parsed snapshot: mappings
 /// with the execute bit and a nonzero inode. A maps line has no mount
 /// id; these keys are lexical inventory only and must not be compared
@@ -238,13 +243,20 @@ fn split_once(
 }
 
 fn parse_hex(bytes: &[u8], name: MapsField) -> Result<u64, MapsLineKind> {
-    let value = std::str::from_utf8(bytes).map_err(|_| MapsLineKind::Invalid(name))?;
-    u64::from_str_radix(value, 16).map_err(|_| MapsLineKind::Invalid(name))
+    parse_digits(bytes, 16, name)
 }
 
 fn parse_decimal(bytes: &[u8], name: MapsField) -> Result<u64, MapsLineKind> {
-    let value = std::str::from_utf8(bytes).map_err(|_| MapsLineKind::Invalid(name))?;
-    value.parse().map_err(|_| MapsLineKind::Invalid(name))
+    parse_digits(bytes, 10, name)
+}
+
+/// Digits only: `from_str_radix` would also take a leading `+`.
+fn parse_digits(bytes: &[u8], radix: u32, name: MapsField) -> Result<u64, MapsLineKind> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|text| text.bytes().all(|byte| char::from(byte).is_digit(radix)))
+        .and_then(|text| u64::from_str_radix(text, radix).ok())
+        .ok_or(MapsLineKind::Invalid(name))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,6 +453,18 @@ mod tests {
         let twice = "/opt/\u{5de5} (deleted) (deleted)";
         assert_eq!(deleted_name_str(twice), Some("/opt/\u{5de5} (deleted)"));
         assert_eq!(deleted_name_str("/opt/app"), None);
+    }
+
+    #[test]
+    fn a_signed_number_is_not_a_number() {
+        for line in [
+            "+1000-2000 r--p 00000000 00:15 7",
+            "1000-2000 r--p +0 00:15 7",
+            "1000-2000 r--p 00000000 00:+15 7",
+            "1000-2000 r--p 00000000 00:15 +7",
+        ] {
+            assert!(parse_maps(line.as_bytes()).is_err(), "{line}");
+        }
     }
 
     #[test]

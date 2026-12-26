@@ -28,7 +28,7 @@
 use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, row_shows_fstat_numbers};
 use crate::file::opened::{file_system_magic, is_on};
 use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, ProbeBudget};
-use scopekit_procfs::maps::ObjectKey;
+use scopekit_procfs::maps::{ObjectKey, parse_maps_line};
 use std::os::fd::AsRawFd as _;
 
 /// How the kernel renders one held fd in `/proc` maps.
@@ -300,60 +300,12 @@ pub fn self_mapped_fallback_key(
     }
 }
 
-fn split_field(field: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
-    let position = field.iter().position(|byte| *byte == separator)?;
-    Some((&field[..position], &field[position + 1..]))
-}
-
-fn parse_hex_field(field: &[u8]) -> Option<u64> {
-    if field.is_empty() || !field.iter().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    std::str::from_utf8(field)
-        .ok()
-        .and_then(|text| u64::from_str_radix(text, 16).ok())
-}
-
-fn parse_decimal_field(field: &[u8]) -> Option<u64> {
-    if field.is_empty() || !field.iter().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    // The digit pre-check above already rejected `+`, which `parse` accepts.
-    std::str::from_utf8(field)
-        .ok()
-        .and_then(|text| text.parse().ok())
-}
-
-/// Parse one `/proc/self/maps` line for the self-mapping probe: `Ok(Some)`
-/// when the line's range contains `addr`, `Ok(None)` for any other
-/// well-formed line, `Err(())` when the line is malformed. Malformed fails
-/// closed — an unparseable line could be the mapping's own. Private: only
-/// the probe's own reader consults it.
+/// Whether this `/proc/self/maps` line holds `addr`: `Ok(Some)` with its key,
+/// `Ok(None)` for any other well-formed line. A malformed one fails closed, as
+/// it could be the mapping's own.
 fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
-    // <start>-<end> <perms> <offset> <major:minor hex> <inode decimal> [path]
-    let mut fields = line
-        .split(u8::is_ascii_whitespace)
-        .filter(|field| !field.is_empty());
-    let range = fields.next().ok_or(())?;
-    fields.next().ok_or(())?;
-    fields.next().ok_or(())?;
-    let device = fields.next().ok_or(())?;
-    let inode = fields.next().ok_or(())?;
-    let (start, end) = split_field(range, b'-').ok_or(())?;
-    let (major, minor) = split_field(device, b':').ok_or(())?;
-    let start = parse_hex_field(start).ok_or(())?;
-    let end = parse_hex_field(end).ok_or(())?;
-    if start >= end {
-        return Err(());
-    }
-    let major = parse_hex_field(major).ok_or(())?;
-    let minor = parse_hex_field(minor).ok_or(())?;
-    let inode = parse_decimal_field(inode).ok_or(())?;
-    if start <= addr && addr < end {
-        Ok(Some(ObjectKey::from_row(major, minor, inode)))
-    } else {
-        Ok(None)
-    }
+    let row = parse_maps_line(line).map_err(drop)?;
+    Ok((row.start <= addr && addr < row.end).then(|| ObjectKey::of(&row)))
 }
 
 #[cfg(test)]

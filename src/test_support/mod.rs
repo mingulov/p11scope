@@ -52,10 +52,8 @@ mod depcheck_twin_tests {
     /// `.d` file sharing this test binary's metadata hash (same unit,
     /// same flags, `cfg(test)` active). Flag values come from this
     /// unit's own compilation, so pruning matches the dep-info unit
-    /// exactly. OUT_DIR candidates come from the build layout beside
-    /// the unit's deps dir (round 7: typed provenance for
-    /// `concat!(env!("OUT_DIR"), ...)` targets, selected by
-    /// dep-info consistency inside depcheck).
+    /// exactly. `concat!(env!("OUT_DIR"), ...)` targets resolve against
+    /// this unit's OUT_DIR.
     #[test]
     fn real_tree_passes_depcheck() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -69,19 +67,9 @@ mod depcheck_twin_tests {
                 depinfo_path.display()
             )
         });
-        let mut out_dirs = Vec::new();
-        if let Some(profile) = deps.parent() {
-            let build = profile.join("build");
-            if let Ok(entries) = std::fs::read_dir(&build) {
-                for entry in entries.flatten() {
-                    let out = entry.path().join("out");
-                    if out.is_dir() {
-                        out_dirs.push(out);
-                    }
-                }
-            }
-        }
-        out_dirs.sort();
+        // This unit's own OUT_DIR, as cargo gave it: the build folder
+        // layout differs between compiler versions.
+        let out_dirs = [std::path::PathBuf::from(env!("OUT_DIR"))];
         let active = |flag: &str| {
             flag == "test" || flag == "p11scope_journal_roots" && journal_roots_active()
         };

@@ -32,9 +32,7 @@ pub(crate) fn sanitize(result: Result<i32>) -> Result<i32> {
 /// The production stdout: the nonblocking transport on fd 1 and its
 /// inactivity bound.
 pub(crate) fn write_fd_stdout(bytes: &[u8]) -> io::Result<()> {
-    let signals = || 0;
-    let mut stdout = FdStdout::new(1, &signals);
-    stdout.begin_finalization();
+    let mut stdout = FdStdout::new(1, &|| false);
     stdout.write_document(bytes).map(|_| ()).map_err(|failure| {
         let message = format!(
             "stdout accepted {}/{} bytes",

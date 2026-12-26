@@ -8,7 +8,6 @@ fn retired_event_failure_and_incomplete_stdout_remain_independent() {
         total: usize,
     }
     impl FinalStdout for Incomplete {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             self.called = true;
             self.total = bytes.len();
@@ -104,7 +103,6 @@ fn requested_sinks_precede_incomplete_stdout() {
         called: bool,
     }
     impl FinalStdout for Check<'_> {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             self.called = true;
             (self.verify)(bytes);
@@ -269,15 +267,9 @@ fn dashboard_cancelled_stdout_skips_restore_wait() {
     use std::process::{Command, Stdio};
     if let Some(dir) = std::env::var_os("P11SCOPE_DASHBOARD_CANCEL_CHILD") {
         let dir = PathBuf::from(dir);
-        struct Cancelled {
-            begins: usize,
-        }
+        struct Cancelled;
         impl FinalStdout for Cancelled {
-            fn begin_finalization(&mut self) {
-                self.begins += 1;
-            }
             fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
-                assert_eq!(self.begins, 1);
                 Err(crate::inventory_output::StdoutFailure {
                     accepted: 0,
                     total: bytes.len(),
@@ -317,7 +309,7 @@ fn dashboard_cancelled_stdout_skips_restore_wait() {
             &stop,
             &|| false,
             true,
-            &mut Cancelled { begins: 0 },
+            &mut Cancelled,
             &terminal,
         )
         .unwrap();
@@ -463,7 +455,7 @@ fn namespace_warning_output_control(with_report: bool, isolate_progress: bool) {
                         false
                     },
                     false,
-                    &mut FdStdout::new(1, &|| 0),
+                    &mut FdStdout::new(1, &|| false),
                 )
             });
         let code = match code {

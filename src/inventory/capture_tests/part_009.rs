@@ -1,17 +1,10 @@
 
-/// The actual generic loop and finalizer consume the same Retiring action as
-/// the production classic/dashboard callbacks. A delivery inside that action
-/// must not be absorbed by a boundary captured after native stop returns.
-fn native_output_boundary_control(
-    dashboard: bool,
-    key_stop: bool,
-    before: usize,
-    during: bool,
-    with_sinks: bool,
-) {
-    use crate::inventory::{
-        EventLogState, StreamState, begin_scan_stdout, finish_output, retiring_stdout,
-    };
+/// The actual generic loop and finalizer. `before` stops come while the run
+/// goes on (without one it ends by its deadline, or by a dashboard key) and
+/// `during` more come while the hooks are detached. Only a second stop cuts
+/// stdout.
+fn stdout_after_stops(key_stop: bool, before: usize, during: usize, with_sinks: bool) {
+    use crate::inventory::{EventLogState, StreamState, finish_output};
     use crate::inventory_output::{FdStdout, FinalStdout, StdoutResult};
     use std::cell::Cell;
     use std::os::fd::AsRawFd;
@@ -21,10 +14,6 @@ fn native_output_boundary_control(
         sinks: Option<(std::path::PathBuf, std::path::PathBuf)>,
     }
     impl FinalStdout for Recorded<'_> {
-        fn begin_finalization(&mut self) {
-            self.log.borrow_mut().push("stdout:begin".into());
-            self.inner.begin_finalization();
-        }
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             self.log.borrow_mut().push("stdout:attempt".into());
             if let Some((report, events)) = &self.sinks {
@@ -67,7 +56,7 @@ fn native_output_boundary_control(
         collection_tick: NO_COLLECTION_TICK,
     };
     let file = tempfile::NamedTempFile::new().unwrap();
-    let count = || delivered.get();
+    let second_stop = || delivered.get() >= 2;
     let sinks = tempfile::tempdir().unwrap();
     std::fs::set_permissions(
         sinks.path(),
@@ -77,7 +66,7 @@ fn native_output_boundary_control(
     let report = sinks.path().join("report.json");
     let events = sinks.path().join("events.jsonl");
     let mut stdout = Recorded {
-        inner: FdStdout::new(file.as_raw_fd(), &count),
+        inner: FdStdout::new(file.as_raw_fd(), &second_stop),
         log: log.clone(),
         sinks: with_sinks.then(|| (report.clone(), events.clone())),
     };
@@ -94,28 +83,17 @@ fn native_output_boundary_control(
                 }
                 Publish::Retiring { .. } => {
                     scene.note("publish:retiring");
-                    retiring_stdout(&mut stdout, || {
-                        scene.note(if dashboard {
-                            "restore"
-                        } else {
-                            "classic-notice"
-                        });
-                        if during {
-                            delivered.set(1);
-                            scene.note("delivery:acknowledged-1");
-                        }
-                    });
+                    delivered.set(before + during);
                 }
                 Publish::Stop { .. } => {
                     scene.note("publish:stop");
-                    assert_eq!(delivered.get(), if during { 1 } else { before });
+                    assert_eq!(delivered.get(), before + during);
                 }
             }
             Ok(())
         },
     )
     .unwrap();
-    begin_scan_stdout(&mut stdout, stopped.is_some());
     let now = now_ns();
     let view =
         crate::inventory_present::Presentation::capture(&scene.coordinator, "system", now, now, 1);
@@ -149,7 +127,7 @@ fn native_output_boundary_control(
             ExitRelease::Reclaimed
         },
     );
-    let cancelled = during || before == 2;
+    let cancelled = before + during >= 2;
     assert_eq!(
         outcome.exit_code(),
         i32::from(cancelled),
@@ -169,57 +147,27 @@ fn native_output_boundary_control(
     }
     let entries = entries(&log);
     let at = |name| entries.iter().position(|entry| entry == name).unwrap();
-    assert_eq!(
-        entries
-            .iter()
-            .filter(|entry| entry.as_str() == "stdout:begin")
-            .count(),
-        1
-    );
-    assert!(
-        at("stdout:begin")
-            < at(if dashboard {
-                "restore"
-            } else {
-                "classic-notice"
-            })
-    );
-    assert!(at("stdout:begin") < at("begin_stop"));
     assert!(at("begin_stop") < at("publish:stop"));
     assert!(at("publish:stop") < at("stdout:attempt"));
     assert!(at("output:result") < at("armed") && at("armed") < at("drop"));
 }
 
 #[test]
-fn native_signal_during_retiring_cancels_stdout() {
-    for dashboard in [false, true] {
-        for key in [false, true] {
-            native_output_boundary_control(dashboard, key, 0, true, false);
-        }
+fn the_first_stop_never_cuts_stdout() {
+    for with_sinks in [false, true] {
+        stdout_after_stops(false, 1, 0, with_sinks);
+        // The run already ended by itself.
+        stdout_after_stops(false, 0, 1, with_sinks);
+        stdout_after_stops(true, 0, 1, with_sinks);
     }
 }
 
 #[test]
-fn native_first_capture_stop_signal_preserves_stdout() {
-    for dashboard in [false, true] {
-        native_output_boundary_control(dashboard, false, 1, false, false);
-    }
-}
-
-#[test]
-fn native_second_delivery_before_retiring_cancels_stdout() {
-    for dashboard in [false, true] {
-        native_output_boundary_control(dashboard, false, 2, false, false);
-    }
-}
-
-#[test]
-fn native_retiring_signal_preserves_requested_event_and_report() {
-    for dashboard in [false, true] {
-        for key in [false, true] {
-            native_output_boundary_control(dashboard, key, 0, true, true);
-        }
-        native_output_boundary_control(dashboard, false, 1, false, true);
+fn a_second_stop_cuts_stdout_but_not_the_requested_files() {
+    for with_sinks in [false, true] {
+        stdout_after_stops(false, 2, 0, with_sinks);
+        stdout_after_stops(false, 1, 1, with_sinks);
+        stdout_after_stops(false, 0, 2, with_sinks);
     }
 }
 

@@ -215,20 +215,6 @@ pub(in crate::inventory) fn inventory_diagnostic(line: &str) {
     let _ = crate::sink::try_stderr_line(&crate::render::escape_controls(line));
 }
 
-/// Shared by the real classic/dashboard Retiring callbacks and scripted lane
-/// controls. The boundary must precede the action that restores/notifies.
-pub(crate) fn retiring_stdout(stdout: &mut dyn FinalStdout, action: impl FnOnce()) {
-    stdout.begin_finalization();
-    action();
-}
-
-/// Scan has no Retiring callback; native retains its earlier boundary.
-pub(crate) fn begin_scan_stdout(stdout: &mut dyn FinalStdout, native_stopped: bool) {
-    if !native_stopped {
-        stdout.begin_finalization();
-    }
-}
-
 /// An event transport failure does not invalidate captured facts. Retire
 /// the writer once and keep the first error through ordinary finalization.
 /// The stdout sink instead sheds with counters and never retires: each

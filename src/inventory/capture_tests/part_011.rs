@@ -18,7 +18,6 @@ mod scan_terminal_accounting_tests {
 
     struct DiscardStdout;
     impl FinalStdout for DiscardStdout {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             Ok(bytes.len())
         }

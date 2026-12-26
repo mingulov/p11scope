@@ -370,13 +370,14 @@ def run_cell(args, root, label, *, json_output=True, first_signal=None,
                     resumed = True
                     cell["xoff_resumed"] = now
             if args.case in ("signal-stall", "signal-progress") and committed_at is not None and not later_sent:
-                # Two stop signals within 100 ms are one, so the second waits.
-                distinct = not signals or now - signals[0]["sent"] >= 0.15
+                # Only a second stop cuts the output, and two stop signals
+                # within 100 ms are one, so the next one waits.
+                distinct = not signals or now - signals[-1]["sent"] >= 0.15
                 if distinct and (args.case != "signal-progress" or len(stdout) >= 1024):
                     os.kill(observer.pid, signal.SIGTERM if baseline else signal.SIGINT)
                     signals.append({"signal": signal.SIGTERM if baseline else signal.SIGINT,
                                     "sent": now, "phase": "final output"})
-                    later_sent = True
+                    later_sent = len(signals) == 2
             assert fcntl.fcntl(write_fd, fcntl.F_GETFL) == before_flags, "inherited stdout flags changed"
             time.sleep(0.005)
         ended = time.monotonic()

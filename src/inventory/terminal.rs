@@ -547,13 +547,11 @@ pub(super) fn run_with_terminal_budget(
                 attached,
                 links,
                 budget,
-            } => retiring_stdout(stdout, || {
-                inventory_diagnostic(&format!(
-                    "p11scope: stopping: detaching the native probes of {attached} endpoints \
-                     in {links} links (up to {} s)",
-                    budget.as_secs()
-                ))
-            }),
+            } => inventory_diagnostic(&format!(
+                "p11scope: stopping: detaching the native probes of {attached} endpoints \
+                 in {links} links (up to {} s)",
+                budget.as_secs()
+            )),
             Publish::Stop { events, now_ns } => {
                 let Some(presentation) = stream_view_guarded(
                     driver,
@@ -608,7 +606,6 @@ pub(super) fn run_with_terminal_budget(
     // output, beside the native capture it never certified.
     let semantic_lane = driver.take_lane();
     drop(driver);
-    begin_scan_stdout(stdout, stopped.is_some());
     if let Some(stopped) = &stopped {
         inventory_diagnostic(&stop_line(&stopped.summary));
         if let Some(line) = counting_end_line(&stopped.summary) {

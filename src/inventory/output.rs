@@ -34,32 +34,29 @@ pub(crate) struct StdoutFailure {
 pub(crate) type StdoutResult = Result<usize, StdoutFailure>;
 
 pub(crate) trait FinalStdout {
-    fn begin_finalization(&mut self);
     fn write_document(&mut self, bytes: &[u8]) -> StdoutResult;
     /// Writes the final document to another descriptor (the stderr summary
-    /// move) under this writer's own signal counter and finalization
-    /// baseline. The default suits doubles that never take the move path.
+    /// move) under this writer's own stop rule. The default suits doubles that
+    /// never take the move path.
     fn write_document_to(&mut self, fd: RawFd, bytes: &[u8]) -> StdoutResult {
         let _ = fd;
         self.write_document(bytes)
     }
 }
 
-/// Borrows an inherited descriptor and a delivered-signal counter. Construction
-/// does no I/O; acquisition happens only when the caller attempts stdout.
+/// Borrows an inherited descriptor and the question whether the user asked a
+/// second time. Only that cuts the output: the first stop asks for exactly
+/// this ending, also when it comes while the run already ends by itself.
+/// Construction does no I/O; acquisition happens only when the caller
+/// attempts stdout.
 pub(crate) struct FdStdout<'a> {
     fd: RawFd,
-    signals: &'a dyn Fn() -> usize,
-    baseline: Option<usize>,
+    second_stop: &'a dyn Fn() -> bool,
 }
 
 impl<'a> FdStdout<'a> {
-    pub(crate) fn new(fd: RawFd, signals: &'a dyn Fn() -> usize) -> Self {
-        Self {
-            fd,
-            signals,
-            baseline: None,
-        }
+    pub(crate) fn new(fd: RawFd, second_stop: &'a dyn Fn() -> bool) -> Self {
+        Self { fd, second_stop }
     }
 
     fn write_document_with_transport(
@@ -67,27 +64,16 @@ impl<'a> FdStdout<'a> {
         bytes: &[u8],
         acquire: impl FnOnce() -> io::Result<StdoutInner>,
     ) -> StdoutResult {
-        // Callers freeze the baseline at their finalization boundary. If they
-        // omit that call, conservatively cancel on any delivered signal rather
-        // than absorbing it into a late baseline here.
-        let baseline = self.baseline.unwrap_or(0);
-        let cancelled = || (self.signals)() > baseline;
-        if cancelled() {
+        if (self.second_stop)() {
             return Err(failure(0, bytes.len(), StdoutFailureReason::Cancelled));
         }
         let mut transport =
             acquire().map_err(|error| failure(0, bytes.len(), StdoutFailureReason::Io(error)))?;
-        write_document(&mut transport, bytes, FINAL_STDOUT_IDLE, &cancelled)
+        write_document(&mut transport, bytes, FINAL_STDOUT_IDLE, self.second_stop)
     }
 }
 
 impl FinalStdout for FdStdout<'_> {
-    fn begin_finalization(&mut self) {
-        if self.baseline.is_none() {
-            self.baseline = Some((self.signals)().min(1));
-        }
-    }
-
     fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
         let fd = self.fd;
         self.write_document_with_transport(bytes, || stdout_transport_on_fd(fd))
@@ -224,8 +210,6 @@ fn write_fully(writer: &mut dyn Write, bytes: &[u8]) -> StdoutResult {
 
 #[cfg(test)]
 impl FinalStdout for WriterStdout<'_> {
-    fn begin_finalization(&mut self) {}
-
     fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
         write_fully(self.0, bytes)
     }
@@ -241,8 +225,6 @@ pub(crate) struct WriterStdoutWithStderr<'a>(
 
 #[cfg(test)]
 impl FinalStdout for WriterStdoutWithStderr<'_> {
-    fn begin_finalization(&mut self) {}
-
     fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
         write_fully(self.0, bytes)
     }

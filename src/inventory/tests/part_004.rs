@@ -442,7 +442,6 @@ fn event_stdout_move_failure_is_reported_like_stdout() {
     use std::os::fd::AsRawFd as _;
     struct CancelledMove;
     impl FinalStdout for CancelledMove {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             Err(StdoutFailure {
                 accepted: 3,

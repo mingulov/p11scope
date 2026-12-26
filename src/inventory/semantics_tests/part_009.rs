@@ -415,7 +415,6 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
         pub written: Vec<u8>,
     }
     impl FinalStdout for FailingStdout {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             self.written.extend_from_slice(bytes);
             match self.reason.take() {

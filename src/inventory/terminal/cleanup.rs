@@ -161,7 +161,6 @@ pub(in crate::inventory) fn finish_failed_startup_guarded<Source: ProcessSource>
             format!("{error:#}"),
         );
     }
-    stdout.begin_finalization();
     let presentation = match (pending, prior) {
         (true, Some(prior)) => {
             // Pending without a fresh read still shows terminal pre-arm

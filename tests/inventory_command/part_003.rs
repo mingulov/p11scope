@@ -465,10 +465,10 @@ fn event_log_dash_stderr_move_failure_fails_the_command() {
     assert_eq!(doc["schema"], "p11scope/inventory/v1");
 }
 
-/// A later SIGINT cancels the stderr summary move exactly like the stdout
+/// A second SIGINT cancels the stderr summary move exactly like the stdout
 /// rule. Stderr is a pipe pre-filled to capacity and never read, so the
-/// move stalls with zero bytes accepted; one SIGINT after the duration
-/// stop exits 1 promptly (well under the 5 s no-progress window). The
+/// move stalls with zero bytes accepted; two SIGINTs after the duration
+/// stop end it with 1 promptly (well under the 5 s no-progress window). The
 /// failure notice itself sheds on the full pipe (the product's documented
 /// best-effort diagnostic rule): the drained pipe holds only the filler,
 /// which proves the total stall. The same run with healthy stderr exits
@@ -625,14 +625,7 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
     }
     let ended_at = ended_at.expect("ended reached the healthy event file");
     // The pipe stays unread: the move stalls with zero bytes accepted.
-    // SAFETY: the child was alive above; a signal to a live observer only
-    // stops output, it never kills the process (the second-signal exit arms
-    // after output attempts finish).
-    assert_eq!(
-        unsafe { libc::kill(stalled.id() as libc::pid_t, libc::SIGINT) },
-        0,
-        "the signal reached the live stalled child"
-    );
+    stop_twice(&mut stalled);
     let signalled_at = Instant::now();
     assert!(
         signalled_at - ended_at < Duration::from_secs(1),
@@ -643,7 +636,7 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
     assert_eq!(status.code(), Some(1), "a cancelled move exits 1");
     assert!(
         exit_after_signal < Duration::from_secs(3),
-        "a later signal cancels the move promptly ({exit_after_signal:?}, well under 5 s)"
+        "a second signal cancels the move promptly ({exit_after_signal:?}, well under 5 s)"
     );
     let mut drained = Vec::new();
     stderr_read.read_to_end(&mut drained).unwrap();
@@ -660,11 +653,32 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
     );
 }
 
-/// A later SIGINT cancels the stderr summary move even while a slow reader
+/// The first stop leaves the output alone: the run is ending anyway. The
+/// second one, later than the 100 ms in which two count as one, cuts it.
+fn stop_twice(child: &mut std::process::Child) {
+    for stop in 0..2 {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "stop {stop}: the output is still being written"
+        );
+        // SAFETY: the child was alive just now and is not reaped; a signal to
+        // a live observer only stops output, it never kills the process (the
+        // second-signal exit arms after output attempts finish).
+        assert_eq!(
+            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) },
+            0
+        );
+        if stop == 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+}
+
+/// A second SIGINT cancels the stderr summary move even while a slow reader
 /// keeps accepting a few bytes (there is no total deadline, so without the
 /// cancel check the move would ride out the trickle). Stderr is a 4 KiB
 /// pipe drained at ~20 KiB/s; the ~70 KiB verbose summary moves for several
-/// seconds, one SIGINT lands mid-move, and the run exits 1 having delivered
+/// seconds, two SIGINTs land mid-move, and the run exits 1 having delivered
 /// a prefix: the summary head arrived but most bytes never did. Without the
 /// signal check the same run exits 0 with the whole summary delivered.
 /// (The one-shot failure notice itself races the move's refill and usually
@@ -832,20 +846,13 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
     marker_arrived
         .recv_timeout(Duration::from_secs(30))
         .expect("the move started delivering");
-    // SAFETY: the child was alive above; a signal to a live observer only
-    // stops output, it never kills the process (the second-signal exit arms
-    // after output attempts finish).
-    assert_eq!(
-        unsafe { libc::kill(stalled.id() as libc::pid_t, libc::SIGINT) },
-        0,
-        "the signal reached the live moving child"
-    );
+    stop_twice(&mut stalled);
     let status = stalled.wait().unwrap();
     assert_eq!(status.code(), Some(1), "a cancelled move exits 1");
     let drained = drainer.join().unwrap();
     // The cancel cut the move short: far fewer bytes than the twin's full
     // stderr arrived (a completed move delivers all of it). Steady progress
-    // rules out the no-progress path, so the cut is the later signal.
+    // rules out the no-progress path, so the cut is the second signal.
     assert!(
         drained.len() < start + summary_len - 10_000,
         "the cancel cut the move short ({} of {} stderr bytes)",

@@ -350,43 +350,21 @@ fn last_accepted_chunk_flushes_once() {
 }
 
 #[test]
-fn begin_finalization_never_recaptures_signal_count() {
-    // Capturing again would swallow a signal delivered after the boundary.
-    let count = AtomicUsize::new(0);
-    let signals = || count.load(Ordering::SeqCst);
-    let mut stdout = FdStdout::new(-1, &signals);
-    stdout.begin_finalization();
-    count.store(1, Ordering::SeqCst);
-    stdout.begin_finalization();
-    let failure = stdout.write_document(b"pending").unwrap_err();
-    assert!(matches!(failure.reason, StdoutFailureReason::Cancelled));
-    assert_eq!((failure.accepted, failure.total), (0, 7));
-}
-
-#[test]
-fn moved_write_reuses_the_baseline_signal_check() {
-    // The stderr move cancels on a later signal exactly like the stdout
-    // write: the same counter, the same frozen baseline.
-    let count = AtomicUsize::new(0);
-    let signals = || count.load(Ordering::SeqCst);
-    let mut stdout = FdStdout::new(-1, &signals);
-    stdout.begin_finalization();
-    count.store(1, Ordering::SeqCst);
-    let failure = stdout.write_document_to(-1, b"pending").unwrap_err();
-    assert!(matches!(failure.reason, StdoutFailureReason::Cancelled));
-    assert_eq!((failure.accepted, failure.total), (0, 7));
-    // Without a later signal the move writes through the given fd.
+fn only_a_second_stop_cancels_either_write() {
+    // The stderr move keeps the same rule as the stdout write.
     let destination = File::options().write(true).open("/dev/null").unwrap();
-    let count = AtomicUsize::new(0);
-    let signals = || count.load(Ordering::SeqCst);
-    let mut stdout = FdStdout::new(-1, &signals);
-    stdout.begin_finalization();
-    assert_eq!(
-        stdout
-            .write_document_to(destination.as_raw_fd(), b"complete")
-            .unwrap(),
-        8
-    );
+    let fd = destination.as_raw_fd();
+    let mut stdout = FdStdout::new(fd, &|| false);
+    assert_eq!(stdout.write_document(b"complete").unwrap(), 8);
+    assert_eq!(stdout.write_document_to(fd, b"complete").unwrap(), 8);
+    let mut stdout = FdStdout::new(fd, &|| true);
+    for failure in [
+        stdout.write_document(b"pending").unwrap_err(),
+        stdout.write_document_to(fd, b"pending").unwrap_err(),
+    ] {
+        assert!(matches!(failure.reason, StdoutFailureReason::Cancelled));
+        assert_eq!((failure.accepted, failure.total), (0, 7));
+    }
 }
 
 #[test]
@@ -394,7 +372,6 @@ fn memory_move_seam_routes_stdout_and_stderr_apart() {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut writer = WriterStdoutWithStderr(&mut stdout, &mut stderr);
-    writer.begin_finalization();
     assert_eq!(writer.write_document(b"out").unwrap(), 3);
     assert_eq!(writer.write_document_to(2, b"err").unwrap(), 3);
     assert_eq!(stdout, b"out");
@@ -652,9 +629,8 @@ fn private_reopen_failure_is_not_blocking_fallback() {
     let (mut reader, writer) = pipe();
     blocking(writer.as_raw_fd());
     let before = flags(writer.as_raw_fd());
-    let signals = || 0;
-    let mut stdout = FdStdout::new(writer.as_raw_fd(), &signals);
-    stdout.begin_finalization();
+    let second_stop = || false;
+    let mut stdout = FdStdout::new(writer.as_raw_fd(), &second_stop);
     let called = AtomicBool::new(false);
     let failure = stdout
         .write_document_with_transport(b"pending", || {
@@ -681,18 +657,16 @@ fn private_reopen_failure_is_not_blocking_fallback() {
 
 #[test]
 fn closed_peer_is_io_failure() {
-    let signals = || 0;
+    let second_stop = || false;
     let (reader, writer) = pipe();
     drop(reader);
-    let mut stdout = FdStdout::new(writer.as_raw_fd(), &signals);
-    stdout.begin_finalization();
+    let mut stdout = FdStdout::new(writer.as_raw_fd(), &second_stop);
     let failure = stdout.write_document(b"closed").unwrap_err();
     assert!(matches!(failure.reason, StdoutFailureReason::Io(_)));
     assert_eq!((failure.accepted, failure.total), (0, 6));
     let (writer, reader) = UnixStream::pair().unwrap();
     drop(reader);
-    let mut stdout = FdStdout::new(writer.as_raw_fd(), &signals);
-    stdout.begin_finalization();
+    let mut stdout = FdStdout::new(writer.as_raw_fd(), &second_stop);
     let failure = stdout.write_document(b"closed").unwrap_err();
     assert!(
         matches!(failure.reason, StdoutFailureReason::Io(ref e) if e.kind() == io::ErrorKind::BrokenPipe),
@@ -762,22 +736,6 @@ fn pty_flow_stop_is_real() {
 }
 
 #[test]
-fn capture_stop_signal_preserves_output_but_second_signal_cancels() {
-    let destination = File::options().write(true).open("/dev/null").unwrap();
-    let count = AtomicUsize::new(1);
-    let signals = || count.load(Ordering::SeqCst);
-    let mut stdout = FdStdout::new(destination.as_raw_fd(), &signals);
-    stdout.begin_finalization();
-    assert_eq!(stdout.write_document(b"complete").unwrap(), 8);
-    count.store(2, Ordering::SeqCst);
-    let mut stdout = FdStdout::new(destination.as_raw_fd(), &signals);
-    stdout.begin_finalization();
-    let failure = stdout.write_document(b"cancel").unwrap_err();
-    assert!(matches!(failure.reason, StdoutFailureReason::Cancelled));
-    assert_eq!((failure.accepted, failure.total), (0, 6));
-}
-
-#[test]
 fn invalid_poll_descriptor_is_io_failure() {
     struct InvalidWriter;
     impl AsRawFd for InvalidWriter {
@@ -841,12 +799,11 @@ fn fd_counts_after_success_error_and_cancel() {
         return;
     }
     let count = || std::fs::read_dir("/proc/self/fd").unwrap().count();
-    let signals = || 0;
+    let second_stop = || false;
     let destination = File::options().write(true).open("/dev/null").unwrap();
     let before = count();
     for _ in 0..8 {
-        let mut stdout = FdStdout::new(destination.as_raw_fd(), &signals);
-        stdout.begin_finalization();
+        let mut stdout = FdStdout::new(destination.as_raw_fd(), &second_stop);
         assert_eq!(stdout.write_document(b"complete").unwrap(), 8);
     }
     assert_eq!(count(), before, "fd leak after success");
@@ -858,8 +815,7 @@ fn fd_counts_after_success_error_and_cancel() {
     drop(peer);
     let before = count();
     for _ in 0..8 {
-        let mut stdout = FdStdout::new(writer.as_raw_fd(), &signals);
-        stdout.begin_finalization();
+        let mut stdout = FdStdout::new(writer.as_raw_fd(), &second_stop);
         assert!(stdout.write_document(b"error").is_err());
     }
     assert_eq!(count(), before, "fd leak after I/O error");

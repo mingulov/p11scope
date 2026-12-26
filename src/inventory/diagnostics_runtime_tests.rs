@@ -89,7 +89,6 @@ fn primary_stdout_failure_still_delivers_diagnostics_after_report() {
         diagnostics: &'a Path,
     }
     impl FinalStdout for FailedStdout<'_> {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             assert!(
                 self.report.exists(),
@@ -161,7 +160,6 @@ fn primary_stdout_failure_still_delivers_identity_and_diagnostics() {
         diagnostics: &'a Path,
     }
     impl FinalStdout for FailedStdout<'_> {
-        fn begin_finalization(&mut self) {}
         fn write_document(&mut self, bytes: &[u8]) -> StdoutResult {
             assert!(
                 self.report.exists(),

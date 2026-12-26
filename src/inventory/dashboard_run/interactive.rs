@@ -173,17 +173,15 @@ pub(in crate::inventory) fn run_dashboard(
                 links,
                 budget,
             } => {
-                retiring_stdout(stdout, || {
-                    // Termios and the bounded screen restore precede JSON.
-                    if let Some(display) = driver.display_mut() {
-                        display.restore();
-                        display.notice(&format!(
-                            "p11scope: stopping: detaching the native probes of {attached} \
-                             endpoints in {links} links (up to {} s)",
-                            budget.as_secs()
-                        ));
-                    }
-                });
+                // Termios and the bounded screen restore precede JSON.
+                if let Some(display) = driver.display_mut() {
+                    display.restore();
+                    display.notice(&format!(
+                        "p11scope: stopping: detaching the native probes of {attached} \
+                         endpoints in {links} links (up to {} s)",
+                        budget.as_secs()
+                    ));
+                }
             }
             Publish::Stop { events, now_ns } => {
                 let coordinator = driver.coordinator();
@@ -232,7 +230,6 @@ pub(in crate::inventory) fn run_dashboard(
     driver.commit_terminal_disclosures_for_final(stopped.is_some(), capture_error.is_some());
     let presentation =
         final_view_guarded(&driver, &stream_state, &scope_label, started_ns, now_ns());
-    begin_scan_stdout(stdout, stopped.is_some());
     let mut display = driver
         .take_display()
         .expect("the dashboard driver keeps its display");

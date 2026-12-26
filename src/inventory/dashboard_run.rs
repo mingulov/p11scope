@@ -111,8 +111,8 @@ pub fn run(
     // SIGINT/SIGTERM/SIGHUP end the loop, classic or dashboard, through
     // its stop path (the final sinks are still written).
     let stop = crate::run::install_stop_flag()?;
-    let signals = || usize::from(stop.stop_requests());
-    let mut stdout = FdStdout::new(1, &signals);
+    let second_stop = || stop.second_stop_seen();
+    let mut stdout = FdStdout::new(1, &second_stop);
     let identity = matches!(scope, crate::cli::ScopeArg::System).then_some(identity_backend);
     run_with_terminal_budget(
         scope,
@@ -144,7 +144,7 @@ pub fn run(
         DiagnosticRequest {
             path: diagnostics,
             pid_filter: diagnostics_pid,
-            second_signal: &|| stop.second_stop_seen(),
+            second_signal: &second_stop,
         },
         Some(stop.stop_token()),
         &crate::attach::require_multi_capable_host,

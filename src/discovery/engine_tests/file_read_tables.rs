@@ -974,7 +974,7 @@ fn a_library_that_the_watch_queued_first_is_not_late() {
     engine.shutdown_file_learning();
     assert_eq!(
         rows(&engine),
-        [false; 3],
-        "the program waited for every hook"
+        [false, true, false],
+        "the program waited for every hook, only its table is unproven"
     );
 }

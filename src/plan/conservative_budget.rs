@@ -90,37 +90,9 @@ pub(super) fn plan_text_bytes(text: &str) -> Result<usize, GraphRefusal> {
 }
 
 // consumed by T4: used only by the cursor measure phase.
-// Rust 1.101.0 B=6 BTree keeps every non-root node at >=5 keys, so n entries
-// need at most 1+(n-1)/5 nodes; empty maps allocate nothing. Node size is the
-// full internal size applied to every node.
 #[allow(dead_code)]
 pub(super) fn plan_tree_bytes<K, V>(entries: usize) -> Result<usize, GraphRefusal> {
-    fn align8(bytes: usize) -> Option<usize> {
-        bytes.checked_add(7).map(|value| value & !7)
-    }
-    if std::mem::align_of::<K>() > 8 || std::mem::align_of::<V>() > 8 {
-        return Err(GraphRefusal::Overflow);
-    }
-    let keys = std::mem::size_of::<K>()
-        .checked_mul(11)
-        .and_then(align8)
-        .ok_or(GraphRefusal::Overflow)?;
-    let values = std::mem::size_of::<V>()
-        .checked_mul(11)
-        .and_then(align8)
-        .ok_or(GraphRefusal::Overflow)?;
-    let node = 16usize
-        .checked_add(keys)
-        .and_then(|bytes| bytes.checked_add(values))
-        .and_then(|bytes| bytes.checked_add(12 * 8))
-        .and_then(|bytes| bytes.checked_add(OWNED_ALLOCATION_PADDING))
-        .ok_or(GraphRefusal::Overflow)?;
-    let nodes = if entries == 0 {
-        0
-    } else {
-        1 + (entries - 1) / 5
-    };
-    nodes.checked_mul(node).ok_or(GraphRefusal::Overflow)
+    scopekit_credit::memory_size::<K, V>(entries).ok_or(GraphRefusal::Overflow)
 }
 
 // consumed by T4: used only by the cursor measure phase.

@@ -647,7 +647,7 @@
         use crate::semantics_edge::resources::SemanticResourcePool;
         assert!(ConservativePinSelection::storage_bound(usize::MAX, 0).is_none());
         assert!(
-            conservative_pin_tree_bytes::<RawObjectInstance, PinnedObjectId>(usize::MAX).is_none()
+            memory_size::<RawObjectInstance, PinnedObjectId>(usize::MAX).is_none()
         );
         // Packaging is not authority: reject foreign/short actual payment,
         // returning the SAME immutable original sets and lease untouched.

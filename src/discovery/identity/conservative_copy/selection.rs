@@ -53,8 +53,8 @@ impl ConservativePinSelectionRefusal {
 impl ConservativePinSelection {
     pub(crate) fn storage_bound(retired: usize, rejected: usize) -> Option<usize> {
         std::mem::size_of::<Self>()
-            .checked_add(conservative_pin_tree_bytes::<ProcessViewId, ()>(retired)?)?
-            .checked_add(conservative_pin_tree_bytes::<ObjectKey, ()>(rejected)?)
+            .checked_add(memory_size::<ProcessViewId, ()>(retired)?)?
+            .checked_add(memory_size::<ObjectKey, ()>(rejected)?)
     }
 
     pub(crate) fn from_reserved_originals(
@@ -95,35 +95,6 @@ impl ConservativePinSelection {
     }
 }
 
-/// Rust 1.101.0 alloc::collections::btree::node has B=6: eleven key/value
-/// slots, twelve edges, and a 16-byte header on Linux x86-64. Every
-/// non-root node keeps at least five keys after insert, remove, append
-/// and clone (MIN_LEN), so n entries need at most 1+(n-1)/5 nodes; an
-/// empty map allocates nothing. The node size is the full internal size,
-/// applied to every node, so this dominates retained nodes. These actual
-/// private key/value types have alignment <=8; other layouts refuse.
-pub(in crate::discovery::identity) fn conservative_pin_tree_bytes<K, V>(
-    entries: usize,
-) -> Option<usize> {
-    fn align8(bytes: usize) -> Option<usize> {
-        bytes.checked_add(7).map(|value| value & !7)
-    }
-    if std::mem::align_of::<K>() > 8 || std::mem::align_of::<V>() > 8 {
-        return None;
-    }
-    let node = 16usize
-        .checked_add(align8(std::mem::size_of::<K>().checked_mul(11)?)?)?
-        .checked_add(align8(std::mem::size_of::<V>().checked_mul(11)?)?)?
-        .checked_add(12 * 8)?
-        .checked_add(OWNED_ALLOCATION_PADDING)?;
-    let nodes = if entries == 0 {
-        0
-    } else {
-        1 + (entries - 1) / 5
-    };
-    nodes.checked_mul(node)
-}
-
 pub(super) fn bytes_for<T>(count: usize) -> Result<usize, GraphRefusal> {
     count
         .checked_mul(std::mem::size_of::<T>())
@@ -132,7 +103,7 @@ pub(super) fn bytes_for<T>(count: usize) -> Result<usize, GraphRefusal> {
 }
 
 pub(super) fn tree<K, V>(count: usize) -> Result<usize, GraphRefusal> {
-    conservative_pin_tree_bytes::<K, V>(count).ok_or(GraphRefusal::Overflow)
+    memory_size::<K, V>(count).ok_or(GraphRefusal::Overflow)
 }
 
 pub(super) fn add(total: &mut usize, bytes: usize) -> Result<(), GraphRefusal> {

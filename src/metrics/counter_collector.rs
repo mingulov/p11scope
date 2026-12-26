@@ -22,6 +22,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 mod bounds;
+use bounds::trees_bytes;
 pub(super) use bounds::{CounterHealth, ReadReservation, ReadWindow, tree_bytes, vector_bytes};
 
 /// Physical rows and distinct (slot, full-width RV) keys, per collector.
@@ -668,7 +669,7 @@ fn differences(
         })
         .ok_or(CollectionFailure::Budget)?;
     let bytes = vector_bytes::<CounterCellDelta>(rows.len())
-        .and_then(|bytes| bytes.checked_add(tree_bytes::<u64, u64>(keys.checked_add(rows.len())?)?))
+        .and_then(|bytes| bytes.checked_add(trees_bytes::<u64, u64>(rows.len(), keys)?))
         .ok_or(CollectionFailure::Budget)?;
     let storage = reserve
         .reserve(bytes)

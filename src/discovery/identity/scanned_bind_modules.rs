@@ -225,8 +225,7 @@ impl ClaimAuthority {
     /// bound. The sealed set only shrinks after the build, so a
     /// reservation for the live count covers every smaller sealed set.
     pub(crate) fn storage_bound(views: usize) -> Option<usize> {
-        std::mem::size_of::<Self>()
-            .checked_add(conservative_pin_tree_bytes::<ProcessViewId, ()>(views)?)
+        std::mem::size_of::<Self>().checked_add(memory_size::<ProcessViewId, ()>(views)?)
     }
 
     pub(crate) fn authorizes(&self, view: ProcessViewId) -> bool {

@@ -43,7 +43,7 @@
             mut key: impl FnMut(u64) -> K,
             mut value: impl FnMut(u64) -> V,
         ) {
-            let bound = conservative_pin_tree_bytes::<K, V>(entries)
+            let bound = memory_size::<K, V>(entries)
                 .expect("tight bound fits for the test sizes");
             assert_eq!(
                 bound,
@@ -82,14 +82,14 @@
             mut value: impl FnMut(u64) -> V,
         ) {
             let remaining = entries / 2;
-            let full = conservative_pin_tree_bytes::<K, V>(entries)
+            let full = memory_size::<K, V>(entries)
                 .expect("tight bound fits for the test sizes");
             assert_eq!(
                 full,
                 expected_bytes::<K, V>(entries),
                 "tight node count for {entries} entries"
             );
-            let rest = conservative_pin_tree_bytes::<K, V>(remaining)
+            let rest = memory_size::<K, V>(remaining)
                 .expect("tight bound fits for the test sizes");
             assert_eq!(
                 rest,
@@ -138,15 +138,15 @@
         #[repr(align(16))]
         struct OverAligned;
         assert!(
-            conservative_pin_tree_bytes::<OverAligned, u64>(1).is_none(),
+            memory_size::<OverAligned, u64>(1).is_none(),
             "over-aligned keys refuse"
         );
         assert!(
-            conservative_pin_tree_bytes::<u64, OverAligned>(1).is_none(),
+            memory_size::<u64, OverAligned>(1).is_none(),
             "over-aligned values refuse"
         );
         assert!(
-            conservative_pin_tree_bytes::<u64, u64>(usize::MAX).is_none(),
+            memory_size::<u64, u64>(usize::MAX).is_none(),
             "huge maps refuse instead of wrapping"
         );
     }

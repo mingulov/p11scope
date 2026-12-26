@@ -12,6 +12,7 @@ use super::presentation::{
 use crate::discovery::caller_registry::CallerId;
 use crate::discovery::native_binding::BinderMetadataKey;
 use scopekit_cgroup::acquire::UncommittedSample;
+use scopekit_credit::ALLOCATION_PADDING;
 #[path = "runtime/job.rs"]
 pub(crate) mod job;
 
@@ -27,8 +28,6 @@ pub(crate) const STALE_NS: u64 = 10_000_000_000;
 pub(crate) const START_WINDOW_NS: u64 = 100_000_000;
 pub(crate) const STARTS_PER_WINDOW: u32 = 64;
 pub(crate) const JOB_BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
-/// Conservative allocator bookkeeping per owned allocation, separate from RSS.
-const ALLOCATION_PADDING: usize = 32;
 /// The worker checks its actual job/result/wrapper sizes against this reserved
 /// envelope. Two membership buffers and the thread stack are temporary scratch.
 pub(crate) const WORKER_STORAGE_BYTES: usize = 4096;

@@ -8,6 +8,7 @@ use super::{CounterRow, CounterRows, ReadStage};
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceReserver,
 };
+use scopekit_credit::memory_size;
 use std::mem::size_of;
 
 /// Bounds encompass component reads, not an atomic kernel snapshot.
@@ -36,16 +37,18 @@ pub(in crate::metrics) struct CounterHealth {
     pub(in crate::metrics) contended: bool,
 }
 
-// The existing resources module pins Rust 1.101.0's x86-64 B-tree layout and
-// allocator model. One full internal node per entry dominates retained tree
-// requests; eight extra nodes cover the bounded split/root temporary chain.
-// This is a conservative requested-allocation envelope, never an RSS bound.
+// The charge of one tree, plus eight nodes for the temporary chain while nodes
+// split. This is a bound of the requested allocations, never of the RSS.
 pub(in crate::metrics) fn tree_bytes<K, V>(entries: usize) -> Option<usize> {
-    let node = 16usize
-        .checked_add(11usize.checked_mul(size_of::<K>().checked_add(size_of::<V>())?)?)?
-        .checked_add(12 * 8)?
-        .checked_add(OWNED_ALLOCATION_PADDING)?;
-    entries.checked_add(8)?.checked_mul(node)
+    memory_size::<K, V>(entries)?.checked_add(memory_size::<K, V>(1)?.checked_mul(8)?)
+}
+
+/// `trees` separate trees with `entries` entries between them: each of them
+/// may need a node of its own.
+pub(in crate::metrics) fn trees_bytes<K, V>(trees: usize, entries: usize) -> Option<usize> {
+    memory_size::<K, V>(1)?
+        .checked_mul(trees)?
+        .checked_add(tree_bytes::<K, V>(entries)?)
 }
 
 pub(in crate::metrics) fn vector_bytes<T>(capacity: usize) -> Option<usize> {
@@ -70,9 +73,7 @@ impl ReadReservation {
     ) -> Result<Self, ReadStage> {
         let bytes = vector_bytes::<CounterRow>(rows)
             // Include one potentially empty root per row as well as keys.
-            .and_then(|bytes| {
-                bytes.checked_add(tree_bytes::<u64, u64>(rv_keys.checked_add(rows)?)?)
-            })
+            .and_then(|bytes| bytes.checked_add(trees_bytes::<u64, u64>(rows, rv_keys)?))
             .and_then(|bytes| bytes.checked_add(size_of::<CounterRows>()))
             .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>() + OWNED_ALLOCATION_PADDING))
             .ok_or(ReadStage::Budget)?;

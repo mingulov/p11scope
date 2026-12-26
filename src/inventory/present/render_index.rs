@@ -5,10 +5,10 @@
 use super::{InstanceSemanticView, InstanceView};
 use crate::discovery::caller_registry::instance_input::MAX_REGISTRY_INSTANCES;
 use crate::discovery::caller_registry::{CallerId, ModuleId};
+use scopekit_credit::ALLOCATION_PADDING;
 use std::mem::size_of;
 use std::sync::Arc;
 
-const ALLOCATION_PADDING: usize = 32;
 const ARC_REQUEST_BYTES: usize = size_of::<SemanticIndex>() + 2 * size_of::<usize>();
 const MAX_INDEX_HEAP_BYTES: usize = MAX_REGISTRY_INSTANCES * size_of::<SemanticChildSlot>()
     + ARC_REQUEST_BYTES

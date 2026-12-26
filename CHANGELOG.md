@@ -28,6 +28,10 @@ versioned separately and are opaque, exact dispatch keys.
   not finished it, `profile` and `trace` took the ring for empty: the calls
   behind that record were missing and the report did not name it. It now says
   that the final drain was cut short.
+- With a library that has more functions than p11scope has places for, the
+  newer calls (message encryption and signing, signature verification, key
+  encapsulation, session cancel, user login) were left out first. They now
+  rank like the older calls of the same kind.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

@@ -216,3 +216,73 @@ fn functions_seen_under_two_names_stop_being_read_and_no_others() {
         assert_eq!(plan.argument_reads(slot), expected, "{:?}", slot.names);
     }
 }
+
+/// A library with more functions than places keeps the newer PKCS#11
+/// calls (post-quantum key transport, message and signature
+/// verification calls, user login, session cancel) as it keeps their
+/// older relatives, and leaves the calls that matter less.
+#[test]
+fn partial_admission_keeps_newer_functions_like_their_older_relatives() {
+    let other = [
+        "C_GetInfo",
+        "C_GetFunctionList",
+        "C_InitToken",
+        "C_InitPIN",
+        "C_SetPIN",
+        "C_GetOperationState",
+        "C_CopyObject",
+        "C_GetObjectSize",
+        "C_SetAttributeValue",
+        "C_SeedRandom",
+        "C_GetFunctionStatus",
+        "C_CancelFunction",
+        "C_WaitForSlotEvent",
+    ];
+    let newer = [
+        "C_LoginUser",
+        "C_SessionCancel",
+        "C_MessageEncryptInit",
+        "C_EncryptMessage",
+        "C_EncryptMessageBegin",
+        "C_EncryptMessageNext",
+        "C_MessageEncryptFinal",
+        "C_EncapsulateKey",
+        "C_DecapsulateKey",
+        "C_VerifySignatureInit",
+        "C_VerifySignature",
+        "C_VerifySignatureUpdate",
+        "C_VerifySignatureFinal",
+    ];
+    let names: Vec<&'static str> = ["C_Initialize"]
+        .iter()
+        .chain(&other)
+        .chain(&newer)
+        .copied()
+        .collect();
+    let mut provider = provider_with_linked_tables(56, "/opt/newer.so", 1, names.len());
+    let targets: Vec<(&'static str, u32, u64)> = names
+        .iter()
+        .enumerate()
+        .map(|(entry, name)| (*name, 56, (entry * 8) as u64))
+        .collect();
+    replace_table_targets(&mut provider, 0, &targets);
+    let free = newer.len() + 1;
+    let crowded = MAX_SLOTS as usize - free;
+    // Fillers smaller than the provider are decided first.
+    let mut modules: Vec<ReconciledModule> = (0..101usize)
+        .map(|filler| {
+            let entries = crowded / 101 + usize::from(filler < crowded % 101);
+            provider_with_tables(100 + filler as u32, "/opt/filler.so", 1, entries, true)
+        })
+        .collect();
+    modules.push(provider);
+    let shared = scoped_plan(&modules, AdmissionScope::Shared);
+    let attached: BTreeSet<&str> = shared
+        .slots
+        .iter()
+        .filter(|slot| slot.object == PinnedObjectId(56))
+        .flat_map(|slot| slot.names.iter().map(String::as_str))
+        .collect();
+    let expected: BTreeSet<&str> = ["C_Initialize"].iter().chain(&newer).copied().collect();
+    assert_eq!(attached, expected);
+}

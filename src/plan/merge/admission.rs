@@ -356,8 +356,8 @@ pub(super) fn admit_group(
                     .enumerate()
                     .map(|(pos, (key, _, _, _))| (*key, pos))
                     .collect();
-                // Key -> (table position, tier, ordinal, table, family).
-                let mut key_info: BTreeMap<AttachKey, (usize, u8, u16, TableKey, Option<u8>)> =
+                // Key -> (table position, importance, ordinal, table).
+                let mut key_info: BTreeMap<AttachKey, (usize, Importance, u16, TableKey)> =
                     BTreeMap::new();
                 for (piece, module) in group.iter().enumerate() {
                     let Some(evidence) = &module.scan_evidence else {
@@ -386,13 +386,12 @@ pub(super) fn admit_group(
                         let Some(pos) = table_pos.get(&tkey).copied() else {
                             continue;
                         };
-                        let canonical = canonical_partial_name(target);
-                        let tier = partial_tier(canonical);
+                        // A name outside the catalogue matters least; the
+                        // partial record still counts it.
+                        let rank =
+                            importance(canonical_partial_name(target)).unwrap_or(Importance::Other);
                         let ordinal = target.ordinal.map(|o| o.ordinal).unwrap_or(u16::MAX);
-                        let family = partial_family(canonical);
-                        key_info
-                            .entry(key)
-                            .or_insert((pos, tier, ordinal, tkey, family));
+                        key_info.entry(key).or_insert((pos, rank, ordinal, tkey));
                     }
                 }
                 let mut needed_set = fresh.clone();
@@ -404,7 +403,9 @@ pub(super) fn admit_group(
                 // the module is refused whole — never "3 of 104" noise.
                 let tier0_cost: usize = key_info
                     .iter()
-                    .filter(|(key, (pos, tier, _, _, _))| *pos == 0 && *tier == 0 && is_fresh(key))
+                    .filter(|(key, (pos, rank, _, _))| {
+                        *pos == 0 && *rank == Importance::Lifecycle && is_fresh(key)
+                    })
                     .count();
                 if budget
                     .checked_required(allocated_slots, tier0_cost)
@@ -418,24 +419,24 @@ pub(super) fn admit_group(
                         .is_ok()
                 };
                 let mut tier0: Vec<(usize, u16, AttachKey)> = Vec::new();
-                let mut families: BTreeMap<u8, Vec<(usize, u16, AttachKey)>> = BTreeMap::new();
+                let mut families: BTreeMap<Family, Vec<(usize, u16, AttachKey)>> = BTreeMap::new();
                 let mut singletons: Vec<(usize, u16, AttachKey)> = Vec::new();
                 let mut tier2: Vec<(usize, u16, AttachKey)> = Vec::new();
-                for (key, (pos, tier, ordinal, _, family)) in &key_info {
-                    match (tier, family) {
-                        (0, _) => tier0.push((*pos, *ordinal, *key)),
-                        (1, Some(family)) => families
-                            .entry(*family)
-                            .or_default()
-                            .push((*pos, *ordinal, *key)),
-                        (1, None) => singletons.push((*pos, *ordinal, *key)),
-                        _ => tier2.push((*pos, *ordinal, *key)),
+                for (key, (pos, rank, ordinal, _)) in &key_info {
+                    let place = (*pos, *ordinal, *key);
+                    match rank {
+                        Importance::Lifecycle => tier0.push(place),
+                        Importance::Operation(family) => {
+                            families.entry(*family).or_default().push(place);
+                        }
+                        Importance::Single => singletons.push(place),
+                        Importance::Other => tier2.push(place),
                     }
                 }
                 tier0.sort();
                 singletons.sort();
                 tier2.sort();
-                let mut family_order: Vec<(usize, u16, u8)> = families
+                let mut family_order: Vec<(usize, u16, Family)> = families
                     .iter()
                     .map(|(family, members)| {
                         let (pos, ordinal, _) = members
@@ -478,7 +479,7 @@ pub(super) fn admit_group(
                 }
                 fresh.extend(chosen.iter().filter(|key| is_fresh(key)).copied());
                 for key in &chosen {
-                    if let Some((_, _, _, tkey, _)) = key_info.get(key) {
+                    if let Some((_, _, _, tkey)) = key_info.get(key) {
                         admitted.insert(*tkey);
                     }
                 }

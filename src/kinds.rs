@@ -27,6 +27,136 @@ pub fn function_id(name: &str) -> Option<u32> {
     INDEX.get(name).copied()
 }
 
+/// The calls of one operation. They get a place together or not at all, so
+/// an Init is never kept without what follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Family {
+    Sign,
+    Verify,
+    Encrypt,
+    Decrypt,
+    Digest,
+    Find,
+    // The message and signature-verification calls are operations of their
+    // own: a full library must not drop `C_Sign` because these do not fit.
+    MessageEncrypt,
+    MessageDecrypt,
+    MessageSign,
+    MessageVerify,
+    VerifySignature,
+}
+
+/// How much a function matters when a library has more functions than there
+/// are places, most important first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Importance {
+    /// Start, end, tokens, sessions and logins.
+    Lifecycle,
+    /// A crypto operation or an object search of several calls.
+    Operation(Family),
+    /// A key or object operation of one call.
+    Single,
+    Other,
+}
+
+/// The importance of every function of the catalogue. `None` is a name the
+/// catalogue does not have.
+pub(crate) fn importance(name: &str) -> Option<Importance> {
+    use Importance::{Lifecycle, Operation, Other, Single};
+    Some(match name {
+        "C_Initialize" | "C_Finalize" | "C_GetSlotList" | "C_GetSlotInfo" | "C_GetTokenInfo"
+        | "C_OpenSession" | "C_CloseSession" | "C_CloseAllSessions" | "C_GetSessionInfo"
+        | "C_Login" | "C_LoginUser" | "C_Logout" | "C_GetMechanismList" | "C_GetMechanismInfo"
+        | "C_GenerateRandom" => Lifecycle,
+
+        "C_SignInit"
+        | "C_Sign"
+        | "C_SignUpdate"
+        | "C_SignFinal"
+        | "C_SignRecoverInit"
+        | "C_SignRecover"
+        | "C_SignEncryptUpdate" => Operation(Family::Sign),
+        "C_VerifyInit"
+        | "C_Verify"
+        | "C_VerifyUpdate"
+        | "C_VerifyFinal"
+        | "C_VerifyRecoverInit"
+        | "C_VerifyRecover"
+        | "C_DecryptVerifyUpdate" => Operation(Family::Verify),
+        "C_EncryptInit" | "C_Encrypt" | "C_EncryptUpdate" | "C_EncryptFinal" => {
+            Operation(Family::Encrypt)
+        }
+        "C_DecryptInit" | "C_Decrypt" | "C_DecryptUpdate" | "C_DecryptFinal" => {
+            Operation(Family::Decrypt)
+        }
+        "C_DigestInit"
+        | "C_Digest"
+        | "C_DigestUpdate"
+        | "C_DigestKey"
+        | "C_DigestFinal"
+        | "C_DigestEncryptUpdate"
+        | "C_DecryptDigestUpdate" => Operation(Family::Digest),
+        "C_FindObjectsInit" | "C_FindObjects" | "C_FindObjectsFinal" => Operation(Family::Find),
+        "C_MessageEncryptInit"
+        | "C_EncryptMessage"
+        | "C_EncryptMessageBegin"
+        | "C_EncryptMessageNext"
+        | "C_MessageEncryptFinal" => Operation(Family::MessageEncrypt),
+        "C_MessageDecryptInit"
+        | "C_DecryptMessage"
+        | "C_DecryptMessageBegin"
+        | "C_DecryptMessageNext"
+        | "C_MessageDecryptFinal" => Operation(Family::MessageDecrypt),
+        "C_MessageSignInit" | "C_SignMessage" | "C_SignMessageBegin" | "C_SignMessageNext"
+        | "C_MessageSignFinal" => Operation(Family::MessageSign),
+        "C_MessageVerifyInit"
+        | "C_VerifyMessage"
+        | "C_VerifyMessageBegin"
+        | "C_VerifyMessageNext"
+        | "C_MessageVerifyFinal" => Operation(Family::MessageVerify),
+        "C_VerifySignatureInit"
+        | "C_VerifySignature"
+        | "C_VerifySignatureUpdate"
+        | "C_VerifySignatureFinal" => Operation(Family::VerifySignature),
+
+        "C_GenerateKey"
+        | "C_GenerateKeyPair"
+        | "C_DeriveKey"
+        | "C_WrapKey"
+        | "C_UnwrapKey"
+        | "C_WrapKeyAuthenticated"
+        | "C_UnwrapKeyAuthenticated"
+        | "C_EncapsulateKey"
+        | "C_DecapsulateKey"
+        | "C_GetAttributeValue"
+        | "C_CreateObject"
+        | "C_DestroyObject"
+        | "C_SessionCancel" => Single,
+
+        "C_GetInfo"
+        | "C_GetFunctionList"
+        | "C_GetInterfaceList"
+        | "C_GetInterface"
+        | "C_InitToken"
+        | "C_InitPIN"
+        | "C_SetPIN"
+        | "C_GetOperationState"
+        | "C_SetOperationState"
+        | "C_CopyObject"
+        | "C_GetObjectSize"
+        | "C_SetAttributeValue"
+        | "C_SeedRandom"
+        | "C_GetFunctionStatus"
+        | "C_CancelFunction"
+        | "C_WaitForSlotEvent"
+        | "C_GetSessionValidationFlags"
+        | "C_AsyncComplete"
+        | "C_AsyncGetID"
+        | "C_AsyncJoin" => Other,
+        _ => return None,
+    })
+}
+
 /// Pure object-policy lookup through the canonical function ID. This does not
 /// change the active capture descriptors or authorize a runtime read.
 pub fn object_descriptor(
@@ -606,6 +736,21 @@ mod tests {
         }
         assert_eq!(count, 104);
         assert!(descriptor("C_NotAStandardFunction").is_none());
+    }
+
+    /// A function added to the catalogue must be given an importance here,
+    /// else it would silently go first out of a full library.
+    #[test]
+    fn every_published_function_has_an_importance() {
+        for name in pkcs11_module::FUNCTION_LIST_FIELDS
+            .iter()
+            .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
+            .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
+            .map(|field| field.name)
+        {
+            assert!(importance(name).is_some(), "{name} has no importance");
+        }
+        assert_eq!(importance("C_NotAStandardFunction"), None);
     }
 
     #[test]

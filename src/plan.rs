@@ -41,7 +41,7 @@ use crate::discovery::scan::{
     table_evidence_score, table_linkage, table_name_authorized, table_observation_authorized,
 };
 use crate::inventory_semantics::SemanticRefusal;
-use crate::kinds::AliasAgreement;
+use crate::kinds::{AliasAgreement, Family, Importance, importance};
 use crate::metrics::ArgumentReads;
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceReserver,

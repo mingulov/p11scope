@@ -560,54 +560,55 @@ fn tail_withdrawal_keeps_revival_bookkeeping_consistent() {
     );
 }
 
-/// The partial-admission tier contract: lifecycle first, crypto
-/// families and object operations next, everything else last.
+/// The partial-admission contract: lifecycle first, operation families
+/// and object operations next, everything else last.
 #[test]
-fn partial_tiers_classify_lifecycle_crypto_and_rest() {
+fn partial_admission_ranks_lifecycle_operations_and_rest() {
+    use crate::kinds::{Family, Importance, importance};
     for name in [
         "C_Initialize",
         "C_Finalize",
         "C_GetSlotList",
         "C_Login",
+        "C_LoginUser",
         "C_GenerateRandom",
     ] {
-        assert_eq!(partial_tier(name), 0, "{name} is lifecycle");
+        assert_eq!(importance(name), Some(Importance::Lifecycle), "{name}");
     }
     for name in [
-        "C_SignInit",
-        "C_Sign",
-        "C_Verify",
-        "C_EncryptUpdate",
-        "C_DecryptFinal",
-        "C_DigestInit",
-        "C_FindObjects",
         "C_GenerateKey",
         "C_CreateObject",
+        "C_EncapsulateKey",
+        "C_DecapsulateKey",
+        "C_SessionCancel",
     ] {
-        assert_eq!(partial_tier(name), 1, "{name} is a crypto operation");
+        assert_eq!(importance(name), Some(Importance::Single), "{name}");
     }
     for name in [
         "C_GetInfo",
         "C_CancelFunction",
         "C_CopyObject",
-        "C_Bogus",
-        "unknown",
+        "C_AsyncJoin",
     ] {
-        assert_eq!(partial_tier(name), 2, "{name} is the rest");
+        assert_eq!(importance(name), Some(Importance::Other), "{name}");
     }
     for (name, family) in [
-        ("C_SignInit", 0),
-        ("C_Sign", 0),
-        ("C_VerifyFinal", 1),
-        ("C_Encrypt", 2),
-        ("C_DecryptUpdate", 3),
-        ("C_DigestKey", 4),
-        ("C_FindObjectsFinal", 5),
+        ("C_SignInit", Family::Sign),
+        ("C_Sign", Family::Sign),
+        ("C_VerifyFinal", Family::Verify),
+        ("C_Encrypt", Family::Encrypt),
+        ("C_DecryptUpdate", Family::Decrypt),
+        ("C_DigestKey", Family::Digest),
+        ("C_FindObjectsFinal", Family::Find),
+        ("C_EncryptMessageNext", Family::MessageEncrypt),
+        ("C_MessageSignInit", Family::MessageSign),
+        ("C_VerifySignatureUpdate", Family::VerifySignature),
     ] {
-        assert_eq!(partial_family(name), Some(family), "{name} families");
-    }
-    for name in ["C_GenerateKey", "C_Initialize", "C_GetInfo", "C_Bogus"] {
-        assert_eq!(partial_family(name), None, "{name} has no family");
+        assert_eq!(
+            importance(name),
+            Some(Importance::Operation(family)),
+            "{name}"
+        );
     }
 }
 

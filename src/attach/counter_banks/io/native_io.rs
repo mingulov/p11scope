@@ -474,7 +474,7 @@ impl BankIo for NativeIo<'_> {
             .ebpf
             .map_mut(map_key!("COUNTER_BANK_COMMIT"))
             .ok_or(BankRefusal::Shape(BankShapeCause::InsertCommitMissing))?;
-        let end = commit.end;
+        let slots = commit.first..commit.end;
         if self.geometry.is_legacy() {
             let mut map: HashMap<_, u64, BankCommit> = HashMap::try_from(map)
                 .map_err(|_| BankRefusal::Shape(BankShapeCause::InsertCommitViewLegacy))?;
@@ -491,7 +491,7 @@ impl BankIo for NativeIo<'_> {
                 .map_err(|_| BankRefusal::Commit)?;
         }
         let now = crate::attach::monotonic_ns();
-        self.session.attached_at.counting(end, now);
+        self.session.attached_at.counting(slots, now);
         Ok(())
     }
 

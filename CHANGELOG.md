@@ -19,8 +19,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
-- With `profile --counter-mode`, the report gave the time a
-  library was hooked as the start of counting, but counting began some
+- With `profile --counter-mode` and `run --mode metrics --counter-mode`,
+  the report gave the time a library was hooked as the start of counting, but counting began some
   milliseconds later, so a few calls right after the hook were missing without
   a word. The report now gives the time counting began. 0.8.2 has this fault
   too.

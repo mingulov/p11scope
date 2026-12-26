@@ -66,18 +66,16 @@ impl AttachTimes {
         self.not_counting.push((slot, key, began));
     }
 
-    /// The counters of all slots before `end` that waited are on since before
-    /// `now`: only from here on is every call counted.
-    pub(super) fn counting(&mut self, end: u32, now: Option<u64>) {
-        let (on, waiting) = std::mem::take(&mut self.not_counting)
-            .into_iter()
-            .partition(|(slot, ..)| *slot < end);
-        self.not_counting = waiting;
-        let on: Vec<(u32, crate::plan::AttachKey, Option<u64>)> = on;
+    /// The counters of `slots` are on since before `now`: only from here on is
+    /// every call counted. Others that waited were taken back and never count.
+    pub(super) fn counting(&mut self, slots: std::ops::Range<u32>, now: Option<u64>) {
+        let waited = std::mem::take(&mut self.not_counting);
         let Some(now) = now else { return };
-        for (slot, key, began) in on {
-            self.slot_attached(slot, now);
-            self.point_attached(key, began, now);
+        for (slot, key, began) in waited {
+            if slots.contains(&slot) {
+                self.slot_attached(slot, now);
+                self.point_attached(key, began, now);
+            }
         }
     }
 
@@ -105,13 +103,29 @@ mod tests {
         };
         times.attached_not_counting(0, point(16), Some(5));
         times.attached_not_counting(1, point(32), Some(6));
-        times.attached_not_counting(2, point(48), Some(7));
         assert_eq!((times.slot(0), times.point(&point(16))), (None, None));
-        times.counting(2, Some(40));
+        times.counting(0..2, Some(40));
         assert_eq!(times.slot(0), Some(40));
         assert_eq!(times.point(&point(32)), Some((Some(6), 40)));
+        times.attached_not_counting(2, point(48), Some(7));
         assert_eq!(times.slot(2), None, "its own switch comes later");
-        times.counting(3, Some(90));
+        times.counting(2..3, Some(90));
         assert_eq!((times.slot(1), times.slot(2)), (Some(40), Some(90)));
+    }
+
+    /// The hooks of a library whose switch was taken back never counted: the
+    /// switch of the next library is not theirs.
+    #[test]
+    fn the_next_switch_says_nothing_of_hooks_that_were_taken_back() {
+        let mut times = AttachTimes::default();
+        let point = |file_offset| crate::plan::AttachKey {
+            object: crate::discovery::identity::PinnedObjectId(0),
+            file_offset,
+        };
+        times.attached_not_counting(0, point(16), Some(5));
+        times.attached_not_counting(1, point(32), Some(6));
+        times.counting(1..2, Some(40));
+        assert_eq!((times.slot(0), times.point(&point(16))), (None, None));
+        assert_eq!(times.slot(1), Some(40));
     }
 }

@@ -787,7 +787,8 @@ changed?}`: `state` is exactly `pinned_unarmed`, `armed`, `armed_idle`,
 `health_loss`, or `scope_uncertain`); `changed` is the
 `{last_ok_ns, detected_ns, previous_ino}` uncertainty bracket.
 `attached_at_ns` is null or a `CLOCK_MONOTONIC` instant, merged at evidence
-assembly from real attach-complete stamps. `first_attached_at_ns` (additive) is the
+assembly from real attach-complete stamps (with `--counter-mode`: the time
+the private counters were switched on). `first_attached_at_ns` (additive) is the
 module's first complete attach instant in the same clock: for each
 endpoint (the declared set under a watch, else every attach point of the
 module) the earliest real stamp over every slot the plan ever held for it,

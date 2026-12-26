@@ -145,12 +145,15 @@ fn d3_divergent_fixture_displays_at_80x14_with_honest_budgets() {
                     ops["calls"], ops["started"], ops["completed"], ops["cancelled"],
                 ),
                 format!(
-                    "ops failed={} unknown={} orphans={} dropped={} last={}",
+                    "ops failed={} unknown={} orphans={} dropped={} last={} ago",
                     ops["failed"],
                     ops["unknown"],
                     ops["orphans"],
                     ops["dropped"],
-                    ops["last_seen_ns"],
+                    crate::inventory_present::age(
+                        ops["last_seen_ns"].as_u64().unwrap(),
+                        presentation.ended_ns,
+                    ),
                 ),
             ] {
                 assert!(

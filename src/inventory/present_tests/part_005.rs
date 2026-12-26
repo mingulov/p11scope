@@ -254,21 +254,23 @@ fn inventory_text_names_return_codes_and_unnamed_mechanisms() {
     use crate::semantics_edge::{EdgeSemantics, SemanticCall};
     use p11scope_ebpf_common::capture;
     let mut edge = EdgeSemantics::default();
-    edge.observe(&SemanticCall {
-        function: "C_SignInit".into(),
-        session: 7,
-        mechanism: 0xCE53_43A9,
-        capture: capture::MECHANISM_VALUE
-            | capture::MECHANISM_UNREGISTERED
-            | capture::OUTPUT_NON_NULL,
-        rv: 0x7,
-        ts_ns: 100,
-        ..SemanticCall::default()
-    });
+    for (function, rv) in [("C_SignInit", 0), ("C_Sign", 0x7)] {
+        edge.observe(&SemanticCall {
+            function: function.into(),
+            session: 7,
+            mechanism: 0xCE53_43A9,
+            capture: capture::MECHANISM_VALUE
+                | capture::MECHANISM_UNREGISTERED
+                | capture::OUTPUT_NON_NULL,
+            rv,
+            ts_ns: 100,
+            ..SemanticCall::default()
+        });
+    }
     let view = super::semantics_view(Some(&edge), false);
     let text = super::snapshot_semantics_view_at(&view, 200);
     assert!(text.contains("[vendor-defined 0xce5343a9 "), "{text}");
-    assert!(text.contains("rv=[CKR_ARGUMENTS_BAD]"), "{text}");
+    assert!(text.contains("rv=[CKR_OK,CKR_ARGUMENTS_BAD]"), "{text}");
 }
 
 /// Observe one vendor mechanism id through the edge and return its

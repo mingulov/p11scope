@@ -210,8 +210,10 @@ EOF
 if [ "$SELFTEST" != 1 ]; then
     command -v gcc >/dev/null || missing "gcc"
     command -v flock >/dev/null || missing "flock"
-    command -v sudo >/dev/null || missing "sudo"
-    sudo -n true 2>/dev/null || missing "passwordless sudo"
+    if [ "$(id -u)" != 0 ]; then
+        command -v sudo >/dev/null || missing "sudo"
+        sudo -n true 2>/dev/null || missing "passwordless sudo"
+    fi
     python3 -I - "$LOCK" "$$" <<'EOF' || die "run under flock $LOCK: no ancestor holds the privileged lock"
 import os, sys
 path, me = sys.argv[1], int(sys.argv[2])
@@ -269,8 +271,9 @@ fi
 say "provider: $PROVIDER"
 say "drivers: $N_DRIVERS verify-per-driver: $N_VERIFY"
 
+# A test guest is root already, and sudo need not work there.
 SUDO="sudo -n"
-[ "$SELFTEST" = 1 ] && SUDO=""
+if [ "$SELFTEST" = 1 ] || [ "$(id -u)" = 0 ]; then SUDO=""; fi
 
 wait_for_line() {
     end=$(( $(date +%s) + $3 ))

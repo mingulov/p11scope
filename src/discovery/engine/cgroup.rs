@@ -91,6 +91,53 @@ impl EngineCgroupState {
         self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
     }
 
+    /// Records one admission, keeping the pid counts in step: overwriting an
+    /// id moves its count from the old pid to the new one, so a re-seed never
+    /// double-counts. Returns the displaced admission, like
+    /// `BTreeMap::insert`.
+    fn record(
+        &mut self,
+        view: ProcessViewId,
+        admission: CgroupAdmission,
+    ) -> Option<CgroupAdmission> {
+        let pid = admission.pid;
+        let old = self.admitted_cgroup_views.insert(view, admission);
+        if old.as_ref().is_none_or(|previous| previous.pid != pid) {
+            if let Some(previous) = &old {
+                self.uncount(previous.pid);
+            }
+            *self.admitted_cgroup_pid_counts.entry(pid).or_insert(0) += 1;
+        }
+        old
+    }
+
+    /// Takes one admission of `pid` off its count; the pid leaves the map only
+    /// with its last one, so a reused pid keeps its older retained admission.
+    fn uncount(&mut self, pid: u32) {
+        if let Some(count) = self.admitted_cgroup_pid_counts.get_mut(&pid) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.admitted_cgroup_pid_counts.remove(&pid);
+            }
+        }
+    }
+
+    /// Forgets the open admissions of `views` and their counts; `false` when
+    /// there was none.
+    fn forget_open(&mut self, views: &BTreeSet<ProcessViewId>) -> bool {
+        let gone: Vec<u32> = self
+            .admitted_cgroup_views
+            .extract_if(.., |view, admission| {
+                views.contains(view) && admission.closed_ns.is_none()
+            })
+            .map(|(_, admission)| admission.pid)
+            .collect();
+        for pid in &gone {
+            self.uncount(*pid);
+        }
+        !gone.is_empty()
+    }
+
     /// The admission record of `view`.
     pub(in crate::discovery::engine) fn admission(
         &self,
@@ -152,52 +199,6 @@ impl Engine {
         }
     }
 
-    /// Record one admission, keeping the pid-count map in step with
-    /// `admitted_cgroup_views`: overwriting an id moves its count from the
-    /// old pid to the new one, so a re-seed never double-counts. Returns
-    /// the displaced admission, like `BTreeMap::insert`.
-    pub(super) fn insert_cgroup_admission(
-        &mut self,
-        view: ProcessViewId,
-        admission: CgroupAdmission,
-    ) -> Option<CgroupAdmission> {
-        let pid = admission.pid;
-        let old = self.cgroup.admitted_cgroup_views.insert(view, admission);
-        match old.as_ref().map(|previous| previous.pid) {
-            Some(previous) if previous == pid => {}
-            Some(previous) => {
-                self.note_cgroup_admission_removed(previous);
-                self.note_cgroup_admission_added(pid);
-            }
-            None => self.note_cgroup_admission_added(pid),
-        }
-        old
-    }
-
-    /// Bump the admitted-pid count for one fresh admission.
-    pub(super) fn note_cgroup_admission_added(&mut self, pid: u32) {
-        *self
-            .cgroup
-            .admitted_cgroup_pid_counts
-            .entry(pid)
-            .or_insert(0) += 1;
-    }
-
-    /// Drop the admitted-pid count for one removed admission; the pid
-    /// leaves the map only when its last admission goes, so a reused pid
-    /// keeps its older retained admission on record.
-    pub(super) fn note_cgroup_admission_removed(&mut self, pid: u32) {
-        let count = self
-            .cgroup
-            .admitted_cgroup_pid_counts
-            .entry(pid)
-            .or_insert(0);
-        *count = count.saturating_sub(1);
-        if *count == 0 {
-            self.cgroup.admitted_cgroup_pid_counts.remove(&pid);
-        }
-    }
-
     pub(super) fn seed_initial_cgroup_views(&mut self) {
         if self.admits_generations() {
             let seeds: Vec<(ProcessViewId, CgroupAdmission)> = self
@@ -216,7 +217,7 @@ impl Engine {
                 })
                 .collect();
             for (view, admission) in seeds {
-                self.insert_cgroup_admission(view, admission);
+                self.cgroup.record(view, admission);
             }
         }
     }
@@ -241,19 +242,17 @@ impl Engine {
             // A view id is reused after its process is gone: only the same
             // process recorded again is not a new admission.
             let recorded_again = self
-                .insert_cgroup_admission(view, view_data)
+                .cgroup
+                .record(view, view_data)
                 .is_some_and(|old| old.pid == pid && old.admitted_ns == admitted_ns);
             if !recorded_again {
                 self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
                 self.cgroup.pid_descendant_gaps_admitted =
                     self.cgroup.pid_descendant_gaps_admitted.saturating_add(1);
             }
-            // 6.14 Option B: an admitted PID's exits match its
-            // admission, never a gap, so its stash entry is dead.
-            self.extensive.drop_stash_for_pid(pid);
-            // 6.14 Option A: same for the exec timing behind the
-            // late-watch rule.
-            self.leader_exit.drop_exec(pid);
+            // 6.14 Option B and A: an admitted PID's exits match its
+            // admission, never a gap, so what waits for one is dead.
+            self.forget_dead_pid(pid);
         }
     }
 
@@ -296,8 +295,7 @@ impl Engine {
             })
             .collect();
         for pid in removed_pids {
-            self.extensive.drop_stash_for_pid(pid);
-            self.leader_exit.drop_exec(pid);
+            self.forget_dead_pid(pid);
         }
         if let Some(closed_ns) = closed_ns {
             for view in views {
@@ -305,23 +303,7 @@ impl Engine {
             }
             return;
         }
-        let before = self.cgroup.admitted_cgroup_views.len();
-        // The complement of the retain predicate below: open admissions
-        // for the removed views. Their pids leave the count map with them.
-        let uncounted_pids: Vec<u32> = self
-            .cgroup
-            .admitted_cgroup_views
-            .iter()
-            .filter(|(view, admission)| views.contains(*view) && admission.closed_ns.is_none())
-            .map(|(_, admission)| admission.pid)
-            .collect();
-        self.cgroup
-            .admitted_cgroup_views
-            .retain(|view, admission| !views.contains(view) || admission.closed_ns.is_some());
-        for pid in uncounted_pids {
-            self.note_cgroup_admission_removed(pid);
-        }
-        if self.cgroup.admitted_cgroup_views.len() == before {
+        if !self.cgroup.forget_open(views) {
             return;
         }
         let skipped = Skipped {

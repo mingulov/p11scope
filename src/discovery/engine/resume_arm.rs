@@ -12,7 +12,6 @@
 
 use super::*;
 use scopekit_identity::file::keys::StatFileId;
-use std::ops::Bound;
 
 const OWED_ARM_REASON: &str =
     "the capture ended before all hooks that were put off for a process were set";
@@ -348,29 +347,15 @@ impl Engine {
         // Rotation order from the cursor: entries after the cursor
         // first, then wrap. The order snapshots because serving
         // mutates the queue.
-        let after: Vec<ProcessViewId> = match self.resume_arm.resume_arms.cursor {
-            Some(cursor) => self
-                .resume_arm
-                .resume_arms
-                .queue
-                .range((Bound::Excluded(cursor), Bound::Unbounded))
-                .map(|(view, _)| *view)
-                .collect(),
-            None => Vec::new(),
-        };
-        let before: Vec<ProcessViewId> = match self.resume_arm.resume_arms.cursor {
-            Some(cursor) => self
-                .resume_arm
-                .resume_arms
-                .queue
-                .range((Bound::Unbounded, Bound::Included(cursor)))
-                .map(|(view, _)| *view)
-                .collect(),
-            None => self.resume_arm.resume_arms.queue.keys().copied().collect(),
-        };
+        let in_turn: Vec<ProcessViewId> = crate::discovery::scheduler::wrapping_after(
+            &self.resume_arm.resume_arms.queue,
+            self.resume_arm.resume_arms.cursor,
+        )
+        .map(|(view, _)| *view)
+        .collect();
         let mut changed = false;
         let mut attempts = 0usize;
-        for view in after.into_iter().chain(before) {
+        for view in in_turn {
             if attempts >= bound {
                 break;
             }

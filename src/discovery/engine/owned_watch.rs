@@ -459,16 +459,12 @@ impl Engine {
         }
         if picks.len() < 2 {
             // Pids ascend from after the cursor, wrapping once.
-            let mut ordered: Vec<u32> = self
-                .owned_watch
-                .owned_watch_unproven
-                .keys()
-                .copied()
-                .collect();
-            if let Some(cursor) = self.owned_watch.owned_watch_cursor {
-                let at = ordered.iter().position(|pid| *pid > cursor).unwrap_or(0);
-                ordered.rotate_left(at);
-            }
+            let ordered: Vec<u32> = crate::discovery::scheduler::wrapping_after(
+                &self.owned_watch.owned_watch_unproven,
+                self.owned_watch.owned_watch_cursor,
+            )
+            .map(|(pid, _)| *pid)
+            .collect();
             for pid in ordered {
                 if picks.len() >= 2 {
                     break;

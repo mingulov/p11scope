@@ -180,35 +180,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         match fold_order {
             Some(pairs) => self.remove_fold_order_key(pairs, &key),
-            None => {
-                if let Some(pos) = self
-                    .recovery
-                    .recovery_order
-                    .iter()
-                    .position(|keyed| *keyed == key)
-                {
-                    #[cfg(test)]
-                    {
-                        self.recovery.recovery_order_search_visits = self
-                            .recovery
-                            .recovery_order_search_visits
-                            .saturating_add(pos as u64 + 1);
-                    }
-                    self.recovery.recovery_order.swap_remove(pos);
-                    if self.recovery.recovery_cursor > pos {
-                        self.recovery.recovery_cursor -= 1;
-                    }
-                    self.recovery.recovery_cursor %= self.recovery.recovery_order.len().max(1);
-                } else {
-                    #[cfg(test)]
-                    {
-                        self.recovery.recovery_order_search_visits = self
-                            .recovery
-                            .recovery_order_search_visits
-                            .saturating_add(self.recovery.recovery_order.len() as u64);
-                    }
-                }
-            }
+            None => self.recovery.search_and_take_out(&key),
         }
     }
 

@@ -74,8 +74,7 @@ impl Engine {
                 // A matched leader exit ends its generation: the PID's
                 // pending exe identity and exec timing are dead, so drop
                 // them before a reused PID can consume them as a gap.
-                self.extensive.drop_stash_for_pid(pid);
-                self.leader_exit.drop_exec(pid);
+                self.forget_dead_pid(pid);
                 self.queue_leader_exit_assessment(view, Some(record.hook_ts_ns));
             } else {
                 self.cgroup.reopen_admission(view);

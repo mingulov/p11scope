@@ -183,6 +183,13 @@ impl LeaderExitState {
 }
 
 impl Engine {
+    /// A generation of `pid` ended: its pending exe identity and exec timing
+    /// die with it, so that a reused pid cannot consume them as its own.
+    pub(in crate::discovery::engine) fn forget_dead_pid(&mut self, pid: u32) {
+        self.extensive.drop_stash_for_pid(pid);
+        self.leader_exit.drop_exec(pid);
+    }
+
     /// Records that `record`'s thread group ran in a kernel hook at its
     /// stamp. Any kind counts except the group's own leader-exit hooks: a
     /// later stamp proves a member executed after the leader exited.
@@ -296,8 +303,7 @@ impl Engine {
             // is dead, so its pending exe identity and exec timing
             // die with it — otherwise a reused PID consumes the dead
             // image with no loss and no PARTIAL.
-            self.extensive.drop_stash_for_pid(pid);
-            self.leader_exit.exit_map.drop_exec_for_pid(pid);
+            self.forget_dead_pid(pid);
             return;
         }
         let key = (pid, record.hook_ts_ns);
@@ -305,8 +311,7 @@ impl Engine {
             // A redelivered exit starts no new generation; drop like
             // the first delivery did, toward `unknown` rather than a
             // stale image.
-            self.extensive.drop_stash_for_pid(pid);
-            self.leader_exit.exit_map.drop_exec_for_pid(pid);
+            self.forget_dead_pid(pid);
             return;
         }
         if !self.has_room_for_unmatched_exit() {
@@ -321,8 +326,7 @@ impl Engine {
             }
             // Uncounted but still dead: the overflow sentinel must
             // not leave this PID's entries for a reused generation.
-            self.extensive.drop_stash_for_pid(pid);
-            self.leader_exit.exit_map.drop_exec_for_pid(pid);
+            self.forget_dead_pid(pid);
             return;
         }
         self.leader_exit.unmatched_leader_exit_events.insert(key);
@@ -347,7 +351,7 @@ impl Engine {
         // behind the late-watch rule dies here, after the kind-7
         // verdict read it, so a reused PID never reads timely on the
         // dead EXEC.
-        self.leader_exit.exit_map.drop_exec_for_pid(pid);
+        self.leader_exit.drop_exec(pid);
     }
 
     pub(super) fn coalesce_pre_admission_exits(

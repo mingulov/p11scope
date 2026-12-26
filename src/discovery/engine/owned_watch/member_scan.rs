@@ -444,44 +444,17 @@ impl Engine {
         // without spending another. A ground this scan does not meet
         // forgets its count, so each ground retries its own bound.
         let tick = self.tick.serial();
-        let mut owed = false;
-        let mut prompt = false;
-        let mut retries = (0u32, 0u32);
-        if incomplete_retryable {
-            let entry = self
-                .owned_watch
-                .owned_incomplete_scans
-                .entry(view)
-                .or_insert((0, u64::MAX));
-            if entry.1 != tick {
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = tick;
-            }
-            prompt |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
-            owed |= unfinished && entry.0 <= UNFINISHED_TABLES_RETRIES;
-            retries.0 = entry.0;
-        } else {
-            self.owned_watch.owned_incomplete_scans.remove(&view);
-        }
-        if table_gap {
-            let entry = self
-                .owned_watch
-                .owned_table_gap_scans
-                .entry(view)
-                .or_insert((0, u64::MAX));
-            if entry.1 != tick {
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = tick;
-            }
-            prompt |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
-            owed |= unfinished && entry.0 <= UNFINISHED_TABLES_RETRIES;
-            retries.1 = entry.0;
-        } else {
-            self.owned_watch.owned_table_gap_scans.remove(&view);
-        }
+        let watch = &mut self.owned_watch;
+        let spent = [
+            (incomplete_retryable, &mut watch.owned_incomplete_scans),
+            (table_gap, &mut watch.owned_table_gap_scans),
+        ]
+        .map(|(met, budget)| spend_retry(budget, met, view, tick));
+        let within = |bound| spent.iter().flatten().any(|&count| count <= bound);
+        let prompt = within(OWNED_INCOMPLETE_SCAN_RETRIES);
+        let owed = prompt || (unfinished && within(UNFINISHED_TABLES_RETRIES));
         // The inventory tick runs on the frame cadence; only an expedited
         // frame lands the rescan inside a short-lived worker's life.
-        owed |= prompt;
         if prompt {
             self.learn.owe_frame();
         }
@@ -492,13 +465,33 @@ impl Engine {
                 complete,
                 found_modules,
                 table_gap,
-                retries.0,
-                retries.1,
+                spent[0].unwrap_or(0),
+                spent[1].unwrap_or(0),
                 owed,
             ));
         }
         owed
     }
+}
+
+/// Counts one retry of `view` if this scan `met` the ground, at most one per
+/// inventory tick, and returns the count; a ground not met starts anew.
+fn spend_retry(
+    budget: &mut BTreeMap<ProcessViewId, (u32, u64)>,
+    met: bool,
+    view: ProcessViewId,
+    tick: u64,
+) -> Option<u32> {
+    if !met {
+        budget.remove(&view);
+        return None;
+    }
+    let (count, spent_in) = budget.entry(view).or_insert((0, u64::MAX));
+    if *spent_in != tick {
+        *count = count.saturating_add(1);
+        *spent_in = tick;
+    }
+    Some(*count)
 }
 
 /// A waiting row as it is filed when no rescan can come any more. Where the

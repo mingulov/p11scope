@@ -652,20 +652,14 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 // Bounded lifecycle work leaves room for fresh final sampling.
                 // Its cursor has no membership authority; it only schedules
                 // later retained callers fairly across partial collections.
-                use std::ops::Bound::{Excluded, Included, Unbounded};
-                let start = self.scoped_retire_cursor.map_or(Unbounded, Excluded);
-                let end = self.scoped_retire_cursor.map_or(Unbounded, Included);
-                self.live_by_pid
-                    .range((start, Unbounded))
-                    .chain(
-                        self.live_by_pid
-                            .range((Unbounded, end))
-                            .filter(|_| self.scoped_retire_cursor.is_some()),
-                    )
-                    .take(128)
-                    .map(|(pid, id)| (*pid, *id))
-                    .take_while(|_| work())
-                    .collect()
+                crate::discovery::scheduler::wrapping_after(
+                    &self.live_by_pid,
+                    self.scoped_retire_cursor,
+                )
+                .take(128)
+                .map(|(pid, id)| (*pid, *id))
+                .take_while(|_| work())
+                .collect()
             }
         };
         for (pid, id) in live {

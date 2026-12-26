@@ -171,6 +171,31 @@ impl PairRecoveries {
         }
     }
 
+    /// Takes the pair at `pos` out of the service order. The last one moves
+    /// into its place, and the cursor stays on its turn.
+    fn take_out(&mut self, pos: usize) {
+        self.recovery_order.swap_remove(pos);
+        if self.recovery_cursor > pos {
+            self.recovery_cursor -= 1;
+        }
+        self.recovery_cursor %= self.recovery_order.len().max(1);
+    }
+
+    /// [`Self::take_out`] for a pair whose position is not known.
+    fn search_and_take_out(&mut self, key: &PairKey) {
+        let found = self.recovery_order.iter().position(|keyed| keyed == key);
+        #[cfg(test)]
+        {
+            let visits = found.map_or(self.recovery_order.len(), |pos| pos + 1);
+            self.recovery_order_search_visits = self
+                .recovery_order_search_visits
+                .saturating_add(visits as u64);
+        }
+        if let Some(pos) = found {
+            self.take_out(pos);
+        }
+    }
+
     /// What this state keeps in memory, for the memory line.
     pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
         use crate::memory_counters::*;

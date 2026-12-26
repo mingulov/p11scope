@@ -273,25 +273,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // or walking the whole task set. One caller is tried once per commit.
         const CALLERS: usize = 8;
         let mut selected = [None; CALLERS];
-        use std::ops::Bound::{Excluded, Included, Unbounded};
-        let start = self
-            .leader_exit
-            .leader_exit_cursor
-            .map_or(Unbounded, Excluded);
-        let end = self
-            .leader_exit
-            .leader_exit_cursor
-            .map_or(Unbounded, Included);
-        let keys = self
-            .leader_exit
-            .pending_leader_exits
-            .range((start, Unbounded))
-            .chain(
-                self.leader_exit
-                    .pending_leader_exits
-                    .range((Unbounded, end))
-                    .filter(|_| self.leader_exit.leader_exit_cursor.is_some()),
-            );
+        let keys = crate::discovery::scheduler::wrapping_after(
+            &self.leader_exit.pending_leader_exits,
+            self.leader_exit.leader_exit_cursor,
+        );
         for (slot, (caller, _)) in selected.iter_mut().zip(keys) {
             *slot = Some(*caller);
         }

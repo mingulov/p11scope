@@ -593,35 +593,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // Defensive: the index desynced (it never does — every
             // swap below updates the moved key); fall back to the
             // linear search to stay exact.
-            let Some(pos) = self
-                .recovery
-                .recovery_order
-                .iter()
-                .position(|keyed| keyed == key)
-            else {
-                return;
-            };
-            #[cfg(test)]
-            {
-                self.recovery.recovery_order_search_visits = self
-                    .recovery
-                    .recovery_order_search_visits
-                    .saturating_add(pos as u64 + 1);
-            }
-            self.recovery.recovery_order.swap_remove(pos);
-            if self.recovery.recovery_cursor > pos {
-                self.recovery.recovery_cursor -= 1;
-            }
-            self.recovery.recovery_cursor %= self.recovery.recovery_order.len().max(1);
+            self.recovery.search_and_take_out(key);
             return;
         }
-        self.recovery.recovery_order.swap_remove(pos);
+        self.recovery.take_out(pos);
         if let Some(moved) = self.recovery.recovery_order.get(pos) {
             pairs.order_pos.insert(*moved, pos);
         }
-        if self.recovery.recovery_cursor > pos {
-            self.recovery.recovery_cursor -= 1;
-        }
-        self.recovery.recovery_cursor %= self.recovery.recovery_order.len().max(1);
     }
 }

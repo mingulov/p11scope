@@ -962,6 +962,18 @@ impl DiscoveryScheduler {
     }
 }
 
+/// The entries of `map` in key order, going on after `cursor` and wrapping
+/// once, so that a bounded pass does not serve the same ones every time.
+pub(crate) fn wrapping_after<K: Ord + Copy, V>(
+    map: &BTreeMap<K, V>,
+    cursor: Option<K>,
+) -> impl Iterator<Item = (&K, &V)> {
+    use std::ops::Bound::{Excluded, Included, Unbounded};
+    let after = map.range((cursor.map_or(Unbounded, Excluded), Unbounded));
+    let before = cursor.map(|at| map.range((Unbounded, Included(at))));
+    after.chain(before.into_iter().flatten())
+}
+
 impl Default for DiscoveryScheduler {
     fn default() -> Self {
         Self::new()

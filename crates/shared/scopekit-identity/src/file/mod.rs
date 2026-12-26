@@ -19,9 +19,9 @@
 //!   [`row_means`](rows::row_means): a maps row against an opened file.
 //! - Module [`change`][]: [`Stamp`](change::Stamp), "as it was when I
 //!   looked", and its device-less part [`Pin`](change::Pin).
-//! - Module [`allowlist`][]:
-//!   [`KEY_IS_IDENTITY_FILESYSTEMS`](allowlist::KEY_IS_IDENTITY_FILESYSTEMS)
-//!   and the pure filesystem gate.
+//! - Module [`allowlist`][]: the table of file systems.
+//! - Module [`opened`][]: [`OpenedFile`](opened::OpenedFile): are two opened
+//!   files one file.
 //! - Module [`mapped`][]: [`MappedFile`](mapped::MappedFile): a held
 //!   fd's self-mapped `vm_file` plus the bridge
 //!   ([`key_is_identity`](mapped::MappedFile::key_is_identity)).
@@ -40,9 +40,11 @@ pub mod keys;
 pub mod map_files;
 pub mod mapped;
 pub mod mount_key;
+pub mod opened;
 pub mod probe;
 pub mod rows;
 
 pub use change::Stamp;
 pub use kernel_exe::KernelExeId;
 pub use keys::{KernelFileId, StatFileId};
+pub use opened::{OpenedFile, Sameness};

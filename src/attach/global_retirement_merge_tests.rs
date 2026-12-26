@@ -7,11 +7,12 @@ use crate::attach::pid_continuity::tests::fixture;
 use crate::attach::{extract_selected_links, prune_linkless_retained};
 use crate::discovery::identity::provider_metadata_read_test;
 use crate::discovery::identity::test_fixture;
+use scopekit_identity::file::opened::fake;
 use std::cell::Cell;
 use std::rc::Rc;
 
 /// Name-table class (FUSE, NFS, SMB, SMB2, CIFS, 9p, Ceph, AFS, Coda:
-/// NONUNIQUE_INODE_FILESYSTEMS): the classifier withholds the uniqueness
+/// see the crate's table of file systems): the classifier withholds the uniqueness
 /// verdict, so a cross-store re-retire cannot prove identity. The twin
 /// must still resolve to a counted gap instead of wedging reselect.
 #[test]
@@ -41,7 +42,7 @@ fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
         revived.held = Some(pins_b.retain_inventory_target(object_b).unwrap());
         revived
     };
-    let _nonunique = uniqueness_override::set(Some(false));
+    let _nonunique = fake::set_numbers_are_unique(false);
     let revival_a = revive(&target, 7, 9);
     let revival_b = revive(&sibling, 1, 3);
     session
@@ -120,7 +121,7 @@ fn merge_unproven_inode32_filesystem_counts_gap_without_wedging() {
             unproven_merge: false,
         },
     );
-    let _nonunique = uniqueness_override::set(Some(false));
+    let _nonunique = fake::set_numbers_are_unique(false);
     let mut comeback = target;
     comeback.slot.index = 9;
     comeback.slot.descriptor_index = 11;
@@ -173,7 +174,7 @@ fn merge_same_description_select_retained_ignores_uniqueness_verdict() {
     );
     let mut survivor = target0.clone();
     survivor.slot.index = 7;
-    let _nonunique = uniqueness_override::set(Some(false));
+    let _nonunique = fake::set_numbers_are_unique(false);
     session
         .retirements
         .select_retained(std::slice::from_ref(&survivor));
@@ -219,7 +220,7 @@ fn merge_same_description_select_ignores_uniqueness_verdict() {
             unproven_merge: false,
         },
     );
-    let _nonunique = uniqueness_override::set(Some(false));
+    let _nonunique = fake::set_numbers_are_unique(false);
     let mut comeback = target;
     comeback.slot.index = 9;
     comeback.slot.descriptor_index = 11;
@@ -261,7 +262,7 @@ fn merge_same_description_retire_ignores_uniqueness_verdict() {
     );
     session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
     assert_eq!(session.retirements.summary(), PhysicalGapSummary::default());
-    let _nonunique = uniqueness_override::set(Some(false));
+    let _nonunique = fake::set_numbers_are_unique(false);
     let mut revival_a = target.clone();
     revival_a.slot.index = 7;
     revival_a.slot.descriptor_index = 9;

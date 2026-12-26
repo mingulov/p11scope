@@ -20,7 +20,7 @@ impl PinnedConservativeCursor {
     pub(super) fn retained_reclaim_file_for_test(
         &self,
         id: PinnedObjectId,
-    ) -> Option<(u8, Option<RawFd>)> {
+    ) -> Option<(u8, Option<std::os::fd::RawFd>)> {
         let entry = self.reclaim_entry.as_ref().filter(|entry| entry.id == id)?;
         Some((
             entry.field,

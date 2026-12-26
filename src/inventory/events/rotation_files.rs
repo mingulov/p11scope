@@ -266,7 +266,7 @@ pub(super) enum Eviction {
 /// another inode number once the kernel has forgotten it, so there a changed number is no sign of another file, and
 /// leaving such files would let the rotations grow without end.
 fn keeps_inode_numbers(directory: &File) -> bool {
-    !crate::scope::filesystem_magic(directory).is_ok_and(renumbers)
+    !scopekit_identity::file::opened::file_system_magic(directory).is_ok_and(renumbers)
 }
 
 pub(super) fn renumbers(filesystem: u64) -> bool {

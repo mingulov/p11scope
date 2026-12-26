@@ -14,7 +14,7 @@
 //! flakes into successes and never masks a genuine failure.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::fd::{AsRawFd as _, RawFd};
+use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -32,9 +32,14 @@ use scopekit_identity::file::change::{Pin, pin_from_metadata, pin_of};
 use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::{MapFilesRefusal, map_files_identity};
 use scopekit_identity::file::mapped::MappedFile;
+pub(crate) use scopekit_identity::file::opened::{
+    TMPFS_UNRESOLVED_KIND, file_inodes_are_unique, file_inodes_are_unique_metered,
+};
+use scopekit_identity::file::opened::{file_system_magic, repeating_inode_numbers};
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };
+use scopekit_identity::file::{OpenedFile, Sameness};
 use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 
 use super::handle_table::{
@@ -371,22 +376,6 @@ impl PinnedContentKey {
             sha256: sha256.into(),
         }
     }
-}
-
-/// Whether inode numbers on a filesystem with this `fstatfs` magic name
-/// one file per device, given the mount's super-options (`None` when the
-/// mount table could not be read). Pure so every listed filesystem is
-/// unit-testable without mounting it. Test-only: production reads the
-/// kind from [`tmpfs_nonunique_kind`] instead.
-#[cfg(test)]
-pub(crate) fn inodes_name_one_file(f_type: u64, super_options: Option<&str>) -> bool {
-    if nonunique_inode_kind(f_type).is_some() {
-        return false;
-    }
-    if f_type != TMPFS_SUPER_MAGIC {
-        return true;
-    }
-    tmpfs_nonunique_kind(super_options).is_none()
 }
 
 impl PinnedObjects {

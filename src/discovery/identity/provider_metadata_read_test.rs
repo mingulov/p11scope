@@ -4,7 +4,7 @@
 
 //! Observer for actual provider metadata reads (held-fd `fstat`/`fstatfs`
 //! through `pin_of`/`same_kernel_file`/`InspectedFileKey::for_open_file`/
-//! `filesystem_without_unique_inodes`/`Entry::new`, the primitives behind
+//! `repeating_inode_numbers`/`Entry::new`, the primitives behind
 //! `check_unchanged`, target retention, identity comparison, inode
 //! uniqueness classification and inspection cache keys).
 //! The scoped inventory transaction marks its final membership

@@ -1,9 +1,9 @@
 
     #[test]
     fn object_checks_are_per_object_and_name_nonunique_inode_filesystems() {
-        assert_eq!(nonunique_inode_kind(0x6573_5546), Some("fuse"));
-        assert_eq!(nonunique_inode_kind(0x6969), Some("nfs"));
-        assert_eq!(nonunique_inode_kind(0xef53), None, "ext4 inodes are unique");
+        assert_eq!(repeating_file_system(0x6573_5546), Some("fuse"));
+        assert_eq!(repeating_file_system(0x6969), Some("nfs"));
+        assert_eq!(repeating_file_system(0xef53), None, "ext4 inodes are unique");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.so");
         std::fs::write(&path, b"provider bytes").unwrap();
@@ -21,77 +21,24 @@
     }
 
     #[test]
-    fn unique_inode_decision_refuses_fuse_and_network_filesystems() {
-        assert!(
-            !inodes_name_one_file(0x6573_5546, None),
-            "FUSE inode numbers are daemon-chosen"
-        );
-        assert!(
-            !inodes_name_one_file(0x6969, None),
-            "NFS inode numbers are server-assigned"
-        );
-        assert!(!inodes_name_one_file(0x517b, None));
-        assert!(!inodes_name_one_file(0xff53_4d42, None));
-        assert!(!inodes_name_one_file(0xfe53_4d42, None));
-        assert!(!inodes_name_one_file(0x0102_1997, None));
-        assert!(!inodes_name_one_file(0x00c3_6400, None));
-        assert!(!inodes_name_one_file(0x5346_414f, None));
-        assert!(!inodes_name_one_file(0x7375_7245, None));
+    fn the_table_says_where_inode_numbers_repeat() {
+        for magic in [
+            0x6573_5546, 0x6969, 0x517b, 0xff53_4d42, 0xfe53_4d42, 0x0102_1997, 0x00c3_6400,
+            0x5346_414f, 0x7375_7245,
+        ] {
+            assert_eq!(inode_numbers(magic), InodeNumbers::Repeat, "{magic:#x}");
+        }
+        for magic in [0xef53, 0x5846_5342, 0x9123_683e] {
+            assert_eq!(inode_numbers(magic), InodeNumbers::Unique, "{magic:#x}");
+        }
+        assert_eq!(inode_numbers(0x0102_1994), InodeNumbers::ByMount);
+        assert_eq!(inode_numbers(0xca45_1a4e), InodeNumbers::Unknown);
     }
 
     #[test]
-    fn unique_inode_decision_accepts_ordinary_filesystems() {
-        assert!(inodes_name_one_file(0xef53, None), "ext4");
-        assert!(inodes_name_one_file(0x5846_5342, None), "xfs");
-        assert!(inodes_name_one_file(0x9123_683e, None), "btrfs");
-        assert!(
-            inodes_name_one_file(0x0102_1994, Some("rw,inode64")),
-            "tmpfs inode64"
-        );
-    }
-
-    #[test]
-    fn unique_inode_decision_refuses_tmpfs_inode32() {
-        assert!(
-            !inodes_name_one_file(0x0102_1994, Some("rw,size=1024k,inode32")),
-            "tmpfs inode32 wraps its 32-bit counter"
-        );
-        assert!(
-            !inodes_name_one_file(0x0102_1994, None),
-            "an unreadable mount table fails closed"
-        );
-    }
-
-    #[test]
-    fn unique_inode_decision_treats_neither_token_tmpfs_as_unique() {
-        // Pins the disclosed fallback in `inodes_name_one_file`: a tmpfs
-        // line showing neither `inode32` nor `inode64` (a kernel built
-        // without CONFIG_TMPFS_INODE64, where tmpfs uses 32-bit inode
-        // numbers) counts as unique, because refusing it would drop every
-        // tmpfs object on such kernels. The residual (two live files
-        // sharing a number plus an exact whole-pin and digest match) must
-        // be named in the release known issues; flipping this leg is a
-        // behaviour choice for the release line, not a silent edit.
-        assert!(
-            inodes_name_one_file(0x0102_1994, Some("rw,relatime")),
-            "neither-token tmpfs counts as unique (see comment)"
-        );
-        assert!(
-            inodes_name_one_file(0x0102_1994, Some("rw,size=1024k")),
-            "super-options without either token stay unique"
-        );
-    }
-
-    #[test]
-    fn unique_inode_decision_matches_super_option_tokens_exactly() {
-        assert!(
-            inodes_name_one_file(0x0102_1994, Some("rw,noinode32x")),
-            "inode32 must be a whole comma-separated token, not a substring"
-        );
-        assert!(
-            !inodes_name_one_file(0x0102_1994, Some("inode32")),
-            "a bare inode32 option still refuses"
-        );
+    fn the_tmpfs_option_is_a_whole_token() {
+        assert_eq!(tmpfs_repeating_kind(Some("rw,noinode32x")), None);
+        assert_eq!(tmpfs_repeating_kind(Some("inode32")), Some("tmpfs-inode32"));
     }
 
     #[test]
@@ -151,7 +98,7 @@
             None,
             "a non-tmpfs row never answers for a tmpfs fd"
         );
-        // The options verdict stays with `tmpfs_nonunique_kind`: the
+        // The options verdict stays with `tmpfs_repeating_kind`: the
         // helper reports, never judges.
         let inode32 = "555 45 0:66 / /mnt rw,relatime shared:44 - tmpfs tmpfs rw,inode32\n";
         assert_eq!(
@@ -159,7 +106,7 @@
             Some("rw,inode32")
         );
         assert_eq!(
-            tmpfs_nonunique_kind(mount_super_options_for_tmpfs_device(inode32, 0, 66)),
+            tmpfs_repeating_kind(mount_super_options_for_tmpfs_device(inode32, 0, 66)),
             Some("tmpfs-inode32"),
             "an inode32 same-superblock row still refuses"
         );
@@ -266,20 +213,20 @@
                 text.extend_from_slice(b"\ntrailer\n");
             }
             std::fs::write(&path, &text).unwrap();
-            let found = metered_find_line(path.to_str().unwrap(), &mut || true, |line| {
+            let found = scopekit_procfs::metered::find_line(path.to_str().unwrap(), &mut || true, |line| {
                 line.starts_with("match").then_some(line.len())
             })
             .expect("an unmetered read is never refused");
             if accepted {
                 assert_eq!(
-                    found,
-                    Ok(Some(length)),
+                    found.unwrap(),
+                    Some(length),
                     "a {length}-byte row is within the limit"
                 );
             } else {
                 assert!(
                     found.is_err(),
-                    "a {length}-byte row (terminated {terminated}) is refused, got {found:?}"
+                    "a {length}-byte row (terminated {terminated}) is refused"
                 );
             }
         }
@@ -291,13 +238,13 @@
         // line, container fd via the observer's table) fails closed but
         // must not borrow the `inode32` name: operators reading the gap
         // would otherwise chase a mount option that is not set.
-        assert_eq!(tmpfs_nonunique_kind(None), Some("tmpfs-unresolved"));
+        assert_eq!(tmpfs_repeating_kind(None), Some("tmpfs-unresolved"));
         assert_eq!(
-            tmpfs_nonunique_kind(Some("rw,size=1024k,inode32")),
+            tmpfs_repeating_kind(Some("rw,size=1024k,inode32")),
             Some("tmpfs-inode32")
         );
-        assert_eq!(tmpfs_nonunique_kind(Some("rw,inode64")), None);
-        assert_eq!(tmpfs_nonunique_kind(Some("rw,relatime")), None);
+        assert_eq!(tmpfs_repeating_kind(Some("rw,inode64")), None);
+        assert_eq!(tmpfs_repeating_kind(Some("rw,relatime")), None);
     }
 
     /// A tmpfs file opened through a mount-namespace clone mount keeps

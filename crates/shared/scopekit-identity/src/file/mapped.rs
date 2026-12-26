@@ -12,9 +12,7 @@
 //! the [`allowlist`](crate::file::allowlist)).
 
 use crate::dev::StatDev;
-use crate::file::allowlist::{
-    BTRFS_SUPER_MAGIC, KEY_IS_IDENTITY_FILESYSTEMS, OVERLAYFS_SUPER_MAGIC, maps_key_is_identity,
-};
+use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, maps_key_is_identity};
 use crate::file::keys::StatFileId;
 use scopekit_procfs::maps::ObjectKey;
 
@@ -38,12 +36,8 @@ impl MappedFile {
     /// ordinary fresh self-mapping probe; a caller that can prove a
     /// tmpfs mount's inode numbers unique may retain there too.
     pub fn may_retain(&self) -> bool {
-        self.fs_magic.is_some_and(|magic| {
-            magic == BTRFS_SUPER_MAGIC
-                || KEY_IS_IDENTITY_FILESYSTEMS
-                    .iter()
-                    .any(|(allowed, _)| *allowed == magic)
-        })
+        self.fs_magic
+            .is_some_and(|magic| magic == BTRFS_SUPER_MAGIC || maps_key_is_identity(magic))
     }
 
     /// Whether userspace identity cannot prove this file: it sits on
@@ -59,7 +53,7 @@ impl MappedFile {
     /// Whether the maps key `key` is this file's identity, so a range
     /// rendered under it in any process is this file: the identity
     /// equals `(makedev(key.device), key.inode)` AND the filesystem is
-    /// on [`KEY_IS_IDENTITY_FILESYSTEMS`]. Either failing keeps the
+    /// one where [`maps_key_is_identity`]. Either failing keeps the
     /// per-range `map_files` proof.
     ///
     /// The `makedev` direction runs through

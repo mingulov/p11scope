@@ -138,7 +138,7 @@ impl PinnedObjects {
             .by_id
             .get(&id)
             .ok_or_else(|| format!("object {id:?} was not pinned"))?;
-        filesystem_without_unique_inodes(entry.standing_file().as_raw_fd())
+        repeating_inode_numbers(entry.standing_file().as_raw_fd())
     }
 
     /// Scrubs one unproven raw observation and every entry left without a

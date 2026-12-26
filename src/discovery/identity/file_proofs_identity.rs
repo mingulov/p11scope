@@ -3,202 +3,13 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
-use scopekit_procfs::metered;
-use scopekit_procfs::mountinfo::{mount_super_options, mount_super_options_for_tmpfs_device};
-/// `ovl_statfs` reports the underlying filesystem's numbers but overrides
-/// `f_type` with the overlay's own magic, so this answers "was this file
-/// reached *through* an overlay mount", which is the question, and not "what
-/// is it ultimately stored on". Unlike the probe's fail-closed check, entry
-/// construction reports an `fstatfs` failure instead of guessing.
-pub(super) fn on_overlayfs(fd: RawFd) -> Result<bool, String> {
-    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills `buf` for a valid fd and is only read on success.
-    if unsafe { libc::fstatfs(fd, buf.as_mut_ptr()) } != 0 {
-        return Err(format!(
-            "fstatfs failed while classifying overlayfs: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    // SAFETY: the successful `fstatfs` above initialized `buf`.
-    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
-    #[allow(clippy::unnecessary_cast)]
-    Ok(unsafe {
-        buf.assume_init().f_type as u64 == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC
-    })
-}
 
-/// Filesystems whose inode numbers do not name one file per device: FUSE
-/// (the daemon chooses them) and network filesystems (server-assigned,
-/// possibly folded). C1b never matches a maps `(device, inode)` key there.
-pub(super) const NONUNIQUE_INODE_FILESYSTEMS: [(u64, &str); 9] = [
-    (0x6573_5546, "fuse"),
-    (0x6969, "nfs"),
-    (0x517b, "smb"),
-    (0xff53_4d42, "cifs"),
-    (0xfe53_4d42, "smb2"),
-    (0x0102_1997, "9p"),
-    (0x00c3_6400, "ceph"),
-    (0x5346_414f, "afs"),
-    (0x7375_7245, "coda"),
-];
-
-/// The named filesystem kind for an `f_type` with non-unique inodes, or
-/// `None`. Pure so the table is unit-testable without such a mount.
-pub(crate) fn nonunique_inode_kind(f_type: u64) -> Option<&'static str> {
-    NONUNIQUE_INODE_FILESYSTEMS
-        .iter()
-        .find_map(|(magic, name)| (*magic == f_type).then_some(*name))
-}
-
-/// The non-unique-inode kind for a tmpfs mount whose super-options could
-/// not be read: shared with gap renderers so the kind match cannot drift
-/// from the classifier.
-pub(crate) const TMPFS_UNRESOLVED_KIND: &str = "tmpfs-unresolved";
-
-/// The non-unique-inode kind for a tmpfs mount with these super-options
-/// (`None` when the mount table could not be read), or `None` when its
-/// inode numbers name one file. Pure so every option shape is
-/// unit-testable without mounting it.
-pub(crate) fn tmpfs_nonunique_kind(super_options: Option<&str>) -> Option<&'static str> {
-    // Tmpfs with 64-bit inode numbers is unique; with `inode32` the
-    // 32-bit counter wraps and two live files can share a number. An
-    // unreadable mount table fails closed. The option is matched as a
-    // whole comma-separated token, never a substring. A tmpfs line
-    // showing neither token (a kernel built without CONFIG_TMPFS_INODE64,
-    // where tmpfs uses 32-bit inode numbers) counts as unique: refusing
-    // it would drop every tmpfs object on such kernels, while the
-    // collision it risks needs billions of allocations plus an exact
-    // pin match.
-    match super_options {
-        None => Some(TMPFS_UNRESOLVED_KIND),
-        Some(options) if options.split(',').any(|token| token == "inode32") => {
-            Some("tmpfs-inode32")
-        }
-        Some(_) => None,
-    }
-}
-
-pub(super) fn filesystem_without_unique_inodes(fd: RawFd) -> Result<Option<&'static str>, String> {
-    filesystem_without_unique_inodes_metered(fd, &mut || true)
-        .expect("an unmetered classification admits every step")
-}
-
-/// [`filesystem_without_unique_inodes`] with every syscall admitted
-/// first: `admit()` is asked before the `fstatfs` and, on tmpfs, by the
-/// bounded fdinfo and mount-table readers (before each open, each chunk
-/// read and each 64 rows examined). `None` is a refusal.
-pub(super) fn filesystem_without_unique_inodes_metered(
-    fd: RawFd,
-    admit: &mut dyn FnMut() -> bool,
-) -> Option<Result<Option<&'static str>, String>> {
-    let stat = match metered::fstatfs(fd, admit)? {
-        Ok(stat) => stat,
-        Err(error) => {
-            return Some(Err(format!(
-                "fstatfs failed while classifying inode uniqueness: {error}"
-            )));
-        }
-    };
-    // `f_type` is signed on some ABIs; the magic numbers are 32-bit values.
-    #[allow(clippy::unnecessary_cast)]
-    let f_type = stat.f_type as u64 & 0xffff_ffff;
-    if let Some(kind) = nonunique_inode_kind(f_type) {
-        return Some(Ok(Some(kind)));
-    }
-    if f_type != TMPFS_SUPER_MAGIC {
-        return Some(Ok(None));
-    }
-    // Tmpfs uniqueness is a mount option, not a magic: resolve this fd's
-    // mount and read its super-options. Any failure fails closed in the
-    // callers, which refuse the join (or the cache entry) on `Err`.
-    let mount_id = match metered_find_line(&format!("/proc/self/fdinfo/{fd}"), admit, |line| {
-        scopekit_procfs::fdinfo::fdinfo_mnt_id_text(line)
-            .ok()
-            .map(str::to_owned)
-    })? {
-        Ok(Some(mount_id)) => mount_id,
-        Ok(None) => return Some(Err("fd mount identity is missing".to_string())),
-        Err(error) => return Some(Err(format!("reading fd mount identity failed: {error}"))),
-    };
-    let Ok(mount_id) = mount_id.parse::<u64>() else {
-        return Some(Err(format!("invalid fd mount identity {mount_id:?}")));
-    };
-    let super_options = match metered_find_line("/proc/self/mountinfo", admit, |line| {
-        mount_super_options(line, mount_id).map(str::to_owned)
-    })? {
-        Ok(options) => options,
-        Err(error) => return Some(Err(format!("reading mount table failed: {error}"))),
-    };
-    let super_options = match super_options {
-        Some(options) => Some(options),
-        // The fd's mount ID names no observer-visible mount: a file
-        // opened through a mount-namespace clone (or bind) mount
-        // carries the clone's ID while sharing its superblock — and
-        // its inode-number space — with the observer-visible mount of
-        // the same device. Read that row's super-options instead of
-        // failing closed as unresolvable, or the learned pin for a
-        // private-mount provider cannot even match itself and its
-        // loader note never joins. A genuinely foreign superblock has
-        // no same-device row and still misses below.
-        None => {
-            let stat = match metered::fstat(fd, admit)? {
-                Ok(stat) => stat,
-                Err(error) => {
-                    return Some(Err(format!(
-                        "fstat failed while resolving a foreign mount's superblock: {error}"
-                    )));
-                }
-            };
-            // The userspace decode, never the kernel-word one: the two layouts
-            // agree only for major 0 with minor below 256.
-            let device = scopekit_identity::dev::StatDev::from_word(stat.st_dev as u64).decode();
-            match metered_find_line("/proc/self/mountinfo", admit, |line| {
-                mount_super_options_for_tmpfs_device(line, device.major, device.minor)
-                    .map(str::to_owned)
-            })? {
-                Ok(options) => options,
-                Err(error) => {
-                    return Some(Err(format!("reading mount table failed: {error}")));
-                }
-            }
-        }
-    };
-    Some(Ok(tmpfs_nonunique_kind(super_options.as_deref())))
-}
-
-/// The first row of a procfs file that `find` accepts, read through the
-/// metered row reader ([`scopekit_procfs::metered::find_line`]): the
-/// open with its close, each chunk read and each 64 rows are admitted
-/// first; `None` is a refusal, and an over-long row fails closed.
-pub(super) fn metered_find_line<T>(
-    path: &str,
-    admit: &mut dyn FnMut() -> bool,
-    find: impl FnMut(&str) -> Option<T>,
-) -> Option<Result<Option<T>, String>> {
-    scopekit_procfs::metered::find_line(path, admit, find)
-        .map(|read| read.map_err(|error| error.to_string()))
-}
-
-/// Whether identity decisions may treat this fd's `(st_dev, st_ino)` as
-/// naming one file: false on filesystems without unique inode numbers
-/// (FUSE, network filesystems, tmpfs mounted `inode32` or whose mount
-/// cannot be resolved — a mount-namespace clone or bind mount resolves
-/// through the observer-visible mount of the same superblock device)
-/// and when the classification itself fails. Fail-closed everywhere
-/// it is used.
-pub(crate) fn file_inodes_are_unique(file: &std::fs::File) -> bool {
-    filesystem_without_unique_inodes(file.as_raw_fd()).is_ok_and(|kind| kind.is_none())
-}
-
-/// [`file_inodes_are_unique`] with every syscall admitted first (see
-/// [`filesystem_without_unique_inodes_metered`]): `None` when an
-/// admission was refused, otherwise the same fail-closed verdict.
-pub(crate) fn file_inodes_are_unique_metered(
-    file: &std::fs::File,
-    admit: &mut dyn FnMut() -> bool,
-) -> Option<bool> {
-    filesystem_without_unique_inodes_metered(file.as_raw_fd(), admit)
-        .map(|verdict| verdict.is_ok_and(|kind| kind.is_none()))
+/// Whether the file was reached through an overlay mount. Unlike the probe's
+/// answer this reports a failure instead of guessing.
+pub(super) fn on_overlayfs(file: &std::fs::File) -> Result<bool, String> {
+    file_system_magic(file)
+        .map(|magic| magic == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC)
+        .map_err(|error| format!("fstatfs failed while classifying overlayfs: {error}"))
 }
 
 pub(super) const AMBIGUOUS_SUBJECT: &str = "discovery subject";
@@ -247,22 +58,13 @@ pub(super) fn same_open_file(left: &Entry, right: &Entry) -> bool {
         && same_kernel_file(&left.file, &right.file)
 }
 
+pub(super) fn file_sameness(left: &std::fs::File, right: &std::fs::File) -> Sameness {
+    OpenedFile::of(left).sameness(&OpenedFile::of(right))
+}
+
+/// Two opened files that are proven to be one.
 pub(super) fn same_kernel_file(left: &std::fs::File, right: &std::fs::File) -> bool {
-    #[cfg(test)]
-    provider_metadata_read_test::metadata_read();
-    match (left.metadata(), right.metadata()) {
-        (Ok(left_meta), Ok(right_meta)) => {
-            left_meta.dev() == right_meta.dev()
-                && left_meta.ino() == right_meta.ino()
-                // On filesystems without unique inode numbers (a FUSE
-                // daemon serving one number for two files, tmpfs
-                // `inode32` after its counter wraps) equal numbers prove
-                // nothing, so the pair never counts as one file.
-                && file_inodes_are_unique(left)
-                && file_inodes_are_unique(right)
-        }
-        _ => false,
-    }
+    file_sameness(left, right) == Sameness::Same
 }
 
 /// The complete comparable mapping identity of an opened fd. `mapping_file_key`
@@ -400,23 +202,8 @@ pub(crate) fn check_unresolved_key(
 /// and each of those mappings globalizes the file's instance epoch,
 /// shedding calls stamped before the re-verified observation.
 pub(crate) fn retainable_for(mapped: &MappedFile, file: &std::fs::File) -> bool {
-    use std::os::fd::AsRawFd as _;
-    if mapped.may_retain() {
-        return true;
-    }
-    if mapped.fs_magic != Some(TMPFS_SUPER_MAGIC) {
-        return false;
-    }
-    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills `buf` for a valid fd; only read on success.
-    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
-    #[allow(clippy::unnecessary_cast)]
-    let current = unsafe {
-        if libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) != 0 {
-            return false;
-        }
-        buf.assume_init().f_type as u64 & 0xffff_ffff
-    };
-    current == TMPFS_SUPER_MAGIC
-        && filesystem_without_unique_inodes(file.as_raw_fd()).is_ok_and(|kind| kind.is_none())
+    mapped.may_retain()
+        || (mapped.fs_magic == Some(TMPFS_SUPER_MAGIC)
+            && file_system_magic(file).is_ok_and(|magic| magic == TMPFS_SUPER_MAGIC)
+            && file_inodes_are_unique(file))
 }

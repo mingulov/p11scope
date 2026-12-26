@@ -4,13 +4,11 @@
 
 use super::pid_continuity::{AttachRound, PhysicalGapSummary, RegistrationId, current_pair};
 use super::{RegisteredLink, RetainedStaticTarget, StaticEndpoint, current_static_sides_from};
-#[cfg(test)]
-use crate::discovery::identity::provider_metadata_read_test;
-use crate::discovery::identity::{Names, PinnedContentKey, PinnedObjects, file_inodes_are_unique};
+use crate::discovery::identity::{Names, PinnedContentKey, PinnedObjects};
 use crate::plan::Slot;
 use aya::programs::uprobe::UProbeScope;
+use scopekit_identity::file::{OpenedFile, Sameness};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -60,163 +58,50 @@ fn same_retained_point(left: &RetainedStaticTarget, right: &RetainedStaticTarget
             })
 }
 
-/// What one pass can prove about two retirement targets naming one
-/// physical point, ordered from strongest to weakest for worst-folding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum PhysicalIdentity {
-    Same,
-    Unprovable,
-    Different,
-}
-
-/// One target's match evidence, read once per pass: comparing evidences
-/// performs no I/O, so a pass over the ledger costs native reads linear
-/// in the ledger size, never per pair.
+/// One target's match evidence, read once per pass (its file system when it is
+/// first needed), so a pass over the ledger costs native reads linear in the
+/// ledger size, never per pair.
 #[derive(Clone)]
 struct PointEvidence {
     file_offset: u64,
     abi: scopekit_elf::ElfAbi,
-    valid: bool,
-    lease: Option<Arc<std::fs::File>>,
-    names: Option<Names>,
-    content: Option<PinnedContentKey>,
-    file: Option<OpenFileEvidence>,
+    /// The names, the content and the opened file, if the target is valid.
+    held: Option<(Names, PinnedContentKey, OpenedFile<Arc<std::fs::File>>)>,
 }
 
-#[derive(Clone, Copy)]
-struct OpenFileEvidence {
-    dev: u64,
-    ino: u64,
-    unique: bool,
-}
-
-fn point_evidence(
-    target: &RetainedStaticTarget,
-    unique_by_device: &mut BTreeMap<u64, bool>,
-) -> PointEvidence {
+fn point_evidence(target: &RetainedStaticTarget) -> PointEvidence {
     let valid = held_target_valid(target);
-    let (lease, names, content, file) = match target.held.as_ref() {
-        Some(held) => {
-            let (opened, _) = held.borrowed_file_and_digest();
-            #[cfg(test)]
-            provider_metadata_read_test::metadata_read();
-            // Uniqueness is a filesystem property: one verdict per device
-            // per pass, shared by every description on that device.
-            let file = opened.metadata().ok().map(|meta| {
-                let dev = meta.dev();
-                let unique = *unique_by_device
-                    .entry(dev)
-                    .or_insert_with(|| held_inodes_unique(&opened));
-                OpenFileEvidence {
-                    dev,
-                    ino: meta.ino(),
-                    unique,
-                }
-            });
-            (
-                Some(held.retirement_lease()),
-                Some(held.names().clone()),
-                Some(held.content_key()),
-                file,
-            )
-        }
-        None => (None, None, None, None),
-    };
     PointEvidence {
         file_offset: target.slot.file_offset,
         abi: target.abi,
-        valid,
-        lease,
-        names,
-        content,
-        file,
+        held: target.held.as_ref().filter(|_| valid).map(|held| {
+            (
+                held.names().clone(),
+                held.content_key(),
+                OpenedFile::of(held.retirement_lease()),
+            )
+        }),
     }
 }
 
-/// Cross-store physical identity for one retirement point: the same probe
-/// offset in the same kernel file. Slot indices, descriptor cookies, map
-/// keys and path spellings do not participate. Pure over evidence: no
-/// I/O. A pair the evidence cannot decide either way (equal numbers on
-/// a filesystem without unique inode numbers, or an unreadable live
-/// description) is unprovable rather than different, so selection can
-/// count its gap instead of wedging on it.
-fn physical_identity(left: &PointEvidence, right: &PointEvidence) -> PhysicalIdentity {
-    if left.file_offset != right.file_offset {
-        return PhysicalIdentity::Different;
-    }
-    if left.abi != right.abi {
-        return PhysicalIdentity::Different;
-    }
-    if !left.valid || !right.valid {
-        return PhysicalIdentity::Different;
-    }
-    // One open description proves the file on any filesystem: inode
-    // uniqueness is only needed to relate two descriptions.
-    if let (Some(left_lease), Some(right_lease)) = (left.lease.as_ref(), right.lease.as_ref())
-        && Arc::ptr_eq(left_lease, right_lease)
-    {
-        return PhysicalIdentity::Same;
-    }
-    // Two paths to a file that the kernel says is one.
-    if let (Some(left), Some(right)) = (&left.names, &right.names)
-        && left.are_of_one_file(right)
-    {
-        return PhysicalIdentity::Same;
-    }
-    if left.content != right.content {
-        return PhysicalIdentity::Different;
-    }
-    match (left.file.as_ref(), right.file.as_ref()) {
-        (Some(left_file), Some(right_file))
-            if left_file.dev == right_file.dev && left_file.ino == right_file.ino =>
-        {
-            if left_file.unique && right_file.unique {
-                PhysicalIdentity::Same
-            } else {
-                PhysicalIdentity::Unprovable
-            }
-        }
-        (Some(_), Some(_)) => PhysicalIdentity::Different,
-        _ => PhysicalIdentity::Unprovable,
-    }
-}
-
-/// Whether identity decisions may treat one held fd's `(st_dev, st_ino)`
-/// as naming one file: the live classifier verdict in production. Tests
-/// fake the verdict (every non-unique class reaches this consumer as one
-/// verdict) through [`uniqueness_override`].
-fn held_inodes_unique(file: &std::fs::File) -> bool {
-    #[cfg(test)]
-    if let Some(verdict) = uniqueness_override::get() {
-        return verdict;
-    }
-    file_inodes_are_unique(file)
-}
-
-#[cfg(test)]
-mod uniqueness_override {
-    use std::cell::Cell;
-
-    thread_local! {
-        static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-    }
-
-    pub(super) struct OverrideGuard(Option<bool>);
-
-    impl Drop for OverrideGuard {
-        fn drop(&mut self) {
-            OVERRIDE.with(|slot| slot.set(self.0));
-        }
-    }
-
-    /// Fake the classifier verdict until the guard drops, restoring the
-    /// previous verdict, so parallel tests on reused threads never leak it.
-    pub(super) fn set(verdict: Option<bool>) -> OverrideGuard {
-        OverrideGuard(OVERRIDE.with(|slot| slot.replace(verdict)))
-    }
-
-    pub(super) fn get() -> Option<bool> {
-        OVERRIDE.with(|slot| slot.get())
+/// Whether two retirement targets are one probe offset in one kernel file. Slot
+/// indices, descriptor cookies, map keys and path spellings do not count. Where
+/// it cannot be told, selection counts the gap instead of wedging on it.
+fn same_point(left: &PointEvidence, right: &PointEvidence) -> Sameness {
+    let (Some((names, content, file)), Some((others, other_content, other_file))) =
+        (&left.held, &right.held)
+    else {
+        return Sameness::Different;
+    };
+    if left.file_offset != right.file_offset || left.abi != right.abi {
+        Sameness::Different
+    } else if names.are_of_one_file(others) {
+        // Two paths to a file that the kernel says is one.
+        Sameness::Same
+    } else if content != other_content {
+        Sameness::Different
+    } else {
+        file.sameness(other_file)
     }
 }
 
@@ -281,22 +166,15 @@ impl Retirements {
         self.summary.unknown |= started_ns.is_none();
         let sides = current_static_sides_from(links);
         // Match evidence is read once per ledgered point and once per
-        // affected slot: the per-pair scan below is memory-only, so one
+        // affected slot: the per-pair scan below reads nothing again, so one
         // pass costs native reads linear in the existing caps. Teardown
         // cannot defer (the links detach now), so the bound is
         // structural; points this pass cannot merge stay ledgered and
         // resume on the next pass.
-        let mut unique_by_device = BTreeMap::new();
         let mut ledger: Vec<(u32, Option<u64>, PointEvidence)> = self
             .points
             .iter()
-            .map(|(&key, point)| {
-                (
-                    key,
-                    point.started_ns,
-                    point_evidence(&point.target, &mut unique_by_device),
-                )
-            })
+            .map(|(&key, point)| (key, point.started_ns, point_evidence(&point.target)))
             .collect();
         for index in affected {
             let Some(target) = retained
@@ -306,9 +184,9 @@ impl Retirements {
                 self.summary.unknown = true;
                 continue;
             };
-            let evidence = point_evidence(target, &mut unique_by_device);
+            let evidence = point_evidence(target);
             let pair = current_pair(index, links, &sides);
-            self.summary.unknown |= pair.is_none() || !evidence.valid;
+            self.summary.unknown |= pair.is_none() || evidence.held.is_none();
             if let Some(previous) = self.points.get_mut(&index) {
                 // A pending point may be touched again, but must keep its
                 // earliest retirement time and the original physical authority.
@@ -328,9 +206,7 @@ impl Retirements {
             // selection resolves them to a counted gap.
             if let Some(keeper) = ledger
                 .iter()
-                .filter(|(_, _, candidate)| {
-                    physical_identity(candidate, &evidence) == PhysicalIdentity::Same
-                })
+                .filter(|(_, _, candidate)| same_point(candidate, &evidence) == Sameness::Same)
                 .map(|(key, started, _)| (*started, *key))
                 .min()
                 .map(|(_, key)| key)
@@ -450,13 +326,12 @@ impl Retirements {
             }
         }
         // Evidence is read once per matched survivor and once per
-        // unmatched point; the comparisons themselves are memory-only.
+        // unmatched point; the comparisons read nothing again.
         let mut unfed = Vec::new();
         if !unmatched.is_empty() {
-            let mut unique_by_device = BTreeMap::new();
             let survivors: Vec<PointEvidence> = selected
                 .iter()
-                .map(|(_, target)| point_evidence(target, &mut unique_by_device))
+                .map(|(_, target)| point_evidence(target))
                 .collect();
             for index in unmatched {
                 let evidence = point_evidence(
@@ -465,12 +340,15 @@ impl Retirements {
                         .get(&index)
                         .expect("unmatched retained point")
                         .target,
-                    &mut unique_by_device,
                 );
-                match survivors.iter().position(|survivor| {
-                    physical_identity(&evidence, survivor) != PhysicalIdentity::Different
-                }) {
-                    Some(position) => selected.push((index, selected[position].1.clone())),
+                let nearest = survivors
+                    .iter()
+                    .map(|survivor| same_point(&evidence, survivor))
+                    .enumerate()
+                    .filter(|(_, sameness)| *sameness != Sameness::Different)
+                    .min_by_key(|(_, sameness)| *sameness);
+                match nearest {
+                    Some((position, _)) => selected.push((index, selected[position].1.clone())),
                     None => unfed.push(index),
                 }
             }
@@ -503,7 +381,6 @@ impl Retirements {
                 .or_default()
                 .push((index, target));
         }
-        let mut unique_by_device = BTreeMap::new();
         let mut merged = Vec::with_capacity(by_slot.len());
         for group in by_slot.into_values() {
             if group.len() == 1 {
@@ -528,9 +405,8 @@ impl Retirements {
                     .get(&keeper)
                     .expect("selected retained point")
                     .target,
-                &mut unique_by_device,
             );
-            let mut verdict = PhysicalIdentity::Same;
+            let mut verdict = Sameness::Same;
             for (key, _) in &group {
                 // The keeper's own evidence is already read as the
                 // reference above; comparing it to itself is a re-read,
@@ -544,14 +420,13 @@ impl Retirements {
                         .get(key)
                         .expect("selected retained point")
                         .target,
-                    &mut unique_by_device,
                 );
-                verdict = verdict.max(physical_identity(&reference, &member));
+                verdict = verdict.max(same_point(&reference, &member));
             }
-            if verdict == PhysicalIdentity::Different {
+            if verdict == Sameness::Different {
                 continue;
             }
-            if verdict == PhysicalIdentity::Unprovable {
+            if verdict == Sameness::CannotTell {
                 self.points
                     .get_mut(&keeper)
                     .expect("selected retained point")

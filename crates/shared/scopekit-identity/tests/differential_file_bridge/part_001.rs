@@ -1,5 +1,5 @@
 use scopekit_identity::file::allowlist::{
-    BTRFS_SUPER_MAGIC, KEY_IS_IDENTITY_FILESYSTEMS, OVERLAYFS_SUPER_MAGIC, TMPFS_SUPER_MAGIC,
+    BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, TMPFS_SUPER_MAGIC,
     maps_key_is_identity,
 };
 use scopekit_identity::file::guard::{
@@ -634,12 +634,7 @@ fn corpus_lines() -> Vec<Vec<String>> {
 
 #[test]
 fn allowlist_const_matches_the_transcribed_matrix() {
-    assert_eq!(KEY_IS_IDENTITY_FILESYSTEMS.len(), 4);
-    assert_eq!(
-        KEY_IS_IDENTITY_FILESYSTEMS,
-        oracle::KEY_IS_IDENTITY_FILESYSTEMS
-    );
-    for (magic, name) in KEY_IS_IDENTITY_FILESYSTEMS {
+    for (magic, name) in oracle::KEY_IS_IDENTITY_FILESYSTEMS {
         assert!(maps_key_is_identity(*magic), "{name}");
     }
     // The gate refusals are pinned by the `retain` rows (same list).

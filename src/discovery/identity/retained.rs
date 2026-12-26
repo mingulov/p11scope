@@ -138,7 +138,7 @@ impl ProvedEntry {
             .map_err(|error| format!("fstat failed: {error}"))?
             .dev();
         let unique = file_inodes_are_unique(&file);
-        let overlay = on_overlayfs(file.as_raw_fd())?;
+        let overlay = on_overlayfs(&file)?;
         Ok(Self {
             file,
             meta: EntryMeta {
@@ -509,18 +509,24 @@ impl RetainedInventoryTarget {
 
     /// Whether both hold one kernel file, whatever its bytes.
     pub(crate) fn same_kernel_file(&self, other: &Self) -> bool {
-        same_kernel_file(&self.entry.file, &other.entry.file)
+        self.sameness(&other.entry) == Sameness::Same
     }
 
-    /// Whether `id`'s opened file is the kernel file this object retains
-    /// (an fstat pair on the two fds), whatever its pin or digest says. An
-    /// in-place rewrite keeps the kernel file; a raw maps key reused for
-    /// another file (an anonymous overlay device recycled after a container
-    /// exits) does not.
+    /// Whether `id`'s opened file is the kernel file this object retains,
+    /// whatever its pin or digest says. An in-place rewrite keeps the kernel
+    /// file; a raw maps key reused for another file (an anonymous overlay device
+    /// recycled after a container exits) does not.
     pub(crate) fn same_kernel_file_as(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
         pins.by_id
             .get(&id)
-            .is_some_and(|current| same_kernel_file(&self.entry.file, &current.file))
+            .is_some_and(|current| self.sameness(current) == Sameness::Same)
+    }
+
+    fn sameness(&self, other: &Entry) -> Sameness {
+        if self.entry.names.are_of_one_file(&other.names) {
+            return Sameness::Same;
+        }
+        file_sameness(&self.entry.file, &other.file)
     }
 }
 

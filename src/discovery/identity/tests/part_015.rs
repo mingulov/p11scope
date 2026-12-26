@@ -377,7 +377,6 @@
         for magic in [0xef53, 0x5846_5342, 0x7371_7368, 0xe0f5_e1e2] {
             assert!(on(same, Some(magic)), "{magic:#x}");
         }
-        assert_eq!(KEY_IS_IDENTITY_FILESYSTEMS.len(), 4);
         // tmpfs (wrapping 32-bit inode numbers without inode64), btrfs,
         // overlayfs, bcachefs, FUSE, NFS, an unknown and an unread magic
         // always prove per range.

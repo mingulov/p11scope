@@ -26,6 +26,7 @@
 //! capture budget to it, the discover helper passes the unbounded one.
 
 use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, row_shows_fstat_numbers};
+use crate::file::opened::file_system_magic;
 use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, ProbeBudget};
 use scopekit_procfs::maps::ObjectKey;
 use std::os::fd::AsRawFd as _;
@@ -79,7 +80,7 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
     }
 
     fn row_shows_fstat_numbers(&self, file: &std::fs::File) -> bool {
-        fd_fstatfs_type(file).is_ok_and(|magic| row_shows_fstat_numbers(magic & 0xffff_ffff))
+        fd_fstatfs_type(file).is_ok_and(row_shows_fstat_numbers)
     }
 
     fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
@@ -87,7 +88,7 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
     }
 
     fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
-        fd_fstatfs_type(file).map(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
+        fd_fstatfs_type(file).map(|magic| magic == BTRFS_SUPER_MAGIC)
     }
 
     fn kernel_maps_key(
@@ -99,25 +100,10 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
     }
 }
 
-/// The `fstatfs` filesystem magic for `file`, or the error: the one
-/// checked read behind the overlay/btrfs membership answers. Ports
-/// `fd_fstatfs_type` (`crates/manifest/src/identity/mapping.rs`):
-/// callers that must tell "not on this filesystem" from "could not
-/// ask" use this (or the checked probe methods); the plain boolean
-/// answers below collapse errors to `false`.
+/// [`file_system_magic`], with the text for callers that must tell "not on this
+/// file system" from "could not ask".
 pub fn fd_fstatfs_type(file: &std::fs::File) -> Result<u64, String> {
-    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills `buf` for a valid fd and is only read on success.
-    if unsafe { libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) } != 0 {
-        return Err(format!(
-            "fstatfs failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    // SAFETY: the successful `fstatfs` above initialized `buf`.
-    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
-    #[allow(clippy::unnecessary_cast)]
-    Ok(unsafe { buf.assume_init().f_type as u64 })
+    file_system_magic(file).map_err(|error| format!("fstatfs failed: {error}"))
 }
 
 /// `ovl_statfs` reports the underlying filesystem's numbers but overrides
@@ -133,7 +119,7 @@ pub fn fd_is_on_overlayfs(file: &std::fs::File) -> bool {
 /// overlay the magic reads overlay, never btrfs, so the two answers are
 /// exclusive in practice. Fail-closed like the overlay check.
 pub fn fd_is_on_btrfs(file: &std::fs::File) -> bool {
-    fd_fstatfs_type(file).is_ok_and(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
+    fd_fstatfs_type(file).is_ok_and(|magic| magic == BTRFS_SUPER_MAGIC)
 }
 
 /// Whether the file has bytes to map (an empty file renders no mapping).

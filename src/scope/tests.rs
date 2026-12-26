@@ -57,7 +57,7 @@ fn capture_cgroup_refuses_a_directory_that_is_not_cgroup_v2() {
     let error = format!("{:#}", capture_cgroup(plain.path()).unwrap_err());
     assert!(error.contains("not a cgroup v2 directory"), "{error}");
     assert!(error.contains("/sys/fs/cgroup"), "{error}");
-    if filesystem_magic(&File::open("/sys/fs/cgroup").unwrap()).unwrap() == CGROUP2_SUPER_MAGIC {
+    if file_system_magic(&File::open("/sys/fs/cgroup").unwrap()).unwrap() == CGROUP2_SUPER_MAGIC {
         assert!(capture_cgroup(Path::new("/sys/fs/cgroup")).is_ok());
     }
 }
@@ -775,7 +775,7 @@ fn privileged_run_cgroup_place_moves_a_real_child() {
         0,
         "run as root: placement needs cgroup rights"
     );
-    if filesystem_magic(&File::open("/sys/fs/cgroup").expect("cgroup root opens"))
+    if file_system_magic(&File::open("/sys/fs/cgroup").expect("cgroup root opens"))
         .expect("magic reads")
         != CGROUP2_SUPER_MAGIC
     {
@@ -804,7 +804,7 @@ fn privileged_run_cgroup_create_under_observer_stays_nested() {
         0,
         "run as root: creation needs cgroup rights"
     );
-    if filesystem_magic(&File::open("/sys/fs/cgroup").expect("cgroup root opens"))
+    if file_system_magic(&File::open("/sys/fs/cgroup").expect("cgroup root opens"))
         .expect("magic reads")
         != CGROUP2_SUPER_MAGIC
     {

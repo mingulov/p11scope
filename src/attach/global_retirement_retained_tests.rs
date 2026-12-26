@@ -6,6 +6,7 @@ use super::*;
 use crate::attach::pid_continuity::tests::fixture;
 use crate::discovery::identity::provider_metadata_read_test;
 use crate::discovery::identity::test_fixture;
+use scopekit_identity::file::opened::fake;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -95,7 +96,7 @@ fn merge_cross_custody_twins_select_retained_count_gap_without_exact() {
         },
     );
     let survivor = twin_b.clone();
-    let _nonunique = uniqueness_override::set(Some(false));
+    let _nonunique = fake::set_numbers_are_unique(false);
     session
         .retirements
         .select_retained(std::slice::from_ref(&survivor));
@@ -333,7 +334,7 @@ fn twin_publish_native_reads_scale_linearly_per_pass() {
             .collect();
         let reads = Rc::new(Cell::new(0u64));
         let counter = reads.clone();
-        let _unique = uniqueness_override::set(Some(true));
+        let _unique = fake::set_numbers_are_unique(true);
         provider_metadata_read_test::observe(
             move |_post_sample| counter.set(counter.get() + 1),
             || session.retirements.publish_selection(selected),

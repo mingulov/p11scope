@@ -15,7 +15,7 @@
 
 use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 use scopekit_identity::dev::StatDev;
-use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, KEY_IS_IDENTITY_FILESYSTEMS};
+use scopekit_identity::file::allowlist::BTRFS_SUPER_MAGIC;
 use scopekit_identity::file::change::pin_of;
 use scopekit_identity::file::guard::{
     RangeProofVerdict, path_is_deleted_marker, range_proof_verdict,
@@ -156,11 +156,9 @@ fn scopebase_retained_reuse_follows_filesystem_eligibility() {
         identity: StatFileId::from_word(37, 9),
         fs_magic,
     };
-    for (magic, name) in KEY_IS_IDENTITY_FILESYSTEMS {
-        assert!(
-            held(Some(*magic)).may_retain(),
-            "allowlisted {name} retains"
-        );
+    // ext2/3/4, XFS, squashfs, EROFS.
+    for magic in [0xef53, 0x5846_5342, 0x7371_7368, 0xe0f5_e1e2] {
+        assert!(held(Some(magic)).may_retain(), "{magic:#x} retains");
     }
     assert!(held(Some(BTRFS_SUPER_MAGIC)).may_retain(), "btrfs retains");
     assert!(

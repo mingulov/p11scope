@@ -13,6 +13,7 @@ use p11scope_ebpf_common::{
     CFG_FLAGS, FLAG_CGROUP_FILTER, FLAG_PAUSE_ENABLED, FLAG_PID_FILTER, FLAG_POLICY_INVENTORY,
     FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED, valid_config, valid_inventory_config,
 };
+use scopekit_identity::file::opened::file_system_magic;
 use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
 use scopekit_procfs::host::timens_boottime_skewed;
 use std::collections::BTreeMap;
@@ -299,8 +300,8 @@ pub fn capture_cgroup(path: &Path) -> Result<Scope> {
     let Scope::Cgroup { dir, .. } = &scope else {
         unreachable!("cgroup() returns a cgroup scope")
     };
-    let magic =
-        filesystem_magic(dir).with_context(|| format!("reading cgroup path {}", path.display()))?;
+    let magic = file_system_magic(dir)
+        .with_context(|| format!("reading cgroup path {}", path.display()))?;
     if magic != CGROUP2_SUPER_MAGIC {
         bail!(
             "--cgroup {}: not a cgroup v2 directory (its filesystem magic is {magic:#x}, not \
@@ -310,19 +311,6 @@ pub fn capture_cgroup(path: &Path) -> Result<Scope> {
         );
     }
     Ok(scope)
-}
-
-pub(crate) fn filesystem_magic(dir: &File) -> std::io::Result<u64> {
-    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: `fstatfs` fills the buffer on success; the fd is open.
-    if unsafe { libc::fstatfs(dir.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: the successful call above initialized `stat`.
-    let stat = unsafe { stat.assume_init() };
-    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
-    #[allow(clippy::unnecessary_cast)]
-    Ok(stat.f_type as u64)
 }
 
 /// Best-effort human label for a `cgroup_id`, for the per-cgroup profile

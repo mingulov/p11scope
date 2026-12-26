@@ -5,6 +5,7 @@
 //! Consulting cached facts before opening a file.
 
 use super::*;
+use scopekit_identity::file::allowlist::{NINE_P_MAGIC, OVERLAYFS_SUPER_MAGIC};
 
 /// Identity of one inspected file: the maps-comparable (device, inode) plus the
 /// stamp of the held fd the inspection was read under. The maps half alone
@@ -55,12 +56,6 @@ impl InspectedFileKey {
     }
 }
 
-/// 9p filesystem magic: the vng guest rootfs. 9p inodes are not unique
-/// (`NONUNIQUE_INODE_FILESYSTEMS`), so the post-open facts cache never
-/// stores there and every scan re-opens, re-proves and re-parses every
-/// mapping — over 9p round-trips that collapses admission throughput.
-pub(crate) const NINE_P_MAGIC: u64 = 0x0102_1997;
-
 /// Whether the pre-open facts consult may run for a range on this
 /// filesystem: overlayfs (any mode) or 9p read-only mounts. Overlay
 /// layers change identity on copy-up (a miss) and carry kernel ctime
@@ -70,10 +65,8 @@ pub(crate) const NINE_P_MAGIC: u64 = 0x0102_1997;
 /// shows new flags on the next consult). Every other filesystem keeps
 /// the existing open-first flow byte-identical.
 pub(crate) fn preopen_consult_eligible(fs_magic: Option<u64>, read_only: bool) -> bool {
-    fs_magic.is_some_and(|magic| {
-        magic == scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC
-            || (magic == NINE_P_MAGIC && read_only)
-    })
+    fs_magic
+        .is_some_and(|magic| magic == OVERLAYFS_SUPER_MAGIC || (magic == NINE_P_MAGIC && read_only))
 }
 
 /// One retained pre-open entry: proven facts plus the monotonic instant

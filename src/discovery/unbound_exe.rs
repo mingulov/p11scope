@@ -187,7 +187,7 @@ fn change_time(dir: &Path) -> Option<SystemTime> {
 fn is_overlay(dir: &Path) -> bool {
     use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
     std::fs::File::open(dir)
-        .and_then(|dir| crate::scope::filesystem_magic(&dir))
+        .and_then(|dir| scopekit_identity::file::opened::file_system_magic(&dir))
         .map_or(true, |magic| magic == OVERLAYFS_SUPER_MAGIC)
 }
 

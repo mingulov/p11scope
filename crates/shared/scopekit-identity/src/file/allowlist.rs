@@ -1,21 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //!
-//! The filesystem allowlist on which a maps key is one file.
-//!
-//! Ports `KEY_IS_IDENTITY_FILESYSTEMS`
-//! (`src/discovery/identity/file_proofs_keys.rs`): ext2/3/4, XFS, squashfs and EROFS —
-//! the filesystems where one superblock renders one device in maps and
-//! `stat` alike and no two simultaneously live inodes share a number.
-//! Everything else (tmpfs, btrfs, overlayfs, bcachefs, FUSE, network
-//! filesystems) always proves per range through a held fd.
-//!
-//! This module also owns the two filesystem magics the file proofs
-//! compare: [`OVERLAYFS_SUPER_MAGIC`] and [`BTRFS_SUPER_MAGIC`],
-//! consolidated from `p11scope_manifest::identity` (the manifest copies
-//! stay until the 0.8.3 repoint deletes the generic files; a
-//! differential test asserts the values agree with the live manifest
-//! constants, so the consolidation cannot drift).
+//! What is known about file systems, in one table: whether the numbers of
+//! `fstat` name one file, and what a maps row shows. A file system that is
+//! missing here proves nothing.
 
 /// Overlayfs `f_type`: `ovl_statfs` reports the underlying
 /// filesystem's numbers but overrides `f_type` with this magic, so it
@@ -27,63 +15,113 @@ pub const OVERLAYFS_SUPER_MAGIC: u64 = 0x794c_7630;
 /// the overlay split, so the same self-mapping proof applies.
 pub const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
 
-/// Tmpfs `f_type`: absent from [`KEY_IS_IDENTITY_FILESYSTEMS`] (wrapping
-/// 32-bit inode numbers without `inode64`), while its maps rows do show the
-/// numbers of `fstat` ([`row_shows_fstat_numbers`]).
+/// Tmpfs `f_type`.
 pub const TMPFS_SUPER_MAGIC: u64 = 0x0102_1994;
 
-/// Filesystems on which a maps key is one file: one superblock renders
-/// one device in maps and `stat` alike, and no two simultaneously live
-/// inodes of the superblock share an inode number. A positive
-/// allowlist; the question for each entry is "can two live inodes in
-/// one superblock share a number?":
-///
-/// - ext2/3/4: the number is the inode's slot in the on-disk inode
-///   table. A slot is freed only when the last reference to the inode
-///   (a mapping holds one) is dropped, so a mapped file's number is not
-///   reused.
-/// - XFS: the number encodes the inode's on-disk location (AG, block,
-///   offset), also with `inode32`; freed only as for ext4.
-/// - squashfs: read-only; numbers are fixed in the image by mksquashfs.
-/// - EROFS: read-only; the number is the on-disk nid (on 64-bit `ino_t`
-///   it is not folded; this project is x86-64-first).
-///
-/// Absent, so always proving per range: tmpfs (without `inode64`, the
-/// default, numbers come from a wrapping 32-bit counter — global
-/// `get_next_ino` before 5.9, per superblock after — so after ~4G
-/// allocations a new file can take a live file's number), btrfs (one
-/// maps device for every subvolume), overlayfs as rendered from 6.8
-/// on, bcachefs, FUSE and network filesystems.
-///
-/// The device half: a matched key is checked against an object whose
-/// fd this pass holds, and the held fd keeps its superblock alive, so
-/// its device (a block device, or an anonymous one) cannot be released
-/// and reused by another superblock meanwhile; at any instant one live
-/// superblock owns a device.
-pub const KEY_IS_IDENTITY_FILESYSTEMS: &[(u64, &str)] = &[
-    (0xef53, "ext2/ext3/ext4"),
-    (0x5846_5342, "xfs"),
-    (0x7371_7368, "squashfs"),
-    (0xe0f5_e1e2, "erofs"),
-];
+/// 9p `f_type`: the root file system of the test guests.
+pub const NINE_P_MAGIC: u64 = 0x0102_1997;
 
-/// Whether a maps key on a filesystem with magic `fs_magic` is one
-/// file: the [`KEY_IS_IDENTITY_FILESYSTEMS`] gate as a named function.
-/// Additive (the in-tree gate is inline in `key_is_identity` and
-/// `may_retain`): the bridge calls this so the gate stays visibly
-/// separate from the `makedev` direction.
-pub fn maps_key_is_identity(fs_magic: u64) -> bool {
-    KEY_IS_IDENTITY_FILESYSTEMS
-        .iter()
-        .any(|(allowed, _)| *allowed == fs_magic)
+/// Can two living files have the same `(device, inode)` from `fstat`?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InodeNumbers {
+    /// No: the pair is one file as long as somebody holds it open.
+    Unique,
+    /// Yes: a daemon or a server chooses the numbers, or they are folded.
+    Repeat,
+    /// The mount options decide.
+    ByMount,
+    /// The table does not name the file system.
+    Unknown,
 }
 
-/// Whether a maps row shows the numbers `fstat` gives for the same file:
-/// ext2/3/4, XFS, squashfs, EROFS and tmpfs. There a row with other numbers
-/// is another file, and the kernel need not be asked. Btrfs and overlayfs
-/// show others; what a file system not named here does is not known.
+/// What a maps row shows for a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    /// The numbers of `fstat`, and they are one file.
+    IsTheFile,
+    /// The numbers of `fstat`, but they can repeat.
+    ShowsFstat,
+    /// Other numbers, or it is not known.
+    Other,
+}
+
+/// - ext2/3/4: the number is the inode's slot in the on-disk inode table. A
+///   slot is freed only when the last reference to the inode (a mapping holds
+///   one) is dropped, so a mapped file's number is not used again.
+/// - XFS: the number encodes the inode's place on the disk, also with
+///   `inode32`; freed only as for ext4.
+/// - squashfs, EROFS: read-only, the numbers are fixed in the image.
+/// - f2fs, NTFS: the number of the on-disk node or record, freed as for ext4.
+/// - vfat, exFAT: made up in memory, but never one that a living file has.
+/// - ZFS: the object number, one device for each dataset.
+/// - btrfs: unique under the device of the subvolume, which `fstat` shows and
+///   a maps row does not (one device for all subvolumes there).
+/// - overlayfs: unique in one mount. Two mounts show one file below them under
+///   different numbers, and a row before Linux 6.8 shows the file below.
+/// - tmpfs: a 32-bit counter that wraps, unless mounted with `inode64`.
+///
+/// Missing on purpose: bcachefs, where the files of two snapshots share device
+/// and number.
+///
+/// The device half: a compared file is held open, and that keeps its superblock
+/// alive, so its device cannot be given to another one meanwhile.
+const FILE_SYSTEMS: &[(u64, &str, InodeNumbers, Row)] = {
+    use InodeNumbers::{ByMount, Repeat, Unique};
+    use Row::{IsTheFile, Other, ShowsFstat};
+    &[
+        (0xef53, "ext2/ext3/ext4", Unique, IsTheFile),
+        (0x5846_5342, "xfs", Unique, IsTheFile),
+        (0x7371_7368, "squashfs", Unique, IsTheFile),
+        (0xe0f5_e1e2, "erofs", Unique, IsTheFile),
+        (TMPFS_SUPER_MAGIC, "tmpfs", ByMount, ShowsFstat),
+        (BTRFS_SUPER_MAGIC, "btrfs", Unique, Other),
+        (OVERLAYFS_SUPER_MAGIC, "overlay", Unique, Other),
+        (0xf2f5_2010, "f2fs", Unique, Other),
+        (0x2fc1_2fc1, "zfs", Unique, Other),
+        (0x4d44, "vfat", Unique, Other),
+        (0x2011_bab0, "exfat", Unique, Other),
+        (0x7366_746e, "ntfs3", Unique, Other),
+        (0x6573_5546, "fuse", Repeat, Other),
+        (0x6969, "nfs", Repeat, Other),
+        (0x517b, "smb", Repeat, Other),
+        (0xff53_4d42, "cifs", Repeat, Other),
+        (0xfe53_4d42, "smb2", Repeat, Other),
+        (NINE_P_MAGIC, "9p", Repeat, Other),
+        (0x00c3_6400, "ceph", Repeat, Other),
+        (0x5346_414f, "afs", Repeat, Other),
+        (0x7375_7245, "coda", Repeat, Other),
+    ]
+};
+
+fn known(fs_magic: u64) -> Option<(&'static str, InodeNumbers, Row)> {
+    FILE_SYSTEMS
+        .iter()
+        .find(|(magic, ..)| *magic == fs_magic)
+        .map(|&(_, name, numbers, row)| (name, numbers, row))
+}
+
+/// What is known about the inode numbers of the file system with this magic.
+pub fn inode_numbers(fs_magic: u64) -> InodeNumbers {
+    known(fs_magic).map_or(InodeNumbers::Unknown, |(_, numbers, _)| numbers)
+}
+
+/// The name of the file system if its inode numbers always can repeat.
+pub fn repeating_file_system(fs_magic: u64) -> Option<&'static str> {
+    known(fs_magic)
+        .filter(|(_, numbers, _)| *numbers == InodeNumbers::Repeat)
+        .map(|(name, ..)| name)
+}
+
+/// Whether a maps key on this file system is one file. Everywhere else each
+/// range is proved through a held descriptor.
+pub fn maps_key_is_identity(fs_magic: u64) -> bool {
+    known(fs_magic).is_some_and(|(.., row)| row == Row::IsTheFile)
+}
+
+/// Whether a maps row shows the numbers `fstat` gives for the same file. There
+/// a row with other numbers is another file, and the kernel need not be asked.
 pub fn row_shows_fstat_numbers(fs_magic: u64) -> bool {
-    fs_magic == TMPFS_SUPER_MAGIC || maps_key_is_identity(fs_magic)
+    known(fs_magic).is_some_and(|(.., row)| row != Row::Other)
 }
 
 #[cfg(test)]
@@ -92,7 +130,10 @@ mod tests {
 
     #[test]
     fn the_allowlist_is_exactly_the_four() {
-        assert_eq!(KEY_IS_IDENTITY_FILESYSTEMS.len(), 4);
+        let named = FILE_SYSTEMS
+            .iter()
+            .filter(|(.., row)| *row == Row::IsTheFile);
+        assert_eq!(named.count(), 4);
         for magic in [0xef53, 0x5846_5342, 0x7371_7368, 0xe0f5_e1e2] {
             assert!(maps_key_is_identity(magic), "{magic:#x}");
         }

@@ -187,7 +187,7 @@ pub fn pin_from_metadata(md: &std::fs::Metadata) -> Pin {
     }
 }
 
-fn note_fstat() {
+pub(crate) fn note_fstat() {
     #[cfg(feature = "test-hook")]
     scopekit_credit::test_hook::admitted_fd::fire(
         scopekit_credit::test_hook::admitted_fd::ReadKind::Fstat,

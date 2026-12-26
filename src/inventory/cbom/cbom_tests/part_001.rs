@@ -321,7 +321,7 @@ fn projection_reads_semantic_edges_when_summaries_withhold() {
 fn metadata_block(class: Option<u64>, key_type: Option<u64>, len: Option<u64>) -> Value {
     let slot = |value: Option<u64>| {
         if let Some(value) = value {
-            json!({"status": "value", "value": value})
+            json!({"status": "value", "value": value, "source": "query"})
         } else {
             json!({"status": "unknown", "value": null})
         }
@@ -349,7 +349,7 @@ fn projection_maps_keys_from_established_facts_only() {
          "reason": null, "first_seen_ns": 110, "last_seen_ns": 190}
     ]);
     document["object_observations"] = json!({
-        "version": 1, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "sessions": [{"session": 0, "origin": "opened", "status": "live"}],
         "objects": [
             {

@@ -34,7 +34,6 @@ use profile_document::*;
 
 pub(super) const SCHEMA_INVENTORY_V1: &str = "p11scope/inventory/v1";
 pub(super) const SCHEMA_PROFILE_V3: &str = "p11scope/observed-profile/v3";
-pub(super) const SCHEMA_PROFILE_V2: &str = "p11scope/observed-profile/v2";
 pub(super) const SCHEMA_PROFILE_V3_METRICS: &str = "p11scope/observed-profile/v3-metrics";
 
 /// Joined display lists keep this many entries before a `+N more` tail;

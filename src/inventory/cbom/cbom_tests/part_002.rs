@@ -1,25 +1,4 @@
 
-/// Historical v2 shape with an optional foreign scope key; v2 never
-/// declares a scope, so any value here is ignored.
-fn synthetic_v2_with_scope(scope: Option<Value>) -> Vec<u8> {
-    let mut capture = json!({
-        "mode": "profile",
-        "modules": [],
-        "start": "2026-01-02T03:04:05.001Z",
-        "end": "2026-01-02T03:04:06.010Z"
-    });
-    if let Some(scope) = scope {
-        capture["scope"] = scope;
-    }
-    serde_json::to_vec(&json!({
-        "schema": "p11scope/observed-profile/v2",
-        "capture": capture,
-        "mechanisms": [],
-        "evidence": {"completeness": "PARTIAL"}
-    }))
-    .unwrap()
-}
-
 /// A v3 document whose capture section is missing entirely.
 fn synthetic_v3_without_capture() -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -158,10 +137,10 @@ fn profile_scope_twins_differ_only_in_scope() {
     );
 }
 
-/// Only the v3 declared enum becomes exported scope provenance:
+/// Only the declared enum becomes exported scope provenance:
 /// every other cell (absent, empty, forged, wrong case, non-string,
-/// control characters, missing capture, v2 foreign keys) stays
-/// unknown in JSON and every text head; nothing is guessed.
+/// control characters, missing capture) stays unknown in JSON and
+/// every text head; nothing is guessed.
 #[test]
 fn profile_undeclared_scope_stays_unknown_in_every_sink() {
     let cells: Vec<(&str, Vec<u8>)> = vec![
@@ -183,15 +162,6 @@ fn profile_undeclared_scope_stays_unknown_in_every_sink() {
             synthetic_v3_with_scope(Some(json!("pid\x1b[31m"))),
         ),
         ("v3-no-capture", synthetic_v3_without_capture()),
-        ("v2-absent", synthetic_v2_with_scope(None)),
-        (
-            "v2-foreign-system",
-            synthetic_v2_with_scope(Some(json!("system"))),
-        ),
-        (
-            "v2-foreign-forged",
-            synthetic_v2_with_scope(Some(json!("forged"))),
-        ),
     ];
     // Every cell runs even when an earlier one leaks, so one run
     // names each undeclared shape the boundary mishandles.

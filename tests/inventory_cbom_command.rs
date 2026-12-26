@@ -540,24 +540,6 @@ fn profile_with_undeclared_scope(scope: &Value) -> Vec<u8> {
     serde_json::to_vec(&document).unwrap()
 }
 
-/// A v2 profile carrying a foreign scope key; v2 never declares a
-/// scope, so any value here is ignored.
-fn v2_profile_with_scope(scope: &str) -> Vec<u8> {
-    serde_json::to_vec(&json!({
-        "schema": "p11scope/observed-profile/v2",
-        "capture": {
-            "mode": "profile",
-            "scope": scope,
-            "modules": [],
-            "start": "2026-01-02T03:04:05.001Z",
-            "end": "2026-01-02T03:04:06.010Z"
-        },
-        "mechanisms": [],
-        "evidence": {"completeness": "PARTIAL"}
-    }))
-    .unwrap()
-}
-
 fn scope_of(meta: &[(String, String)]) -> Option<&str> {
     meta.iter()
         .find(|(name, _)| name == "p11scope:scope")
@@ -626,7 +608,6 @@ fn profile_undeclared_scope_stays_unknown() {
         ("wrong-case", profile_with_undeclared_scope(&json!("PID"))),
         ("number", profile_with_undeclared_scope(&json!(123))),
         ("null", profile_with_undeclared_scope(&Value::Null)),
-        ("v2-foreign", v2_profile_with_scope("system")),
     ];
     // Every cell runs even when an earlier one leaks, so one run
     // names each undeclared shape the binary mishandles.

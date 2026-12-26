@@ -63,7 +63,7 @@ pub(super) fn convert_value(value: &Value, limits: InputLimits) -> Result<Projec
     crate::inventory_diff::input::count_rows(value, limits)?;
     match schema {
         SCHEMA_INVENTORY_V1 => convert_inventory(value),
-        SCHEMA_PROFILE_V3 | SCHEMA_PROFILE_V2 => convert_profile(value, schema),
+        SCHEMA_PROFILE_V3 => convert_profile(value),
         SCHEMA_PROFILE_V3_METRICS => anyhow::bail!(
             "unsupported CBOM input schema: {SCHEMA_PROFILE_V3_METRICS}: metrics output has no mechanism rows; capture without `--mode metrics`"
         ),

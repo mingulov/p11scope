@@ -389,7 +389,7 @@ fn projection_counts_malformed_key_operation_and_object_rows() {
         {"id": "i0", "caller": "c0", "module": "m0"}
     ]);
     document["object_observations"] = json!({
-        "version": 1, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "objects": [
             {"object": 0, "label": "aes_128",
              "established": metadata_block(Some(4), Some(31), Some(16)),
@@ -493,24 +493,46 @@ fn projection_profile_counts_modules_with_invalid_digests() {
     assert!(projection.providers[0].sha256.is_none());
 }
 
-/// A v2 profile row carrying a foreign `name` keeps it out of the
-/// projection: mechanism names are v3-only additive input. The bad-id
-/// row still counts: ids are not version-gated.
+/// A mechanism row without an id is counted, not projected.
 #[test]
-fn projection_profile_v2_ignores_foreign_mechanism_names() {
-    let mut document: Value = serde_json::from_slice(&profile_v3_document(json!([
+fn projection_profile_counts_a_row_with_a_bad_id() {
+    let bytes = profile_v3_document(json!([
         {"mechanism": 4231, "mechanism_hex": "0x1087",
          "name": "CKM_AES_GCM", "ops": ["encrypt"], "calls": 5, "errors": 0},
         {"name": "no-id", "ops": ["encrypt"], "calls": 1, "errors": 0}
-    ])))
-    .unwrap();
-    document["schema"] = json!("p11scope/observed-profile/v2");
-    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    ]));
+    let projection = parse_input(&bytes).unwrap();
     assert_eq!(projection.mechanisms.len(), 1);
-    assert_eq!(projection.mechanisms[0].name, None);
-    assert_eq!(projection.unknowns.mechanisms_unnamed, 1);
-    assert_eq!(projection.unknowns.mechanisms_unknown_primitive, 1);
     assert_eq!(projection.unknowns.mechanisms_skipped_invalid_id, 1);
+}
+
+/// Only the current profile and key section convert; every other shape
+/// is refused.
+#[test]
+fn cbom_refuses_older_profiles_and_key_sections() {
+    let refusal = |document: Value| {
+        parse_input(&serde_json::to_vec(&document).unwrap())
+            .unwrap_err()
+            .to_string()
+    };
+    let mut profile: Value = serde_json::from_slice(&profile_v3_document(json!([]))).unwrap();
+    profile["schema"] = json!("p11scope/observed-profile/v2");
+    assert_eq!(
+        refusal(profile),
+        "unsupported CBOM input schema: \"p11scope/observed-profile/v2\""
+    );
+    let mut inventory: Value = serde_json::from_slice(&keymeta_document()).unwrap();
+    inventory["object_observations"]["version"] = json!(7);
+    assert_eq!(
+        refusal(inventory),
+        "unsupported object_observations section version: 7"
+    );
+    let mut inventory: Value = serde_json::from_slice(&keymeta_document()).unwrap();
+    inventory["object_observations"]["objects"][0]["established"]["class"]["source"] = Value::Null;
+    assert_eq!(
+        refusal(inventory),
+        "object_observations: established class value has no known source"
+    );
 }
 
 /// Two different names for one profile id keep the first: a later
@@ -559,7 +581,7 @@ fn projection_clean_auxiliary_rows_emit_no_skip_markers() {
         {"id": "i0", "caller": "c0", "module": "m0"}
     ]);
     document["object_observations"] = json!({
-        "version": 1, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "objects": [
             {"object": 0, "label": "aes_128",
              "established": metadata_block(Some(4), Some(31), Some(16)),

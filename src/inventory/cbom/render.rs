@@ -147,10 +147,6 @@ fn render_metadata(projection: &Projection) -> Value {
         "p11scope:established_source_creation_success",
         projection.provenance.creation_success.to_string(),
     ));
-    properties.push(prop(
-        "p11scope:established_source_unrecorded",
-        projection.provenance.unrecorded.to_string(),
-    ));
     if projection.gaps_suppressed > 0 {
         properties.push(prop(
             "p11scope:gaps_suppressed",

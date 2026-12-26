@@ -720,6 +720,14 @@ pub(super) fn convert_inventory(value: &Value) -> Result<Projection> {
     out.object_observations = match observations {
         None => "absent".to_string(),
         Some(section) => {
+            let version = section.get("version").and_then(u64_of);
+            ensure!(
+                version == Some(crate::key_operation_projection::OBSERVATIONS_VERSION.into()),
+                "unsupported object_observations section version: {}",
+                version
+                    .map(|version| version.to_string())
+                    .unwrap_or_else(|| "missing".to_string())
+            );
             let status = section.get("status").and_then(str_of).unwrap_or("unknown");
             let reason = section.get("reason").and_then(str_of).unwrap_or("unknown");
             if status == "populated" {
@@ -790,7 +798,7 @@ pub(super) fn convert_inventory(value: &Value) -> Result<Projection> {
                 "ec_params",
                 "token",
             ] {
-                if let Some(source) = qualified_source(established, slot) {
+                if let Some(source) = qualified_source(established, slot)? {
                     out.provenance.tally(source);
                 }
             }

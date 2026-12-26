@@ -8,7 +8,7 @@ fn cbom_folded_key_instance_stays_named_but_unjoinable() {
     // If the fold ever preserves folded join provenance, this twin
     // must move with it deliberately.
     let observations = json!({
-        "version": 1, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "sessions": [{"session": 0, "origin": "opened", "status": "live"}],
         "objects": [
             {
@@ -323,7 +323,7 @@ fn cbom_departed_rows_without_a_module_id_stay_named_unknowns() {
 /// One v7 inventory document: an HKDF object with mixed-source
 /// established facts plus a deliberately mismatched inferred row
 /// (RSA-2048 inferred on the HKDF key — CBOM must never repeat it).
-fn keymeta_v7_document() -> Vec<u8> {
+fn keymeta_document() -> Vec<u8> {
     let mut document: Value = serde_json::from_slice(&inventory_document(
         vec![caller("c0", Some("/bin/driver"))],
         vec![module("m0", "/lib/p.so", Some(&"c".repeat(64)))],
@@ -336,7 +336,7 @@ fn keymeta_v7_document() -> Vec<u8> {
     ]);
     let slot = |value: Value, source: Value| json!({"status": "value", "value": value, "source": source, "reason": Value::Null});
     document["object_observations"] = json!({
-        "version": 7, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "sessions": [{"session": 0, "origin": "opened", "status": "live"}],
         "objects": [
             {
@@ -398,17 +398,17 @@ fn keymeta_v7_document() -> Vec<u8> {
 /// soundness rests on provider compliance, like queries).
 #[test]
 fn cbom_qualifies_creation_success_as_established() {
-    let projection = parse_input(&keymeta_v7_document()).unwrap();
+    let projection = parse_input(&keymeta_document()).unwrap();
     assert_eq!(projection.keys.len(), 1);
     assert_eq!(projection.keys[0].key_type, Some(66));
     assert_eq!(projection.keys[0].size_bits, Some(256));
 }
 
 /// The exporter records per-slot sources in metadata provenance
-/// tallies (query vs creation_success vs unrecorded).
+/// tallies (query vs creation_success).
 #[test]
 fn cbom_records_source_provenance_tallies() {
-    let projection = parse_input(&keymeta_v7_document()).unwrap();
+    let projection = parse_input(&keymeta_document()).unwrap();
     let document = super::render::render_json(&projection);
     let properties = document["metadata"]["properties"]
         .as_array()
@@ -424,13 +424,12 @@ fn cbom_records_source_provenance_tallies() {
     };
     assert_eq!(tally("p11scope:established_source_query"), "2");
     assert_eq!(tally("p11scope:established_source_creation_success"), "2");
-    assert_eq!(tally("p11scope:established_source_unrecorded"), "0");
 }
 
 /// Key type 66 renders HKDF, never `unknown`.
 #[test]
 fn cbom_names_hkdf_key_type() {
-    let projection = parse_input(&keymeta_v7_document()).unwrap();
+    let projection = parse_input(&keymeta_document()).unwrap();
     let document = super::render::render_json(&projection);
     let components = document["components"].as_array().expect("components");
     let key = components
@@ -449,7 +448,7 @@ fn cbom_names_hkdf_key_type() {
 /// deliberately mismatched RSA-2048 inference leaves no trace.
 #[test]
 fn cbom_excludes_inferred_facts() {
-    let projection = parse_input(&keymeta_v7_document()).unwrap();
+    let projection = parse_input(&keymeta_document()).unwrap();
     let document = super::render::render_json(&projection);
     let components = document["components"].as_array().expect("components");
     let key = components
@@ -471,7 +470,7 @@ fn cbom_excludes_inferred_facts() {
 /// key material, shared by the alive control and the folded case.
 fn folded_key_observations() -> Value {
     json!({
-        "version": 1, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "sessions": [{"session": 0, "origin": "opened", "status": "live"}],
         "objects": [
             {

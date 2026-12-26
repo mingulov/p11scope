@@ -21,13 +21,10 @@ pub(super) fn add_dependency(dependencies: &mut Vec<(String, String)>, from: &st
 }
 
 /// The profile's declared capture scope, when the input proves
-/// it: exactly schema v3 with `capture.scope` exactly one of the
-/// enum values. v2, absent, empty, wrong-case, non-string and
-/// foreign values are unknown, never copied through as provenance.
-pub(super) fn declared_profile_scope(schema: &str, capture: Option<&Value>) -> Option<String> {
-    if schema != SCHEMA_PROFILE_V3 {
-        return None;
-    }
+/// it: `capture.scope` exactly one of the enum values. Absent, empty,
+/// wrong-case, non-string and foreign values are unknown, never copied
+/// through as provenance.
+pub(super) fn declared_profile_scope(capture: Option<&Value>) -> Option<String> {
     let scope = capture?.get("scope").and_then(str_of)?;
     match scope {
         "pid" | "cgroup" | "system" => Some(scope.to_string()),
@@ -35,9 +32,9 @@ pub(super) fn declared_profile_scope(schema: &str, capture: Option<&Value>) -> O
     }
 }
 
-pub(super) fn convert_profile(value: &Value, schema: &str) -> Result<Projection> {
+pub(super) fn convert_profile(value: &Value) -> Result<Projection> {
     let mut out = Projection {
-        source_schema: schema.to_string(),
+        source_schema: SCHEMA_PROFILE_V3.to_string(),
         ..Projection::default()
     };
     out.profile_note = Some(
@@ -45,7 +42,7 @@ pub(super) fn convert_profile(value: &Value, schema: &str) -> Result<Projection>
             .to_string(),
     );
     out.object_observations = "absent".to_string();
-    out.scope_note = declared_profile_scope(schema, value.get("capture"));
+    out.scope_note = declared_profile_scope(value.get("capture"));
     let capture = value.get("capture");
     if let Some(capture) = capture {
         let start = capture.get("start").and_then(str_of);
@@ -99,9 +96,7 @@ pub(super) fn convert_profile(value: &Value, schema: &str) -> Result<Projection>
     }
     // Profile mechanism rows carry their display name beside the
     // numeric id; the fold keeps the row's name exactly like the
-    // edge fold, first name wins. Names are v3-only additive input:
-    // a v2 row carrying a foreign `name` keeps it out.
-    let allow_mechanism_names = schema == SCHEMA_PROFILE_V3;
+    // edge fold, first name wins.
     #[derive(Default)]
     struct ProfileMechAccum {
         name: Option<String>,
@@ -119,7 +114,7 @@ pub(super) fn convert_profile(value: &Value, schema: &str) -> Result<Projection>
             continue;
         };
         let entry = mechs.entry(id).or_default();
-        if allow_mechanism_names && entry.name.is_none() {
+        if entry.name.is_none() {
             entry.name = row.get("name").and_then(str_of).map(str::to_string);
         }
         entry.calls = entry

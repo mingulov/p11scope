@@ -163,13 +163,11 @@ pub(in crate::inventory_cbom) struct KeyObject {
 }
 
 /// Per-slot sources of qualified established facts (K4
-/// provenance): query answers, creation-success promotions, and
-/// unrecorded (null/absent — pre-v6 inputs by construction).
+/// provenance): query answers and creation-success promotions.
 #[derive(Debug, Clone, Copy, Default)]
 pub(in crate::inventory_cbom) struct ProvenanceTallies {
     pub(in crate::inventory_cbom) query: u64,
     pub(in crate::inventory_cbom) creation_success: u64,
-    pub(in crate::inventory_cbom) unrecorded: u64,
 }
 
 impl ProvenanceTallies {
@@ -177,7 +175,6 @@ impl ProvenanceTallies {
         match source {
             EstablishedSource::Query => self.query += 1,
             EstablishedSource::CreationSuccess => self.creation_success += 1,
-            EstablishedSource::Unrecorded => self.unrecorded += 1,
         }
     }
 }
@@ -187,23 +184,28 @@ impl ProvenanceTallies {
 pub(super) enum EstablishedSource {
     Query,
     CreationSuccess,
-    Unrecorded,
 }
 
 /// The recorded source of one qualified (`status == "value"`)
 /// established slot, or `None` when the slot does not qualify.
 /// Qualification ignores the source (K4: creation-success facts
 /// qualify exactly like queries); the source only feeds tallies.
-pub(super) fn qualified_source(block: Option<&Value>, slot: &str) -> Option<EstablishedSource> {
-    let field = block?.get(slot)?;
+/// Every value the inventory writes has one.
+pub(super) fn qualified_source(
+    block: Option<&Value>,
+    slot: &str,
+) -> Result<Option<EstablishedSource>> {
+    let Some(field) = block.and_then(|block| block.get(slot)) else {
+        return Ok(None);
+    };
     if field.get("status").and_then(str_of) != Some("value") {
-        return None;
+        return Ok(None);
     }
-    Some(match field.get("source").and_then(str_of) {
-        Some("query") => EstablishedSource::Query,
-        Some("creation_success") => EstablishedSource::CreationSuccess,
-        _ => EstablishedSource::Unrecorded,
-    })
+    match field.get("source").and_then(str_of) {
+        Some("query") => Ok(Some(EstablishedSource::Query)),
+        Some("creation_success") => Ok(Some(EstablishedSource::CreationSuccess)),
+        _ => anyhow::bail!("object_observations: established {slot} value has no known source"),
+    }
 }
 
 #[derive(Debug, Default)]

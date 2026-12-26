@@ -127,7 +127,7 @@ fn cbom_pqc_key_types_keep_established_names() {
          "reason": null, "first_seen_ns": 110, "last_seen_ns": 190}
     ]);
     document["object_observations"] = json!({
-        "version": 1, "revision": 1, "status": "populated", "reason": "none",
+        "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "sessions": [{"session": 0, "origin": "opened", "status": "live"}],
         "objects": [key_object(0, 73), key_object(1, 74), key_object(2, 75)],
         "key_operations": [

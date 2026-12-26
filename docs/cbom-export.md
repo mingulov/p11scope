@@ -8,8 +8,10 @@ Cryptographic Bill of Materials. It is an OFFLINE re-projection, like
 `inventory diff`: it reads one explicitly supplied regular file as an
 ordinary user, performs no live lookup, loads no provider, captures
 nothing new, and needs no privileges. Input is `p11scope/inventory/v1`
-(full graph) or `p11scope/observed-profile/v3` / `v2` (mechanisms and
-discovery-listed providers only). Anything else is refused with exit 1.
+(full graph) or `p11scope/observed-profile/v3` (mechanisms and
+discovery-listed providers only). Anything else is refused with exit 1. An
+inventory whose key section (`object_observations`) is not version 9 is
+refused too.
 
 ## Mapping (CycloneDX 1.6 cryptographic-asset model)
 
@@ -113,8 +115,8 @@ Key-generation spellings carry their family's primitive with
 family-less spellings like `CKM_GENERIC_SECRET_KEY_GEN` read
 unknown). Anything else — unregistered ids (no name), profile rows
 without a name, unknown categories — reads `primitive: unknown`
-with the raw input kept in `properties`. Profile v3 rows carry an
-optional display `name` (absent from v2 documents); the projection
+with the raw input kept in `properties`. Profile rows carry an
+optional display `name`; the projection
 keeps the first row name with the same first-wins rule as inventory
 edges, and a named row classifies exactly like an edge row, so a
 classifiable name (for example `CKM_AES_GCM`, which reads `ae`)
@@ -141,10 +143,10 @@ codes keep their established names. K4 qualification: a slot whose
 `status` is `value` qualifies however it was established — a query
 answer and a creation-success promotion read identically; the
 recorded `source` only feeds the
-`p11scope:established_source_{query,creation_success,unrecorded}`
-provenance tallies in `metadata.properties` (unrecorded covers
-pre-v6 inputs, which carry no source). Inferred facts never reach
-these established fields: a v7
+`p11scope:established_source_{query,creation_success}`
+provenance tallies in `metadata.properties`; a value without a source
+is refused. Inferred facts never reach
+these established fields: an
 `inferred_family`/`inferred_size` is not `type`, `size` or `curve`
 here, and no property echoes it.
 

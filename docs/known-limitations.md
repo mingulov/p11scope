@@ -928,7 +928,8 @@ reviving onto its retired slot. Rare, self-healing and fail-closed.
 
 When the bytes of a provider file change while a capture runs, p11scope
 cannot tell whether the functions are still where they were. It checks every
-file about ten times a second, also in `trace` and when nothing happens. New
+file once a second, in `trace` five times a second (or as often as
+`--drain-interval-ms` says), also when nothing happens. New
 times or a new mode alone change nothing: the bytes are read again, in steps,
 and the probes stay when they are the same. Other bytes take the probes out of
 the file at once, and then the new bytes are read and hooked as a new file.

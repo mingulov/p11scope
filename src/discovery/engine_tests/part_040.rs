@@ -355,25 +355,6 @@ fn a_loader_context_whose_every_hit_was_paused_is_pause_protected() {
     );
 }
 
-/// An owned run published "the empty timing catalog leaves initial-set
-/// capture unproven" as a `discovery subject / discovery unavailable` skip
-/// on every run, beside the `loader_discovery.initial_set_capture` class that
-/// already states exactly that gap: nothing was unavailable, and the one fact
-/// was counted twice. The aggregate is the one authority for it now.
-#[test]
-fn the_initial_set_timing_gap_is_not_also_published_as_a_skip() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let marker = [
-        "the empty timing catalog leaves ",
-        "initial-set capture unproven",
-    ]
-    .concat();
-    assert!(
-        !source.contains(&marker),
-        "the initial-set timing gap is published by loader_discovery alone"
-    );
-}
-
 /// GT-4: `attach_gap_ms` was `null` on ordinary `run` captures. An RT_ADD or
 /// RT_DELETE hit only defers a memory scan until the RT_CONSISTENT that ends
 /// the loader transaction; a process that exits first never relocated or

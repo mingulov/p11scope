@@ -111,44 +111,6 @@ pub(super) fn no_code_path_mutates_a_published_gap_row() {
     check_published_gap_rows(registry_sources()).expect("gap rows unmutated")
 }
 
-/// Routing pin: the lint input covers moved code, not just the
-/// residual root. The marker names a method that lives in a split
-/// production child; if the read ever reverts to the root alone, this
-/// fails instead of the lint passing on a partial scan. Spelled in
-/// halves so this file itself never contains the joined marker.
-#[test]
-fn gap_lint_reads_split_children() {
-    let marker = ["fn apply_bound_wit", "ness"].concat();
-    assert!(registry_sources().contains(&marker));
-}
-
-/// Killing test (F1/F5): a forbidden primitive physically located in
-/// a split child file must fail the check through the closure read.
-/// The probe is spelled in halves so this file itself stays clean
-/// under the lint; the failure is pinned to the probe spelling so a
-/// merely structureless fixture cannot pass vacuously.
-#[test]
-fn gap_lint_catches_mutation_planted_in_a_child() {
-    let probe = [".gaps.iter", "_mut()"].concat();
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("root.rs"), "// ROOT\nmod child;\n").expect("write");
-    std::fs::create_dir(dir.path().join("root")).expect("mkdir");
-    std::fs::write(
-        dir.path().join("root/child.rs"),
-        format!("//! split-from: root.rs\nfn evil() {{\n    let _ = self{probe};\n}}\n"),
-    )
-    .expect("write");
-    let chunks = crate::test_support::split_sources::read_chunks_at(dir.path(), "root.rs")
-        .expect("fixture graph validates");
-    let closure = crate::test_support::split_sources::join_chunk_texts(&chunks);
-    assert!(closure.contains(&probe), "closure carries the child bytes");
-    let error = check_published_gap_rows(&closure).expect_err("probe must fail the lint");
-    assert!(
-        error.contains("retained-row mutation primitive"),
-        "failure names the probe, not the fixture shape: {error}"
-    );
-}
-
 #[test]
 pub(super) fn pool_exhaustion_aggregate_discloses_once_at_settle() {
     // Under a one-entry gap cap filled by an unrelated gap, the

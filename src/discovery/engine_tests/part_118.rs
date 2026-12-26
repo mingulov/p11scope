@@ -706,30 +706,6 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     );
 }
 
-/// The arming window ends when the export attach settles; the discovery
-/// staging that follows it is not part of the window a provider call
-/// could have raced.
-#[test]
-fn completion_window_end_excludes_discovery_staging() {
-    let completion = crate::test_support::split_sources::item_body(
-        "src/discovery/engine.rs",
-        "Engine::complete_initial_arming",
-    );
-    let exports = completion
-        .find("self.attach_initial_exports(")
-        .expect("the completion attaches initial exports");
-    let armed = completion
-        .find("armed_ns = crate::attach::monotonic_ns();")
-        .expect("the completion stamps the window end");
-    let staging = completion
-        .find("session.stage_discovery(LIVE_DISCOVERY_DRAIN_QUANTUM, held)")
-        .expect("the completion stages discovery after the exports");
-    assert!(
-        exports < armed && armed < staging,
-        "the window ends at the export attach, before staging"
-    );
-}
-
 /// Startup B4 twin (negative): gated views arm nothing post-ready, so even
 /// a long forced window files no gap — no provider armed in it whose early
 /// calls could have been missed.

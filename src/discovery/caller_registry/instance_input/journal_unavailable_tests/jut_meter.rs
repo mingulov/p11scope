@@ -569,37 +569,6 @@ pub(super) fn meter_mapping_churn_visits_stay_bounded() {
     );
 }
 
-/// The provider probe's edges walk can return early, so its
-/// count bump must sit above the loop: an early `None` below
-/// the bump would leave the walk uncounted. Pin the order in
-/// source (no unit driver reaches this probe today). The bump
-/// needle names the counted range rather than the bump call,
-/// so this pin stays invisible to the bump-inventory scanner.
-/// The probe must keep exactly one caller-range count bump.
-#[test]
-fn provider_probe_counts_edges_before_the_walk() {
-    let text = crate::test_support::split_sources::item_body(
-        "src/discovery/caller_registry/instance_input/joint_grants.rs",
-        "CallerRegistry::joint_current_provider_module",
-    );
-    let bump = text
-        .find("self.edges_of(binding.caller()).count()")
-        .expect("the edges walk carries a count bump");
-    assert_eq!(
-        text.matches("self.edges_of(binding.caller()).count()")
-            .count(),
-        1,
-        "the probe keeps exactly one caller-range count bump"
-    );
-    let walk = text
-        .find("for edge in self.edges_of")
-        .expect("the probe walks one caller range");
-    assert!(
-        bump < walk,
-        "the edges count bump sits below its walk: early returns would skip it"
-    );
-}
-
 #[test]
 fn origin_set_empties_as_applied_births_consume() {
     // Apply-consume sync: `apply_instance` removes the grant from

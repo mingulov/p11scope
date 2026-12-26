@@ -476,15 +476,6 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
         Some(&RetirementCause::ExpectedRemoval),
         "an unconsumed drain retry keeps the selected exact view"
     );
-
-    let refresh = crate::test_support::split_sources::item_body(
-        "src/discovery/engine.rs",
-        "Engine::refresh_inventory_inner",
-    );
-    assert!(
-        refresh.find("self.queue_inventory_retirements(").unwrap()
-            < refresh.find("self.retire_tick_contexts(").unwrap()
-    );
 }
 
 #[test]

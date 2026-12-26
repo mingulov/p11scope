@@ -654,29 +654,3 @@ fn wait_sleep_exec_row(pid: u32) -> std::path::PathBuf {
     wait_sleep_child_settled(pid);
     std::fs::read_link(format!("/proc/{pid}/exe")).unwrap()
 }
-
-/// Source slice of the item starting at `fn {name}(` up to the next item:
-/// for needle tests pinning guard order inside one function body. The
-/// `fn ` prefix is built at runtime so a needle's own source (which names
-/// its targets) never matches the slice key.
-fn needle_fn_body<'a>(source: &'a str, name: &str) -> &'a str {
-    let key = format!("fn {name}(");
-    let start = source
-        .find(&*key)
-        .unwrap_or_else(|| panic!("needle: no {key} in source"));
-    let rest = &source[start..];
-    let cut = ["\n#[test]", "\nfn "]
-        .into_iter()
-        .filter_map(|delim| rest[1..].find(delim).map(|pos| pos + 1))
-        .min()
-        .unwrap_or(rest.len());
-    &rest[..cut]
-}
-
-/// Index of the first source line in `body` whose `//`-stripped, trimmed
-/// text equals `stmt`: for needles that must match real statements, so a
-/// comment or string literal mentioning the call cannot satisfy them.
-fn needle_stmt_line(body: &str, stmt: &str) -> Option<usize> {
-    body.lines()
-        .position(|line| line.split_once("//").map_or(line, |(code, _)| code).trim() == stmt)
-}

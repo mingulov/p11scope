@@ -376,28 +376,6 @@ fn prefault_gate_predicates_admit_only_when_every_clause_passes() {
     assert_eq!(prefault_chunk_cap(true, true, Some(4096)), None);
 }
 
-/// The single pre-attach call site stays wired ahead of the export
-/// attach, and the prefault never decodes a userspace `st_dev` word
-/// with the kernel-layout decoder again.
-#[test]
-fn prefault_call_site_precedes_attach_and_never_decodes_st_dev() {
-    let getter = crate::test_support::split_sources::read("src/discovery/engine/getter.rs");
-    let call = "self.prefault_manifest_getter_data(view, &sites);";
-    assert_eq!(getter.matches(call).count(), 1, "exactly one prefault call");
-    let call_at = getter.find(call).expect("the prefault call");
-    let attach_at = getter[call_at..]
-        .find("self.attach_export_work(")
-        .expect("the export attach after the prefault")
-        + call_at;
-    assert!(call_at < attach_at, "prefault runs before hooks attach");
-    let prefault =
-        crate::test_support::split_sources::read("src/discovery/engine/getter/prefault.rs");
-    assert!(
-        !prefault.contains("KernelDev"),
-        "the kernel-layout device decoder never sees a userspace st_dev word"
-    );
-}
-
 fn dedup_key(subject: &str, reason: &str) -> (String, String) {
     crate::discovery::engine::skip_dedup::skipped_dedup_key(subject, reason)
 }

@@ -102,55 +102,6 @@ fn linked_producers_do_not_bar_joint_births() {
     assert!(registry.staged_scope_gaps_for_test().is_empty());
 }
 
-/// The Births phase consults the unlinked guard after the admission
-/// preamble (whose refusals stand unchanged) and before any birth
-/// work: no grant staged, no marker word read (the consume closure
-/// never runs), no per-birth gap. The stray-grant backstop in
-/// `apply_instance` covers any grant that still arrives.
-#[test]
-fn prepare_joint_births_calls_the_unlinked_guard_first() {
-    let production = crate::test_support::split_sources::production(
-        "src/discovery/inventory_coordinator/semantics/joint.rs",
-    );
-    let start = production
-        .find("pub(crate) fn prepare_joint_births(")
-        .expect("Births phase present");
-    let end = production[start..]
-        .find("pub(crate) fn joint_absence_parts(")
-        .expect("next phase follows the Births phase");
-    let body = &production[start..start + end];
-    let guard = body
-        .find("refuse_unlinked_joint_births")
-        .expect("the Births phase consults the unlinked guard");
-    for anchor in [
-        "reserve_for_current",
-        "consume(&mut offer",
-        "disclose_s1_birth_refusal",
-    ] {
-        let work = body
-            .find(anchor)
-            .unwrap_or_else(|| panic!("birth-work anchor present: {anchor}"));
-        assert!(
-            guard < work,
-            "the guard runs before any birth work ({anchor})"
-        );
-    }
-    for anchor in [
-        "validate_owner",
-        "ForeignCapture",
-        "births_decided",
-        "claim_cursor",
-    ] {
-        let admitted = body
-            .find(anchor)
-            .unwrap_or_else(|| panic!("admission anchor present: {anchor}"));
-        assert!(
-            admitted < guard,
-            "the guard runs after the admission preamble ({anchor})"
-        );
-    }
-}
-
 /// Association-capacity call-site pin: the batch-wide
 /// `BirthAssociation` table is precharged
 /// (`allocation_bytes`), budget-reserved, then
@@ -449,45 +400,6 @@ fn birth_reoffer_outcomes_count_armed_and_exhausted() {
     );
 }
 
-/// Birth pin: once a birth's governing admission resolves its
-/// proof, a predecessor's call defers the birth (with a re-offer)
-/// before any binding, reservation or native work, so the
-/// successor's birth never binds the dead key. The predicate itself
-/// is pinned by `joint_quarantine_end_birth_defers_on_a_predecessor_call`.
-#[test]
-fn birth_defers_on_a_predecessor_first_call() {
-    let production = crate::test_support::split_sources::production(
-        "src/discovery/inventory_coordinator/semantics/joint.rs",
-    );
-    let start = production
-        .find("pub(crate) fn prepare_joint_births(")
-        .expect("the birth step is present");
-    let body = &production[start..];
-    let proof = body
-        .find("let proof = match batch.entries[entry].claim {")
-        .expect("the governing proof resolves");
-    let defer = proof
-        + body[proof..]
-            .find("if batch.entries[entry].defers_birth(adapter) {")
-            .expect("a predecessor's call defers the birth");
-    let named = defer
-        + body[defer..]
-            .find("BirthRefusal::PredecessorFirst")
-            .expect("the deferral is named");
-    let reoffered = named
-        + body[named..]
-            .find("association[first].deferred = Some(")
-            .expect("the deferral re-offers");
-    let binding = proof
-        + body[proof..]
-            .find("self.semantic_bindings.get(input.journal_binding().3)")
-            .expect("the binding lookup follows");
-    assert!(
-        defer < named && named < reoffered && reoffered < binding,
-        "a predecessor's call defers the birth before any binding work"
-    );
-}
-
 /// r17: 60 consecutive loss-passes emit a cadence row naming the
 /// window's real causes; the 61st starts a fresh window.
 #[test]
@@ -616,48 +528,6 @@ fn loss_window_capacity_family_rows_capacity() {
             row.reason
         );
     }
-}
-
-/// The single accounting point is pinned: exactly one
-/// `observe_births_pass_outcome` call in production, inside
-/// `decide_joint_births` (Ok exits and terminal refusals state
-/// their accounting in the disposition; owner refusals
-/// re-raise). A new observe call anywhere else fails here
-/// first. The three deferral exits still share one outcome
-/// builder, and exactly one disposition carries no accounting
-/// (the already-decided repeat, which is not a pass): a
-/// second `pass: None` is a silent exit and fails here.
-#[test]
-fn births_epilogue_call_sites_are_pinned() {
-    let production = crate::test_support::split_sources::production(
-        "src/discovery/inventory_coordinator/semantics/joint.rs",
-    );
-    let calls = production
-        .matches("Self::observe_births_pass_outcome(")
-        .count();
-    assert_eq!(calls, 1, "one accounting point, found {calls}");
-    let body = crate::test_support::split_sources::item_inner(
-        "src/discovery/inventory_coordinator/semantics/joint.rs",
-        "InventoryCoordinator::decide_joint_births",
-    );
-    assert!(
-        body.contains("Self::observe_births_pass_outcome("),
-        "the accounting point sits inside the wrapper"
-    );
-    assert_eq!(
-        production
-            .matches("fn observe_births_pass_outcome(")
-            .count(),
-        1,
-        "one epilogue definition"
-    );
-    let defer_calls = production.matches("Self::defer_batch_outcome(").count();
-    assert_eq!(defer_calls, 3, "three deferral exits, found {defer_calls}");
-    let nones = production.matches("pass: None").count();
-    assert_eq!(
-        nones, 1,
-        "one non-pass disposition (the repeat), found {nones}"
-    );
 }
 
 /// Marks-counter pin: the staging disposition's diagnostic

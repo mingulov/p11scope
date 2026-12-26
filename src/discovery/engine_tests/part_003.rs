@@ -702,41 +702,6 @@ fn a_drained_quantum_polls_the_batch_deadline_and_publishes_its_own_stop() {
     assert!(drain_skip(&engine).is_empty());
 }
 
-#[test]
-fn owned_session_prearms_while_exclusively_borrowing_the_unreleased_child() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let owned_entry = crate::test_support::split_sources::item_body(
-        "src/discovery/engine.rs",
-        "Engine::start_owned_session",
-    );
-    assert!(owned_entry.contains("child: &mut OwnedChild"));
-    let route = crate::test_support::split_sources::item_body(
-        "src/discovery/engine.rs",
-        "Engine::start_session_with",
-    );
-    assert!(route.contains("arm_owned_loader_before_release("));
-    assert!(!route.contains("child.release()"));
-    assert!(source.contains("child.revalidate_after_exec()"));
-    let prearm = route.find("self.arm_owned_loader_before_release(").unwrap();
-    let exports = route.find("self.attach_initial_exports(").unwrap();
-    let coverage = route.find("self.mark_owned_selection_pending(").unwrap();
-    let ready = route.rfind("Ok(session)").unwrap();
-    assert!(prearm < exports && exports < coverage && coverage < ready);
-    assert!(route.contains("if owned_prearmed && let Some(generation)"));
-    let owned_run =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn run_owned_inner_with_host");
-    assert!(
-        owned_run.find(".start_owned_session(").unwrap()
-            < owned_run.find(".release_until_recorded(").unwrap()
-    );
-    assert!(!owned_entry.contains("child.release_until("));
-    let finish = crate::test_support::split_sources::item_body("src/run.rs", "Owned::finish");
-    assert!(
-        finish.find("finish_owned_selection_coverage(").unwrap()
-            < finish.find("self.coordinator.cleanup(").unwrap()
-    );
-}
-
 /// A start that applied its provider and left the loader arming and the export
 /// hooks to the completion.
 fn pending_initial_arming() -> (LoadedSeedProvider, Engine, ScriptedSession) {

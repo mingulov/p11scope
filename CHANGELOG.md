@@ -98,6 +98,10 @@ versioned separately and are opaque, exact dispatch keys.
   number. Both are now listed under the program that made them, with their
   number and the reason; calls that reached no row at all have the new gap
   `calls missing from the key operations`.
+- When a recording with `inventory --key-operations` had to give up its last
+  results at the stop, the calls that had not been read by then were missing
+  from the key operations without a word. Version 0.8.2 has this fault too.
+  They are now counted and named in the same gap.
 - `inventory --event-log` with a bare file name such as `events.jsonl`, in a
   directory where an earlier run had left rotated files, lost the event log
   at the first rotation: the run numbered its rotations from 1 again, found

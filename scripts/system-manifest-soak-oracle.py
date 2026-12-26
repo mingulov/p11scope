@@ -328,7 +328,7 @@ _COUNTED_CALLS = re.compile(r"([0-9]+) calls: .+")
 
 def names_missing_calls(report):
     """Whether a row names a process and the number of its calls that
-    reached the recorder of key operations but none of its rows. One
+    reached none of the rows of the key operations. One
     without a process or a number names nothing."""
     for gap in report["gaps"]:
         if gap["subject"] != MISSING_CALLS:
@@ -387,6 +387,7 @@ def gate_loss_accounting(evidence):
         return None
 
     for missing in (
+            None if names_missing_calls(report) else
             needs(shed, ("semantic", "shed"), "shed"),
             needs(refused, ("admission", "refus"), "refused"),
             None if names_missing_calls(report) else

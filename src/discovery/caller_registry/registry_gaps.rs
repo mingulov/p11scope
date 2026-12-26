@@ -44,6 +44,8 @@ pub(crate) enum CallLoss {
     RecordRefused,
     /// The function they called is not one that key operations can use.
     FunctionNotUsable,
+    /// They still stood in the event ring when the recording was given up.
+    NotRead,
     /// The batch that held them was dropped before it was applied.
     BatchDropped,
     /// More calls came in one step than it takes.
@@ -57,6 +59,7 @@ impl CallLoss {
             Self::InstanceRefused
             | Self::RecordRefused
             | Self::FunctionNotUsable
+            | Self::NotRead
             | Self::BatchDropped
             | Self::PastLimit => CALLS_WITHOUT_ROW_SUBJECT,
             Self::ReceiptCut
@@ -85,6 +88,7 @@ impl CallLoss {
             Self::FunctionNotUsable => {
                 "the function they called could not be matched to a key operation"
             }
+            Self::NotRead => "the recording ended before they were read",
             Self::BatchDropped => "the batch that held them was dropped",
             Self::PastLimit => "more calls came at once than one step takes",
         }

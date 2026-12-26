@@ -69,6 +69,9 @@ pub(crate) use provider_batch::*;
 mod lane_test_io;
 #[cfg(test)]
 pub(crate) use lane_test_io::*;
+#[path = "semantics/unread_calls.rs"]
+mod unread_calls;
+pub(crate) use unread_calls::*;
 #[path = "semantics/refresh_stash.rs"]
 mod refresh_stash;
 pub(crate) use refresh_stash::*;

@@ -104,6 +104,8 @@ pub(crate) struct DroppedCalls {
     pub(crate) shed: BTreeMap<&'static str, u64>,
     pub(crate) shed_images: BTreeMap<(u64, u64), u64>,
     pub(crate) joined_images: BTreeMap<(u64, u64), u64>,
+    /// Those a forced end left in the event ring.
+    pub(crate) unread: crate::inventory_semantics::UnreadCalls,
 }
 
 impl DroppedCalls {
@@ -129,7 +131,10 @@ impl DroppedCalls {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.shed.is_empty() && self.joined_images.is_empty()
+        self.shed.is_empty()
+            && self.joined_images.is_empty()
+            && self.unread.images.is_empty()
+            && !self.unread.more
     }
 
     pub(crate) fn add(&mut self, other: Self) {
@@ -142,6 +147,8 @@ impl DroppedCalls {
         sum(&mut self.shed, other.shed);
         sum(&mut self.shed_images, other.shed_images);
         sum(&mut self.joined_images, other.joined_images);
+        sum(&mut self.unread.images, other.unread.images);
+        self.unread.more |= other.unread.more;
     }
 }
 

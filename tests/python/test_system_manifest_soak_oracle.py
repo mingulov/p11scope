@@ -485,7 +485,8 @@ class SoakOracleTest(unittest.TestCase):
                 ("no-number", PIDS[0], "the batch that held them was dropped", False),
                 ("unknown", None, "7 calls of unknown processes: x", False)):
             with self.subTest(name):
-                run = make_green(self.base / f"missing-{name}", not_accepted=7)
+                run = make_green(
+                    self.base / f"missing-{name}", not_accepted=7, shed=7)
                 rewrite_json(run / "report.json", lambda report: report.update(
                     {"gaps": [{"subject": "calls missing from the key operations",
                                "pid": pid, "reason": text}]}))

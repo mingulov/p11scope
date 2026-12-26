@@ -535,6 +535,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         dropped: DroppedCalls,
     ) {
         self.name_lost_images(domain, dropped.joined_images, CallLoss::BatchDropped);
+        let unread: u64 = dropped.unread.images.values().sum();
+        lane.note_shed_calls(unread);
+        self.name_lost_images(domain, dropped.unread.images, CallLoss::NotRead);
+        if dropped.unread.more {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::discovery::caller_registry::CALLS_WITHOUT_ROW_SUBJECT.into(),
+                reason: format!(
+                    "at least {unread} calls: the recording ended before the last records were read"
+                ),
+                budget: None,
+                units: None,
+            });
+        }
         let counted = dropped.shed;
         let total: u64 = counted
             .values()

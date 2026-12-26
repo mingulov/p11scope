@@ -180,6 +180,58 @@ fn escalate_hold_finishes_an_unlatched_lane_with_a_named_gap() {
     );
 }
 
+/// A finish is given up while calls still stand in the event ring, once
+/// because it was refused and once because its time ended. They count as
+/// collected and as shed, and the report names them.
+#[test]
+fn a_forced_end_tells_the_calls_nobody_read() {
+    for (refused, more) in [(true, false), (false, false), (false, true)] {
+        take_warned_for_test();
+        let mut coordinator = coordinator();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        let mut io = WindDownIo::completing();
+        io.unread.images = [((41, 1), 5), ((0, 0), 2)].into();
+        io.unread.more = more;
+        let mut lane = joint_lane(io, false);
+        let counts = scripted_nonzero_stop_counts();
+        lane.set_scripted_stop_counts_for_test(Some(counts));
+        lane.mark_collected_finish_requested();
+        if refused {
+            lane.note_joint_finish_failure(
+                crate::inventory_semantics::SemanticRefusal::ProviderStorage,
+            );
+        }
+        assert_eq!(lane.joint_finish_disposition_required(), refused);
+        driver.seat_mut().install(lane);
+        driver.seat_mut().set_finish(JointFinishDriver::Polling);
+        driver.escalate_joint_finish("joint finish settle bound reached");
+        assert!(driver.seat().is_empty(), "the lane is held for exit");
+        let told = take_warned_for_test();
+        let collected = format!("collected {},", counts.collected_calls + 7);
+        assert!(
+            told.iter()
+                .any(|line| line.contains(&collected) && line.contains(" shed 7,")),
+            "{refused} {more}: {told:?}"
+        );
+        let registry = driver.coordinator_mut().registry_mut();
+        registry.stage_settled_aggregates();
+        registry.publish();
+        let mut rows: Vec<_> = registry
+            .settled_gaps_for_test()
+            .iter()
+            .filter(|gap| gap.subject == "calls missing from the key operations")
+            .map(|gap| gap.reason.as_str())
+            .collect();
+        rows.sort_unstable();
+        let mut expected = vec!["7 calls of unknown processes: the recording ended before they were read"];
+        if more {
+            expected.push("at least 7 calls: the recording ended before the last records were read");
+        }
+        assert_eq!(rows, expected);
+    }
+}
+
 #[test]
 fn disclose_prints_settlement_line_while_diagnostic_enabled() {
     // The diagnostic settlement line rides the stop disclosure

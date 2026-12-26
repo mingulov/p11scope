@@ -689,6 +689,66 @@ fn unjournaled_trace_precedes_the_original_ordinary_callback_at_live_and_q_bound
     }
 }
 
+/// What a forced end finds in the ring: every call once, whether it stands
+/// there as one record or as the end of a followed one, and whether the end
+/// of the ring was reached.
+#[test]
+fn unread_calls_are_counted_once_by_their_image() {
+    use crate::inventory_semantics::count_unread_calls;
+    use p11scope_ebpf_common::object_journal::JOURNAL_END_UNJOURNALED;
+    use p11scope_ebpf_common::object_wire::publish_object_descriptors;
+    use std::time::Duration;
+    let (_proof, view, _pending) = cgroup_proof_cursor_fixture();
+    let call = |cookie| {
+        let mut event = proof_call(view.pid(), 101, 11, 0);
+        event.event_type = event_type::CALL;
+        event.image.task_cookie = cookie;
+        event.image.exec_id = 1;
+        event
+    };
+    let mut other = call(41);
+    other.event_type = event_type::CALL + 1;
+    let mut unfollowed = projected_end_wire(&call(43), false);
+    unfollowed[5] |= JOURNAL_END_UNJOURNALED;
+    unfollowed[8..24].fill(0);
+    let wires = vec![
+        event_bytes(&call(41)),
+        projected_end_wire(&call(41), true),
+        event_bytes(&other),
+        projected_end_wire(&call(42), false),
+        unfollowed,
+    ];
+    let rows = publish_object_descriptors();
+    let soon = || crate::clock::now() + Duration::from_secs(5);
+    let count = |records: Vec<Vec<u8>>, stop, until| {
+        let mut drain = EventDrain::over(ScriptedRecords::records(records, usize::MAX));
+        count_unread_calls(&mut drain, Some(&rows), stop, until)
+    };
+    let all = count(wires.clone(), 5 * 8, soon());
+    let by_image = [((41, 1), 2), ((42, 1), 1), ((43, 1), 1)];
+    assert_eq!(all.images, by_image.into());
+    assert!(!all.more, "the end of the ring was reached");
+    // One more was written behind the place where the read stops.
+    assert!(count(wires.clone(), 4 * 8, soon()).more);
+    // A place that was taken and never written ends the read early.
+    let early = count(wires.clone(), 6 * 8, soon());
+    assert_eq!(early.images, by_image.into());
+    assert!(early.more);
+    // A record nobody can read may have been a call.
+    assert!(count(vec![vec![0u8; 3]], 8, soon()).more);
+    // The time is over with much still in the ring.
+    let many = vec![event_bytes(&call(41)); 5000];
+    let late = count(many.clone(), 5000 * 8, crate::clock::now());
+    assert_eq!((late.images[&(41, 1)], late.more), (4096, true));
+    let whole = count(many, 5000 * 8, soon());
+    assert_eq!((whole.images[&(41, 1)], whole.more), (5000, false));
+    // Without key histories the ring holds plain records only.
+    let plain = vec![event_bytes(&call(41)), event_bytes(&other)];
+    let mut drain = EventDrain::over(ScriptedRecords::records(plain, usize::MAX));
+    let plain = count_unread_calls(&mut drain, None, 2 * 8, soon());
+    assert_eq!((plain.images, plain.more), ([((41, 1), 1)].into(), false));
+}
+
 #[test]
 fn cgroup_trace_bracket_all_actual_event_routes_preserve_delivery() {
     for route in 0..6 {

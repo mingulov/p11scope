@@ -57,7 +57,6 @@ mod registry_apply_edges;
 mod registry_basics;
 mod registry_coverage;
 mod registry_gaps;
-#[cfg(test)]
 pub(crate) use registry_gaps::CALLS_WITHOUT_ROW_SUBJECT;
 #[cfg(test)]
 pub(crate) use registry_gaps::UNROUTED_CALLER_SUBJECT;

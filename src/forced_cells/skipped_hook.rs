@@ -32,6 +32,7 @@ struct Recording {
 /// `judge` gets every try: a call lost without the fault is lost as well.
 /// Returns the forced one and when the hook was skipped.
 fn record_skips(judge: impl Fn(&Recording)) -> (Recording, u64) {
+    disturb::needs_a_kernel_that_interrupts_itself();
     disturb::until_forced(|| {
         let recording = record_once();
         judge(&recording);

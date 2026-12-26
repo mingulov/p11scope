@@ -1704,6 +1704,25 @@ class PrivilegedVerdictTests(unittest.TestCase):
             result = self.judge_cell(temp, log=line + self.OK_LINE, rc=0)
             self.assertIn("PASS cell::a rc=0", result.stdout)
 
+    def test_cell_whose_fault_cannot_happen_here_is_skipped_with_the_reason(self):
+        line = b"P11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            result = self.judge_cell(temp, log=line + self.FAIL_LINE, rc=101)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("SKIP cell::a :: not tested here: this kernel", result.stdout)
+            self.assertEqual((temp / "verdicts.tsv").read_bytes(), b"cell::a\tSKIP\n")
+            counters = json.loads((temp / "counters.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                (counters["fail"], counters["pass"], counters["skipped"]), (0, 0, 1)
+            )
+        # Any other reason stays red.
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            log = b"P11SCOPE_CELL_NOT_TESTED=no-mood\n" + self.FAIL_LINE
+            result = self.judge_cell(temp, log=log, rc=101)
+            self.assertIn("FAIL cell::a rc=101", result.stdout)
+
     def test_cell_two_result_lines_fail(self):
         # The count probe: two "test result:" lines never pass, even
         # when the last one is the ok shape.

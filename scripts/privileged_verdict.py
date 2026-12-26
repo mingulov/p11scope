@@ -34,6 +34,12 @@ TERSE_SUFFIX = ": test"
 
 # A failed cell that printed this line could not force its fault.
 NOT_RUN_LINE = "P11SCOPE_CELL_NOT_RUN=not-forced"
+# A cell that printed this line found that its fault cannot happen here.
+NOT_TESTED_LINE = "P11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself"
+NOT_TESTED_REASON = (
+    "not tested here: this kernel does not interrupt its own code "
+    "(preempt mode none or voluntary), so it never skips the hook"
+)
 # Strict success shape of one --exact cell line, byte-mirrored from the
 # runner this module replaces.
 OK_RESULT_RE = re.compile(
@@ -948,6 +954,12 @@ def judge_cell(args, judge):
             judge.say(line)
             append_typed_verdict(args.verdicts, args.name, "FAIL")
             outcome = "FAIL"
+    elif verdict == "FAIL" and NOT_TESTED_LINE in log_text.splitlines():
+        counters["skipped"] += 1
+        line = f"SKIP {args.name} :: {NOT_TESTED_REASON}"
+        judge.say(line)
+        append_typed_verdict(args.verdicts, args.name, "SKIP")
+        outcome = "SKIP"
     elif verdict == "FAIL" and NOT_RUN_LINE in log_text.splitlines():
         # A forced-fault cell that could not force its fault judged nothing.
         # It fails the run: a skip would let the campaign end "passed".

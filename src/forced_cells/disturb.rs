@@ -204,6 +204,39 @@ pub(super) fn hook_skips(prefix: &str) -> Option<u64> {
     skips
 }
 
+/// Ends the cell as "not tested here" on a kernel that never interrupts its own
+/// code: a program start is then not entered again while a hook on it runs, so
+/// the kernel has no reason to skip the hook. Distributions choose that mode for
+/// many kernels before 7.0; `preempt=full` at boot changes it. Where the mode
+/// cannot be read the cell goes on, and is red if the fault never happens.
+pub(super) fn needs_a_kernel_that_interrupts_itself() {
+    let modes = std::fs::read_to_string("/sys/kernel/debug/sched/preempt").unwrap_or_default();
+    if never_interrupts_itself(&modes) {
+        println!("P11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself");
+        panic!(
+            "not tested here: the kernel does not interrupt its own code (preempt: {}), so it \
+             never skips the hook",
+            modes.trim()
+        );
+    }
+}
+
+/// The kernel lists its modes, with the present one in brackets.
+fn never_interrupts_itself(modes: &str) -> bool {
+    modes
+        .split_whitespace()
+        .any(|mode| mode == "(none)" || mode == "(voluntary)")
+}
+
+#[test]
+fn only_a_mode_without_interruption_excuses_a_cell() {
+    assert!(never_interrupts_itself("none (voluntary) full \n"));
+    assert!(never_interrupts_itself("(none) voluntary full \n"));
+    assert!(!never_interrupts_itself("none voluntary (full) \n"));
+    assert!(!never_interrupts_itself("none voluntary full (lazy) \n"));
+    assert!(!never_interrupts_itself(""));
+}
+
 /// Nothing was wrong, but the fault did not happen, so nothing was judged.
 #[derive(Debug)]
 pub(super) struct NotForced(pub(super) &'static str);

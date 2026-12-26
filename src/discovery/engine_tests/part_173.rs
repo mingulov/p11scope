@@ -538,3 +538,21 @@ fn a_file_that_was_first_read_half_written_leaves_no_gap_when_it_is_complete() {
         assert_eq!(engine.publish.plan.skipped.contains(&gap), second_file);
     }
 }
+
+/// A named library was not mapped at the start, then it was, with a table. That
+/// answer stays when the file is rewritten and its program ends before a scan.
+#[test]
+fn a_named_library_that_was_hooked_is_not_called_unmapped_after_a_rewrite() {
+    let (_fixture, mut engine, _session, _scope, _old) = two_processes_with_one_hooked_file();
+    let known = &engine.publish.capture_facts.history.modules;
+    let gap = Skipped {
+        reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
+        subject: known.values().next().unwrap().path.clone(),
+    };
+    let ids: BTreeSet<_> = known.keys().copied().collect();
+    engine.publish.counters.object_skips.push(gap.clone());
+    engine.publish.plan.modules.clear();
+    engine.publish.note_replaced(ids);
+    engine.publish.fold_skips();
+    assert!(!engine.publish.plan.skipped.contains(&gap));
+}

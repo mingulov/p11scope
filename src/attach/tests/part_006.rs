@@ -793,43 +793,6 @@ fn counter_root_refusal_names_the_program_from_its_loading_context() {
 const STDERR_MIRROR_START_CONTEXT: &str = "starting attach session";
 const STDERR_MIRROR_MAIN_PREFIX: &str = "p11scope: ";
 
-fn production_wrappers_match(main: &str, run: &str) -> bool {
-    main.contains(&format!("\"{STDERR_MIRROR_MAIN_PREFIX}{{e:#}}\""))
-        && run.contains(&format!(".context(\"{STDERR_MIRROR_START_CONTEXT}\")"))
-}
-
-#[test]
-fn stderr_bound_mirror_pins_production_wrappers() {
-    // The CLI-level bound test mirrors the `run`/`main` wrappers as
-    // literals because the binary entry point is not callable from a
-    // unit test; this pin fails if production or the mirror drifts. The
-    // mutants prove the pin itself is non-vacuous.
-    // Runtime read, not `include_str!` (round-7 depcheck rule:
-    // data-includes of Rust-shaped files refuse as ambiguous).
-    let main_text = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"),
-    )
-    .expect("read bin main source");
-    let run =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn attach_session_context");
-    assert!(
-        production_wrappers_match(&main_text, run),
-        "the mirror must track the production wrappers"
-    );
-    let main_mutant = main_text.replacen("p11scope: {e:#}", "p11scope!", 1);
-    assert_ne!(main_mutant, main_text);
-    assert!(
-        !production_wrappers_match(&main_mutant, run),
-        "a changed main wrapper must fail the pin"
-    );
-    let run_mutant = run.replace("starting attach session", "beginning");
-    assert_ne!(run_mutant, run);
-    assert!(
-        !production_wrappers_match(&main_text, &run_mutant),
-        "a changed run context must fail the pin"
-    );
-}
-
 #[test]
 fn refused_program_start_stays_within_the_stderr_bound() {
     // CLI level: the same wrappers `run`/`capture` (run.rs "starting

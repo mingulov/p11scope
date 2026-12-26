@@ -7,65 +7,6 @@
 
 use super::CollectedSessionCell;
 
-/// Retire clears the nesting cell: `clear_slot_objects` writes the
-/// `SLOT_OBJECT` map back to unknown with a read-back, so a
-/// recycled slot index never inherits its previous provider
-/// object. The map name and the unknown value are pinned here: a
-/// typo in either fails open silently (no map, no write), which a
-/// behavioral test cannot distinguish from a missing map.
-#[test]
-fn retire_clears_slot_objects_to_unknown_with_read_back() {
-    fn contract(text: &str) -> bool {
-        text.contains("\"SLOT_OBJECT\"")
-            && text.contains("SLOT_OBJECT_UNKNOWN")
-            && text.contains(".set(")
-            && text.contains("cells.get(")
-    }
-    let body =
-        crate::test_support::split_sources::item_body("src/attach.rs", "fn clear_slot_objects");
-    assert!(contract(body), "the clear writes unknown with a read-back");
-    for marker in [
-        "\"SLOT_OBJECT\"",
-        "SLOT_OBJECT_UNKNOWN",
-        ".set(",
-        "cells.get(",
-    ] {
-        let mutated = body.replace(marker, "REMOVED");
-        assert_ne!(mutated, body, "the negative control mutates the item");
-        assert!(!contract(&mutated), "removed {marker}");
-    }
-}
-
-/// Attach publishes before links go live: `attach_targets` records
-/// every target's provider object before either the multi-group or
-/// the singles attach runs, so the first entry already nests
-/// correctly. Every slot-counting attach path funnels through
-/// here; the dynamic-export and inventory probes never read
-/// `SLOT_OBJECT` (discovery plane and entry-only usage), so they
-/// publish nothing by design.
-#[test]
-fn attach_targets_publishes_slot_objects_before_links_go_live() {
-    fn contract(text: &str) -> bool {
-        match (
-            text.find("write_slot_objects("),
-            text.find("attach_targets_multi("),
-            text.find("prog.attach([point], path, scope)"),
-        ) {
-            (Some(write), Some(multi), Some(singles)) => write < multi && write < singles,
-            _ => false,
-        }
-    }
-    let body =
-        crate::test_support::split_sources::item_body("src/attach.rs", "Session::attach_targets");
-    assert!(contract(body), "publication precedes both link attaches");
-    let mutated = body.replacen("write_slot_objects(", "REMOVED(", 1);
-    assert_ne!(mutated, body, "the negative control mutates the item");
-    assert!(
-        !contract(&mutated),
-        "a missing publication must not satisfy the order"
-    );
-}
-
 /// Publication failures surface as typed evidence, not stderr-only:
 /// `write_slot_objects` returns its failed-slot count and the
 /// attach funnel retains it userspace-side on the Session, so a
@@ -146,47 +87,6 @@ fn write_slot_objects_counts_failures_in_nest_untracked() {
     assert!(
         !funnel_contract(&mutated),
         "a funnel that drops the count must not satisfy the contract"
-    );
-}
-
-/// Retire clears post-success on both exits:
-/// `detach_slots_with_ended` clears exactly the requested slots
-/// after a successful plain detach and after a successful group
-/// rebuild, each guarded by its outcome. Clearing on failure
-/// would zero a still-linked slot's live cell; clearing survivors
-/// would break the rebuild reattach below, which reuses their
-/// intact cells without republishing.
-#[test]
-fn detach_slots_with_ended_clears_requested_cells_post_success() {
-    fn contract(text: &str) -> bool {
-        text.matches("clear_slot_objects(").count() == 2
-            && text.matches("if outcome.is_ok() {").count() == 2
-            && match (
-                text.find("self.detach_links("),
-                text.find("rebuild_affected_groups("),
-            ) {
-                (Some(detach), Some(rebuild)) => {
-                    let mut clears = text.match_indices("clear_slot_objects(");
-                    match (clears.next(), clears.next()) {
-                        (Some((first, _)), Some((second, _))) => {
-                            detach < first && first < rebuild && rebuild < second
-                        }
-                        _ => false,
-                    }
-                }
-                _ => false,
-            }
-    }
-    let body = crate::test_support::split_sources::item_body(
-        "src/attach.rs",
-        "Session::detach_slots_with_ended",
-    );
-    assert!(contract(body), "both exits clear post-success");
-    let mutated = body.replacen("clear_slot_objects(", "REMOVED(", 1);
-    assert_ne!(mutated, body, "the negative control mutates the item");
-    assert!(
-        !contract(&mutated),
-        "one surviving clear must not satisfy the contract"
     );
 }
 

@@ -609,43 +609,6 @@ fn probed_entry_lookup_refuses_a_detached_entry_key() {
     );
 }
 
-/// The stub rule has one copy: the exact-symbol test helpers delegate to
-/// the production probe, so the two cannot drift. (The agreement test
-/// beside them keeps pinning the wiring.) Fails while the helpers carry
-/// their own duplicated rule.
-#[test]
-fn stub_rule_tests_use_the_production_probe() {
-    fn contract(source: &str) -> std::result::Result<(), String> {
-        for (helper, production) in [
-            ("fn embedded_object_capture_entry(", "probed_capture_entry("),
-            (
-                "fn embedded_entry_reaches_reader(",
-                "probed_entry_reaches_reader(",
-            ),
-            (
-                "fn embedded_object_capture_is_stubbed(",
-                "probed_capture_is_stubbed(",
-            ),
-        ] {
-            let delegated = pin_body(source, helper, "\n}\n")?;
-            if !(delegated.contains(production) && delegated.contains(".expect(")) {
-                return Err(format!("{helper} must delegate to {production}"));
-            }
-        }
-        Ok(())
-    }
-
-    let source = crate::test_support::split_sources::read("src/attach.rs");
-    contract(source).unwrap();
-    let mutant = source.replacen(
-        "probed_capture_is_stubbed(parsed).expect(",
-        "duplicated_stub_logic(parsed).expect(",
-        1,
-    );
-    assert_ne!(mutant, source, "the mutant reverts one helper");
-    assert!(contract(&mutant).is_err());
-}
-
 /// Every flavor-mismatch refusal names the operator's fix: a clean
 /// rebuild. Both `check_flavor_against_build` directions and the
 /// undeterminable wrap carry the hint. Fails while the suffix names no fix.

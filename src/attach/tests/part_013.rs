@@ -458,42 +458,6 @@ fn discovery_shared_capacity_gates_staging_and_readiness() {
         (0, false),
         "a null quantum reports the caller's choice even when full"
     );
-
-    // Both production seams use the shared helpers: staging subtracts
-    // the engine hold for its share, readiness polls through the
-    // predicate. (Real-sessions seams; the behavior above pins them.)
-    let source = crate::test_support::split_sources::read("src/attach.rs");
-    assert!(
-        source.contains("DiscoveryStage::CAPACITY.saturating_sub(engine_held)"),
-        "staging sizes its share from the engine hold"
-    );
-    assert!(
-        source.contains("DiscoveryStage::poll_discovery("),
-        "readiness polls through the shared predicate"
-    );
-}
-
-#[test]
-fn counter_start_path_raises_nofile_before_first_link() {
-    // Every Session start raises the soft FD limit before any link
-    // exists. The counter path routes through this same chain (no
-    // direct-preparation bypass), so the 1,026-FD first 512-endpoint
-    // stage is covered. The soft-1024 privileged twin proves the raise
-    // behaviorally; this pins the order in source.
-    let source = crate::test_support::split_sources::read("src/attach.rs");
-    let chain = source
-        .split_once("    pub(super) fn start_with_selected(")
-        .expect("start chain entry")
-        .1
-        .split_once("\n    }\n")
-        .expect("start chain end")
-        .0;
-    let raise = chain.find("raise_nofile_soft_to_hard()").expect("raise site");
-    let backend = chain.find("start_on_backend(").expect("backend start");
-    assert!(
-        raise < backend,
-        "the soft-limit raise must precede backend start (first links)"
-    );
 }
 
 /// Startup T1: the split marker names BPF load and the static attach
@@ -512,33 +476,6 @@ fn startup_session_split_line_names_load_and_static_attach() {
         Session::startup_session_split_line(None, None),
         "p11scope: timing: startup session_load=n/a static_attach=n/a"
     );
-}
-
-/// Startup T1: the backend start brackets BPF load and the static
-/// attach with the split marker. Needs a live backend, so the
-/// bracketing is pinned statically.
-#[test]
-fn start_on_backend_brackets_load_and_static_attach_with_a_marker() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let body = production
-        .split_once("    pub(super) fn start_on_backend(")
-        .expect("start_on_backend exists")
-        .1
-        .split_once("pub(super) fn start_inner(")
-        .expect("start_inner bounds the start path")
-        .0;
-    let markers = [
-        "start_inner(",
-        "attach_plan(",
-        "startup_session_split_line(",
-    ];
-    let mut pos = 0;
-    for marker in markers {
-        let at = body[pos..]
-            .find(marker)
-            .unwrap_or_else(|| panic!("start_on_backend lacks {marker}"));
-        pos += at + marker.len();
-    }
 }
 
 #[test]

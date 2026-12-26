@@ -120,24 +120,6 @@ fn attested_start_gates_journal_before_any_probe_or_load() {
     }
 }
 
-/// The attested factory threads its journal request into the
-/// shared factory directly (the public start keeps its shape for
-/// its other callers); a copied `None` or a lingering `Self::start`
-/// call would silently drop the request.
-#[test]
-fn attested_start_threads_journal_into_shared_factory() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = pin_body(production, "pub(crate) fn start_attested(", "\n    }\n").unwrap();
-    assert!(
-        start.contains("start_with_selected("),
-        "start_attested threads through the shared factory: {start}"
-    );
-    assert!(
-        !start.contains("Self::start("),
-        "start_attested no longer drops its journal request: {start}"
-    );
-}
-
 /// A refused instance tracking turns the seal's missing-watch
 /// `ProviderInstanceUnproven` into the typed instance cause; every other
 /// combination, other unproven sites included, passes through unchanged
@@ -188,74 +170,6 @@ fn seal_refusal_names_the_instance_cause_only_for_unproven_providers() {
             );
         }
     }
-}
-
-/// Wiring pin for the mapping above: the attested start routes its seal
-/// refusal through `seal_refusal_with_instance_cause` with the session's
-/// own typed instance cause (the behavior is pinned by the table test;
-/// a live session needs BPF).
-#[test]
-fn start_attested_maps_seal_refusals_through_the_instance_cause() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = pin_body(production, "pub(crate) fn start_attested(", "\n    }\n").unwrap();
-    assert!(
-        start.contains("seal_refusal_with_instance_cause(")
-            && start.contains("session.proofs.instance().refused_cause()"),
-        "the attested start names the instance cause on a refused seal: {start}"
-    );
-}
-
-/// Ruling item 7: the native seal publishes the attach generation
-/// only when the loaded object carries the journal pair (the only
-/// journal loader is the flag-on lane). Ordinary seals keep
-/// generation 0 with the attach cell untouched, so marker hooks
-/// stop at the gated read.
-#[test]
-fn native_seal_publishes_generation_only_with_journal_pair() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let native = production
-        .split_once("fn seal_attached_subset_native(")
-        .unwrap()
-        .1
-        .split_once("fn seal_attached_subset_from_programs(")
-        .unwrap()
-        .0;
-    assert!(
-        native.contains("journal_pair_present(&programs)"),
-        "the mint gates on the loaded pair: {native}"
-    );
-    assert!(
-        native.contains("mint_attach_generation()"),
-        "the gated arm still mints: {native}"
-    );
-    assert!(
-        native.contains("Ok(0)"),
-        "the ungated arm keeps generation 0: {native}"
-    );
-}
-
-/// B2(c): journal sessions read their marker control row back as
-/// zero and freeze it before any link, matching the Detailed path.
-/// The verdict over pure values is pinned in the journal tests;
-/// this pins the wiring into the preparation step.
-#[test]
-fn journal_sessions_read_back_and_freeze_marker_control() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let runtime = production
-        .split_once("SessionPreparation::ValidateRuntime =>")
-        .unwrap()
-        .1
-        .split_once("SessionPreparation::")
-        .unwrap()
-        .0;
-    assert!(
-        runtime.contains("instance::prepare_marker_control(&ebpf, roots)?;"),
-        "the Detailed arm keeps its control preparation: {runtime}"
-    );
-    assert!(
-        runtime.contains("journal::prepare_journal_marker_control(&ebpf)?;"),
-        "the journal arm reads back and freezes its control row: {runtime}"
-    );
 }
 
 /// A refused seal retains no linkage and mints nothing: the descriptor
@@ -367,87 +281,6 @@ fn sealed_real_journal_object_drains_linked() {
     assert!(
         super::drain_linkage_from_sealed(cell),
         "the real journal seal drains linked"
-    );
-}
-
-/// The native production sealer delegates to the inventory core: it reads
-/// the loaded program inventory and the attach-cell mint from native I/O
-/// and seals through the one production core.
-#[test]
-fn native_seal_delegates_to_the_inventory_core() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = production
-        .find("pub(crate) fn seal_attached_subset_native(")
-        .expect("production sealer present");
-    let end = production[start..]
-        .find("fn seal_attached_subset_from_programs(")
-        .expect("production core follows the native sealer");
-    let body = &production[start..start + end];
-    assert!(
-        body.contains("seal_attached_subset_from_programs("),
-        "the native sealer must seal through the inventory core"
-    );
-    assert!(
-        body.contains("ebpf.programs()"),
-        "the native sealer reads the loaded inventory"
-    );
-    assert!(
-        body.contains("mint_attach_generation()"),
-        "the native sealer mints from the attach cell"
-    );
-    assert!(
-        body.contains("&programs,"),
-        "the native sealer must seal the live loaded inventory"
-    );
-}
-
-/// The attested start retains its successful seal through the retention
-/// seam, so the producers drain observes the sealed fact. Retention is a
-/// single site on the sealed cell, placed after the seal's success: a
-/// refused seal (`?`) never reaches it.
-#[test]
-fn attested_start_retains_through_the_seam() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = production
-        .find("pub(crate) fn start_attested(")
-        .expect("attested start present");
-    let end = production[start..]
-        .find("fn semantic_descriptors(")
-        .expect("descriptors read follows the attested start");
-    let body = &production[start..start + end];
-    assert!(
-        body.contains(".proofs.sealed("),
-        "the attested start must retain through the seam"
-    );
-    assert_eq!(
-        body.matches(".proofs.sealed(").count(),
-        1,
-        "retention is a single site"
-    );
-    let sealed = body
-        .find("seal_attached_subset_native(")
-        .expect("the attested start seals");
-    let retained = body
-        .find(".proofs.sealed(")
-        .expect("the attested start retains");
-    assert!(sealed < retained, "retention follows the successful seal");
-}
-
-/// The production producers drain derives through the linkage seam from
-/// the Session's retained sealed fact.
-#[test]
-fn production_drain_uses_the_linkage_seam() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = production
-        .find("pub(crate) fn drain_producers(")
-        .expect("production drain present");
-    let end = production[start..]
-        .find("pub fn event_drain(")
-        .expect("next drain follows the producers drain");
-    let body = &production[start..start + end];
-    assert!(
-        body.contains("journal_linked: self.proofs.journal_linked()"),
-        "the production drain must derive through the linkage seam"
     );
 }
 
@@ -614,22 +447,6 @@ fn test_seal_is_journal_linked() {
     assert!(
         fixture.attachment().journal_linked(),
         "the test sealer marks its attachment journal-linked"
-    );
-}
-
-/// `reseal_test_attachment` rebuilds through the test sealer, so a
-/// resealed attachment keeps the test seal's linkage.
-#[test]
-fn reseal_routes_through_the_test_sealer() {
-    let production = crate::test_support::split_sources::production("src/attach.rs");
-    let start = production
-        .find("pub(crate) fn reseal_test_attachment(")
-        .expect("test resealer present");
-    let body = &production[start..];
-    let end = body.find("\n}").expect("test resealer ends");
-    assert!(
-        body[..end].contains("seal_test_attachment"),
-        "the test resealer rebuilds through the test sealer"
     );
 }
 

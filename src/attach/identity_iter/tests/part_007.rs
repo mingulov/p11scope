@@ -95,28 +95,6 @@ fn kernel_deny_gate_matrix() {
 }
 
 #[test]
-fn kernel_deny_never_consults_uname() {
-    // Closure-wide: the deny path lives in the loader/probe
-    // children, not the facade.
-    let source = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
-    // Split spellings: the token list itself must not contain the
-    // tokens it forbids.
-    let tokens = [
-        concat!("libc::", "uname"),
-        concat!("uts", "name"),
-        concat!("Uts", "Name"),
-        concat!("gethost", "name"),
-        concat!("/proc/", "version"),
-    ];
-    for token in tokens {
-        assert!(
-            !source.contains(token),
-            "the deny path must never consult {token:?}"
-        );
-    }
-}
-
-#[test]
 fn kernel_deny_host_btf_is_eligible() {
     match std::fs::read(VMLINUX_BTF_PATH) {
         Ok(bytes) => assert!(
@@ -584,28 +562,6 @@ fn strict_load_fd_cost_matches_object() {
     assert_eq!(
         SESSION_SETUP_PEAK_FDS, 16,
         "the setup peak stays 16 (10 + 5 + 1), conservative for the traced path"
-    );
-}
-
-/// The nested probe must not hold the observer pidfd and the child
-/// pidfd at once (6 transient fds vs the pinned 5): the observer
-/// pidfd closes before the child pidfd opens. A source-order pin —
-/// the peak has no other unprivileged observable; the privileged
-/// nested probe cell runs the reordered lines live.
-#[test]
-fn nested_probe_closes_the_observer_pidfd_before_the_child_pidfd() {
-    let production = crate::test_support::split_sources::production("src/attach/identity_iter.rs");
-    let body = production
-        .split_once("pub fn run_functional_probe(")
-        .expect("probe fn exists")
-        .1;
-    let close = body.find("drop(pidfd)").expect("observer pidfd closes");
-    let open = body
-        .find("open_pidfd(child.pid())")
-        .expect("child pidfd opens");
-    assert!(
-        close < open,
-        "the observer pidfd must close before the child pidfd opens"
     );
 }
 

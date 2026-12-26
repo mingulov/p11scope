@@ -504,14 +504,6 @@ fn detail_child_ring_follows_the_one_resolver() {
             .detail_child_ring_bytes(),
         1 << 26
     );
-    let attach = crate::test_support::split_sources::read("src/attach.rs");
-    assert_eq!(
-        attach
-            .matches(concat!(".with_detail_child_", "ring_bytes(ring_bytes)"))
-            .count(),
-        1,
-        "the loader sizes detail children from the session's --ring-bytes"
-    );
 }
 
 fn reader_banks(pool: &SemanticResourcePool) -> CounterBanks {

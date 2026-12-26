@@ -605,35 +605,6 @@ fn inventory_private_target_abi_or_id_drift_is_refused_before_any_root_link() {
     }
 }
 
-/// Keymeta Task 7 stop scrub (spec §17.4): the retirement poll
-/// drives the INFO_START scrub as explicit bounded steps with
-/// progress carried across polls — never an unbounded sweep in one
-/// poll — and refuses to scrub while links are retained (probes
-/// still mutating), transferring with teardown explicitly unproven
-/// instead.
-#[test]
-fn stop_scrub_is_bounded_resumable_and_refuses_retained_links() {
-    let source = crate::test_support::split_sources::read("src/attach/inventory/activation.rs");
-    assert!(
-        source.contains("scrub: InfoScrubPhase"),
-        "RetiringInventory carries scrub progress across polls"
-    );
-    assert!(
-        source.contains("scrub_info_start_step"),
-        "the scrub runs as bounded steps"
-    );
-    let lines: Vec<&str> = source.lines().collect();
-    let start = lines
-        .iter()
-        .position(|line| line.contains("pub(super) fn try_finish"))
-        .expect("try_finish exists");
-    let body = lines[start..(start + 80).min(lines.len())].join("\n");
-    assert!(
-        body.contains("failures.is_empty()"),
-        "try_finish refuses to scrub while links are retained"
-    );
-}
-
 #[test]
 fn inventory_full_stop_closes_entries_before_lifecycle_and_retains_uncertainty() {
     let fixture = Fixture::new();

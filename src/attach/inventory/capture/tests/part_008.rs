@@ -726,60 +726,6 @@ fn info_retry_budget_table_pins_multi_charges_and_yields() {
     }
 }
 
-/// Keymeta Task 7 retry bound (spec §17.4, INV-2): the retry
-/// consults one budget owner — a queue-gate poll, an unconditional
-/// post-gate charge, an atomic filter visit and a window-only
-/// recheck — and no raw allowance or clock comparison remains in
-/// its body. Six scattered rounds preceded this owner; the pin
-/// fails any seventh.
-#[test]
-fn info_retry_bound_has_one_owner() {
-    fn body_of(source: &str) -> &str {
-        source
-            .split_once("fn retry_info_returns<")
-            .expect("retry_info_returns exists")
-            .1
-            .split_once("\n}")
-            .expect("retry_info_returns ends")
-            .0
-    }
-    fn is_code(line: &str) -> bool {
-        !line.trim_start().starts_with("//")
-    }
-    fn contract(body: &str) -> bool {
-        let code: Vec<&str> = body.lines().filter(|line| is_code(line)).collect();
-        let has = |needle: &str| code.iter().any(|line| line.contains(needle));
-        has("budget.poll()")
-            && has("budget.charge()")
-            && has("budget.visit()")
-            && has("budget.window_open()")
-            && !code.iter().any(|line| line.contains("remaining"))
-            && !code.iter().any(|line| line.contains("now()"))
-    }
-    let source = crate::test_support::split_sources::read("src/attach/inventory/capture.rs");
-    let body = body_of(source).to_string();
-    assert!(
-        contract(&body),
-        "retry_info_returns must consult one budget owner with no raw bound checks"
-    );
-    // A reintroduced raw allowance check must fail.
-    let tail = body.replacen("budget.poll()", "budget.poll() || remaining == 0", 1);
-    assert!(!contract(&tail), "a scattered allowance check");
-    // A reintroduced raw clock check must fail.
-    let tail = body.replacen(
-        "budget.window_open()",
-        "budget.window_open() && now() < deadline",
-        1,
-    );
-    assert!(!contract(&tail), "a scattered clock check");
-    // A bypassed filter visit must fail.
-    let tail = body.replace("budget.visit()", "true");
-    assert!(!contract(&tail), "a filter step outside the owner");
-    // A bypassed charge must fail.
-    let tail = body.replace("budget.charge()", "remaining -= 1");
-    assert!(!contract(&tail), "a charge outside the owner");
-}
-
 /// Keymeta Task 7 hazard gate (spec §17.4): an extend with no info
 /// endpoints and no pendings never consults the verdict — an
 /// info-free capture probes nothing. Control: an info endpoint

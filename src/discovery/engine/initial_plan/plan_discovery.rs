@@ -49,7 +49,16 @@ pub(in crate::discovery::engine) fn discover_plan(
         ) {
             Ok(witness) => Some(witness),
             Err(reason) => {
-                eprintln!("p11scope: pre-arm witness unavailable: {}", reason.class());
+                // "ftrace" alone reads as "switch ftrace on": say which of
+                // the two it is, off or not readable.
+                let detail = match &reason {
+                    crate::attach::prearm_witness::Unavailable::Ftrace(why) => format!(" ({why})"),
+                    _ => String::new(),
+                };
+                eprintln!(
+                    "p11scope: pre-arm witness unavailable: {}{detail}",
+                    reason.class()
+                );
                 None
             }
         }

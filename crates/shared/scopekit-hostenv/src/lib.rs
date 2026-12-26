@@ -3,7 +3,7 @@
 //!
 //! The observer's own environment: file-descriptor limits and counts,
 //! reserve leases, effective capability bits, the user namespace the
-//! observer runs in, the observer's own security label, and glibc
+//! observer runs in, facts about the running kernel, the observer's own security label, and glibc
 //! allocator tuning.
 //!
 //! Live mechanism for the host-environment parts of `src/fd_budget.rs`,
@@ -23,6 +23,7 @@
 pub mod allocator;
 pub mod caps;
 pub mod fd;
+pub mod kernel;
 pub mod label;
 pub mod lease;
 pub mod userns;

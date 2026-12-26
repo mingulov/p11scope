@@ -238,7 +238,7 @@ fn document(
         None,
     );
     evidence.settle_terminal();
-    let kernel_release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
+    let kernel_release = scopekit_hostenv::kernel::release()?;
     let output = render::profile_json(
         &reports,
         render::VersionedEvidence::wrap(&evidence),
@@ -246,7 +246,7 @@ fn document(
         &render::CaptureMeta {
             started: &fmt_rfc3339(started),
             ended: &fmt_rfc3339(SystemTime::now()),
-            kernel: kernel_release.trim(),
+            kernel: &kernel_release,
             policy: session.capture_policy(),
             scope: scope.kind(),
             caller: None,

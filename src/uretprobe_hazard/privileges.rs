@@ -77,7 +77,7 @@ impl PrivilegeFacts {
             cap_eff,
             std::fs::read_link("/proc/self/ns/user")
                 .map(|link| link.to_string_lossy().into_owned()),
-            std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid"),
+            scopekit_hostenv::kernel::perf_event_paranoid(),
         );
         facts.container = crate::caps::running_in_container();
         facts

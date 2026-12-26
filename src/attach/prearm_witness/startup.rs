@@ -9,7 +9,7 @@ use scopekit_identity::Stamp;
 pub(crate) fn gate_startup(
     paths_len: usize,
     pidns_initial: bool,
-    ftrace_enabled: Option<String>,
+    ftrace_enabled: std::io::Result<String>,
     lto_refusal: Option<String>,
 ) -> Result<(), Unavailable> {
     if !(1..=64).contains(&paths_len) {
@@ -20,13 +20,14 @@ pub(crate) fn gate_startup(
             "witness needs the initial PID namespace".into(),
         ));
     }
-    match ftrace_enabled.as_deref().map(str::trim) {
-        Some("1") => {}
-        _ => {
+    match ftrace_enabled {
+        Ok(switch) if scopekit_hostenv::kernel::ftrace_on(&switch) => {}
+        Ok(_) => {
             return Err(Unavailable::Ftrace(
                 "witness needs /proc/sys/kernel/ftrace_enabled = 1".into(),
             ));
         }
+        Err(error) => return Err(Unavailable::Ftrace(error.to_string())),
     }
     if let Some(reason) = lto_refusal {
         return Err(Unavailable::Lto(reason));
@@ -80,7 +81,7 @@ impl<B: FinalizeBackend> StartupWitness<B> {
             return None;
         }
         let walk_started_ns = crate::attach::monotonic_ns().unwrap_or(0);
-        let ftrace = std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled").ok();
+        let ftrace = scopekit_hostenv::kernel::ftrace_enabled().ok();
         let verdicts = finalize_with(&mut self.backend, self.files.len(), ftrace);
         let slots = verdicts
             .into_iter()
@@ -504,7 +505,7 @@ pub(crate) fn start(
     pidns_initial: bool,
     budget: &mut crate::discovery::scan::CaptureWorkBudget,
 ) -> Result<StartupWitness<LiveBackend>, Unavailable> {
-    let ftrace = std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled").ok();
+    let ftrace = scopekit_hostenv::kernel::ftrace_enabled();
     let lto = super::super::instance::lto_refusal();
     gate_startup(paths.len(), pidns_initial, ftrace, lto)?;
     let (scope_kind, target_tgid, cgroup_id, need_migrate) = match scope {

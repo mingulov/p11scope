@@ -341,7 +341,7 @@ impl InstanceTracking {
             validate_hook_health_with(
                 tracking.links.len(),
                 Some(&expected),
-                || Ok(std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled")?),
+                || Ok(scopekit_hostenv::kernel::ftrace_enabled()?),
                 || tracking.hook_stats(ebpf),
             )
         });
@@ -423,7 +423,7 @@ impl InstanceTracking {
             self.refused.is_none(),
             self.links.len(),
             &self.program_ids,
-            || Ok(std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled")?),
+            || Ok(scopekit_hostenv::kernel::ftrace_enabled()?),
             || self.hook_stats(ebpf),
             || {
                 let maps = InstanceMaps { ebpf };
@@ -464,7 +464,7 @@ impl InstanceTracking {
             &self.program_ids,
             &self.active_program_names(),
             walk,
-            || Ok(std::fs::read_to_string("/proc/sys/kernel/ftrace_enabled")?),
+            || Ok(scopekit_hostenv::kernel::ftrace_enabled()?),
             |name| {
                 let fd = ebpf
                     .program(name)

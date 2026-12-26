@@ -336,37 +336,43 @@ fn resolver_refuses_wrong_shape_for_each_target() {
 }
 
 #[test]
+fn startup_gate_does_not_advise_ftrace_when_the_switch_cannot_be_read() {
+    use super::{Unavailable, gate_startup};
+    let unreadable = std::io::Error::other("cannot read the switch");
+    let Unavailable::Ftrace(why) = gate_startup(1, true, Err(unreadable), None).unwrap_err() else {
+        panic!("not an ftrace refusal");
+    };
+    assert_eq!(why, "cannot read the switch");
+}
+
+#[test]
 fn startup_gates_cover_lto_ftrace_pidns_and_file_count() {
     use super::{Unavailable, gate_startup};
     // Clean: 1 file, initial pidns, ftrace 1, no LTO.
-    gate_startup(1, true, Some("1\n".into()), None).unwrap();
-    gate_startup(64, true, Some("1".into()), None).unwrap();
+    gate_startup(1, true, Ok("1\n".into()), None).unwrap();
+    gate_startup(64, true, Ok("1".into()), None).unwrap();
     // LTO.
     assert_eq!(
-        gate_startup(1, true, Some("1".into()), Some("LTO".into())).unwrap_err(),
+        gate_startup(1, true, Ok("1".into()), Some("LTO".into())).unwrap_err(),
         Unavailable::Lto("LTO".into())
     );
-    // ftrace 0 or unreadable.
+    // ftrace 0.
     assert!(matches!(
-        gate_startup(1, true, Some("0\n".into()), None).unwrap_err(),
-        Unavailable::Ftrace(_)
-    ));
-    assert!(matches!(
-        gate_startup(1, true, None, None).unwrap_err(),
+        gate_startup(1, true, Ok("0\n".into()), None).unwrap_err(),
         Unavailable::Ftrace(_)
     ));
     // Nested/unknown pidns.
     assert!(matches!(
-        gate_startup(1, false, Some("1".into()), None).unwrap_err(),
+        gate_startup(1, false, Ok("1".into()), None).unwrap_err(),
         Unavailable::Pidns(_)
     ));
     // 65 paths.
     assert_eq!(
-        gate_startup(65, true, Some("1".into()), None).unwrap_err(),
+        gate_startup(65, true, Ok("1".into()), None).unwrap_err(),
         Unavailable::TooManyFiles
     );
     assert_eq!(
-        gate_startup(0, true, Some("1".into()), None).unwrap_err(),
+        gate_startup(0, true, Ok("1".into()), None).unwrap_err(),
         Unavailable::TooManyFiles
     );
 }

@@ -95,7 +95,7 @@ pub(super) fn check_hook_links(link_count: usize) -> Result<()> {
 /// The ftrace switch the hooks need is on.
 pub(super) fn check_ftrace(enabled: &str) -> Result<()> {
     ensure!(
-        enabled.trim() == "1",
+        scopekit_hostenv::kernel::ftrace_on(enabled),
         "ftrace must be enabled for image continuity"
     );
     Ok(())

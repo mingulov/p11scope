@@ -271,9 +271,7 @@ pub(in crate::attach) fn lto_refusal() -> Option<String> {
 /// [`lto_refusal`] with its typed cause (the instance-hook preparation
 /// records the cause; the startup witness keeps the text).
 pub(in crate::attach) fn lto_verdict() -> Option<LtoRefusal> {
-    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|release| release.trim().to_owned())
-        .unwrap_or_default();
+    let release = scopekit_hostenv::kernel::release().unwrap_or_default();
     if release.is_empty() {
         return Some(LtoRefusal {
             cause: InstanceHooksCause::ReleaseUnreadable,

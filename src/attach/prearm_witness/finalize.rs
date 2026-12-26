@@ -241,7 +241,10 @@ pub(crate) fn finalize_with<B: FinalizeBackend>(
     if state.migrations != 0 {
         return keep_all(KeepReason::Migration);
     }
-    if ftrace_enabled.as_deref().map(str::trim) != Some("1") {
+    if !ftrace_enabled
+        .as_deref()
+        .is_some_and(scopekit_hostenv::kernel::ftrace_on)
+    {
         return keep_all(KeepReason::Ftrace);
     }
     for program in [

@@ -129,13 +129,10 @@ pub(crate) fn parse_major_minor(release: &str) -> Option<(u32, u32)> {
 
 pub(super) fn kernel_release_check() -> Check {
     let name = "kernel release".to_string();
-    let status = match std::fs::read_to_string("/proc/sys/kernel/osrelease") {
-        Ok(raw) => {
-            let release = raw.trim().to_string();
-            Status::Ok(format!(
-                "{release} (informational; live support is capability-tested)"
-            ))
-        }
+    let status = match scopekit_hostenv::kernel::release() {
+        Ok(release) => Status::Ok(format!(
+            "{release} (informational; live support is capability-tested)"
+        )),
         Err(e) => Status::Warn(format!("/proc/sys/kernel/osrelease: {e}")),
     };
     Check { name, status }
@@ -245,7 +242,7 @@ pub(super) fn paranoid_check(
     multi_capable: bool,
     init_user_ns: Option<bool>,
 ) -> Check {
-    let read = std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid");
+    let read = scopekit_hostenv::kernel::perf_event_paranoid();
     Check {
         name: "kernel.perf_event_paranoid".to_string(),
         status: if init_user_ns == Some(false) {

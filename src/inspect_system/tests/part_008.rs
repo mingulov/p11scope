@@ -561,7 +561,7 @@ fn deep_scan_progress_summary_starts_past_full_detail() {
     assert!(super::deep_scan_progress_visible(0, 129));
 }
 
-/// 1.12: a library walked only in part reads "partial" in system
+/// A library walked only in part reads "partial" in system
 /// inspect too, like pid inspect does, even with no skips.
 #[test]
 fn system_inspect_partial_walk_downgrades_coverage_to_partial() {

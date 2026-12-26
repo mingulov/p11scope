@@ -161,7 +161,7 @@ pub(super) fn convert_snapshot(value: &Value, limits: InputLimits) -> Result<Sna
         crate::render::render_found_schema(&schema),
         diff_schema_remedy(&schema),
     );
-    super::count_inventory_rows(value, limits)?;
+    super::count_rows(value, limits)?;
     let mut caller_ids = BTreeMap::new();
     let mut callers = Vec::new();
     for (i, v) in root.array("callers")?.iter().enumerate() {

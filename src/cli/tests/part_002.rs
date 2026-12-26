@@ -133,7 +133,7 @@
         }
     }
 
-    /// 2.40: the missing-scope refusal uses one wording on every
+    /// The missing-scope refusal uses one wording on every
     /// scoped command, from the one scope resolver.
     #[test]
     fn missing_scope_uses_one_wording_on_every_scoped_command() {

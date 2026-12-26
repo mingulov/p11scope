@@ -41,7 +41,7 @@ coverage, or inactivity. Clock/start-time units retain their original values.
 | Resource | Maximum per input |
 | --- | ---: |
 | Bytes actually read | 64 MiB (67,108,864) |
-| Combined caller + module + edge + gap rows | 250,000 |
+| Rows of all arrays together, nested ones included | 250,000 |
 | Decoded UTF-8 bytes per string or object key | 16,384 |
 | JSON nesting depth | 64 |
 | JSON values plus object keys | 2,000,000 |

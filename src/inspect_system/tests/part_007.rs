@@ -660,7 +660,7 @@ fn text_keeps_capacity_closure_refusal_verbatim() {
     );
 }
 
-/// 1.27: partial and refused text lines use the plain sentence, never
+/// Partial and refused text lines use the plain sentence, never
 /// the JSON note. JSON keeps the note verbatim.
 #[test]
 fn text_admission_lines_use_the_plain_sentence_not_the_json_note() {

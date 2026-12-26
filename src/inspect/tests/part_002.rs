@@ -480,7 +480,7 @@ fn concise_module_without_tables_reads_unscanned() {
 
 /// F6: a `known_prefix` walk (newer functions unknown) downgrades
 /// coverage to partial, even with no skips.
-/// 2.39: an interface name with a non-ASCII letter prints as it is,
+/// An interface name with a non-ASCII letter prints as it is,
 /// like every other text view — never as escape codes.
 #[test]
 fn interface_line_prints_non_ascii_names_as_they_are() {

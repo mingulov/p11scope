@@ -25,7 +25,7 @@ fn byte_and_row_bounds_include_exact_boundary() {
     );
 }
 
-/// 1.20: rows p11scope itself writes count in both offline readers.
+/// Rows p11scope itself writes count in both offline readers.
 /// A file cbom refuses for its size must not pass diff: instances and
 /// semantic edges share the one row bound through the common count.
 #[test]

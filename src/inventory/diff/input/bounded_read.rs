@@ -81,100 +81,53 @@ pub(crate) fn read_bounded_value(path: &Path, limits: InputLimits) -> Result<(Va
         parse_bounded_value(&bytes, limits).map_err(|e| anyhow::anyhow!("{}: {e:#}", context()))?;
     Ok((value, source))
 }
-/// The converted row arrays of a `p11scope/inventory/v1` document under
-/// the one shared per-input row bound. Both offline readers (diff and
-/// cbom) refuse above the same count, so a file one of them reads is
-/// never refused by the other for its size. The count covers every row
-/// array p11scope itself writes — callers, modules, edges, instances,
-/// semantic edges, gaps, nested mechanism rows, folded aggregates and
-/// the key and provider sections — while unknown additive subtrees stay
-/// bounded by the parse, never converted. Each reader's row strictness
-/// stays its own: diff refuses malformed rows, cbom counts them as
-/// unknowns. Genuine files stay under the bound through the capture's
-/// own per-section caps (instances and semantic edges saturate at a few
-/// thousand rows each).
-pub(crate) fn count_inventory_rows(value: &Value, limits: InputLimits) -> Result<()> {
-    let mut rows = 0usize;
-    let mut add = |count: usize| -> Result<()> {
-        rows = rows
-            .checked_add(count)
-            .context("inventory row limit overflow")?;
-        Ok(())
+/// Refuses a document with more rows than `limits` allows: the rows of all
+/// arrays that p11scope writes, nested ones included. One count for `diff` and
+/// `cbom`, so that a file one of them reads is not too large for the other.
+pub(crate) fn count_rows(value: &Value, limits: InputLimits) -> Result<()> {
+    fn rows_in(parent: Option<&Value>, keys: &[&str]) -> usize {
+        keys.iter()
+            .filter_map(|key| parent?.get(key)?.as_array())
+            .map(Vec::len)
+            .sum()
+    }
+    let each = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
     };
-    for key in [
+    let top = [
         "callers",
         "modules",
         "edges",
-        "instances",
         "semantic_edges",
+        "instances",
+        "mechanisms",
         "gaps",
-    ] {
-        add(value
-            .get(key)
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0))?;
-    }
-    for edge in value
-        .get("edges")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .chain(
-            value
-                .get("semantic_edges")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten(),
-        )
-    {
-        add(edge
-            .get("mechanisms")
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0))?;
-    }
-    // Folded rows convert like live rows, so they count the same way.
-    for module in value
-        .get("modules")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(departed) = module.get("departed_use") else {
-            continue;
-        };
-        for key in ["identities", "mechanisms", "folded_instances"] {
-            add(departed
-                .get(key)
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0))?;
-        }
-    }
-    if let Some(section) = value.get("object_observations") {
-        for key in [
-            "sessions",
-            "objects",
-            "key_operations",
-            "unknown_key_operations",
-        ] {
-            add(section
-                .get(key)
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0))?;
-        }
-    }
-    if let Some(section) = value.get("provider_observations") {
-        for key in ["tokens", "mechanisms"] {
-            add(section
-                .get(key)
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0))?;
-        }
-    }
+        "functions",
+    ];
+    let folded = ["identities", "mechanisms", "folded_instances"];
+    let keys = [
+        "sessions",
+        "objects",
+        "key_operations",
+        "unknown_key_operations",
+    ];
+    let rows = rows_in(Some(value), &top)
+        + each("edges")
+            .chain(each("semantic_edges"))
+            .map(|edge| rows_in(Some(edge), &["mechanisms"]))
+            .sum::<usize>()
+        + each("modules")
+            .map(|module| rows_in(module.get("departed_use"), &folded))
+            .sum::<usize>()
+        + rows_in(value.get("object_observations"), &keys)
+        + rows_in(
+            value.get("provider_observations"),
+            &["tokens", "mechanisms"],
+        );
     ensure!(
         rows <= limits.rows,
         "inventory row limit exceeded ({})",

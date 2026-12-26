@@ -371,7 +371,7 @@
 
     #[test]
     fn dash_prefixed_output_path_is_refused_with_a_clear_message() {
-        // 1.19: `profile -o --quiet` must not write a file named
+        // `profile -o --quiet` must not write a file named
         // `--quiet`; `-` alone stays what it is, and `./--quiet`
         // still works.
         for argv in [

@@ -134,6 +134,23 @@ pub(super) fn standard_layout_core(module: &ReconciledModule, index: usize) -> b
             })
 }
 
+/// Why the arguments of a table's functions are not read when two reads of it
+/// disagree.
+pub(super) const CONTRADICTED_TABLE_REASON: &str = "two reads of the function table at one address name different functions; its calls are counted, but mechanisms and sessions are not read";
+
+/// Whether two rows are reads of one table, by address, that name different
+/// functions at one position. Nothing says which of the two is right. An empty
+/// position is no contradiction: a provider may fill its table in late.
+fn contradicts(one: &ScannedTable, other: &ScannedTable) -> bool {
+    one.address == other.address
+        && one.entries.iter().any(|entry| {
+            other.entries.iter().any(|rival| {
+                rival.name == entry.name
+                    && (rival.object, rival.file_offset) != (entry.object, entry.file_offset)
+            })
+        })
+}
+
 /// Typed-getter-export leg (controller ruling 2026-11-11 clause 1): the
 /// sole-complete leg generalized past 68 slots and past the 2.x getter
 /// exclusion. The provider exports `C_GetFunctionList` or
@@ -335,6 +352,7 @@ pub(super) fn lower_scanned_with(
     let mut surfaces = Vec::new();
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
+    let mut table_notes = Vec::new();
     let mut entries_seen = 0usize;
     for (index, table) in scanned.tables.iter().enumerate() {
         // CKF_INTERFACE_FORK_SAFE is bit 0. A table no standard interface exposes
@@ -369,10 +387,22 @@ pub(super) fn lower_scanned_with(
         // gate a stale-backed exports-disagreeing replacement would
         // authorize 68/68 semantic slots while the same replacement
         // without stale support stays count-only.
-        let semantic_eligible = table_name_authorized(&TableEvidenceScore {
-            manifest: false,
-            ..score
-        });
+        let rival = scanned
+            .tables
+            .iter()
+            .enumerate()
+            .position(|(other, rival)| other != index && contradicts(table, rival));
+        if rival.is_some_and(|other| other > index) {
+            table_notes.push(Skipped {
+                subject: scanned.path.clone(),
+                reason: CONTRADICTED_TABLE_REASON.into(),
+            });
+        }
+        let semantic_eligible = rival.is_none()
+            && table_name_authorized(&TableEvidenceScore {
+                manifest: false,
+                ..score
+            });
         // Argument-read (semantic) authority from a scan needs the
         // table's standard layout proven by scan-time evidence
         // (controller ruling 2026-11-11 clause 1): the version field
@@ -538,6 +568,7 @@ pub(super) fn lower_scanned_with(
         entries_seen,
         targets,
         skipped,
+        table_notes,
         scan_evidence: Some(ScanEvidence {
             tables: &scanned.tables,
             interfaces: &scanned.interfaces,

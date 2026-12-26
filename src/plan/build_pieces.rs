@@ -121,6 +121,8 @@ pub(super) struct Discovered<'a> {
     pub(super) entries_seen: usize,
     pub(super) targets: Vec<Target<'a>>,
     pub(super) skipped: Vec<Skipped>,
+    /// Records about a whole table, which are no table slots.
+    pub(super) table_notes: Vec<Skipped>,
     pub(super) scan_evidence: Option<ScanEvidence<'a>>,
 }
 
@@ -138,10 +140,9 @@ pub(super) struct Building {
     pub(super) module_ids: Vec<ModuleId>,
     pub(super) standard_layout_evidence: Option<&'static str>,
     pub(super) confirmed_authority: bool,
-    /// Re-proof across every contributing scan table (`None` until the
-    /// first one): a slot carries only when each table claiming it
-    /// re-proves, so one genuinely denied table vetoes the whole slot.
-    pub(super) reproven_unfinished: Option<bool>,
+    /// Whether a contributing scan table re-proves its layout but for the
+    /// unfinished scan.
+    pub(super) reproven_unfinished: bool,
 }
 
 /// Occurrence-deduped decoded counts for one merge group: a manifest

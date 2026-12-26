@@ -42,6 +42,7 @@ fn piece(
         entries_seen: targets.len() + skipped.len(),
         targets,
         skipped,
+        table_notes: Vec::new(),
         scan_evidence: None,
     }
 }

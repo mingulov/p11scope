@@ -393,6 +393,27 @@ fn acquired_legacy_extent_is_independent_of_version_and_physical_tail() {
             );
             assert_eq!(table.decoded_slot_count(), 68);
             assert_eq!(table.walk, "full", "complete typed legacy observation");
+            assert!(
+                table.extension_impossible,
+                "{word:#x}: what C_GetFunctionList returns ends at 68 functions"
+            );
+            // The same bytes from the new getter may be the start of a longer
+            // table: nothing says that they end there.
+            let mut by_interface = record;
+            by_interface.kind = DISCOVERY_KIND_INTERFACE_RETURN;
+            by_interface.name_class = DISCOVERY_NAME_EXACT_STANDARD;
+            let mut start = table.clone();
+            start.extension_impossible = false;
+            let view = ProcessView::open(module.view, std::process::id()).unwrap();
+            let opened = publication_module(
+                &view,
+                &by_interface,
+                "C_GetInterface",
+                module.key,
+                module.path.clone(),
+                start,
+            );
+            assert!(!opened.tables[0].extension_impossible, "{word:#x}");
         }
     }
 }

@@ -945,6 +945,7 @@ pub fn live_scoped_with_internal(
         s.push_str(sentence);
         s.push('\n');
     }
+    s.push_str(&counts_only_line(ev, reports));
     if verbosity == crate::cli::TextVerbosity::Verbose {
         let mut evidence_line = format!(
             "Evidence: {}/{} probes attached, {} slots ({} active), {} aliased, {} skipped, {} in-flight",

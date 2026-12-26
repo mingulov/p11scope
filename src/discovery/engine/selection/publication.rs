@@ -71,6 +71,13 @@ pub(in crate::discovery::engine) fn publication_module(
     // not prove a standard ordinal layout. Naming is scored separately.
     table.live_return = true;
     table.manifest_supported = false;
+    // The getter decides how long the table is, not its version field: what
+    // `C_GetFunctionList` returns is a `CK_FUNCTION_LIST`, 68 functions, in
+    // every PKCS#11 version. A longer one comes only through an interface.
+    // SoftHSM 2.7 labels its 68 functions "3.2".
+    if record.kind == DISCOVERY_KIND_FUNCTION_LIST_RETURN {
+        table.extension_impossible = true;
+    }
     let interfaces = match record.kind {
         DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN | DISCOVERY_KIND_INTERFACE_RETURN => {
             vec![ScannedInterface {

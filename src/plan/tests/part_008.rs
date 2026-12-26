@@ -127,6 +127,7 @@ fn discovered_for_capacity(
         entries_seen: targets.len(),
         targets,
         skipped: vec![],
+        table_notes: Vec::new(),
         scan_evidence: None,
     }
 }

@@ -2,6 +2,39 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 // The report's fields and the v3 schema's properties, both ways.
 
+/// A layer that builds its table at run time gives counts only: the report
+/// names it, and names the provider whose mechanisms and sessions it shows.
+#[test]
+fn a_provider_with_counts_only_is_named_with_the_provider_behind_it() {
+    let mut proxy = provider(1, "x", "/usr/lib64/libp11-kit.so.0");
+    proxy.tables[0].linkage = "live_return";
+    let mut backend = provider(2, "x", "/usr/lib64/pkcs11/libsofthsm2.so");
+    backend.tables[0].linkage = "exports";
+    backend.tables[0].file_offset = Some(64);
+    let idle = provider(3, "x", "/usr/lib64/opensc-pkcs11.so");
+    let mut ev = evidence();
+    ev.discovery.modules = vec![proxy, backend, idle];
+    let row = |id, authorized| {
+        let mut row = provider_row(id, 2, 0, 0);
+        row.names = vec!["C_SignInit".into()];
+        row.semantic_authorized = authorized;
+        row
+    };
+    let both = [row(1, false), row(2, true)];
+    assert_eq!(
+        counts_only_line(&ev, &both),
+        "Calls only: libp11-kit.so.0. The function table is built while the program runs, so \
+         mechanisms and sessions are not read there. The ones in this report are from \
+         libsofthsm2.so.\n"
+    );
+    let alone = counts_only_line(&ev, &both[..1]);
+    assert!(alone.ends_with("so they are unknown.\n"), "{alone}");
+    assert_eq!(counts_only_line(&ev, &both[1..]), "");
+    // A table in the file that nothing confirms has another reason.
+    let other = counts_only_line(&ev, &[row(2, false)]);
+    assert!(other.contains("libsofthsm2.so. The function table could not be confirmed"));
+}
+
 /// A capture with every optional fact present: each `Option` set and each
 /// list with one entry, so that the report writes every field it has.
 fn evidence_with_every_field() -> Evidence {

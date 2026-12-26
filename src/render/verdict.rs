@@ -579,6 +579,76 @@ pub(super) fn unattributed_provider_line(
     )
 }
 
+/// Whether a row's calls open a session or name a mechanism.
+fn report_shows_session_use(report: &SlotReport) -> bool {
+    report.calls > 0
+        && report.names.iter().any(|name| {
+            name == "C_OpenSession"
+                || crate::kinds::descriptor(name)
+                    .is_some_and(|semantics| semantics.mechanism_arg != ARG_NONE)
+        })
+}
+
+/// Names the used providers whose calls are counted only, with the reason, and
+/// says where the mechanisms and sessions of the report come from. Without it
+/// a user cannot tell such a provider from one that used none.
+pub(super) fn counts_only_line(ev: &Evidence, reports: &[SlotReport]) -> String {
+    let used = |authorized: bool| -> Vec<&DiscoveredModule> {
+        ev.discovery
+            .modules
+            .iter()
+            .filter(|module| {
+                reports.iter().any(|row| {
+                    row.module == Some(module.id)
+                        && row.semantic_authorized == authorized
+                        && report_shows_session_use(row)
+                })
+            })
+            .collect()
+    };
+    let names = |list: &[&DiscoveredModule]| {
+        let files: Vec<&str> = list
+            .iter()
+            .map(|module| module.path.rsplit('/').next().unwrap_or(&module.path))
+            .collect();
+        files.join(", ")
+    };
+    // p11-kit's proxy and `pkcs11-spy` have no table in their file.
+    let (built_at_run_time, unconfirmed): (Vec<_>, Vec<_>) =
+        used(false).into_iter().partition(|module| {
+            module
+                .tables
+                .iter()
+                .any(|table| table.linkage == "live_return" && table.file_offset.is_none())
+        });
+    let mut line = String::new();
+    for (list, reason) in [
+        (built_at_run_time, "is built while the program runs"),
+        (unconfirmed, "could not be confirmed"),
+    ] {
+        if !list.is_empty() {
+            line.push_str(&format!(
+                "Calls only: {}. The function table {reason}, so mechanisms and sessions are \
+                 not read there. ",
+                names(&list)
+            ));
+        }
+    }
+    if line.is_empty() {
+        return line;
+    }
+    let read = used(true);
+    if read.is_empty() {
+        line.push_str("No other provider with a session was seen, so they are unknown.");
+    } else {
+        line.push_str(&format!(
+            "The ones in this report are from {}.",
+            names(&read)
+        ));
+    }
+    format!("{}\n", escape_controls(&line))
+}
+
 /// One coverage line for suppressed same-provider calls: without
 /// the option a nonzero total names its exclusion (so the user learns
 /// the option exists); with it the total reads as counted separately

@@ -1640,19 +1640,28 @@ last 2 minutes. The broad inventory keeps running to the end of the
 window with exact call counts, and detailed-tracking probes stay
 attached until exit.
 
-### Calls through the p11-kit proxy can publish no mechanism names
+<a id="calls-through-the-p11-kit-proxy-can-publish-no-mechanism-names"></a>
+### Calls into p11-kit's proxy and pkcs11-spy show no mechanisms or sessions of that layer
 
-Since v0.7.0, ELF interposition under p11-kit-proxy no longer
-refuses the whole table: a `C_GetFunctionList`/`C_GetInterface`/
-`C_GetInterfaceList` slot forwarded by verified linker interposition
-keeps the standard-layout proof when the other object's own
-`.dynsym` defines the same name at that exact offset, the forwarded
-slot itself stays count-only, and own-object slots publish their
-`CKM_*` rows. Unverified forwards still refuse as before. Measured
-pre-fix: 140 proxy calls counted with 0 mechanism rows, while the
-same workload against the provider directly publishes its rows. If
-mechanism names still matter for an unverified shape, point the
-application at the provider itself instead of the proxy.
+`p11-kit-proxy.so` and `pkcs11-spy.so` build their function table in memory
+while the program runs. p11scope counts the calls through such a table but
+does not read their arguments, because no file shows how the table is laid
+out. The report names the layer after `Calls only:`. The mechanisms and
+sessions in the report are those of the provider behind it, for example
+`libsofthsm2.so`, when p11scope sees that provider. When it does not see it,
+for example because the provider runs on another machine, they are unknown.
+
+The same holds for a provider that exports `C_GetFunctionList` and none of its
+other functions, and has no PKCS#11 3.x interface: p11scope attaches to it
+before the program has asked for the table, and does not change the probes
+later. Give it a manifest with `--manifest`.
+
+In 0.8.2 and before, the mechanisms and sessions of SoftHSM 2.7 could be
+missing too: they were lost as soon as the program loaded another provider, as
+p11-kit does with the usual Fedora setup. Fixed in 0.8.3.
+
+If two reads of one function table name different functions, p11scope counts
+its calls only, and the report says so.
 
 ### `trace --system` and `profile` rate ceilings on a small VM
 

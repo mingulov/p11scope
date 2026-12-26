@@ -59,8 +59,10 @@ pub struct ScannedTable {
     /// non-executable, or anonymous non-executable memory — falls in
     /// `68..92`, refuting the 92-wide and 104-wide layouts. Executable
     /// anonymous memory and executable unusable-path mappings never set
-    /// it. Set only by `decode_candidate`; truncation,
-    /// `decode_observed_words`, and anchor recovery never set it. A
+    /// it. Set by `decode_candidate` for that, and by `publication_module`
+    /// for what `C_GetFunctionList` returned, which has no extension in any
+    /// PKCS#11 version; truncation, `decode_observed_words`, and anchor
+    /// recovery never set it. A
     /// same-address re-decode unions it like the other monotonic
     /// observation flags — a later full-extent decode that refutes
     /// nothing cannot clear an earlier proof until a complete rescan

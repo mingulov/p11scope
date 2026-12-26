@@ -420,8 +420,7 @@ impl<'a> ScanDependencies<'a> {
         // Absence of a decoded table is evidence only for the entire searched
         // provider data set; additions in B must not escape a vacuous table loop.
         if module.tables.is_empty() {
-            let data =
-                |entry: &&MapEntry| entry.permissions[0] == b'r' && entry.permissions[2] != b'x';
+            let data = |entry: &&MapEntry| entry.permissions[0] == b'r';
             let before = self.inventory.iter().copied().filter(data);
             let after = groups_b
                 .get(&module.key)

@@ -4302,7 +4302,9 @@ a silent drop.
   watch attaches can supply the table; earlier returns are not replayed.
   SoftHSM 2.6.1 on Ubuntu keeps its table in the file and needs no manifest.
 - Kernels/conditions: all kernels; any provider that builds its
-  function table at run time instead of keeping it in the file.
+  function table at run time instead of keeping it in the file. A constant
+  table that the linker put beside the code (a program with a fixed address,
+  linked with `-z noseparate-code`) is found.
 - Disclosure: the `discovery skipped` line above, which ends with the
   `p11scope-discover` command that observes the provider, and the
   0-probe attach count.

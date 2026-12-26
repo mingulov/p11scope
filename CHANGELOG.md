@@ -19,6 +19,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A program that carries its own PKCS#11 function table, has a fixed address
+  and was linked with `-z noseparate-code` showed no calls, because the table
+  lies beside the code and was not looked for there. 0.8.2 has this fault too.
 - `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
   and Rocky Linux; it refused there with "unsealed or forged release
   environment".

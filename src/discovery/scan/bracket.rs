@@ -814,12 +814,15 @@ pub(super) fn scan_view_examined_mode(
             continue;
         };
 
-        // Tables live in readable data pages: r-- (.data.rel.ro after RELRO) and rw-.
-        let data: Vec<&MapEntry> = group
-            .iter()
-            .filter(|entry| entry.permissions[0] == b'r' && entry.permissions[2] != b'x')
-            .copied()
-            .collect();
+        // Tables live in readable data pages: r-- (.data.rel.ro after RELRO)
+        // and rw-, and for some files beside the code. That comes last: it is
+        // the least likely place, and the largest.
+        let (code, mut data): (Vec<&MapEntry>, Vec<&MapEntry>) = (group.iter().copied())
+            .filter(|entry| entry.permissions[0] == b'r')
+            .partition(|entry| entry.permissions[2] == b'x');
+        if !code.is_empty() && scopekit_elf::code_may_hold_addresses(&file) {
+            data.extend(code);
+        }
         let (cursor_key, fingerprint, resumed) = match take_saved_cursor(
             view,
             budget,

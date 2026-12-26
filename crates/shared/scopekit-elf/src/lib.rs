@@ -55,7 +55,7 @@ pub(crate) use crate::elf_snapshot::parse;
 pub use crate::elf_snapshot::{
     classified_object, classified_validated_object, validated_segment_ranges,
 };
-pub use crate::interp::{is_program_file, read_bounded_interpreter};
+pub use crate::interp::{code_may_hold_addresses, is_program_file, read_bounded_interpreter};
 pub use crate::loader_filled::{
     FileMapping, LoadedSegments, LoaderFilledError, LoaderFilledSpan, read_file_filled,
     read_loaded_segments, read_loader_filled,

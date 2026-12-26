@@ -149,6 +149,23 @@ pub fn is_program_file(file: &std::fs::File) -> Result<bool, String> {
     Ok(marked || !tags.contains_key(&(elf::DT_SONAME as u64)))
 }
 
+/// Whether words of the file's code segment can be addresses: the file is
+/// linked for one fixed address, or its loader writes into code (text
+/// relocations). A linker that puts constants beside the code (older ones,
+/// `-z noseparate-code`, the default on aarch64) leaves tables of such files
+/// there. In any other file a word with an address is relocated, so it lies in
+/// writable data.
+pub fn code_may_hold_addresses(file: &std::fs::File) -> bool {
+    let mut kind = [0u8; 2];
+    if read_exact_at(file, &mut kind, 16).is_ok() && le_u16(&kind) == elf::ET_EXEC {
+        return true;
+    }
+    crate::loader_filled::dynamic_tags(file).is_ok_and(|tags| {
+        let flags = tags.get(&(elf::DT_FLAGS as u64)).copied().unwrap_or(0);
+        tags.contains_key(&(elf::DT_TEXTREL as u64)) || flags & u64::from(elf::DF_TEXTREL) != 0
+    })
+}
+
 /// Little-endian fields of exactly-sized slices.
 fn le_u16(bytes: &[u8]) -> u16 {
     u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))

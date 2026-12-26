@@ -164,7 +164,10 @@ impl Session {
         objects: &PinnedObjects,
         ended: &BTreeSet<crate::plan::AttachKey>,
     ) -> Result<()> {
-        if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
+        if !objects
+            .check_unchanged_in_time()
+            .map_err(anyhow::Error::msg)?
+        {
             return Err(PinnedProviderChanged.into());
         }
         let targets: Vec<_> = plan
@@ -174,7 +177,10 @@ impl Session {
             .cloned()
             .collect();
         let _ = self.attach_targets(&targets, objects, ended)?;
-        if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
+        if !objects
+            .check_unchanged_in_time()
+            .map_err(anyhow::Error::msg)?
+        {
             return Err(PinnedProviderChangedWhileAttaching.into());
         }
         Ok(())

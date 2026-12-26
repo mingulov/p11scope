@@ -131,23 +131,23 @@ impl AttestedSemanticLane {
         slot: u32,
         module: &'a ModuleKey,
     ) -> Result<CurrentProviderSubject<'a>, SemanticRefusal> {
+        let endpoint = receipt.endpoint();
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
             test.validate_attachment(&self.subset)?;
         } else {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
             live.session
-                .validate_semantic_set(&live.attached)
+                .validate_semantic_provider(&live.attached, endpoint.object)
                 .map_err(|_| SemanticRefusal::Attachment(AttachmentSite::AdmissionRevalidate))?;
         }
         #[cfg(not(test))]
         {
             let live = self.live.as_ref().ok_or(SemanticRefusal::Unavailable)?;
             live.session
-                .validate_semantic_set(&live.attached)
+                .validate_semantic_provider(&live.attached, endpoint.object)
                 .map_err(|_| SemanticRefusal::Attachment(AttachmentSite::AdmissionRevalidate))?;
         }
-        let endpoint = receipt.endpoint();
         if receipt.domain() != self.domain
             || !Arc::ptr_eq(receipt.original_pin(), effective)
             || !self.subset.proves_provider_module(endpoint.object, module)

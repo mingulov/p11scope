@@ -601,7 +601,7 @@ fn changed_pin_raise_sites_are_typed() {
             "{label}: the post-attach check is typed"
         );
         assert_eq!(
-            body.matches("check_unchanged()").count(),
+            body.matches("check_unchanged_in_time()").count(),
             2,
             "{label}: exactly the two checks above"
         );

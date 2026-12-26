@@ -277,55 +277,69 @@ pub(super) fn note_retry_skipped_on_stop(
     coordinator.note_scope_gap(subject.into(), detail);
 }
 
-/// Outcome of the sizes-off journal retry: a seated lane, a second
-/// refusal (the ordinary retry still follows), or a latched stop.
-/// The lane rides boxed: it dwarfs the other variants.
-pub(super) enum RetryWithoutSizes {
+/// Outcome of one lane start. The lane rides boxed: it dwarfs the others.
+pub(super) enum StartOutcome {
     Sealed(Box<crate::inventory_semantics::AttestedSemanticLane>),
+    /// Refused for another reason than a changed provider file.
     Refused(crate::inventory_semantics::SemanticRefusal),
+    /// No provider to start over. `left_out`: the last of them went because
+    /// its file changed.
+    NoSubset {
+        refusals: Vec<crate::inventory_semantics::SemanticRefusal>,
+        left_out: bool,
+    },
+    /// A stop latched before the start.
     Stopped,
 }
 
-/// Retry one refused sizes-on journal start without sizes: re-mint
-/// (the refused start consumed its subsets) and seal the journal
-/// with `key_sizes: false`. A refused re-mint refuses with its first
-/// code (the mint already disclosed its subset gaps), so the
-/// ordinary retry still follows; a stop latching during the re-mint
-/// ends the startup with no new work. The caller checks the stop
-/// immediately before this retry.
-pub(super) fn retry_journal_without_sizes(
+/// Mint and start one lane (journal, journal without sizes, or ordinary). A
+/// provider file that changed after it was pinned refuses the start of all, so
+/// the start is tried again without that provider. It ends: each new try is
+/// without one more of the providers this start began with, and what comes or
+/// changes meanwhile belongs to a later one. The mint gaps are recorded once.
+pub(super) fn seal_start_unchanged(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     scope: &Scope,
     backend: crate::attach::BackendSelection,
     scan_subset: bool,
+    record_gaps: bool,
+    journal: Option<&crate::attach::journal::JournalSpec>,
     stopped: &dyn Fn() -> bool,
-) -> RetryWithoutSizes {
-    let (attach_subset, convert_subset) =
-        match seal_mint_start_subsets(coordinator, scan_subset, false) {
-            Ok(pair) => pair,
-            Err(refusals) => {
-                return RetryWithoutSizes::Refused(
-                    refusals
-                        .into_iter()
-                        .next()
-                        .unwrap_or(crate::inventory_semantics::SemanticRefusal::Unavailable),
-                );
-            }
+) -> StartOutcome {
+    let mut left_out = false;
+    loop {
+        let (attach_subset, convert_subset) =
+            match seal_mint_start_subsets(coordinator, scan_subset, record_gaps && !left_out) {
+                Ok(pair) => pair,
+                Err(refusals) => return StartOutcome::NoSubset { refusals, left_out },
+            };
+        // The mints above are slow: recheck before the start.
+        if stopped() {
+            return StartOutcome::Stopped;
+        }
+        let (started, refused_lines) =
+            crate::inventory_semantics::collect_start_refused_lines(|| {
+                seal_start_live(
+                    attach_subset,
+                    convert_subset,
+                    scope,
+                    backend,
+                    journal,
+                    stopped,
+                )
+            });
+        let refusal = match started {
+            Ok(lane) => return StartOutcome::Sealed(Box::new(lane)),
+            Err(refusal) => refusal,
         };
-    if stopped() {
-        return RetryWithoutSizes::Stopped;
-    }
-    let spec = crate::attach::journal::JournalSpec { key_sizes: false };
-    match seal_start_live(
-        attach_subset,
-        convert_subset,
-        scope,
-        backend,
-        Some(&spec),
-        stopped,
-    ) {
-        Ok(lane) => RetryWithoutSizes::Sealed(Box::new(lane)),
-        Err(refusal) => RetryWithoutSizes::Refused(refusal),
+        if !stopped() && coordinator.leave_changed_providers_out(scan_subset) {
+            left_out = true;
+            continue;
+        }
+        for line in refused_lines {
+            crate::inventory_semantics::emit_start_refused_line(line);
+        }
+        return StartOutcome::Refused(refusal);
     }
 }
 

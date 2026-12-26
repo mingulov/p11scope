@@ -632,3 +632,37 @@ fn reseal_routes_through_the_test_sealer() {
         "the test resealer rebuilds through the test sealer"
     );
 }
+
+/// The file check of a start, which comes before anything is loaded. A
+/// deleted library has the bytes that were read, and programs go on using it:
+/// it is no changed one. One with other bytes is.
+#[test]
+fn a_start_refuses_a_rewritten_provider_and_takes_a_deleted_one() {
+    let start = |change: fn(&std::path::Path)| {
+        let (subset, dir) = SealDrainScene::attest().into_subset();
+        change(&dir.path().join("provider.so"));
+        let started = super::Session::start_on_backend(
+            subset.plan(),
+            &super::Scope::Pid(std::process::id()),
+            subset.pins(),
+            CapturePolicy::Allowlisted,
+            None,
+            None,
+            None,
+            super::AttachBackend::Singles,
+            None,
+            None,
+            None,
+            false,
+            false,
+            &crate::uretprobe_hazard::ReturnProbeAdmission::for_test(),
+        );
+        // Without root a later stage refuses.
+        started.err().map_or(String::new(), |error| format!("{error:#}"))
+    };
+    let refusal = format!("{}", super::PinnedProviderChanged);
+    let rewritten = start(|path| std::fs::write(path, b"other bytes").unwrap());
+    assert!(rewritten.contains(&refusal), "{rewritten}");
+    let deleted = start(|path| std::fs::remove_file(path).unwrap());
+    assert!(!deleted.contains(&refusal), "{deleted}");
+}

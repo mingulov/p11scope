@@ -95,3 +95,62 @@ fn unproven_site_seal_target_mismatch_names_the_site() {
         "a foreign watched target names its site"
     );
 }
+
+/// One library's file changes while the session runs: an admission of the
+/// other library goes on, one of the changed library is refused, and a new
+/// attachment over both is refused.
+#[test]
+fn a_changed_file_refuses_only_its_own_provider_in_a_running_session() {
+    let healthy = ProviderFixture::new();
+    let changing = ProviderFixture::new();
+    let mut engine = engine_for_test(Vec::new(), Vec::new(), PinnedObjects::empty());
+    let paths = [healthy.write_manifest(), changing.write_manifest()];
+    let subset = prepare_attested_subset(&mut engine, &paths)
+        .subset
+        .expect("both libraries mint");
+    let (retained, sides) = healthy.inputs(&subset);
+    let watched: BTreeMap<_, _> = subset
+        .required()
+        .keys()
+        .map(|id| (*id, subset.pins().retain_inventory_target(*id).unwrap()))
+        .collect();
+    let watched = |id: PinnedObjectId| watched.get(&id).map(|target| target.share());
+    let id_of = |fixture: &ProviderFixture| {
+        subset
+            .pins()
+            .id_for_path(&fixture.manifest.module_path)
+            .unwrap()
+    };
+    let (healthy_id, changing_id) = (id_of(&healthy), id_of(&changing));
+    let domain = crate::attach::capture::NativeDomainId::mint();
+    let receipt = seal_attached_subset_with(
+        subset,
+        domain,
+        CapturePolicy::Allowlisted,
+        Ok(crate::kinds::DESCRIPTORS.to_vec()),
+        &retained,
+        &sides,
+        watched,
+    )
+    .unwrap();
+    let judge = |judged| {
+        receipt.validate_files_with(
+            domain,
+            CapturePolicy::Allowlisted,
+            Ok(crate::kinds::DESCRIPTORS.to_vec()),
+            &retained,
+            &sides,
+            watched,
+            &BTreeSet::new(),
+            judged,
+        )
+    };
+    assert_eq!(judge(JudgedFiles::Of(changing_id)), Ok(()));
+    std::fs::write(&changing.manifest.module_path, b"other bytes").unwrap();
+    assert_eq!(judge(JudgedFiles::Of(healthy_id)), Ok(()));
+    let refused = Err(SemanticRefusal::ProviderInstanceUnproven(
+        UnprovenSite::SealPinsChanged,
+    ));
+    assert_eq!(judge(JudgedFiles::Of(changing_id)), refused);
+    assert_eq!(judge(JudgedFiles::All), refused);
+}

@@ -125,11 +125,9 @@ impl ClassicDriver<'_> {
             for line in refused_lines {
                 self.warn_start_refused_once(line);
             }
-            // Defensive: the settle peek and the start mint read one
-            // stashed scan, so an admitted provider is normally never
-            // missing from the mint (an in-place file change refuses
-            // the start instead). Should one go missing anyway, it is
-            // named, never narrowed out silently.
+            // An admitted provider whose file changed since the scan was
+            // left out of the start. It is named, never narrowed out
+            // silently.
             let missing = self.coordinator.take_scan_mint_missing();
             if let Some(lane) = started {
                 // A refused live start returns the fallback shell:
@@ -256,9 +254,8 @@ impl ClassicDriver<'_> {
             && self.scan_seal.settle.seated != SeatedLane::Inert
     }
 
-    /// Name each admitted provider the start mint did not find, so the
-    /// start never narrows silently (defensive: peek and mint read one
-    /// stashed scan, so this is normally empty). Each is marked noted,
+    /// Name each admitted provider the start went on without, so that it
+    /// never narrows silently. Each is marked noted,
     /// so a later sighting under its old identity is not named twice.
     pub(in crate::inventory) fn disclose_scan_seal_changed_before_start(
         &mut self,

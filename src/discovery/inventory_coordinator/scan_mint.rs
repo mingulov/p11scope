@@ -33,8 +33,8 @@ owned_state! {
         /// The scan seal's admission for its start mints (see
         /// `set_scan_mint_admission`); `None` mints every complete provider.
         scan_mint_admission: Option<BTreeSet<crate::discovery::identity::PinnedContentKey>>,
-        /// Admitted providers the last restricted start mint did not find
-        /// (the file changed between the settle peek and the mint).
+        /// Admitted providers the lane start goes on without: the file changed
+        /// after the settle peek.
         scan_mint_missing: BTreeSet<crate::discovery::identity::PinnedContentKey>,
     }
 }
@@ -81,7 +81,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     pub(crate) fn prepare_semantic_subset(&mut self) -> semantics::SubsetPreparation {
-        self.scan_mint.semantic_inputs.prepare(&mut self.engine)
+        let (preparation, displaced) = self
+            .scan_mint
+            .semantic_inputs
+            .prepare_start(&mut self.engine);
+        self.reclaim_displaced_pins(displaced);
+        preparation
+    }
+
+    /// After a refused lane start: leaves the providers out whose file is not
+    /// the proven one, `true` when that is a new one and the start can be tried
+    /// without it (see [`semantics::SemanticInputs::leave_changed_out`]).
+    pub(crate) fn leave_changed_providers_out(&mut self, scan_subset: bool) -> bool {
+        let mint = &mut self.scan_mint;
+        let scanned = match (scan_subset, &mint.scan_mint_sources) {
+            (false, _) => None,
+            (true, Some(sources)) => Some((sources, mint.scan_mint_admission.as_ref())),
+            (true, None) => return false,
+        };
+        let left_out = mint.semantic_inputs.leave_changed_out(scanned);
+        let grew = !left_out.is_empty();
+        if scan_subset {
+            mint.scan_mint_missing.extend(left_out);
+        }
+        grew
+    }
+
+    /// Ends a lane start: the paths of the providers it went on without.
+    pub(crate) fn take_left_out_providers(&mut self) -> BTreeSet<String> {
+        self.scan_mint.semantic_inputs.take_left_out()
     }
 
     /// Stash scan-mint sources directly (test seam for the start mint).
@@ -119,8 +147,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.scan_mint.scan_mint_admission = admitted;
     }
 
-    /// Admitted providers the last restricted start mint did not find,
-    /// taken once: the seal names them instead of narrowing silently.
+    /// Admitted providers the last start went on without, taken once: the seal names them instead of narrowing silently.
     pub(crate) fn take_scan_mint_missing(
         &mut self,
     ) -> BTreeSet<crate::discovery::identity::PinnedContentKey> {
@@ -221,7 +248,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Pins a start mint split off own opened files: they close on the
     /// reclaim worker, never on the main loop.
-    fn reclaim_displaced_pins(
+    pub(super) fn reclaim_displaced_pins(
         &mut self,
         displaced: Option<crate::discovery::identity::DisplacedPins>,
     ) {

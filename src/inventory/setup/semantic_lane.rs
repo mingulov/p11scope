@@ -423,6 +423,37 @@ pub(in crate::inventory) fn start_semantic_lane(
     scan_subset: bool,
     run_control: Option<&scopekit_cgroup::walk::CollectionControl>,
 ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
+    let lane = start_semantic_lane_over_unchanged(
+        coordinator,
+        scope,
+        backend,
+        key_operations,
+        scan_subset,
+        run_control,
+    );
+    let left_out = coordinator.take_left_out_providers();
+    // The scan seal names what it left out itself, once the lane is seated.
+    if !scan_subset {
+        let seated = match &lane {
+            Some(lane) if lane.is_live() && lane.key_tracking_linked() => SeatedLane::KeyTracking,
+            _ => SeatedLane::Ordinary,
+        };
+        for path in &left_out {
+            coordinator
+                .note_scope_gap(seated.pending_subject().into(), seated.changed_reason(path));
+        }
+    }
+    lane
+}
+
+fn start_semantic_lane_over_unchanged(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    scope: &Scope,
+    backend: crate::attach::BackendSelection,
+    key_operations: bool,
+    scan_subset: bool,
+    run_control: Option<&scopekit_cgroup::walk::CollectionControl>,
+) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
     // Late-stop admission (F1): a stop latching after hook entry
     // still forbids new capture work (the coordinator's no-new-start
     // stop contract). An already-started attempt finishes its own
@@ -461,32 +492,30 @@ pub(in crate::inventory) fn start_semantic_lane(
         // subset refusal additionally names its path's remedy (rerun
         // on the scan path, check-the-manifest when manifests were
         // supplied), since the flag asked for rows no subset can serve.
-        let (attach_subset, convert_subset) =
-            match seal_mint_start_subsets(coordinator, scan_subset, true) {
-                Ok(pair) => pair,
-                Err(refusals) => {
-                    note_key_operations_subset_refused(coordinator, &refusals, scan_subset);
-                    return None;
-                }
-            };
-        // The mints above are slow: recheck before the journal start.
-        if stopped() {
-            return None;
-        }
-        match seal_start_live(
-            attach_subset,
-            convert_subset,
+        match seal_start_unchanged(
+            coordinator,
             scope,
             backend,
+            scan_subset,
+            true,
             Some(&spec),
             &stopped,
         ) {
-            Ok(lane) => {
+            StartOutcome::NoSubset { refusals, left_out } => {
+                // Every scanned provider changed: the next pass scans anew
+                // and starts again, so nothing is unavailable yet.
+                if !(scan_subset && left_out) {
+                    note_key_operations_subset_refused(coordinator, &refusals, scan_subset);
+                }
+                return None;
+            }
+            StartOutcome::Stopped => return None,
+            StartOutcome::Sealed(lane) => {
                 note_semantic_lane_sealed(true, key_operations);
                 coordinator.note_semantic_sealed();
-                return Some(lane);
+                return Some(*lane);
             }
-            Err(journal_refusal) => {
+            StartOutcome::Refused(journal_refusal) => {
                 // The sizes-off and ordinary retries below are separate
                 // new capture attempts: a stop latching during the
                 // journal start forbids them, so neither begins; the
@@ -509,14 +538,32 @@ pub(in crate::inventory) fn start_semantic_lane(
                 let mut refusal = journal_refusal;
                 if spec.key_sizes {
                     let sizes_reason = key_operations_refusal_reason(&refusal);
-                    match retry_journal_without_sizes(
+                    let spec = crate::attach::journal::JournalSpec { key_sizes: false };
+                    let retried = seal_start_unchanged(
                         coordinator,
                         scope,
                         backend,
                         scan_subset,
+                        // Provisional: the ordinary mint that may follow
+                        // records its gaps, and a gap here would stand
+                        // beside a lane that one seats.
+                        false,
+                        Some(&spec),
                         &stopped,
-                    ) {
-                        RetryWithoutSizes::Sealed(lane) => {
+                    );
+                    let retried = match retried {
+                        StartOutcome::NoSubset { left_out: true, .. } if scan_subset => {
+                            return None;
+                        }
+                        StartOutcome::NoSubset { refusals, .. } => {
+                            StartOutcome::Refused(refusals.into_iter().next().unwrap_or(
+                                crate::inventory_semantics::SemanticRefusal::Unavailable,
+                            ))
+                        }
+                        other => other,
+                    };
+                    match retried {
+                        StartOutcome::Sealed(lane) => {
                             coordinator.note_scope_gap(
                                 "key sizes unavailable".into(),
                                 format!(
@@ -533,7 +580,7 @@ pub(in crate::inventory) fn start_semantic_lane(
                             coordinator.note_semantic_sealed();
                             return Some(*lane);
                         }
-                        RetryWithoutSizes::Refused(retry_refusal) => {
+                        StartOutcome::Refused(retry_refusal) => {
                             // The sizes failure keeps its own named
                             // gap beside the key-operations gap below.
                             // Both journal attempts refused, so the
@@ -553,7 +600,7 @@ pub(in crate::inventory) fn start_semantic_lane(
                             ));
                             refusal = retry_refusal;
                         }
-                        RetryWithoutSizes::Stopped => {
+                        StartOutcome::NoSubset { .. } | StartOutcome::Stopped => {
                             note_retry_skipped_on_stop(
                                 coordinator,
                                 true,
@@ -585,29 +632,26 @@ pub(in crate::inventory) fn start_semantic_lane(
         skip_ordinary(coordinator);
         return None;
     }
-    let Ok((attach_subset, convert_subset)) =
-        seal_mint_start_subsets(coordinator, scan_subset, true)
-    else {
-        return None;
-    };
-    if stopped() {
-        skip_ordinary(coordinator);
-        return None;
-    }
-    match seal_start_live(
-        attach_subset,
-        convert_subset,
+    match seal_start_unchanged(
+        coordinator,
         scope,
         backend,
+        scan_subset,
+        true,
         None,
         &stopped,
     ) {
-        Ok(lane) => {
+        StartOutcome::NoSubset { .. } => None,
+        StartOutcome::Stopped => {
+            skip_ordinary(coordinator);
+            None
+        }
+        StartOutcome::Sealed(lane) => {
             note_semantic_lane_sealed(false, key_operations);
             coordinator.note_semantic_sealed();
-            Some(lane)
+            Some(*lane)
         }
-        Err(refusal) => {
+        StartOutcome::Refused(refusal) => {
             // A stop latching during the start skips even the
             // fallback shell: no new work past the stop.
             if stopped() {

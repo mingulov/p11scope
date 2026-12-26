@@ -601,7 +601,7 @@ fn downgrade_outcome_uses_a_named_refusal_reason() {
 fn validate_with_accepts_a_switched_count_only_retained_slot() {
     fn body(source: &str) -> Option<&str> {
         source
-            .split_once("    pub(super) fn validate_with(")
+            .split_once("    pub(super) fn validate_files_with(")
             .map(|(_, tail)| tail)
             .and_then(|tail| tail.split_once("\n    }\n").map(|(text, _)| text))
     }
@@ -621,7 +621,7 @@ fn validate_with_accepts_a_switched_count_only_retained_slot() {
     // Full removal: the markers legitimately recur (both key
     // sides, the parameter and its use); the contract must fail
     // only when a marker is entirely absent.
-    let start = source.find("    pub(super) fn validate_with(").unwrap();
+    let start = source.find("    pub(super) fn validate_files_with(").unwrap();
     for marker in [
         "switched.contains(",
         "SlotSemantics::COUNT_ONLY",

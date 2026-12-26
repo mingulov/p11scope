@@ -185,7 +185,7 @@ impl ProviderFixture {
         )
     }
 
-    fn write_manifest(&self) -> PathBuf {
+    pub(crate) fn write_manifest(&self) -> PathBuf {
         let path = self.dir.path().join("operator-input.json");
         std::fs::write(&path, serde_json::to_vec(&self.manifest).unwrap()).unwrap();
         path

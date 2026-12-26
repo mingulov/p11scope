@@ -95,6 +95,37 @@ impl PinnedObjects {
         self.check_unchanged()
     }
 
+    /// [`Self::check_unchanged`] for hooks that are to be set now. A file that
+    /// was only deleted, renamed or touched has the same bytes, but that shows
+    /// only after it was read again, so it gets the time for it.
+    pub(crate) fn check_unchanged_in_time(&self) -> Result<bool, String> {
+        self.read_again(self.by_id.keys().copied());
+        self.check_unchanged()
+    }
+
+    /// Those of `ids` that [`Self::check_unchanged_in_time`] would refuse. A
+    /// file that cannot be looked at is one of them.
+    pub(crate) fn unproven_in_time(
+        &self,
+        ids: impl IntoIterator<Item = PinnedObjectId>,
+    ) -> BTreeSet<PinnedObjectId> {
+        let mut ids: BTreeSet<_> = ids.into_iter().collect();
+        ids.retain(|id| self.by_id.contains_key(id));
+        self.read_again(ids.iter().copied());
+        ids.retain(|id| {
+            self.changed_among([*id])
+                .map_or(true, |one| !one.is_empty())
+        });
+        ids
+    }
+
+    fn read_again(&self, ids: impl Iterator<Item = PinnedObjectId>) {
+        // The answers are kept by the files' own proofs.
+        answers_by(ids, crate::clock::now() + LAST_READING_TIME, |id, time| {
+            self.by_id[&id].ask_for(time)
+        });
+    }
+
     /// Those of `ids` that [`Self::check_unchanged`] would refuse now.
     pub(crate) fn changed_among(
         &self,

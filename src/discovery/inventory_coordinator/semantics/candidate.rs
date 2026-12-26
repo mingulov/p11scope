@@ -502,7 +502,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let object = provider_object_for_key(&accepted.pins, &key)
             .ok_or(PromotionRefusal::ManifestUnavailable)?;
         let restrict = BTreeSet::from([object]);
-        build_subset_from_accepted(&self.engine, accepted, Some(&restrict), false)
+        let (preparation, displaced) =
+            build_subset_from_accepted(&self.engine, accepted, Some(&restrict), false)
+                .with_plan_pins_only();
+        self.reclaim_displaced_pins(displaced);
+        preparation
             .subset
             .ok_or(PromotionRefusal::ManifestUnavailable)
     }

@@ -259,8 +259,37 @@ pub(in crate::attach) fn drain_linkage_from_sealed(sealed: Option<bool>) -> bool
     sealed.unwrap_or(false)
 }
 
+/// Whose files have to be the proven ones for a validation to pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::attach) enum JudgedFiles {
+    /// Every provider's: hooks are being set in all of them.
+    All,
+    /// This provider's only: a running session is asked about one of its
+    /// providers, and a changed file of another one is no answer to that.
+    Of(PinnedObjectId),
+}
+
+impl JudgedFiles {
+    fn covers(self, object: PinnedObjectId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Of(one) => one == object,
+        }
+    }
+
+    fn all_proven(self, pins: &crate::discovery::identity::PinnedObjects) -> bool {
+        match self {
+            Self::All => pins.check_unchanged_in_time() == Ok(true),
+            Self::Of(one) => pins
+                .changed_among([one])
+                .is_ok_and(|changed| changed.is_empty()),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 impl AttachedSemanticSet {
+    /// [`Self::validate_files_with`] over the files of all providers.
     pub(in crate::attach) fn validate_with(
         &self,
         domain: crate::attach::capture::NativeDomainId,
@@ -270,6 +299,29 @@ impl AttachedSemanticSet {
         owned_sides: &BTreeSet<StaticEndpoint>,
         watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
         switched: &BTreeSet<u32>,
+    ) -> std::result::Result<(), crate::inventory_semantics::SemanticRefusal> {
+        self.validate_files_with(
+            domain,
+            policy,
+            descriptors,
+            retained,
+            owned_sides,
+            watched,
+            switched,
+            JudgedFiles::All,
+        )
+    }
+
+    pub(in crate::attach) fn validate_files_with(
+        &self,
+        domain: crate::attach::capture::NativeDomainId,
+        policy: CapturePolicy,
+        descriptors: Result<Vec<SlotSemantics>>,
+        retained: &BTreeMap<u32, RetainedStaticTarget>,
+        owned_sides: &BTreeSet<StaticEndpoint>,
+        watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
+        switched: &BTreeSet<u32>,
+        judged: JudgedFiles,
     ) -> std::result::Result<(), crate::inventory_semantics::SemanticRefusal> {
         // `switched` names the slots whose `SLOT_COUNT_ONLY` cell reads
         // set: a retained slot narrowed to count-only on its live link
@@ -289,7 +341,7 @@ impl AttachedSemanticSet {
         if plan.validate_slot_index().is_err() || self.subset.required().is_empty() {
             return Err(SemanticRefusal::IncompleteProvider);
         }
-        if pins.check_unchanged() != Ok(true) {
+        if !judged.all_proven(pins) {
             return Err(SemanticRefusal::ProviderInstanceUnproven(
                 UnprovenSite::SealPinsChanged,
             ));
@@ -360,7 +412,7 @@ impl AttachedSemanticSet {
                 )?;
                 if slot.object != *provider
                     || !target.same_object_as(pins, *provider)
-                    || target.check_unchanged() != Ok(true)
+                    || judged.covers(slot.object) && target.check_unchanged() != Ok(true)
                 {
                     return Err(SemanticRefusal::ProviderInstanceUnproven(
                         UnprovenSite::SealTargetMismatch,

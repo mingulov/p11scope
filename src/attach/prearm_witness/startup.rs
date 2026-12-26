@@ -5,6 +5,7 @@
 use super::*;
 use scopekit_heldfile::{HeldError, OpenKind};
 use scopekit_identity::Stamp;
+use scopekit_identity::file::map_files::OwnPage;
 
 /// Startup gates: file count, PID namespace, ftrace, LTO (addendum §8.1).
 pub(crate) fn gate_startup(
@@ -128,15 +129,6 @@ impl<B: FinalizeBackend> StartupWitness<B> {
         }
         Some(verdict)
     }
-}
-
-/// `stat()` of one `map_files` entry while the range is still mapped.
-pub(super) fn map_file_identity(start: u64, end: u64) -> std::result::Result<(u64, u64), String> {
-    let identity = scopekit_identity::file::map_files::map_files_entry_identity(&format!(
-        "/proc/self/map_files/{start:x}-{end:x}"
-    ))
-    .map_err(|error| format!("identity of mapped range {start:x}-{end:x}: {error}"))?;
-    Ok((identity.dev.word(), identity.ino))
 }
 
 /// Whether the upper layer file is a metadata-only copy-up: the kernel
@@ -287,7 +279,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         return Err(Unavailable::TooManyFiles);
     }
     // Open each path, require a regular file, keep fd + stamp.
-    let mut opened: Vec<(std::path::PathBuf, std::os::fd::OwnedFd, Stamp)> = Vec::new();
+    let mut opened: Vec<(std::path::PathBuf, std::fs::File, Stamp)> = Vec::new();
     for path in paths {
         // The pre-open stamp: a copy-up landing between open() and the
         // open-time stamp below would leave the calibration mmap on the
@@ -321,11 +313,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
                 "witness file changed while opening".into(),
             ));
         }
-        use std::os::unix::io::{FromRawFd as _, IntoRawFd as _};
-        let raw = file.into_raw_fd();
-        // SAFETY: owned fd from an open File.
-        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
-        opened.push((path.clone(), fd, stamp));
+        opened.push((path.clone(), file, stamp));
     }
     // Inactive cfg, then attach.
     let mut cfg = PwCfg {
@@ -352,39 +340,20 @@ pub(crate) fn start_with<B: WitnessBackend>(
     // closed) without retrying per file.
     let mut mountinfo_cache: Option<Option<String>> = None;
     let mut files: Vec<WitnessFile> = Vec::new();
-    for (index, (path, fd, stamp)) in opened.into_iter().enumerate() {
-        let (dev, ino) = stamp.numbers();
+    for (index, (path, file, stamp)) in opened.into_iter().enumerate() {
+        let (_, ino) = stamp.numbers();
         cfg.calib_tid = tid;
         cfg.calib_index = index as u32;
         backend
             .write_cfg(&cfg)
             .map_err(|error| Unavailable::Calibration(format!("witness calib cfg: {error:?}")))?;
-        use std::os::unix::io::AsRawFd as _;
-        // One whole page: `map_files` names the mapping by its full extent.
-        let page = scopekit_hostenv::kernel::page_size();
-        // SAFETY: fresh private read-only mapping of an open regular file.
-        let addr = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                page,
-                libc::PROT_READ,
-                libc::MAP_PRIVATE,
-                fd.as_raw_fd(),
-                0,
-            )
-        };
-        if addr == libc::MAP_FAILED {
-            return Err(Unavailable::Calibration(
-                "witness calibration mmap failed".into(),
-            ));
-        }
-        let start = addr as u64;
+        let page = OwnPage::of(&file)
+            .map_err(|_| Unavailable::Calibration("witness calibration mmap failed".into()))?;
         // Prefer the mapped-range identity (as instance calibrate does);
         // fall back to the held fd's fstat when map_files is unreadable
         // (unprivileged unit tests; same file either way).
-        let identity = map_file_identity(start, start + page as u64).unwrap_or((dev, ino));
-        // SAFETY: exactly the mapping created above.
-        unsafe { libc::munmap(addr, page) };
+        let mapped_ino = page.mapped_file().map_or(ino, |mapped| mapped.identity.ino);
+        drop(page);
         let slot = backend
             .read_calib(index as u32)
             .map_err(|error| Unavailable::Calibration(format!("witness calib read: {error:?}")))?;
@@ -400,7 +369,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         // while the mapped-range identity carries the overlay inode,
         // so a direct mismatch falls back to backing-vs-backing
         // through the layer candidates — never fstat against maps.
-        if slot.i_ino != identity.1 {
+        if slot.i_ino != mapped_ino {
             let cached = mountinfo_cache.get_or_insert_with(|| {
                 std::fs::File::open("/proc/self/mountinfo")
                     .ok()
@@ -418,7 +387,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
             }
         }
         files.push(WitnessFile {
-            fd,
+            fd: file.into(),
             stamp,
             key: PwWatchedKey {
                 s_dev: slot.s_dev,

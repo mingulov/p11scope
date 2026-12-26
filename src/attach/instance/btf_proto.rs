@@ -7,6 +7,7 @@ use crate::attach::host_btf::decode::{
     BTF_KIND_FUNC_PROTO, BTF_KIND_INT, BTF_KIND_PTR, Types, kind, word,
 };
 use crate::bpf_maps::map_key;
+use scopekit_identity::file::map_files::OwnPage;
 
 /// Verify the actual BTF prototype rather than accepting the function name
 /// alone. This is separate from the no-LTO cross-file call coverage premise.
@@ -209,36 +210,17 @@ pub(super) fn calibrate(
         0,
     )?;
     let result = (|| -> Result<(InstanceFileKey, MappedFileIdentity)> {
-        // One whole page: `map_files` names the mapping by its full extent.
-        let page = scopekit_hostenv::kernel::page_size();
-        // SAFETY: a fresh private read-only mapping of an open regular file;
-        // it is unmapped below and never dereferenced.
-        let address = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                page,
-                libc::PROT_READ,
-                libc::MAP_PRIVATE,
-                file.as_raw_fd(),
-                0,
-            )
-        };
-        ensure!(
-            address != libc::MAP_FAILED,
-            "calibration mmap: {}",
-            std::io::Error::last_os_error()
-        );
-        let identity = map_file_identity(
-            Path::new("/proc/self/map_files"),
-            address as u64,
-            address as u64 + page as u64,
-        );
-        // SAFETY: exactly the mapping created above.
-        unsafe { libc::munmap(address, page) };
-        let identity = identity.map_err(anyhow::Error::msg)?;
+        let page = OwnPage::of(file).context("calibration mmap")?;
+        let address = page.start();
+        let identity = page
+            .mapped_file()
+            .context("identity of the calibration mapping")?
+            .identity
+            .into();
+        drop(page);
         let record = calib.get(&0, 0)?;
         ensure!(
-            record.hits == 1 && record.vm_start == address as u64,
+            record.hits == 1 && record.vm_start == address,
             "calibration hook did not record the observer mapping (hits {})",
             record.hits
         );
@@ -279,20 +261,4 @@ pub(in crate::attach) fn maps_keys_for_watch(
     raw.sort();
     raw.dedup();
     raw
-}
-
-/// `stat()` of one `map_files` entry: the identity of the file that VMA maps.
-pub(super) fn map_file_identity(
-    map_files: &Path,
-    start: u64,
-    end: u64,
-) -> std::result::Result<MappedFileIdentity, String> {
-    use std::os::unix::fs::MetadataExt;
-    let link = map_files.join(format!("{start:x}-{end:x}"));
-    let metadata = std::fs::metadata(&link)
-        .map_err(|error| format!("identity of mapped range {start:x}-{end:x}: {error}"))?;
-    Ok(MappedFileIdentity {
-        dev: metadata.dev(),
-        ino: metadata.ino(),
-    })
 }

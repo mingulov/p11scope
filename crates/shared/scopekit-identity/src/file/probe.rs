@@ -29,7 +29,6 @@ use crate::file::allowlist::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, row_shows
 use crate::file::opened::{file_system_magic, is_on};
 use scopekit_heldfile::{MAX_CONSECUTIVE_INTERRUPTED_READS, ProbeBudget};
 use scopekit_procfs::maps::{ObjectKey, parse_maps_line};
-use std::os::fd::AsRawFd as _;
 
 /// How the kernel renders one held fd in `/proc` maps.
 pub trait SelfMappingProbe {
@@ -138,25 +137,8 @@ pub fn kernel_maps_key_for(
     if !has_mappable_bytes(file) {
         return None;
     }
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    let len = usize::try_from(page).unwrap_or(4096).max(1);
-    // SAFETY: one private read-only page of a borrowed valid fd at
-    // offset 0; never PROT_EXEC; unmapped by the guard below.
-    let base = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            len,
-            libc::PROT_READ,
-            libc::MAP_PRIVATE,
-            file.as_raw_fd(),
-            0,
-        )
-    };
-    if base == libc::MAP_FAILED {
-        return None;
-    }
-    let _mapping = crate::file::map_files::ProbeMapping { base, len };
-    read_self_maps_key_for(base as u64, budget)
+    let page = crate::file::map_files::OwnPage::of(file).ok()?;
+    read_self_maps_key_for(page.start(), budget)
 }
 
 /// The kernel-rendered key for the mapping containing `addr` in this

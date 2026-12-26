@@ -247,25 +247,6 @@ impl scopekit_heldfile::ProbeBudget for RecordingProbeBudget<'_> {
     }
 }
 
-/// One private read-only probe page, unmapped on drop — the same
-/// guard the kernel probe keeps, for the padded test probe below.
-#[cfg(test)]
-struct PaddedProbeMapping {
-    base: *mut libc::c_void,
-    len: usize,
-}
-
-#[cfg(test)]
-impl Drop for PaddedProbeMapping {
-    fn drop(&mut self) {
-        // SAFETY: the padded probe mapped exactly this range with
-        // mmap, owns it exclusively, and Drop runs once.
-        unsafe {
-            libc::munmap(self.base, self.len);
-        }
-    }
-}
-
 /// A scripted overlay branch over the production budget-charged maps
 /// read: answers the overlayfs question affirmatively, mmaps one
 /// page of the held fd like the kernel probe, then runs the
@@ -295,27 +276,10 @@ impl SelfMappingProbe for PaddedOverlayProbe {
         budget: &mut dyn scopekit_heldfile::ProbeBudget,
     ) -> Option<ObjectKey> {
         use std::io::Read as _;
-        use std::os::fd::AsRawFd as _;
         if !scopekit_identity::file::probe::has_mappable_bytes(file) {
             return None;
         }
-        let len = scopekit_hostenv::kernel::page_size();
-        // SAFETY: one private read-only page of a borrowed valid fd
-        // at offset 0; never PROT_EXEC; unmapped by the guard below.
-        let base = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ,
-                libc::MAP_PRIVATE,
-                file.as_raw_fd(),
-                0,
-            )
-        };
-        if base == libc::MAP_FAILED {
-            return None;
-        }
-        let _mapping = PaddedProbeMapping { base, len };
+        let page = scopekit_identity::file::map_files::OwnPage::of(file).ok()?;
         let Ok(maps) = std::fs::read("/proc/self/maps") else {
             return None;
         };
@@ -323,7 +287,7 @@ impl SelfMappingProbe for PaddedOverlayProbe {
         let mut recording = RecordingProbeBudget::new(budget);
         let mut input = padding.as_bytes().chain(maps.as_slice());
         let answer = scopekit_identity::file::probe::read_self_maps_key_for_reader(
-            base as u64,
+            page.start(),
             &mut recording,
             &mut input,
         );

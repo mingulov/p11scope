@@ -200,79 +200,80 @@ pub fn self_mapped_file(
     if file.metadata().map_err(|e| e.to_string())?.len() == 0 {
         return Err("an empty file cannot be mapped".into());
     }
-    // SAFETY: sysconf has no preconditions.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    let len = usize::try_from(page).unwrap_or(4096).max(1);
-    // SAFETY: one private read-only page of a borrowed valid fd at offset
-    // 0; never PROT_EXEC; unmapped by the guard below.
-    let base = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            len,
-            libc::PROT_READ,
-            libc::MAP_PRIVATE,
-            file.as_raw_fd(),
-            0,
-        )
-    };
-    if base == libc::MAP_FAILED {
-        return Err(format!(
-            "mapping the held object failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let _mapping = ProbeMapping { base, len };
-    let start = base as u64;
-    let end = start + len as u64;
-    match map_files_entry_file(&format!("/proc/self/map_files/{start:x}-{end:x}")) {
-        Ok(mapped) => Ok(mapped),
-        // The kernel merged the page into a neighbouring VMA: find the
-        // VMA that contains it and stat that entry instead.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let entry = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps")
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .find(|entry| entry.start <= start && end <= entry.end)
-                .ok_or("the held object's self-mapping was not found")?;
-            let range = format!("{:x}-{:x}", entry.start, entry.end);
-            map_files_entry_file(&format!("/proc/self/map_files/{range}"))
-                .map_err(|e| format!("map_files of the held object: {e}"))
+    let page =
+        OwnPage::of(file).map_err(|error| format!("mapping the held object failed: {error}"))?;
+    page.mapped_file().map_err(|error| {
+        // Without CAP_CHECKPOINT_RESTORE (or CAP_SYS_ADMIN) the self-mapping
+        // proof is unavailable: name the capability once, then fail.
+        if matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM)) {
+            note_caps();
         }
-        Err(error) => {
-            // Without CAP_CHECKPOINT_RESTORE (or CAP_SYS_ADMIN) the
-            // self-mapping proof is unavailable: name the capability
-            // once, then fail exactly as before.
-            if matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM)) {
-                note_caps();
+        format!("map_files of the held object: {error}")
+    })
+}
+
+/// One private read-only page of a held file, mapped to learn how the kernel
+/// names the file in this process's own maps. Unmapped on drop.
+pub struct OwnPage {
+    base: *mut libc::c_void,
+    len: usize,
+}
+
+impl OwnPage {
+    /// The first page of `file`: `PROT_READ`, `MAP_PRIVATE`, never
+    /// `PROT_EXEC`, and never read.
+    pub fn of(file: &std::fs::File) -> std::io::Result<Self> {
+        // SAFETY: sysconf has no preconditions.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        let len = usize::try_from(page).map_err(|_| std::io::Error::last_os_error())?;
+        // SAFETY: a new private mapping of a borrowed open descriptor at an
+        // address of the kernel's choice; `Drop` is its only unmap.
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if base == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { base, len })
+    }
+
+    /// Where the page is.
+    pub fn start(&self) -> u64 {
+        self.base as u64
+    }
+
+    /// The identity and file system magic of the `map_files` entry of this
+    /// page.
+    pub fn mapped_file(&self) -> std::io::Result<MappedFile> {
+        let start = self.start();
+        let end = start + self.len as u64;
+        match map_files_entry_file(&format!("/proc/self/map_files/{start:x}-{end:x}")) {
+            // The kernel merged the page into a neighbouring VMA: find the
+            // VMA that contains it and stat that entry instead.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let entry = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps")
+                    .map_err(std::io::Error::other)?
+                    .into_iter()
+                    .find(|entry| entry.start <= start && end <= entry.end)
+                    .ok_or_else(|| std::io::Error::other("its self-mapping was not found"))?;
+                let range = format!("{:x}-{:x}", entry.start, entry.end);
+                map_files_entry_file(&format!("/proc/self/map_files/{range}"))
             }
-            Err(format!("map_files of the held object: {error}"))
+            answer => answer,
         }
     }
 }
 
-/// One private read-only page of a held fd, unmapped on drop.
-///
-/// Merges the three in-tree guards (`SelfMapping` in
-/// `src/discovery/identity/file_proofs_keys.rs`, `MappedProbe` in
-/// `crates/manifest/src/identity/mapping.rs`, and the test-only
-/// `PaddedProbeMapping` in `src/discovery/identity.rs`): all three map
-/// one `PROT_READ`/`MAP_PRIVATE`
-/// page and `munmap` exactly it on drop. Internal to the two probes
-/// ([`self_mapped_file`] here,
-/// [`kernel_maps_key_for`](crate::file::probe::kernel_maps_key_for));
-/// pinned by the no-lingering-mapping tests, not by a mirror row (three
-/// `Drop` impls defeat whole-item resolution).
-pub(crate) struct ProbeMapping {
-    /// The mapped base (set by the probing constructor).
-    pub(crate) base: *mut libc::c_void,
-    /// The mapped length (one page).
-    pub(crate) len: usize,
-}
-
-impl Drop for ProbeMapping {
+impl Drop for OwnPage {
     fn drop(&mut self) {
-        // SAFETY: exactly this range was mapped with mmap, is owned here
-        // exclusively, and Drop runs once.
+        // SAFETY: exactly the range `of` mapped, owned here alone.
         unsafe {
             libc::munmap(self.base, self.len);
         }

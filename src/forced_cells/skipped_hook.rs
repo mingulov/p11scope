@@ -248,7 +248,7 @@ fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
     // before the program starts, and every call is collected.
     pkcs11::print_waits(report);
     pkcs11::print_refused_inputs(report);
-    pkcs11::print_forced_end(report);
+    pkcs11::check_end(report);
     let (rows, named) = pkcs11::key_operation_calls(report, inode, signer);
     let stop = pkcs11::stop_line(&recording.said);
     let made = made.len() as u64;

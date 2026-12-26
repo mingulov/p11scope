@@ -490,12 +490,12 @@ pub(super) fn key_operation_calls(
         .map(|edge| {
             let count = &edge["api_returns"]["count"];
             let reasons = &edge["coverage"]["reasons"];
+            let caller = process_of(report, &edge["caller"]);
             eprintln!(
-                "row {} of process {}: calls {count} lossy {} reasons {reasons}",
-                edge["instance"],
-                process_of(report, &edge["caller"]),
-                edge["coverage"]["lossy"],
+                "row {} of process {caller}: calls {count} lossy {} reasons {reasons}",
+                edge["instance"], edge["coverage"]["lossy"],
             );
+            assert_eq!(caller, process, "a row of another program");
             // A row has no number until its first call: a load of the library
             // that was given up before it was used. Such a row says so.
             let unused = count.is_null()
@@ -579,6 +579,73 @@ fn calls_of_an_ended_program_are_read_from_the_total_of_its_library() {
     assert_eq!(key_operation_calls(&report, 7, 41), (25486, 8529));
 }
 
+/// A report of one library with one row of key operations.
+#[cfg(test)]
+fn one_row_of(process: u32) -> serde_json::Value {
+    serde_json::json!({
+        "callers": [{ "id": "c0", "pid": process }],
+        "semantic_edges": [{
+            "caller": "c0", "module": "m0", "instance": "i0",
+            "api_returns": { "count": 5 },
+            "coverage": { "lossy": false, "reasons": [] },
+        }],
+        "modules": [{ "id": "m0", "identity": { "inode": 7 }, "departed_use": null }],
+        "gaps": [],
+    })
+}
+
+#[test]
+fn a_row_counts_for_its_own_program() {
+    assert_eq!(key_operation_calls(&one_row_of(41), 7, 41), (5, 0));
+}
+
+#[test]
+#[should_panic(expected = "a row of another program")]
+fn a_row_of_another_program_is_no_call_of_this_one() {
+    key_operation_calls(&one_row_of(42), 7, 41);
+}
+
+/// Calls told by their number alone are right only where the recording had
+/// to be given up. In any other end they show a fault.
+#[test]
+fn calls_told_by_number_alone_need_a_forced_end() {
+    let report = |gaps: &[(&str, &str)]| {
+        let gaps: Vec<_> = gaps
+            .iter()
+            .map(|(subject, reason)| serde_json::json!({ "subject": subject, "reason": reason }))
+            .collect();
+        serde_json::json!({ "gaps": gaps })
+    };
+    let forced = (
+        "joint finish abandoned",
+        "joint finish settle bound reached",
+    );
+    let missing = "calls missing from the key operations";
+    let unread = (
+        missing,
+        "12 calls were read but could not be told when the recording ended",
+    );
+    let more = (
+        missing,
+        "more calls may be missing: the last records could not be read",
+    );
+    let known = (
+        missing,
+        "2 calls: they could not be matched to the process and its provider",
+    );
+    for (gaps, good) in [
+        (vec![], true),
+        (vec![known], true),
+        (vec![forced], true),
+        (vec![forced, unread, more], true),
+        (vec![unread], false),
+        (vec![known, more], false),
+    ] {
+        let judged = std::panic::catch_unwind(|| check_end(&report(&gaps)));
+        assert_eq!(judged.is_ok(), good, "{gaps:?}");
+    }
+}
+
 /// The numbers of the stop line that the report must tell of.
 pub(super) struct StopLine {
     pub(super) collected: u64,
@@ -604,11 +671,19 @@ pub(super) fn stop_line(said: &str) -> StopLine {
     }
 }
 
-/// Print whether the recording had to be given up at its end, and why.
-pub(super) fn print_forced_end(report: &serde_json::Value) {
+/// Print whether the recording had to be given up at its end, and why. Only
+/// then may the report tell calls by their number alone.
+pub(super) fn check_end(report: &serde_json::Value) {
     let mut forced = false;
+    let mut unexplained = Vec::new();
     for gap in list(report, "gaps") {
         let subject = gap["subject"].as_str().unwrap_or_default();
+        let reason = gap["reason"].as_str().unwrap_or_default();
+        if reason.ends_with("calls were read but could not be told when the recording ended")
+            || reason.starts_with("more calls may be missing")
+        {
+            unexplained.push(reason);
+        }
         if subject.starts_with("joint finish abandoned")
             || subject == "retained joint publication timed out"
         {
@@ -618,6 +693,10 @@ pub(super) fn print_forced_end(report: &serde_json::Value) {
     }
     if !forced {
         eprintln!("no forced end");
+        assert!(
+            unexplained.is_empty(),
+            "calls are missing after an end in order: {unexplained:?}"
+        );
     }
 }
 

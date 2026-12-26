@@ -247,7 +247,7 @@
 
         fn post_pass_gap_reason(pids: &[u32]) -> String {
             format!(
-                "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown (pids {})",
+                "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown and their calls may be missing (pids {})",
                 pids.len(),
                 pids.iter()
                     .map(|pid| pid.to_string())

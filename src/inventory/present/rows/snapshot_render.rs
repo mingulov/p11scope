@@ -338,7 +338,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         return out;
     }
     if verbosity == crate::cli::TextVerbosity::Concise {
-        render_limits_line(&mut out, budgets, &presentation.edges);
+        render_limits_line(&mut out, budgets, presentation.hooks_set);
         for line in concise_gap_summary_block(&presentation.gaps, &presentation.modules) {
             let _ = writeln!(out, "{line}");
         }

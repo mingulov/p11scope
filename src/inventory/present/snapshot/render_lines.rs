@@ -109,25 +109,16 @@ pub(crate) fn render_snapshot_with_verbosity(
 /// Watched functions count against the real inventory endpoint budget
 /// (the attach set's `--max-endpoints` limit), never the registry's
 /// internal endpoint ceiling. A scan-only inventory (kept first pass,
-/// scan fallback) records endpoints without attaching any: only when
-/// every edge is unknown for a scan reason does the line say recorded
-/// with 0 attached, never watched. Any other coverage — a watch, a
-/// count, a witness, or an unknown with a non-scan reason — means a
-/// producer ran, so "watched" stays.
+/// scan fallback) records endpoints without attaching any: the line then
+/// says recorded with 0 attached, never watched.
 pub(in crate::inventory_present) fn render_limits_line(
     out: &mut String,
     budgets: &BudgetView,
-    edges: &[EdgeView],
+    hooks_set: usize,
 ) {
     use std::fmt::Write as _;
     let plural = |count: usize| if count == 1 { "" } else { "s" };
-    let scan_only = budgets.inventory_endpoints_occupied > 0
-        && edges.iter().all(|edge| {
-            matches!(
-                edge.coverage,
-                UseCoverage::Unknown(UnknownReason::ScanOnly | UnknownReason::NotAttached)
-            )
-        });
+    let none_set = budgets.inventory_endpoints_occupied > 0 && hooks_set == 0;
     let _ = writeln!(
         out,
         "limits: {} caller{}, {} provider file{}, {} edge{} ({} refused); {} function{} {} of {} ({} refused). Full budget detail: -v or --json.",
@@ -140,7 +131,7 @@ pub(in crate::inventory_present) fn render_limits_line(
         budgets.refusals(),
         budgets.inventory_endpoints_occupied,
         plural(budgets.inventory_endpoints_occupied),
-        if scan_only {
+        if none_set {
             "recorded, 0 attached"
         } else {
             "watched"

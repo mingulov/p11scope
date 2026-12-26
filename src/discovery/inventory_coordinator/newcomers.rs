@@ -256,7 +256,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.note_scope_gap(
                 "discovery coverage ended before stop".into(),
                 format!(
-                    "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown ({pids})",
+                    "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown and their calls may be missing ({pids})",
                     pending.len()
                 ),
             );
@@ -287,7 +287,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.note_scope_gap(
             "processes missed by the latest scan".into(),
             format!(
-                "{} process(es) live at stop were not enumerated by the latest completed pass; their provider mappings are unknown ({pids})",
+                "{} process(es) live at stop were not enumerated by the latest completed pass; their provider mappings are unknown and their calls may be missing ({pids})",
                 newcomers.len()
             ),
         );
@@ -594,7 +594,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.note_scope_gap(
                 "discovery coverage ended before stop".into(),
                 format!(
-                    "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown",
+                    "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown and their calls may be missing",
                     pending.len()
                 ),
             );

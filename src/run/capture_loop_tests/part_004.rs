@@ -233,6 +233,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         pending_aggregate_loss: 0,
         notes: Vec::new(),
         notes_suppressed: 0,
+        hooks_set: 0,
         unclaimed_hooks_waiting: 0,
         excluded_modules: Vec::new(),
         unmatched_excludes: Vec::new(),

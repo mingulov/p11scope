@@ -357,14 +357,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let summary = self.engine.publish.pinned().summary(module.object)?;
                 let sha256 = summary.sha256.to_string();
                 let attach_key = AttachModuleKey {
-                    object: module.scanned.key,
+                    // Not the number this program's container has for it.
+                    object: summary.key,
                     sha256: sha256.clone(),
                 };
                 let verdict = verdicts.get(&attach_key);
                 let key = ModuleKey::physical(
-                    module.scanned.key.device.major,
-                    module.scanned.key.device.minor,
-                    module.scanned.key.inode,
+                    summary.key.device.major,
+                    summary.key.device.minor,
+                    summary.key.inode,
                     Some(sha256),
                     &module.scanned.path,
                 );

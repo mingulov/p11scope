@@ -406,6 +406,7 @@ impl Presentation {
             gaps,
             gaps_suppressed: registry.gaps_suppressed(),
             pending_aggregate_loss: registry.pending_aggregate_loss(),
+            hooks_set: coordinator.hooks_set(),
             unclaimed_hooks_waiting: coordinator.unclaimed_hooks_waiting_at_stop(),
             notes,
             notes_suppressed: registry.notes_suppressed(),

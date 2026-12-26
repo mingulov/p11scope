@@ -801,6 +801,18 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/inventory_coordinator/tests.rs",
+      "path": "discovery::engine::inventory_coordinator::tests::privileged_a_manifest_is_not_refused_for_another_file_at_its_path_elsewhere",
+      "reason": "privileged: a program with another file at the same path in its own mount namespace",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_cgroup_shows_a_shared_library_once",
+      "reason": "privileged: overlay mounts and a cgroup, inventory --cgroup over two views of one library",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/confirm_shards_tests.rs",
       "path": "discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_serial_production_probe",
       "reason": "root (map_files): proves real children's ranges",

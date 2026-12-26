@@ -95,6 +95,51 @@ impl DieWithParent for Command {
     }
 }
 
+/// One directory shown at two overlay mounts, as two containers of one image
+/// show it; unmounted when dropped.
+pub(crate) struct TwoViews(tempfile::TempDir);
+
+impl TwoViews {
+    /// `file` goes in as `name`. The mounts are `one.so` and `two.so`: only a
+    /// path with ".so" in it counts as a library.
+    pub(crate) fn of(file: &std::path::Path, name: &str) -> Self {
+        let views = Self(tempfile::tempdir().unwrap());
+        for name in ["low", "empty", "one.so", "two.so"] {
+            std::fs::create_dir(views.0.path().join(name)).unwrap();
+        }
+        let low = views.0.path().join("low");
+        std::fs::copy(file, low.join(name)).unwrap();
+        for view in ["one.so", "two.so"] {
+            let layers = format!(
+                "ro,lowerdir={}:{}",
+                low.display(),
+                views.0.path().join("empty").display()
+            );
+            let status = std::process::Command::new("mount")
+                .args(["-t", "overlay", "overlay", "-o", &layers])
+                .arg(views.0.path().join(view))
+                .status()
+                .unwrap();
+            assert!(status.success(), "overlay mount: {status}");
+        }
+        views
+    }
+
+    pub(crate) fn at(&self, view: &str, name: &str) -> std::path::PathBuf {
+        self.0.path().join(view).join(name)
+    }
+}
+
+impl Drop for TwoViews {
+    fn drop(&mut self) {
+        for view in ["one.so", "two.so"] {
+            let _ = std::process::Command::new("umount")
+                .arg(self.0.path().join(view))
+                .status();
+        }
+    }
+}
+
 /// Pass an explicit coverage profile path through to a scrubbed `Command`.
 ///
 /// Under `cargo llvm-cov` an instrumented child without `LLVM_PROFILE_FILE`

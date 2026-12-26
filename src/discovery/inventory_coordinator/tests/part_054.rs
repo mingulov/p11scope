@@ -130,10 +130,6 @@ fn a_manifest_whose_library_is_loaded_later_is_not_refused() {
     coordinator.absorb_manifest_targets();
     assert_eq!(coordinator.take_target_delta().endpoints.len(), 32);
     count_pass(&mut coordinator, without);
-    let told = |coordinator: &InventoryCoordinator<OsProcessSource>, text: &str| {
-        let gaps = coordinator.registry().gaps().iter();
-        gaps.filter(|gap| gap.reason.contains(text)).count()
-    };
     assert_eq!(told(&coordinator, "refused"), 0);
     assert_eq!(told(&coordinator, "was found at a scan"), 1);
     assert_eq!(coordinator.registry().modules().count(), 0);
@@ -147,6 +143,125 @@ fn a_manifest_whose_library_is_loaded_later_is_not_refused() {
             .modules()
             .any(|module| module.admission == AdmissionState::Admitted)
     );
+}
+
+/// How often a gap of the last scan has this text.
+fn told(coordinator: &InventoryCoordinator<OsProcessSource>, text: &str) -> usize {
+    let gaps = coordinator.registry().gaps().iter();
+    gaps.filter(|gap| gap.reason.contains(text)).count()
+}
+
+/// A program still runs the file that was at the path before, and the manifest
+/// was made from the one that is there now: it is good, only nobody uses it.
+#[test]
+fn a_manifest_of_the_new_file_is_not_refused_for_a_program_with_the_old_one() {
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use p11scope_manifest::manifest::Manifest;
+    let fixture = CountManifestFixture::new();
+    let mut bytes = std::fs::read(&fixture.provider).unwrap();
+    bytes.push(0);
+    let new = fixture._dir.path().join("new.so");
+    std::fs::write(&new, bytes).unwrap();
+    std::fs::rename(&new, &fixture.provider).unwrap();
+    let file = std::fs::File::open(&fixture.provider).unwrap();
+    let (inspected, key) = (
+        inspect_file(&file).unwrap(),
+        mapping_file_key(&file).unwrap(),
+    );
+    let mut document: Manifest =
+        serde_json::from_slice(&std::fs::read(&fixture.manifest).unwrap()).unwrap();
+    let path = document.module_path.clone();
+    let objects = document.objects.iter_mut();
+    for object in objects.filter(|object| object.path == path) {
+        object.identity = inspected.identity.clone();
+    }
+    let files = document.provenance_objects.iter_mut();
+    for object in files.filter(|object| object.path == path) {
+        object.identity = inspected.identity.clone();
+        object.device_major = key.device_major;
+        object.device_minor = key.device_minor;
+        object.inode = key.inode;
+    }
+    std::fs::write(&fixture.manifest, serde_json::to_vec(&document).unwrap()).unwrap();
+    let pid = fixture.child.0.id();
+    let mut coordinator = count_coordinator(&fixture, pid, &[&fixture.manifest]);
+    count_pass(&mut coordinator, pid);
+    let gaps = coordinator.registry().gaps();
+    assert_eq!(told(&coordinator, "manifest refused"), 0, "{gaps:?}");
+    assert_eq!(told(&coordinator, "was found at a scan"), 1, "{gaps:?}");
+}
+
+/// Another container has another file at the path of the named library.
+#[test]
+#[ignore = "privileged: a program with another file at the same path in its own mount namespace"]
+fn privileged_a_manifest_is_not_refused_for_another_file_at_its_path_elsewhere() {
+    let fixture = CountManifestFixture::new();
+    let dir = fixture._dir.path();
+    let mut bytes = std::fs::read(&fixture.provider).unwrap();
+    bytes.push(0);
+    std::fs::write(dir.join("other.so"), bytes).unwrap();
+    let ready = dir.join("elsewhere.ready");
+    let child = ChildReaper(
+        std::process::Command::new("unshare")
+            .args(["-m", "sh", "-c"])
+            .arg("mount --bind \"$1\" \"$2\" && exec \"$3\" --ready \"$4\" \"$2\"")
+            .arg("sh")
+            .args([&dir.join("other.so"), &fixture.provider])
+            .args([&dir.join("holder"), &ready])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .die_with_parent()
+            .spawn()
+            .unwrap(),
+    );
+    wait_ready(&ready);
+    let pid = child.0.id();
+    let mut coordinator = count_coordinator(&fixture, pid, &[&fixture.manifest]);
+    coordinator.absorb_manifest_targets();
+    count_pass(&mut coordinator, pid);
+    let gaps = coordinator.registry().gaps();
+    assert_eq!(coordinator.registry().modules().count(), 1, "{gaps:?}");
+    assert_eq!(told(&coordinator, "manifest refused"), 0, "{gaps:?}");
+    assert_eq!(told(&coordinator, "was found at a scan"), 1, "{gaps:?}");
+}
+
+/// One file named with `--prearm-module` and with `--manifest`, under one path
+/// or under two paths of an overlay: no place in it gets a second hook.
+#[test]
+fn a_file_named_both_ways_gets_one_set_of_hooks() {
+    use crate::discovery::identity;
+    for overlay in [false, true] {
+        let fixture = CountManifestFixture::new();
+        let mut manifest = fixture.manifest.clone();
+        if overlay {
+            let other = fixture._dir.path().join("other-view.so");
+            std::fs::copy(&fixture.provider, &other).unwrap();
+            manifest = manifest_for_path(&fixture, &other);
+        }
+        let pid = fixture.child.0.id();
+        let mut coordinator = count_coordinator(&fixture, pid, &[&manifest]);
+        coordinator.set_prearm_pinning(pin_prearm_proved_for_test(std::slice::from_ref(
+            &fixture.provider,
+        )));
+        if overlay {
+            identity::let_kernel_say_for_test(identity::ScriptedAnswer::OneFile);
+            let pins = &mut coordinator.prearm_watch.prearm.as_mut().unwrap().pins;
+            identity::let_files_be_on_an_overlay_for_test(pins);
+            coordinator
+                .change_manifest_pins_for_test(identity::let_files_be_on_an_overlay_for_test);
+        }
+        coordinator.absorb_prearm_plan(1_000);
+        let first = coordinator.take_target_delta();
+        coordinator.absorb_manifest_targets();
+        let second = coordinator.take_target_delta();
+        assert!(!first.endpoints.is_empty() && !second.endpoints.is_empty());
+        assert_eq!(second.objects.len(), 0, "overlay {overlay}");
+        let all = first.endpoints.iter().chain(&second.endpoints);
+        let places: Vec<_> = all.map(|one| (one.object, one.file_offset)).collect();
+        let different: BTreeSet<_> = places.iter().collect();
+        assert_eq!(different.len(), places.len(), "overlay {overlay}");
+        assert!(places.iter().all(|place| place.0 == places[0].0));
+    }
 }
 
 /// The numbers behind "were not counted" and "counted only in part".

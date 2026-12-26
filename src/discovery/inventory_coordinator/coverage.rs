@@ -815,6 +815,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Some(counts)
     }
 
+    /// The hooks that were set; none without a capture.
+    pub(crate) fn hooks_set(&self) -> usize {
+        let capture = self.coverage.capture.as_ref();
+        capture.map_or(0, |capture| capture.attached_at.len())
+    }
+
     /// The hooks that still waited when the capture ended and that no library
     /// claims.
     pub(crate) fn unclaimed_hooks_waiting_at_stop(&self) -> usize {

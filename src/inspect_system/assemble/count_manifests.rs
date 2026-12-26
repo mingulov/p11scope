@@ -272,14 +272,26 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                 .map(|(_, _, module)| &module.scanned)
                 .collect();
             if matching.is_empty() {
-                // Another file at this path is in use, or one that was there
-                // before: this manifest is not for it.
+                // Another file at this path, as another container has it, says
+                // nothing about this one. The file the manifest was made from
+                // may have been replaced by one with the same bytes while a
+                // program still runs the old one.
+                let made_from = manifest
+                    .objects
+                    .iter()
+                    .find(|object| object.path == manifest.module_path)
+                    .and_then(|object| capture_manifest_object_key(&manifest, object.id));
+                let still_there = made_from.is_some_and(|(key, _)| {
+                    let device = key.device;
+                    let pins = &pinning.pins;
+                    pins.object_matches_key(own, device.major, device.minor, key.inode)
+                });
                 let deleted = format!("{} (deleted)", manifest.module_path);
-                let used = |path: &str| path == manifest.module_path || path == deleted;
                 let mut modules = bound.reconciled.iter();
                 let mut gaps = collection.members.iter().flat_map(|member| &member.gaps);
-                let replaced = modules.any(|(_, _, module)| used(&module.scanned.path))
-                    || gaps.any(|gap| gap.subject == deleted);
+                let replaced = !still_there
+                    && (modules.any(|(_, _, module)| module.scanned.path == deleted)
+                        || gaps.any(|gap| gap.subject == deleted));
                 ensure!(
                     !replaced,
                     "manifest provider is not exactly mapped in the collected scope"

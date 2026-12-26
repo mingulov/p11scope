@@ -1,4 +1,3 @@
-
 /// F1+F3: the concise gap summary uses plain words for the Joint
 /// seal/fallback/void/deferral gaps, never the raw `S1` / `joint_*`
 /// tokens. The journal gap reads on the key-operations line instead
@@ -390,6 +389,7 @@ fn concise_limits_line_says_watched_when_membership_unproven() {
     }
     presentation.budgets.endpoints_occupied = 0;
     presentation.budgets.inventory_endpoints_occupied = 213;
+    presentation.hooks_set = 213;
     let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     let limits = out
         .lines()
@@ -423,6 +423,7 @@ fn concise_limits_line_says_watched_when_every_edge_is_uncounted() {
     }
     presentation.budgets.endpoints_occupied = 0;
     presentation.budgets.inventory_endpoints_occupied = 213;
+    presentation.hooks_set = 213;
     let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     let limits = out
         .lines()
@@ -457,6 +458,7 @@ fn concise_limits_line_keeps_watched_when_an_edge_is_counted() {
     presentation.usage_feed = true;
     presentation.budgets.endpoints_occupied = 0;
     presentation.budgets.inventory_endpoints_occupied = 213;
+    presentation.hooks_set = 213;
     let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     let limits = out
         .lines()
@@ -464,6 +466,20 @@ fn concise_limits_line_keeps_watched_when_an_edge_is_counted() {
         .unwrap_or_else(|| panic!("no limits line: {out}"));
     assert!(limits.contains("213 functions watched"), "{limits}");
     assert!(!limits.contains("recorded, 0 attached"), "{limits}");
+}
+
+/// The hooks were set and counted, but the capture ended before a scan saw a
+/// program that uses them, so there is no row.
+#[test]
+fn concise_limits_line_says_watched_when_no_program_was_seen() {
+    let mut harness = harness();
+    harness.commit();
+    let mut presentation = Presentation::capture(harness.coordinator(), "workload", 1, 1, 1);
+    assert!(presentation.edges.is_empty());
+    presentation.budgets.inventory_endpoints_occupied = 32;
+    presentation.hooks_set = 32;
+    let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+    assert!(out.contains("32 functions watched"), "{out}");
 }
 
 /// CLI-1: the verbose snapshot keeps the full `Details:` tail and no hint.

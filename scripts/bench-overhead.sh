@@ -45,7 +45,15 @@ set -eu
 cd "$(dirname "$0")/.."
 . scripts/lib.sh
 
-MODULE=/usr/lib/softhsm/libsofthsm2.so
+probe_module() {
+    for cand in "/usr/lib/softhsm/libsofthsm2.so" \
+            "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so" \
+            "/usr/lib64/pkcs11/libsofthsm2.so"; do
+        if [ -f "$cand" ]; then echo "$cand"; return 0; fi
+    done
+    return 1
+}
+MODULE=${MODULE:-$(probe_module || true)}
 WORK=
 FIX=scripts/fixtures
 RUNS=${RUNS:-5}

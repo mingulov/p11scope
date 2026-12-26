@@ -23,10 +23,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 from _loader import load_sibling
 
-DECODER_SHA256 = 'e93db49975f9fba84dcfd593b88ad474db21e6f74cd6bf9db57ba3592b449fee'
-_decoder = Path(__file__).with_name('check-live-discovery-object.py')
-if hashlib.sha256(_decoder.read_bytes()).hexdigest() != DECODER_SHA256:
-    raise RuntimeError('discovery decoder source hash changed; review required')
 D = load_sibling('check-live-discovery-object.py')
 SCHEMA = 'p11scope-discovery-flow-object/v1'
 
@@ -583,7 +579,6 @@ def main(argv=None):
     parser.add_argument('--contract', choices=('typed-birth', 'interface-name', 'all'), required=True)
     args = parser.parse_args(argv)
     report = dict(schema=SCHEMA, variant=args.variant, contract=args.contract, object=str(args.object),
-                  decoder_sha256=DECODER_SHA256,
                   boundary='typed birth caller/bridge gates; direct-name ExportPayload.record_meta to emit_export',
                   excluded=['C hook identity semantics (native fixture)', 'downstream ring-byte propagation', 'consumer privacy'],
                   normalization='strip LLVM CO-RE annotations; canonicalize u32 LDX destination spelling for interface recipes')

@@ -247,7 +247,7 @@ def _parse_workflow(name):
 _PINNED_RUN_COUNTS = {
     ("upgrade-cells.yml", "package-v072"): 13,
     ("package-preview.yml", "package"): 14,
-    ("ci-scripts.yml", "scripts"): 93,
+    ("ci-scripts.yml", "scripts"): 91,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
     ("privileged-installed.yml", "privacy-canaries"): 8,
@@ -801,21 +801,6 @@ class OracleRedactionTests(unittest.TestCase):
                 [sys.executable, "-I",
                  str(ROOT / "scripts/lane-bench-overhead-oracle-1.py"),
                  str(trace)],
-                capture_output=True, check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn(pin, result.stdout + result.stderr)
-
-    def test_lane16_oracle_reports_nothing_contentful(self):
-        pin = canary_checker.fixture_sentinels()["PIN"]
-        with tempfile.TemporaryDirectory() as directory:
-            observed = Path(directory) / "observed.json"
-            observed.write_text(json.dumps({
-                "evidence": {"table_entries": 0,
-                             "note": pin.decode("ascii")}}))
-            result = subprocess.run(
-                [sys.executable, "-I",
-                 str(ROOT / "scripts/lane-receipt-lane16-oracle-3.py"),
-                 str(observed), "never"],
                 capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(pin, result.stdout + result.stderr)

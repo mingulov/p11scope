@@ -12,10 +12,9 @@ NATIVE = Path(__file__).resolve().parent
 
 
 def run_finalizer(fixture, scenario):
-    lane = fixture.lane
-    source = (fixture.repo / "scripts" / ("build-release.sh" if lane == "release" else "verify-receipt-lane16.sh")).read_text()
-    start = "MODULE=/usr/lib/softhsm/libsofthsm2.so\n" if lane == "release" else "prepare_root() {\n"
-    end = "receipt_receipt_run() {\n" if lane == "release" else '[ "$#" -ge 1 ] || usage\n'
+    source = (fixture.repo / "scripts/build-release.sh").read_text()
+    start = "MODULE=/usr/lib/softhsm/libsofthsm2.so\n"
+    end = "receipt_receipt_run() {\n"
     if source.count(start) != 1 or source.count(end) != 1:
         raise AssertionError("actual finalizer definition boundary changed")
     definitions = fixture.base / "definitions.sh"
@@ -30,7 +29,7 @@ def run_finalizer(fixture, scenario):
     fixture.prepared.write_config()
     harness = fixture.base / "finalize.sh"
     fixture.template(str(NATIVE / "finalize.sh.in"), harness, DEFINITIONS=definitions, REPO=fixture.repo,
-                     ROOT=fixture.root, SCENARIO=scenario, LANE=lane, SEALED_BIN=fixture.base / "sealed-bin",
+                     ROOT=fixture.root, SCENARIO=scenario, SEALED_BIN=fixture.base / "sealed-bin",
                      FIND=shutil.which("find"), PYTHON=sys.executable, MUTATOR=NATIVE / "mutate.py",
                      CONFIG=fixture.prepared.config_path, PREPARED_SOURCE=fixture.prepared.base.output / "src/lib.rs")
     environment = dict(os.environ)

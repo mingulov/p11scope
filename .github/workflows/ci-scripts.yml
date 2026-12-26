@@ -116,7 +116,6 @@ jobs:
       - run: scripts/verify-canaries.sh --self-test
       - run: scripts/verify-provider-matrix.sh --self-test
       - run: scripts/release-gate.sh --self-test
-      - run: scripts/verify-receipt-lane16.sh --self-test
       - run: scripts/verify-spy-forwarding.sh --self-test
       - run: scripts/verify-unidentified-exe-name.sh --self-test
       - run: scripts/attach-pod.sh --self-test

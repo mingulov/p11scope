@@ -56,7 +56,6 @@ fn live_shell_selectors_read_the_version_file() {
         "scripts/release-gate.sh",
         "scripts/release-notices.py",
         "scripts/package-release.py",
-        "scripts/lane-receipt-lane16-oracle-1.py",
         "scripts/matrix/verify-docker.sh",
         "scripts/matrix/verify-kind-pod.sh",
         "scripts/matrix/verify-proxy-stack.sh",

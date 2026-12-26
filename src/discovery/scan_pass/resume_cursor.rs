@@ -27,6 +27,8 @@ pub(crate) struct ResumeCursor {
     pub(super) own_spend: BTreeMap<MemberTask, u64>,
     /// The tasks left unattempted since their last scan.
     waits: BTreeMap<MemberTask, Wait>,
+    /// The tasks a pass ever got to: a later wait of theirs is a rescan's.
+    attempted: BTreeSet<MemberTask>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -79,12 +81,14 @@ impl ResumeCursor {
                 self.streaks.retain(|held, _| !superseded(held));
                 self.own_spend.retain(|held, _| !superseded(held));
                 self.waits.retain(|held, _| !superseded(held));
+                self.attempted.retain(|held| !superseded(held));
             }
             if matches!(outcome, MemberOutcome::Unattempted) {
                 let wait = self.waits.entry(*task).or_insert(Wait { passes: 0, round });
                 wait.passes = wait.passes.saturating_add(1);
             } else {
                 self.waits.remove(task);
+                self.attempted.insert(*task);
             }
             self.own_spend
                 .entry(*task)
@@ -237,6 +241,7 @@ impl ResumeCursor {
             .chain(self.streaks.keys().map(|task| task.0))
             .chain(self.own_spend.keys().map(|task| task.0))
             .chain(self.waits.keys().map(|task| task.0))
+            .chain(self.attempted.iter().map(|task| task.0))
             .collect()
     }
 
@@ -267,6 +272,7 @@ impl ResumeCursor {
         self.streaks.retain(|task, _| live_pids.contains(&task.0));
         self.own_spend.retain(|task, _| live_pids.contains(&task.0));
         self.waits.retain(|task, _| live_pids.contains(&task.0));
+        self.attempted.retain(|task| live_pids.contains(&task.0));
     }
 
     /// Projects the tiers to pid sets for selection: recorded tasks
@@ -322,7 +328,7 @@ impl ResumeCursor {
                 .or_insert(*spend);
         }
         for (task, wait) in self.waits.iter().filter(|(task, _)| live(task)) {
-            if wait.passes >= wait.round {
+            if wait.passes >= wait.round && !self.attempted.contains(task) {
                 tiers.overdue.insert(task.0, wait.passes);
             }
         }

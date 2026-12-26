@@ -507,6 +507,9 @@ pub(crate) fn classify_bpf_loop_probe(
 /// last, because everything before it is paid from its reservation.
 pub struct Session {
     return_probe_admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
+    /// The user's stop came while the programs were loaded: the maps exist,
+    /// nothing is attached and nothing may be attached any more.
+    stopped_before_attach: bool,
     stop_gate: StopGate,
     native_selection: Option<selected_detailed::NativeSelection>,
     proofs: Proofs,

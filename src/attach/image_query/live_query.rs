@@ -25,6 +25,7 @@ impl ImageQueryOwner {
             .program_mut("p11_image_query")
             .context("same-object image query program missing")?
             .try_into()?;
+        let _held = crate::run::hold_stop_signals();
         program
             .load("task", btf)
             .context("load same-object p11_image_query task iterator")?;

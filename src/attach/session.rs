@@ -189,6 +189,11 @@ impl Session {
         self.detach.producers_detached()
     }
 
+    /// The user's stop came before anything was attached.
+    pub(crate) fn stopped_before_attach(&self) -> bool {
+        self.stopped_before_attach
+    }
+
     pub(crate) fn diagnostic() -> Result<Self> {
         // Multi where the host proves link_create: the self-probe links
         // instead of opening a perf event, so doctor needs no
@@ -213,6 +218,7 @@ impl Session {
             false,
             false,
             host_stats_slots(),
+            None,
         )
     }
 

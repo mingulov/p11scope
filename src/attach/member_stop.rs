@@ -128,9 +128,12 @@ impl MemberStopHooks {
                 .program_mut(MEMBER_STOP_PROGRAM)
                 .ok_or_else(|| anyhow!("program {MEMBER_STOP_PROGRAM} missing from object"))?
                 .try_into()?;
-            program
-                .load(MEMBER_STOP_TARGET, btf)
-                .with_context(|| format!("loading {MEMBER_STOP_PROGRAM}"))?;
+            {
+                let _held = crate::run::hold_stop_signals();
+                program
+                    .load(MEMBER_STOP_TARGET, btf)
+                    .with_context(|| format!("loading {MEMBER_STOP_PROGRAM}"))?;
+            }
             program
                 .attach()
                 .with_context(|| format!("attaching {MEMBER_STOP_PROGRAM}"))?

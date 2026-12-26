@@ -419,6 +419,7 @@ fn query_native<'a>(
         .context("Inventory image baseline program unavailable")?
         .try_into()?;
     if program.fd().is_err() {
+        let _held = crate::run::hold_stop_signals();
         program
             .load("task", host.btf())
             .context("loading explicit Inventory image baseline iterator")?;

@@ -50,6 +50,7 @@ impl Session {
                     false,
                     // Counter objects keep their own fixed STATS: no resize.
                     None,
+                    None,
                 )
                 .map_err(map_counter_verifier_budget_refusal)?;
                 let banks = session
@@ -107,6 +108,7 @@ impl Session {
             // Counter objects carry no count-only switch.
             false,
             // Counter objects keep their own fixed STATS: no resize.
+            None,
             None,
         )
         .map_err(map_counter_verifier_budget_refusal)?;

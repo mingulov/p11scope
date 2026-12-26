@@ -57,6 +57,7 @@ impl Engine {
             (Some(start), Some(end)) => Some(end.saturating_sub(start) / 1_000_000),
             _ => None,
         };
+        let stop = self.inputs.cancel_flag().cloned();
         let session_start_ns = crate::attach::monotonic_ns();
         let mut session =
             match start_retained_with(self, named, process::stale_view_ids, |plan, pinned| {
@@ -72,6 +73,7 @@ impl Engine {
                     counter.as_ref(),
                     admission.clone(),
                     track_short_lived,
+                    stop.as_deref(),
                 )
             }) {
                 Ok(session) => session,
@@ -90,6 +92,16 @@ impl Engine {
                     ms(session_start_ns, crate::attach::monotonic_ns())
                 )
             );
+        }
+        // No hook, no arming: the caller's loop sees the stop at once and
+        // writes the report about what was found.
+        if session.stopped_before_attach() {
+            self.prearm_watch.drop_live_witness();
+            const STOPPED: &str = "stopped before the probes were attached; no call was counted";
+            // The report's row has a closed list of reasons, without this one.
+            let _ = crate::sink::try_stderr_line(&format!("p11scope: {STOPPED}"));
+            self.mark_partial("capture start", STOPPED);
+            return self.finish_start_capture_attempt(snapshot, Ok(session));
         }
         if let Some(budget) = counter_budget
             && let Err(error) = self.restore_counters_policy_after_retain(budget)

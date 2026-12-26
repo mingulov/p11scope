@@ -497,6 +497,7 @@ impl InstanceTracking {
             let hook = ebpf
                 .program_mut(program)
                 .with_context(|| format!("program {program} missing from object"))?;
+            let _held = crate::run::hold_stop_signals();
             if EXIT_PROGRAMS.contains(&program) {
                 <&mut FExit>::try_from(hook)?
                     .load(target, btf)

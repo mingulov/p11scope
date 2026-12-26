@@ -396,6 +396,7 @@ impl Harness {
             false,
             super::require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
+            None,
         )?;
         ensure!(
             session.attach_failures().is_empty(),
@@ -461,6 +462,7 @@ impl Harness {
             true,
             super::require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
+            None,
         )?;
         ensure!(
             session.attach_failures().is_empty(),

@@ -141,6 +141,7 @@ pub(crate) fn load_witness_programs(
         let program = ebpf
             .program_mut(name)
             .ok_or(LoadError::MissingProgram(name))?;
+        let _held = crate::run::hold_stop_signals();
         match name {
             PROGRAM_WALK => {
                 let program: &mut aya::programs::Iter =

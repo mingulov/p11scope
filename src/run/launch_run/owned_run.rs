@@ -209,6 +209,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
     // arms the gap consumer.
     let (extensive, owned) = owned_extensive_arm(args.track_short_lived, policy, pid);
     engine.arm_extensive(extensive, policy, owned);
+    engine.set_cancel_flag(stop.stop_token());
     // `start_owned_session` arms the pre-exec loader context before the
     // barrier when exact PT_INTERP binding is safe, and otherwise leaves
     // `initial_set_capture = none` with sticky `PARTIAL`.

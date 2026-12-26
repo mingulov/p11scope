@@ -321,6 +321,7 @@ fn sealed_session_drain_linkage_is_behavioral() -> anyhow::Result<()> {
             false,
             super::require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
+            None,
         )
     }
 
@@ -473,6 +474,7 @@ fn a_start_refuses_a_rewritten_provider_and_takes_a_deleted_one() {
             false,
             false,
             &crate::uretprobe_hazard::ReturnProbeAdmission::for_test(),
+            None,
         );
         // Without root a later stage refuses.
         started.err().map_or(String::new(), |error| format!("{error:#}"))

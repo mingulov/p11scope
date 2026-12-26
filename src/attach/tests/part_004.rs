@@ -131,6 +131,7 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
         false,
         false,
         super::host_stats_slots(),
+        None,
     )?;
     if super::LOADER_GATE_BUILD {
         let select = session

@@ -252,6 +252,7 @@ impl<'a> CounterPreparation<'a> {
                 .program_mut(program)
                 .context("private counter root")?
                 .try_into()?;
+            let _held = crate::run::hold_stop_signals();
             // Counter roots are never dynamic programs, so the dynamic
             // flag is inert here.
             if crate::attach::loads_with_multi_flag(backend, program, false) {

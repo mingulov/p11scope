@@ -347,6 +347,7 @@ impl PreparedInventory {
                         .ebpf_mut()?
                         .program_mut(name)
                         .with_context(|| format!("Inventory program {name}"))?;
+                    let _held = crate::run::hold_stop_signals();
                     match mode {
                         InventoryProgramLoad::RawTracePoint => {
                             let program: &mut RawTracePoint = program.try_into()?;

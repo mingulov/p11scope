@@ -45,6 +45,19 @@ pub(in crate::attach) enum SessionPreparation {
     PrepareEventsDomain,
 }
 
+impl SessionPreparation {
+    /// The steps that load programs or use loaded ones.
+    pub(super) fn needs_loaded_programs(self) -> bool {
+        matches!(
+            self,
+            Self::LoadProgram(_)
+                | Self::LoadImagePrograms
+                | Self::LoadCounterPrograms
+                | Self::PublishTailCalls
+        )
+    }
+}
+
 // BTF and object creation are prerequisites. This is the single loaded-object
 // preparation order used by startup; activation cannot bypass a preparation failure.
 pub(in crate::attach) fn prepare_session_with(
@@ -192,6 +205,7 @@ impl Session {
             false,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
+            None,
         )
     }
 
@@ -227,6 +241,7 @@ impl Session {
             true,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
+            None,
         )
     }
 
@@ -245,6 +260,7 @@ impl Session {
         counter: Option<&counter_banks::CounterSpec>,
         admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
         track_short_lived: bool,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
         Self::start_with_selected(
             plan,
@@ -265,6 +281,7 @@ impl Session {
                 Some(admission) => Ok(admission),
                 None => crate::uretprobe_hazard::admit(None, false),
             },
+            stop,
         )
     }
 
@@ -288,6 +305,7 @@ impl Session {
             crate::uretprobe_hazard::ReturnProbeAdmission,
             crate::uretprobe_hazard::Action,
         >,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
         // 6.14 Option B: no factory path starts a counter session
         // with the exe-identity read armed (Detailed objects only).
@@ -339,6 +357,7 @@ impl Session {
             track_short_lived,
             count_only_armed,
             &admission,
+            stop,
         ) {
             Ok(session) => Ok((session, fallback)),
             Err(error) => {
@@ -364,6 +383,7 @@ impl Session {
                     track_short_lived,
                     count_only_armed,
                     &admission,
+                    stop,
                 )
                 .map(|session| (session, Some(reason)))
             }
@@ -418,6 +438,7 @@ impl Session {
             false,
             require_multi_capable_host(),
             || crate::uretprobe_hazard::admit(None, false),
+            None,
         )
         .map_err(StartAttestedError::SessionFactory)?;
         // H7 slice D: freeze the receipt-bound object rows before minting
@@ -504,6 +525,7 @@ impl Session {
         track_short_lived: bool,
         count_only_armed: bool,
         admission: &crate::uretprobe_hazard::ReturnProbeAdmission,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
         if !objects.check_unchanged_soon().map_err(anyhow::Error::msg)? {
             return Err(PinnedProviderChanged.into());
@@ -529,6 +551,7 @@ impl Session {
             track_short_lived,
             count_only_armed,
             stats_slots,
+            stop,
         )
         .map_err(|error| {
             if counter.is_some() {
@@ -541,7 +564,9 @@ impl Session {
         session.return_probe_admission = Some(admission.clone());
         // Counter sessions stage banks through the Engine after start; the
         // bank guard refuses Detailed slot attach once banks exist.
-        let static_attach_ms = if policy.counter_mode().is_none() {
+        let static_attach_ms = if session.stopped_before_attach {
+            None
+        } else if policy.counter_mode().is_none() {
             let attach_start = monotonic_ns();
             session
                 // Watches cannot have ended before the initial attach (ends
@@ -585,6 +610,7 @@ impl Session {
         track_short_lived: bool,
         count_only_armed: bool,
         stats_slots: Option<u32>,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
         let (mut session, prepared_instance) = Self::prepare_inner_unlinked(
             scope,
@@ -599,18 +625,21 @@ impl Session {
             track_short_lived,
             count_only_armed,
             stats_slots,
+            stop,
         )?;
-        let lifecycle = activate_after_preparation_with(Ok(()), || {
-            attach_lifecycle_with(
-                &mut session.ebpf,
-                Self::attach_lifecycle_program,
-                |ebpf, _, link| detach_registered_link(ebpf, link),
-            )
-        })?;
-        session.book.adopt(lifecycle);
-        // Preserve ordinary activation order: mandatory lifecycle first,
-        // then image continuity, and endpoint attachment only afterwards.
-        session.proofs.lifecycle_up(scope);
+        if !session.stopped_before_attach {
+            let lifecycle = activate_after_preparation_with(Ok(()), || {
+                attach_lifecycle_with(
+                    &mut session.ebpf,
+                    Self::attach_lifecycle_program,
+                    |ebpf, _, link| detach_registered_link(ebpf, link),
+                )
+            })?;
+            session.book.adopt(lifecycle);
+            // Preserve ordinary activation order: mandatory lifecycle first,
+            // then image continuity, and endpoint attachment only afterwards.
+            session.proofs.lifecycle_up(scope);
+        }
         session
             .proofs
             .start_instance(&mut session.ebpf, prepared_instance);

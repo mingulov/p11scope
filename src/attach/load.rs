@@ -211,6 +211,7 @@ impl Session {
             false,
             false,
             host_stats_slots(),
+            None,
         )?;
         Ok(AttachPreflight {
             // A session that lacks either fails to start.

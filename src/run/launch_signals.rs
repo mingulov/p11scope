@@ -429,6 +429,46 @@ pub(crate) fn install_stop_flag_for(signals: &[libc::c_int]) -> Result<Arc<Signa
     Ok(state)
 }
 
+/// Keeps the stop signals away from this thread while the kernel checks one
+/// program, until dropped. A signal breaks the check off with EAGAIN, and the
+/// loader library then repeats it with a log, which takes several times as
+/// long; a second signal makes it give up, as if the kernel refused the
+/// program. A held signal arrives when this is dropped, or on another thread
+/// at once. Hold it for one program only, and start no thread or process
+/// meanwhile: they would inherit the mask.
+#[must_use]
+pub(crate) struct StopSignalsHeld {
+    before: libc::sigset_t,
+    /// The mask belongs to the thread, so the guard stays on it.
+    _here: std::marker::PhantomData<*const ()>,
+}
+
+pub(crate) fn hold_stop_signals() -> StopSignalsHeld {
+    // SAFETY: both sets are initialised by the calls below before they are
+    // read, and `pthread_sigmask` changes only this thread's mask. It fails
+    // only for an invalid `how`.
+    unsafe {
+        let mut held: libc::sigset_t = std::mem::zeroed();
+        let mut before: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut held);
+        for signal in STOP_SIGNALS {
+            libc::sigaddset(&mut held, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &held, &mut before);
+        StopSignalsHeld {
+            before,
+            _here: std::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for StopSignalsHeld {
+    fn drop(&mut self) {
+        // SAFETY: `before` is the mask this thread had.
+        unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &self.before, std::ptr::null_mut()) };
+    }
+}
+
 /// Whether a capture loop should stop this tick: interrupted (Ctrl-C,
 /// SIGTERM, or a hangup, which is recorded as SIGTERM) or `--duration`
 /// elapsed. A pure function so the stop path is directly testable without

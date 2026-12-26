@@ -935,3 +935,24 @@ fn an_unknown_table_is_no_verified_absence() {
         );
     }
 }
+
+/// While one program loads, a stop waits instead of breaking the kernel's
+/// check off, and it is counted as soon as the hold ends, on errors too.
+#[test]
+fn a_held_stop_signal_is_counted_when_the_hold_ends() {
+    let _signal_guard = ActualSignalTestGuard::hold();
+    let stop = install_stop_flag().unwrap();
+    let load = |fails: bool| -> Result<()> {
+        let _held = hold_stop_signals();
+        // SAFETY: the signal goes to this thread, which holds it back.
+        unsafe { libc::pthread_kill(libc::pthread_self(), libc::SIGTERM) };
+        assert_eq!(stop.stop_requests(), u8::from(fails), "counted while held");
+        anyhow::ensure!(!fails, "refused");
+        Ok(())
+    };
+    load(false).unwrap();
+    assert_eq!(stop.stop_requests(), 1);
+    std::thread::sleep(DUPLICATE_STOP_WINDOW * 2);
+    load(true).unwrap_err();
+    assert_eq!(stop.stop_requests(), 2, "the hold outlived an error");
+}

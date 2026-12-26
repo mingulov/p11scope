@@ -146,6 +146,7 @@ fn admission_refusals_precede_the_actual_session_factory_for_every_backend() {
                 false,
                 Ok(super::multi_host::MultiCapableHost::for_test()),
                 || Err(refusal),
+                None,
             )
             .err()
             .expect("refusal precedes backend selection and any BPF preparation");
@@ -185,6 +186,7 @@ fn empty_live_session_requires_host_admission_for_every_backend() {
                 false,
                 Err(refusal),
                 || panic!("host refusal must precede the return-probe assessment"),
+                None,
             )
             .err()
             .expect("even an empty live plan requires a Multi-capable host");

@@ -20,6 +20,7 @@ impl Session {
         track_short_lived: bool,
         count_only_armed: bool,
         stats_slots: Option<u32>,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(Self, instance::PreparedInstanceTracking)> {
         match (counter, journal) {
             (None, None) => Self::prepare_inner_unlinked_with_object(
@@ -35,6 +36,7 @@ impl Session {
                 track_short_lived,
                 count_only_armed,
                 stats_slots,
+                stop,
             ),
             (Some(spec), None) => {
                 let prepared = spec.prepare(backend)?;
@@ -51,6 +53,7 @@ impl Session {
                     track_short_lived,
                     count_only_armed,
                     stats_slots,
+                    stop,
                 )
             }
             (None, Some(spec)) => {
@@ -68,6 +71,7 @@ impl Session {
                     track_short_lived,
                     count_only_armed,
                     stats_slots,
+                    stop,
                 )
             }
             (Some(_), Some(_)) => {
@@ -93,6 +97,7 @@ impl Session {
         track_short_lived: bool,
         count_only_armed: bool,
         stats_slots: Option<u32>,
+        stop: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(Self, instance::PreparedInstanceTracking)> {
         if counter.is_some() && journal.is_some() {
             bail!("journal preparation refuses alongside counter preparation: select one");
@@ -195,8 +200,19 @@ impl Session {
         // The option served selection above; only the flags reach preparation.
         let key_sizes = journal.as_ref().is_some_and(|prepared| prepared.key_sizes);
         let journal = journal.is_some();
+        let mut stopped_before_attach = false;
         let preparation =
             prepare_session_with(object_has_unsafe, roots, journal, key_sizes, |step| {
+                // The kernel's check of one program can take seconds, so a
+                // stop is looked at before each. Nothing is attached then,
+                // and the maps are there for a report without calls.
+                if step.needs_loaded_programs() {
+                    stopped_before_attach |=
+                        stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::SeqCst));
+                    if stopped_before_attach {
+                        return Ok(());
+                    }
+                }
                 match step {
                     SessionPreparation::ValidatePolicy => {
                         validate_policy_maps(&ebpf, object_has_unsafe)
@@ -376,6 +392,7 @@ impl Session {
                         };
                     }
                     SessionPreparation::LoadProgram(prog_name) => {
+                        let _held = crate::run::hold_stop_signals();
                         if matches!(prog_name, "sched_process_exec" | "sched_process_exit") {
                             let prog: &mut RawTracePoint = ebpf
                                 .program_mut(prog_name)
@@ -477,6 +494,10 @@ impl Session {
         let events_domain = prepared_domain.expect("preparation established the events domain");
         let discovery_domain =
             prepared_discovery_domain.expect("preparation established the discovery domain");
+        let prepared_instance = prepared_instance.unwrap_or_else(|| {
+            let unloaded = Some("the capture was stopped before it was loaded".to_string());
+            InstanceTracking::prepare(&mut ebpf, host.btf(), policy, unloaded)
+        });
         let image_coverage = image_query::CoverageControl::new(&ebpf)?;
         let pause_cell = Some(PauseCell::take(&mut ebpf, pause_key)?);
 
@@ -489,6 +510,7 @@ impl Session {
         Ok((
             Self {
                 return_probe_admission: None,
+                stopped_before_attach,
                 stop_gate: stop_gate.expect("preparation established the stop gate"),
                 native_selection,
                 proofs: Proofs::new(image_coverage, image_query),
@@ -524,7 +546,7 @@ impl Session {
                 reexec_diagnostic: None,
                 counter_banks: counter.map(|prepared| prepared.banks),
             },
-            prepared_instance.expect("preparation established image program load result"),
+            prepared_instance,
         ))
     }
 }

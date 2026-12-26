@@ -119,6 +119,12 @@ pub(super) fn arm_around_ready<S: EngineSession>(
     armed: impl FnOnce(&mut Engine, &mut S),
 ) -> Result<()> {
     let ready_after = owned_run || matches!(scope, Scope::Pid(_));
+    // Nobody is asked to stop a capture that is stopped already.
+    let ready = |session: &S| {
+        if !interrupted.interrupted() {
+            ready(session);
+        }
+    };
     if !ready_after {
         ready(session);
     }

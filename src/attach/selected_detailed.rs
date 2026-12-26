@@ -331,6 +331,7 @@ pub(super) fn load_bootstrap(ebpf: &mut crate::bpf_maps::Ebpf, btf: &aya::Btf) -
         .program_mut("p11_selected_bootstrap")
         .context("selected bootstrap program")?
         .try_into()?;
+    let _held = crate::run::hold_stop_signals();
     program
         .load("task", btf)
         .context("loading selected identity-only task iterator")
@@ -814,6 +815,7 @@ fn start_selected_attempt(
             false,
             // The loaded STATS map follows the plan's sized ceiling.
             super::stats_map_slots(plan.admission_policy(), false),
+            None,
         )
     })()
     .map_err(SelectedPreparationFailure::before_links)?;

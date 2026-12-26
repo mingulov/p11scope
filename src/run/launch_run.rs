@@ -204,6 +204,7 @@ pub(super) fn capture_with_host(
             emit_capture_diagnostic(&line);
         }
     }
+    engine.set_cancel_flag(stop.stop_token());
     let mut session = engine
         .start_session(policy, a.ring_bytes, a.attach_backend)
         .map_err(attach_session_context)?;

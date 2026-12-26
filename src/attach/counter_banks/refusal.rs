@@ -244,6 +244,7 @@ pub(crate) fn counter_object_preflight(mode: CounterMode) -> Result<(), String> 
         false,
         // Counter objects keep their own fixed STATS: no resize.
         None,
+        None,
     )
     .map(|_| ())
     .map_err(|error| counter_load_refusal(&error))

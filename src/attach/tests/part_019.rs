@@ -378,3 +378,64 @@ fn stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64() -> anyhow::
     }
     Ok(())
 }
+
+/// A stop during the load ends it before the next program: the session has
+/// its maps for a report, no program and no hook.
+#[ignore = "privileged: loads the capture object"]
+#[test]
+fn a_stopped_load_gives_a_session_without_programs() -> anyhow::Result<()> {
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let session = start_own_session(Some(&stop))?;
+    assert!(session.stopped_before_attach());
+    assert_eq!(session.attached_probes(), 0);
+    assert!(session.book.links().is_empty());
+    assert!(session.ebpf.programs().all(|(_, program)| program.fd().is_err()));
+    stop.store(false, Ordering::SeqCst);
+    assert!(!start_own_session(Some(&stop))?.stopped_before_attach());
+    Ok(())
+}
+
+/// Stop signals that arrive all the time do not make a load fail or repeat.
+#[ignore = "privileged: loads the capture object"]
+#[test]
+fn stop_signals_do_not_break_a_program_load_off() -> anyhow::Result<()> {
+    let _signal_guard = crate::run::ActualSignalTestGuard::hold();
+    let stop = crate::run::install_stop_flag()?;
+    // SAFETY: names this thread, which outlives the scope below.
+    let loader = unsafe { libc::pthread_self() };
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                // SAFETY: see above; the handler is installed.
+                unsafe { libc::pthread_kill(loader, libc::SIGTERM) };
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let session = start_own_session(None);
+        done.store(true, Ordering::SeqCst);
+        session.map(drop)
+    })?;
+    assert!(stop.interrupted());
+    Ok(())
+}
+
+fn start_own_session(
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> anyhow::Result<super::Session> {
+    super::Session::start_inner(
+        &super::Scope::Pid(std::process::id()),
+        super::CapturePolicy::Allowlisted,
+        None,
+        None,
+        None,
+        super::AttachBackend::Singles,
+        None,
+        None,
+        None,
+        false,
+        false,
+        super::host_stats_slots(),
+        stop,
+    )
+}

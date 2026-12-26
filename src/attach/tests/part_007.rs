@@ -387,6 +387,7 @@ fn journal_unbuilt_reports_unlinked_through_session_preparation() {
         false,
         false,
         None,
+        None,
     )
     .err()
     .expect("unbuilt journal preparation refuses");
@@ -417,6 +418,7 @@ fn journal_pair_load_error_refuses_session_before_any_load() {
         Some(prepared),
         false,
         false,
+        None,
         None,
     )
     .err()
@@ -450,6 +452,7 @@ fn journal_pair_missing_from_inventory_refuses_with_named_roots() {
         Some(prepared),
         false,
         false,
+        None,
         None,
     )
     .err()
@@ -488,6 +491,7 @@ fn journal_and_counter_preparations_refuse_together() {
         false,
         false,
         None,
+        None,
     )
     .err()
     .expect("counter/journal combination refuses");
@@ -520,6 +524,7 @@ fn journal_and_counter_policy_refuse_before_any_flavor_parse() {
         Some(prepared),
         false,
         false,
+        None,
         None,
     )
     .err()

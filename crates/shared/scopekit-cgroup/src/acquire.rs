@@ -2,10 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Bounded two-read acquisition of cgroup membership for caller metadata.
 //!
-//! Port of `src/caller_metadata/acquisition.rs` at base `656260c35` (the
-//! engine `src/process/cgroup_context.rs` drives). Performs no process I/O
-//! itself: a narrow [`MembershipSource`] supplies fixed-membership opens,
-//! cancellation, a cooperative deadline and original-task liveness.
+//! The engine `src/process/cgroup_context.rs` drives (ported at base
+//! `656260c35` from the former `src/caller_metadata/acquisition.rs`, whose
+//! tests moved here). Performs no process I/O itself: a narrow
+//! [`MembershipSource`] supplies fixed-membership opens, cancellation, a
+//! cooperative deadline and original-task liveness.
 //!
 //! Equal endpoints are an [`SampleValidity::EndpointSampleOnly`] sample for
 //! the recorded read interval. They never prove continuous residence or the
@@ -16,6 +17,9 @@
 use crate::membership::{CgroupMembership, MAX_CGROUP_BYTES};
 use std::io::Read;
 use std::time::Instant;
+
+#[cfg(test)]
+mod tests;
 
 /// Maximum membership bytes the parser accepts; the probe adds one byte so a
 /// truncated prefix can never be mistaken for the whole file.

@@ -1756,16 +1756,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         skip_reasons = set(
             props["skipped"]["items"]["properties"]["reason"]["enum"]
         )
-        # Reports of older builds have these and stay valid; no build
-        # since the version named here writes them.
-        only_in_older_reports = {
-            # 0.8.3
-            "shared-overlay physical identity is uncertain; a distinct "
-            "byte-identical instance may be unobserved",
-        }
-        written_today = reason_families.dispatched_reason_union(CHECKER)
-        self.assertEqual(only_in_older_reports & written_today, set())
-        self.assertEqual(skip_reasons, written_today | only_in_older_reports)
+        self.assertEqual(skip_reasons, reason_families.dispatched_reason_union(CHECKER))
 
     def test_handoff_partial_profile_validates(self):
         """A handoff `-o` JSON — the failed step plus every drain/read gap

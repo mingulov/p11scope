@@ -793,7 +793,7 @@ fn merged_module(sources: Vec<&'static str>) -> render::DiscoveredModule {
 /// A manifest-first module that the scan only reaches later is the one
 /// arrival order an append-union renders as `["manifest", "scan"]`, which
 /// is outside the schema's three legal arrays
-/// (docs/schema/observed-profile-v2.md: "in that canonical order").
+/// (docs/schema/observed-profile-v3.md: "in that canonical order").
 #[test]
 fn a_later_scan_merges_into_a_manifest_module_in_canonical_source_order() {
     let mut retained = merged_module(vec!["manifest"]);

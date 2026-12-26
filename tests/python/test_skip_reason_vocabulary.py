@@ -32,7 +32,7 @@ import splitsources
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 ORACLE = runpy.run_path(str(ROOT / "scripts/public-cli-oracle.py"))
 RENDER_RS = ROOT / "src" / "render.rs"
-SCHEMA_DOC = ROOT / "docs" / "schema" / "observed-profile-v2.md"
+SCHEMA_DOC = ROOT / "docs" / "schema" / "observed-profile-v3.md"
 
 # The named public-reason constants `capture_skipped_out` renders, plus the
 # gated "null pointer" literal it passes through for null slots.

@@ -77,7 +77,7 @@ pub(in crate::render) struct CgroupMechOut {
 /// One `cgroup_id`'s breakdown — `semantics::CgroupStat` rendered. Exists
 /// so one node-wide attach over a cgroup shared by several containers/pods
 /// (e.g. two sharing one overlay2 image layer, hence one inode) can still
-/// be split back out per container: see `docs/schema/observed-profile-v2.md`
+/// be split back out per container: see `docs/schema/observed-profile-v3.md`
 /// and `docs/privacy/allowlist-v1.md`'s `cgroup_id` entry.
 #[derive(Serialize)]
 pub(in crate::render) struct CgroupOut {

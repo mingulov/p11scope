@@ -493,7 +493,7 @@ pub(super) struct MechanismOut {
     /// combination of decoded scalar values observed, each carrying its
     /// own `count` — never an average or a "latest wins" value, since
     /// migration assessment needs the actual combos a mechanism was
-    /// driven with. See `docs/schema/observed-profile-v2.md` for the
+    /// driven with. See `docs/schema/observed-profile-v3.md` for the
     /// per-shape field layout.
     pub(super) params: serde_json::Value,
     /// Why `params` is `null` (F-21), absent when it is an array:
@@ -607,7 +607,7 @@ pub(super) struct PolicyBooleansOut {
 /// **requested** via its `CK_ATTRIBUTE` template — never the key's
 /// effective policy, which the provider may reject, ignore, or override.
 /// See `templates.note` in the top-level document and
-/// `docs/schema/observed-profile-v2.md`.
+/// `docs/schema/observed-profile-v3.md`.
 #[derive(Serialize)]
 pub(super) struct TemplateOut {
     pub(super) names: Vec<String>,

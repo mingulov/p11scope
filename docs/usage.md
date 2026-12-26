@@ -3536,5 +3536,3 @@ What this tool proves, and what it deliberately does not claim to:
   the versioned `observed-profile.json` schema (current:
   `p11scope/observed-profile/v3`), the boundary for the planned integration
   with [p11lab](https://github.com/mingulov/p11lab).
-- [`docs/schema/observed-profile-v2.md`](schema/observed-profile-v2.md) —
-  field definitions and semantic-authority rules inherited by schema v3.

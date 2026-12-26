@@ -442,10 +442,6 @@ fn every_internal_skip_publishes_a_documented_reason() {
             UNSUPPORTED_TABLE_VERSION,
         ),
         (
-            "table header extends past the object's file-backed data",
-            TABLE_UNAVAILABLE,
-        ),
-        (
             "no function table was found in its file-backed data",
             TABLE_UNAVAILABLE,
         ),
@@ -591,11 +587,6 @@ fn every_internal_skip_publishes_a_documented_reason() {
         unnamed.is_empty(),
         "published, not in the schema: {unnamed:?}"
     );
-    // Reports that were made before 0.8.3 have it, and the schema is theirs too.
-    let before = "shared-overlay physical identity is uncertain; a distinct byte-identical \
-                  instance may be unobserved";
-    assert!(allowed.contains(before) && !published.contains(before));
-    published.insert(before.to_owned());
     let unproduced: Vec<_> = allowed.difference(&published).collect();
     assert!(
         unproduced.is_empty(),

@@ -724,7 +724,7 @@ fn capture_fact_stage_publishes_once_or_rolls_back_whole() {
 }
 
 /// `table_entries` counts an exact target occurrence once however many
-/// sources decoded it (`docs/schema/observed-profile-v2.md`: "A `--manifest`
+/// sources decoded it (`docs/schema/observed-profile-v3.md`: "A `--manifest`
 /// overlapping a scanned module does not add a second count for the same
 /// exact target occurrence; distinct claims and true repeated occurrences
 /// remain separate"). The planner already merges that way; publication must

@@ -42,8 +42,7 @@ actually needs a crate.
 - Preserve the [privacy allowlist](docs/privacy/allowlist-v1.md), its
   [v2 extension](docs/privacy/allowlist-v2.md) and only the explicitly approved
   parts of [v3](docs/privacy/allowlist-v3.md). No implicit expansion, payloads,
-  keys or PINs. Change [profile v3](docs/schema/observed-profile-v3.md) and
-  [inherited v2 semantics](docs/schema/observed-profile-v2.md) only with the
+  keys or PINs. Change [profile v3](docs/schema/observed-profile-v3.md) only with the
   corresponding producers, consumers, documentation and fixtures.
 - Discovery, attachment, observed calls, attribution and attestation are
   different claims. Report unknowns, refusals, loss and `PARTIAL` honestly.

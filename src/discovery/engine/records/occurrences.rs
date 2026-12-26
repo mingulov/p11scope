@@ -20,7 +20,7 @@ pub(in crate::discovery::engine) fn extend_occurrences<T: Clone + PartialEq>(
 
 /// The union of two source sets in the one order the schema allows:
 /// `scan`, `manifest`, `prearm` subsets in that canonical order
-/// (docs/schema/observed-profile-v2.md, "in that canonical order",
+/// (docs/schema/observed-profile-v3.md, "in that canonical order",
 /// extended by packet 6.13). This is the order `PinnedObjects::sources`
 /// already emits; a union that appends in arrival order does not, and a
 /// manifest-first module the scan only reaches later renders the illegal

@@ -48,8 +48,7 @@ describing an old CI run as an exact-new-commit result.
   defined under [docs/schema](docs/schema) except `p11scope-manifest/5`,
   whose contract is code in
   [crates/manifest/src/manifest.rs](crates/manifest/src/manifest.rs)
-  (the `SCHEMA` constant and its writer); the historical v2 profile
-  documents keep their old shape.
+  (the `SCHEMA` constant and its writer).
 
 ## 1. Freeze the candidate
 

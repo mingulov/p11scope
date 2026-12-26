@@ -322,11 +322,7 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         PHYSICAL_IDENTITY_AMBIGUITY
     } else if s.reason.contains("unsupported function-table version") {
         UNSUPPORTED_TABLE_VERSION
-    } else if s
-        .reason
-        .contains("table header extends past the object's file-backed data")
-        || crate::discovery::scan::names_unknown_tables(&s.reason)
-    {
+    } else if crate::discovery::scan::names_unknown_tables(&s.reason) {
         TABLE_UNAVAILABLE
     } else if s.reason == crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON {
         MAPPINGS_KEPT_CHANGING

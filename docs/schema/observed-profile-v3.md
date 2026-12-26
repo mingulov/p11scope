@@ -7,20 +7,534 @@ Current exact schema identifiers:
 - profile: `p11scope/observed-profile/v3`
 - metrics: `p11scope/observed-profile/v3-metrics`
 
-Schema identifiers are opaque dispatch keys. A v3 profile is not accepted as
-v2, and the historical v2-metrics document is not accepted as a v3
-profile. All profile fields documented by
-[`observed-profile-v2.md`](observed-profile-v2.md) remain unchanged except for
-the profile identifier, the `lane` discriminator, the six original additions
-below, the six residual additions (`drain_proven`, `verdict_detail`,
-`uretprobe_override`, `handoff_child_pid`, `p11scope_env`, `pid_namespace`), the stop-gate
-outcome (`stop_quiescence`), the verdict
-classes (`gap_classes` and its three published inputs), row identity
-(`functions[].target`, `functions[].ordinals`, table linkage `exports`),
-the `modules_skipped[]` named-prefix delta below,
-and per-provider mechanism counts (`mechanisms[].by_module`).
+Schema identifiers are opaque exact dispatch keys: a consumer must dispatch on
+the exact string.
 
-`modules_skipped[]` extends the inherited v2 row: a module new to a
+Both documents carry `capture.privacy_mode`, naming the policy that produced
+them: `allowlisted` (the profile/trace default), `aggregate-only` (the only
+metrics policy, which reads no call arguments at all), or
+`unsafe-unvalidated-metadata`. The policy is fixed in the eBPF object before
+attachment and its maps are frozen, so the label describes kernel behavior
+rather than a userspace intention.
+
+A capture no longer needs a manifest at all: it discovers providers by reading
+the target's own mapped memory. `p11scope-manifest/4` remains a separate,
+**optional** discovery *input* schema produced by the offline helper
+`p11scope-discover`, for a provider whose table the scan cannot read. It keeps a
+GNU build-ID when present and the whole-file SHA-256 that the observer matches
+against the pinned object at attach; the schema also carries the
+`provenance_objects` closure, which the observer reads only for the
+`{device, inode}` an object had when it was recorded, never for authorization.
+
+## Data authority
+
+- `functions` comes from aggregate BPF maps (`STATS` and `RV_COUNTS`). These
+  maps are the call-count authority and are not subject to ring-buffer loss.
+- `mechanisms`, `sessions`, `logins`, `templates`, and `cgroups` come from the
+  event stream and semantic state machine. Any event/state loss is reported in
+  `evidence` and makes the affected profile `PARTIAL`.
+- The mechanism registry selects only the small parameter-shape allowlist. It
+  never adds, removes, or renames an observed mechanism id.
+
+Do not derive function totals by summing mechanism totals: one initialized
+operation can cover several later function calls, and a capture can start in
+the middle of an operation.
+
+## Capture-lifetime facts, not a live view
+
+`capture.modules[]`, `evidence.discovery[]`, `evidence.table_entries`,
+`evidence.slots`, `evidence.attached_probes`, and the per-row aggregate
+ownership in `functions[]` are **accepted facts about the whole capture
+window**. They say what this capture discovered, planned, attached, and
+attributed at some point between `capture.start` and `capture.end`.
+
+They are **not** a statement that any of it is still live when the document is
+written. A target can exit, a mapping can be unmapped, a pinned object can be
+released, and a process view can be retired; none of that removes what was
+already accepted, and none of it is re-derived from the topology that is active
+at render time. A capture whose target exited normally therefore still names
+its providers, still reports the entries it decoded and the slots it allocated,
+still reports the endpoints it attached, and still attributes its counts to the
+modules that owned them — and the ordinary exit is not itself a discovery loss,
+a reconciliation, or a reason to drop history. The same rule governs the live
+and terminal on-screen headings: they name the providers this capture accepted,
+never the ones currently mapped, so "no modules discovered" can only mean a
+capture that never accepted one. When refused providers were found but none
+attached, the heading reads "none attached (N found, refused)"; a proxy
+closure still awaiting publication reads like nothing mapped yet, so the
+heading stays "no modules discovered" for it.
+
+A consumer that needs to know what is live now must observe now; this document
+answers what was observed, not what remains. `evidence.active_slots` is the one
+exception: it is read from the plan's current active set at render time, so it
+does say what remains active in the plan. It reaches 0 for a scan-only `--pid` capture
+once the target has exited (every key an unpinned object loses retires
+together; a manifest-attested object can stay planned and active on its own),
+and shrinks independently on a failed live attach or replacement, or a lost
+process generation — see `active_slots` below.
+
+## Semantic-join authority
+
+`scan` is bounded heuristic discovery, not semantic acquisition. A
+`manifest` is explicit operator attestation under the Slice 1b-1 contract.
+`hash-pinned` authorizes object bytes and offsets only; it does not make a
+discovered table semantically authoritative.
+
+`corroborated` summarizes whether a comparable `agreed` or `conflict` outcome
+was recorded for the final module. Consumers use the exact
+`corroboration[]` outcome array for decisions. Scan-only rows are aggregate
+observations and never semantic joins. A conflict module is wholly ineligible
+for semantic joins. A public fallback record cannot distinguish a module
+fallback from a dependency fallback, so it never restores semantic eligibility.
+
+Count-only is a reduction in provider-memory reads and adds no allowlisted
+field. Metrics therefore exposes aggregate calls, return values, and latency,
+not descriptor-selected semantic state.
+
+## Top-level objects
+
+Profile mode always emits:
+
+```json
+{
+  "schema": "p11scope/observed-profile/v3",
+  "lane": "profile",
+  "capture": {},
+  "evidence": {},
+  "functions": [],
+  "mechanisms": [],
+  "sessions": {},
+  "logins": {},
+  "templates": { "note": "...", "operations": [] },
+  "cgroups": []
+}
+```
+
+Metrics mode emits only `schema`, `capture`, `evidence`, and `functions`.
+
+## `capture`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `start`, `end` | RFC3339 UTC string | Capture window. |
+| `mode` | string | `profile` or `metrics`. |
+| `kernel` | string | Kernel release used for the capture. |
+| `ring_bytes` | integer | Effective EVENTS ring-buffer size in bytes (`--ring-bytes` or default). |
+| `drain_interval_ms` | integer | Effective capture-loop tick in milliseconds (`--drain-interval-ms` or default). |
+| `modules[]` | array | One entry per discovered module. A capture can observe more than one provider in one process. |
+| `modules[].path` | string | The pathname the source that found it saw. **Not an identity, and not necessarily openable by the observer**: for a module the memory scan found, this is a path in the *target's* mount namespace, which may name a different file — or none — on the host. |
+| `modules[].dev` | `[major, minor]` | Two unsigned 64-bit integers: the device of the object, as `/proc/<pid>/maps` renders it. |
+| `modules[].ino` | integer | Nonzero unsigned 64-bit inode of the object. |
+| `modules[].sha256` | string or `null` | Whole-file digest as exactly 64 lowercase hexadecimal characters, taken once at pin time. `null` — never `""` — when nothing pinned the object, so no digest was ever taken; that module was discovered but never authorized, and the capture cannot have probed it. |
+| `modules[].build_id` | string or `null` | GNU build-id when the object carries one. |
+
+`capture.modules[]` is a projection of `evidence.discovery[]` in the same order,
+and is the identity `functions[].module` refers to. Both current schemas use the
+same `capture.modules` shape.
+
+## `evidence`
+
+Discovery and attachment:
+
+| Field | Meaning |
+| --- | --- |
+| `table_entries` | Function records discovery decoded across every walked surface, with the same exact target occurrence deduplicated across sources. |
+| `slots` | Unique `{object, file_offset}` targets allocated over the whole capture. The plan is append-only — a slot is never reused within a capture — so a retired target (an exit, a failed attach or replacement, a lost generation, or a provider restart) still counts here; this number only grows. |
+| `active_slots` | The plan's active-slot count when the report is written — a current-state fact, not capture-lifetime history like every other field in this table. Mirrors the plan's active set, not a count of kernel links. It is 0 after an ordinary exit of a scan-only `--pid` target (a manifest-attested object can stay planned and active on its own), and shrinks independently on a failed live attach or replacement, or a lost process generation. `slots - active_slots` is not a churn count: it mixes all of those causes and must not be read as "N restarts". |
+| `attached_probes` | Successful probe attachments; two per fully attached slot. |
+| `attach_failures` | Per-slot attachment errors. |
+| `aliased` | Name groups that share one address and therefore one count. |
+| `skipped` | Everything discovery could not use, at every granularity it works at. **Entries**: a NULL table slot, an entry whose object could not be pinned, an unresolvable manifest record. **Objects**: a mapping with no usable pathname, exports that could not be read, an object over the byte caps, an incomplete snapshot, or a provider with no decoded file-backed table. **Processes and scope**: a process or cgroup subtree that could not be scanned, and the `MAX_SCAN_PIDS` cap. Such a skip may be the only record of a provider that was never decoded. Identical internal losses are deduplicated before rendering; two different losses remain two records even if sanitization gives them the same public pair. The public `{name, reason}` is finite: `name` is an exact standard function, the gated `unknown` of a null slot in an unlinked table, or `discovery subject`, or (run-tree scope gaps only) `run process tree`, or (learned-file gaps only) `learned provider file`, or (metrics short-lived scope gaps only) `metrics short-lived scope`, or (owned-handoff gaps only) the failed step (`pause arm`, `exec handoff`, `post-release pause revalidation`) and the six gap subjects (`provider identity`, `original root tail`, `events drain`, `counter collection`, `ring loss report`, `kernel evidence`); `reason` is exactly `null pointer`, `function entry unavailable`, `function table unavailable in file-backed data`, `provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing`, `physical identity is ambiguous; the collision group was not attached`, `unsupported function-table version; the scanner does not walk this layout`, `static probe coverage gap incomplete`, `static probes detached and exact pairs reattached`, `capture process-view capacity was exhausted; remaining generations were not scanned`, `discovery deep-scan selection was capped; unselected processes may contain undiscovered providers`, `loader context capacity 256 is exhausted`, `loader contexts 249-256 are reserved for the run's own command; a descendant arm past 248 was refused`, `a deferred loader memory scan exceeded the bounded loader-context ledger`, `the bounded loader-arm catch-up ledger was full`, `capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval`, `tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick`, `tick admission window exhausted; pending new processes were deferred to the next tick`, `manifest object unavailable`, `prearm object unavailable`, `discovery transport unavailable`, `process exited mid-flight`, `process exited during its memory re-scan`, `exit not proven at capture end`, `scan budget exhausted`, `no unique attached loader context`, `a program changed its mappings each time p11scope read it, so a library was not looked at in that program; its calls may be missing`, `process-tree members were still present when the command exited; their calls after the run end are out of scope`, `only the started command is observed`, `handed-back descendants are unknown`, `a provider file was learned after its first use; its earlier calls were not observed`, `file-learning events were lost; some provider files may not have been learned`, `file learning reached its 32-file per-capture cap; further provider files were not learned`, `table learning reached its 32-module per-capture cap; further provider tables were not learned`, `a learned provider's tables lost their pinned identity; its calls were not observed`, `the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported may be missing before that`, `no program was seen receiving the function table of a learned provider file; calls through another table than the ones in the file may be missing`, `the search for function tables in a learned provider file used up its allowance before the end of the file; calls through a table it did not reach may be missing`, `a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing`, `file learning was unavailable; short-lived first loads of new provider files were not learned`, `a provider file was replaced or deleted before staging; it was not learned`, `file learning was disabled by the operator; short-lived first loads of new provider files were not learned`, `file learning cannot see filesystems outside the observer's mount namespace; provider files opened only there were not learned`, `some filesystems were not marked for file learning, or a re-mark pass was still pending or could not start; short-lived first loads of new provider files opened only there were not learned`, `a learned loader note never joined a planned row; its file is listed unattached`, `a learned note key names more than one live file; the note is listed without file details`, `no live pin remains for a learned note key; the note is listed without file details`, `a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned`, `a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned`, `a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned`, `a provider file refused examination, so its exports could not be established; it was not learned`, `a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned`, `providers loaded only by short-lived processes are not attached in metrics mode (no file learning)`, `the owned startup step failed before the capture loop; the report holds what was captured up to the failure`, `the owned startup step failed before the capture loop; the trace holds what was captured up to the failure`, `the terminal identity recheck failed; provider sameness is unproven`, `the reaped child's tail could not be retired; its events may be missing or double-counted`, `the reaped child's tail drain was cancelled; its events are unproven`, `the reaped child's tail drain failed; its events are unproven`, `the terminal event drain failed; calls past the failure are unproven`, `the EVENTS reader could not be opened; calls are unproven`, `the terminal counter read failed; counts are unproven`, `the ring-loss line could not be emitted; loss is unproven`, `the terminal kernel evidence read failed; loss is unproven`, `the reaped child's tail drain reached its deadline; its events are unproven`, or the fail-closed `discovery unavailable`. The three run-tree reasons file under `run process tree`, never `discovery subject`, with the survivor count in `evidence.run_tree_handed_back`. The twenty-two learned reasons file under `learned provider file`, never `discovery subject`, with the counts in `evidence.learned_staged_files`, `evidence.learned_event_loss`, `evidence.learned_cap_skipped` and `evidence.learned_proof_gaps` (the table cap shares the file cap's counter; the row names which budget refused). The one metrics short-lived scope reason files under `metrics short-lived scope`, never `discovery subject`, with the count in `evidence.pid_descendant_gaps` (metrics lane only: profile and trace learn, and owned runs learn from their own tree, each with their own rows). The twelve handoff reasons file under their step or gap subject, never `discovery subject`. Arbitrary mapped paths, numeric PIDs, `/proc/<pid>` paths, cgroup paths, and raw error chains remain diagnostic-only. Every record still forces `PARTIAL`. |
+| `surfaces` | Source, acquisition status, walk outcome, and function count for every surface. |
+| `vendor_interfaces` | Present but undecoded interfaces. |
+| `interface_list` | `C_GetInterfaceList` acquisition outcome. |
+| `in_flight_at_end` | Entries with no matching return at shutdown. |
+| `provider_changed` | A pinned provider object changed (ino, size or ctime) after attach; forces `PARTIAL`. |
+| `authority` | How every probed object was authorized. `"hash-pinned"` is the only value this version emits: pinned by fd, hashed once with SHA-256, and re-checked by `fstat` `(ino, size, ctime)` during the capture. |
+| `discovery[]` | One entry per discovered module — see below. |
+| `discovery_conflicts` | Manifests whose recorded targets differ from the ones the scan decoded in the same object; the union is attached (spec §4.12). Forces `PARTIAL`. |
+| `discovery_uncorroborated` | Modules whose offsets nothing corroborated: not mapped in scope, no scan, or a scan that decoded no table there — plus every stale manifest object safely replaced by the scan and every freshly pinned manifest module rejected by an exact target-object mismatch. Forces `PARTIAL`. |
+| `discovery_uncorroborated_candidates` | Heuristic tables decoded but not admitted: past the per-object evidence-ordered cap (K=4) or past the remaining global budget. Informational — spilling lookalikes is correct admission, not a coverage gap — so it never forces `PARTIAL` on its own. Capture-lifetime high-water mark: a spill a later live merge resolves stays reported. |
+| `manifest_object_fallbacks[]` | Stale optional-manifest objects ignored only after one exact scan-opened replacement table covered every dropped function claim. Each record is path/PID-free: `{manifest, object, reason, replacement}`, where `manifest` is an unsigned 32-bit ordinal, `object` is in `0..512`, `reason` is exactly `open_stale` or `identity_mismatch`, and `replacement` is the scan-owned `{dev, ino, sha256}` also present in `discovery[]`. A replacement identity is unique across the full array, including different manifest ordinals. At most 512 records. Each record contributes one to `discovery_uncorroborated` and forces `PARTIAL`. A missing, ambiguous, incomplete, or final-plan-absent replacement is fatal rather than published. |
+| `module_ambiguous` | Attach slots two modules both publish: counted, never attributed. Forces `PARTIAL`. |
+| `modules_skipped[]` | Modules the `MAX_SLOTS` attach ceiling cut short, `{name, reason}`, one record per module. A module new to the capture is refused whole — never attached in part, except a Detailed shared-scope Corroborated or Heuristic provider admitted on its most important endpoints when it does not fit whole (its `reason` reads `A of N endpoints attached; calls through the others are not counted (provider_partial)`) — and a refused module's `reason` opens with `module needs`. So is an attached module whose sources no longer list any endpoint it had and whose new listing does not fit; it still stays in `discovery[]`, which is capture history. A module already attached whose growth no longer fits keeps the endpoints it already had and stays in `discovery[]`: it is partially covered, not refused. Only its growth is omitted, and its `reason` opens with `admitted module needs`, stating the omitted count, the ceiling and the endpoints it kept. That record is the largest omission the capture saw for the module — a lower bound on the endpoints it omitted over the capture — and a later whole refusal supersedes it. Either kind forces `PARTIAL`; fatal only when a refusal leaves nothing to attach at all. `name` is the module path verbatim (the same target-namespace label caveat as `capture.modules[].path`); `reason` is the slot-count refusal (taken against the 2,112-slot release ceiling). |
+| `scan_unavailable` | `null`, or why the memory scan could not run (e.g. `"ptrace"`). Objects are still identified from `maps` + `.dynsym`, but no table is decoded, so any `--manifest` offsets stand alone. Forces `PARTIAL` in its own right: under `--cgroup` one unreadable process among readable ones still plans slots, so nothing else would notice. |
+| `scan_ms` | Wall time the memory scan took, summed over the scanned processes. |
+
+`table_entries` counts every exact target occurrence discovery decoded,
+including the ones no probe can reach: a NULL table slot, and an entry whose
+object could not be pinned. Both are counted here *and* listed in `skipped`, so
+`slots` against `table_entries` reads as attached against seen. A `--manifest`
+overlapping a scanned module does not add a second count for the same exact
+target occurrence; distinct claims and true repeated occurrences remain
+separate. `discovery[].tables[]` still shows one table record per source.
+
+### `evidence.discovery[]`
+
+| Field | Meaning |
+| --- | --- |
+| `dev`, `ino`, `sha256`, `path`, `build_id` | Identity of the module — same fields, and the same path caveat, as `capture.modules[]`. `sha256` is `null` when nothing pinned the object, never `""`: no digest was taken. |
+| `objects[]` | Every object this module's **planned slots** attach into; a table entry may resolve into a dependency rather than into the module that published it, and an entry that never became a slot is in `skipped` instead. Each carries the same identity fields plus `identity_source` (`"mountinfo"` when the whole `{dev, ino}` was comparable against the mapping, `"stat"` when only the inode was, `"unpinned"` when this capture pinned nothing and compared nothing), `note`, and its own exact canonical `sources`. Object ownership is not inherited from the containing module. |
+| `sources[]` | Exactly `["scan"]`, `["manifest"]`, or `["scan", "manifest"]`, in that canonical order. The same exact arrays apply independently to each `objects[].sources`. |
+| `corroborated` | True exactly when at least one comparable `agreed` or `conflict` outcome was recorded for this final module. It is a summary only; consumers use the exact `corroboration[]` array for semantic decisions. |
+| `corroboration[]` | Which §4.12 outcome each source pairing produced — one entry per `--manifest` that named this object, since `--manifest` is repeatable and one outcome must not hide another. Values: `single_source` (no manifest named it), `agreed`, `conflict` (both decoded targets and they differ), `scan_empty` (the scan pinned this object but decoded no table in it — the documented use of `--manifest`, counted as uncorroborated rather than as a disagreement), `uncorroborated` (not mapped in scope, or no scan), `identity_mismatch` (the manifest's freshly opened module object and the target's scan-opened module are different exact objects), and `object_fallback` (the module object itself was stale and `manifest_object_fallbacks[]` names the scan-owned replacement). |
+| `tables[]` | `{version: [major, minor], entries, source, file_offset, linkage, exports_agreeing}` per function table published, one entry per source that saw it. `entries` counts usable targets only — NULL slots are excluded, never counted. `file_offset` is the table's version-word file offset (`null` for manifest tables, which record entry offsets rather than table locations, and where no file owner could be proven). `linkage` is the strongest publication evidence behind the table — `"interface"` (named by an interface triple), `"live_return"` (returned by a live provider export), `"manifest"` (operator-authoritative), `"exports"` (see below), or `"heuristic"` (bare decode with no linkage, whose slots are named `"unknown"` rather than carrying ordinal PKCS#11 labels). `"exports"` means the table was fully walked and every standard function name its own object defines in `.dynsym` (a definition, not an `STT_GNU_IFUNC` resolver) sits exactly at the target its ordinal holds, with at least one such agreement: two independent witnesses, the ABI position and the loader-facing symbol table, name the same function. A name the object does not export (stripped, IFUNC, or a NULL entry) is neutral; one exported anywhere else — including an entry forwarded into another object — refuses the whole table, which then stays `"heuristic"`. Where several standard names are defined at one target, that slot carries all of them and is `aliased`. Every linkage names slots; none gives a scan-found slot semantic authority, so `exports` changes labels only, never what is decoded. `exports_agreeing` counts the ordinals that agreed (`null` for manifest tables, which are not compared). |
+| `interfaces` | How many interfaces were seen — **the most any one source saw, never the sum across sources**: the scan and a manifest describing one provider each count its interfaces, and each sees a subset (the scan records only an interface whose table it decoded), so this is a lower bound. **Never their names**: those are bytes read out of a provider's memory, and `p11scope inspect` is where they are shown. |
+| `skipped[]` | The **table entries** this module published that no probe could attach to, `{name, reason}` — a subset of the top-level `skipped`, attributed to the module whose table carried them. It is deliberately not every loss involving this module: a loss recorded *about* the object as a whole — it could not be read, it was over the byte caps, its snapshot ended early, no table was decoded in it — has no entry to attribute, so it appears only in the top-level list as `discovery subject`. Read this list as "records this module published and lost", and the top-level list as the complete set; do not treat their difference as a category. |
+
+Optional-input staleness is decided per object before planning. A locator that
+no longer resolves is `open_stale`; an object that opens, remains stable through
+its one hash, but disagrees with its recorded identity is `identity_mismatch`.
+Neither status is enough to continue. The validated manifest object/provenance
+relation must select exactly one scan-opened `PinnedObjectId`, and the decoded
+tables of one exact scan module/view must cover every manifest function claim
+removed for that object.
+Only then is the object's manifest pin and every manifest-derived offset/slot/
+target for it dropped and a `manifest_object_fallbacks[]` record published. A
+stale module object drops its whole manifest table, because that table itself
+belongs to the stale object. Fresh objects in a mixed manifest remain eligible.
+Permission and arbitrary I/O failures, malformed input, an incomparable
+identity, incomplete scan coverage, or a stale sole source remain fatal.
+
+The `corroboration[]` value `identity_mismatch` is narrower: it describes a
+freshly valid manifest module object that is not the exact object mapped in the
+target. It is a source-pairing outcome, not the per-object stale-input result
+recorded in `manifest_object_fallbacks[]`.
+
+Kernel/event loss:
+
+| Field | Meaning |
+| --- | --- |
+| `event_loss` | Ring-buffer reservations that failed. |
+| `start_insert_failures` | Calls whose no-overwrite `START` insertion failed. |
+| `unmatched_returns` | Returns with no removable `START` entry. |
+| `rv_update_failures` | Failed `RV_COUNTS` updates. |
+| `cgroup_scope_failures` | Native cgroup-membership helper failures. |
+| `semantic_capture_failures` | Descriptor-selected argument or bounded user-memory reads that failed. |
+| `unregistered_mechanisms` | Calls for mechanism ids that are readable but unapproved: not in the allowlisted capture policy, so never decoded. Counts every occurrence under `allowlisted`, including any lost later (unsafe diagnostic builds keep it at 0). Documents also list each such 32-bit id with its counts in `mechanisms[]` rows with `registered: false` (ids above `0xFFFFFFFF` count in the total only). Forces `PARTIAL`. |
+| `template_tail_failures` | Internal second-template handoff failed; the first template may remain available, but the key-pair request is incomplete. |
+| `malformed_records` | Event records rejected for ABI size mismatch. |
+
+### Live discovery, pause, and the owned run
+
+Every one of these fields is present in `profile`, `metrics`, and the terminal `trace` `EVIDENCE`
+object, with the single stated exception of `child_still_running`.
+
+| Field | Type | Owner and meaning |
+| --- | --- | --- |
+| `attach_gap_ms` | integer or `null` | The longest known time that calls could pass uncounted before their hooks were in place: the maximum of the defined per-module earliest-causal-event-to-last-required-attach gaps, and of the times from a call that reported new functions of a provider to the last of their hooks. A time is left out while hooks wait for a free descriptor. `null` — never an invented `0` — when neither is known. A `0` therefore means measured and zero. |
+| `pause` | `none` \| `sigstop` \| `partial` | Derived only from the three counters below, never labelled independently: `none` when `pause_attempts` is 0, `sigstop` when every attempt closed confirmed, `partial` when any attempt did not. A pause lifecycle error prevents a successful result rather than creating a fourth value. |
+| `pause_attempts` | integer | Pause owners the coordinator opened, counted once each, plus any arming that failed before one could open. |
+| `pause_confirmed` | integer | Owners that closed with the stop observed and the child resumed. |
+| `pause_partial` | integer | Owners that closed without that confirmation. Forces `PARTIAL`. `pause_confirmed + pause_partial == pause_attempts` in every document. |
+| `child_still_running` | boolean | **`run` only**: true only when capture ended while the owned child was still alive. Absent — not `null`, not `false` — from every `--pid`/`--cgroup` document, because a capture that owned no child cannot answer the question. |
+| `discovery_ring_loss` | integer | BPF counter: `DISCOVERY` ring reservations that failed, across loader, exec, and export records. Never derived from received-record counts. |
+| `discovery_state_failures` | integer | BPF counter: export entry-state no-overwrite/cleanup failures. |
+| `discovery_read_failures` | integer | BPF counter: export table/interface bounded user-memory read failures **only**. Loader-state reads are deliberately excluded and are counted once, in `loader_discovery.state_read_failures`. |
+| `discovery_truncated` | integer | One discovery-engine accumulator: source-declared record truncations, userspace decode failures, and every refused, invalid, or stale loader context, each fed exactly once. One exemption, and only one: a loader-hit rejection **fully explained by that view's already-queued exec refresh** — the same object at a new load base, and the refresh that rescans the view whole is already queued for that exact view — is counted by nothing, because nothing went unobserved. It publishes no skip either; only the causal timing proof is invalidated. Every other rejected context, including one whose process ended before its record could be resolved, is still counted. It is composed by summing four internal monotone accumulators rather than kept as a single stored field; the sum is exact and no source feeds it twice, and none of the four is published separately. |
+| `loader_discovery` | object | The always-present finite live-loader aggregate. All-zero when nothing live ran; never absent, because an absent key would be a claim that nothing was measured. |
+| `scheduling` | object | Always-present consumer-scheduling evidence: which bound broke when the event path lost data, and how the capture loop spent its time. Closed keys: `drain_repolls`, `drain_budget_exhaustions`, `capture_event_loss`, `detach_event_loss`, `capture_discovery_loss`, `detach_discovery_loss`, `terminal_drain_bound` (always 65536), `terminal_drain_truncated` (boolean), `sink_policy` (always `bounded-wait-drop`), `sink_stall_ms`, `sink_timeouts`, `sink_dropped_bytes`, `max_inter_drain_gap_ms`, `discovery_deferrals` (live discovery frames that spent their work budget and deferred the rest of their work, in order, to the next frame — a scheduling fact, never a loss; work still undone after the terminal drain is published as a loss instead), and `phase_ms` (`discovery`, `discovery_terminal`, `drain`, `maps`, `render`, `detach`, all unsigned 64-bit milliseconds). The loss splits are identities, not estimates: `capture_event_loss + detach_event_loss == event_loss` and `capture_discovery_loss + detach_discovery_loss == discovery_ring_loss` in every document. `terminal_drain_truncated` and any nonzero `sink_dropped_bytes` force `PARTIAL`. |
+
+Every integer above is an unsigned 64-bit count, and no counter is a second
+copy of another: each has exactly one owner — a BPF counter, the pause
+coordinator's own aggregate, the causal-timing table, or the deduplicated
+loader-context set — and a consumer must not add them together or derive one
+from another.
+
+#### `evidence.loader_discovery`
+
+Seven keys, always all present, every leaf an unsigned 64-bit count. Key order carries no meaning (a real document's object keys
+arrive sorted).
+
+| Field | Meaning |
+| --- | --- |
+| `strategies.debug_state_every_hit` | Exact bound contexts served by the `_dl_debug_state` hook on every hit. The only strategy that leaves no completeness gap. |
+| `strategies.dlopen_return` | **Structurally zero in this build.** The key is always published, but this slice attaches `_dl_debug_state` only and has no `dlopen_return` product path at all, so nothing can increment it. Read a zero here as "this strategy does not exist yet", not as "it was available and unused". |
+| `strategies.unavailable` | Contexts with no usable loader binding. Forces `PARTIAL`. |
+| `dlopen_timing.*` | One classification for each exact bound context whose load kind is an ordinary `dlopen`: `qualified_pre_constructor`, `known_pre_relocation`, `unproven`, `none`, `pause_protected`. `qualified_pre_constructor` and `pause_protected` are not gaps. `pause_protected`: an owned `run` whose confirmed pause held every loader hit of the context and every table it published until that table's probes were attached, so no call through the table ran unobserved. Any hit, deferred scan or attach that happened while the child ran, and any unconfirmed cycle, leaves the context `unproven`. |
+| `initial_set_timing.*` | The same five classifications for the owned run's pre-exec initial-set context. |
+| `initial_set_capture.eligible` / `.none` / `.pause_protected` | Whether an owned `run` could capture its child's initial provider set before the child's first constructor ran (`eligible`), could not (`none`, forces `PARTIAL`), or had it held by its pause as above (`pause_protected`, not a gap). |
+| `hits` | Scoped BPF debug-state hit counter, incremented before ring reservation and never derived from received-record counts. A hit is not a loss: this counter alone never changes the verdict. |
+| `benign_hits` | Loader hits whose records resolved benignly: accepted, scan complete, no new provider module, no suspicious close — or pause-protected (the pause, not the scan, is the proof). Never above `hits`; the checker refuses the document when it is. |
+| `state_read_failures` | The separate BPF counter for `_r_debug.r_state` reads. There is no second public copy of it, in this object or beside it. |
+
+With the empty compiled-in timing catalog this build ships, only `unproven`,
+`none` and `pause_protected` are reachable in either timing group, and
+`initial_set_capture.eligible` is unreachable. A dlopen timing class is a gap
+only while a hit is unaccounted: an armed loader that never fired cannot have
+missed a late provider's first call, and a hit whose record resolved
+benignly loaded nothing the capture could have missed calls through — a failed
+or refcount `dlopen`, a close that removed only retained code, or any load
+under pause proof. What stays a gap is a hit with no benign resolution: a new
+provider (a true late window), a close nobody's mapping explains (a transient
+open-close cycle), an incomplete or skipped scan, or a lost or rejected record.
+Pause-protected timing exonerates independently of the hit accounting, as
+before.
+
+The three classification groups are one partition of the same exact bound
+context set, not three independent tallies:
+
+- `strategies` totals the same number of contexts as `dlopen_timing` and
+  `initial_set_timing` together;
+- `initial_set_capture` totals the same number as `initial_set_timing`;
+- there is at most one initial-set context in any document — a `run` owns one
+  child, and a `--pid`/`--cgroup` capture arms none.
+
+Repeated arming of one context updates its classification instead of adding a
+second, so these are per-context counts and never per-record counts. Nothing in
+this object identifies a context: no loader path, digest or build ID, address,
+pointer, cookie, context id, delta, proof id, absent-state sentinel, signal
+record, interface name, marker, or process identity is published beside the
+counts (`docs/privacy/allowlist-v1.md`).
+
+#### The unprotected live window
+
+Current captures preserve two static probe transition categories under the
+`discovery subject` skip name. `static probe coverage gap incomplete` means
+an actual detach occurred and the final exact pairs or comparable clock remain
+incomplete. It can also describe recovered pairs whose interval is still
+clock-unknown. `static probes detached and exact pairs reattached` means all
+affected final pairs completed with known comparable clocks; the earlier
+coverage gap remains in capture history. Neither category assigns a missing
+call count, names an individual provider or supplies a per-call interval.
+Both are observation loss through `skipped`; recovery cannot erase the loss.
+They do not change the loader-window inference below or make an unknown
+`attach_gap_ms` defined.
+
+The completeness verdict consumes one more live-discovery fact: whether any
+module's first required attach key was learned from a live loader or export
+event that no confirmed pause owner protected. Documents publish it as
+`unprotected_live_windows` (0 or 1) and name it among
+`gap_classes.observation.causes`. The value is an inference; both of its
+inputs are public.
+
+It is worth stating plainly how the value is obtained: the implementation
+treats a capture as having had an unprotected live window when a loader hit
+is unaccounted — `loader_discovery.hits` above `benign_hits` — and `pause`
+is not `sigstop`: "an
+unresolved live window happened at all, and no confirmed pause owner protected
+it". That is a capture-level approximation of a per-module condition, and it
+is inexact in one remaining direction: under-inclusive, because the
+export-event lane can establish a first required key without incrementing
+`hits`. Hits whose records resolve benignly do not count as windows. It can
+only ever downgrade a verdict, never raise one, and it is expected to be replaced
+by a measured value.
+
+Process and semantic uncertainty:
+
+| Field | Meaning |
+| --- | --- |
+| `process_tracking_fallbacks` | pidfds demoted or unavailable but safely replaced by `/proc/<pid>/stat` start-time tracking. Informational. |
+| `process_tracking_failures` | Neither pidfd nor start-time identity could be established. |
+| `process_tracking_evictions` | Process identity records evicted at the bounded capacity. |
+| `state_reconciliations` | Local state contradicted by a conclusive provider return and was corrected. |
+| `session_cancel_ambiguities` | Multi-operation cancellation results could not be attributed exactly. |
+| `session_cancel_unknown_flags` | `C_SessionCancel` contained unknown flag bits. |
+| `operation_state_imports` | Successful `C_SetOperationState`; imported hidden state cannot be reconstructed. |
+| `auth_state_ambiguities` | Login/logout/PIN-lock transitions invalidated uncertain local operation state. |
+| `async_target_failures` | Async target name/value could not be safely correlated. |
+| `async_orphans` | Complete/get-id/join observed without its pending record. |
+| `async_duplicates` | A pending/detached async key was reused. |
+| `async_evictions` | Async state evicted at its bounded capacity. |
+| `fork_state_ambiguities` | A child used state that was not proven fork-safe. |
+| `semantic_state_drops` | New semantic keys refused after the bounded per-capture state budget was exhausted. Aggregate kernel counts remain authoritative. |
+| `mechanism_id_overflow` | Mechanism observations shed because the per-id table already held 256 distinct ids, one count per shed observation. Forces `PARTIAL`. |
+| `semantic_history_drops` | Closed or unauthenticated history records omitted from semantic totals: a rejected admission is counted here and gates `completeness`, never dropped silently. Forces `PARTIAL`. |
+| `pending_at_end` | Pending or detached async records remaining at shutdown. |
+| `orphan_ops` | Operational calls without a captured active init. Informational because attach may start mid-operation. |
+| `unmatched_closes` | Successful close with no captured open. Informational for the same reason. |
+| `shape_decode_failures` | Calls for known allowlisted shapes that did not decode. Informational when other calls for the id decoded. |
+| `shape_decode_total_failures` | Mechanism ids whose allowlisted shape never decoded in this capture. |
+| `templates_truncated` | At least one template exceeded `MAX_ATTRS` or became unreadable mid-walk. |
+| `completeness` | `COMPLETE` or `PARTIAL`. |
+
+`COMPLETE` requires all discovery surfaces to be acquired and fully walked,
+no undecoded vendor interface or failed interface-list acquisition, every
+planned probe attached, and zero ambiguity/loss fields. It additionally requires
+that discovery found something and planned something: **an empty `discovery[]`,
+or `slots: 0`, is always `PARTIAL`**. A capture that observed nothing has no
+attach failure and no skip to report, so gap counters alone would call it
+complete — the most misleading verdict this tool could publish. `slots: 0` is
+not a rare case: a scan refused `/proc/<pid>/mem` still names every mapped
+object, with no tables, so any ptrace-refused capture lands there. The only nonzero
+fields permitted in a complete document are the explicitly informational
+`process_tracking_fallbacks`, `orphan_ops`, `unmatched_closes`, and
+`shape_decode_failures`. An alternate or null interface name can be walked as
+a structurally corroborated known prefix, but that surface deliberately keeps
+the verdict `PARTIAL`.
+
+Live discovery adds its own gates, and `COMPLETE` additionally requires all of
+them:
+
+- `discovery_ring_loss`, `discovery_state_failures`, `discovery_read_failures`,
+  and `discovery_truncated` are all zero;
+- `pause_partial` is zero (a partially confirmed pause owner is a gap; an
+  unattempted pause, `pause: none`, is not);
+- in `loader_discovery`: `strategies.dlopen_return` and `strategies.unavailable`
+  are zero, every timing classification other than `qualified_pre_constructor`
+  and `pause_protected` is zero in **both** timing groups (the dlopen group
+  only while a hit is unaccounted: `benign_hits < hits`),
+  `initial_set_capture.none` is zero, and `state_read_failures` is zero.
+  `hits`, `benign_hits`, `initial_set_capture.eligible` and `.pause_protected`
+  are not gaps;
+- no `functions[]` row is `module_unresolved`;
+- the unpublished unprotected-live-window input above is zero.
+
+Each of those is sticky for the rest of the capture, because the counter behind
+it is never decreased anywhere in the pipeline: a later clean tick cannot
+subtract a loss that already happened, so a verdict that has gone `PARTIAL`
+stays `PARTIAL`. (`hits` and `attach_gap_ms` never gate the verdict: a measured
+gap is a measurement, not a loss.)
+
+**A written profile is always `PARTIAL`.** Detaching a perf link stops new
+probe invocations but does not wait for BPF callbacks already executing on
+another CPU, so no terminal snapshot can prove it drained everything. The
+in-capture verdict above still governs live rendering, and the final document
+is downgraded once on the way out. Read a clean run as `PARTIAL` with every
+concrete gap counter zero — that combination, not the `COMPLETE` string, is
+what the release lanes assert
+(`scripts/check-capture-evidence.py: terminal_capture_is_clean`).
+
+`trace` ends its `-o` report with `EVIDENCE {json}` (and stdout under `-v`
+or `-o -`; plain default stdout ends with the human tail instead). The JSON
+object is this same evidence contract, including its final `completeness`
+verdict; `LOST n events` remains an immediate human-readable notification
+when ring loss grows.
+
+## `functions[]`
+
+One item per attach slot:
+
+| Field | Meaning |
+| --- | --- |
+| `names` | Every standard function name resolving to the target — or exactly `["unknown"]` when no authorized source named it (an unlinked heuristic table's ordinal labels are never presented as PKCS#11 names). `["unknown"]` is not a key: several rows can carry it. |
+| `aliased` | Whether more than one name shares the target. |
+| `target` | `{object, file_offset}`: the exact function this row counts. `object` is the pinned `{dev, ino, sha256}` the probe attaches into, identified exactly as `discovery[].objects[]` identifies it (a forwarded entry names the dependency, not the module); `null` only when no pin identity was recorded for it. `file_offset` is the function's offset inside that file, so `nm -D` or a disassembler over the same hash-identified file resolves an unnamed row offline. Each row is a distinct aggregate cell: one target has one row, except that a target retired and attached again during the capture gets a fresh cell and so a second row. |
+| `ordinals` | Sorted, unique `{table_file_offset, ordinal}` objects: every function-list position that reached `target`. `ordinal` is the position in the standard list (the 104-name catalog every walkable layout is a prefix of); `table_file_offset` is the reaching table's `discovery[].tables[].file_offset`, or `null` for a manifest surface, a selection table, or a table with no provable file owner. A position is never presented as a name. Two or more distinct `ordinal`s disclose that several functions share one target — the grouping an `["unknown"]` row would otherwise hide. Empty for a target no table position reached (for example the provisional `C_GetFunctionList` export). |
+| `module` | `{dev, ino, sha256}` of the module these counts belong to, matching one `capture.modules[]` entry (its `sha256` may be `null` on the same terms); `null` when the owner is not knowable — see the exclusive relation below. |
+| `module_ambiguous` | True exactly when `module` is `null` because two modules claim the slot. The counts are real; the owner is not knowable and is never guessed. |
+| `module_unresolved` | True exactly when `module` is `null` because this allocated aggregate cell has **no accepted sole owner at all**. Forces `PARTIAL`. |
+| `calls` | Returns observed by the aggregate map. |
+| `errors` | Nonzero returns excluding `CKR_PENDING`. |
+| `pending_returns` | Returns equal to `CKR_PENDING`; also present in `rv_counts`. |
+| `in_flight` | Entries minus returns at read time. |
+| `latency_ns` | Timing availability: a histogram object, a timestamps object with measured `total`/`max` and unavailable percentiles, or `null` when timing was not measured. See below. |
+| `rv_counts` | Full-width `CK_RV` formatted as a 16-digit hex key to count. |
+
+Aliased slots are never split into guessed per-name counts.
+
+### Timing availability
+
+The native counter cell's measurement capability determines `latency_ns`,
+independently of semantic authorization and the numeric values:
+
+| Capability | `latency_ns` |
+| --- | --- |
+| Counts | `null`: timing was not measured. |
+| Timestamps | Object with `approximate: false`, null `p50`/`p95`/`p99`, and measured `total`/`max`. No histogram was recorded. |
+| Latency, including legacy reports | Object with `approximate: true`, bucket-lower-bound `p50`/`p95`/`p99`, and measured `total`/`max`. Percentiles are null when the histogram has no observations. |
+
+A measured zero remains zero; it is never used to infer unavailable timing.
+`approximate` describes the percentiles. It does not assert a loss-free
+capture: totals and maxima retain their source's accounting and loss limits,
+and capture evidence still determines completeness. Timing availability does
+not change the aggregate authority for `functions[]` or add semantic detail
+counts into those totals.
+
+Documents can additionally describe the accepted counter read and
+its availability in optional `evidence.counter_collection` metadata, documented
+below. Timing capability alone does not prove that a
+read was fresh or that a capture was complete.
+
+### The owner relation is exact and exclusive
+
+`module`, `module_ambiguous`, and `module_unresolved` are one relation with
+exactly three legal shapes, and a consumer may switch on them directly:
+
+| `module` | `module_ambiguous` | `module_unresolved` | Meaning |
+| --- | --- | --- | --- |
+| object | `false` | `false` | One accepted sole owner. |
+| `null` | `true` | `false` | Two modules publish this target: counted, never attributed. |
+| `null` | `false` | `true` | An allocated aggregate cell with no accepted sole owner. |
+
+`null, false, false` is not a legal row: an unattributed count always states
+which of the two reasons applies. Both flags true is likewise illegal —
+**an unresolved owner is not two-module ambiguity and is never relabelled as
+it**. Ambiguity means two candidates and no way to choose; unresolved means no
+accepted candidate at all, which is why they gate different things:
+`evidence.module_ambiguous` counts the ambiguous slots, while an unresolved
+owner has no public counter and appears only as this per-row boolean.
+
+`module_unresolved` is one finite boolean and carries nothing else. There is no
+reason string, no process identity, no path, no cookie, and no internal owner
+key beside it — the fact that the cell is unowned is the whole published
+statement, and it forces `PARTIAL` so the count is never read as attributed.
+
+## `mechanisms[]`
+
+| Field | Meaning |
+| --- | --- |
+| `mechanism`, `mechanism_hex` | 64-bit mechanism id. Registered ids are admitted by the capture policy (finite published registry membership); unregistered ids are listed as bare numbers with counts (see `registered`). |
+| `name` | The `CKM_*` name when the id is a known standard or listed vendor mechanism, else null, never guessed. Display only: naming never affects counts, publication or row presence. |
+| `registered` | `true` when the BPF return path found the id in `MECH_SHAPE`, `false` for an unregistered publication (numeric id plus call/error counts only, never decoded; a listed vendor id additionally carries its display-only name). |
+| `ops` | Operation categories observed for this id. |
+| `calls`, `errors` | Event-derived semantic calls and non-success final results. |
+| `latency_ns` | Always the histogram object shape, independent of function timing availability; async semantic latency spans pending entry to completion. |
+| `params` | Always `null` under the default `allowlisted` policy. A separately enabled unsafe diagnostic capture may contain distinct decoded parameter combinations with counts. |
+| `params_omitted` | Present exactly when `params` is `null`: `policy` (the `allowlisted` policy disables parameter decoding), `no_shape` (no diagnostic shape is published for this id; decoding was not attempted) or `decode_failed` (a shape exists but every decode attempt failed). A `null` never means "no parameters were passed". |
+| `note` | Whether decoding was unavailable, failed totally, or succeeded. |
+
+The following parameter objects describe the unsafe diagnostic representation;
+they are not emitted by the default release policy:
+
+```json
+{"shape":"rsa_pkcs_pss","hash_alg":592,"hash_alg_hex":"0x250","mgf":2,"salt_len":32,"count":1}
+{"shape":"gcm","layout":"v2.20","iv_len":12,"aad_len":8,"tag_bits":128,"count":1}
+{"shape":"gcm","layout":"v2.40","iv_len":12,"aad_len":8,"tag_bits":128,"count":1}
+```
+
+No arbitrary parameter bytes are serialized.
+
+## `sessions`
+
+| Field | Meaning |
+| --- | --- |
+| `opened` | Explicit successful opens observed. |
+| `inherited` | Fork-safe sessions copied into a child process. |
+| `closed` | Tracked sessions retired for any conclusive reason: successful close/close-all/finalize, whole-process exit, or PID-generation replacement. |
+| `async_opened` | Successful opens requested with `CKF_ASYNC_SESSION`. |
+| `peak_concurrent` | Maximum tracked sessions across process identities. |
+| `balance` | Saturating `opened + inherited - closed`. |
+
+`sessions.closed` is a lifecycle-retirement count, not a count of
+`C_CloseSession` calls. Use `functions[]` for API call counts.
+
+## `logins`
+
+Object from numeric `CK_USER_TYPE` strings to successful-login counts. No PIN,
+username, or raw session handle is present.
+
+## `templates`
+
+`templates.operations[]` contains `names`, `aliased`, an optional template
+`role` (`public`/`private` where applicable), `requested: true`, numeric
+`attr_types`, tri-state allowlisted `policy_booleans`, and `truncated`.
+These are application requests, never assertions about effective object
+policy. Attribute values other than the 11 one-byte policy booleans are not
+captured.
+
+## `cgroups[]`
+
+Each item has numeric `cgroup_id`, best-effort `label`, calls, errors, and a
+per-mechanism breakdown. A missing label is `null`; the resolver never guesses.
+Each per-mechanism row carries the numeric id (`mechanism`,
+`mechanism_hex`), calls and errors; and
+`name` and `registered` with the same meaning as the `mechanisms[]`
+fields.
+
+## Partly attached modules
+
+A `modules_skipped[]` row can also name a module attached in part: a module new to a
 shared-scope Detailed capture may attach in part, as a named partial
 gap, instead of being refused whole. Such a module appears in both
 `discovery[]` and `modules_skipped[]`; its `reason`
@@ -41,8 +555,7 @@ forces `PARTIAL`. The `inspect --system` catalog files a partially
 admitted object under `refused` with the same named-gap reason; its
 attached-vs-needed counts are in the reason text.
 
-The inherited `functions[].latency_ns` timing-availability shapes also apply
-to v3: counts has null timing, timestamps has measured total/max and null
+The `functions[].latency_ns` timing-availability shapes: counts has null timing, timestamps has measured total/max and null
 percentiles, and latency retains the histogram object. A measured zero is
 distinct from unavailable timing. These shapes do not change count authority
 or combine aggregate and semantic-detail totals.
@@ -59,8 +572,7 @@ counts stay exact. Exact counter reads omit both. A gap read publishes the
 last good snapshot as stale with the gap counts; only the first read of a
 generation publishes its current rows, with zeros as unknown for the failed
 slots.
-This is a v3-additive disclosure
-that introduces no new schema revision. Mode and positive generation identify
+ Mode and positive generation identify
 the accepted native read. `read_window` is either the measured monotonic
 `{started_ns, finished_ns}` interval or null when that interval is unavailable;
 it does not assert an atomic snapshot. Cached display ticks keep the original
@@ -88,20 +600,17 @@ or one kernel-evidence cell, its evidence also contains an optional additive
 `unread_stats` (how many slots read zero as unknown), `rv_failed` (whether
 the return-value table read failed), `unread_internal` (how many slots'
 `internal_calls` read zero as unknown), and `unknown_evidence` (finite names of
-the unread evidence cells). Documents written before nesting support
-can omit `unread_internal`. When either nesting counter is present,
+the unread evidence cells). When either nesting counter is present,
 `legacy_collection` must include `unread_internal`, even when it is zero.
 Zeros in the rows are unknown, not exact,
 whenever this object is present. Like `counter_collection`, it adds
 `legacy_collection` to the observation gap causes and requires `PARTIAL`
-with `verdict_detail: "concrete_gap"`. This is a v3-additive disclosure
-that introduces no new schema revision.
+with `verdict_detail: "concrete_gap"`. 
 
-Every new v3 evidence carries a required `ring_accounting` object with
+Every evidence object carries a required `ring_accounting` object with
 the per-ring cross-check accounts (`discovery`, `events`; a ring is
 absent when it has no counters in the build or mode, which is unknown,
-never zero; documents written before this disclosure predate the key
-like any newer base key).
+never zero).
 Each present ring carries `produced` (kernel submitted
 records), `consumed` (userspace drained records), `dropped` (kernel
 reserve failures), and, when the queued remainder is measurable,
@@ -117,8 +626,7 @@ the same way apart from a positive `unexplained` count, which stays
 saturated at zero. A measured nonzero `unexplained`
 adds `discovery_ring_unexplained` or `events_ring_unexplained` to the
 observation gap causes and requires `PARTIAL`: loss the reserve-failure
-counter never saw is a named gap, never zero loss. This is a
-v3-additive disclosure that introduces no new schema revision.
+counter never saw is a named gap, never zero loss. 
 
 When a metrics+counter capture carries an endpoint selection (`--select-endpoint`),
 the terminal evidence also contains an optional additive `selected_detail`
@@ -138,8 +646,7 @@ carries the capture.
 The envelope's nested shape is closed. `selection` always names `endpoint`
 and carries `slot` together with `file_offset` exactly when the name
 resolved, the slot group's `names`, and a finite `refusal` word
-(`endpoint_unknown`, a `promotion_*` word or an adapter word; reports
-written before K0 may carry the retired `bundle_unavailable`). A
+(`endpoint_unknown`, a `promotion_*` word or an adapter word). A
 resolved selection may still carry a refusal for a later step the host
 could not complete. The selection record never publishes process
 identity: there is no PID/TID field. `events` is always present
@@ -170,8 +677,7 @@ bytes at the effective count). The key is informational only: it
 never feeds shares, verdicts, `gap_classes` or `completeness`, and
 never forces `PARTIAL` — a module the sized ceiling cuts short still
 lands in `modules_skipped[]` with its refusal, which forces `PARTIAL`
-as before. Like `selected_detail`, it is a v3-additive disclosure
-that introduces no new schema revision.
+as before. 
 
 When a capture passes `--exclude-module`, its evidence also contains
 optional additive `excluded_modules` and `unmatched_excludes` keys.
@@ -204,8 +710,7 @@ identity (`path`, `dev`, `ino`, `sha256`), the omission window
 omission to rejoin), and the per-module loss counts at both ends (equal
 pairs: entries skipped, history skips, refused, lowered). Like the keys
 above, it never feeds shares, verdicts, `gap_classes` or `completeness`,
-and an unproven omission keeps its `skipped` row as before. It is a
-v3-additive disclosure that introduces no new schema revision.
+and an unproven omission keeps its `skipped` row as before. 
 
 When a capture passes `--module`, its evidence also contains the
 optional additive `unmatched_modules` key, listing the inputs that
@@ -227,16 +732,13 @@ only its exact object/name/offset claims.
 
 Every `mechanisms[]` entry carries `registered`: `true` for an id the
 BPF return path found in `MECH_SHAPE`, `false` for an unregistered
-publication. Unregistered ids are public constants, so v3 documents
+publication. Unregistered ids are public constants, so documents
 list each 32-bit one as a bare hex number with its call/error counts
 (`params: null`, never decoded; a listed vendor id additionally
 carries its display-only name) instead of only the
 `evidence.unregistered_mechanisms`
 total, which still counts every occurrence. Ids above `0xFFFFFFFF`
-count in the total only. Like `selected_detail`,
-this is a v3-additive disclosure that introduces no new schema
-revision; historical v2 documents list registered ids only and lack
-the `registered` key. `cgroups[].mechanisms[]` rows carry the same
+count in the total only.  `cgroups[].mechanisms[]` rows carry the same
 `registered` flag with the same meaning.
 
 Every `mechanisms[]` row also carries `attribution_basis`:
@@ -250,8 +752,7 @@ the registered `CKM_*` registry (standard ids plus the listed vendor
 ids) publish; any other value counts only in
 `evidence.unregistered_standard_layout_mechanisms` and never appears as
 a number. With a manifest/confirmed table, vendor and unknown 32-bit
-ids publish by number as before. Like `registered` and `name`, this is
-a v3-additive disclosure with no new schema revision.
+ids publish by number as before. 
 
 Every `mechanisms[]` and `cgroups[].mechanisms[]` row also carries
 `name`: the `CKM_*` name when the id is a known standard or listed
@@ -265,9 +766,7 @@ publication gate described above, so there membership decides
 publish-by-name versus count-only. Profile text shows the `CKM_*` name for known standard
 and listed vendor ids, else `vendor-defined 0x…` (ids at or above
 `0x80000000`) or `unknown 0x…` (other unknown ids), with counts; the
-JSON rows carry the numeric id (`mechanism`) beside the name. Like
-`registered`, `name` is a v3-additive disclosure with no new schema
-revision. The per-id table holds 256 distinct ids per capture; shed
+JSON rows carry the numeric id (`mechanism`) beside the name.  The per-id table holds 256 distinct ids per capture; shed
 observations count in `evidence.mechanism_id_overflow` and force
 `PARTIAL`.
 
@@ -305,10 +804,9 @@ capture, and a consumer must dispatch on the top-level `lane` field
   or owned runs, which learn with their own rows). A metrics
   capture that loses nothing stays `COMPLETE`-eligible.
 
-Both current v3 lanes include `attach_backend`: the existing Session's
+Both lanes include `attach_backend`: the existing Session's
 `selection`, `fallback`, and `scope_filter` metadata. This disclosure does not
-add selection verdict authority to metrics. Historical v2-metrics documents
-retain their old shape without `attach_backend`.
+add selection verdict authority to metrics.
 
 The terminal trace `EVIDENCE` object follows the profile lane: it carries the
 versioned-only fields and no `lane` key (it is an evidence object, not a
@@ -334,8 +832,7 @@ null — on healthy `-o` files:
 Both keys are always present exactly when `delivery` is present. The
 object is publication metadata only: it never feeds shares, verdicts,
 `gap_classes`, or `completeness`, and the release oracle's exact
-evidence keys are unchanged (top-level stays open). Like the additive
-disclosures below, it introduces no new schema revision.
+evidence keys are unchanged (top-level stays open). 
 
 ## Added `evidence` fields
 
@@ -358,9 +855,9 @@ when the instant is unknown.
   array truncates with `selection_truncated` set.
 - `standard_exports`: sorted, unique `{module, status}` objects. `status` is
   exactly `present`, `outside_module`, `legacy_absent`, `required_absent`, or
-  `unresolved`. The historical absence labels both describe a known absent
-  optional export; neither asserts a provider-version requirement. Current
-  captures emit `legacy_absent` for known absence regardless of table metadata.
+  `unresolved`. Both absence labels describe a known absent optional export;
+  neither asserts a provider-version requirement. Captures emit `legacy_absent`
+  for known absence regardless of table metadata.
 - `inventory_surfaces`: at most 512 sorted `{module, ordinal, kind}` objects.
   `kind` is `legacy` or `interface`; `ordinal` starts at zero and is contiguous
   within each module.
@@ -517,8 +1014,7 @@ x<count>, ...`, alphabetical by label, with user words for the
 `process-view` label); the concise text names one total
 (`discovery retries: <count>`), so a folded row count no longer
 hides its multiplicity either way; the concise coverage line stays
-one line with it. This is a v3-additive disclosure that introduces
-no new schema revision.
+one line with it. 
 
 `pid_descendant_gaps` and `multi_rebuild_gaps` are saturating u64 counts,
 present on both the profile and metrics lanes.
@@ -944,8 +1440,8 @@ the same counts unmarked.
 
 ## Residual additions: terminal verdict, override, handoff, environment, PID namespace
 
-These fields are always present in every v3 profile, v3-metrics, and terminal
-trace evidence object. Historical documents predate them (see Migration).
+These fields are always present in every profile, metrics, and terminal
+trace evidence object.
 
 - `drain_proven` (boolean) is the terminal-drain settlement latch. It is
   true only when the Detailed stop gate proved quiescence (no admitted BPF
@@ -971,8 +1467,8 @@ trace evidence object. Historical documents predate them (see Migration).
   name, owner, mechanism, or semantic interpretation is withheld — for
   example every scan-found slot is count-only), or `concrete_gap` (an
   observation loss or degraded semantics forced `PARTIAL`). It is a function
-  of `gap_classes` alone. Clean, names-withheld, and lossy runs no longer
-  share one signal; `completeness` is `PARTIAL` for all but `clean_proven`,
+  of `gap_classes` alone. So clean, names-withheld, and lossy runs
+  read differently; `completeness` is `PARTIAL` for all but `clean_proven`,
   which is `COMPLETE`.
 - `gap_classes` is `{observation, attribution, semantics, open_calls,
   settlement, stdout_data_sink}`. Each of the first three is `{status,
@@ -1003,7 +1499,7 @@ trace evidence object. Historical documents predate them (see Migration).
   an unaccounted loader hit — `loader_discovery.hits` above `benign_hits` —
   and `pause` other than `sigstop`), and `module_unresolved_slots` (the
   number of `functions[].module_unresolved` rows) are the three verdict
-  inputs that were previously unpublished.
+  inputs.
 - `module_unresolved_counted_slots` is present if and only if some of those
   rows counted nothing: it is the number of rows that counted a call or an
   entry. The `module_unresolved_slots` cause then follows this number, because
@@ -1055,8 +1551,8 @@ null, file_offset}`, the exact function the row counts) and `ordinals` (sorted
 `{table_file_offset, ordinal}` positions reaching it). Several rows may read
 `["unknown"]`; `target` tells them apart, and `ordinals` discloses when several
 positions share one target. `discovery[].tables[]` adds the linkage value
-`exports` and the `exports_agreeing` count (see the v2 document's `tables[]`
-and `functions[]` rows). Export linkage presents standard names only: scan-found
+`exports` and the `exports_agreeing` count (see the `tables[]`
+and `functions[]` rows above). Export linkage presents standard names only: scan-found
 slots stay semantics-unverified and count-only whatever their linkage.
 
 Every `functions[]` row whose names stayed `["unknown"]` carries
@@ -1068,13 +1564,8 @@ is unauthorized) and `selection_without_standard_proof` (a manifest
 selection table no exact-standard v3 query proved; counted, but its
 positions are not standard names). The key is present exactly on
 unknown rows (absent, never null or empty, on named rows): an
-authorized name displaces both `unknown` and its reasons. Earlier
-documents predate the key — v2 documents never carry it, and v3
-documents written before 0.7.1 are indistinguishable from current
-ones — so consumers accept its absence on unknown rows too. Like
-`initialization`, this is a v3-additive disclosure that introduces no
-new schema revision: the `functions[]` item shape stays open and the
-key stays optional.
+authorized name displaces both `unknown` and its reasons. Consumers
+accept its absence on unknown rows too. The `functions[]` item shape stays open and the key stays optional.
 
 ## Initialize claim on `functions[]` rows
 
@@ -1105,10 +1596,7 @@ and Initialize rows without positively counted returns, omit the key
 observed on that row (unknown, per OD35). The live function table marks
 qualifying rows `[init: <outcome>]`; the PROVIDER column beside it names the
 row's file.
-
-Like `selected_detail`, this is a
-v3-additive disclosure that introduces no new schema revision: the
-`functions[]` item shape stays open and the key stays optional.
+The `functions[]` item shape stays open and the key stays optional.
 
 ## Return-code names on `functions[]` rows
 
@@ -1119,9 +1607,7 @@ Unregistered (vendor) codes are absent from `rv_names` — their
 `rv_counts` hex key is the verbatim rendering, never a guessed name.
 `rv_names` is always present (possibly `{}`) in both lanes; it is
 render-time presentation of the already-captured full-width `CK_RV`
-values through the same lookup trace lines use. `rv_counts` is
-unchanged, and like `initialization` this introduces no new schema
-revision: the `functions[]` item shape stays open.
+values through the same lookup trace lines use. The `functions[]` item shape stays open.
 
 The live text report explains each row's ERR count the same way: an
 `ERROR REASONS:` section after the function table lists one
@@ -1145,15 +1631,12 @@ profile):
   over all providers. Each value is the sum of the same field over
   `functions[]`. With more than one provider this can be more than the calls
   the programs made.
-- `forwarding`: always zero. Kept for readers of earlier documents, in which
-  it held the calls of a proxy that `logical` left out.
+- `forwarding`: always zero. No provider's calls are left out of `logical`.
 - `made_by_recorded`: `false`. Says that the two fields above do not tell
-  who made a call. Absent in documents from earlier versions.
+  who made a call.
 
 Every `functions[]` row carries `forwarding_layer` (boolean, always present,
-now always `false`). Readers that skip marked rows when they add up therefore
-add every row. These are v3-additive disclosures that introduce no new schema
-revision: the `functions[]` item shape stays open.
+always `false`).
 
 ## Internal-call breakdown (`--count-internal-calls`)
 
@@ -1181,8 +1664,7 @@ on; absent otherwise. `layer_totals.internal.calls` equals the sum of
 the rows' `internal_calls`, and it is never summed into `logical`. The machine schema shapes `functions[].internal_calls`
 beside the other additive row keys; `layer_totals` itself stays
 undescribed there (even `logical`/`forwarding` are prose-only), so
-`internal` joins them in this document. Like the totals above, this is
-a v3-additive disclosure that introduces no new schema revision.
+`internal` joins them in this document. 
 
 ## Per-provider mechanism counts
 
@@ -1207,10 +1689,7 @@ usual `semantic_state_drops` gap.
 The breakdown derives from two already-captured facts — the v1
 mechanism ids and the slots' sole-owner attribution — with no new
 capture; see the allowlist-v3 derived-count row. Metrics documents
-carry no `mechanisms[]` and gain nothing here. Like the
-forwarding-layer split above, this is a v3-additive disclosure that
-introduces no new schema revision: the `mechanisms[]` item shape stays
-open.
+carry no `mechanisms[]` and gain nothing here. 
 
 ## Cgroup workload labels and missed grouping
 
@@ -1228,10 +1707,7 @@ generation, a full history registry, or a closed generation): a subset
 of the row's `calls`, grouped per pod/unit in `-v` text. Rows whose
 cgroup was removed before the report (exited pods under churn) resolve
 from the path retained at first sighting within the row lifetime, while
-each process was alive; a live cgroup always resolves live. Like the
-per-provider split above, this is a v3-additive disclosure that introduces
-no new schema revision: the `cgroups[]` item shape stays open. Historical
-v2 documents lack both keys. The `-v` final frame renders the same rows as
+each process was alive; a live cgroup always resolves live. The `cgroups[]` item shape stays open. The `-v` final frame renders the same rows as
 a `Cgroups (N):` section; unknown paths degrade to `cgroup <id> (unknown)`
 and kernel-dropped completions are named as unattributable, never grouped.
 Workload labels are lexical cgroup-path hints, never orchestrator proof;
@@ -1265,8 +1741,7 @@ only:
   `bad_cell`, `exit_classifier`, `exit_delete`, `refund_failed`, `unknown`.
 
 A halt, any nonzero counter, or any root failure name forces `PARTIAL` with
-`verdict_detail` = `concrete_gap`. Historical v2-metrics documents predate
-this object.
+`verdict_detail` = `concrete_gap`.
 
 ## Added `capture` fields
 
@@ -1303,13 +1778,12 @@ container's mount namespace names it (for example `/usr/bin/python3`),
 not the host's file; a deleted binary reads `<path> (deleted)`. No
 PID number is carried: profile and metrics reports do not publish raw
 PID/TID, so the operator's own target pid is named on stderr
-diagnostics only. This is a v3-additive disclosure that introduces no
-new schema revision.
+diagnostics only. 
 
 ## Completeness and terminal trace
 
 Any truncation, uncovered provider, export status other than `present`,
-`legacy_absent` or historical `required_absent`, count-only tuple, successful tuple with `none` authority,
+`legacy_absent` or `required_absent`, count-only tuple, successful tuple with `none` authority,
 nonzero descendant gap, nonzero rebuild gap, nonzero retired-coverage
 slot count, or nonzero
 `task_uprobe_link_losses`, `abi_refusals` or `nest_untracked` forces
@@ -1327,12 +1801,11 @@ include `trace_truncated` (so `verdict_detail` is `concrete_gap`). Individual
 trace event lines never contain request/result selection data.
 
 The v3 profile evidence object and v3-metrics evidence object each have a
-closed exact key set. Unknown fields are rejected. Historical v2-metrics
-documents retain their old closed key set and do not contain the new counter.
+closed exact key set. Unknown fields are rejected.
 
 ## Never-stop gap reasons
 
-`evidence.skipped[]` gains three finite reasons (in addition to the v2 list).
+`evidence.skipped[]` has three further finite reasons.
 Each record is `{name: "discovery subject", reason}` with `reason` exactly one
 of:
 
@@ -1346,13 +1819,8 @@ of:
   after a prefix was already pulled. The prefix is applied, the failure is
   counted here, and the capture continues to the next tick.
 
-Reports made before 0.8.3 have `shared-overlay physical identity is uncertain; a
-distinct byte-identical instance may be unobserved` where newer ones say that
-provider files with the same bytes could not be compared. The schema accepts
-both; the older text is not written any more.
-
 Deep-scan selection gaps file under the discovery subject with one
-finite reason (in addition to the v2 list and the three above).
+finite reason.
 The record is `{name: "discovery subject", reason}` with `reason`
 exactly:
 
@@ -1365,7 +1833,7 @@ exactly:
   reason, which carries no digits.
 
 Gap-noise folds file under the discovery subject with four finite
-reasons (in addition to the v2 list and the reasons above). Each
+reasons. Each
 record is `{name: "discovery subject", reason}` with `reason` exactly
 one of:
 
@@ -1432,7 +1900,7 @@ count and leaves folded rows out of the generic `discovery steps
 unavailable` bucket.
 
 Work-ceiling deferral gaps file under the discovery subject with one
-finite reason (in addition to the v2 list and the rows above).
+finite reason.
 The record is `{name: "discovery subject", reason}` with `reason`
 exactly:
 
@@ -1752,7 +2220,7 @@ gap cause of its own (the failed cycle already counts one
 `pause_partial`, and the failed loop adds the `capture loop` gap), and
 it never changes the `pause` label. A stop-cancelled `auto` cycle that
 hands back to a signal end is not a refusal and leaves the key absent.
-This is a v3-additive disclosure that introduces no new schema revision.
+
 
 `evidence.snapshot_failure` (string, optional, absent unless the
 terminal published without any aggregate snapshot) names the read that
@@ -1763,24 +2231,9 @@ an empty `functions` array — aggregate zeros are unknown, not measured
 — and forces `PARTIAL` via the `snapshot_failure` gap cause with
 `verdict_detail: "concrete_gap"`; no `counter_collection` object
 accompanies it (no read was ever accepted), while the legacy path
-carries its all-unknown `legacy_collection` object. This is a
-v3-additive disclosure that introduces no new schema revision.
+carries its all-unknown `legacy_collection` object. 
 
-## Migration
-
-Consumers must migrate live profile dispatch from
-`p11scope/observed-profile/v2` to
-`p11scope/observed-profile/v3` and validate the closed shapes, bounds,
-enums, ordering, references, and result/authority relations above. Historical
-v2 profiles remain historical. Metrics consumers must dispatch live output on
-`p11scope/observed-profile/v3-metrics`; historical
-`p11scope/observed-profile/v2-metrics` documents remain readable as a
-separate compatibility shape. That shape predates — and therefore lacks —
-`task_uprobe_link_losses`, `abi_refusals`, `nest_untracked`,
-`semantic_history_drops`,
-`scheduling`, `active_slots` (U-14), the six residual fields above
-(`drain_proven`, `verdict_detail`, `uretprobe_override`, `handoff_child_pid`,
-`p11scope_env`, `pid_namespace`), and `stop_quiescence`.
+## Machine-readable schema
 
 A machine-readable JSON Schema for live v3 documents ships beside this file
 (`observed-profile-v3.schema.json`); it pins the closed evidence key sets
@@ -1788,3 +2241,10 @@ per lane, the required enums, and the `lane` discriminator. It is a
 consumer aid: the release oracle (`scripts/check-capture-evidence.py`) is the
 enforcement behind it, and `tests/python/test_schema_json.py` keeps the two
 in agreement.
+
+## Privacy boundary
+
+No PIN, key material, raw session handle, arbitrary buffer, label/id value,
+signature, plaintext/ciphertext, IV/AAD bytes, or unrestricted mechanism/
+attribute parameter bytes appear in either document. See
+[`docs/privacy/allowlist-v1.md`](../privacy/allowlist-v1.md).

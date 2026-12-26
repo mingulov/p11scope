@@ -67,7 +67,7 @@ pub(in crate::discovery::engine) fn corroborate(
 /// "corroborates automatically whenever the object is mapped in scope (scan or
 /// a live export record)" (spec §4.12), and the schema says `uncorroborated`
 /// means "not mapped in scope, or no scan"
-/// (`docs/schema/observed-profile-v2.md`). But `rebuild_discovered` — the only
+/// (`docs/schema/observed-profile-v3.md`). But `rebuild_discovered` — the only
 /// caller of `corroborate` — runs once, at attach. A target held on a barrier
 /// maps its provider afterwards: the reconciliation sees nothing, records
 /// `uncorroborated`, and the live path only ever retains or invalidates that

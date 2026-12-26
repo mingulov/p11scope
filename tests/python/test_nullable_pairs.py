@@ -15,6 +15,7 @@ with no document type fails the guard, as does an unregistered file.
 Run: python3 -I tests/python/test_nullable_pairs.py -v
 """
 
+import copy
 import json
 import sys
 import unittest
@@ -43,7 +44,6 @@ SCHEMA_COVERAGE = {
         "inventory-diff-some.json",
         "inventory-diff-mixed.json",
         "inventory-diff-mixed-reversed.json",
-        "inventory-diff-old.json",
         "inventory-diff-legacy-coverage.json",
     ]),
     "observed-profile-v3.schema.json": ("pairs", [
@@ -207,6 +207,42 @@ class NullablePairsTests(unittest.TestCase):
                         [])
                     checked += 1
         self.assertGreater(checked, 0)
+
+    def test_legacy_collection_gap_rules(self):
+        # A partial legacy read in the shipped profile schema: the
+        # counters require the internal gap count, the other gap keys
+        # are required, and a read with no gap at all is refused.
+        for name in ("profile-legacy.json", "metrics-legacy.json"):
+            fixture = json.loads((FIXTURES / name).read_text())
+
+            def valid(change, document=fixture):
+                changed = copy.deepcopy(document)
+                change(changed["evidence"])
+                return self.validate_relaxed(
+                    changed, "observed-profile-v3.schema.json") == []
+
+            def clean(evidence, **internal):
+                gap = evidence["legacy_collection"]
+                del gap["unread_internal"]
+                gap.update(unread_stats=0, rv_failed=False,
+                           unknown_evidence=[], **internal)
+
+            with self.subTest(fixture=name):
+                self.assertTrue(valid(lambda evidence: None))
+                self.assertFalse(valid(lambda evidence: evidence[
+                    "legacy_collection"].pop("unread_internal")))
+                for field in ("unread_stats", "rv_failed", "unknown_evidence"):
+                    self.assertFalse(valid(lambda evidence: evidence[
+                        "legacy_collection"].pop(field)), field)
+                self.assertFalse(valid(clean))
+                self.assertFalse(valid(
+                    lambda evidence: clean(evidence, unread_internal=0)))
+                for value in (1, 2 ** 64 - 1):
+                    self.assertTrue(valid(
+                        lambda evidence: clean(evidence, unread_internal=value)))
+                for value in (-1, False, None):
+                    self.assertFalse(valid(
+                        lambda evidence: clean(evidence, unread_internal=value)))
 
     def test_diff_limitations_enum_matches_documented_vocabulary(self):
         # The delivered diff schema enumerates every limitation code

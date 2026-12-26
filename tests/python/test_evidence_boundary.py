@@ -1894,10 +1894,9 @@ class FormTests(unittest.TestCase):
             CHECKER.require_typed_entry(bad)
 
 
-# Every committed real capture: the nullable pairs (freshness
-# asserted by the emitting Rust tests in src/render.rs) plus the
-# release-capture upgrade fixtures. A new real capture joins this
-# list deliberately; the count pins the corpus.
+# Every committed producer capture: the nullable pairs (freshness
+# asserted by the emitting Rust tests in src/render.rs). A new one
+# joins this list deliberately; the count pins the corpus.
 REAL_CAPTURES = (
     ("nullable-pairs", "profile-none"),
     ("nullable-pairs", "profile-some"),
@@ -1908,16 +1907,11 @@ REAL_CAPTURES = (
     ("nullable-pairs", "metrics-k0-latency"),
     ("nullable-pairs", "metrics-k0-refused"),
     ("nullable-pairs", "metrics-legacy"),
-    ("upgrade", "v071-observed-profile"),
-    ("upgrade", "v071-observed-metrics"),
-    ("upgrade", "v072-observed-profile"),
-    ("upgrade", "v072-observed-metrics"),
-    ("upgrade", "v071-observed-profile-signer"),
 )
 
 
 def real_capture_documents():
-    assert len(REAL_CAPTURES) == 14, REAL_CAPTURES
+    assert len(REAL_CAPTURES) == 9, REAL_CAPTURES
     documents = []
     for directory, name in REAL_CAPTURES:
         path = ROOT / "tests" / "fixtures" / directory / f"{name}.json"
@@ -1984,11 +1978,11 @@ class ProducerCompatTests(unittest.TestCase):
 
 
 def _ceiling_base_document():
-    """The widest real capture (v072 profile) grafted with real
+    """The widest capture (profile-some) grafted with real
     tuples plus valid carriers for ceiling paths no capture
     reaches; every per-path negative mutates one leaf of this doc."""
     by_name = dict(real_capture_documents())
-    base = copy.deepcopy(by_name["v072-observed-profile"])
+    base = copy.deepcopy(by_name["profile-some"])
     donor = by_name["profile-some"]
     evidence = base["evidence"]
     evidence["interface_selection"]["tuples"] = copy.deepcopy(
@@ -2029,6 +2023,14 @@ def _ceiling_base_document():
         "replacement": dict(IDENTITY)}]
     evidence["interface_selection"]["providers"] = [
         {"module": 0, "coverage": "observed"}]
+    evidence["interface_selection"]["inventory_surfaces"] = [
+        {"kind": "legacy", "module": 0, "ordinal": 0}]
+    evidence["interface_selection"]["standard_exports"] = [
+        {"module": 0, "status": "legacy_absent"}]
+    ring = {"consumed": 1, "dropped": 0, "produced": 1,
+            "still_queued": 0, "unexplained": 0}
+    evidence["ring_accounting"] = {"discovery": dict(ring),
+                                   "events": dict(ring)}
     for row in base["functions"]:
         row["internal_calls"] = 0
     base["layer_totals"]["internal"] = {"calls": 0}

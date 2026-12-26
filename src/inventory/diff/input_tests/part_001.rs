@@ -733,34 +733,24 @@ fn current_era(value: &mut Value) {
     value["budgets"]["callers"]["retired_with_calls"] = json!(0);
 }
 
-/// Real v0.7.1 captures (official release binary). See
-/// `tests/fixtures/upgrade/README.md` for provenance.
-static PROFILE071: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    read_fixture(
-        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
-        "v071-observed-profile-signer.json",
-    )
-});
-static METRICS071: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    read_fixture(
-        "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "v071-observed-metrics.json",
-    )
-});
+const PROFILE: &[u8] =
+    include_bytes!("../../../../tests/fixtures/nullable-pairs/profile-some.json");
+const METRICS: &[u8] =
+    include_bytes!("../../../../tests/fixtures/nullable-pairs/metrics-some.json");
 
 #[test]
-fn real_v071_profile_and_metrics_refuse_before_section_parsing() {
-    // Real non-inventory files carry no `callers`/`modules` arrays at
+fn profile_and_metrics_refuse_before_section_parsing() {
+    // Non-inventory files carry no `callers`/`modules` arrays at
     // all, so a named-schema refusal proves the schema check fires
     // before section parsing (a schema-swapped inventory cannot).
     for (bytes, schema, name) in [
         (
-            PROFILE071.as_slice(),
+            PROFILE,
             "p11scope/observed-profile/v3",
             "profile",
         ),
         (
-            METRICS071.as_slice(),
+            METRICS,
             "p11scope/observed-profile/v3-metrics",
             "metrics",
         ),
@@ -772,10 +762,10 @@ fn real_v071_profile_and_metrics_refuse_before_section_parsing() {
         assert!(error.contains("unsupported schema"), "{name}: {error}");
         assert!(error.contains(schema), "{name}: {error}");
     }
-    let error = parse_snapshot(&PROFILE071).unwrap_err().to_string();
+    let error = parse_snapshot(PROFILE).unwrap_err().to_string();
     assert!(error.contains("inventory cbom"), "{error}");
     // Metrics output converts nowhere: the remedy names captures, not cbom.
-    let error = parse_snapshot(&METRICS071).unwrap_err().to_string();
+    let error = parse_snapshot(METRICS).unwrap_err().to_string();
     assert!(
         error.contains("capture an inventory for each side instead"),
         "{error}"

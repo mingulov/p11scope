@@ -292,20 +292,19 @@
         );
     }
 
-    /// A real v0.7.1 discovery manifest (official release helper,
-    /// SoftHSM) parses, validates clean, and passes the
+    /// A real discovery manifest (`p11scope-discover --module` on SoftHSM,
+    /// helper path shortened) parses, validates clean, and passes the
     /// `--exclude-module` check; the attested basename still conflicts.
-    /// See `tests/fixtures/upgrade/README.md` for provenance.
     #[test]
-    fn v071_manifest_accepted_and_excludes_checked() {
+    fn discover_manifest_accepted_and_excludes_checked() {
         const MANIFEST: &[u8] =
-            include_bytes!("../../../tests/fixtures/upgrade/v071-manifest-softhsm.json");
+            include_bytes!("../../../tests/fixtures/discover/manifest-softhsm.json");
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("v071-softhsm.json");
+        let path = dir.path().join("softhsm.json");
         std::fs::write(&path, MANIFEST).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let manifest = crate::discovery::engine::parse_manifest_text(&text, &path)
-            .expect("the runtime --manifest parser accepts the v0.7.1 manifest");
+            .expect("the runtime --manifest parser accepts the manifest");
         assert_eq!(manifest.schema, p11scope_manifest::manifest::SCHEMA);
         assert!(
             crate::manifest_input::validate_structure(&manifest).is_empty(),

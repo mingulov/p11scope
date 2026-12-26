@@ -439,7 +439,7 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
         self.assertIn("/usr/share/doc/p11scope/copyright\n", rpm_files)
 
     def test_rpm_owns_every_doc_subdir_it_creates(self):
-        # Gate-5 rehearsal: dnf remove left an empty doc skeleton behind
+        # A rehearsal found that dnf remove left an empty doc skeleton behind
         # because only the top dir was %dir. Every intermediate directory
         # of every installed doc file must be owned (rpm -qlpv shows it
         # as a `d` entry), or rpm cannot rmdir it on erase.

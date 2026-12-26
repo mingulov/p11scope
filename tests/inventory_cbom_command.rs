@@ -496,9 +496,9 @@ fn profile_input_projects_mechanisms_without_names() {
     );
 }
 
-const PROFILE072_FIXTURE: &[u8] = include_bytes!(concat!(
+const PROFILE_FIXTURE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/upgrade/v072-observed-profile.json"
+    "/tests/fixtures/nullable-pairs/profile-some.json"
 ));
 const PROFILE_V3_SCHEMA: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -517,10 +517,10 @@ fn assert_valid_v3(document: &Value, name: &str) {
     assert!(errors.is_empty(), "{name} is schema-valid v3: {errors:?}");
 }
 
-/// Clone the saved v072 profile, drop the pid caller for aggregate
+/// Clone the pid profile, drop the pid caller for aggregate
 /// scopes, and change only the scope; the result validates as v3.
 fn profile_with_scope(scope: &str) -> Vec<u8> {
-    let mut document: Value = serde_json::from_slice(PROFILE072_FIXTURE).unwrap();
+    let mut document: Value = serde_json::from_slice(PROFILE_FIXTURE).unwrap();
     if scope != "pid" {
         document["capture"]
             .as_object_mut()
@@ -532,10 +532,10 @@ fn profile_with_scope(scope: &str) -> Vec<u8> {
     serde_json::to_vec(&document).unwrap()
 }
 
-/// Clone the saved v072 profile and set an undeclared scope value;
+/// Clone the pid profile and set an undeclared scope value;
 /// invalid by design, so never schema-validated.
 fn profile_with_undeclared_scope(scope: &Value) -> Vec<u8> {
-    let mut document: Value = serde_json::from_slice(PROFILE072_FIXTURE).unwrap();
+    let mut document: Value = serde_json::from_slice(PROFILE_FIXTURE).unwrap();
     document["capture"]["scope"] = scope.clone();
     serde_json::to_vec(&document).unwrap()
 }

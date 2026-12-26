@@ -7,8 +7,8 @@
       "path": "/usr/lib/softhsm/libsofthsm2.so",
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000001",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "value": "1c3f1e7cc1022e5930f6c11d9474eea9262258b2",
+        "sha256": "8453e1bde7dac7a24ed1bab11786fa8641a0ff2b4093c5f027ceaf368a7a438d",
         "reusable": true,
         "note": null
       }
@@ -16,131 +16,131 @@
   ],
   "provenance_objects": [
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libgcc_s.so.1",
-      "inode": 106,
+      "path": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 100717618,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000003",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+        "value": "a01740529db05d19952b4870bfbe06487a452ad6",
+        "sha256": "27fa6c6cb94fb5b099ead61758a300dbc392d1dbf307fff6c16a9b8e57fdc9de",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libstdc++.so.6.0.35",
-      "inode": 107,
+      "path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 124530667,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000005",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+        "value": "1c3f1e7cc1022e5930f6c11d9474eea9262258b2",
+        "sha256": "8453e1bde7dac7a24ed1bab11786fa8641a0ff2b4093c5f027ceaf368a7a438d",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libzstd.so.1.5.7",
-      "inode": 108,
+      "path": "/usr/bin/p11scope-discover",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 155408162,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000007",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+        "value": "f89aa8816d68106eba9bc336f4e8e1ef12d23e21",
+        "sha256": "5a9f316cad8ed61e2b7e085a60ee55bf26b755d0e25058ec2315388603374564",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libcrypto.so.3",
-      "inode": 109,
+      "path": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 328403078,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000009",
-        "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+        "value": "8a8d87907ccd50643f28206b673a90654c96e03b",
+        "sha256": "d4e13113857c082b6b514a32e32e88eb160a4cfb654478f3fcb2078db8cc2622",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libz.so.1.3.1",
-      "inode": 110,
+      "path": "/usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 362535051,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "000000000000000000000000000000000000000b",
-        "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+        "value": "6bb549b1c117a64ac54ad3d44235e2e1e437cfaa",
+        "sha256": "c10ce8c1a4417fc10e1b7ac4fa1d6df16da13335f5d613d17a60253b106252a9",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/softhsm/libsofthsm2.so",
-      "inode": 104,
+      "path": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.35",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 377515631,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000001",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "value": "6e43dbb0e9d32cd2002b99299d3933660ae33169",
+        "sha256": "131f4348936e57fe0dbc4aa5ea3cf6299795bee082349be9d5bd5adf595ca768",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/ld-linux-x86-64.so.2",
-      "inode": 111,
+      "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 377516195,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "000000000000000000000000000000000000000d",
-        "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+        "value": "d55b906d058fcb40388e88fb26cf860f317c20df",
+        "sha256": "e898b75d98406c52d1297317440c172d435f2f2d8edfe0cc067681a990923343",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libc.so.6",
-      "inode": 112,
+      "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 446801782,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "000000000000000000000000000000000000000f",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+        "value": "dcd012f342c557e580b9c8f6f7dc5eb92784861f",
+        "sha256": "762c680e5d2f5c391602b431e5b6c5ee79ee360bf98b86fdc72863da6e98e0dc",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/usr/lib/libm.so.6",
-      "inode": 113,
+      "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 446801785,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000011",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+        "value": "c96de875d90910195ef443d3f35dd3e378f42bdd",
+        "sha256": "74e5624e4c170ab0583b76f7dd2ccbb84a97abdfbb3aeccd8b20780d2fcbfbfa",
         "reusable": true,
         "note": null
       }
     },
     {
-      "device_major": 8,
-      "device_minor": 1,
-      "path": "/work/v071/p11scope-discover-0.7.1-x86_64-linux-gnu/p11scope-discover",
-      "inode": 114,
+      "path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
+      "device_major": 0,
+      "device_minor": 35,
+      "inode": 446801788,
       "identity": {
         "kind": "gnu_build_id",
-        "value": "0000000000000000000000000000000000000013",
-        "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+        "value": "df0065919e0d3aeda0fd9123f2b0eb0e523edc21",
+        "sha256": "9f9e1940647ef9b9fca3c1f683ca26757244faf8010232493d45b4cecbad3a08",
         "reusable": true,
         "note": null
       }

@@ -313,8 +313,7 @@ fn none_presentation() -> Presentation {
     ));
     view.modules[1].departed_use = None;
     // Unbound images key on an attach-private domain cookie, so rows
-    // cannot be built here; the v072-churn fixture (validated by the
-    // suite) carries unbound executable rows instead.
+    // cannot be built here.
     view.modules[1].unbound_use = Some(Default::default());
     view.modules[1].init.last_error_rv = Some(crate::inventory_present::InitErrorView {
         rv: 7,

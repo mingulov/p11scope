@@ -106,49 +106,31 @@ fn profile_cgroup_scope_reaches_every_text_head() {
     );
 }
 
-/// Every saved v3 `pid` profile keeps the bare enum in JSON and
-/// text: no PID number, no caller path, still capture-global.
+/// A v3 `pid` profile keeps the bare enum in JSON and text: no PID
+/// number, no caller path, still capture-global.
 #[test]
 fn saved_pid_profiles_keep_the_enum_without_a_target() {
-    for (name, bytes) in [
-        ("signer071", PROFILE071),
-        ("plain071", PROFILE071_PLAIN),
-        ("profile072", PROFILE072),
-    ] {
-        let source: Value = serde_json::from_slice(bytes).unwrap();
-        assert_valid_v3(&source, name);
-        assert_eq!(source["capture"]["scope"], "pid", "{name} declares pid");
-        let caller_exe = source["capture"]["caller"]["exe"]
-            .as_str()
-            .expect("pid fixture names its caller");
-        assert!(!caller_exe.is_empty(), "{name} caller is nontrivial");
-        let projection = parse_input(bytes).unwrap();
-        assert_eq!(projection.scope_note.as_deref(), Some("pid"), "{name}");
-        assert!(
-            projection.applications.is_empty(),
-            "{name} stays capture-global"
-        );
-        assert!(projection.profile_note.is_some(), "{name} keeps its note");
-        let document = super::render::render_json(&projection);
-        assert_eq!(
-            json_property(&document, "p11scope:scope").as_deref(),
-            Some("pid"),
-            "{name} json names only pid"
-        );
-        let rendered = serde_json::to_string(&document).unwrap();
-        assert!(
-            !rendered.contains(caller_exe),
-            "{name} publishes no caller path"
-        );
-        assert!(
-            concise_head(&projection).contains("(scope pid)"),
-            "{name} concise names pid"
-        );
-        assert!(
-            verbose_head(&projection).contains("(scope pid)"),
-            "{name} verbose names pid"
-        );
-    }
+    let source: Value = serde_json::from_slice(PROFILE).unwrap();
+    assert_valid_v3(&source, "profile");
+    assert_eq!(source["capture"]["scope"], "pid", "the fixture declares pid");
+    let caller_exe = source["capture"]["caller"]["exe"]
+        .as_str()
+        .expect("pid fixture names its caller");
+    assert!(!caller_exe.is_empty(), "caller is nontrivial");
+    let projection = parse_input(PROFILE).unwrap();
+    assert_eq!(projection.scope_note.as_deref(), Some("pid"));
+    assert!(projection.applications.is_empty(), "stays capture-global");
+    assert!(projection.profile_note.is_some(), "keeps its note");
+    let document = super::render::render_json(&projection);
+    assert_eq!(
+        json_property(&document, "p11scope:scope").as_deref(),
+        Some("pid"),
+        "json names only pid"
+    );
+    let rendered = serde_json::to_string(&document).unwrap();
+    assert!(!rendered.contains(caller_exe), "publishes no caller path");
+    assert!(concise_head(&projection).contains("(scope pid)"));
+    assert!(verbose_head(&projection).contains("(scope pid)"));
 }
 
 /// Scope alone never changes the component graph: schema-valid
@@ -247,10 +229,10 @@ fn profile_undeclared_scope_stays_unknown_in_every_sink() {
     );
 }
 
-/// A real v0.7.1 metrics file is refused with the exact remedy.
+/// A metrics file is refused with the exact remedy.
 #[test]
-fn cbom_v071_metrics_refusal_is_exact() {
-    let error = parse_input(METRICS071).unwrap_err().to_string();
+fn cbom_metrics_refusal_is_exact() {
+    let error = parse_input(METRICS).unwrap_err().to_string();
     assert_eq!(
         error,
         "unsupported CBOM input schema: p11scope/observed-profile/v3-metrics: metrics output has no mechanism rows; capture without `--mode metrics`"

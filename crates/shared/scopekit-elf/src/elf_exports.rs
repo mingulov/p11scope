@@ -4,6 +4,7 @@
 //! starts, bounded export facts, and needed libraries — from whole
 //! bytes, retained prefixes, or scattered positioned reads.
 //! the crate root re-exports the entries so callers keep their paths.
+use crate::processor::{admitted_abi, machine_of};
 use std::os::unix::fs::FileExt as _;
 
 use crate::elf_hash::ProofMeter;
@@ -17,7 +18,7 @@ use crate::{
 };
 use object::ObjectSection as _;
 use object::read::elf::SectionHeader as _;
-use object::{Architecture, Object as _, ObjectSymbol as _, SymbolKind, elf};
+use object::{Object as _, ObjectSymbol as _, SymbolKind, elf};
 
 /// The shared exports walk: names from `wanted` that the image exports in
 /// `.dynsym`, in dynsym order with their file offsets, plus the two
@@ -237,10 +238,16 @@ fn eh_frame_hdr_starts(
     if table_enc & 0x80 != 0 {
         return (starts, false);
     }
-    let address_size = match object.architecture() {
-        Architecture::X86_64 => 8,
-        Architecture::I386 => 4,
-        _ => return (starts, false),
+    // A 32-bit processor's tables are read even when the header claims the
+    // 64-bit class, which the readers themselves refuse.
+    let Some(abi) = machine_of(object).and_then(|machine| {
+        admitted_abi(object.is_64(), machine).or_else(|| admitted_abi(false, machine))
+    }) else {
+        return (starts, false);
+    };
+    let address_size = match abi {
+        ElfAbi::Lp64 => 8,
+        ElfAbi::Ilp32 => 4,
     };
     let mut pos = 4usize;
     // The frame pointer itself is not a function start; skip it.

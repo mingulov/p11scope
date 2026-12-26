@@ -19,6 +19,7 @@ mod elf_tables;
 mod interp;
 mod loader_filled;
 mod loader_view;
+mod processor;
 mod ranged;
 mod ranged_walk;
 mod work;

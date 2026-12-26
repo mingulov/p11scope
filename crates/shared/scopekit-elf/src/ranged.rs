@@ -18,6 +18,7 @@
 #![allow(dead_code)]
 
 use crate::elf_hash::{HashReads, ProofMeter};
+use crate::processor::admitted_abi;
 use crate::{
     ElfAbi, ElfHeaderLayout, MAX_INTERPRETER_BYTES, elf_header_layout, section_table_range,
     section0_location, table_bounds_from_header,
@@ -377,10 +378,9 @@ fn fetch_ranged_elf_inner(
         return Err("not a current-version ELF object".into());
     }
     let machine = u16::from_le_bytes(ehdr[18..20].try_into().unwrap());
-    let abi = match (class64, machine) {
-        (true, 62) => ElfAbi::Lp64,
-        (false, 3) => ElfAbi::Ilp32,
-        _ => {
+    let abi = match admitted_abi(class64, machine) {
+        Some(abi) => abi,
+        None => {
             return Err(format!(
                 "not a conventional x86 Linux ELF object (class {}, machine {machine})",
                 if class64 { 64 } else { 32 }

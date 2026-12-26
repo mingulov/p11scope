@@ -4,6 +4,7 @@
 //! later query: parse, classify, translate, and the snapshot type's
 //! constructors and walks. the crate root re-exports the shared
 //! surface so callers keep their paths.
+use crate::processor::{admitted_abi, machine_of};
 use std::ops::Range;
 
 use crate::elf_agreement::exports_proof_within_prefix;
@@ -18,7 +19,7 @@ use crate::{
     RawScanElfFacts, SymbolFact,
 };
 use object::read::elf::ProgramHeader as _;
-use object::{Architecture, BinaryFormat, Object as _, ObjectSegment as _, ObjectSymbol as _, elf};
+use object::{BinaryFormat, Object as _, ObjectSegment as _, ObjectSymbol as _, elf};
 use scopekit_heldfile::{read_object_bytes, read_object_bytes_with};
 
 /// Table bounds for bytes already in memory (retained reads, snapshots):
@@ -79,10 +80,9 @@ pub fn classified_object(data: &[u8]) -> Result<(object::File<'_>, ElfAbi), Stri
     if !object.is_little_endian() {
         return Err("not a little-endian ELF object".into());
     }
-    let abi = match (object.is_64(), object.architecture()) {
-        (true, Architecture::X86_64) => ElfAbi::Lp64,
-        (false, Architecture::I386) => ElfAbi::Ilp32,
-        _ => {
+    let abi = match machine_of(&object).and_then(|machine| admitted_abi(object.is_64(), machine)) {
+        Some(abi) => abi,
+        None => {
             return Err(format!(
                 "not a conventional x86 Linux ELF object (class {}, architecture {:?}); \
                  x32, class/machine mismatches and foreign architectures are refused",

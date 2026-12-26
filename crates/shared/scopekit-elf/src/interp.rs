@@ -4,6 +4,7 @@
 //! x86 ELF check plus one absolute `PT_INTERP` path, all through
 //! bounded positional reads against the caller-known file size.
 
+use crate::processor::admitted_abi;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
@@ -43,9 +44,9 @@ pub fn read_bounded_interpreter(
 ) -> Result<(Option<PathBuf>, ElfAbi), String> {
     let mut ident = [0u8; 16];
     read_exact_at(file, &mut ident, 0)?;
-    let (abi, header_bytes, program_bytes, machine) = match ident[4] {
-        1 => (ElfAbi::Ilp32, 52, 32, 3),
-        2 => (ElfAbi::Lp64, 64, 56, 62),
+    let (abi, header_bytes, program_bytes) = match ident[4] {
+        1 => (ElfAbi::Ilp32, 52, 32),
+        2 => (ElfAbi::Lp64, 64, 56),
         _ => return Err("retained executable has an unsupported ELF class".to_string()),
     };
     let mut header = vec![0u8; header_bytes];
@@ -54,7 +55,7 @@ pub fn read_bounded_interpreter(
         || header[5] != 1
         || header[6] != 1
         || !matches!(le_u16(&header[16..18]), 2 | 3)
-        || le_u16(&header[18..20]) != machine
+        || admitted_abi(abi == ElfAbi::Lp64, le_u16(&header[18..20])) != Some(abi)
         || le_u32(&header[20..24]) != 1
     {
         return Err("retained executable is not a supported conventional x86 ELF".to_string());

@@ -12,6 +12,7 @@
 
 use crate::ElfAbi;
 use crate::loader_view::{LoadSegment, LoaderView};
+use crate::processor::processor;
 use crate::work::{Spent, Work};
 use object::elf;
 use std::collections::BTreeMap;
@@ -825,45 +826,9 @@ enum Kind {
 }
 
 fn relocation_kind(machine: u16, kind: u32) -> Kind {
-    let (symbol, relative, ignored): (&[u32], &[u32], &[u32]) = match machine {
-        elf::EM_X86_64 => (
-            &[elf::R_X86_64_64],
-            &[elf::R_X86_64_RELATIVE, elf::R_X86_64_RELATIVE64],
-            &[
-                elf::R_X86_64_JUMP_SLOT,
-                elf::R_X86_64_COPY,
-                elf::R_X86_64_DTPMOD64,
-                elf::R_X86_64_DTPOFF64,
-                elf::R_X86_64_TPOFF64,
-                elf::R_X86_64_TLSDESC,
-            ],
-        ),
-        elf::EM_386 => (
-            &[elf::R_386_32],
-            &[elf::R_386_RELATIVE],
-            &[
-                elf::R_386_JMP_SLOT,
-                elf::R_386_COPY,
-                elf::R_386_TLS_TPOFF,
-                elf::R_386_TLS_DTPMOD32,
-                elf::R_386_TLS_DTPOFF32,
-                elf::R_386_TLS_TPOFF32,
-                elf::R_386_TLS_DESC,
-            ],
-        ),
-        elf::EM_AARCH64 => (
-            &[elf::R_AARCH64_ABS64],
-            &[elf::R_AARCH64_RELATIVE],
-            &[
-                elf::R_AARCH64_JUMP_SLOT,
-                elf::R_AARCH64_COPY,
-                elf::R_AARCH64_TLS_DTPMOD,
-                elf::R_AARCH64_TLS_DTPREL,
-                elf::R_AARCH64_TLS_TPREL,
-                elf::R_AARCH64_TLSDESC,
-            ],
-        ),
-        _ => (&[], &[], &[]),
+    let (symbol, relative, ignored): (&[u32], &[u32], &[u32]) = match processor(machine) {
+        Some(known) => (known.symbol, known.relative, known.ignored),
+        None => (&[], &[], &[]),
     };
     if kind == 0 || ignored.contains(&kind) {
         Kind::Ignored

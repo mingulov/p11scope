@@ -472,7 +472,8 @@ pub(super) fn named_in_gaps(report: &serde_json::Value, processes: &[u32]) -> u6
 }
 
 /// The calls of one library file that the recorder of key operations has in
-/// its rows, and those of `process` it names in a gap because they got none.
+/// its rows, or in the total of ended programs once a row went there, and
+/// those of `process` it names in a gap because they got none.
 /// Prints both one by one, so that a failed comparison shows where the calls
 /// went.
 pub(super) fn key_operation_calls(
@@ -482,7 +483,7 @@ pub(super) fn key_operation_calls(
 ) -> (u64, u64) {
     use crate::discovery::caller_registry::{CALLS_WITHOUT_ROW_SUBJECT, UNROUTED_CALLER_SUBJECT};
     let module = module(report, inode);
-    let rows = list(report, "semantic_edges")
+    let live: u64 = list(report, "semantic_edges")
         .iter()
         .filter(|edge| edge["module"] == module["id"])
         .map(|edge| {
@@ -507,6 +508,22 @@ pub(super) fn key_operation_calls(
             }
         })
         .sum();
+    let departed = &module["departed_use"];
+    let ended = if departed.is_null() {
+        0
+    } else {
+        // The total has no processes apart, so it must be of this one only.
+        let processes = list(departed, "identities");
+        assert!(
+            processes.len() == 1 && processes[0]["pid"] == process,
+            "ended programs other than {process}: {departed}"
+        );
+        number(
+            &departed["instances"]["api_returns"],
+            "instances.api_returns",
+        )
+    };
+    eprintln!("rows {live}, of ended programs {ended}");
     let named = list(report, "gaps")
         .iter()
         .filter(|gap| {
@@ -524,7 +541,68 @@ pub(super) fn key_operation_calls(
             calls * number(&gap["repeats"], "repeats")
         })
         .sum();
-    (rows, named)
+    (live + ended, named)
+}
+
+/// The rows of a program that ended may be folded into the total of its
+/// library; its calls are told there.
+#[test]
+fn calls_of_an_ended_program_are_read_from_the_total_of_its_library() {
+    let report = serde_json::json!({
+        "callers": [],
+        "semantic_edges": [],
+        "modules": [{
+            "id": "m0",
+            "identity": { "inode": 7 },
+            "departed_use": {
+                "identities": [{ "pid": 41 }],
+                "instances": { "api_returns": 25486 },
+            },
+        }],
+        "gaps": [{
+            "pid": 41,
+            "subject": "calls without a proven provider load",
+            "reason": "8517 calls: no scan proved the provider load they used",
+            "repeats": 1,
+        }],
+    });
+    assert_eq!(key_operation_calls(&report, 7, 41), (25486, 8517));
+}
+
+/// The numbers of the stop line that the report must tell of.
+pub(super) struct StopLine {
+    pub(super) collected: u64,
+    pub(super) not_accepted: u64,
+}
+
+pub(super) fn stop_line(said: &str) -> StopLine {
+    let line = said.lines().find(|line| line.contains("semantic calls: "));
+    let line = line.unwrap_or_else(|| panic!("no stop line: {said}"));
+    let number = |name: &str| {
+        let (_, rest) = line.split_once(name).expect("a name of the stop line");
+        let digits = rest.trim_start().split(|c: char| !c.is_ascii_digit());
+        digits
+            .into_iter()
+            .next()
+            .and_then(|it| it.parse().ok())
+            .expect("its number")
+    };
+    StopLine {
+        collected: number("collected "),
+        not_accepted: number("not accepted "),
+    }
+}
+
+/// Print the refusals of single calls: the report has no name of a function.
+pub(super) fn print_refused_inputs(report: &serde_json::Value) {
+    for gap in list(report, "gaps") {
+        if gap["subject"] == "semantic input refused" {
+            eprintln!(
+                "refused, {} times: {} pid {}",
+                gap["repeats"], gap["reason"], gap["pid"]
+            );
+        }
+    }
 }
 
 /// What a cell saw, put into a folder that stays when the cell fails: the

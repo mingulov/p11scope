@@ -126,6 +126,59 @@ fn record_skips() -> Recording {
     }
 }
 
+/// The plain count: every call is in a row or in a gap, or it was made before
+/// the counting probes were set and the row names that time.
+fn every_call_is_counted_or_named(
+    report: &serde_json::Value,
+    inode: u64,
+    signer: u32,
+    made: &[u64],
+    gate_ns: u64,
+) -> pkcs11::Rows {
+    let rows = pkcs11::rows(report, inode);
+    let named = pkcs11::named_in_gaps(report, &[signer]);
+    let counting = pkcs11::counting(report, inode);
+    let told = rows.all() + named;
+    eprintln!(
+        "made {}: rows {} gaps {named}, {counting:?}, {} before the first counted call, {} \
+         before the gate",
+        made.len(),
+        rows.all(),
+        made.iter().filter(|at| **at < counting.since_ns).count(),
+        made.iter().filter(|at| **at < gate_ns).count(),
+    );
+    let early = (made.len() as u64)
+        .checked_sub(told)
+        .expect("no more calls told than made") as usize;
+    // Both sides stamp a call in the same probe hit, some microseconds apart.
+    const STAMPS_APART_NS: u64 = 200_000;
+    if let Some(last_early) = early.checked_sub(1).map(|last| made[last]) {
+        assert!(
+            last_early < counting.since_ns + STAMPS_APART_NS,
+            "{early} calls are missing, but fewer were made before the first counted one: \
+             {counting:?}"
+        );
+        // No other program maps this library, so its probes are set because
+        // a scan saw it in the signer: the row knows that calls are missing.
+        assert!(
+            counting
+                .uncounted_before_ns
+                .is_some_and(|before| last_early < before),
+            "{early} calls before the first counted one are missing and not named as such: \
+             {counting:?}"
+        );
+        assert!(
+            counting.maybe_uncounted_before_ns.is_none(),
+            "the row is not sure of calls that are missing: {counting:?}"
+        );
+    }
+    assert!(
+        made[early] + STAMPS_APART_NS > counting.since_ns,
+        "calls before the first counted one are told as counted: {counting:?}"
+    );
+    rows
+}
+
 /// A skipped hook does not end the recording: mechanisms are still told after
 /// it, only to the signing program, and every call stands in a row, in a named
 /// gap, or in the time the row names as not counted. Whether the capture then
@@ -169,49 +222,7 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
         told.iter().all(|(process, _)| *process == signer),
         "mechanisms told for another program: {told:?}"
     );
-    // Every call is in a row or in a gap, or it was made before the counting
-    // probes were set and the row names that time.
-    let rows = pkcs11::rows(&report, inode);
-    let named = pkcs11::named_in_gaps(&report, &[signer]);
-    let counting = pkcs11::counting(&report, inode);
-    let told = rows.all() + named;
-    eprintln!(
-        "made {}: rows {} gaps {named}, {counting:?}, {} before the first counted call, {} \
-         before the gate",
-        made.len(),
-        rows.all(),
-        made.iter().filter(|at| **at < counting.since_ns).count(),
-        made.iter().filter(|at| **at < gate_ns).count(),
-    );
-    let early = (made.len() as u64)
-        .checked_sub(told)
-        .expect("no more calls told than made") as usize;
-    // Both sides stamp a call in the same probe hit, some microseconds apart.
-    const STAMPS_APART_NS: u64 = 200_000;
-    if let Some(last_early) = early.checked_sub(1).map(|last| made[last]) {
-        assert!(
-            last_early < counting.since_ns + STAMPS_APART_NS,
-            "{early} calls are missing, but fewer were made before the first counted one: \
-             {counting:?}"
-        );
-        // No other program maps this library, so its probes are set because
-        // a scan saw it in the signer: the row knows that calls are missing.
-        assert!(
-            counting
-                .uncounted_before_ns
-                .is_some_and(|before| last_early < before),
-            "{early} calls before the first counted one are missing and not named as such: \
-             {counting:?}"
-        );
-        assert!(
-            counting.maybe_uncounted_before_ns.is_none(),
-            "the row is not sure of calls that are missing: {counting:?}"
-        );
-    }
-    assert!(
-        made[early] + STAMPS_APART_NS > counting.since_ns,
-        "calls before the first counted one are told as counted: {counting:?}"
-    );
+    let rows = every_call_is_counted_or_named(&report, inode, signer, &made, gate_ns);
     assert!(
         rows.named.keys().all(|process| *process == signer),
         "calls given to another program: {:?}",
@@ -231,21 +242,29 @@ fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
         recording.status,
         recording.said
     );
-    // What it called before the gate may have preceded the probes.
-    let made = recording.made.len() as u64;
-    let after_gate = recording
-        .made
-        .iter()
-        .filter(|made| **made >= recording.gate_ns)
-        .count() as u64;
-    pkcs11::print_waits(&recording.report);
-    let (rows, named) =
-        pkcs11::key_operation_calls(&recording.report, recording.inode, recording.signer);
-    eprintln!("made {made} of them {after_gate} after the gate: rows {rows} named {named}");
-    assert!(
-        after_gate <= rows + named && rows + named <= made,
-        "{after_gate} to {made} calls made, key operations tell of {rows} and name {named} as \
-         lost; it said:\n{}",
+    let report = &recording.report;
+    let (inode, signer, made) = (recording.inode, recording.signer, &recording.made);
+    every_call_is_counted_or_named(report, inode, signer, made, recording.gate_ns);
+    // Key operations: the manifest names the library, so its hooks are set
+    // before the program starts, and every call is collected.
+    pkcs11::print_waits(report);
+    pkcs11::print_refused_inputs(report);
+    let (rows, named) = pkcs11::key_operation_calls(report, inode, signer);
+    let stop = pkcs11::stop_line(&recording.said);
+    let made = made.len() as u64;
+    eprintln!(
+        "made {made} collected {}: rows {rows} named {named} not accepted {}",
+        stop.collected, stop.not_accepted
+    );
+    assert_eq!(
+        stop.collected, made,
+        "calls no hook saw: {}",
+        recording.said
+    );
+    assert_eq!(
+        rows + named + stop.not_accepted,
+        stop.collected,
+        "calls are lost without a word: {}",
         recording.said
     );
 }

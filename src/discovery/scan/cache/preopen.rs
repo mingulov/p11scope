@@ -231,15 +231,9 @@ pub(in crate::discovery::scan) fn preopen_call_site_eligible(
     narrowed_out: bool,
     custody_present: bool,
     hints_empty: bool,
-    exclude_paths_empty: bool,
-    exclude_names_empty: bool,
+    excludes_empty: bool,
 ) -> bool {
-    !deleted_open
-        && !narrowed_out
-        && !custody_present
-        && hints_empty
-        && exclude_paths_empty
-        && exclude_names_empty
+    !deleted_open && !narrowed_out && !custody_present && hints_empty && excludes_empty
 }
 
 /// Whether the pre-open consult stores proven facts: a Miss key, a

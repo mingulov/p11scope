@@ -5,6 +5,7 @@
 //! Provider checks and exclusion decisions.
 
 use super::*;
+use crate::discovery::named_files::Excludes;
 
 /// File-backed mappings grouped by object, keeping groups that carry code.
 pub(crate) fn candidate_groups(maps: &[MapEntry]) -> BTreeMap<ObjectKey, Vec<&MapEntry>> {
@@ -79,60 +80,9 @@ pub(crate) fn duplicate_exec_load_count(group: &[&MapEntry]) -> u32 {
     loads
 }
 
-/// `--exclude-module` path inputs resolved to file identity: the operator
-/// input plus the device and inode it resolved to.
-pub(crate) type ExcludePaths = Vec<(PathBuf, u64, u64)>;
-
-/// `--exclude-module` bare-name inputs: the operator input plus its match
-/// bytes (basename or ELF soname).
-pub(crate) type ExcludeNames = Vec<(PathBuf, Vec<u8>)>;
-
-/// Which `--exclude-module` input matches this opened mapped file, if any.
-/// Exact-file paths match by fstat identity (both sides opened files, never
-/// maps vs fstat, so a different file at the same path in another mount
-/// namespace is NOT excluded); bare names match by basename or ELF soname
-/// read from this handle. Returns the matching input for the report.
-pub(crate) fn exclude_match(
-    path: &str,
-    file: &File,
-    exclude_paths: &ExcludePaths,
-    exclude_names: &ExcludeNames,
-) -> Option<PathBuf> {
-    if let Ok(metadata) = file.metadata() {
-        let identity = (metadata.dev(), metadata.ino());
-        if let Some((input, _, _)) = exclude_paths
-            .iter()
-            .find(|(_, dev, ino)| (*dev, *ino) == identity)
-        {
-            return Some(input.clone());
-        }
-    }
-    if exclude_names.is_empty() {
-        return None;
-    }
-    if let Some(base) = Path::new(path).file_name()
-        && let Some((input, _)) = exclude_names
-            .iter()
-            .find(|(_, name)| *name == base.as_bytes())
-    {
-        return Some(input.clone());
-    }
-    // Soname from the pinned handle only (allowlist-v3 Row B pattern: exact
-    // equality against pinned-file metadata, discarded after classification,
-    // never published).
-    let mut charge = 0u64;
-    if let Ok(parsed) = read_elf_needed(file, &mut charge, 0)
-        && let Some(soname) = parsed.soname
-        && let Some((input, _)) = exclude_names.iter().find(|(_, name)| *name == soname)
-    {
-        return Some(input.clone());
-    }
-    None
-}
-
 /// PA-5 I3: which `--exclude-module` input conflicts with this startup
 /// `--prearm-module` or manifest-attested path, if any. Opens the file and
-/// reuses [`exclude_match`] (identity, resolved basename, soname), so a
+/// asks [`Excludes`] (identity, resolved basename, soname), so a
 /// pre-armed provider matching an exclusion is refused at startup (exit 2),
 /// never silently coexisting with it. Unopenable paths yield no conflict
 /// here; discovery reports them precisely.
@@ -140,31 +90,14 @@ pub(crate) fn startup_exclude_conflict(
     include: &std::path::Path,
     excludes: &[PathBuf],
 ) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::MetadataExt as _;
     if excludes.is_empty() {
         return None;
     }
     let file = std::fs::File::open(include).ok()?;
-    let exclude_paths: ExcludePaths = excludes
-        .iter()
-        .filter(|e| e.as_os_str().as_bytes().contains(&b'/'))
-        .filter_map(|e| {
-            std::fs::metadata(e)
-                .ok()
-                .map(|m| (e.clone(), m.dev(), m.ino()))
-        })
-        .collect();
-    let exclude_names: ExcludeNames = excludes
-        .iter()
-        .filter(|e| !e.as_os_str().as_bytes().contains(&b'/'))
-        .map(|e| (e.clone(), e.as_os_str().as_bytes().to_vec()))
-        .collect();
     // Resolved basename: follow symlinks so a prearm via `p11-kit-proxy.so`
     // (a symlink to `libp11-kit.so.0.4.8`) matches by its real name or soname.
     let resolved = std::fs::canonicalize(include).unwrap_or_else(|_| include.to_path_buf());
-    let path_str = resolved.to_str()?;
-    exclude_match(path_str, &file, &exclude_paths, &exclude_names)
+    Excludes::look(excludes).find(&resolved, &file)
 }
 
 /// What `--exclude-module` decided for one opened file.
@@ -185,14 +118,13 @@ pub(in crate::discovery::scan) fn evaluate_excludes(
     hinted: bool,
     subject: &str,
     pid: u32,
-    exclude_paths: &ExcludePaths,
-    exclude_names: &ExcludeNames,
+    excludes: &Excludes,
     budget: &mut CaptureWorkBudget,
 ) -> ExcludeDecision {
-    if exclude_paths.is_empty() && exclude_names.is_empty() {
+    if excludes.is_empty() {
         return ExcludeDecision::Keep;
     }
-    let Some(matched) = exclude_match(path, file, exclude_paths, exclude_names) else {
+    let Some(matched) = excludes.find(std::path::Path::new(path), file) else {
         return ExcludeDecision::Keep;
     };
     if hinted {

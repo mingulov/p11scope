@@ -364,22 +364,15 @@ impl Presentation {
         let departed = registry.departed_totals();
         let render_index = PresentationRenderIndex::build(&instances, &semantic_edges);
         let (excluded_modules, unmatched_excludes) = coordinator.excluded_snapshot();
-        let module_keys: Vec<(ModuleId, String, (u64, u64), u64)> = modules
-            .iter()
-            .flat_map(|module| {
-                let device = (module.device_major, module.device_minor);
-                let paths: Vec<&str> = if module.paths.is_empty() {
-                    vec![""]
-                } else {
-                    module.paths.iter().map(String::as_str).collect()
-                };
-                paths
-                    .into_iter()
-                    .map(move |path| (module.id, path.to_string(), device, module.inode))
-            })
-            .collect();
-        let unmatched_modules =
-            crate::render::match_module_inputs(coordinator.module_inputs(), &module_keys);
+        let listed = modules.iter().flat_map(|module| {
+            let paths = module.paths.iter();
+            paths.map(|path| (path.as_str(), module.inode))
+        });
+        let unmatched_modules = crate::discovery::named_files::unmatched(
+            coordinator.module_sightings(),
+            coordinator.module_inputs(),
+            listed,
+        );
         let unused_module_notes = coordinator.module_summary_notes(&unmatched_modules);
         Ok(Self {
             scope_label: scope_label.to_string(),

@@ -37,6 +37,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A misspelled `--module` file is reported as matching nothing also when a
+  watched library on another file system has the same inode number.
+- An `--exclude-module` input that excluded only files of programs too short
+  for a scan is no longer reported as matching nothing.
 - A program that carries its own PKCS#11 function table, has a fixed address
   and was linked with `-z noseparate-code` showed no calls, because the table
   lies beside the code and was not looked for there. 0.8.2 has this fault too.

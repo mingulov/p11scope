@@ -230,33 +230,29 @@ impl Drop for ForcePreopenConsultGuard {
 #[test]
 fn preopen_call_site_eligible_pins_each_fail_closed_clause() {
     assert!(
-        preopen_call_site_eligible(false, false, false, true, true, true),
+        preopen_call_site_eligible(false, false, false, true, true),
         "a plain unhinted unexcluded group consults"
     );
     for (name, eligible) in [
         (
             "deleted",
-            preopen_call_site_eligible(true, false, false, true, true, true),
+            preopen_call_site_eligible(true, false, false, true, true),
         ),
         (
             "narrowed",
-            preopen_call_site_eligible(false, true, false, true, true, true),
+            preopen_call_site_eligible(false, true, false, true, true),
         ),
         (
             "custody",
-            preopen_call_site_eligible(false, false, true, true, true, true),
+            preopen_call_site_eligible(false, false, true, true, true),
         ),
         (
             "hints",
-            preopen_call_site_eligible(false, false, false, false, true, true),
+            preopen_call_site_eligible(false, false, false, false, true),
         ),
         (
-            "exclude-paths",
-            preopen_call_site_eligible(false, false, false, true, false, true),
-        ),
-        (
-            "exclude-names",
-            preopen_call_site_eligible(false, false, false, true, true, false),
+            "excludes",
+            preopen_call_site_eligible(false, false, false, true, false),
         ),
     ] {
         assert!(!eligible, "a {name} group keeps the full path");

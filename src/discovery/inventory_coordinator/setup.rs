@@ -171,8 +171,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// matched nothing, aggregated from the engine budget's per-(pid, file)
     /// records. A declared operator choice, never a loss.
     pub(crate) fn excluded_snapshot(&self) -> (Vec<crate::render::ExcludedOut>, Vec<String>) {
-        let (records, excludes) = self.engine.budget_excluded_snapshot();
-        crate::render::aggregate_excluded(records, excludes)
+        let (records, unused) = self.engine.budget_excluded_snapshot();
+        crate::render::aggregate_excluded(records, &unused)
+    }
+
+    /// What the scans saw of the files the options name.
+    pub(crate) fn module_sightings(&self) -> &crate::discovery::named_files::Sightings {
+        self.engine.module_sightings()
     }
 
     /// The capture's `--module` inputs for evidence-time matching

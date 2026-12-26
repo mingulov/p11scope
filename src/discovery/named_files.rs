@@ -1,17 +1,24 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! The `--module` inputs, for every capture command: the file each one
-//! leads to, what the scans saw of it, and what to say when no process
-//! uses it.
+//! The files the user names (`--module`, `--exclude-module`,
+//! `--prearm-module`, `--manifest`): the one place that says where a named
+//! path leads and whether a file is the named one, what the scans saw of
+//! it, and what to say when no process uses it.
+//!
+//! A file is a named one when `fstat` of both, opened here, gives the same
+//! numbers. A path is looked at anew each time: an update can put another
+//! file there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::fd::AsRawFd as _;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::discovery::elf_needed::read_elf_needed;
 use crate::render::escape_controls;
 
 /// Where a container that shares the host's pid namespace finds the
@@ -22,7 +29,7 @@ const KEPT_IN_USE: usize = 16;
 /// Files of the same name one line names.
 const NAMED_IN_USE: usize = 2;
 
-/// Where one `--module` input leads.
+/// Where one named path leads.
 pub(crate) enum Lead {
     /// A regular file, held, and the path its symlinks end at.
     File { file: File, path: PathBuf },
@@ -90,6 +97,68 @@ fn under_root(path: &Path, root: &Path) -> Option<PathBuf> {
     Some(Path::new("/").join(path.strip_prefix(root).ok()?))
 }
 
+/// The numbers of `fstat` of the file that `input` leads to, if they are
+/// those of the opened `file`.
+pub(crate) fn same_file(input: &Path, file: &File) -> Option<(u64, u64)> {
+    let meta = file.metadata().ok()?;
+    let (device, inode, _) = identity(input)?;
+    ((device, inode) == (meta.dev(), meta.ino())).then_some((device, inode))
+}
+
+fn is_path(input: &Path) -> bool {
+    input.as_os_str().as_bytes().contains(&b'/')
+}
+
+/// The `--exclude-module` inputs, looked at once. A full path is one file,
+/// wherever its path is seen: the same path in another container is another
+/// file. A bare name is every file with this name or ELF soname.
+pub(crate) struct Excludes {
+    files: Vec<(PathBuf, (u64, u64))>,
+    names: Vec<PathBuf>,
+}
+
+impl Excludes {
+    pub(crate) fn look(inputs: &[PathBuf]) -> Self {
+        let (paths, names): (Vec<&PathBuf>, _) = inputs.iter().partition(|one| is_path(one));
+        let files = paths.into_iter().filter_map(|input| {
+            let (device, inode, _) = identity(input)?;
+            Some((input.clone(), (device, inode)))
+        });
+        Self {
+            files: files.collect(),
+            names: names.into_iter().cloned().collect(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.names.is_empty()
+    }
+
+    /// The input that excludes this opened file, seen as `path`. The soname
+    /// is compared and dropped, never published.
+    pub(crate) fn find(&self, path: &Path, file: &File) -> Option<PathBuf> {
+        if let Ok(meta) = file.metadata() {
+            let numbers = (meta.dev(), meta.ino());
+            if let Some((input, _)) = self.files.iter().find(|(_, one)| *one == numbers) {
+                return Some(input.clone());
+            }
+        }
+        if self.names.is_empty() {
+            return None;
+        }
+        let named = |name: &[u8]| {
+            let mut names = self.names.iter();
+            names.find(|input| input.as_os_str().as_bytes() == name)
+        };
+        let by_name = path.file_name().and_then(|name| named(name.as_bytes()));
+        let found = by_name.or_else(|| {
+            let mut charge = 0u64;
+            named(&read_elf_needed(file, &mut charge, 0).ok()?.soname?)
+        });
+        found.cloned()
+    }
+}
+
 /// `(device, inode, size)` of the file the input leads to.
 pub(crate) fn identity(input: &Path) -> Option<(u64, u64, u64)> {
     let Lead::File { file, .. } = follow(input) else {
@@ -127,14 +196,14 @@ pub(crate) fn open(input: &Path) -> Result<File, String> {
 
 #[derive(Debug, Default)]
 struct Seen {
-    /// Inputs that some scanned process had mapped.
+    /// Inputs that some process was seen to use.
     used: BTreeSet<PathBuf>,
     /// Per input: mapped files of the same name, each with the name of
     /// one process that had it.
     same_name: BTreeMap<PathBuf, BTreeMap<PathBuf, String>>,
 }
 
-/// What the scans of one capture saw of its `--module` inputs. Clones
+/// What the scans of one capture saw of its named files. Clones
 /// share the record, so a scan on another thread adds to it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Sightings(Arc<Mutex<Seen>>);
@@ -144,12 +213,13 @@ impl Sightings {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Some process has the input mapped.
+    /// Some process has the input's file: watched or, when excluded, left
+    /// alone.
     pub(crate) fn used(&self, input: &Path) {
         self.seen().used.insert(input.to_path_buf());
     }
 
-    /// Whether a scan so far found the input mapped.
+    /// Whether some process was seen to use the input.
     pub(crate) fn was_used(&self, input: &Path) -> bool {
         self.seen().used.contains(input)
     }
@@ -256,6 +326,40 @@ impl Unused {
     }
 }
 
+/// The `--module` inputs that no process was seen to use and that lead to
+/// none of the listed files, each a path as mapped and an inode number. A
+/// path as mapped counts by itself; an inode number counts only with the
+/// path the input leads to, because it repeats between file systems.
+pub(crate) fn unmatched<'a>(
+    sightings: &Sightings,
+    inputs: &[PathBuf],
+    listed: impl Iterator<Item = (&'a str, u64)> + Clone,
+) -> Vec<String> {
+    let mut unmatched = Vec::new();
+    for input in inputs {
+        if sightings.was_used(input) {
+            continue;
+        }
+        let spelled = input.display().to_string();
+        let leads = match follow(input) {
+            Lead::File { file, path } => file.metadata().ok().map(|meta| (path, meta.ino())),
+            Lead::Missing | Lead::Unfollowed => None,
+        };
+        let found = listed.clone().any(|(path, inode)| {
+            let was = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
+            crate::discovery::identity::target_paths_equal(&spelled, path)
+                || crate::discovery::identity::target_paths_equal(&spelled, was)
+                || leads
+                    .as_ref()
+                    .is_some_and(|(led, number)| led == Path::new(was) && *number == inode)
+        });
+        if !found {
+            unmatched.push(spelled);
+        }
+    }
+    unmatched
+}
+
 /// `(input, summary line)` for each input of `unmatched`, the ones no
 /// mapped file matched, that no scan saw either.
 pub(crate) fn summary_notes(
@@ -291,5 +395,5 @@ pub(crate) fn next_step(unused: &[Unused]) -> String {
 }
 
 #[cfg(test)]
-#[path = "module_input_tests.rs"]
+#[path = "named_files_tests.rs"]
 mod tests;

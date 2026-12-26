@@ -57,20 +57,16 @@ enum ExcludeConflict {
 /// discovery where the target file is open and its soname is read.
 fn exclude_conflict(include: &Path, exclude: &Path) -> Option<ExcludeConflict> {
     use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::MetadataExt as _;
     let is_path = |p: &Path| p.as_os_str().as_bytes().contains(&b'/');
     if include == exclude {
         return Some(ExcludeConflict::SameInput);
     }
     if is_path(include)
         && is_path(exclude)
-        && let (Ok(left), Ok(right)) = (std::fs::metadata(include), std::fs::metadata(exclude))
-        && (left.dev(), left.ino()) == (right.dev(), right.ino())
+        && let Ok(file) = std::fs::File::open(include)
+        && let Some((dev, ino)) = crate::discovery::named_files::same_file(exclude, &file)
     {
-        return Some(ExcludeConflict::SameFile {
-            dev: left.dev(),
-            ino: left.ino(),
-        });
+        return Some(ExcludeConflict::SameFile { dev, ino });
     }
     if !is_path(exclude)
         && let Some(base) = include.file_name()

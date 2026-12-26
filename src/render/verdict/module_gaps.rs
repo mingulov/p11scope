@@ -324,7 +324,7 @@ pub(in crate::render) fn gap_line_body(skipped: &SkippedOut, late: bool) -> Stri
 /// key; never a coverage gap, so it never forces `PARTIAL`.
 pub(in crate::render) fn unmatched_module_lines(ev: &Evidence) -> String {
     // The summary's first lines already name the ones no process used.
-    let unmatched = crate::discovery::module_input::not_named(
+    let unmatched = crate::discovery::named_files::not_named(
         &ev.discovery.unmatched_modules,
         &ev.discovery.unused_module_notes,
     );

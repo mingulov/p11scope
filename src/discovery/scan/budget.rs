@@ -267,6 +267,7 @@ impl CaptureWorkBudget {
     }
 
     pub(crate) fn push_excluded(&mut self, record: ExcludedRecord) {
+        self.module_sightings().used(&record.via);
         self.excluded.push(record);
     }
 
@@ -274,14 +275,21 @@ impl CaptureWorkBudget {
         &self.excluded
     }
 
-    pub(crate) fn module_sightings(&self) -> &crate::discovery::module_input::Sightings {
+    /// The `--exclude-module` inputs that no process was seen to use.
+    pub(crate) fn unused_excludes(&self) -> Vec<PathBuf> {
+        let used = self.module_sightings();
+        let unused = self.excludes.iter().filter(|one| !used.was_used(one));
+        unused.cloned().collect()
+    }
+
+    pub(crate) fn module_sightings(&self) -> &crate::discovery::named_files::Sightings {
         self.module_sightings.get_or_init(Default::default)
     }
 
     /// Adds this budget's sightings to another's record.
     pub(crate) fn with_module_sightings(
         mut self,
-        sightings: &crate::discovery::module_input::Sightings,
+        sightings: &crate::discovery::named_files::Sightings,
     ) -> Self {
         self.module_sightings = std::sync::OnceLock::from(sightings.clone());
         self

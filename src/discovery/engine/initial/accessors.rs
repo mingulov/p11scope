@@ -88,9 +88,9 @@ impl Engine {
         &self,
     ) -> (
         &[crate::discovery::scan::ExcludedRecord],
-        &[std::path::PathBuf],
+        Vec<std::path::PathBuf>,
     ) {
-        (self.budget.excluded(), self.budget.excludes())
+        (self.budget.excluded(), self.budget.unused_excludes())
     }
 
     /// The capture's `--module` inputs for evidence-time matching
@@ -99,7 +99,7 @@ impl Engine {
         self.inputs.module_hints()
     }
 
-    pub(crate) fn module_sightings(&self) -> &crate::discovery::module_input::Sightings {
+    pub(crate) fn module_sightings(&self) -> &crate::discovery::named_files::Sightings {
         self.budget.module_sightings()
     }
 
@@ -110,17 +110,17 @@ impl Engine {
             return None;
         }
         let unused = self.module_sightings().unused(hints);
-        (unused.len() == hints.len()).then(|| crate::discovery::module_input::next_step(&unused))
+        (unused.len() == hints.len()).then(|| crate::discovery::named_files::next_step(&unused))
     }
 
-    /// The summary's first lines: see [`module_input::summary_notes`].
+    /// The summary's first lines: see [`named_files::summary_notes`].
     ///
-    /// [`module_input::summary_notes`]: crate::discovery::module_input::summary_notes
+    /// [`named_files::summary_notes`]: crate::discovery::named_files::summary_notes
     pub(crate) fn module_summary_notes(&self, unmatched: &[String]) -> Vec<(String, String)> {
         if !self.inputs.module_only().is_empty() {
             return Vec::new();
         }
-        crate::discovery::module_input::summary_notes(
+        crate::discovery::named_files::summary_notes(
             self.module_sightings(),
             self.inputs.module_hints(),
             unmatched,

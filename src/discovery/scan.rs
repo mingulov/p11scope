@@ -8,7 +8,6 @@
 //! authority the offline helper uses — so a scanned offset equals a manifest offset.
 
 use crate::discovery::caller_registry::cold_admit_member;
-use crate::discovery::elf_needed::read_elf_needed;
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::identity::{
     ExaminedObject, forwardable_getter, identity_of, stat_names_the_bytes,
@@ -274,7 +273,7 @@ pub struct CaptureWorkBudget {
     /// What the scans saw of the `--module` inputs. The collector budgets
     /// of an inventory share the capture's record. Made at first use: a
     /// budget by itself allocates nothing for it.
-    module_sightings: std::sync::OnceLock<crate::discovery::module_input::Sightings>,
+    module_sightings: std::sync::OnceLock<crate::discovery::named_files::Sightings>,
     /// File identities (`st_dev`, `st_ino`) of the program objects named
     /// by accepted manifests that hook table getters. Unlike `--module`
     /// they narrow nothing: a mapped file with one of these identities is

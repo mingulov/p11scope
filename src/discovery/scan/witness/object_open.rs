@@ -304,7 +304,7 @@ pub(in crate::discovery::scan) fn open_object_with_map_files_fallback(
 /// the normal case for a containerized target, whose module lives only under
 /// `/proc/<pid>/root`.
 pub(in crate::discovery::scan) fn hint_identity(hint: &Path) -> Option<(u64, u64)> {
-    let (_, inode, size) = crate::discovery::module_input::identity(hint)?;
+    let (_, inode, size) = crate::discovery::named_files::identity(hint)?;
     Some((inode, size))
 }
 
@@ -369,7 +369,7 @@ pub(in crate::discovery::scan) fn hint_gate(
     if kind == HintMatch::Path {
         return Ok(());
     }
-    let hint_file = crate::discovery::module_input::open(hint).map_err(|error| {
+    let hint_file = crate::discovery::named_files::open(hint).map_err(|error| {
         format!(
             "cannot open --module hint {} to corroborate an inode alias: {error}",
             hint.display()

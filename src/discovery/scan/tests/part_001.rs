@@ -4,6 +4,7 @@ use super::super::scan_pass::{
     SCAN_IN_PROGRESS_SUBJECT, decode_cursor_bytes, scan_in_progress_reason,
 };
 use super::*;
+use crate::discovery::named_files::Excludes;
 use scopekit_elf::{ProofMeter, read_export_facts};
 
 /// Synthetic export facts for cache-accounting fixtures: no getter, no
@@ -56,26 +57,6 @@ fn budget_stop_latch_match_is_exact_membership() {
     );
 }
 
-fn exclusion_inputs(excludes: &[PathBuf]) -> (ExcludePaths, ExcludeNames) {
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::MetadataExt as _;
-    let paths = excludes
-        .iter()
-        .filter(|e| e.as_os_str().as_bytes().contains(&b'/'))
-        .filter_map(|e| {
-            std::fs::metadata(e)
-                .ok()
-                .map(|m| (e.clone(), m.dev(), m.ino()))
-        })
-        .collect();
-    let names = excludes
-        .iter()
-        .filter(|e| !e.as_os_str().as_bytes().contains(&b'/'))
-        .map(|e| (e.clone(), e.as_os_str().as_bytes().to_vec()))
-        .collect();
-    (paths, names)
-}
-
 /// A full `--exclude-module` path excludes exactly that file by identity.
 #[test]
 fn exclude_match_path_excludes_exactly_that_file() {
@@ -84,16 +65,15 @@ fn exclude_match_path_excludes_exactly_that_file() {
     let other = dir.path().join("libother.so.1");
     std::fs::write(&target, b"fake-a").unwrap();
     std::fs::write(&other, b"fake-b").unwrap();
-    let (paths, names) = exclusion_inputs(std::slice::from_ref(&target));
-    assert_eq!(paths.len(), 1);
+    let excludes = Excludes::look(std::slice::from_ref(&target));
     let file = File::open(&target).unwrap();
     assert_eq!(
-        exclude_match(target.to_str().unwrap(), &file, &paths, &names),
+        excludes.find(&target, &file),
         Some(target.clone())
     );
     let other_file = File::open(&other).unwrap();
     assert_eq!(
-        exclude_match(other.to_str().unwrap(), &other_file, &paths, &names),
+        excludes.find(&other, &other_file),
         None
     );
 }
@@ -106,11 +86,10 @@ fn exclude_match_path_follows_symlinks() {
     let link = dir.path().join("liblink.so");
     std::fs::write(&real, b"fake").unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let (paths, names) = exclusion_inputs(std::slice::from_ref(&link));
-    assert_eq!(paths.len(), 1);
+    let excludes = Excludes::look(std::slice::from_ref(&link));
     let file = File::open(&real).unwrap();
     assert_eq!(
-        exclude_match(real.to_str().unwrap(), &file, &paths, &names),
+        excludes.find(&real, &file),
         Some(link.clone())
     );
 }
@@ -125,11 +104,11 @@ fn exclude_match_path_ignores_a_different_file_at_the_same_path() {
     let stranger = dir.path().join("libother.so.1");
     std::fs::write(&excluded, b"fake-a").unwrap();
     std::fs::write(&stranger, b"fake-b").unwrap();
-    let (paths, names) = exclusion_inputs(std::slice::from_ref(&excluded));
+    let excludes = Excludes::look(std::slice::from_ref(&excluded));
     // Same path string as the exclusion, but a different file's handle.
     let stranger_file = File::open(&stranger).unwrap();
     assert_eq!(
-        exclude_match(excluded.to_str().unwrap(), &stranger_file, &paths, &names),
+        excludes.find(&excluded, &stranger_file),
         None
     );
 }
@@ -141,11 +120,10 @@ fn exclude_match_bare_name_matches_basename() {
     let named = dir.path().join("libbare.so.0");
     std::fs::write(&named, b"not-an-elf").unwrap();
     let bare = PathBuf::from("libbare.so.0");
-    let (paths, names) = exclusion_inputs(std::slice::from_ref(&bare));
-    assert!(paths.is_empty());
+    let excludes = Excludes::look(std::slice::from_ref(&bare));
     let file = File::open(&named).unwrap();
     assert_eq!(
-        exclude_match(named.to_str().unwrap(), &file, &paths, &names),
+        excludes.find(&named, &file),
         Some(bare)
     );
 }
@@ -167,11 +145,11 @@ fn exclude_match_bare_name_matches_soname_across_versions() {
         &build_elf(&ElfSpec::lib(b"libp11-kit.so.0", &[])),
     );
     let bare = PathBuf::from("libp11-kit.so.0");
-    let (paths, names) = exclusion_inputs(std::slice::from_ref(&bare));
+    let excludes = Excludes::look(std::slice::from_ref(&bare));
     for path in [&v1, &v2] {
         let file = File::open(path).unwrap();
         assert_eq!(
-            exclude_match(path.to_str().unwrap(), &file, &paths, &names),
+            excludes.find(path, &file),
             Some(bare.clone()),
             "{}",
             path.display()
@@ -179,15 +157,15 @@ fn exclude_match_bare_name_matches_soname_across_versions() {
     }
     // An exact file name matches that version only.
     let exact = PathBuf::from("libp11-kit.so.0.4.8");
-    let (paths, names) = exclusion_inputs(std::slice::from_ref(&exact));
+    let excludes = Excludes::look(std::slice::from_ref(&exact));
     let file = File::open(&v1).unwrap();
     assert_eq!(
-        exclude_match(v1.to_str().unwrap(), &file, &paths, &names),
+        excludes.find(&v1, &file),
         Some(exact.clone())
     );
     let file = File::open(&v2).unwrap();
     assert_eq!(
-        exclude_match(v2.to_str().unwrap(), &file, &paths, &names),
+        excludes.find(&v2, &file),
         None
     );
 }
@@ -363,11 +341,10 @@ fn exclude_match_reports_no_match_for_unrelated_files() {
     let unrelated = dir.path().join("libunrelated.so");
     std::fs::write(&unrelated, b"not-an-elf").unwrap();
     let missing = dir.path().join("libmissing.so");
-    let (paths, names) = exclusion_inputs(&[missing, PathBuf::from("libnope.so")]);
-    assert!(paths.is_empty(), "an unresolvable path matches nothing");
+    let excludes = Excludes::look(&[missing, PathBuf::from("libnope.so")]);
     let file = File::open(&unrelated).unwrap();
     assert_eq!(
-        exclude_match(unrelated.to_str().unwrap(), &file, &paths, &names),
+        excludes.find(&unrelated, &file),
         None
     );
 }

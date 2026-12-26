@@ -1005,7 +1005,8 @@ loaded it; that first use itself stays a named, missed interval.
 `--module` and `--exclude-module` hold for these files as for any other: a
 file they leave out is not attached and is no gap. When only programs too
 short-lived for a scan opened an excluded file, the list of excluded files
-does not have it, and its exclusion reads as one that matched nothing. The
+does not have it; the exclusion is still not reported as one that matched
+nothing. The
 function tables a provider file holds in its own data are read from the
 file, so a tool that lives a fraction of a second is counted too. A table
 that needs another library or is made while the provider runs is read from

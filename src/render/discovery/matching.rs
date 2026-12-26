@@ -102,37 +102,3 @@ pub(crate) fn left_out_lines(
     }
     out
 }
-/// Match `--module` inputs against discovered modules at evidence
-/// assembly, mirroring the scan-time narrowing: a verbatim target-view
-/// path match counts even when the observer cannot open the input (the
-/// container case: `--module` takes no startup existence check), and an observer-inode match covers aliases
-/// (versioned `.so` links resolve to the same file). Either leg alone
-/// suffices, exactly as the narrowing admits by path or inode; a rotated
-/// same-spelling file still matched (rotation is an identity concern,
-/// not a match concern). A module the scan published with the kernel's
-/// ` (deleted)` suffix (a replaced file's still-mapped copy, admitted
-/// by the narrowing's deleted leg) matches its hint too: the suffix
-/// strips on the module side only, like
-/// `stripped_deleted_hint_matches`. Returns the inputs that matched
-/// nothing, in operator order. Each module is `(id, path, dev, ino)`
-/// with `dev` as `(major, minor)`; ids and devices are never compared.
-pub(crate) fn match_module_inputs<Id>(
-    hints: &[std::path::PathBuf],
-    modules: &[(Id, String, (u64, u64), u64)],
-) -> Vec<String> {
-    let mut unmatched: Vec<String> = Vec::new();
-    for input in hints {
-        let input_string = input.display().to_string();
-        let inode = crate::discovery::module_input::identity(input).map(|(_, ino, _)| ino);
-        let hit = modules.iter().any(|(_, path, _, ino)| {
-            let stripped = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
-            crate::discovery::identity::target_paths_equal(&input_string, path)
-                || crate::discovery::identity::target_paths_equal(&input_string, stripped)
-                || inode.is_some_and(|file_ino| *ino == file_ino)
-        });
-        if !hit {
-            unmatched.push(input_string);
-        }
-    }
-    unmatched
-}

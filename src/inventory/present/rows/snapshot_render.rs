@@ -329,7 +329,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         &mut out,
         &presentation.excluded_modules,
         &presentation.unmatched_excludes,
-        &crate::discovery::module_input::not_named(
+        &crate::discovery::named_files::not_named(
             &presentation.unmatched_modules,
             &presentation.unused_module_notes,
         ),

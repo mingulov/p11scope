@@ -40,7 +40,22 @@ fn an_excluded_learned_file_is_left_out() {
         let library = load.library.clone();
         load.file_learned(&library, 1_000_000_000);
         assert_left_out(&mut load, case);
+        // The exclusion was used, so it did not "match nothing".
+        let unmatched = &load.engine.publish.discovery().unmatched_excludes;
+        assert!(unmatched.is_empty(), "{case}: {unmatched:?}");
     }
+}
+
+#[test]
+fn an_exclusion_that_no_learned_file_matches_is_named() {
+    let mut load = selecting(&[], &[Path::new("another.so")]);
+    let library = load.library.clone();
+    load.file_learned(&library, 1_000_000_000);
+    load.engine.apply_learned_staging(&mut load.session);
+    load.engine.shutdown_file_learning();
+    load.engine.publish_terminal_learned_records();
+    let unmatched = &load.engine.publish.discovery().unmatched_excludes;
+    assert_eq!(unmatched, &["another.so"]);
 }
 
 /// The program opens the file under another name than the operator gave.

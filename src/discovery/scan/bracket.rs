@@ -23,7 +23,7 @@ use self::module_decode::decode_module_tables;
 use self::saved_cursor::{SavedCursor, take_saved_cursor};
 pub(crate) use self::stop_reasons::*;
 pub(crate) use self::view_entry::*;
-use crate::discovery::module_input;
+use crate::discovery::named_files::{self, Excludes};
 
 pub(super) fn scan_view_examined_mode(
     request: &ScanRequest<'_>,
@@ -189,28 +189,9 @@ pub(super) fn scan_view_examined_mode(
     let hint_names: Vec<_> = request
         .hints
         .iter()
-        .map(|h| module_input::names(h))
+        .map(|h| named_files::names(h))
         .collect();
-    // `--exclude-module`: full paths resolve once to observer (device, inode)
-    // (follow symlinks, like `--module`); bare names match by basename or ELF
-    // soname below. Unresolvable paths match nothing (reported as unmatched
-    // by the caller aggregating `budget.excluded()`).
-    let exclude_paths: ExcludePaths = budget
-        .excludes()
-        .iter()
-        .filter(|e| e.as_os_str().as_bytes().contains(&b'/'))
-        .filter_map(|e| {
-            std::fs::metadata(e)
-                .ok()
-                .map(|m| (e.clone(), m.dev(), m.ino()))
-        })
-        .collect();
-    let exclude_names: ExcludeNames = budget
-        .excludes()
-        .iter()
-        .filter(|e| !e.as_os_str().as_bytes().contains(&b'/'))
-        .map(|e| (e.clone(), e.as_os_str().as_bytes().to_vec()))
-        .collect();
+    let excludes = Excludes::look(budget.excludes());
 
     let groups = candidate_groups(&maps);
     // One mount-table read serves every object this scan opens (H-3).
@@ -254,8 +235,7 @@ pub(super) fn scan_view_examined_mode(
     // Hinted, excluded and custody-held runs need every file open.
     let known_plain = if custody.is_none()
         && request.hints.is_empty()
-        && exclude_paths.is_empty()
-        && exclude_names.is_empty()
+        && excludes.is_empty()
         && !preopen_consult_forced()
     {
         known_plain_files(io, view, &ordered, request.hooks, budget)
@@ -331,8 +311,7 @@ pub(super) fn scan_view_examined_mode(
         // body once exclusion has been evaluated; with no excludes the old
         // fast path skips it before any open.
         let narrowed_out = !request.hints.is_empty() && !hinted && deleted_hint_matched.is_empty();
-        let excludes_present = !exclude_paths.is_empty() || !exclude_names.is_empty();
-        if narrowed_out && !excludes_present {
+        if narrowed_out && excludes.is_empty() {
             continue;
         }
         // Path equality in the target view already confirms the hint
@@ -444,8 +423,7 @@ pub(super) fn scan_view_examined_mode(
             narrowed_out,
             custody.is_some(),
             request.hints.is_empty(),
-            exclude_paths.is_empty(),
-            exclude_names.is_empty(),
+            excludes.is_empty(),
         ) {
             match preopen_consult(
                 view,
@@ -563,16 +541,7 @@ pub(super) fn scan_view_examined_mode(
         }
         // Evaluated for narrowed-out mappings too (F5), which then skip
         // the scan body.
-        match evaluate_excludes(
-            &path,
-            &file,
-            hinted,
-            &subject,
-            pid,
-            &exclude_paths,
-            &exclude_names,
-            budget,
-        ) {
+        match evaluate_excludes(&path, &file, hinted, &subject, pid, &excludes, budget) {
             ExcludeDecision::Keep => {}
             ExcludeDecision::Excluded => continue,
             ExcludeDecision::Contradiction(reason) => return Err(reason),
@@ -746,8 +715,7 @@ pub(super) fn scan_view_examined_mode(
                         hinted,
                         &subject,
                         pid,
-                        &exclude_paths,
-                        &exclude_names,
+                        &excludes,
                         budget,
                     ) {
                         ExcludeDecision::Keep => {}

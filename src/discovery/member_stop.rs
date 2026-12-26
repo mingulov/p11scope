@@ -870,50 +870,29 @@ impl Engine {
         mapped_path: &[u8],
         named_otherwise: bool,
     ) -> bool {
+        use crate::discovery::named_files::{Excludes, same_file};
         use std::os::unix::ffi::OsStrExt as _;
-        use std::os::unix::fs::MetadataExt as _;
-        let identity = file.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
-        let same_file = |input: &std::path::Path| {
-            identity.is_some()
-                && crate::discovery::module_input::identity(input).map(|(dev, ino, _)| (dev, ino))
-                    == identity
-        };
-        if !named_otherwise
-            && !self.inputs.module_hints().is_empty()
-            && !self
-                .inputs
-                .module_hints()
-                .iter()
-                .any(|hint| hint.as_os_str().as_bytes() == mapped_path || same_file(hint))
-        {
-            return true;
+        let used = self.budget.module_sightings();
+        let hints = self.inputs.module_hints();
+        if !named_otherwise && !hints.is_empty() {
+            let mut named = false;
+            for hint in hints {
+                if hint.as_os_str().as_bytes() == mapped_path || same_file(hint, file).is_some() {
+                    used.used(hint);
+                    named = true;
+                }
+            }
+            if !named {
+                return true;
+            }
         }
-        let excludes = self.budget.excludes();
-        if excludes.is_empty() {
-            return false;
+        let excludes = Excludes::look(self.budget.excludes());
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(mapped_path));
+        let excluded = excludes.find(path, file);
+        if let Some(input) = &excluded {
+            used.used(input);
         }
-        let is_path = |input: &std::path::PathBuf| input.as_os_str().as_bytes().contains(&b'/');
-        let exclude_paths: crate::discovery::scan::ExcludePaths = excludes
-            .iter()
-            .filter(|input| is_path(input))
-            .filter_map(|input| {
-                std::fs::metadata(input)
-                    .ok()
-                    .map(|meta| (input.clone(), meta.dev(), meta.ino()))
-            })
-            .collect();
-        let exclude_names: crate::discovery::scan::ExcludeNames = excludes
-            .iter()
-            .filter(|input| !is_path(input))
-            .map(|input| (input.clone(), input.as_os_str().as_bytes().to_vec()))
-            .collect();
-        crate::discovery::scan::exclude_match(
-            &String::from_utf8_lossy(mapped_path),
-            file,
-            &exclude_paths,
-            &exclude_names,
-        )
-        .is_some()
+        excluded.is_some()
     }
     fn clear_member_file(&mut self, io: &mut dyn MemberStopIo, key: MemberFileKey) {
         if io.clear(key).is_ok() {

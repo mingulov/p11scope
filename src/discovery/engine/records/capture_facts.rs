@@ -375,7 +375,7 @@ impl Engine {
         let project_start = crate::attach::monotonic_ns();
         self.publish.project(ProjectionInputs {
             excluded: self.budget.excluded(),
-            excludes: self.budget.excludes(),
+            unused_excludes: &self.budget.unused_excludes(),
             module_hints: self.inputs.module_hints(),
             module_only: !self.inputs.module_only().is_empty(),
             sightings: self.budget.module_sightings(),

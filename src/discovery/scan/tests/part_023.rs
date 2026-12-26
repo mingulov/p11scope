@@ -50,6 +50,51 @@ fn cursor_reclamation_stops_when_the_pass_stops() {
     );
 }
 
+/// The liveness probes of a reclamation are system calls of the resumed
+/// scan: each is paid from the budget first, and a budget that runs out
+/// refuses the insertion.
+#[test]
+fn cursor_reclamation_probes_issue_only_admitted_calls() {
+    use scopekit_procfs::metered::syscall_test;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let one = {
+        let (key, cursor) = decode_cursor_for_test(1, 2, 3, false, 0);
+        decode_cursor_bytes(&key, &cursor)
+    };
+    let mut outcomes = [false; 2];
+    for credits in 0..=12u64 {
+        let mut budget = CaptureWorkBudget::for_inventory(tight_export_limits(one * 2 + one / 2))
+            .with_retained_file_facts(RetainedFileFacts::default());
+        // Two processes that are gone, so a paid probe frees their room.
+        for (number, inode) in [(1, 21), (2, 22)] {
+            let (key, cursor) =
+                decode_cursor_for_test(u32::MAX - number, 1001, inode, false, inode);
+            assert!(budget.record_decode_cursor(key, cursor));
+        }
+        let admitted = std::sync::Arc::new(AtomicU64::new(0));
+        let counted = admitted.clone();
+        budget.set_collection_work(CollectionWork::new(move |units| {
+            let spent = counted.load(Ordering::SeqCst);
+            if spent.saturating_add(units) > credits {
+                return false;
+            }
+            counted.store(spent + units, Ordering::SeqCst);
+            true
+        }));
+        let (key, cursor) = decode_cursor_for_test(u32::MAX - 3, 1003, 23, false, 23);
+        let before = syscall_test::count();
+        let stored = budget.record_decode_cursor(key, cursor);
+        let calls = syscall_test::count() - before;
+        let debits = admitted.load(Ordering::SeqCst);
+        assert!(
+            calls <= debits,
+            "credits {credits}: {calls} native calls for {debits} debits"
+        );
+        outcomes[usize::from(stored)] = true;
+    }
+    assert_eq!(outcomes, [true; 2], "both a refusal and an insertion ran");
+}
+
 /// A capped rarity selection that excludes the oldest unfinished
 /// member reserves it a slot: under a 1-slot cap the newer rare
 /// member must yield to the unfinished one (whose progress the next

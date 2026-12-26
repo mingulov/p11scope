@@ -128,7 +128,7 @@ fn learn_production_startup_leaves_select_live_inputs() {
 /// (never a substitute body). Swapping either selection fails this
 /// twin; the privileged live cells plus the 4100-mount live run
 /// execute both selections behaviorally. (Unprivileged: reads its
-/// own production source like `resume_io_sites_admit_every_syscall`.)
+/// own production source.)
 #[test]
 fn learn_production_wrappers_select_pinned_leaves() {
     let production = crate::test_support::split_sources::production("src/fanotify.rs");

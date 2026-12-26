@@ -35,7 +35,7 @@ impl ScanPassOwner {
     /// chunk (or 64 rows) of a procfs table. Refused once the pass has
     /// stopped; otherwise charged one unit of shared collection work.
     /// Every syscall the resume, cursor-key and closing-bracket code
-    /// issues is bought here first (a source guard pins the sites).
+    /// issues is bought here first.
     pub(crate) fn admit_resume_syscall(&mut self) -> bool {
         self.stopped_now().is_none() && self.collection_checkpoint(1)
     }

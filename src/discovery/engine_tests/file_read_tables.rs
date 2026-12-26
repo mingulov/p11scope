@@ -411,3 +411,418 @@ fn a_program_is_not_held_past_the_limit_for_a_long_search() {
     assert!(member_resumed_for_test(pid));
     assert_eq!(rows(&engine), [true, false, true]);
 }
+
+/// The report's sentence at the end of the capture.
+fn sentence(engine: &mut Engine, session: &ScriptedSession) -> Option<String> {
+    engine.publish_current_capture_facts().unwrap();
+    engine.finish_prearm_capture(
+        session,
+        crate::render::PrearmWatchEnd::ScopeEnd,
+        Some(&BTreeSet::new()),
+        &[],
+        Some(5000),
+        &crate::metrics::KernelEvidence::default(),
+        0,
+        None,
+        false,
+        None,
+    );
+    let mut told = crate::render::tests::evidence();
+    told.discovery = engine.publish.discovery.clone();
+    told.skipped = (engine.publish.counters.object_skips.iter())
+        .map(crate::render::capture_skipped_out)
+        .collect();
+    crate::render::early_calls_line(&told)
+}
+
+fn stopped_at(io: &mut ScriptedMemberStops, pid: u32, library: &std::path::Path, at: u64) {
+    stop_member_for_test(pid);
+    let key = member_exec_key_for_test(pid, library);
+    let mut row = member_stop_row(pid, library, key);
+    row.hook_ts_ns = at;
+    io.rows.insert(pid, row);
+}
+
+/// Everything is hooked in one go, but after the limit: the program used the
+/// library before.
+#[test]
+fn a_library_that_was_hooked_after_the_limit_is_named() {
+    let files = HalfLoadable::new(Symbols::None);
+    let process = files.start();
+    let pid = process.pid();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, pid, &files.provider, 1);
+    let mut engine = member_stop_engine();
+    engine.set_scope_start_ns(Some(1));
+    engine.owned_run.pause_owned_batch = true;
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    for _ in 0..3 {
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    }
+    let limit = crate::discovery::engine::member_stop::MEMBER_STOP_HOLD_NS;
+    engine.service_member_stops(&mut io, &mut session, Some(limit + 1));
+    assert!(!engine.member_stops_held());
+    assert!(member_resumed_for_test(pid));
+    engine.owned_run.pause_owned_batch = false;
+    session.stamp_attached_slots = Some(limit + 500);
+    engine.apply_learned_staging(&mut session);
+    assert_eq!(hooks(&engine, &files).len(), 68);
+    let line = sentence(&mut engine, &session);
+    assert!(
+        line.is_some(),
+        "the program ran before any hook, and no library is named"
+    );
+}
+
+/// The stop was read after the limit already, so the program did not wait.
+#[test]
+fn a_library_whose_stop_is_read_after_the_limit_is_named() {
+    let files = HalfLoadable::new(Symbols::None);
+    let process = files.start();
+    let pid = process.pid();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, pid, &files.provider, 1);
+    let mut engine = member_stop_engine();
+    engine.set_scope_start_ns(Some(1));
+    let limit = crate::discovery::engine::member_stop::MEMBER_STOP_HOLD_NS;
+    let mut session = attaching_session();
+    session.stamp_attached_slots = Some(limit + 500);
+    engine.service_member_stops(&mut io, &mut session, Some(limit + 1));
+    assert!(!engine.member_stops_held());
+    assert!(member_resumed_for_test(pid));
+    for _ in 0..3 {
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+        engine.apply_learned_staging(&mut session);
+    }
+    assert_eq!(hooks(&engine, &files).len(), 68);
+    let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(line.contains(&*files.provider.to_string_lossy()), "{line}");
+}
+
+/// The table was never read: its calls are missing to the end.
+#[test]
+fn a_library_whose_table_is_never_known_is_named() {
+    let (fixture, _view, _module, _pins) = loaded_seed_provider();
+    let pid = fixture.child.id();
+    let library = fixture._dir.path().join("seed-provider.so");
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, pid, &library, 1);
+    let mut engine = member_stop_engine();
+    engine.set_scope_start_ns(Some(1));
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    assert!(member_resumed_for_test(pid));
+    let line = sentence(&mut engine, &session);
+    assert!(
+        line.is_some(),
+        "no table was ever hooked, and no library is named"
+    );
+}
+
+/// One library passed the limit, the program of the other one waited until all
+/// was hooked. Only the first may be named.
+#[test]
+fn only_the_library_that_was_used_early_is_named() {
+    let (late, good) = (
+        HalfLoadable::with_the_list_last(Symbols::None),
+        HalfLoadable::with_the_list_last(Symbols::None),
+    );
+    let (first, second) = (late.start(), good.start());
+    let mut io = ScriptedMemberStops::default();
+    let limit = crate::discovery::engine::member_stop::MEMBER_STOP_HOLD_NS;
+    let mut engine = member_stop_engine();
+    engine.set_scope_start_ns(Some(1));
+    let mut session = attaching_session();
+    session.stamp_attached_slots = Some(20);
+    // The library that waits well: its getter first, the table after that.
+    stopped_at(&mut io, second.pid(), &good.provider, 1);
+    engine.owned_run.pause_owned_batch = true;
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    engine.owned_run.pause_owned_batch = false;
+    engine.service_member_stops(&mut io, &mut session, Some(20));
+    session.stamp_attached_slots = Some(40);
+    for _ in 0..40 {
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+        engine.service_member_stops(&mut io, &mut session, Some(30));
+        if !engine.member_stops_held() {
+            break;
+        }
+    }
+    assert!(!engine.member_stops_held());
+    // The other one is resumed at its limit.
+    stopped_at(&mut io, first.pid(), &late.provider, 100);
+    engine.owned_run.pause_owned_batch = true;
+    engine.service_member_stops(&mut io, &mut session, Some(110));
+    engine.service_member_stops(&mut io, &mut session, Some(101 + limit));
+    assert!(!engine.member_stops_held());
+    engine.owned_run.pause_owned_batch = false;
+    session.stamp_attached_slots = Some(limit + 300);
+    for _ in 0..40 {
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+        engine.apply_learned_staging(&mut session);
+    }
+    let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(
+        !line.contains(&*good.provider.to_string_lossy()),
+        "a library that no program could use early is named: {line}"
+    );
+}
+
+/// A provider that exports every function. `table` is what it hands out: a
+/// table of the exported functions, one of functions that nothing names, or
+/// one that is made at run time.
+fn full_provider(dir: &std::path::Path, version: &str, more: &str, table: &str) -> PathBuf {
+    let names: Vec<_> = pkcs11_module::FUNCTION_LIST_FIELDS
+        .iter()
+        .map(|it| it.name)
+        .collect();
+    let mut source = String::from("struct list;\n");
+    for (at, name) in names.iter().enumerate() {
+        if *name != "C_GetFunctionList" {
+            source += &format!("unsigned long {name}(void) {{ return {at}; }}\n");
+            source += &format!("static unsigned long own_{name}(void) {{ return {at} + 99; }}\n");
+        }
+    }
+    source += "unsigned long C_GetFunctionList(struct list **out);\n";
+    source += &format!(
+        "struct list {{ unsigned long version; void *slots[68]; }};\n\
+         {more}\n{}\n",
+        match table {
+            "exported" | "own" => format!(
+                "struct list table = {{ {version}, {{ {} }} }};\n\
+                 unsigned long C_GetFunctionList(struct list **out) {{ *out = &table; return 0; }}",
+                names
+                    .iter()
+                    .map(|name| match *name {
+                        "C_GetFunctionList" => format!("(void *){name}"),
+                        _ if table == "own" => format!("(void *)own_{name}"),
+                        _ => format!("(void *){name}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => "static struct list later;\n\
+                  unsigned long C_GetFunctionList(struct list **out) { *out = &later; return 0; }"
+                .to_string(),
+        }
+    );
+    let c = dir.join("full.c");
+    std::fs::write(&c, source).unwrap();
+    let library = dir.join("libfull.so");
+    let built = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-O1", "-w", "-o"])
+        .arg(&library)
+        .arg(&c)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    library
+}
+
+/// `run` stops a program at this library. Its exports are hooked, and the
+/// search in the file goes on until the limit, as in a large one.
+fn stopped_during_the_search(library: &std::path::Path) -> (Engine, ScriptedSession) {
+    let mut process = LazyLoader::spawn(library.parent().unwrap(), library);
+    process.send(b'L');
+    process.wait_for(b"P11SCOPE_LAZY loaded\n");
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, process.pid(), library, 1);
+    let mut engine = member_stop_engine();
+    engine.set_scope_start_ns(Some(1));
+    engine.owned_run.pause_owned_batch = true;
+    let mut session = attaching_session();
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    let key = engine.inputs.prearm_input.as_ref().unwrap().inputs[0].key;
+    engine.learn.run_learned_modules.clear();
+    engine.search_file(key, &library.to_string_lossy());
+    engine.owned_run.pause_owned_batch = false;
+    engine.apply_learned_staging(&mut session);
+    engine.service_member_stops(&mut io, &mut session, Some(20));
+    assert!(engine.member_stops_held(), "its table can lead elsewhere");
+    let limit = crate::discovery::engine::member_stop::MEMBER_STOP_HOLD_NS;
+    engine.service_member_stops(&mut io, &mut session, Some(limit + 1));
+    assert!(!engine.member_stops_held());
+    assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 1);
+    (engine, session)
+}
+
+#[test]
+fn a_search_past_the_limit_costs_nothing_where_all_is_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = full_provider(dir.path(), "0x2802", "", "exported");
+    let (mut engine, mut session) = stopped_during_the_search(&library);
+    engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    assert_eq!(engine.learn.files_searched(), 0);
+    engine.apply_learned_staging(&mut session);
+    engine.shutdown_file_learning();
+    let line = sentence(&mut engine, &session);
+    let told = (rows(&engine), line);
+    assert_eq!(told, ([false; 3], None), "all exports were hooked");
+}
+
+/// It exports every function, but its table leads to others. The first turn
+/// after the program went on finds that.
+#[test]
+fn a_table_that_leads_past_the_exports_is_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = full_provider(dir.path(), "0x2802", "", "own");
+    let (mut engine, mut session) = stopped_during_the_search(&library);
+    engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    assert_eq!(engine.learn.files_searched(), 0);
+    engine.apply_learned_staging(&mut session);
+    let plan = &engine.publish.plan;
+    let slots = plan.slots.iter();
+    let hooked = slots.filter(|slot| plan.is_active(slot.index)).count();
+    assert_eq!(hooked, 68 + 67);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [false, false, true]);
+    let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(line.contains(&*library.to_string_lossy()), "{line}");
+}
+
+/// The capture ends before the search, so nobody knows where the table leads.
+#[test]
+fn a_search_that_the_end_cuts_off_is_a_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = full_provider(dir.path(), "0x2802", "", "own");
+    let (mut engine, session) = stopped_during_the_search(&library);
+    assert_eq!(engine.learn.files_searched(), 1);
+    engine.shutdown_file_learning();
+    assert_eq!(rows(&engine), [false, false, true]);
+    let line = sentence(&mut engine, &session).unwrap_or_default();
+    assert!(line.contains(&*library.to_string_lossy()), "{line}");
+}
+
+/// A provider of 3.0 that exports the functions of 2.40 only. Its table is made
+/// at run time, so the file tells nothing.
+#[test]
+fn hidden_functions_of_3_0_are_owed() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = full_provider(
+        dir.path(),
+        "0x2802",
+        "unsigned long C_GetInterface(void) { return 5; }\n\
+         unsigned long C_GetInterfaceList(void) { return 5; }",
+        "at run time",
+    );
+    let mut process = LazyLoader::spawn(dir.path(), &library);
+    process.send(b'L');
+    process.wait_for(b"P11SCOPE_LAZY loaded\n");
+    let pid = process.pid();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, pid, &library, 1);
+    let mut engine = member_stop_engine();
+    let mut session = attaching_session();
+    for now in [10, 20, 30] {
+        engine.service_member_stops(&mut io, &mut session, Some(now));
+    }
+    assert!(!engine.member_stops_held());
+    engine.shutdown_file_learning();
+    assert_eq!(
+        rows(&engine),
+        [false, false, true],
+        "C_LoginUser and others can be missing"
+    );
+}
+
+/// `run` without the stops: a scan of a process that stays has hooked the
+/// table before the file is staged.
+#[test]
+fn a_library_that_a_scan_hooked_is_not_late() {
+    let files = HalfLoadable::new(Symbols::None);
+    let mut engine = scanned(&files);
+    assert_eq!(hooks(&engine, &files).len(), 68);
+    let file = std::fs::File::open(&files.provider).unwrap();
+    let stamp = crate::fanotify::file_generation(&file).unwrap();
+    let candidate = crate::fanotify::LearnedCandidate {
+        file,
+        stamp,
+        display_path: files.provider.to_string_lossy().into_owned(),
+        loader_exe: None,
+        loader_unknown_reason: None,
+        run_learned: true,
+        proving_retained: true,
+        loader_pid: None,
+    };
+    assert!(engine.learn.queue_candidate(candidate).is_none());
+    let mut session = attaching_session();
+    for _ in 0..2 {
+        engine.service_learned_files_inner(8);
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+        engine.apply_learned_staging(&mut session);
+    }
+    for _ in 0..3 {
+        engine.go_on_with_file_tables_for(std::time::Duration::from_secs(60));
+    }
+    engine.shutdown_file_learning();
+    assert_eq!(
+        rows(&engine),
+        [false; 3],
+        "its table was hooked by the scan before"
+    );
+}
+
+/// Another file that is searched too holds up no stopped program.
+#[test]
+fn the_file_that_a_stopped_program_waits_for_comes_first() {
+    let big = HalfLoadable::with_many_pointers().stretched(1 << 27);
+    let small = HalfLoadable::new(Symbols::None);
+    let mut engine = member_stop_engine();
+    report(&mut engine, &[&big]);
+    for _ in 0..200 {
+        if engine.learn.files_searched() == 1 {
+            break;
+        }
+        engine.service_learned_files_inner(8);
+    }
+    assert_eq!(engine.learn.files_searched(), 1);
+    let big = engine.inputs.prearm_input.as_ref().unwrap().inputs[0].key;
+    let mut session = attaching_session();
+    let process = small.start();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, process.pid(), &small.provider, 1);
+    engine.owned_run.pause_owned_batch = true;
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    let searched = engine.learn.files_searched();
+    assert!(searched > 1);
+    // Enough for the whole of either file.
+    engine.go_on_with_file_tables_for(std::time::Duration::from_secs(600));
+    assert_eq!(engine.learn.files_searched(), searched - 1);
+    assert!(engine.learn.is_searched(big), "its turn comes later");
+}
+
+/// The watch of the run tree finds the library first, while the program is
+/// stopped already and nobody has taken its row.
+#[test]
+fn a_library_that_the_watch_queued_first_is_not_late() {
+    let files = HalfLoadable::with_the_list_last(Symbols::None);
+    let process = files.start();
+    let pid = process.pid();
+    let mut io = ScriptedMemberStops::default();
+    stopped_at(&mut io, pid, &files.provider, 1);
+    let mut engine = member_stop_engine();
+    let mut session = attaching_session();
+    let file = std::fs::File::open(&files.provider).unwrap();
+    let path = files.provider.to_string_lossy();
+    engine.stage_learned_file(&file, &path, None, None, None, false);
+    engine.service_member_stops(&mut io, &mut session, Some(10));
+    assert!(engine.member_stops_held());
+    for _ in 0..40 {
+        engine.go_on_with_file_tables_for(std::time::Duration::ZERO);
+        engine.service_member_stops(&mut io, &mut session, Some(20));
+    }
+    assert_eq!(hooks(&engine, &files).len(), 68);
+    assert!(!engine.member_stops_held());
+    assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 1);
+    engine.shutdown_file_learning();
+    assert_eq!(
+        rows(&engine),
+        [false; 3],
+        "the program waited for every hook"
+    );
+}

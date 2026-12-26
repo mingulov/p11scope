@@ -42,8 +42,8 @@ pub(in crate::render) fn says_what_may_be_missing(reason: &str) -> bool {
 /// that an option names and a program loads later.
 ///
 /// A second sentence names the libraries that a program could use before all
-/// their functions were hooked. The windows alone do not say this either; the
-/// capture files a row when it happens.
+/// their functions were hooked. The windows alone do not say this either, and
+/// the rows about it do not name the library.
 pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
     let before = library_names(ev, |module| {
         module.mapped_at_start && has_window(module, UnobservedReason::PreAttach)
@@ -51,13 +51,8 @@ pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
     .map(|names| {
         format!("Mapped before the watch started, earlier calls are not counted: {names}.")
     });
-    let used_early = ev.skipped.iter().any(|skip| {
-        skip.reason == LEARNED_FIRST_RUN_REASON || skip.reason == LEARNED_TABLE_LATE_REASON
-    });
     let late = library_names(ev, |module| {
-        used_early
-            && !module.mapped_at_start
-            && has_window(module, UnobservedReason::MappedUnattached)
+        module.used_before_hooks && !module.mapped_at_start
     })
     .map(|names| {
         format!(
@@ -195,7 +190,7 @@ pub(crate) fn add_library_gaps<'a>(
 
 /// The functions every provider has, and those of 3.0 for a file that offers
 /// its interfaces.
-fn standard_functions<'a>(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'a str> {
+pub(crate) fn standard_functions<'a>(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'a str> {
     let interfaces = exported.contains("C_GetInterface");
     pkcs11_module::FUNCTION_LIST_FIELDS
         .iter()

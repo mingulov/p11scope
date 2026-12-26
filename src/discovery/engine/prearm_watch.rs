@@ -284,6 +284,7 @@ impl Engine {
             &first_stamps,
             &proofs,
         );
+        self.publish.name_used_early(self.learn.used_early());
         module_only::file_unproven_module_only_gaps(self);
         self.file_lost_named_paths(&lost_paths);
         self.publish_terminal_learned_records();

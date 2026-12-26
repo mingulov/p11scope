@@ -163,6 +163,9 @@ owned_state! {
         /// inventory refresh consumed them: shallow-idle frames must not
         /// skip the apply that attaches the new file.
         learned_unapplied: bool,
+        /// Files that a program could use before all their functions were
+        /// hooked. The rows about it do not say which files they are about.
+        used_early: BTreeSet<ObjectKey>,
         /// The drain was shut down orderly (joined): its channel closing
         /// afterwards is the expected terminal state, not drain death.
         /// Genuine loss at shutdown rides the drain's lost-tail report.
@@ -192,8 +195,17 @@ impl LearnState {
         !self.learned_unapplied && self.pending_learned.is_empty()
     }
 
+    /// A program could use the file `key` before all its functions were hooked.
+    pub(in crate::discovery::engine) fn note_used_early(&mut self, key: ObjectKey) {
+        self.used_early.insert(key);
+    }
+
+    pub(in crate::discovery::engine) fn used_early(&self) -> &BTreeSet<ObjectKey> {
+        &self.used_early
+    }
+
     /// Something was staged that no accepted attach has consumed yet.
-    pub(in crate::discovery) fn has_unapplied(&self) -> bool {
+    pub(in crate::discovery::engine) fn has_unapplied(&self) -> bool {
         self.learned_unapplied
     }
 
@@ -285,6 +297,7 @@ impl LearnState {
             merge_tables_dropped: 0,
             learned_frame_owed: false,
             learned_unapplied: false,
+            used_early: BTreeSet::new(),
             learned_close_expected: false,
             #[cfg(test)]
             learned_unlink_before_pin_for_test: None,

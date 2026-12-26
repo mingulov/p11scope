@@ -726,23 +726,32 @@ impl Engine {
             self.resume_or_force(io, &pin, since_ns, now_ns);
             return false;
         }
+        // Read only after its bound: staged, but resumed at once, and
+        // its first calls may run before the probes.
+        let too_late = now_ns.saturating_sub(since_ns) >= MEMBER_STOP_HOLD_NS;
         let mut files = Vec::new();
         let mut identities = Vec::new();
         for (key, candidate) in providers {
             files.push(key);
             let identity = candidate.stamp;
             identities.push(identity);
-            if self.learned_is_known(identity) {
+            // The watch of the run tree can have queued it before: the program
+            // is stopped all the same, so nothing of it is missed yet.
+            let queued = self.learn.is_queued(identity.numbers());
+            if !queued && self.learned_is_settled(identity) {
                 continue;
             }
-            self.member_stops.note_stop_staged(identity.numbers());
+            if !too_late {
+                self.member_stops.note_stop_staged(identity.numbers());
+            }
+            if queued {
+                continue;
+            }
             if let Some(refused) = self.learn.queue_candidate(candidate) {
                 self.refuse_learned_candidate(refused);
             }
         }
-        if now_ns.saturating_sub(since_ns) >= MEMBER_STOP_HOLD_NS {
-            // Read only after its bound: staged, but resumed at once, and
-            // its first calls may run before the probes.
+        if too_late {
             for key in &files {
                 self.clear_member_file(io, *key);
             }

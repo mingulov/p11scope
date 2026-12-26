@@ -198,8 +198,13 @@ impl Engine {
     }
 
     /// Where a hold stands: its member left, its providers are attached,
-    /// or a staging was refused.
-    pub(super) fn hold_state(&self, held: &HeldMember, session: &dyn EngineSession) -> HoldState {
+    /// or a staging was refused. `ends`: it goes on now, whatever is missing.
+    pub(super) fn hold_state(
+        &self,
+        held: &HeldMember,
+        session: &dyn EngineSession,
+        ends: bool,
+    ) -> HoldState {
         // An unreadable exit state is not a departure: a departed member
         // is withdrawn without a resume, so doubt must resume.
         let departed = held.pin.original_exited().unwrap_or(false);
@@ -226,7 +231,7 @@ impl Engine {
         let attached_now = !hard_refused
             && held.providers.iter().all(|identity| {
                 !self.learn.is_queued(identity.numbers())
-                    && !self.table_of_file_is_awaited(identity.numbers())
+                    && !self.table_of_file_is_awaited(identity.numbers(), ends)
                     && self.provider_object_attached(identity.numbers(), session)
             });
         // Per identity: a superseded provider refuses only while that
@@ -249,17 +254,32 @@ impl Engine {
     /// Whether the function table in the provider file itself is still
     /// searched, or found but not hooked. The exported functions are hooked
     /// before that, and a program can use the library without any of them.
-    fn table_of_file_is_awaited(&self, identity: (u64, u64)) -> bool {
+    /// Where every function is exported, a search that is not done when the
+    /// hold `ends` has cost nothing yet.
+    fn table_of_file_is_awaited(&self, identity: (u64, u64), ends: bool) -> bool {
         let key = self.member_stops.staged_keys.get(&identity);
         key.is_some_and(|key| {
-            self.learn.is_searched(*key)
+            (self.learn.is_searched(*key) && !(ends && self.exports_every_function(*key)))
                 || (self.learn.has_unapplied()
                     && self.learn.tables_read_from_file(*key).next().is_some())
         })
     }
 
+    /// The program goes on although not every one of these has its hooks.
+    fn note_early_use(&mut self, providers: &[Stamp], session: &dyn EngineSession) {
+        for stamp in providers {
+            let numbers = stamp.numbers();
+            if (self.table_of_file_is_awaited(numbers, true)
+                || !self.provider_object_attached(numbers, session))
+                && let Some(key) = self.member_stops.staged_keys.get(&numbers)
+            {
+                self.learn.note_used_early(*key);
+            }
+        }
+    }
+
     /// Whether a program is stopped now until this file is hooked.
-    pub(in crate::discovery) fn a_stopped_program_waits_for(&self, key: ObjectKey) -> bool {
+    pub(in crate::discovery::engine) fn a_stopped_program_waits_for(&self, key: ObjectKey) -> bool {
         let stops = &self.member_stops;
         let mut waited_for = stops.held.values().flat_map(|held| &held.providers);
         waited_for.any(|stamp| stops.staged_keys.get(&stamp.numbers()) == Some(&key))
@@ -268,18 +288,19 @@ impl Engine {
     /// The program goes on. A provider of it whose table nobody has read by
     /// now is hooked at its exported functions only, so the table is owed and
     /// the report names what it can have cost. Where every function is
-    /// exported it costs nothing.
+    /// exported it costs nothing, unless the search finds a table that leads
+    /// to others.
     fn owe_unread_tables(&mut self, tgid: u32, providers: &[Stamp]) {
         for stamp in providers {
             let Some(key) = self.member_stops.staged_keys.get(&stamp.numbers()) else {
                 continue;
             };
             let key = *key;
-            if self.learn.is_searched(key) {
-                self.name_unread_table();
-            } else if self.learn.tables_read_from_file(key).next().is_none()
-                && !self.exports_every_function(key)
-            {
+            if self.exports_every_function(key) {
+                self.learn.note_late_search(key);
+            } else if self.learn.is_searched(key) {
+                self.name_unread_table(key);
+            } else if self.learn.tables_read_from_file(key).next().is_none() {
                 self.owe_table(key, stamp.numbers(), &BTreeSet::from([tgid]));
             }
         }
@@ -380,7 +401,7 @@ impl Engine {
                 departed,
                 attached,
                 refused,
-            } = self.hold_state(&member, session);
+            } = self.hold_state(&member, session, true);
             // As in `resolve_member_holds`: a departed hold clears its
             // providers only when attached; every other end files the row
             // (or is attached), so clearing is safe there.
@@ -394,6 +415,10 @@ impl Engine {
                 self.member_stops.stats.departed =
                     self.member_stops.stats.departed.saturating_add(1);
                 continue;
+            }
+            self.owe_unread_tables(tgid, &member.providers);
+            if !attached {
+                self.note_early_use(&member.providers, session);
             }
             if !Self::resume_member(io, &member.pin) {
                 self.force_resume(io, tgid, member.since_ns, "watchdog lost");
@@ -525,12 +550,12 @@ impl Engine {
             let Some(held) = self.member_stops.held.get(&tgid) else {
                 continue;
             };
+            let expired = now_ns.saturating_sub(held.since_ns) >= MEMBER_STOP_HOLD_NS;
             let HoldState {
                 departed,
                 attached,
                 refused,
-            } = self.hold_state(held, session);
-            let expired = now_ns.saturating_sub(held.since_ns) >= MEMBER_STOP_HOLD_NS;
+            } = self.hold_state(held, session, expired);
             if !(departed || attached || refused || expired) {
                 continue;
             }
@@ -557,6 +582,9 @@ impl Engine {
             }
             self.resume_or_retry(io, &held.pin, held.since_ns);
             self.owe_unread_tables(tgid, &held.providers);
+            if !attached {
+                self.note_early_use(&held.providers, session);
+            }
             if attached {
                 self.member_stops.stats.attached_resumes =
                     self.member_stops.stats.attached_resumes.saturating_add(1);

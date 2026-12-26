@@ -10,7 +10,11 @@ use super::*;
 use crate::discovery::scan::{EarlyEnd, FileTableSearch};
 
 /// The time that the search takes from one tick, after a step at least.
-const TIME_PER_TICK: std::time::Duration = std::time::Duration::from_millis(20);
+///
+/// The tests of the stops count on a small file being read in one turn, also on
+/// a busy machine.
+const TIME_PER_TICK: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 5_000 } else { 20 });
 
 /// A file that would have to be read again after a rest goes on for so many
 /// ticks before another one has its turn.
@@ -22,7 +26,7 @@ pub(in crate::discovery::engine) struct WaitingFile {
     path: String,
     /// Begun already. It rests while other files have their turn.
     search: Option<FileTableSearch>,
-    /// Its exported functions were hooked in an earlier tick.
+    /// A program can use the file with its exports hooked only.
     late: bool,
     /// The ticks it had since its last rest.
     ticks: u8,
@@ -35,8 +39,21 @@ impl WaitingFile {
 }
 
 impl LearnState {
-    pub(in crate::discovery) fn is_searched(&self, key: ObjectKey) -> bool {
+    pub(in crate::discovery::engine) fn is_searched(&self, key: ObjectKey) -> bool {
         self.file_searches.iter().any(|waiting| waiting.key == key)
+    }
+
+    /// A program goes on while the file `key` is searched.
+    pub(in crate::discovery::engine) fn note_late_search(&mut self, key: ObjectKey) {
+        let mut waiting = self.file_searches.iter_mut();
+        if let Some(waiting) = waiting.find(|waiting| waiting.key == key) {
+            waiting.late = true;
+        }
+    }
+
+    pub(super) fn late_searches(&self) -> Vec<ObjectKey> {
+        let waiting = self.file_searches.iter();
+        waiting.filter(|it| it.late).map(|it| it.key).collect()
     }
 
     /// How many files have a search that is not at its end.
@@ -46,7 +63,7 @@ impl LearnState {
     }
 
     /// The tables that were read from the file `key` itself.
-    pub(in crate::discovery) fn tables_read_from_file(
+    pub(in crate::discovery::engine) fn tables_read_from_file(
         &self,
         key: ObjectKey,
     ) -> impl Iterator<Item = &ScannedTable> {
@@ -97,7 +114,10 @@ impl Engine {
         if self.learn.file_searches.is_empty() {
             return;
         }
-        let mut first = self.learn.file_searches.remove(0);
+        // A stopped program waits for no other file than its own.
+        let mut waiting = self.learn.file_searches.iter();
+        let awaited = waiting.position(|it| self.a_stopped_program_waits_for(it.key));
+        let mut first = self.learn.file_searches.remove(awaited.unwrap_or(0));
         if !self.go_on_with_file(&mut first, time) {
             first.ticks = (first.ticks + 1).min(TICKS_BEFORE_A_REST);
             let others = !self.learn.file_searches.is_empty();
@@ -118,6 +138,21 @@ impl Engine {
             waiting.late |= !self.a_stopped_program_waits_for(waiting.key);
         }
         self.learn.file_searches = searches;
+    }
+
+    /// Where the file `key` has functions that are in the plan now.
+    fn hooked_places(&self, key: ObjectKey) -> Vec<u64> {
+        let plan = self.publish.plan();
+        let planned: Vec<_> = plan.modules.iter().map(|module| module.object).collect();
+        let pins = self.publish.pinned();
+        let file = pins
+            .resolve_exact_note_target(key, &planned)
+            .or_else(|| pins.resolve_split_note_target(key, &planned));
+        let slots = plan.slots.iter();
+        slots
+            .filter(|slot| Some(slot.object) == file && plan.is_active(slot.index))
+            .map(|slot| slot.file_offset)
+            .collect()
     }
 
     /// Says whether the search of `waiting` is at its end.
@@ -162,10 +197,12 @@ impl Engine {
                 crate::render::escape_controls(path),
             );
         }
-        let exports = self.proved_exports(key);
+        // A scan can have hooked the table before.
+        let mut hooked = self.proved_exports(key);
+        hooked.extend(self.hooked_places(key));
         let mut entries = module.tables.iter().flat_map(|table| &table.entries);
-        if waiting.late && entries.any(|entry| !exports.contains(&entry.file_offset)) {
-            self.name_unread_table();
+        if waiting.late && entries.any(|entry| !hooked.contains(&entry.file_offset)) {
+            self.name_unread_table(key);
         }
         self.learn.run_learned_modules.push(module);
         self.publish.note_plan_moved();

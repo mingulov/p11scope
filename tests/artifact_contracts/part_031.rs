@@ -31,6 +31,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         admission_class: None,
         mapped_at_start: false,
         replaced: false,
+        used_before_hooks: false,
         dev: object.dev,
         ino: object.ino,
         sha256: object.sha256.clone(),

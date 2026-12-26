@@ -798,6 +798,10 @@ pub struct DiscoveredModule {
     /// Renderer metadata like `id`.
     #[serde(skip)]
     pub replaced: bool,
+    /// A program could use the module before all its functions were hooked.
+    /// Renderer metadata like `id`.
+    #[serde(skip)]
+    pub used_before_hooks: bool,
     pub dev: (u64, u64),
     pub ino: u64,
     /// `None` when nothing pinned the module object itself.

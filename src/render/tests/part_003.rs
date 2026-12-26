@@ -366,6 +366,7 @@ fn discovered_fixture() -> DiscoveredModule {
     DiscoveredModule {
         mapped_at_start: false,
         replaced: false,
+        used_before_hooks: false,
         id: ModuleId(0),
         admission_class: None,
         dev: (8, 1),

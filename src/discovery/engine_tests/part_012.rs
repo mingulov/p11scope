@@ -310,6 +310,7 @@ fn history_memory_lens_moves_with_recorded_sets() {
         crate::render::DiscoveredModule {
             mapped_at_start: false,
             replaced: false,
+            used_before_hooks: false,
             id: crate::plan::ModuleId(0),
             admission_class: None,
             dev: (8, 1),

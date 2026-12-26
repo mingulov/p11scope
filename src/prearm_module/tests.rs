@@ -281,6 +281,7 @@ fn record(id: u32, sources: Vec<&'static str>) -> crate::render::DiscoveredModul
     crate::render::DiscoveredModule {
         mapped_at_start: false,
         replaced: false,
+        used_before_hooks: false,
         id: ModuleId(id),
         admission_class: None,
         dev: (8, 1),

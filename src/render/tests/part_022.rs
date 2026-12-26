@@ -421,10 +421,7 @@ fn a_library_used_before_its_hooks_is_named_in_the_text() {
     ]);
     told.discovery.modules = vec![library];
     assert_eq!(early_calls_line(&told), None);
-    told.skipped.push(SkippedOut {
-        name: LEARNED_SKIP_SUBJECT.into(),
-        reason: LEARNED_TABLE_LATE_REASON.into(),
-    });
+    told.discovery.modules[0].used_before_hooks = true;
     let text = scope_summary("cgroup", &[], &told);
     assert!(text.contains("before all its functions were hooked"), "{text}");
     assert!(text.contains("/opt/late.so"), "{text}");

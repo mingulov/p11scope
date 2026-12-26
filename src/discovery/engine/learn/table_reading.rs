@@ -225,7 +225,7 @@ impl LearnState {
 impl Engine {
     /// `key` was learned from its exports. Unless a scan has read its table
     /// already, that is owed from now on.
-    pub(in crate::discovery) fn owe_table(
+    pub(in crate::discovery::engine) fn owe_table(
         &mut self,
         key: ObjectKey,
         identity: (u64, u64),
@@ -266,17 +266,16 @@ impl Engine {
             .collect()
     }
 
-    /// Whether the staged file `key` exports all functions that every
-    /// provider has.
-    pub(in crate::discovery) fn exports_every_function(&self, key: ObjectKey) -> bool {
+    /// Whether the staged file `key` exports all functions that a provider of
+    /// its version has.
+    pub(in crate::discovery::engine) fn exports_every_function(&self, key: ObjectKey) -> bool {
         let staged = self.inputs.prearm_input().into_iter();
         let inputs = staged.flat_map(|staged| &staged.inputs);
         let exported: BTreeSet<&str> = inputs
             .filter(|input| input.key == key)
             .flat_map(|input| input.proved.iter().map(|(name, _)| name.as_ref()))
             .collect();
-        let mut every = pkcs11_module::FUNCTION_LIST_FIELDS.iter();
-        every.all(|field| exported.contains(field.name))
+        crate::render::standard_functions(&exported).all(|name| exported.contains(name))
     }
 
     /// `None` while no scan has read the table of `key`.
@@ -379,7 +378,7 @@ impl Engine {
             self.learn.unread_tables.remove(&key);
         }
         if read == ReadTable::Beyond {
-            self.name_unread_table();
+            self.name_unread_table(key);
         }
         Some(read)
     }
@@ -398,12 +397,19 @@ impl Engine {
                     crate::render::LEARNED_TABLE_FILE_ONLY_REASON,
                 );
             } else {
-                self.name_unread_table();
+                self.name_unread_table(key);
+            }
+        }
+        // Where the table of a file leads that is still searched, nobody knows.
+        for key in self.learn.late_searches() {
+            if self.read_table(key).is_none() {
+                self.name_unread_table(key);
             }
         }
     }
 
-    pub(in crate::discovery) fn name_unread_table(&mut self) {
+    pub(in crate::discovery::engine) fn name_unread_table(&mut self, key: ObjectKey) {
+        self.learn.note_used_early(key);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_TABLE_LATE_REASON,

@@ -206,6 +206,7 @@ pub(super) fn discovery_evidence(
             Some(render::DiscoveredModule {
                 mapped_at_start: false,
                 replaced: false,
+                used_before_hooks: false,
                 id: m.id,
                 admission_class: m.admission_class,
                 dev: identity.dev,

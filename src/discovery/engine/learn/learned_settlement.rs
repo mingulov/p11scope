@@ -513,6 +513,7 @@ impl Engine {
                     && !self.member_stops.staged_by_stop(&identity.numbers())
                 {
                     row_owed = true;
+                    self.learn.note_used_early(input.key);
                 }
             }
         }

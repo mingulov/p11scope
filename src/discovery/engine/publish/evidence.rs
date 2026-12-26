@@ -47,6 +47,29 @@ impl PublishState {
         );
     }
 
+    /// Marks the rows of the files `keys`: a program could use them before
+    /// all their functions were hooked.
+    pub(in crate::discovery::engine) fn name_used_early(&mut self, keys: &BTreeSet<ObjectKey>) {
+        let planned: Vec<_> = self.plan.modules.iter().map(|it| it.object).collect();
+        for key in keys {
+            let pins = self.pinned();
+            let Some(file) = pins
+                .resolve_exact_note_target(*key, &planned)
+                .or_else(|| pins.resolve_split_note_target(*key, &planned))
+            else {
+                continue;
+            };
+            let modules = self.plan.modules.iter();
+            let ids: BTreeSet<_> = modules
+                .filter(|it| it.object == file)
+                .map(|it| it.id)
+                .collect();
+            for row in &mut self.discovery.modules {
+                row.used_before_hooks |= ids.contains(&row.id);
+            }
+        }
+    }
+
     /// Renders the current state of each module's watch. A row whose module
     /// left the plan keeps its last state.
     pub(in crate::discovery::engine) fn render_watches(

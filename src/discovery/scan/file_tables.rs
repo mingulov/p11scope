@@ -294,6 +294,28 @@ impl FileTableSearch {
         let from = self.next.1;
         let to = length.min(from + size);
         self.left = self.left.saturating_sub((to - from) as u64);
+        // What starts near the end of a step is looked at in the next one,
+        // which starts there.
+        let overlap = if to == length {
+            0
+        } else {
+            table_bytes(layout, 104).unwrap_or(0)
+        };
+        let next = to.saturating_sub(overlap);
+        let next = if to == length || next <= from {
+            (self.next.0 + 1, 0)
+        } else {
+            (self.next.0, next)
+        };
+        let width = layout.word_bytes();
+        let span = span.part(from / width..to / width);
+        // Tables and interfaces are made of addresses, and in a library the
+        // loader writes every one of them. Other data has none, however much
+        // there is.
+        if span.filled_words() == 0 {
+            self.next = next;
+            return false;
+        }
         let memory = FileMemory {
             file,
             maps: &self.maps,
@@ -312,19 +334,10 @@ impl FileTableSearch {
             truncated: false,
             read_start: from,
         };
-        let width = layout.word_bytes();
-        let span = span.part(from / width..to / width);
         let work = LoaderWork::complete_with(span, &mut shot, layout);
         let Ok(index) = index_maps_or_refuse(&self.maps, &mut budget) else {
             self.next = (data.len(), 0);
             return false;
-        };
-        // What starts near the end of a step is looked at in the next one,
-        // which starts there.
-        let overlap = if to == length {
-            0
-        } else {
-            table_bytes(layout, 104).unwrap_or(0)
         };
         if self.for_interfaces {
             let (found, _) = scan_interfaces_for_layout(
@@ -381,12 +394,7 @@ impl FileTableSearch {
                 }
             }
         }
-        let next = to.saturating_sub(overlap);
-        self.next = if to == length || next <= from {
-            (self.next.0 + 1, 0)
-        } else {
-            (self.next.0, next)
-        };
+        self.next = next;
         false
     }
 

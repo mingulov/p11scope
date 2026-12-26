@@ -10,12 +10,6 @@ pub(crate) enum ChildOutcome {
     TimedOutRunning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ForwardAction {
-    Forwarded,
-    Escalated,
-}
-
 #[derive(Debug)]
 pub(crate) struct ExecFailure {
     pub(crate) errno: i32,
@@ -234,12 +228,12 @@ pub(super) fn initial_settlement_probe_with(
 }
 
 pub(super) fn initial_signal_forward_with(
-    forward: io::Result<ForwardAction>,
+    forward: io::Result<()>,
     deadline: Option<Instant>,
     reap: impl FnMut() -> io::Result<Option<i32>>,
 ) -> io::Result<Option<i32>> {
     match forward {
-        Ok(_) => Ok(None),
+        Ok(()) => Ok(None),
         Err(error) => exact_exit_after_error_with(error, deadline, reap).map(Some),
     }
 }

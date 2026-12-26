@@ -339,9 +339,8 @@ pub(in crate::inventory) fn disclose_stop_counts_once(
 /// size, not the drain, sets that headroom. Without a thread for the
 /// drainer, `start` runs undrained.
 ///
-/// `stop` is the operator-stop signal counter and `deadline` the run's
-/// `--duration` end: every tick extends only while the counter is still
-/// zero and `now` is before the deadline, like the collection-tick
+/// `stop` is the user's stop and `deadline` the run's `--duration` end:
+/// every tick extends only while no stop was asked for and `now` is before the deadline, like the collection-tick
 /// gate, so a stop during the load turns every later tick drain-only;
 /// the backlog stays queued and the stopped run ends before pass 0
 /// (F9), so nothing attaches it. The drain itself always runs. `None`
@@ -349,7 +348,7 @@ pub(in crate::inventory) fn disclose_stop_counts_once(
 /// source or deadline.
 pub(crate) fn draining_lifecycle<Pin, L, T, F>(
     lane: Option<&mut NativeLane<L>>,
-    stop: Option<&std::sync::atomic::AtomicUsize>,
+    stop: Option<&crate::run::StopToken>,
     deadline: Option<std::time::Instant>,
     start: F,
 ) -> T
@@ -372,7 +371,7 @@ where
     // tick drain-only; the check runs per tick, like the
     // collection-tick gate.
     let may_extend = || {
-        stop.is_none_or(|stop| stop.load(std::sync::atomic::Ordering::Acquire) == 0)
+        stop.is_none_or(|stop| !stop.is_stopped())
             && deadline.is_none_or(|end| crate::clock::now() < end)
     };
     crate::threads::scope(|threads| {

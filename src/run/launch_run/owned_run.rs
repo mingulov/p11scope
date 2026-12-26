@@ -242,7 +242,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
                 error,
                 || {
                     session.detach_producers_driven(
-                        || stop.second_sigint_seen(),
+                        || stop.second_stop_seen(),
                         terminal_diagnostics().as_mut(),
                     )
                 },

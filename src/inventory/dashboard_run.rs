@@ -110,8 +110,8 @@ pub fn run(
     let stdout_tty = crate::inventory_dashboard::fd_is_tty(1);
     // SIGINT/SIGTERM/SIGHUP end the loop, classic or dashboard, through
     // its stop path (the final sinks are still written).
-    let stop = StopFlag::install()?;
-    let signals = || stop.signal_count();
+    let stop = crate::run::install_stop_flag()?;
+    let signals = || usize::from(stop.stop_requests());
     let mut stdout = FdStdout::new(1, &signals);
     let identity = matches!(scope, crate::cli::ScopeArg::System).then_some(identity_backend);
     run_with_terminal_budget(
@@ -136,7 +136,7 @@ pub fn run(
         attach_backend,
         identity,
         caller_metadata == crate::cli::CallerMetadataMode::Cgroup,
-        &|| stop.stopped(),
+        &|| stop.interrupted(),
         &|| stop.note_outputs_attempted(),
         stdout_tty,
         &mut stdout,
@@ -144,9 +144,9 @@ pub fn run(
         DiagnosticRequest {
             path: diagnostics,
             pid_filter: diagnostics_pid,
-            second_signal: &|| stop.signal_count() >= 2,
+            second_signal: &|| stop.second_stop_seen(),
         },
-        Some(stop.signal_source()),
+        Some(stop.stop_token()),
         &crate::attach::require_multi_capable_host,
         #[cfg(test)]
         None,

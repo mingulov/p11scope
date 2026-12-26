@@ -23,7 +23,7 @@ use scopekit_cgroup::walk::{
     CollectionOutcome, CollectionStop,
 };
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
@@ -154,7 +154,7 @@ fn control_cancel_and_deadline_latch_with_first_stop_sticky() {
 
 #[test]
 fn control_operator_source_latches_and_fork_drops_only_the_deadline() {
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     let run = CollectionControl::new(Some(Instant::now() - Duration::from_secs(1)))
         .with_operator_stop_source(Arc::clone(&source));
     let worker = run.without_deadline();
@@ -162,7 +162,7 @@ fn control_operator_source_latches_and_fork_drops_only_the_deadline() {
     assert_eq!(worker.check(), Ok(()), "forked worker carries no deadline");
     run.cancel();
     assert_eq!(worker.check(), Ok(()), "run latch does not reach the fork");
-    source.store(1, std::sync::atomic::Ordering::SeqCst);
+    source.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(worker.check(), Err(CollectionStop::OperatorStop));
 }
 

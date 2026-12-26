@@ -713,6 +713,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // run: it inherits the run's `--exclude-module` inputs so
         // inventory-native passes skip and record excluded files.
         out.set_excludes(self.engine.budget.excludes().to_vec());
+        out.set_user_stop(self.stop.for_scan(self.scan_pass.number() == 0));
         out
     }
 

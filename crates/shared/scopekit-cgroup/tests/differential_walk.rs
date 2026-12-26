@@ -31,7 +31,7 @@ use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 fn fmt_outcome(outcome: CollectionOutcome) -> String {
@@ -309,7 +309,7 @@ fn make_control(spec: &[(String, String)]) -> CollectionControl {
         }
         "expired" => CollectionControl::new(Some(Instant::now() - Duration::from_secs(1))),
         "stop1" => {
-            CollectionControl::new(None).with_operator_stop_source(Arc::new(AtomicUsize::new(1)))
+            CollectionControl::new(None).with_operator_stop_source(Arc::new(AtomicBool::new(true)))
         }
         "fork" => {
             CollectionControl::new(Some(Instant::now() - Duration::from_secs(1))).without_deadline()

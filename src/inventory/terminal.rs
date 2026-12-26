@@ -37,7 +37,7 @@ pub(super) fn run_with_terminal_budget(
     stdout: &mut dyn FinalStdout,
     terminal: &DashboardIo,
     request: DiagnosticRequest<'_>,
-    operator_stop_source: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    stop_token: Option<crate::run::StopToken>,
     host: &dyn Fn() -> crate::attach::MultiHostVerdict,
     #[cfg(test)] event_fault: Option<crate::inventory_events::EventFault>,
     #[cfg(test)] identity_checks: Option<Box<dyn crate::inspect_system::IdentityChecks>>,
@@ -263,13 +263,11 @@ pub(super) fn run_with_terminal_budget(
     coordinator.set_key_operations_requested(key_operations);
     coordinator.set_provider_info_requested(provider_info);
     coordinator.set_info_capture(provider_info);
-    // The departed-caller fold paces its planning strides against
-    // the operator's live signal counter (when the run has one), so
-    // a stop delivered mid-fold aborts within one stride. The
-    // dashboard path moves this same coordinator, so one wiring
-    // covers both loops.
-    if let Some(source) = operator_stop_source.as_ref() {
-        coordinator.set_stop_source(std::sync::Arc::clone(source));
+    // The engine, its scans and the coordinator's fold watch the user's
+    // stop for the whole run. The dashboard path moves this same
+    // coordinator, so one wiring covers both loops.
+    if let Some(token) = &stop_token {
+        coordinator.set_stop_token(token.clone());
     }
     let loads_no_bpf = match identity {
         Some(chosen) => chosen == crate::cli::IdentityBackendSelection::Userspace,
@@ -299,11 +297,8 @@ pub(super) fn run_with_terminal_budget(
     if let Some(diagnostics) = diagnostics.as_mut() {
         diagnostics.enable(&mut coordinator, capture, scope, request.pid_filter);
     }
-    // The startup drain below gates its extends on the same signal
-    // counter; clone it before the cgroup driver moves the original.
-    let drain_stop_source = operator_stop_source.clone();
     let cgroup = matches!(scope, InventoryRunScope::Cgroup)
-        .then(|| CgroupDriverState::new(deadline_for_duration(duration), operator_stop_source))
+        .then(|| CgroupDriverState::new(deadline_for_duration(duration), stop_token.clone()))
         .transpose()?;
     // One --duration deadline for the startup drain and the classic
     // loop below: both gates read the same Instant. (The dashboard
@@ -359,7 +354,7 @@ pub(super) fn run_with_terminal_budget(
     } else {
         draining_lifecycle::<crate::process::PidPin, _, _, _>(
             lane.as_mut(),
-            drain_stop_source.as_deref(),
+            stop_token.as_ref(),
             deadline,
             || {
                 start_semantic_lane(

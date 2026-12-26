@@ -181,7 +181,7 @@ fn returning_read_control_gate(reason: GateStop, native: bool) {
     // test must model the stop the same way: a `clock.stop` latch alone races
     // the worker's return (the loop latches the worker control only while
     // `!worker_returned`, after the tick already released the worker).
-    let operator_source = Arc::new(AtomicUsize::new(0));
+    let operator_source = Arc::new(AtomicBool::new(false));
     let control = CollectionControl::with_clock(deadline, move || {
         if clock_expired.load(Ordering::SeqCst) {
             base + Duration::from_secs(1)
@@ -249,7 +249,7 @@ fn returning_read_control_gate(reason: GateStop, native: bool) {
                 // through the shared source, so the held worker's checkpoints
                 // and its return freeze observe the stop however the loop's
                 // own latch interleaves with the worker's return.
-                tick_source.store(1, Ordering::SeqCst);
+                tick_source.store(true, Ordering::SeqCst);
             }
             expired.store(reason == GateStop::Deadline, Ordering::SeqCst);
             if native {

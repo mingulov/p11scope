@@ -63,7 +63,11 @@ impl CollectedPass {
 /// inside the grace and keep today's path; the abandoned worker is detached
 /// instead of joined, and the run publishes prior passes with the named
 /// [`ABANDONED_COLLECTION_SUBJECT`] gap.
-pub(crate) const COLLECTION_ABANDON_GRACE: Duration = Duration::from_secs(1);
+///
+/// Longer than the first scan may go on by itself after a stop
+/// ([`crate::discovery::scan::FIRST_SCAN_MAY_FINISH`]), so that what it found
+/// still arrives.
+pub(crate) const COLLECTION_ABANDON_GRACE: Duration = Duration::from_secs(2);
 
 /// How long past the run deadline the collection wait tolerates a worker
 /// that publishes no progress before it abandons it (stall detection). The

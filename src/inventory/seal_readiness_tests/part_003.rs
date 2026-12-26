@@ -128,15 +128,15 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
     use crate::discovery::identity::PinnedObjectId;
     use std::collections::BTreeSet;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     take_sealed_for_test();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     *driver.scope_mut() = InventoryRunScope::Cgroup;
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     *driver.cgroup_mut() = Some(
-        CgroupDriverState::new(None, Some(Arc::clone(&source)))
+        CgroupDriverState::new(None, Some(crate::run::StopToken::over(&source)))
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
@@ -175,7 +175,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
             }
             // Ctrl-C lands after the seventh stable peek: the run
             // control latches the stop before the eighth finish.
-            source.store(1, Ordering::SeqCst);
+            source.store(true, Ordering::SeqCst);
             driver.coordinator_mut().pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
                     scopekit_cgroup::walk::CollectionStop::OperatorStop,
@@ -307,15 +307,15 @@ fn review_stop_during_settle_must_not_start() {
     use scopekit_cgroup::walk::CollectionStop;
     use std::collections::BTreeSet;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     take_sealed_for_test();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     *driver.scope_mut() = InventoryRunScope::Cgroup;
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     *driver.cgroup_mut() = Some(
-        CgroupDriverState::new(None, Some(Arc::clone(&source)))
+        CgroupDriverState::new(None, Some(crate::run::StopToken::over(&source)))
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
@@ -373,7 +373,7 @@ fn review_stop_during_settle_must_not_start() {
                 .control
                 .clone();
             seal_startup_test::queue_peek_hook(Box::new(move || {
-                hook_source.store(1, Ordering::SeqCst);
+                hook_source.store(true, Ordering::SeqCst);
                 assert_eq!(
                     hook_control.check(),
                     Err(CollectionStop::OperatorStop),
@@ -541,15 +541,15 @@ fn review_stop_during_journal_start_must_not_retry() {
     use scopekit_cgroup::walk::CollectionStop;
     use std::collections::BTreeSet;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     take_sealed_for_test();
     let mut coordinator = coordinator();
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     *driver.scope_mut() = InventoryRunScope::Cgroup;
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     *driver.cgroup_mut() = Some(
-        CgroupDriverState::new(None, Some(Arc::clone(&source)))
+        CgroupDriverState::new(None, Some(crate::run::StopToken::over(&source)))
             .expect("cgroup driver state builds"),
     );
     let root = tempfile::tempdir().expect("cgroup root");
@@ -605,7 +605,7 @@ fn review_stop_during_journal_start_must_not_retry() {
                 .control
                 .clone();
             seal_startup_test::queue_start_hook(Box::new(move || {
-                hook_source.store(1, Ordering::SeqCst);
+                hook_source.store(true, Ordering::SeqCst);
                 assert_eq!(
                     hook_control.check(),
                     Err(CollectionStop::OperatorStop),

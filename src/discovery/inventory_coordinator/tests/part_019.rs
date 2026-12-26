@@ -235,7 +235,7 @@ fn stage_latched_close_scene() -> (
     NativeScene,
     Vec<std::sync::Weak<crate::process::PidPin>>,
     Vec<std::os::fd::RawFd>,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     let (mut native, _live) = NativeScene::new();
     let domain = native.domain;
@@ -287,11 +287,11 @@ fn stage_latched_close_scene() -> (
     }
     // The wired operator counter stays quiet through the fold; the
     // counting trip below stops the close drain after one close.
-    let signals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let signals = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     native
         .scene
         .coordinator
-        .set_stop_source(std::sync::Arc::clone(&signals));
+        .set_stop_token(crate::run::StopToken::over(&signals));
     native.scene.coordinator.note_rendered_callers(&ids);
     // Quiet through the entry gate, the four row gates and the four
     // handoff checks, tripped inside the close drain: the scene
@@ -300,7 +300,7 @@ fn stage_latched_close_scene() -> (
     let latched = std::sync::Arc::clone(&signals);
     let stop = || {
         checks.set(checks.get() + 1);
-        latched.load(std::sync::atomic::Ordering::SeqCst) > 0 || checks.get() > 10
+        latched.load(std::sync::atomic::Ordering::SeqCst) || checks.get() > 10
     };
     assert_eq!(
         native
@@ -315,7 +315,7 @@ fn stage_latched_close_scene() -> (
     assert_eq!(closed, 1, "the drain closes one pin, then defers on stop");
     // The operator signal lands during the drain and stays latched:
     // production's counter only increments, never clears.
-    signals.store(1, std::sync::atomic::Ordering::SeqCst);
+    signals.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(
         fds.iter()
             .zip(pins.iter())
@@ -333,9 +333,8 @@ fn stage_latched_close_scene() -> (
 #[test]
 fn fold_terminal_close_drain_closes_queued_pins_with_real_fds_under_latched_stop() {
     let (mut native, pins, _fds, signals) = stage_latched_close_scene();
-    assert_eq!(
+    assert!(
         signals.load(std::sync::atomic::Ordering::SeqCst),
-        1,
         "the latch stays set through teardown"
     );
     let retired = native.scene.coordinator.retired_caller_rows_for_test();
@@ -352,9 +351,8 @@ fn fold_terminal_close_drain_closes_queued_pins_with_real_fds_under_latched_stop
         pins.iter().all(|pin| pin.upgrade().is_none()),
         "every queued pin closes exactly once in the terminal drain"
     );
-    assert_eq!(
+    assert!(
         signals.load(std::sync::atomic::Ordering::SeqCst),
-        1,
         "the latch stays set through teardown"
     );
     assert_eq!(
@@ -413,9 +411,8 @@ fn fold_terminal_close_second_signal_retains_remainder_outside_the_drop() {
         pins.iter().all(|pin| pin.upgrade().is_none()),
         "the retention release closes each pin exactly once"
     );
-    assert_eq!(
+    assert!(
         signals.load(std::sync::atomic::Ordering::SeqCst),
-        1,
         "the latch stays set through teardown"
     );
     // A trip after two closes retains just the tail.

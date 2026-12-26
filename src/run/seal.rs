@@ -39,7 +39,7 @@ pub(super) fn finish_capture_error(
         None => Ok(()),
     };
     let detach = session.detach_producers_driven(
-        || signals.second_sigint_seen(),
+        || signals.second_stop_seen(),
         terminal_diagnostics().as_mut(),
     );
     combine_capture_failure(error.into_inner(), finish, detach)

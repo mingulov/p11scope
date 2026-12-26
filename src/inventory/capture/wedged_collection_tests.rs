@@ -355,7 +355,7 @@ fn wedged_pass0_collection_abandons_after_an_operator_stop() {
         vec![(
             "collection abandoned (wedged worker)".to_string(),
             "operator stop during pass 0 collection; the worker was still running \
-                 after the 1s abandon grace, so this pass was abandoned"
+                 after the 2s abandon grace, so this pass was abandoned"
                 .to_string()
         )],
     );
@@ -462,7 +462,7 @@ fn wedged_pass1_collection_publishes_the_prior_pass_with_a_gap() {
         vec![(
             "collection abandoned (wedged worker)".to_string(),
             "operator stop during pass 1 collection; the worker was still running \
-                 after the 1s abandon grace, so this pass was abandoned"
+                 after the 2s abandon grace, so this pass was abandoned"
                 .to_string()
         )],
     );
@@ -530,7 +530,8 @@ fn ctrl_c_on_slow_progressing_abandons_with_output() {
         let stop_flag = Arc::clone(&stop_flag);
         let progress = progress.clone();
         Arc::new(move || {
-            for step in 0..40 {
+            // About 4 s of steps, longer than the grace.
+            for step in 0..80 {
                 if step == 4 {
                     // Ctrl-C lands mid-collection while progress flows.
                     stop_flag.store(true, Ordering::SeqCst);
@@ -570,7 +571,7 @@ fn ctrl_c_on_slow_progressing_abandons_with_output() {
         vec![(
             "collection abandoned (wedged worker)".to_string(),
             "operator stop during pass 0 collection; the worker was still running \
-                 after the 1s abandon grace, so this pass was abandoned"
+                 after the 2s abandon grace, so this pass was abandoned"
                 .to_string()
         )],
     );

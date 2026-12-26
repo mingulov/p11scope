@@ -595,11 +595,11 @@ fn privileged_native_lane_sigint_during_extend_lp64() -> Result<()> {
     let mut coordinator = pid_coordinator(target.pid(), Path::new(softhsm()))?;
     let mut probe = pid_probe(target.pid(), &coordinator)?;
     probe.raise_sigint_on_activation = true;
-    let flag = StopFlag::install()?;
+    let flag = crate::run::install_stop_flag_for(&crate::run::STOP_SIGNALS)?;
     let lane = NativeLane::start(probe, &mut coordinator, LaneWindows::PROVISIONAL, None)
         .map_err(|(_, reason)| anyhow::anyhow!("{reason}"))?;
     ensure!(
-        flag.stopped(),
+        flag.interrupted(),
         "SIGINT during activation did not reach the stop flag"
     );
     let inventory_scope = InventoryScope::Pid(target.pid());
@@ -611,7 +611,7 @@ scan_seal: ScanSeal::new(Scope::Pid(target.pid()), false, super::ScanSealSettle:
 deadline,
 ..DriverSetup::for_test(&mut coordinator)
 });
-    let stop = || flag.stopped();
+    let stop = || flag.interrupted();
     let clock = LoopClock {
         deadline,
         stop: &stop,

@@ -70,7 +70,6 @@ pub(crate) struct OwnedChild {
     pub(super) sent_term: bool,
     pub(super) sent_kill: bool,
     pub(super) handed_off: bool,
-    pub(super) interrupt_count: u8,
     pub(super) settlement_deadline: Option<Instant>,
 }
 
@@ -370,17 +369,10 @@ impl OwnedChild {
         self.terminate_and_reap().map(ChildOutcome::Exited)
     }
 
-    pub(crate) fn forward_signal(&mut self, signal: i32) -> io::Result<ForwardAction> {
+    /// Sends `signal` to the command's whole process group.
+    pub(crate) fn forward_signal(&mut self, signal: i32) -> io::Result<()> {
         self.ensure_active_generation()?;
-        if signal == libc::SIGINT {
-            self.interrupt_count = self.interrupt_count.saturating_add(1);
-            if self.interrupt_count > 1 {
-                signal_group(self.pid, libc::SIGKILL)?;
-                return Ok(ForwardAction::Escalated);
-            }
-        }
-        signal_group(self.pid, signal)?;
-        Ok(ForwardAction::Forwarded)
+        signal_group(self.pid, signal)
     }
 
     pub(crate) fn terminate_and_reap(&mut self) -> io::Result<i32> {

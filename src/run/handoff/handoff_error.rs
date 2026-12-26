@@ -161,7 +161,7 @@ pub(in crate::run) fn finish_owned_handoff_error(
         seal_owned_handoff_partial,
         |context| {
             context.session.detach_producers_driven(
-                || context.signals.second_sigint_seen(),
+                || context.signals.second_stop_seen(),
                 terminal_diagnostics().as_mut(),
             )
         },

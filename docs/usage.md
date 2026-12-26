@@ -1060,8 +1060,17 @@ Ctrl-C while the links are closing stops waiting: p11scope prints the
 progress and `p11scope: cleanup incomplete`, exits with status 130, and the
 kernel finishes the remaining closes as the process exits — the `-o` report
 is already written and stays intact (stdout delivery stays bounded as
-above). Only a second SIGINT does this; a second
-SIGTERM does not escalate.
+above).
+
+Ctrl-C (SIGINT), SIGTERM and SIGHUP mean the same in every command:
+
+- The first one asks for a clean stop. A scan of the machine that is running
+  begins no further process, and what was found is reported. Only the first
+  scan of an `inventory` may go on for up to 1 s, because without it the
+  report is empty.
+- A second one, of any of the three, cuts the rest short.
+- Two within 100 ms are one: `timeout` signals both p11scope and its process
+  group, and a service manager may send SIGHUP right behind SIGTERM.
 
 `run` captures the command with its child processes: before release the
 child is placed in a dedicated cgroup under the observer's own cgroup;
@@ -1196,16 +1205,13 @@ In every case the error names every failed step.
 
 A stop that arrives during `profile` or `trace` startup, before anything is
 attached (discovery can take seconds), is honoured at the next startup
-check — a stop during discovery itself is honoured once discovery
-returns: exit 1 with `interrupted by SIGINT during startup`, no
+check, and discovery itself begins no further process: exit 1 with `interrupted by SIGINT during startup`, no
 report, no temporary file left behind, and a previous trace `-o` file
 left as it was. Under `run`, a child the pause holds
 stopped is resumed before the observer signals it or hands it back. The stop
 signal is forwarded to the child's process group; a child still alive gets
 SIGTERM 5 s later and SIGKILL 5 s after that, so settling it takes at most
-15 s (a second Ctrl-C sends SIGKILL at once; a SIGINT repeated within 100 ms,
-as `timeout -s INT` does when it signals both p11scope and its process group,
-is the same stop and does not count as the second one). A hangup — a closed terminal or
+15 s (a second stop, Ctrl-C or SIGTERM, sends SIGKILL at once). A hangup — a closed terminal or
 a dropped ssh session — is handled exactly like SIGTERM, with the same outcome
 and exit status, as long as p11scope itself inherited the default SIGHUP
 disposition. An inherited ignore (`nohup p11scope ...`) is preserved, so the
@@ -2408,7 +2414,7 @@ Limits that matter in pods:
   pass receipt ever measured, summarize as `deferred at stop` instead,
   with no pass count or peak. Endpoints that failed to attach
   keep their own `native endpoint attach failed` gap. A stop
-  (or a second SIGINT) that lands during a Multi attach extend waits for
+  (or a second one) that lands during a Multi attach extend waits for
   that extend first, up to 4 s plus one in-flight group attach.
   `native`
   without the privileges, kernel support or BTF it needs is an error
@@ -2423,7 +2429,9 @@ Limits that matter in pods:
   back before the native stop, so its stderr notices are readable.
   Ctrl-C, SIGTERM or SIGHUP end a classic or dashboard run cleanly: the
   stream's `ended`, the `-o` document and stdout are still attempted
-  independently, with returned sink failures reported as exit 1. An
+  independently, with returned sink failures reported as exit 1. A stop
+  during the first scan reports the programs looked at so far, without
+  hooks, and the gap `scan stopped` says how many were not looked at. An
   inherited SIGHUP ignore (`nohup p11scope inventory ...`) is
   preserved, so the run keeps going after logout. Admission
   verdicts come only from the run's attach set; an object it did not
@@ -2600,7 +2608,7 @@ changing capture behavior, it joins the table above and the `--help` list.
   (exit 0) unless the `/proc` listing itself fails.
 - `2` — a CLI usage error (unknown flag, missing value, mutually exclusive
   options, removed subcommand).
-- `130` — a second Ctrl-C abandoned observer cleanup, so `run`, `profile`,
+- `130` — a second Ctrl-C or SIGTERM abandoned observer cleanup, so `run`, `profile`,
   `metrics` and `trace` exit without finishing it. `inventory` instead
   exits `128+signal` on a further stop signal during the detach wait.
 

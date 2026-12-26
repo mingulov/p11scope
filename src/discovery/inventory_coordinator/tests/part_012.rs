@@ -308,7 +308,7 @@ struct ReturningLivenessSource {
     successful: std::rc::Rc<std::cell::Cell<usize>>,
     stop_on_return: bool,
     proc_fallback: bool,
-    signal_on_return: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    signal_on_return: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl crate::discovery::caller_registry::ProcessSource for ReturningLivenessSource {
@@ -333,7 +333,7 @@ impl crate::discovery::caller_registry::ProcessSource for ReturningLivenessSourc
             }
             if self.stop_on_return {
                 if let Some(signals) = &self.signal_on_return {
-                    signals.store(1, std::sync::atomic::Ordering::SeqCst);
+                    signals.store(true, std::sync::atomic::Ordering::SeqCst);
                 } else {
                     self.control.cancel();
                 }
@@ -366,9 +366,7 @@ fn cgroup_returning_liveness_control(
     use crate::discovery::inventory_attach_set::provider_read_test;
     let (fixture, child, old_coordinator) = cgroup_provider_scene();
     drop(old_coordinator);
-    let signal_flag =
-        original_signal_source.then(crate::inventory_dashboard::StopFlag::test_without_handlers);
-    let signals = signal_flag.as_ref().map(|flag| flag.signal_source());
+    let signals = original_signal_source.then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
     let control = signals.as_ref().map_or_else(
         || CollectionControl::new(None),
         |source| CollectionControl::new(None).with_operator_stop_source(Arc::clone(source)),
@@ -383,7 +381,7 @@ fn cgroup_returning_liveness_control(
         successful: successful.clone(),
         stop_on_return,
         proc_fallback,
-        signal_on_return: signals,
+        signal_on_return: signals.clone(),
     };
     let mut coordinator = InventoryCoordinator::new(
         crate::scope::cgroup(fixture.path()).unwrap(),
@@ -427,8 +425,8 @@ fn cgroup_returning_liveness_control(
         1,
         "the retained child remained the same generation"
     );
-    if let Some(flag) = &signal_flag {
-        assert_eq!(flag.signal_count(), usize::from(stop_on_return));
+    if let Some(asked) = &signals {
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), stop_on_return);
     }
     let completion = coordinator.take_cgroup_completion().unwrap();
     if stop_on_return {
@@ -482,8 +480,8 @@ fn cgroup_runtime_original_signal_liveness_healthy_keeps_admission() {
 fn cgroup_original_signal_retention_control(stop_on_return: bool) {
     use crate::discovery::inventory_attach_set::provider_read_test;
     let (_fixture, child, mut coordinator) = cgroup_provider_scene();
-    let flag = crate::inventory_dashboard::StopFlag::test_without_handlers();
-    let original_source = flag.signal_source();
+    let original_source = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = Arc::clone(&original_source);
     let control =
         CollectionControl::new(None).with_operator_stop_source(Arc::clone(&original_source));
     let collection = coordinator
@@ -510,7 +508,7 @@ fn cgroup_original_signal_retention_control(stop_on_return: bool) {
         move || {
             count.set(count.get() + 1);
             if stop_on_return {
-                original_source.store(1, std::sync::atomic::Ordering::SeqCst);
+                original_source.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         },
         || coordinator.commit_batch(false).unwrap(),
@@ -519,7 +517,10 @@ fn cgroup_original_signal_retention_control(stop_on_return: bool) {
         returned.get() > 0,
         "actual held provider metadata read returned"
     );
-    assert_eq!(flag.signal_count(), usize::from(stop_on_return));
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        stop_on_return
+    );
     let completion = coordinator.take_cgroup_completion().unwrap();
     if stop_on_return {
         assert_eq!(

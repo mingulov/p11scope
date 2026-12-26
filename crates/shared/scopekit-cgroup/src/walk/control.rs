@@ -5,7 +5,7 @@
 //! Port of the control section of `src/scope/inventory_cgroup.rs`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 /// Units of collection work completed, published by the worker for stall
@@ -47,7 +47,7 @@ pub enum CollectionStop {
 pub struct CollectionControl {
     deadline: Option<Instant>,
     stop: Arc<AtomicU8>,
-    operator_stop_source: Option<Arc<AtomicUsize>>,
+    operator_stop_source: Option<Arc<AtomicBool>>,
     clock: Arc<dyn Fn() -> Instant + Send + Sync>,
     /// Set once this control's worker job has returned its collection.
     /// The loop's tick latch then leaves a forked worker control alone,
@@ -75,7 +75,7 @@ impl CollectionControl {
         }
     }
 
-    pub fn with_operator_stop_source(mut self, source: Arc<AtomicUsize>) -> Self {
+    pub fn with_operator_stop_source(mut self, source: Arc<AtomicBool>) -> Self {
         self.operator_stop_source = Some(source);
         self
     }
@@ -116,7 +116,7 @@ impl CollectionControl {
             && self
                 .operator_stop_source
                 .as_ref()
-                .is_some_and(|source| source.load(Ordering::Acquire) != 0)
+                .is_some_and(|source| source.load(Ordering::Acquire))
         {
             self.cancel();
         }

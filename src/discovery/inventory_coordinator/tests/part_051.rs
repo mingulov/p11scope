@@ -97,3 +97,53 @@ fn a_start_missed_once_and_gone_is_counted_short_lived_at_the_stop() {
     assert!(unscanned.is_empty(), "{unscanned:?}");
     assert_eq!(short_lived, [short_lived_never_scanned_reason(1, 0)]);
 }
+
+/// A stop during a scan of the machine is heard before the next process, not
+/// when the scan is over; what was not looked at is named. Only the first scan
+/// may go on for a moment, until a second stop: without it the report is empty.
+#[test]
+fn a_stopped_scan_of_the_machine_begins_no_further_process() {
+    for (stops, first, ends) in [
+        (0, false, false),
+        (1, false, true),
+        (1, true, false),
+        (2, true, true),
+    ] {
+        let mut coordinator = coordinator();
+        if !first {
+            coordinator.scan_pass.advance();
+        }
+        let signals = crate::run::SignalState::new();
+        for _ in 0..stops {
+            signals.observe(libc::SIGTERM);
+        }
+        coordinator.set_stop_token(signals.stop_token());
+        let catalog = coordinator.collector(
+            InventoryScope::System,
+            Some(1),
+            scopekit_cgroup::walk::CollectionProgress::new(),
+        )()
+        .unwrap();
+        assert_eq!(catalog.stopped(), ends, "{stops} {first}");
+        if ends {
+            assert_eq!((catalog.scanned, catalog.scan_status), (0, "partial"));
+            assert!(catalog.skipped.iter().any(|gap| gap.reason
+                == "the recording was stopped during the scan: 1 of 1 processes were not looked at"));
+        }
+    }
+}
+
+/// The moment the first scan may go on has an end.
+#[test]
+fn a_stopped_first_scan_ends_after_its_moment() {
+    let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
+    budget.set_user_stop(Some(crate::discovery::scan::ScanStop::new(
+        crate::run::mint_test_stop_token(true),
+        true,
+    )));
+    assert!(!budget.user_stopped());
+    std::thread::sleep(
+        crate::discovery::scan::FIRST_SCAN_MAY_FINISH + std::time::Duration::from_millis(20),
+    );
+    assert!(budget.user_stopped());
+}

@@ -113,15 +113,15 @@ fn startup_with_stop(
     at: StopAt,
 ) -> StopRun {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     take_sealed_for_test();
     let mut coordinator = coordinator();
     coordinator.set_key_sizes_requested(key_sizes);
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     // The run setup wires the counter on the coordinator for
     // every scope; the cgroup path additionally hands the
     // collection control (which reads the same counter).
-    coordinator.set_stop_source(Arc::clone(&source));
+    coordinator.set_stop_token(crate::run::StopToken::over(&source));
     let control = match channel {
         StopChannel::Coordinator => None,
         StopChannel::RunControl => Some(
@@ -132,7 +132,7 @@ fn startup_with_stop(
     if matches!(channel, StopChannel::RunControl) {
         // Isolate the channel: the cgroup twin must stop through
         // the run control alone.
-        coordinator.set_stop_source(Arc::new(AtomicUsize::new(0)));
+        coordinator.set_stop_token(crate::run::mint_test_stop_token(false));
     }
     let prepares = 8;
     let scope = Scope::Pid(std::process::id());
@@ -142,7 +142,7 @@ fn startup_with_stop(
         || {
             let latch = {
                 let source = Arc::clone(&source);
-                move || source.store(1, Ordering::SeqCst)
+                move || source.store(true, Ordering::SeqCst)
             };
             match at {
                 StopAt::Never => {}
@@ -459,13 +459,13 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
     use crate::discovery::identity::PinnedObjectId;
     use std::collections::BTreeSet;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     take_sealed_for_test();
     let mut coordinator = coordinator();
     // The run setup wires the operator counter on the coordinator
     // for every scope; the scan path hands no run control.
-    let source = Arc::new(AtomicUsize::new(0));
-    coordinator.set_stop_source(Arc::clone(&source));
+    let source = Arc::new(AtomicBool::new(false));
+    coordinator.set_stop_token(crate::run::StopToken::over(&source));
     let headless = headless_display();
     let mut driver = driver_with_display(&mut coordinator, headless.display);
     driver.scan_seal_mut().set_pending(true);
@@ -487,7 +487,7 @@ fn b1_scan_path_stop_discloses_unavailability_without_false_never_seated() {
             // start still discloses.
             seal_startup_test::queue_start_hook(Box::new({
                 let source = Arc::clone(&source);
-                move || source.store(1, Ordering::SeqCst)
+                move || source.store(true, Ordering::SeqCst)
             }));
             driver.attempt_deferred_scan_seal(Scope::from(scope));
         },
@@ -524,12 +524,12 @@ fn deadline_gaps(
     at: StopAt,
 ) -> Vec<(String, String)> {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
     take_sealed_for_test();
     let mut coordinator = coordinator();
     coordinator.set_key_sizes_requested(key_sizes);
-    coordinator.set_stop_source(Arc::new(AtomicUsize::new(0)));
+    coordinator.set_stop_token(crate::run::mint_test_stop_token(false));
     let base = Instant::now();
     let now_ns = Arc::new(AtomicU64::new(0));
     let control = scopekit_cgroup::walk::CollectionControl::with_clock(

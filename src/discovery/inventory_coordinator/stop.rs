@@ -5,19 +5,14 @@
 use super::*;
 
 owned_state! {
-    /// Whether the run is stopping, and the signal counter that says so.
+    /// Whether the coordinator stopped.
     pub(crate) struct StopState {
         /// Coordinator stop (H6 slice 2): set once, never cleared. No new scan,
         /// attach, successor/name admission, or retry starts afterwards; staged
         /// facts still drain through `commit_batch`.
         stopped: bool,
-        /// The operator's live signal counter (the run's `StopFlag` source):
-        /// the departed-caller fold paces its planning strides against it,
-        /// so a stop delivered mid-fold aborts the plan within one stride
-        /// instead of waiting out whole-table scans. `None` (tests and
-        /// stagings without a run) leaves the local `stopped` flag as the
-        /// only source.
-        stop_source: Option<Arc<AtomicUsize>>,
+        /// The user's stop, as given to the engine.
+        asked: Option<crate::run::StopToken>,
     }
 }
 
@@ -25,7 +20,7 @@ impl StopState {
     pub(crate) fn new() -> Self {
         Self {
             stopped: false,
-            stop_source: None,
+            asked: None,
         }
     }
 
@@ -33,30 +28,37 @@ impl StopState {
     pub(crate) fn is_stopped(&self) -> bool {
         self.stopped
     }
+
+    /// The user's stop for a scan of the machine: the first scan of a run
+    /// may go on for a moment after it.
+    pub(crate) fn for_scan(&self, first_scan: bool) -> Option<crate::discovery::scan::ScanStop> {
+        self.asked
+            .clone()
+            .map(|stop| crate::discovery::scan::ScanStop::new(stop, first_scan))
+    }
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Wire the operator's live signal counter (the run's `StopFlag`
-    /// source) so the fold's planning strides observe a stop
-    /// delivered mid-call. The run setup calls this once; stagings
-    /// without a run keep `None` and the local flag stays the only
-    /// source.
-    pub(crate) fn set_stop_source(&mut self, source: Arc<AtomicUsize>) {
-        self.stop.stop_source = Some(source);
+    /// Give the engine the user's stop. The run setup calls this once;
+    /// from then on every scan and the fold's planning strides see a stop
+    /// that arrives while they run. Without it only [`Self::stop`] counts.
+    pub(crate) fn set_stop_token(&mut self, stop: crate::run::StopToken) {
+        self.engine.set_cancel_flag(stop.clone());
+        self.stop.asked = Some(stop);
     }
 
-    /// An owned stop query over the current sources: the local
-    /// flag's current value plus the live counter, if wired. The
+    /// An owned stop query: whether the coordinator stopped by now, or
+    /// the user asked for a stop at the time of the question. The
     /// streaming wrapper paces its terminal certification against
     /// the same query before the fold runs.
     pub(crate) fn stop_query(&self) -> Arc<dyn Fn() -> bool> {
         let stopped = self.stop.stopped;
-        let source = self.stop.stop_source.clone();
+        let asked = self.stop.asked.clone();
         Arc::new(move || {
             stopped
-                || source
+                || asked
                     .as_ref()
-                    .is_some_and(|count| count.load(Ordering::SeqCst) > 0)
+                    .is_some_and(crate::run::StopToken::is_stopped)
         })
     }
 

@@ -298,6 +298,8 @@ pub struct CaptureWorkBudget {
     /// (`record_io`, per-member and per-shard completions). Engine, inspect
     /// and probe budgets keep `None` and behave exactly as before.
     progress: Option<scopekit_cgroup::walk::CollectionProgress>,
+    /// The user's stop: set by the inventory's collector only.
+    user_stop: Option<ScanStop>,
 }
 
 /// Retained-cache entry counts plus accounted bytes on a live

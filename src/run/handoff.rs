@@ -425,18 +425,16 @@ pub(super) fn settle_after_signal_with_grace_and(
         return Ok(ChildOutcome::Exited(code));
     }
     let mut deadline = child.phase_deadline(grace);
-    let mut second_sigint_forwarded = false;
     let mut fallback_term_forwarded = false;
     loop {
-        if signal == libc::SIGINT && !second_sigint_forwarded && signals.second_sigint_seen() {
-            match child.forward_signal(libc::SIGINT) {
-                Ok(ForwardAction::Escalated) => {
+        if signals.second_stop_seen() {
+            match child.forward_signal(libc::SIGKILL) {
+                Ok(()) => {
                     return child
                         .reap_after_escalation()
                         .map(ChildOutcome::Exited)
                         .map_err(|error| anyhow!("run: settling after signal: {error}"));
                 }
-                Ok(ForwardAction::Forwarded) => second_sigint_forwarded = true,
                 Err(error) => {
                     if let ChildOutcome::Exited(code) = child
                         .wait_for(Some(Duration::ZERO), false)
@@ -444,7 +442,9 @@ pub(super) fn settle_after_signal_with_grace_and(
                     {
                         return Ok(ChildOutcome::Exited(code));
                     }
-                    return Err(anyhow!("run: forwarding second SIGINT: {error}"));
+                    return Err(anyhow!(
+                        "run: ending the command after a second stop: {error}"
+                    ));
                 }
             }
         }

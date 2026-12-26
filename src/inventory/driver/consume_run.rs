@@ -130,13 +130,21 @@ impl ClassicDriver<'_> {
         self.own_terminal_joint_publications(TerminalPath::RetainedStuck);
         self.hold_seated_lane_for_retained_stuck();
         self.seat.set_commit_pending(false);
-        self.coordinator.note_scope_gap(
-            "retained joint publication timed out".to_string(),
-            format!(
-                "the joint publication was still pending {}s after the deadline; the semantic lane was held and the report written without its latest pass",
-                stalled.as_secs(),
-            ),
-        );
+        let (subject, reason) = if self.stop.second_signal_fired() {
+            (
+                "second stop during the last publication",
+                "a second stop was asked for while the last results were being put together; the report was written without the latest pass".to_string(),
+            )
+        } else {
+            (
+                "retained joint publication timed out",
+                format!(
+                    "the joint publication was still pending {}s after the deadline; the semantic lane was held and the report written without its latest pass",
+                    stalled.as_secs(),
+                ),
+            )
+        };
+        self.coordinator.note_scope_gap(subject.to_string(), reason);
         self.warn(&format!(
             "p11scope: the joint publication was still pending {}s after the deadline; the semantic lane is held so the report can be written",
             stalled.as_secs(),
@@ -289,7 +297,7 @@ impl ClassicDriver<'_> {
                     if running_commit_owed {
                         let now = crate::clock::now();
                         let since = *pending_since.get_or_insert(now);
-                        if now.duration_since(since) >= bound {
+                        if now.duration_since(since) >= bound || self.stop.second_signal_fired() {
                             self.hold_stuck_retained_joint_publication(now.duration_since(since));
                             pending_since = None;
                         }

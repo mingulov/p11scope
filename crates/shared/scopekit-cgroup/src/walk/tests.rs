@@ -8,7 +8,7 @@ use std::fs::File;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 fn tree() -> (tempfile::TempDir, Arc<File>) {
@@ -334,7 +334,7 @@ fn replaced_resumed_directory_does_not_supply_stale_members() {
 #[test]
 fn deadline_fork_ignores_the_deadline_but_shares_operator_stop() {
     let start = Instant::now();
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     let run = CollectionControl::new(Some(start)).with_operator_stop_source(Arc::clone(&source));
     let worker = run.without_deadline();
     assert_eq!(run.check(), Err(CollectionStop::Deadline));
@@ -349,7 +349,7 @@ fn deadline_fork_ignores_the_deadline_but_shares_operator_stop() {
         Ok(()),
         "the run latch does not reach the forked atomic"
     );
-    source.store(1, Ordering::SeqCst);
+    source.store(true, Ordering::SeqCst);
     assert_eq!(
         worker.check(),
         Err(CollectionStop::OperatorStop),

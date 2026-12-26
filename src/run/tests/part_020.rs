@@ -306,7 +306,7 @@ fn installing_the_stop_flag_overrides_inherited_ignore() {
     // The duplicate-stop window compares these stamps.
     assert_ne!(
         state
-            .last_sigint_ns
+            .last_stop_ns
             .load(std::sync::atomic::Ordering::SeqCst),
         0,
         "the installed handler stamps each delivery"

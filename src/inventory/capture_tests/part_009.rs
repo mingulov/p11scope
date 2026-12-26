@@ -228,18 +228,27 @@ fn stop_flag_counts_distinct_deliveries_child() {
     if std::env::var_os("P11SCOPE_COUNT_CHILD").is_none() {
         return;
     }
-    let flag = crate::inventory_dashboard::StopFlag::install().unwrap();
-    assert_eq!(flag.signal_count(), 0);
-    for (signal, expected) in [(libc::SIGINT, 1), (libc::SIGTERM, 2), (libc::SIGHUP, 2)] {
+    let flag = crate::run::install_stop_flag_for(&crate::run::STOP_SIGNALS).unwrap();
+    assert_eq!(flag.stop_requests(), 0);
+    // The first two arrive as one: `timeout` and a service manager send so.
+    for (signal, wait, expected) in [
+        (libc::SIGTERM, false, 1),
+        (libc::SIGHUP, false, 1),
+        (libc::SIGINT, true, 2),
+        (libc::SIGTERM, true, 2),
+    ] {
+        if wait {
+            std::thread::sleep(crate::run::DUPLICATE_STOP_WINDOW + Duration::from_millis(20));
+        }
         unsafe {
             libc::raise(signal);
         }
         assert_eq!(
-            flag.signal_count(),
+            flag.stop_requests(),
             expected,
-            "delivered-handler count lost a distinct signal"
+            "signal {signal}: the count of stop requests is wrong"
         );
-        assert!(flag.stopped());
+        assert!(flag.interrupted());
     }
 }
 

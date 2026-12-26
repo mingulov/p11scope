@@ -14,10 +14,10 @@ struct DrainLane {
     /// Endpoints the next extend defers (from the end), once: the
     /// activation backlog for the stop-during-load twin.
     defer_next: usize,
-    /// The run's stop counter, shared with the test: extends and
+    /// The run's stop flag, shared with the test: extends and
     /// services while set count separately, so the twin asserts zero
     /// extends after the stop precisely.
-    stop: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     extends: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     extends_after_stop: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     stopped_services: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -81,7 +81,7 @@ impl CaptureLane<Pin> for DrainLane {
         if self
             .stop
             .as_ref()
-            .is_some_and(|stop| stop.load(Ordering::SeqCst) > 0)
+            .is_some_and(|stop| stop.load(Ordering::SeqCst))
         {
             self.extends_after_stop.fetch_add(1, Ordering::SeqCst);
         }
@@ -114,7 +114,7 @@ impl CaptureLane<Pin> for DrainLane {
         if self
             .stop
             .as_ref()
-            .is_some_and(|stop| stop.load(Ordering::SeqCst) > 0)
+            .is_some_and(|stop| stop.load(Ordering::SeqCst))
         {
             self.stopped_services.fetch_add(1, Ordering::SeqCst);
         }
@@ -316,7 +316,7 @@ fn startup_drain_without_a_lane_runs_the_load_once() {
 #[test]
 fn startup_drain_extends_nothing_after_a_stop_during_the_load() {
     use std::sync::atomic::Ordering;
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut lane = DrainLane::new(1);
     lane.defer_next = 600;
     lane.stop = Some(std::sync::Arc::clone(&stop));
@@ -337,13 +337,13 @@ fn startup_drain_extends_nothing_after_a_stop_during_the_load() {
     );
     crate::inventory::draining_lifecycle::<Pin, _, _, _>(
         Some(&mut started),
-        Some(&*stop),
+        Some(&crate::run::StopToken::over(&stop)),
         None,
         || {
             // The operator stop lands as the semantic load starts, like a
             // Ctrl-C during the BPF load; the load then outlasts several
             // 10 ms drainer ticks plus the final quantum.
-            stop.store(1, Ordering::SeqCst);
+            stop.store(true, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(80));
         },
     );
@@ -362,7 +362,7 @@ fn startup_drain_extends_nothing_after_a_stop_during_the_load() {
 #[test]
 fn startup_drain_extends_the_backlog_while_no_stop_pends() {
     use std::sync::atomic::Ordering;
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut lane = DrainLane::new(1);
     lane.defer_next = 600;
     lane.stop = Some(std::sync::Arc::clone(&stop));
@@ -382,7 +382,7 @@ fn startup_drain_extends_the_backlog_while_no_stop_pends() {
     );
     crate::inventory::draining_lifecycle::<Pin, _, _, _>(
         Some(&mut started),
-        Some(&*stop),
+        Some(&crate::run::StopToken::over(&stop)),
         None,
         || {
             std::thread::sleep(Duration::from_millis(80));
@@ -407,7 +407,7 @@ fn startup_drain_extends_the_backlog_while_no_stop_pends() {
 #[test]
 fn startup_drain_extends_nothing_after_the_duration_deadline_passes() {
     use std::sync::atomic::Ordering;
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut lane = DrainLane::new(1);
     lane.defer_next = 600;
     lane.stop = Some(std::sync::Arc::clone(&stop));
@@ -434,7 +434,7 @@ fn startup_drain_extends_nothing_after_the_duration_deadline_passes() {
         .unwrap_or_else(Instant::now);
     crate::inventory::draining_lifecycle::<Pin, _, _, _>(
         Some(&mut started),
-        Some(&*stop),
+        Some(&crate::run::StopToken::over(&stop)),
         Some(passed),
         || {
             std::thread::sleep(Duration::from_millis(80));

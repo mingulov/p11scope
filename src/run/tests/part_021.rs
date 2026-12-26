@@ -104,7 +104,7 @@ fn sigterm_sets_the_stop_flag() {
     assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
     assert!(should_stop(&stop, Duration::ZERO, None));
     assert_eq!(stop.first_signal(), Some(libc::SIGTERM));
-    assert_eq!(stop.sigint_deliveries(), 0);
+    assert_eq!(stop.stop_requests(), 1);
 }
 
 /// The pause coordinator's cancellation reads the same stop flag
@@ -335,7 +335,7 @@ fn sighup_stops_the_capture_like_sigterm_and_resumes_a_held_child() {
     assert_eq!(unsafe { libc::raise(libc::SIGHUP) }, 0);
     assert!(should_stop(&stop, Duration::ZERO, None));
     assert_eq!(stop.first_signal(), Some(libc::SIGTERM));
-    assert_eq!(stop.sigint_deliveries(), 0);
+    assert_eq!(stop.stop_requests(), 1);
     assert!(stop.cancel_flag().load(Ordering::SeqCst));
     assert_eq!(
         settle_after_signal_with_grace(&mut child, &stop, Duration::from_millis(300)).unwrap(),
@@ -397,7 +397,7 @@ fn inventory_stop_flag_preserves_an_inherited_sighup_ignore() {
     let _signal_guard = ACTUAL_SIGNAL_TEST.lock().unwrap();
     let _restore = RestoreDisposition::save(libc::SIGHUP);
     set_disposition(libc::SIGHUP, libc::SIG_IGN);
-    let flag = crate::inventory_dashboard::StopFlag::install().unwrap();
+    let flag = install_stop_flag_for(&STOP_SIGNALS).unwrap();
     assert_eq!(
         signal_disposition(libc::SIGHUP),
         libc::SIG_IGN,
@@ -410,7 +410,7 @@ fn inventory_stop_flag_preserves_an_inherited_sighup_ignore() {
     // SAFETY: SIGHUP is ignored; the delivery is a no-op.
     assert_eq!(unsafe { libc::raise(libc::SIGHUP) }, 0);
     assert!(
-        !flag.stopped(),
+        !flag.interrupted(),
         "an ignored hangup must not stop the inventory run"
     );
 }
@@ -429,13 +429,13 @@ fn note_outputs_attempted_reports_a_previously_counted_stop() {
     }
     // A duration end counts no stop: the hint reads `twice`. No
     // handlers installed, no signals raised.
-    let fresh = crate::inventory_dashboard::StopFlag::test_without_handlers();
+    let fresh = SignalState::new();
     assert!(!fresh.note_outputs_attempted());
     // A counted stop reads `again`.
-    let flag = crate::inventory_dashboard::StopFlag::install().unwrap();
+    let flag = install_stop_flag_for(&STOP_SIGNALS).unwrap();
     // SAFETY: raising a signal whose handler is installed.
     unsafe { libc::raise(libc::SIGINT) };
-    assert!(flag.stopped());
+    assert!(flag.interrupted());
     assert!(flag.note_outputs_attempted());
 }
 

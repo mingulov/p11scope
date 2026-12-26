@@ -313,10 +313,10 @@ fn fold_streaming_wrapper_checks_stop_before_certifying_terminal_rows() {
     let stream = EventLogState::new(Some(EventWriter::create(&dummy, 1 << 20, 2).unwrap()));
     assert!(stream.emits(), "the gate runs on the streaming path");
     // The stop lands before certification: nothing folds.
-    let signals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let signals = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     harness
         .coordinator_mut()
-        .set_stop_source(std::sync::Arc::clone(&signals));
+        .set_stop_token(crate::run::StopToken::over(&signals));
     let now = harness.now_ns();
     retire_rendered_callers(harness.coordinator_mut(), None, &stream, &mut state, now);
     assert!(
@@ -325,7 +325,7 @@ fn fold_streaming_wrapper_checks_stop_before_certifying_terminal_rows() {
     );
     // The aborted pass noted nothing: with the stop cleared, a bare
     // coordinator retirement (no wrapper re-note) finds no carry.
-    signals.store(0, std::sync::atomic::Ordering::SeqCst);
+    signals.store(false, std::sync::atomic::Ordering::SeqCst);
     let now = harness.now_ns();
     assert_eq!(
         harness
@@ -358,7 +358,7 @@ fn stage_cert_scene() -> (
     StreamState,
     CallerId,
     tempfile::TempDir,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     use crate::attach::capture::NativeDomainId;
     use crate::discovery::caller_registry::instance_input::{AdmittedInstance, InstanceKey};
@@ -442,10 +442,10 @@ fn stage_cert_scene() -> (
     let dummy = dir.path().join("dummy.jsonl");
     let stream = EventLogState::new(Some(EventWriter::create(&dummy, 1 << 20, 2).unwrap()));
     assert!(stream.emits(), "the gate runs on the streaming path");
-    let wired = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     harness
         .coordinator_mut()
-        .set_stop_source(std::sync::Arc::clone(&wired));
+        .set_stop_token(crate::run::StopToken::over(&wired));
     (harness, stream, state, exiting, dir, wired)
 }
 
@@ -474,16 +474,15 @@ fn fold_certification_aborts_and_resumes_at_every_stride_phase() {
             let wired = std::sync::Arc::clone(&wired);
             move |units| {
                 if units > trip_after {
-                    wired.store(1, std::sync::atomic::Ordering::SeqCst);
+                    wired.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
         });
         let now = harness.now_ns();
         let report =
             retire_rendered_callers(harness.coordinator_mut(), None, &stream, &mut state, now);
-        assert_eq!(
+        assert!(
             wired.load(std::sync::atomic::Ordering::SeqCst),
-            1,
             "{phase}: the hook trips the wired counter"
         );
         assert_eq!(
@@ -563,7 +562,7 @@ fn fold_certification_aborts_and_resumes_at_every_stride_phase() {
         // Clearing the counter and releasing the hook resumes to an
         // exact fold.
         drop(_guard);
-        wired.store(0, std::sync::atomic::Ordering::SeqCst);
+        wired.store(false, std::sync::atomic::Ordering::SeqCst);
         if phase != "carry" {
             // The aborted pass noted nothing: a quiet bare retirement
             // finds no carry.

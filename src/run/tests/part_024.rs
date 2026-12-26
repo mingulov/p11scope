@@ -322,11 +322,11 @@ fn an_immediate_duplicate_sigint_is_one_stop_request() {
     state.observe_delivery(libc::SIGINT, Some(T0));
     state.observe_delivery(libc::SIGINT, Some(T0 + 20_000));
     assert_eq!(state.first_signal(), Some(libc::SIGINT));
-    assert_eq!(state.sigint_deliveries(), 1, "a 20 us duplicate escalated");
+    assert_eq!(state.stop_requests(), 1, "a 20 us duplicate escalated");
     // Two handlers on two threads can stamp out of order.
     state.observe_delivery(libc::SIGINT, Some(T0 - 5_000));
     assert_eq!(
-        state.sigint_deliveries(),
+        state.stop_requests(),
         1,
         "an out-of-order duplicate escalated"
     );
@@ -335,21 +335,110 @@ fn an_immediate_duplicate_sigint_is_one_stop_request() {
         Some(T0 + DUPLICATE_STOP_WINDOW.as_nanos() as u64 + 1),
     );
     assert_eq!(
-        state.sigint_deliveries(),
+        state.stop_requests(),
         2,
         "a later Ctrl-C must still escalate"
     );
 
-    // A preceding SIGTERM does not make the first SIGINT a duplicate.
+    // The window holds for every kind of stop signal: a service manager may
+    // send SIGHUP right behind SIGTERM.
     let state = SignalState::new();
     state.observe_delivery(libc::SIGTERM, Some(T0));
     state.observe_delivery(libc::SIGINT, Some(T0 + 1_000));
     assert_eq!(state.first_signal(), Some(libc::SIGTERM));
-    assert_eq!(state.sigint_deliveries(), 1);
+    assert_eq!(state.stop_requests(), 1);
+}
+
+/// Which stop request ends the process at once: none before the outputs,
+/// whatever their number; after them the first one is only counted and any
+/// further one ends it. A signal that repeats the last one ends nothing.
+#[test]
+fn only_a_further_stop_after_the_outputs_ends_the_process() {
+    for (outputs, before, ends, count) in [
+        (false, 0, false, 1),
+        (false, 1, false, 2),
+        (false, 2, false, 2),
+        (true, 0, false, 1),
+        (true, 1, true, 2),
+        (true, 2, true, 2),
+    ] {
+        let state = SignalState::new();
+        for _ in 0..before {
+            assert!(!state.observe(libc::SIGTERM));
+        }
+        if outputs {
+            state.note_outputs_attempted();
+        }
+        assert_eq!(state.observe(libc::SIGTERM), ends, "{outputs} {before}");
+        assert_eq!(state.stop_requests(), count, "{outputs} {before}");
+    }
+    const T0: u64 = 5_000_000_000;
+    let state = SignalState::new();
+    state.note_outputs_attempted();
+    assert!(!state.observe_delivery(libc::SIGTERM, Some(T0)));
+    assert!(!state.observe_delivery(libc::SIGTERM, Some(T0 + 20_000)));
+    assert!(!state.observe_delivery(libc::SIGHUP, Some(T0 + 40_000)));
+    assert!(state.observe_delivery(libc::SIGTERM, Some(T0 + 200_000_000)));
+}
+
+/// Two stop signals racing after the outputs — the interleaving a
+/// split load-then-increment gets wrong: both handlers must not see
+/// slot 0. Barrier-aligned (no sleeps, no timing): every round one
+/// reserves slot 0 and the other exits on slot 1, whatever the
+/// schedule, because the RMW linearizes the pair.
+#[test]
+fn detach_concurrent_stops_after_outputs_exit_exactly_once() {
+    use std::sync::Barrier;
+    for _ in 0..1000 {
+        let state = SignalState::new();
+        state.note_outputs_attempted();
+        let gate = Barrier::new(2);
+        let pair: Vec<bool> = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                gate.wait();
+                state.observe(libc::SIGTERM)
+            });
+            let second = scope.spawn(|| {
+                gate.wait();
+                state.observe(libc::SIGTERM)
+            });
+            vec![first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(
+            pair.iter().filter(|exited| **exited).count(),
+            1,
+            "exactly one of the pair exits: {pair:?}"
+        );
+        assert_eq!(state.stop_requests(), 2, "both reserved a slot");
+    }
+}
+
+/// Control: the same racing pair before the outputs counts twice
+/// and never exits.
+#[test]
+fn detach_concurrent_stops_before_outputs_count_twice_without_exiting() {
+    use std::sync::Barrier;
+    for _ in 0..200 {
+        let state = SignalState::new();
+        let gate = Barrier::new(2);
+        let pair: Vec<bool> = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                gate.wait();
+                state.observe(libc::SIGTERM)
+            });
+            let second = scope.spawn(|| {
+                gate.wait();
+                state.observe(libc::SIGTERM)
+            });
+            vec![first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(pair, [false, false]);
+        assert_eq!(state.stop_requests(), 2, "both reserved a slot");
+    }
 }
 
 #[test]
-fn signal_state_retains_first_identity_and_saturates_sigint_deliveries() {
+fn signal_state_retains_first_identity_and_saturates_stop_requests() {
     let state = SignalState::new();
     state.observe(libc::SIGTERM);
     state.observe(libc::SIGINT);
@@ -357,41 +446,30 @@ fn signal_state_retains_first_identity_and_saturates_sigint_deliveries() {
     state.observe(libc::SIGINT);
 
     assert_eq!(state.first_signal(), Some(libc::SIGTERM));
-    assert_eq!(state.sigint_deliveries(), 2);
+    assert_eq!(state.stop_requests(), 2);
 }
 
-/// The abandon threshold is exactly two counted SIGINTs: one
-/// Ctrl-C (or any run of SIGTERMs) never abandons a blocking
-/// wait, and an immediate duplicate delivery is one request.
+/// The rest is cut short at exactly two stop requests, of whatever kind:
+/// one never abandons a wait, and an immediate duplicate is one request.
 #[test]
-fn second_sigint_seen_needs_two_counted_sigints() {
-    assert!(!SignalState::new().second_sigint_seen());
-    let one = SignalState::new();
-    one.observe(libc::SIGINT);
-    assert!(!one.second_sigint_seen());
-    let terms = SignalState::new();
-    terms.observe(libc::SIGTERM);
-    terms.observe(libc::SIGTERM);
-    assert!(!terms.second_sigint_seen());
-    let mixed = SignalState::new();
-    mixed.observe(libc::SIGTERM);
-    mixed.observe(libc::SIGINT);
-    assert!(!mixed.second_sigint_seen());
-    let two = SignalState::new();
-    two.observe(libc::SIGINT);
-    two.observe(libc::SIGINT);
-    assert!(two.second_sigint_seen());
-    let three = SignalState::new();
-    three.observe(libc::SIGINT);
-    three.observe(libc::SIGINT);
-    three.observe(libc::SIGINT);
-    assert!(three.second_sigint_seen());
-    // An immediate duplicate is one stop request, not an abandon.
+fn a_second_stop_of_any_kind_cuts_the_rest_short() {
+    assert!(!SignalState::new().second_stop_seen());
+    for first in [libc::SIGINT, libc::SIGTERM] {
+        for second in [libc::SIGINT, libc::SIGTERM] {
+            let state = SignalState::new();
+            state.observe(first);
+            assert!(!state.second_stop_seen());
+            state.observe(second);
+            assert!(state.second_stop_seen(), "{first} then {second}");
+            state.observe(first);
+            assert!(state.second_stop_seen());
+        }
+    }
     const T0: u64 = 5_000_000_000;
     let duplicate = SignalState::new();
-    duplicate.observe_delivery(libc::SIGINT, Some(T0));
-    duplicate.observe_delivery(libc::SIGINT, Some(T0 + 20_000));
-    assert!(!duplicate.second_sigint_seen());
+    duplicate.observe_delivery(libc::SIGTERM, Some(T0));
+    duplicate.observe_delivery(libc::SIGTERM, Some(T0 + 20_000));
+    assert!(!duplicate.second_stop_seen());
 }
 
 /// DR-K8S-1: outside the initial PID namespace `--pid` is refused by

@@ -246,7 +246,7 @@ fn wedged_live_lane_collection_abandons_with_retirement_and_one_host_stop() {
     assert_eq!(
         abandoned[0].reason,
         "operator stop during pass 0 collection; the worker was still running \
-         after the 1s abandon grace, so this pass was abandoned",
+         after the 2s abandon grace, so this pass was abandoned",
         "the exact abandonment reason"
     );
     let captured = entries(&log);
@@ -755,13 +755,15 @@ fn stop_flag_child_exits_on_the_armed_signal() {
     if std::env::var_os("P11SCOPE_STOPFLAG_CHILD").is_none() {
         return;
     }
-    let flag = crate::inventory_dashboard::StopFlag::install().unwrap();
+    let flag = crate::run::install_stop_flag_for(&crate::run::STOP_SIGNALS).unwrap();
     // SAFETY: raising a signal whose handler is installed.
     unsafe { libc::raise(libc::SIGINT) };
     // Positive control: before arming, a signal only requests the stop.
-    assert!(flag.stopped());
+    assert!(flag.interrupted());
     println!("FIRST_SIGNAL_STOPPED");
     flag.note_outputs_attempted();
+    // Two signals this close together would be one request.
+    std::thread::sleep(crate::run::DUPLICATE_STOP_WINDOW + Duration::from_millis(20));
     // SAFETY: as above.
     unsafe { libc::raise(libc::SIGTERM) };
     println!("SURVIVED_SECOND_SIGNAL");
@@ -801,11 +803,11 @@ fn stop_flag_child_first_signal_after_duration_end_keeps_report_code() {
     if std::env::var_os("P11SCOPE_STOPFLAG_FIRST_SURVIVES").is_none() {
         return;
     }
-    let flag = crate::inventory_dashboard::StopFlag::install().unwrap();
+    let flag = crate::run::install_stop_flag_for(&crate::run::STOP_SIGNALS).unwrap();
     flag.note_outputs_attempted();
     // SAFETY: raising a signal whose handler is installed.
     unsafe { libc::raise(libc::SIGTERM) };
-    assert!(flag.stopped());
+    assert!(flag.interrupted());
     println!("FIRST_SIGNAL_SURVIVED");
     std::process::exit(7);
 }
@@ -838,12 +840,14 @@ fn stop_flag_child_second_signal_during_detach_exits() {
     if std::env::var_os("P11SCOPE_STOPFLAG_TWO_DURING_DETACH").is_none() {
         return;
     }
-    let flag = crate::inventory_dashboard::StopFlag::install().unwrap();
+    let flag = crate::run::install_stop_flag_for(&crate::run::STOP_SIGNALS).unwrap();
     flag.note_outputs_attempted();
     // SAFETY: raising a signal whose handler is installed.
     unsafe { libc::raise(libc::SIGTERM) };
-    assert!(flag.stopped());
+    assert!(flag.interrupted());
     println!("FIRST_SIGNAL_SURVIVED");
+    // Two signals this close together would be one request.
+    std::thread::sleep(crate::run::DUPLICATE_STOP_WINDOW + Duration::from_millis(20));
     // SAFETY: as above.
     unsafe { libc::raise(libc::SIGTERM) };
     println!("SURVIVED_SECOND_SIGNAL");

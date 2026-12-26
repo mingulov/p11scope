@@ -716,11 +716,11 @@ fn fold_stop_query_observes_the_wired_signal_counter() {
             second.push(id);
         }
     }
-    let signals = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let signals = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     native
         .scene
         .coordinator
-        .set_stop_source(std::sync::Arc::clone(&signals));
+        .set_stop_token(crate::run::StopToken::over(&signals));
     native.scene.coordinator.note_rendered_callers(&first);
     assert_eq!(
         native
@@ -731,7 +731,7 @@ fn fold_stop_query_observes_the_wired_signal_counter() {
         2,
         "a quiet counter folds normally"
     );
-    signals.store(1, std::sync::atomic::Ordering::SeqCst);
+    signals.store(true, std::sync::atomic::Ordering::SeqCst);
     native.scene.coordinator.note_rendered_callers(&second);
     assert_eq!(
         native
@@ -747,7 +747,7 @@ fn fold_stop_query_observes_the_wired_signal_counter() {
         2,
         "every row waits out the stop in the carry"
     );
-    signals.store(0, std::sync::atomic::Ordering::SeqCst);
+    signals.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
         native
             .scene

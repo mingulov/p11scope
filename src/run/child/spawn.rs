@@ -255,7 +255,6 @@ impl OwnedChild {
             sent_term: false,
             sent_kill: false,
             handed_off: false,
-            interrupt_count: 0,
             settlement_deadline: None,
         })
     }

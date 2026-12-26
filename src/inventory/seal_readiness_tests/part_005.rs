@@ -285,6 +285,7 @@ fn seal_line_absent_when_start_refuses() {
 /// reason.
 #[test]
 fn key_operations_run_gates_build_before_any_load() {
+    let _signal_guard = crate::run::ActualSignalTestGuard::hold();
     use crate::cli::{CallerMetadataMode, IdentityBackendSelection, ScopeArg};
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(

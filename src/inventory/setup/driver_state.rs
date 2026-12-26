@@ -93,11 +93,11 @@ pub(in crate::inventory) struct CgroupDriverState {
 impl CgroupDriverState {
     pub(in crate::inventory) fn new(
         deadline: Option<Instant>,
-        source: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+        stop: Option<crate::run::StopToken>,
     ) -> Result<Self> {
         let control = scopekit_cgroup::walk::CollectionControl::new(deadline);
-        let control = match source {
-            Some(source) => control.with_operator_stop_source(source),
+        let control = match stop {
+            Some(stop) => control.with_operator_stop_source(stop.into_inner()),
             None => control,
         };
         Ok(Self {

@@ -40,7 +40,6 @@ use crate::inventory_capture::{
 };
 use crate::inventory_dashboard::{
     DashboardIo, Display, DisplayAccount, RESCAN_INTERVAL, RESTORE_RETRY_BUDGET, StderrRoute,
-    StopFlag,
 };
 use crate::inventory_diagnostics::{
     CaptureOutcome, CaptureSettlement, DiagnosticConfig, DiagnosticOutcome, DiagnosticScope,

@@ -696,7 +696,7 @@ pub(super) fn detach_capture_producers(
     let result = session.detach_producers_driven(
         || {
             poll_terminal_cancellation();
-            interrupted.second_sigint_seen()
+            interrupted.second_stop_seen()
         },
         terminal_diagnostics().as_mut(),
     );

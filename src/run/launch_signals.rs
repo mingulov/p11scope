@@ -10,7 +10,7 @@ use super::*;
 /// every default disposition here would kill the process mid-write. SIGINT
 /// and SIGTERM are always caught; SIGHUP is installed only over the default
 /// disposition (see `install_stop_flag`), so an inherited ignore survives.
-pub(super) const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+pub(crate) const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
 /// Installs handlers that only ever update atomic signal state — no allocation,
 /// no I/O, no locks, and no child signaling or cleanup. Every capture loop
@@ -27,7 +27,10 @@ pub(super) const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, 
 /// does not compile. Copies share provenance: every copy traces to
 /// the single mint, which is what the count pins.
 #[derive(Clone)]
-pub(crate) struct StopToken(pub(super) Arc<AtomicBool>);
+pub(crate) struct StopToken {
+    pub(super) asked: Arc<AtomicBool>,
+    pub(super) again: Arc<AtomicBool>,
+}
 
 impl StopToken {
     /// The live stop predicate: sinks consult this on every flush
@@ -35,23 +38,35 @@ impl StopToken {
     /// snapshot of the shared flag is not expressible — the only
     /// value a sink can consult is the minted token itself.
     pub(crate) fn is_stopped(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.asked.load(Ordering::SeqCst)
     }
 
-    /// Unwraps the shared flag for the discovery engine, the sole
-    /// production consumer: the engine's cancel threads through its
-    /// scan helpers as a borrowed flag, which a token cannot name.
-    /// Nothing else unwraps a token (pinned by count in the engine
-    /// tests); sinks hold the token and consult [`StopToken::is_stopped`].
+    /// The user asked a second time: even what may still take a moment ends.
+    pub(crate) fn is_second_stop(&self) -> bool {
+        self.again.load(Ordering::SeqCst)
+    }
+
+    /// Unwraps the shared flag for the discovery engine and the cgroup
+    /// walk's control: both thread it through scan helpers as a plain
+    /// flag, which a token cannot name. Sinks hold the token and consult [`StopToken::is_stopped`].
     pub(crate) fn into_inner(self) -> Arc<AtomicBool> {
-        self.0
+        self.asked
+    }
+
+    /// Test-only token over a flag the test sets and clears itself.
+    #[cfg(test)]
+    pub(crate) fn over(flag: &Arc<AtomicBool>) -> Self {
+        Self {
+            asked: Arc::clone(flag),
+            again: Arc::default(),
+        }
     }
 
     /// Test-only shared handle: engine tests drive the same flag the
     /// engine watches (e.g. also handing it to a preflight change).
     #[cfg(test)]
     pub(crate) fn clone_inner(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.0)
+        Arc::clone(&self.asked)
     }
 }
 
@@ -92,24 +107,32 @@ impl TestStopHandle {
     }
 }
 
-/// `signal_hook::low_level::register` is used instead of a hand-rolled
-/// `libc::signal` handler: the callback is the signal-safe minimum, while the
-/// capture loop retains the first identity and counts repeated Ctrl-C.
-/// The sink watches the same observation through `cancel_flag`, so a
+/// The one owner of what the user's stop signals mean, for every command.
+/// The first asks for a clean stop; a second one, of any kind, cuts the rest
+/// short. `signal_hook::low_level::register` is used instead of a hand-rolled
+/// `libc::signal` handler: the callback is the signal-safe minimum.
+/// Sinks and the engine watch `cancel` through a [`StopToken`], so a
 /// slow-stdout flush sheds promptly instead of waiting out its budget.
-pub(super) struct SignalState {
+pub(crate) struct SignalState {
     pub(super) state: AtomicU64,
     pub(super) cancel: Arc<AtomicBool>,
-    /// CLOCK_MONOTONIC ns of the last counted SIGINT delivery; 0 = none.
-    pub(super) last_sigint_ns: AtomicU64,
+    /// Set with the second counted stop request.
+    pub(super) again: Arc<AtomicBool>,
+    /// CLOCK_MONOTONIC ns of the last counted stop request; 0 = none.
+    pub(super) last_stop_ns: AtomicU64,
+    /// Every output was attempted: only the hooks are still being removed,
+    /// which the kernel also does when the process ends.
+    pub(super) outputs_attempted: AtomicBool,
 }
 
 impl SignalState {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: AtomicU64::new(0),
             cancel: Arc::new(AtomicBool::new(false)),
-            last_sigint_ns: AtomicU64::new(0),
+            again: Arc::new(AtomicBool::new(false)),
+            last_stop_ns: AtomicU64::new(0),
+            outputs_attempted: AtomicBool::new(false),
         }
     }
 
@@ -123,55 +146,67 @@ impl SignalState {
     /// Mints the stop token handed to sinks and the engine. The only
     /// production minter (pinned by count with the type above).
     pub(crate) fn stop_token(&self) -> StopToken {
-        StopToken(Arc::clone(&self.cancel))
+        StopToken {
+            asked: Arc::clone(&self.cancel),
+            again: Arc::clone(&self.again),
+        }
     }
 
     /// A delivery with no timestamp: always a distinct stop request.
     #[cfg(test)]
-    pub(super) fn observe(&self, signal: libc::c_int) {
-        self.observe_delivery(signal, None);
+    pub(crate) fn observe(&self, signal: libc::c_int) -> bool {
+        self.observe_delivery(signal, None)
     }
 
     /// One real delivery, stamped with CLOCK_MONOTONIC ns by the handler
     /// (`None` when the clock is unreadable, or in tests: always distinct).
-    /// A SIGINT within [`DUPLICATE_STOP_WINDOW`] of the last counted one is
-    /// the same stop request delivered twice and is not counted again, so it
-    /// cannot escalate to the second-Ctrl-C force stop. Signal-safe: atomics
-    /// only; the compare-exchange keeps two handlers racing on two threads
-    /// from both counting.
-    pub(super) fn observe_delivery(&self, signal: libc::c_int, at_ns: Option<u64>) {
+    /// A stop signal within [`DUPLICATE_STOP_WINDOW`] of the last counted one
+    /// is the same request delivered twice and is not counted again, so it
+    /// cannot cut the ending short. Returns whether the process must end at
+    /// once: the outputs were attempted, and this is a further request.
+    /// Signal-safe: atomics only; of two handlers racing on two threads the
+    /// compare-exchange lets one count.
+    pub(crate) fn observe_delivery(&self, signal: libc::c_int, at_ns: Option<u64>) -> bool {
         self.cancel.store(true, Ordering::SeqCst);
-        if signal == libc::SIGINT
-            && let Some(now) = at_ns
-        {
+        if let Some(now) = at_ns {
             let now = now.max(1);
             let window = DUPLICATE_STOP_WINDOW.as_nanos() as u64;
-            match self
-                .last_sigint_ns
-                .compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst)
+            let last = self.last_stop_ns.load(Ordering::SeqCst);
+            if (last != 0 && now.saturating_sub(last) < window)
+                || self
+                    .last_stop_ns
+                    .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
             {
-                Ok(_) => {}
-                Err(last) if now.saturating_sub(last) < window => {
-                    // Same identity bookkeeping as any delivery, no count.
-                    self.record_first(signal);
-                    return;
-                }
-                Err(_) => self.last_sigint_ns.store(now, Ordering::SeqCst),
+                // Same identity bookkeeping as any delivery, no count.
+                self.record_first(signal);
+                return false;
             }
         }
-        let _ = self
+        let counted = |state: u64| {
+            let first = state & 0xff;
+            let first = if first == 0 { signal as u64 } else { first };
+            let count = ((state >> 8) & 3).saturating_add(1).min(2);
+            Some((state & HANDOFF_CLAIMED) | first | (count << 8))
+        };
+        let before = self
             .state
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |state| {
-                let first = state & 0xff;
-                let count = (state >> 8) & 3;
-                let first = if first == 0 { signal as u64 } else { first };
-                let count = if signal == libc::SIGINT {
-                    count.saturating_add(1).min(2)
-                } else {
-                    count
-                };
-                Some((state & HANDOFF_CLAIMED) | first | (count << 8))
-            });
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, counted)
+            .unwrap_or_else(|state| state);
+        let further = (before >> 8) & 3 >= 1;
+        if further {
+            self.again.store(true, Ordering::SeqCst);
+        }
+        self.outputs_attempted.load(Ordering::SeqCst) && further
+    }
+
+    /// The output attempts finished; only the hooks may still be removed. A
+    /// further stop request then ends the process at once, while the first
+    /// one of a run that ended by its duration is only counted. Returns
+    /// whether a stop was already counted, for the hint that says so.
+    pub(crate) fn note_outputs_attempted(&self) -> bool {
+        self.outputs_attempted.store(true, Ordering::SeqCst);
+        self.stop_requests() >= 1
     }
 
     /// Records `signal` as the first identity if none is recorded yet.
@@ -190,21 +225,19 @@ impl SignalState {
         }
     }
 
-    pub(super) fn sigint_deliveries(&self) -> u8 {
+    /// Distinct stop requests so far, at most 2.
+    pub(crate) fn stop_requests(&self) -> u8 {
         ((self.state.load(Ordering::SeqCst) >> 8) & 3) as u8
     }
 
-    /// A second Ctrl-C was delivered: blocking waits (link detach,
-    /// child settlement) abandon instead of waiting them out. Only
-    /// SIGINT counts — a second SIGTERM never escalates — and an
-    /// immediate duplicate delivery is one stop request (see
-    /// `observe_delivery`), so it cannot trip this. Every abandon
+    /// A second stop was asked for: blocking waits (link detach, child
+    /// settlement) abandon instead of waiting them out. Every abandon
     /// check reads this one threshold.
-    pub(super) fn second_sigint_seen(&self) -> bool {
-        self.sigint_deliveries() >= 2
+    pub(crate) fn second_stop_seen(&self) -> bool {
+        self.stop_requests() >= 2
     }
 
-    pub(super) fn interrupted(&self) -> bool {
+    pub(crate) fn interrupted(&self) -> bool {
         self.first_signal().is_some()
     }
 
@@ -220,11 +253,12 @@ impl SignalState {
 
 pub(super) const HANDOFF_CLAIMED: u64 = 1 << 10;
 
-/// Two deliveries of SIGINT this close together are one stop request: a
-/// relay that signals both the process and its group (GNU `timeout` without
-/// `--foreground`) delivers twice within microseconds, while a person's
-/// second Ctrl-C takes far longer.
-pub(super) const DUPLICATE_STOP_WINDOW: Duration = Duration::from_millis(100);
+/// Two stop signals this close together are one stop request: a relay that
+/// signals both the process and its group (GNU `timeout` without
+/// `--foreground`) delivers twice within microseconds, and a supervisor may
+/// send SIGHUP right behind SIGTERM, while a person's second Ctrl-C takes
+/// far longer.
+pub(crate) const DUPLICATE_STOP_WINDOW: Duration = Duration::from_millis(100);
 
 /// Reads one signal's current disposition without changing it. A null new
 /// action makes `sigaction` report only. An unreadable disposition (an
@@ -339,23 +373,19 @@ pub(super) fn clear_startup_signal_dispositions_for_test() {
 
 /// Registers one stop-signal handler, failing startup with a named
 /// error — never a silent drop, which would leave that signal killing
-/// the run with no report. Shared by the capture install below and
-/// inventory's `StopFlag::install_for`, so the fail-loudly guard
-/// exists once and the install-failure test kills mutants here for
-/// both paths. The callback must be async-signal-safe (atomic
-/// operations, `clock_gettime`, `_exit` only); each caller says what
-/// its own callback does.
-pub(crate) fn register_stop_handler(
+/// the run with no report. The callback must be async-signal-safe (atomic
+/// operations, `clock_gettime`, `_exit` only).
+fn register_stop_handler(
     signal: libc::c_int,
     handler: impl Fn() + Send + Sync + 'static,
 ) -> Result<signal_hook::SigId> {
-    // SAFETY: every caller passes an async-signal-safe callback (see
-    // above); `register` itself only installs it.
+    // SAFETY: the callback is async-signal-safe (see above); `register`
+    // itself only installs it.
     unsafe { signal_hook::low_level::register(signal, handler) }
         .with_context(|| format!("installing handler for signal {signal}"))
 }
 
-pub(super) fn install_stop_flag() -> Result<Arc<SignalState>> {
+pub(crate) fn install_stop_flag() -> Result<Arc<SignalState>> {
     // Plain assert, not debug-only: release-mode unit tests must keep
     // the guard too. Still test-only via the gate below.
     #[cfg(test)]
@@ -368,8 +398,8 @@ pub(super) fn install_stop_flag() -> Result<Arc<SignalState>> {
 
 /// Install the stop handlers for each of `signals` (an ignored SIGHUP
 /// is left alone). The list is a parameter so the failure path is
-/// testable, like inventory's `install_for`.
-pub(super) fn install_stop_flag_for(signals: &[libc::c_int]) -> Result<Arc<SignalState>> {
+/// testable.
+pub(crate) fn install_stop_flag_for(signals: &[libc::c_int]) -> Result<Arc<SignalState>> {
     let state = Arc::new(SignalState::new());
     for signal in signals.iter().copied() {
         if signal == libc::SIGHUP && !should_install_hangup_handler(current_disposition(signal)) {
@@ -383,10 +413,17 @@ pub(super) fn install_stop_flag_for(signals: &[libc::c_int]) -> Result<Arc<Signa
             signal
         };
         let observed = Arc::clone(&state);
-        // The callback performs only atomic operations and
-        // `clock_gettime`, which is async-signal-safe.
+        // The callback performs only atomic operations, `clock_gettime`
+        // and `_exit`, which are async-signal-safe.
         register_stop_handler(signal, move || {
-            observed.observe_delivery(recorded, crate::attach::monotonic_ns())
+            if observed.observe_delivery(recorded, crate::attach::monotonic_ns()) {
+                // SAFETY: `_exit` is async-signal-safe and never returns; the
+                // handler holds no locks or state.
+                #[allow(clippy::disallowed_methods)]
+                unsafe {
+                    libc::_exit(128 + signal)
+                };
+            }
         })?;
     }
     Ok(state)

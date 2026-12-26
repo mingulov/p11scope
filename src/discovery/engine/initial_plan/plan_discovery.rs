@@ -236,6 +236,12 @@ pub(in crate::discovery::engine) fn discover_plan(
     discovered.teardown_deferral = TeardownDeferralBudget::new();
     let mut member_outcomes = Vec::new();
     for (index, pid) in selected.iter().enumerate() {
+        // The user asked for a stop: the caller ends the start and shows
+        // nothing of this plan. The first process, which may be the only
+        // one, is one step.
+        if index > 0 && cancel.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+            break;
+        }
         // The pass counts its own opens against the snapshot (conservative
         // within the pass: drops are not subtracted; the fresh snapshot
         // bounds the drift every pass).

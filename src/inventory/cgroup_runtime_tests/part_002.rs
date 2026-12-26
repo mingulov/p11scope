@@ -79,14 +79,14 @@ fn assert_kept_completed_pass0(driver: &mut ObservedDriver<'_>) {
 #[test]
 fn cgroup_runtime_operator_stop_after_return_keeps_completed_pass0() {
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     let control = CollectionControl::new(None).with_operator_stop_source(Arc::clone(&source));
     let mut driver = ObservedDriver::new(&mut coordinator, control.clone());
     let worker_source = Arc::clone(&source);
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
             let collection = job();
-            worker_source.store(1, Ordering::SeqCst);
+            worker_source.store(true, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(30));
             collection
         })
@@ -94,14 +94,14 @@ fn cgroup_runtime_operator_stop_after_return_keeps_completed_pass0() {
     let window_ticks = Arc::new(AtomicUsize::new(0));
     let (tick_source, tick_count) = (Arc::clone(&source), Arc::clone(&window_ticks));
     driver.tick = Some(Box::new(move || {
-        if tick_source.load(Ordering::SeqCst) != 0 {
+        if tick_source.load(Ordering::SeqCst) {
             tick_count.fetch_add(1, Ordering::SeqCst);
         }
     }));
     let result = run_classic_finalizing::<PidPin, _, FacadeLane>(
         &mut driver,
         None,
-        &clock(&|| source.load(Ordering::SeqCst) != 0),
+        &clock(&|| source.load(Ordering::SeqCst)),
         None,
         &mut |_, _| Ok(()),
     );
@@ -155,7 +155,7 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
         }
     }
     let (_fixture, _child, mut coordinator) = cgroup_provider_scene();
-    let source = Arc::new(AtomicUsize::new(0));
+    let source = Arc::new(AtomicBool::new(false));
     let control = CollectionControl::new(None).with_operator_stop_source(Arc::clone(&source));
     let mut driver = ObservedDriver::new(&mut coordinator, control.clone());
     // One more stable peek seats: the settle state is primed, the
@@ -167,7 +167,7 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
     driver.wrapper = Some(Box::new(move |job| {
         Box::new(move || {
             let collection = job();
-            worker_source.store(1, Ordering::SeqCst);
+            worker_source.store(true, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(30));
             collection
         })
@@ -181,7 +181,7 @@ fn cgroup_runtime_operator_stop_drain_attempts_no_new_seal() {
             let result = run_classic_finalizing::<PidPin, _, FacadeLane>(
                 &mut driver,
                 None,
-                &clock(&|| source.load(Ordering::SeqCst) != 0),
+                &clock(&|| source.load(Ordering::SeqCst)),
                 None,
                 &mut |_, _| Ok(()),
             );

@@ -632,14 +632,8 @@ fn duration_and_forwarded_signals_have_one_owned_cleanup_route() {
         || ready.exists(),
         "the SIGINT fixture never installed its trap",
     );
-    assert_eq!(
-        interrupted.forward_signal(libc::SIGINT).unwrap(),
-        ForwardAction::Forwarded
-    );
-    assert_eq!(
-        interrupted.forward_signal(libc::SIGINT).unwrap(),
-        ForwardAction::Escalated
-    );
+    interrupted.forward_signal(libc::SIGINT).unwrap();
+    interrupted.forward_signal(libc::SIGKILL).unwrap();
     assert_eq!(
         interrupted.wait_for(None, false).unwrap(),
         ChildOutcome::Exited(128 + libc::SIGKILL)
@@ -647,10 +641,7 @@ fn duration_and_forwarded_signals_have_one_owned_cleanup_route() {
 
     let mut terminated = spawn("/bin/sleep", &["10"]);
     terminated.release().unwrap();
-    assert_eq!(
-        terminated.forward_signal(libc::SIGTERM).unwrap(),
-        ForwardAction::Forwarded
-    );
+    terminated.forward_signal(libc::SIGTERM).unwrap();
     assert_eq!(
         terminated.wait_for(None, false).unwrap(),
         ChildOutcome::Exited(128 + libc::SIGTERM)
@@ -694,14 +685,8 @@ fn reap_only_after_escalated_signal_reaps_pidfd_ready_child() {
     child.release().unwrap();
     wait_until(|| ready.exists(), "the SIGINT fixture never became ready");
 
-    assert_eq!(
-        child.forward_signal(libc::SIGINT).unwrap(),
-        ForwardAction::Forwarded
-    );
-    assert_eq!(
-        child.forward_signal(libc::SIGINT).unwrap(),
-        ForwardAction::Escalated
-    );
+    child.forward_signal(libc::SIGINT).unwrap();
+    child.forward_signal(libc::SIGKILL).unwrap();
     wait_until(
         || child.pin.wait_ready(Some(Duration::ZERO)).unwrap(),
         "the escalated child pidfd never became ready",
@@ -745,7 +730,36 @@ fn signal_settlement_forwards_the_second_sigint_as_escalation() {
         ChildOutcome::Exited(128 + libc::SIGKILL)
     );
     sender.join().unwrap();
-    assert_eq!(child.interrupt_count, 2);
+    assert!(
+        !child.sent_kill,
+        "the second stop ended the command, not the end of the waiting time"
+    );
+}
+
+/// A service manager asks with SIGTERM; a second one means the same as a
+/// second Ctrl-C: the command is not waited for any longer.
+#[test]
+fn a_second_sigterm_ends_the_command_like_a_second_ctrl_c() {
+    let directory = tempfile::tempdir().unwrap();
+    let ready = directory.path().join("ready");
+    let mut child = spawn(
+        "/bin/sh",
+        &[
+            "-c",
+            &format!("trap '' TERM; : > {}; sleep 300", ready.display()),
+        ],
+    );
+    child.release().unwrap();
+    wait_until(|| ready.exists(), "the SIGTERM fixture never became ready");
+    let signals = SignalState::new();
+    signals.observe(libc::SIGTERM);
+    signals.observe(libc::SIGTERM);
+    assert_eq!(
+        settle_after_signal_with_grace(&mut child, &signals, Duration::from_secs(60)).unwrap(),
+        ChildOutcome::Exited(128 + libc::SIGKILL)
+    );
+    assert!(!child.sent_kill, "the command was waited for");
+    assert!(child.is_reaped());
 }
 
 #[test]
@@ -786,7 +800,7 @@ fn signal_settlement_observes_second_sigint_during_fallback_term_grace() {
             || {
                 fallback_terms += 1;
                 assert_eq!(
-                    observed.sigint_deliveries(),
+                    observed.stop_requests(),
                     1,
                     "the second SIGINT was recorded before fallback SIGTERM",
                 );
@@ -800,8 +814,8 @@ fn signal_settlement_observes_second_sigint_during_fallback_term_grace() {
         fallback_terms, 1,
         "settlement did not enter fallback SIGTERM grace"
     );
-    assert_eq!(signals.sigint_deliveries(), 2);
-    assert_eq!(child.interrupt_count, 2);
+    assert_eq!(signals.stop_requests(), 2);
+    assert!(!child.sent_kill, "the second stop was not heard");
     assert!(child.is_reaped());
 }
 

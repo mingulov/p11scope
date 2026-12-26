@@ -4,6 +4,7 @@
 
 use super::*;
 use scopekit_procfs::mountinfo::MAX_MOUNTINFO_BYTES;
+use std::time::Duration;
 
 mod budget_admission;
 mod budget_resume;
@@ -118,6 +119,49 @@ impl CollectionWork {
     }
 }
 
+/// When the user's stop ends a scan of the machine: at once, but the first
+/// scan of a run may finish for a moment, because without it the report is
+/// empty. A second stop ends that too.
+#[derive(Clone)]
+pub(crate) struct ScanStop {
+    stop: crate::run::StopToken,
+    may_finish: Duration,
+    seen: Option<Instant>,
+}
+
+/// How long the first scan may go on after a stop. A scan of 250 processes
+/// needs about 0.7 s.
+pub(crate) const FIRST_SCAN_MAY_FINISH: Duration = Duration::from_secs(1);
+
+impl std::fmt::Debug for ScanStop {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("ScanStop")
+    }
+}
+
+impl ScanStop {
+    pub(crate) fn new(stop: crate::run::StopToken, first_scan: bool) -> Self {
+        Self {
+            stop,
+            may_finish: if first_scan {
+                FIRST_SCAN_MAY_FINISH
+            } else {
+                Duration::ZERO
+            },
+            seen: None,
+        }
+    }
+
+    fn ends_now(&mut self) -> bool {
+        if !self.stop.is_stopped() {
+            return false;
+        }
+        let now = crate::clock::now();
+        let seen = *self.seen.get_or_insert(now);
+        self.stop.is_second_stop() || now.duration_since(seen) >= self.may_finish
+    }
+}
+
 impl CaptureWorkBudget {
     pub fn new(limits: ScanLimits) -> Self {
         Self {
@@ -166,7 +210,18 @@ impl CaptureWorkBudget {
             file_facts_clock_ahead_ns: 0,
             scan_view_held: false,
             progress: None,
+            user_stop: None,
         }
+    }
+
+    /// The user's stop, for the budget of a scan of the whole machine.
+    pub(crate) fn set_user_stop(&mut self, stop: Option<ScanStop>) {
+        self.user_stop = stop;
+    }
+
+    /// The user's stop ends this scan: it begins no further process.
+    pub(crate) fn user_stopped(&mut self) -> bool {
+        self.user_stop.as_mut().is_some_and(ScanStop::ends_now)
     }
 
     /// Installs the stall-detection sink (inventory collector

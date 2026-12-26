@@ -140,6 +140,8 @@ fn assert_scan_only_entries(edge: &Value, name: &str) {
             "state": "unknown",
             "since_ns": null,
             "until_ns": null,
+            "uncounted_before_ns": null,
+            "maybe_uncounted_before_ns": null,
             "first_ns": null,
             "lossy": null,
             "reason": "scan_only",

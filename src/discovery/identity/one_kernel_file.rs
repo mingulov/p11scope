@@ -20,11 +20,13 @@
 
 mod question;
 
+#[cfg(test)]
 pub(super) use self::question::KERNEL_NOT_ASKED;
-use self::question::{Question, may_be_one_file, numbers_leave_it_open, taken_for_one_row};
+use self::question::{
+    Question, first_of_each, may_be_one_file, numbers_leave_it_open, taken_for_one_row,
+};
 use super::*;
 use crate::discovery::instances::MappedFileIdentity;
-use scopekit_uprobe_multi::first_same_file;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -374,6 +376,15 @@ impl Entry {
         }
     }
 
+    /// Whether one of the two is a copy that a container made of the other.
+    pub(super) fn is_a_copy_beside(&self, other: &Entry) -> bool {
+        !self.sha256.is_empty()
+            && self.sha256 == other.sha256
+            && (self.overlay != other.overlay
+                || self.overlay && self.own_stands() != other.own_stands())
+            && self.sameness(other) == Sameness::Different
+    }
+
     /// Whether `other`, under the same key and with the same bytes and times, is
     /// taken for the same file although the kernel could not say it. Two files
     /// like that are as good as unknown, and refusing both would lose the
@@ -398,25 +409,14 @@ impl Entry {
 
     /// Asks the kernel whether `other` is the file of this object.
     pub(super) fn is_file_for_kernel(&self, other: &std::fs::File) -> Result<bool, String> {
-        if with_seen(|seen| seen.must_not_ask) {
-            return Err(KERNEL_NOT_ASKED.into());
-        }
-        #[cfg(test)]
-        if let Some(answer) = with_seen(|seen| seen.script) {
-            return match answer {
-                ScriptedAnswer::OneFile => Ok(true),
-                ScriptedAnswer::Apart => Ok(false),
-                ScriptedAnswer::Unavailable(sha256) if sha256 == self.sha256 => {
-                    Err("scripted".into())
-                }
-                ScriptedAnswer::Unavailable(_) => Ok(true),
-            };
-        }
-        let file = self.standing_file();
-        let first = first_same_file(&[file.arc().as_ref(), other], 0);
-        first
-            .map(|first| first[1] == 0)
-            .map_err(|error| error.to_string())
+        let own = self.standing();
+        // A changed file can be looked at, not hooked.
+        let settled = usize::from(!own.stands());
+        let files = [own.file.arc(), other];
+        let first = first_of_each(&self.sha256, &files, settled, || {
+            settled == 1 || own.stands()
+        })?;
+        Ok(first[1] == 0)
     }
 
     /// Whether every one of `keys` belongs to a name of the object. Also a name

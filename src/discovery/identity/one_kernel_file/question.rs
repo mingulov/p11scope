@@ -98,9 +98,6 @@ pub(super) fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
 /// For every file the index of the first one that is the same file. Files that
 /// got no answer are not asked about again at once.
 fn ask_kernel(question: &Question) -> Result<Vec<usize>, String> {
-    if with_seen(|seen| seen.must_not_ask) {
-        return Err(KERNEL_NOT_ASKED.into());
-    }
     let now = crate::clock::now();
     let waiting = with_seen(|seen| seen.unanswered.get(&question.sha256).cloned());
     if let Some((why, until)) = waiting
@@ -123,22 +120,41 @@ fn ask_kernel(question: &Question) -> Result<Vec<usize>, String> {
 
 fn answer_of_kernel(question: &Question) -> Result<Vec<usize>, String> {
     let files = &question.files;
+    let opened: Vec<&std::fs::File> = files.iter().map(|it| it.file().as_ref()).collect();
+    let hooked = &files[question.settled..];
+    first_of_each(&question.sha256, &opened, question.settled, || {
+        hooked.iter().all(|it| it.name.stands())
+    })
+}
+
+/// The one place that asks: for every file the index of the first one that is
+/// the same. The first `settled` ones are only looked at. A hook on a file that
+/// does not `stand` afterwards may have gone into a changed copy, which proves
+/// nothing.
+#[cfg_attr(
+    not(test),
+    expect(unused_variables, reason = "a test scripts answers by digest")
+)]
+pub(super) fn first_of_each(
+    sha256: &str,
+    files: &[&std::fs::File],
+    settled: usize,
+    stand: impl Fn() -> bool,
+) -> Result<Vec<usize>, String> {
+    if with_seen(|seen| seen.must_not_ask) {
+        return Err(KERNEL_NOT_ASKED.into());
+    }
     #[cfg(test)]
     if let Some(answer) = with_seen(|seen| seen.script) {
         return match answer {
-            ScriptedAnswer::OneFile => Ok(vec![0; files.len()]),
             ScriptedAnswer::Apart => Ok((0..files.len()).collect()),
-            ScriptedAnswer::Unavailable(sha256) if sha256 == question.sha256 => {
-                Err("scripted".into())
-            }
-            ScriptedAnswer::Unavailable(_) => Ok(vec![0; files.len()]),
+            ScriptedAnswer::Unavailable(unknown) if unknown == sha256 => Err("scripted".into()),
+            _ => Ok(vec![0; files.len()]),
         };
     }
-    let opened: Vec<&std::fs::File> = files.iter().map(|it| it.file().as_ref()).collect();
-    let first = first_same_file(&opened, question.settled).map_err(|error| error.to_string())?;
-    let is_one = first.iter().all(|at| *at == 0);
-    if !is_one && files[question.settled..].iter().any(|it| !it.name.stands()) {
-        // Its hook may have gone into a changed copy, which proves nothing.
+    let first = scopekit_uprobe_multi::first_same_file(files, settled);
+    let first = first.map_err(|error| error.to_string())?;
+    if first.iter().any(|at| *at != 0) && !stand() {
         return Err("one of them changed just now".into());
     }
     Ok(first)

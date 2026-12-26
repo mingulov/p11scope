@@ -801,3 +801,14 @@ impl super::SelfMappingProbe for FakeSelfMappingProbe {
         self.key.map(maps_file_key)
     }
 }
+
+impl PinnedObjects {
+    /// What the kernel says about `other` and the only object here.
+    pub(crate) fn is_file_for_test(&self, other: &std::fs::File) -> Result<bool, String> {
+        self.by_id
+            .values()
+            .next()
+            .unwrap()
+            .is_file_for_kernel(other)
+    }
+}

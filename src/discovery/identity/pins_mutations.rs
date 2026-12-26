@@ -473,14 +473,10 @@ impl PinnedObjects {
         // the same bytes. A program that loaded the library before has the old
         // file, which can also be known as the file below the container. The one
         // that is known has the hooks, so it stays.
-        let one_is_a_copy = |known: &Entry| {
-            !known.sha256.is_empty()
-                && known.sha256 == entry.sha256
-                && (known.overlay != entry.overlay
-                    || known.overlay && known.own_stands() != entry.own_stands())
-                && known.sameness(&entry) == Sameness::Different
-        };
-        if same_key.iter().any(|id| one_is_a_copy(&self.by_id[id])) {
+        if same_key
+            .iter()
+            .any(|id| self.by_id[id].is_a_copy_beside(&entry))
+        {
             skipped.push(Skipped {
                 subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
                 reason: crate::render::SECOND_COPY_REASON.into(),

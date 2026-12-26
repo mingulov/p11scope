@@ -987,7 +987,7 @@ impl Engine {
                 .values()
                 .map(|input| &input.pins),
         );
-        let _ = fold_same_kernel_files(&mut pinned);
+        crate::discovery::identity::join_newly_opened(&mut pinned);
         let (modules, _binding_skips) = bind_scanned_modules(&scan_modules, &mut pinned);
         (modules, pinned)
     }

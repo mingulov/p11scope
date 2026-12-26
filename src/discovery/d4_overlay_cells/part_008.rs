@@ -713,7 +713,13 @@ fn privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one()
         };
         let mut pinned = pin(&own);
         assert_eq!(crate::discovery::identity::fold_newly_opened(&mut pinned), (0, vec![]));
+        let kernel_says = |pinned: &crate::discovery::identity::PinnedObjects| {
+            let shared = fixture.lower_path("lib.so");
+            [&own, &shared].map(|path| pinned.is_file_for_test(&std::fs::File::open(path).unwrap()))
+        };
+        assert_eq!(kernel_says(&pinned), [Ok(true), Ok(true)], "mode {mode:?}");
         std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(kernel_says(&pinned), [Ok(false), Ok(true)], "mode {mode:?}");
 
         // A program that loads the copy is told about, and the old file stays.
         let rows = pinned.absorb(pin(&own));

@@ -32,19 +32,9 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         .gaps
         .iter()
         .map(|gap| {
-            serde_json::json!({
-                "caller": listed_label(gap.caller),
-                "module": gap.module.map(|module| module.label()),
-                "pid": gap.pid,
-                "subject": gap.subject,
-                "reason": gap.reason,
-                "budget": gap.budget.map(|refusal| serde_json::json!({
-                    "resource": refusal.resource,
-                    "limit": refusal.limit,
-                    "requested": refusal.requested,
-                })).unwrap_or(serde_json::Value::Null),
-                "repeats": gap.repeats,
-            })
+            let mut row = crate::inventory_events::gap_json(gap, listed_label(gap.caller));
+            row["repeats"] = gap.repeats.into();
+            row
         })
         .collect();
     let mut document = serde_json::json!({

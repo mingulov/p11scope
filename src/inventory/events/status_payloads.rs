@@ -4,12 +4,11 @@
 
 use super::*;
 
-/// One gap as a `gap_recorded` payload: the IDENTICAL caller/module/
-/// pid/subject/reason/budget shape snapshot gaps carry.
-pub(crate) fn gap_payload(index: usize, gap: &GapView) -> serde_json::Value {
+/// The fields a gap has both in the report and in the event stream. The
+/// caller decides which program id it can name.
+pub(crate) fn gap_json(gap: &GapView, caller: Option<String>) -> serde_json::Value {
     serde_json::json!({
-        "index": index,
-        "caller": gap.caller.map(|caller| caller.label()),
+        "caller": caller,
         "module": gap.module.map(|module| module.label()),
         "pid": gap.pid,
         "subject": gap.subject,
@@ -20,6 +19,15 @@ pub(crate) fn gap_payload(index: usize, gap: &GapView) -> serde_json::Value {
             "requested": refusal.requested,
         })).unwrap_or(serde_json::Value::Null),
     })
+}
+
+/// One gap as a `gap_recorded` payload. It names the program as it was
+/// when the gap was recorded: the stream announced it, while the final
+/// report has `null` for a program no longer in its `callers[]`.
+pub(crate) fn gap_payload(index: usize, gap: &GapView) -> serde_json::Value {
+    let mut payload = gap_json(gap, gap.caller.map(|caller| caller.label()));
+    payload["index"] = index.into();
+    payload
 }
 
 /// A `gap_repeated` payload: gap `index` (its position in `gap_recorded`

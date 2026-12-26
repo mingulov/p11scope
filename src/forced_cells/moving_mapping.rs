@@ -66,9 +66,6 @@ fn move_and_judge() -> Result<(), disturb::NotForced> {
         .map(|call| call.ns)
         .collect();
     assert!(made.len() > 1200, "the truth has {} calls", made.len());
-    if !observer.saw("mapping changed during acquisition") {
-        return Err(disturb::NotForced("no scan met the moving mapping"));
-    }
     let report = pkcs11::report(&out);
     let hooked = pkcs11::hooked(&report, &library).unwrap_or_else(|| {
         panic!(
@@ -105,6 +102,9 @@ fn move_and_judge() -> Result<(), disturb::NotForced> {
             "the call at {missed} is neither counted nor in a named time: {:?}",
             hooked.unobserved
         );
+    }
+    if !observer.saw("mapping changed during acquisition") {
+        return Err(disturb::NotForced("no scan met the moving mapping"));
     }
     assert_eq!(report["evidence"]["completeness"], "PARTIAL");
     Ok(())

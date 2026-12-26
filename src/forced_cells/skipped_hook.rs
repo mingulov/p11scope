@@ -3,7 +3,6 @@
 //! The kernel skips the hook on a program change while a program signs.
 
 use std::ffi::OsStr;
-use std::process::ExitStatus;
 use std::time::Duration;
 
 use super::{disturb, pkcs11, truth};
@@ -15,7 +14,6 @@ const BURST_MS: u32 = 2_500;
 
 /// What one recording with skipped hooks gave.
 struct Recording {
-    status: ExitStatus,
     /// All the observer said: a failed cell is judged from its log.
     said: String,
     report: serde_json::Value,
@@ -24,17 +22,29 @@ struct Recording {
     /// Calls from outside into the library, and when.
     made: Vec<u64>,
     gate_ns: u64,
-    skipped_by: u64,
+    /// When the hook was skipped, if it was.
+    skipped_by: Option<u64>,
     _kept: pkcs11::KeptWhenRed,
 }
 
 /// A program signs while bursts of program starts make the kernel skip the
 /// hook on a program change; the capture is stopped after the program ends.
-fn record_skips() -> Recording {
-    disturb::until_forced(record_once)
+/// `judge` gets every try: a call lost without the fault is lost as well.
+/// Returns the forced one and when the hook was skipped.
+fn record_skips(judge: impl Fn(&Recording)) -> (Recording, u64) {
+    disturb::until_forced(|| {
+        let recording = record_once();
+        judge(&recording);
+        match recording.skipped_by {
+            Some(at) => Ok((recording, at)),
+            None => Err(disturb::NotForced(
+                "the kernel ran the program-change hook at every start",
+            )),
+        }
+    })
 }
 
-fn record_once() -> Result<Recording, disturb::NotForced> {
+fn record_once() -> Recording {
     let folder = tempfile::tempdir().expect("tempdir");
     let folder = folder.path().canonicalize().expect("the folder's own path");
     let library = pkcs11::sign_provider(&folder);
@@ -102,15 +112,10 @@ fn record_once() -> Result<Recording, disturb::NotForced> {
     made.sort_unstable();
     let said = observer.said();
     let kept = pkcs11::KeptWhenRed::new(&folder, &said);
-    let Some(skipped_by) = skipped_by else {
-        assert!(
-            status.success(),
-            "the capture failed without the fault: {status}; it said:\n{said}"
-        );
-        return Err(disturb::NotForced(
-            "the kernel ran the program-change hook at every start",
-        ));
-    };
+    assert!(
+        status.success(),
+        "the capture did not stop cleanly, skipped hook at {skipped_by:?}: {status}; it said:\n{said}"
+    );
     let report = pkcs11::report(&out);
     let stop_line = said.lines().find(|line| line.contains("semantic calls: "));
     eprintln!("{}", stop_line.unwrap_or("no stop line"));
@@ -122,8 +127,7 @@ fn record_once() -> Result<Recording, disturb::NotForced> {
             &[("gate", gate_ns), ("last call", *last)],
         );
     }
-    Ok(Recording {
-        status,
+    Recording {
         said,
         report,
         inode,
@@ -132,7 +136,7 @@ fn record_once() -> Result<Recording, disturb::NotForced> {
         gate_ns,
         skipped_by,
         _kept: kept,
-    })
+    }
 }
 
 /// The plain count: every call is in a row or in a gap, or it was made before
@@ -195,26 +199,22 @@ fn every_call_is_counted_or_named(
 #[test]
 #[ignore = "privileged: forces skipped hooks with real-time program starts (root, BPF, trace probes)"]
 fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
-    let Recording {
-        status,
-        said,
-        report,
-        inode,
-        signer,
-        made,
-        gate_ns,
-        skipped_by,
-        _kept,
-    } = record_skips();
-    assert!(
-        status.success(),
-        "the capture failed: {status}; it said:\n{said}"
-    );
-    let told = pkcs11::mechanism_use(&report, inode);
+    let (recording, skipped_by) = record_skips(|recording| {
+        let (report, inode, signer) = (&recording.report, recording.inode, recording.signer);
+        let (made, gate_ns) = (&recording.made, recording.gate_ns);
+        let rows = every_call_is_counted_or_named(report, inode, signer, made, gate_ns);
+        assert!(
+            rows.named.keys().all(|process| *process == signer),
+            "calls given to another program: {:?}",
+            rows.named
+        );
+    });
+    let (signer, made) = (recording.signer, &recording.made);
+    let told = pkcs11::mechanism_use(&recording.report, recording.inode);
     let last_told = told.iter().map(|(_, last)| *last).max().unwrap_or(0);
     let last_made = *made.last().expect("the signer called");
     eprintln!(
-        "made {} last mechanism told {:.2} s after the skip, last call {:.2} s after, {status}",
+        "made {} last mechanism told {:.2} s after the skip, last call {:.2} s after",
         made.len(),
         (last_told as f64 - skipped_by as f64) / 1e9,
         (last_made as f64 - skipped_by as f64) / 1e9
@@ -231,12 +231,6 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
         told.iter().all(|(process, _)| *process == signer),
         "mechanisms told for another program: {told:?}"
     );
-    let rows = every_call_is_counted_or_named(&report, inode, signer, &made, gate_ns);
-    assert!(
-        rows.named.keys().all(|process| *process == signer),
-        "calls given to another program: {:?}",
-        rows.named
-    );
 }
 
 /// A stop within seconds of many skipped hooks still ends with a report and
@@ -244,13 +238,10 @@ fn privileged_forced_skipped_program_change_hook_does_not_end_the_recording() {
 #[test]
 #[ignore = "privileged: a stop after many skipped hooks ends with a report and status 0 (root, BPF, trace probes)"]
 fn privileged_forced_skipped_program_change_hook_leaves_a_clean_stop() {
-    let recording = record_skips();
-    assert!(
-        recording.status.success(),
-        "the capture did not stop cleanly after skipped hooks: {}; it said:\n{}",
-        recording.status,
-        recording.said
-    );
+    record_skips(every_collected_call_is_told_once);
+}
+
+fn every_collected_call_is_told_once(recording: &Recording) {
     let report = &recording.report;
     let (inode, signer, made) = (recording.inode, recording.signer, &recording.made);
     every_call_is_counted_or_named(report, inode, signer, made, recording.gate_ns);

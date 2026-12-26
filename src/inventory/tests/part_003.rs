@@ -132,7 +132,7 @@ fn auto_pid_capture_falls_back_to_scan_on_host_refusal() {
     // help, so the gap carries no sudo advice.
     assert!(!reason.contains("sudo"), "{reason}");
     assert!(
-        reason.starts_with("live capture refused (live capture did not start: "),
+        reason.starts_with("live capture did not start: "),
         "{reason}"
     );
 }

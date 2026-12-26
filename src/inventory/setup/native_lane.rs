@@ -56,13 +56,25 @@ pub(in crate::inventory) fn pid_fallback_gap_reason(
     init_user_ns: Option<bool>,
     summary: &str,
 ) -> String {
-    if denied && lacking && init_user_ns != Some(false) {
-        format!(
-            "live capture refused ({summary}); grant the minimal capability set for \
-             full capture (see 'p11scope doctor')"
-        )
+    // A host summary opens with its own verdict; only other text needs one.
+    let stands_alone = [
+        "live capture refused: ",
+        "live capture did not start: ",
+        "live capture unavailable: ",
+    ]
+    .iter()
+    .any(|verdict| summary.starts_with(verdict));
+    let refusal = if stands_alone {
+        summary.trim_end_matches('.').to_string()
     } else {
         format!("live capture refused ({summary})")
+    };
+    if denied && lacking && init_user_ns != Some(false) {
+        format!(
+            "{refusal}; grant the minimal capability set for full capture (see 'p11scope doctor')"
+        )
+    } else {
+        refusal
     }
 }
 

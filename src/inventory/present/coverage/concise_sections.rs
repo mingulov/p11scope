@@ -146,12 +146,15 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
         return "object unavailable in foreign target root";
     }
     // Exited-process races surface as file errors on present system
-    // files; word them as the race, not a missing library. Verbose
-    // keeps the machine error beside the plain words, JSON verbatim.
-    if reason.starts_with("opening object within retained target root: No such file or directory")
-        || reason.starts_with("opening object within retained target root: No such process")
-    {
+    // files; word them as the race, not a missing library. Only "no such
+    // process" says that the process ended: a missing file may have other
+    // causes. Verbose keeps the machine error beside the plain words, JSON
+    // verbatim.
+    if reason.starts_with("opening object within retained target root: No such process") {
         return "process exited during scan (file gone before it could be read)";
+    }
+    if reason.starts_with("opening object within retained target root: No such file or directory") {
+        return "file gone before it could be read (the process may have exited)";
     }
     // The stopped-before-attach family (the production reason and its
     // stem): the stored reason carries the stop cause and elapsed
@@ -171,18 +174,24 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
     {
         return "kernel proof unavailable";
     }
-    if let Some(captured) = reason.strip_prefix("live capture refused (") {
-        // The PID auto-fallback gap carries the full host summary
-        // (JSON and verbose keep it); concise folds it to one short
-        // clause. Only a Denied refusal with capabilities actually
-        // missing carries the grant tail, so its presence is the
-        // privilege signal.
-        if captured.ends_with(
+    // The PID auto-fallback gap carries the full host summary (JSON and
+    // verbose keep it); concise folds it to one short clause with the
+    // summary's own verdict. Only a Denied refusal with capabilities
+    // actually missing carries the grant tail, so its presence is the
+    // privilege signal.
+    if reason.starts_with("live capture refused") {
+        if reason.ends_with(
             "; grant the minimal capability set for full capture (see 'p11scope doctor')",
         ) {
             return "live capture refused (missing capabilities); run 'p11scope doctor'";
         }
         return "live capture refused (see 'p11scope doctor')";
+    }
+    if reason.starts_with("live capture did not start: ") {
+        return "live capture did not start (see 'p11scope doctor')";
+    }
+    if reason.starts_with("live capture unavailable: ") {
+        return "live capture unavailable (see 'p11scope doctor')";
     }
     if reason
         .strip_prefix("call counts unavailable on this host:")

@@ -101,10 +101,15 @@ fn gap_reason_words_exited_process_races_calmly() {
         });
     }
     let concise = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
-    assert!(
-        concise.contains("process exited during scan"),
-        "concise words the race calmly: {concise}"
-    );
+    for line in [
+        "  1 x /usr/lib64/libc.so.6 - process exited during scan (file gone before it could be read)",
+        "  1 x /usr/lib64/libc.so.6 - file gone before it could be read (the process may have exited)",
+    ] {
+        assert!(
+            concise.lines().any(|shown| shown == line),
+            "concise words the race calmly: {concise}"
+        );
+    }
     let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
     assert!(
         verbose.contains("process exited during scan"),
@@ -848,12 +853,12 @@ fn gap_plain_reason_names_replaced_pinning_failure_for_deleted_subject() {
         ),
         "replaced file unavailable for pinning; calls not counted"
     );
-    // The exit race keeps its words for a live path.
+    // A missing file at a live path does not say that a process ended.
     assert_eq!(
         gap_plain_reason(
             "/usr/lib/liblive.so",
             "opening object within retained target root: No such file or directory (os error 2)"
         ),
-        "process exited during scan (file gone before it could be read)"
+        "file gone before it could be read (the process may have exited)"
     );
 }

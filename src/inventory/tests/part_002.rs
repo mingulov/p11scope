@@ -527,6 +527,26 @@ fn pid_fallback_gap_names_the_userns_cause_without_grant_advice() {
     }
 }
 
+/// A host summary that opens with its own verdict is the reason as it is:
+/// the verdict is said once.
+#[test]
+fn a_refusal_summary_is_not_wrapped_in_a_second_refusal() {
+    let summary = "live capture refused: live capture needs CAP_BPF: no.";
+    assert_eq!(
+        pid_fallback_gap_reason(false, false, Some(true), summary),
+        "live capture refused: live capture needs CAP_BPF: no"
+    );
+    assert_eq!(
+        pid_fallback_gap_reason(true, true, Some(true), summary),
+        "live capture refused: live capture needs CAP_BPF: no; grant the minimal capability \
+         set for full capture (see 'p11scope doctor')"
+    );
+    assert_eq!(
+        pid_fallback_gap_reason(false, false, None, "live capture did not start: x failed"),
+        "live capture did not start: x failed"
+    );
+}
+
 #[test]
 fn system_auto_falls_back_to_scan_on_old_kernel_host_refusal() {
     use crate::attach::{BackendSelection, MultiHostRefusal, MultiHostStage};

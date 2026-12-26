@@ -48,7 +48,7 @@ pub(super) fn error_reason_lines(rendered: &[(String, &SlotReport)], verbose: bo
             if i > 0 {
                 line.push_str(", ");
             }
-            let reason = crate::semantics_edge::rv_name(rv).unwrap_or_else(|| format!("0x{rv:x}"));
+            let reason = crate::semantics_edge::rv_label(rv);
             line.push_str(&format!("{reason} x{count}"));
         }
         if shown < reasons.len() {

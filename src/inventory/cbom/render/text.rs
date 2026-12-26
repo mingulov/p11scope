@@ -439,7 +439,7 @@ pub(in crate::inventory_cbom) fn render_verbose(
         let name = mechanism
             .name
             .clone()
-            .unwrap_or_else(|| format!("PKCS#11 mechanism 0x{:x}", mechanism.id));
+            .unwrap_or_else(|| crate::mechanism_names::mechanism_label(mechanism.id));
         let mut detail = classified.primitive.unwrap_or("unknown").to_string();
         if let Some(mode) = classified.mode {
             let _ = write!(detail, "/{mode}");

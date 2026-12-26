@@ -459,8 +459,8 @@ pair with its return codes by name and count (`"firefox" (PID 1234)
 exe="/usr/bin/firefox": C_Login: CKR_PIN_INCORRECT x3`). Concise output keeps
 the top three reasons per row with an `and N more` tail; `-v` lists every
 distinct code. Rows name callers exactly as the trace lines do (verified or
-owned labels, otherwise `Unknown executable` with the PID); unregistered codes
-keep the trace `CKR_UNKNOWN` spelling. The roll-up counts rendered lines only:
+owned labels, otherwise `Unknown executable` with the PID); a code without a
+name is shown as its number (`0x80000001`), as in the lines themselves. The roll-up counts rendered lines only:
 a truncated trace says so, and counted errors with no failure reasons among
 the rendered lines name that gap instead of printing an empty section.
 

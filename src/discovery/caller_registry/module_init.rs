@@ -153,9 +153,7 @@ pub(crate) fn verdict(rollup: &ModuleInitRollup, sealed: bool, loss: bool) -> In
     if rollup.calls > 0 {
         // Calls without ok or already-initialized left a last error;
         // `None` is unreachable, and reads failed without a name.
-        let name = rollup
-            .last_error_rv
-            .map(|rv| crate::semantics_edge::rv_name(rv).unwrap_or_else(|| format!("0x{rv:x}")));
+        let name = rollup.last_error_rv.map(crate::semantics_edge::rv_label);
         return match name {
             Some(name) => InitVerdict {
                 status: InitStatus::Failed,

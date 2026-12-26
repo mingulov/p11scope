@@ -16,6 +16,11 @@ versioned separately and are opaque, exact dispatch keys.
   where p11scope runs (container, child user namespace, root started with
   fewer rights), and a refused read of another process names the capability
   instead of asking for root.
+- `trace` shows a return code without a name as its number instead of
+  `CKR_UNKNOWN`, so two vendor codes no longer look the same, and names every
+  known hash in PSS parameters. The `inventory` text and dashboard name return
+  codes like the JSON does, and say `unknown 0x…` or `vendor-defined 0x…` for
+  a mechanism without a name.
 
 ### Fixed
 

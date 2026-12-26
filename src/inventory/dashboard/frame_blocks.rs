@@ -262,13 +262,13 @@ pub(super) fn semantic_mech_items(
     for mech in mechanisms.iter().take(mech_rows) {
         let id = match mech.name {
             Some(name) => format!("{name}/0x{:x}", mech.id),
-            None => format!("0x{:x}", mech.id),
+            None => crate::mechanism_names::mechanism_label(mech.id),
         };
         let by = escape_controls(&mech.functions.join(",")).into_owned();
         let rv = mech
             .returns
             .iter()
-            .map(|rv| format!("0x{rv:x}"))
+            .map(|&rv| crate::semantics_edge::rv_label(rv))
             .collect::<Vec<_>>()
             .join(",");
         items.push(format!(

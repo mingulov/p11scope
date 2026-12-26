@@ -247,6 +247,30 @@ fn flagged_unregistered_mechanism_renders_row_without_name() {
     assert_eq!((row.calls, row.errors), (1, 0));
 }
 
+/// The text view names what the JSON names, and says of a number
+/// without a name what it is, as `profile` does.
+#[test]
+fn inventory_text_names_return_codes_and_unnamed_mechanisms() {
+    use crate::semantics_edge::{EdgeSemantics, SemanticCall};
+    use p11scope_ebpf_common::capture;
+    let mut edge = EdgeSemantics::default();
+    edge.observe(&SemanticCall {
+        function: "C_SignInit".into(),
+        session: 7,
+        mechanism: 0xCE53_43A9,
+        capture: capture::MECHANISM_VALUE
+            | capture::MECHANISM_UNREGISTERED
+            | capture::OUTPUT_NON_NULL,
+        rv: 0x7,
+        ts_ns: 100,
+        ..SemanticCall::default()
+    });
+    let view = super::semantics_view(Some(&edge), false);
+    let text = super::snapshot_semantics_view_at(&view, 200);
+    assert!(text.contains("[vendor-defined 0xce5343a9 "), "{text}");
+    assert!(text.contains("rv=[CKR_ARGUMENTS_BAD]"), "{text}");
+}
+
 /// Observe one vendor mechanism id through the edge and return its
 /// inventory row name. The `C_SignInit` carrier is incidental (an
 /// admission vehicle); the row name depends only on the id resolving

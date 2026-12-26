@@ -117,13 +117,13 @@ pub(in crate::inventory_present) fn snapshot_semantics_view_at(
     for mech in &semantics.mechanisms {
         let id = match mech.name {
             Some(name) => format!("{name}/0x{:x}", mech.id),
-            None => format!("0x{:x}", mech.id),
+            None => crate::mechanism_names::mechanism_label(mech.id),
         };
         let by = escape_controls(&mech.functions.join(",")).into_owned();
         let rv = mech
             .returns
             .iter()
-            .map(|rv| format!("0x{rv:x}"))
+            .map(|&rv| crate::semantics_edge::rv_label(rv))
             .collect::<Vec<_>>()
             .join(",");
         mechs.push(format!(

@@ -47,18 +47,14 @@ fn mechanism_label(id: u64) -> String {
         .unwrap_or_else(|| format!("0x{id:x}"))
 }
 
-/// Standard PKCS#11 hash-algorithm mechanism ids that can appear as the
-/// `hashAlg` field of `CK_RSA_PKCS_PSS_PARAMS`. Fixed, standardized
-/// values (OASIS PKCS#11 v3.02 `pkcs11t.h`), not vendor-specific — safe
-/// to hardcode. Unrecognized ids render as `0x…`, never guessed.
+/// The `hashAlg` field of `CK_RSA_PKCS_PSS_PARAMS` is a mechanism id:
+/// it is named by the mechanism list, without the `CKM_` prefix, and
+/// SHA-1 keeps its usual spelling `SHA1`. Unknown ids stay `0x…`.
 fn hash_alg_name(id: u64) -> String {
-    match id {
-        0x0000_0220 => "SHA1".into(),
-        0x0000_0255 => "SHA224".into(),
-        id if id == pkcs11_types::CkMechanismType::SHA256.0 => "SHA256".into(),
-        id if id == pkcs11_types::CkMechanismType::SHA384.0 => "SHA384".into(),
-        id if id == pkcs11_types::CkMechanismType::SHA512.0 => "SHA512".into(),
-        _ => format!("0x{id:x}"),
+    match crate::mechanism_names::mechanism_name(id) {
+        Some("CKM_SHA_1") => "SHA1".into(),
+        Some(name) => name.strip_prefix("CKM_").unwrap_or(name).into(),
+        None => format!("0x{id:x}"),
     }
 }
 
@@ -100,13 +96,6 @@ fn render_mechanism(ev: &Event) -> String {
         _ => return label,
     };
     format!("{label}({params})")
-}
-
-fn rv_name(rv: u64) -> String {
-    // One source of truth: the shared `CKR_*` lookup. Trace keeps its
-    // historical `CKR_UNKNOWN` rendering for unregistered codes; profile
-    // renders those as verbatim hex instead (see `render`).
-    crate::semantics_edge::rv_name(rv).unwrap_or_else(|| "CKR_UNKNOWN".to_string())
 }
 
 fn fmt_wall_time(wall_ns: u128) -> String {
@@ -165,7 +154,7 @@ fn push_line_tail(line: &mut String, ev: &Event, function: &str, session: Option
     }
     line.push_str(&format!(
         " -> {} {}",
-        rv_name(ev.rv),
+        crate::semantics_edge::rv_label(ev.rv),
         render::fmt_ns(Some(ev.duration_ns))
     ));
 }
@@ -481,7 +470,7 @@ fn function_rows(calls: &BTreeMap<FunctionRv, u64>) -> (Vec<FunctionRow>, u64) {
 /// distinct code), or a named gap when counted errors left no failure
 /// reasons among the rendered lines. Empty for a clean trace, so clean
 /// tails stay byte-identical. Success and pending returns are never
-/// reasons; unregistered codes keep the trace `CKR_UNKNOWN` spelling,
+/// reasons; a code without a name is shown as its number,
 /// matching the lines this section summarizes. Rows read worst-first:
 /// callers by failure count, then pid and path; functions within a
 /// caller by failure count, then name; reasons by count, then code. Past
@@ -560,7 +549,7 @@ fn caller_reason_lines(
                     if i > 0 {
                         text.push_str(", ");
                     }
-                    text.push_str(&format!("{} x{count}", rv_name(rv)));
+                    text.push_str(&format!("{} x{count}", crate::semantics_edge::rv_label(rv)));
                 }
                 if shown < row.reasons.len() {
                     text.push_str(&format!(", and {} more", row.reasons.len() - shown));

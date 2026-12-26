@@ -239,7 +239,7 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
         for (index, mech) in mechs.iter().enumerate() {
             let id = match mech["name"].as_str() {
                 Some(name) => format!("{name}/{}", mech["mechanism_hex"].as_str().unwrap()),
-                None => mech["mechanism_hex"].as_str().unwrap().to_string(),
+                None => crate::mechanism_names::mechanism_label(mech["mechanism"].as_u64().unwrap()),
             };
             let categories = mech["operations"]
                 .as_array()
@@ -259,7 +259,7 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|row| format!("0x{:x}", row["rv"].as_u64().unwrap()))
+                .map(|row| crate::semantics_edge::rv_label(row["rv"].as_u64().unwrap()))
                 .collect::<Vec<_>>()
                 .join(",");
             // Snapshot recency is relative (`last=X ago`); JSON keeps

@@ -221,14 +221,26 @@ fn owned_failed_init_with_present_mechanism_prints_its_name() {
     );
 }
 
-/// v070-ckr-reasons: a vendor return code keeps its current trace
-/// rendering while the name lookup moves to the shared helper.
+/// Two different vendor error codes must stay two different texts.
 #[test]
-fn vendor_call_keeps_its_current_trace_rendering() {
+fn a_return_code_without_a_name_is_shown_as_its_number() {
     let mut ev = base_event();
     ev.rv = 0x8000_0001; // CKR_VENDOR_DEFINED + 1, unregistered
     let line = format_line(&ev, 0, "C_Sign", Some(3));
-    assert!(line.contains("CKR_UNKNOWN"), "line: {line}");
+    assert!(line.contains("-> 0x80000001 "), "line: {line}");
+}
+
+#[test]
+fn a_known_hash_mechanism_is_named_in_the_parameters() {
+    let mut ev = base_event();
+    ev.mechanism = pkcs11_types::CkMechanismType::RSA_PKCS_PSS.0;
+    ev.capture = capture::MECHANISM_VALUE;
+    ev.shape = shape::RSA_PKCS_PSS;
+    ev.p0 = 0x0000_02B0; // CKM_SHA3_256
+    ev.p1 = 0x2;
+    ev.p2 = 32;
+    let line = format_line(&ev, 0, "C_SignInit", Some(3));
+    assert!(line.contains("hash=SHA3_256 "), "line: {line}");
 }
 
 #[test]

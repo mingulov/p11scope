@@ -813,5 +813,11 @@ pub(crate) fn rv_name(rv: u64) -> Option<String> {
     (name != "CKR_UNKNOWN").then(|| name.to_string())
 }
 
+/// What every text view shows for a return code: its name, else the
+/// number, so that two codes without a name stay two different texts.
+pub(crate) fn rv_label(rv: u64) -> String {
+    rv_name(rv).unwrap_or_else(|| format!("0x{rv:x}"))
+}
+
 #[cfg(test)]
 mod tests;

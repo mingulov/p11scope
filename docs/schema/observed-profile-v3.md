@@ -2,6 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # `observed-profile.json` schema v3
 
+The version in `p11scope/observed-profile/v3` identifies this file format.
+The file describes activity during a capture. It does not declare or verify
+a provider or consumer profile from [PKCS #11 Profiles Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-profiles/v3.2/os/pkcs11-profiles-v3.2-os.html).
+
 Current exact schema identifiers:
 
 - profile: `p11scope/observed-profile/v3`

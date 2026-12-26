@@ -136,6 +136,18 @@ p11scope sends no telemetry and makes no network connections.
 - [Changelog](CHANGELOG.md) — per-release changes and qualification.
 - [Releases](https://github.com/mingulov/p11scope/releases) — downloads and notes.
 
+## Standards
+
+p11scope observes calls made by Linux applications. It uses PKCS #11
+names to label the calls and mechanisms it can identify. An observed
+profile describes one capture. A missing call says nothing about whether
+the provider supports it.
+
+OASIS Open approved
+[PKCS #11 Specification Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-spec/v3.2/os/pkcs11-spec-v3.2-os.html) and
+[PKCS #11 Profiles Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-profiles/v3.2/os/pkcs11-profiles-v3.2-os.html)
+on 3 June 2026.
+
 ## License
 
 Copyright (C) 2026 Denis Mingulov <denis@mingulov.com>. See [COPYRIGHT](COPYRIGHT).

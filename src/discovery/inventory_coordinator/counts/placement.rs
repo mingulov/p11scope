@@ -11,6 +11,9 @@ owned_state! {
         /// pending count's opaque handle back to its pair. Drained with the
         /// publication's decisions; one entry per staged pending count.
         pending_ids: HashMap<u64, PendingCountObservation>,
+        /// How many counts may wait, in place of the limit.
+        #[cfg(test)]
+        waiting_cap_for_test: Option<usize>,
         placement_generations: HashMap<PairKey, Option<u64>>,
         /// The next pending-count handle (P3): minted in staging order.
         next_pending_id: u64,
@@ -19,10 +22,15 @@ owned_state! {
         /// Waiting counts whose calls a later waiting count has too: the
         /// refusal of such a count does not touch the pair.
         contained: HashSet<u64>,
-        /// Counts that a row or a gap has although the pair does not know it:
-        /// their decision came too late for it, or they could not wait. For
-        /// each caller of the pair by itself, one of them forgets no other.
+        /// Counts that a row or a gap has although the pair does not know it,
+        /// because their decision came too late for it. For each caller of
+        /// the pair by itself, one of them forgets no other.
         told_beside: HashMap<PairKey, Vec<(CallerId, u64)>>,
+        /// Pairs whose last calls a gap has: the start of the last reading
+        /// whose calls are in the row. Gone when the row takes later calls.
+        row_ends: HashMap<PairKey, u64>,
+        /// Known once the counting has ended.
+        said_at_end: Option<SaidAtEnd>,
     }
 }
 
@@ -30,11 +38,15 @@ impl CountPlacement {
     pub(crate) fn new() -> Self {
         Self {
             pending_ids: HashMap::new(),
+            #[cfg(test)]
+            waiting_cap_for_test: None,
             placement_generations: HashMap::new(),
             next_pending_id: 0,
             last_pending: HashMap::new(),
             contained: HashSet::new(),
             told_beside: HashMap::new(),
+            row_ends: HashMap::new(),
+            said_at_end: None,
         }
     }
 
@@ -68,7 +80,12 @@ impl CountPlacement {
                 0,
             )
             .with(told_beside)
-            .with(callers),
+            .with(callers)
+            .with(counter_row(
+                self.row_ends.len(),
+                size_of::<(PairKey, u64)>(),
+                0,
+            )),
         ]
     }
 
@@ -77,6 +94,48 @@ impl CountPlacement {
         self.placement_generations.remove(key);
         self.last_pending.remove(key);
         self.told_beside.remove(key);
+        self.row_ends.remove(key);
+    }
+
+    /// A gap has calls that were read after `read_ns`: the row ends there,
+    /// or earlier when it ended before.
+    pub(super) fn end_row(&mut self, key: PairKey, read_ns: u64) {
+        self.row_ends.entry(key).or_insert(read_ns);
+    }
+
+    /// The row takes later calls again.
+    pub(super) fn row_goes_on(&mut self, key: &PairKey) {
+        self.row_ends.remove(key);
+    }
+
+    /// The start of the reading through which the row of a pair is complete
+    /// when a gap has later calls. A count that still waits will be in the
+    /// row; its refusal takes that back.
+    pub(super) fn row_end(&self, key: &PairKey) -> Option<u64> {
+        let end = *self.row_ends.get(key)?;
+        let waiting = self.last_waiting(key);
+        Some(waiting.map_or(end, |(_, last)| last.observation.anchor_ns.max(end)))
+    }
+
+    /// The counting has ended, and this was said of the rows.
+    pub(super) fn say_at_end(&mut self, said: SaidAtEnd) {
+        self.said_at_end = Some(said);
+    }
+
+    /// What the end of the counting said of the rows, once it has ended.
+    pub(super) fn said_at_end(&mut self) -> Option<&mut SaidAtEnd> {
+        self.said_at_end.as_mut()
+    }
+
+    /// The last count of the pair that waits, and the count it starts after.
+    fn last_waiting(&self, key: &PairKey) -> Option<(u64, &PendingCountObservation)> {
+        let (last, base) = self.last_pending.get(key)?;
+        Some((*base, self.pending_ids.get(last)?))
+    }
+
+    /// Whether a count of the pair waits for its publication.
+    pub(super) fn waits(&self, key: &PairKey) -> bool {
+        self.last_pending.contains_key(key)
     }
 
     pub(crate) fn note_told_beside(&mut self, key: PairKey, caller: CallerId, count: u64) {
@@ -106,6 +165,18 @@ impl CountPlacement {
             .unwrap_or(0)
     }
 
+    /// Test-only: no further count may wait.
+    #[cfg(test)]
+    pub(crate) fn fill_for_test(&mut self) {
+        self.waiting_cap_for_test = Some(self.pending_ids.len());
+    }
+
+    /// Test-only: back to the limit.
+    #[cfg(test)]
+    pub(crate) fn empty_for_test(&mut self) {
+        self.waiting_cap_for_test = None;
+    }
+
     pub(crate) fn pending(&self) -> impl Iterator<Item = &PendingCountObservation> {
         self.pending_ids.values()
     }
@@ -117,6 +188,8 @@ pub(in crate::discovery::engine::inventory_coordinator) struct PendingCountObser
     pub(in crate::discovery::engine::inventory_coordinator) caller: CallerId,
     pub(in crate::discovery::engine::inventory_coordinator) endpoint: EndpointId,
     pub(in crate::discovery::engine::inventory_coordinator) observation: PairCount,
+    /// The calls up to here were told before this count was read.
+    pub(in crate::discovery::engine::inventory_coordinator) base: u64,
     pub(in crate::discovery::engine::inventory_coordinator) generation: Option<u64>,
     pub(in crate::discovery::engine::inventory_coordinator) origin: PendingCountOrigin,
     pub(in crate::discovery::engine::inventory_coordinator) diagnostic: Option<PendingDiagnostics>,
@@ -195,43 +268,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .placement_generations
             .entry(key)
             .or_insert(Some(0));
-        let Some(next) = self.placement.next_pending_id.checked_add(1) else {
-            self.diagnostic_pending_refusal(
-                key,
-                caller,
-                observation,
-                base,
-                since_ns,
-                DiagnosticReason::BudgetRefused,
-            );
-            self.name_uncounted_calls(caller, base, observation.count, "");
-            self.placement
-                .note_told_beside(key, caller, observation.count);
-            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                recovery.tell(observation.count);
-            }
-            self.placement.placement_generations.insert(key, None);
-            return false;
-        };
-        if generation.is_none()
-            || self.placement.pending_ids.len() >= self.registry.limits().max_edges
-        {
-            self.diagnostic_pending_refusal(
-                key,
-                caller,
-                observation,
-                base,
-                since_ns,
-                DiagnosticReason::BudgetRefused,
-            );
-            self.name_uncounted_calls(caller, base, observation.count, "");
-            self.placement
-                .note_told_beside(key, caller, observation.count);
-            if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
-                recovery.tell(observation.count);
-            }
-            return false;
-        }
         let endpoint = match self.pairs.pair_targets.get(&key) {
             Some(
                 PairTarget::Pending {
@@ -261,6 +297,26 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 );
                 return false;
             }
+        };
+        let next = self.placement.next_pending_id.checked_add(1);
+        if next.is_none() {
+            self.placement.placement_generations.insert(key, None);
+        }
+        let cap = self.registry.limits().max_edges;
+        #[cfg(test)]
+        let cap = self.placement.waiting_cap_for_test.unwrap_or(cap);
+        let room = generation.is_some() && self.placement.pending_ids.len() < cap;
+        let Some(next) = next.filter(|_| room) else {
+            self.diagnostic_pending_refusal(
+                key,
+                caller,
+                observation,
+                base,
+                since_ns,
+                DiagnosticReason::BudgetRefused,
+            );
+            self.name_count_without_room(key, caller, observation, (base, since_ns));
+            return false;
         };
         let mut work = ReceiptWork::new();
         let origin = if let Some(recovery) = self.recovery.recoveries.get(&key) {
@@ -352,6 +408,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 caller,
                 endpoint,
                 observation,
+                base,
                 generation,
                 origin,
                 diagnostic,
@@ -369,6 +426,76 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             base,
         );
         true
+    }
+
+    /// No further count may wait: a gap has the calls of this reading that do
+    /// not wait already, and the pair goes on after them. `told` is the count
+    /// this reading starts after, and when that was read.
+    fn name_count_without_room(
+        &mut self,
+        key: PairKey,
+        caller: CallerId,
+        observation: PairCount,
+        (told, told_ns): (u64, u64),
+    ) {
+        let waiting = self
+            .placement
+            .last_waiting(&key)
+            .filter(|(base, _)| *base == told)
+            .map_or(told, |(_, last)| last.observation.count.max(told));
+        self.placement.end_row(key, told_ns);
+        self.name_uncounted_calls(caller, waiting, observation.count, "");
+        if let Some(target) = self.pairs.pair_targets.get_mut(&key) {
+            target.count_on_after(observation);
+        }
+        if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
+            recovery.tell(observation.count);
+        }
+    }
+
+    /// Whether a gap has calls of the pair that were read after `count`.
+    fn told_past(&self, key: &PairKey, count: u64) -> bool {
+        matches!(
+            self.pairs.pair_targets.get(key),
+            Some(
+                PairTarget::Bound { base, .. }
+                | PairTarget::Pending { base, .. }
+                | PairTarget::Suspended { base, .. }
+            ) if *base > count
+        )
+    }
+
+    /// The row has the calls of this waiting count, also when the pair went
+    /// on meanwhile and knows nothing of the decision.
+    fn row_took(&mut self, pending: &PendingCountObservation, module: &ModuleKey) {
+        let key = pending.key;
+        let read_ns = pending.observation.anchor_ns;
+        if self.told_past(&key, pending.observation.count) {
+            if let Some(end) = self.placement.row_ends.get_mut(&key) {
+                *end = read_ns.max(*end);
+            }
+            if let Some(PairTarget::Suspended { .. }) = self.pairs.pair_targets.get(&key)
+                && let Some(recovery) = self.recovery.recoveries.get_mut(&key)
+            {
+                recovery.counted_through(read_ns);
+            }
+        } else {
+            self.placement.row_goes_on(&key);
+        }
+        self.note_row_took(&key, pending.caller, module, read_ns);
+    }
+
+    /// A row or a gap has the calls of this waiting count.
+    fn pair_was_told(&mut self, pending: &PendingCountObservation) {
+        let read = pending.observation;
+        if let Some(target) = self.pairs.pair_targets.get_mut(&pending.key) {
+            target.tell(read);
+        }
+        if let Some(recovery) = self.recovery.recoveries.get_mut(&pending.key)
+            && recovery.caller() == pending.caller
+        {
+            recovery.tell(read.count);
+        }
     }
 
     pub(super) fn bump_placement_generation(&mut self, key: PairKey) {
@@ -397,20 +524,36 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.placement.last_pending.remove(&key);
             }
             // The last waiting count of the same calls decides.
-            if self.placement.contained.remove(&decision.pending_id)
-                && matches!(decision.outcome, PendingCountOutcome::Rejected { .. })
-            {
+            let contained = self.placement.contained.remove(&decision.pending_id);
+            if contained && matches!(decision.outcome, PendingCountOutcome::Rejected { .. }) {
                 self.diagnostic_pending_result(decision.pending_id, &pending, None);
                 continue;
             }
-            // Also when this decision is stale below: its gap is written.
-            if matches!(decision.outcome, PendingCountOutcome::Rejected { .. }) {
-                self.pairs
-                    .raise_refused_pair(&key, pending.caller, pending.observation.count);
+            // Also when this decision is stale below: the row has its calls,
+            // or a gap.
+            match &decision.outcome {
+                PendingCountOutcome::Placed { module } => self.row_took(&pending, module),
+                PendingCountOutcome::Rejected { .. } => {
+                    if let Some(before) = self.counted_until_without(key, pending.caller) {
+                        self.placement.end_row(key, before);
+                    }
+                    self.pairs
+                        .raise_refused_pair(&key, pending.caller, pending.observation.count);
+                }
+                // The pair would read these calls again with its next count,
+                // but it goes on after later ones already.
+                PendingCountOutcome::Unadmitted { .. } => {
+                    let (told, count) = (pending.base, pending.observation.count);
+                    if !contained && self.told_past(&key, count) {
+                        self.name_uncounted_calls(pending.caller, told, count, "");
+                    }
+                }
             }
             self.diagnostic_pending_result(decision.pending_id, &pending, Some(&decision.outcome));
-            // A decision that is stale below changes the pair no more.
+            // A decision that is stale below changes the pair no more, but its
+            // calls are told: the next count must not bring them again.
             if !matches!(decision.outcome, PendingCountOutcome::Unadmitted { .. }) {
+                self.pair_was_told(&pending);
                 self.placement
                     .note_told_beside(key, pending.caller, pending.observation.count);
             }
@@ -493,11 +636,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             matches!(pending.origin, PendingCountOrigin::Recovered(_)),
                         );
                     }
-                    self.registry.note_counted_until(
-                        pending.caller,
-                        &module,
-                        pending.observation.anchor_ns,
-                    );
                     self.pairs.pair_targets.insert(
                         key,
                         PairTarget::Bound {
@@ -512,7 +650,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     );
                 }
                 PendingCountOutcome::Rejected { .. } => {
-                    let before = self.counted_until_without(key, pending.caller);
+                    let before = self.placement.row_end(&key);
                     if let Some(recovery) = self.recovery.recoveries.get_mut(&key) {
                         recovery.suspend(before);
                         recovery.tell(pending.observation.count);

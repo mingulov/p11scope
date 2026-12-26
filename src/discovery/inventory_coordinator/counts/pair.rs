@@ -367,9 +367,31 @@ impl PairTarget {
         }
         | Self::Pending {
             base, base_since, ..
+        }
+        | Self::Suspended {
+            base, base_since, ..
         } = self
         {
             (*base, *base_since) = (read.count, read.anchor_ns);
+        }
+    }
+
+    /// As [`Self::count_on_after`], for a reading that is told late: later
+    /// ones may be told already.
+    pub(super) fn tell(&mut self, read: PairCount) {
+        let told = match self {
+            Self::Bound { base, .. }
+            | Self::Pending { base, .. }
+            | Self::Suspended { base, .. } => *base,
+            Self::Dropped { .. } => return,
+        };
+        if read.count > told {
+            self.count_on_after(read);
+        }
+        if let Self::Bound { staged, .. } | Self::Pending { staged, .. } = self
+            && read.count > *staged
+        {
+            self.raise_staged(read);
         }
     }
 

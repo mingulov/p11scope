@@ -218,8 +218,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         recovery: &mut PairRecovery,
     ) {
         recovery.suspend(match self.pairs.pair_targets.get(&key) {
-            Some(PairTarget::Bound { staged_ns, .. }) => Some(*staged_ns),
-            Some(PairTarget::Pending { base_since, .. }) => Some(*base_since),
+            Some(PairTarget::Bound {
+                staged_ns: read_ns, ..
+            })
+            | Some(PairTarget::Pending {
+                base_since: read_ns,
+                ..
+            }) => Some(self.placement.row_end(&key).unwrap_or(*read_ns)),
             _ => None,
         });
         self.pairs.pair_targets.insert(

@@ -930,6 +930,7 @@ fn a_row_whose_last_count_is_refused_is_complete_only_through_the_reading_before
         caller,
         endpoint,
         observation,
+        base: staged,
         generation: Some(0),
         origin: PendingCountOrigin::Untracked,
         diagnostic: None,

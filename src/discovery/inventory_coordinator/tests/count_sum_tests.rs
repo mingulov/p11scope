@@ -8,7 +8,7 @@ use crate::discovery::caller_registry::REFUSED_COUNT_SUBJECTS;
 
 /// What one read brings.
 #[derive(Debug, Clone, Copy)]
-enum Step {
+pub(super) enum Step {
     /// The scan finds the provider in the process.
     Mapped,
     /// The kernel's row, with the count at that time.
@@ -47,10 +47,61 @@ enum Step {
     Again(u64),
     /// There is no room to put refused pairs away.
     NoRoom,
+    /// No further count may wait before the next publication.
+    Full,
+    /// The provider is not admitted: no row takes calls for it.
+    Barred,
 }
 
 /// Groups of steps and what is told after them.
 type Case<Told> = (&'static [&'static [Step]], Told);
+
+/// What the report says about the calls of pid 8 when the capture has ended.
+pub(super) struct Told {
+    pub(super) rows: u64,
+    pub(super) gaps: u64,
+    /// Its row went into the sum of the ended processes.
+    folded: bool,
+    /// The only row with calls: how many, and through when it is complete.
+    pub(super) row: Option<(u64, Option<u64>)>,
+    /// The readings that brought new calls: when each began, and the count.
+    pub(super) readings: Vec<(u64, u64)>,
+}
+
+impl Told {
+    /// Whether the row is complete through the instant it names: not before
+    /// the last reading whose calls it has, and before the next one, whose
+    /// calls a gap names. Each reading must bring more calls than all earlier
+    /// ones together, so the number in the row tells which ones it has.
+    pub(super) fn until_is_right(&self) -> bool {
+        let Some((mut left, until)) = self.row else {
+            return true;
+        };
+        let mut next = None;
+        let mut last = None;
+        for (at, (began, count)) in self.readings.iter().enumerate().rev() {
+            let earlier = at.checked_sub(1).map_or(0, |at| self.readings[at].1);
+            let calls = count - earlier;
+            if left >= calls {
+                left -= calls;
+                last = last.or(Some(*began));
+            } else if last.is_none() {
+                next = Some(*began);
+            }
+        }
+        assert_eq!(left, 0, "the row has whole readings");
+        until >= last && until.is_some_and(|until| next.is_none_or(|next| until < next))
+    }
+}
+
+/// When the counting ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stop {
+    /// After the publication of the last steps.
+    Published,
+    /// While their counts still wait for it.
+    Waiting,
+}
 
 /// The calls of pid 8 in rows and in gaps when the capture has ended, with a
 /// publication after every group of steps.
@@ -73,13 +124,45 @@ fn end_the_counting(native: &mut NativeScene) {
 
 /// The same, and whether the row went into the sum of the ended processes.
 fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
-    let (mut native, _) = NativeScene::new();
-    native.answer(8, 500, 42);
-    native.scene.source.spawn(8, 500);
     // As in a running capture: a fold looks at its readings, and its counting
     // has an end.
     let folds = |step: &Step| matches!(step, Step::Gone | Step::End);
-    if groups.iter().any(|group| group.iter().any(folds)) {
+    let captured = groups.iter().any(|group| group.iter().any(folds));
+    let told = report(groups, captured.then_some(Stop::Published));
+    (told.rows, told.gaps, told.folded)
+}
+
+/// A second provider with the same place as the first. Gives both paths.
+fn add_second_provider(native: &mut NativeScene) -> (std::path::PathBuf, std::path::PathBuf) {
+    use crate::discovery::inventory_attach_set::tests as fx;
+    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
+    let a = native.scene.path.clone();
+    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
+    let policy =
+        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
+    let absorbed = native.scene.coordinator.attach_set.absorb(
+        &fx::lower_named(
+            std::slice::from_ref(&fx::module_with_targets(
+                &native.scene.pins,
+                &b,
+                &[(&a, 0x1000)],
+            )),
+            &native.scene.pins,
+            policy,
+        ),
+        &native.scene.pins,
+    );
+    native.scene.verdicts.extend(absorbed.verdicts);
+    (a, b)
+}
+
+/// Plays the steps. Without an `end` no capture runs around them.
+pub(super) fn report(groups: &[&[Step]], end: Option<Stop>) -> Told {
+    let (mut native, _) = NativeScene::new();
+    let mut readings: Vec<(u64, u64)> = Vec::new();
+    native.answer(8, 500, 42);
+    native.scene.source.spawn(8, 500);
+    if end.is_some() {
         let coordinator = &mut native.scene.coordinator;
         coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
         native.scene.attach_all(70, ScopeCustody::System);
@@ -90,8 +173,13 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
         .adapter
         .admit(8, ImageAuthority::ScanPinned, 50)
         .unwrap();
-    for group in groups {
+    for (at, group) in groups.iter().enumerate() {
         for step in *group {
+            if let Step::Row(count) | Step::RowOnly(count) | Step::Count(count) = *step
+                && readings.last().is_none_or(|(_, last)| count > *last)
+            {
+                readings.push((native.stamps.tick(), count));
+            }
             match *step {
                 Step::Mapped => {
                     let at = native.stamps.tick();
@@ -109,74 +197,18 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
                     native.drain();
                 }
                 Step::Shared => {
-                    use crate::discovery::inventory_attach_set::tests as fx;
-                    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-                    let a = native.scene.path.clone();
-                    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
-                    let policy = crate::plan::AdmissionPolicy::Inventory(
-                        native.scene.coordinator.attach_set.budget(),
-                    );
-                    let absorbed = native.scene.coordinator.attach_set.absorb(
-                        &fx::lower_named(
-                            std::slice::from_ref(&fx::module_with_targets(
-                                &native.scene.pins,
-                                &b,
-                                &[(&a, 0x1000)],
-                            )),
-                            &native.scene.pins,
-                            policy,
-                        ),
-                        &native.scene.pins,
-                    );
-                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let (a, b) = add_second_provider(&mut native);
                     let at = native.stamps.tick();
                     native.scene.project_paths(8, &[&a, &b], at);
                 }
                 Step::OnlyB => {
-                    use crate::discovery::inventory_attach_set::tests as fx;
-                    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-                    let a = native.scene.path.clone();
-                    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
-                    let policy = crate::plan::AdmissionPolicy::Inventory(
-                        native.scene.coordinator.attach_set.budget(),
-                    );
-                    let absorbed = native.scene.coordinator.attach_set.absorb(
-                        &fx::lower_named(
-                            std::slice::from_ref(&fx::module_with_targets(
-                                &native.scene.pins,
-                                &b,
-                                &[(&a, 0x1000)],
-                            )),
-                            &native.scene.pins,
-                            policy,
-                        ),
-                        &native.scene.pins,
-                    );
-                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let (_, b) = add_second_provider(&mut native);
                     let at = native.stamps.tick();
                     native.scene.project_paths(8, &[&b], at);
                 }
                 Step::Swap => {
                     use crate::discovery::inventory_attach_set::tests as fx;
-                    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-                    let a = native.scene.path.clone();
-                    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
-                    let policy = crate::plan::AdmissionPolicy::Inventory(
-                        native.scene.coordinator.attach_set.budget(),
-                    );
-                    let absorbed = native.scene.coordinator.attach_set.absorb(
-                        &fx::lower_named(
-                            std::slice::from_ref(&fx::module_with_targets(
-                                &native.scene.pins,
-                                &b,
-                                &[(&a, 0x1000)],
-                            )),
-                            &native.scene.pins,
-                            policy,
-                        ),
-                        &native.scene.pins,
-                    );
-                    native.scene.verdicts.extend(absorbed.verdicts);
+                    let (a, b) = add_second_provider(&mut native);
                     let policy = crate::plan::AdmissionPolicy::Inventory(
                         native.scene.coordinator.attach_set.budget(),
                     );
@@ -258,6 +290,24 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
                     native.witness(vec![row]);
                 }
                 Step::NoRoom => native.scene.coordinator.set_pair_prune_cap_for_test(0),
+                Step::Barred => {
+                    let registry = &mut native.scene.coordinator.registry;
+                    let id = registry.edges_of(caller).next().unwrap().module;
+                    let info = ModuleInfo {
+                        path: native.scene.path.display().to_string(),
+                        key: registry.module(id).unwrap().key.clone(),
+                        double_loaded: false,
+                        build_id: None,
+                        identity_source: None,
+                        admission: AdmissionState::Refused,
+                        admission_class: None,
+                        admission_endpoints: None,
+                        admission_reasons: Vec::new(),
+                    };
+                    let at = native.stamps.tick();
+                    registry.note_mapping(caller, 8, info, at);
+                }
+                Step::Full => native.scene.coordinator.placement.fill_for_test(),
                 Step::End => end_the_counting(&mut native),
                 Step::Quiet | Step::LongQuiet => {
                     let long = matches!(step, Step::LongQuiet);
@@ -267,7 +317,11 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
                 }
             }
         }
+        if end == Some(Stop::Waiting) && at + 1 == groups.len() {
+            break;
+        }
         native.scene.coordinator.commit_batch(false).unwrap();
+        native.scene.coordinator.placement.empty_for_test();
     }
     if native
         .scene
@@ -290,17 +344,28 @@ fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
     }
     let registry = &coordinator.registry;
     let rows = registry.edges();
+    let with_calls: Vec<_> = registry
+        .edges()
+        .filter(|edge| edge.entry_count > 0)
+        .map(|edge| (edge.entry_count, registry.counted_until_ns(edge)))
+        .collect();
     let gaps = registry.gaps().iter().zip(registry.gap_repeats());
     let gaps = gaps.filter(|(gap, _)| REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str()));
-    (
-        rows.map(|edge| edge.entry_count).sum::<u64>() + registry.departed_totals().entries,
-        gaps.map(|(gap, repeats)| {
-            assert_eq!(gap.pid, Some(8), "the gap names the process");
-            gap.units.expect("a refused count has its number") * repeats
-        })
-        .sum(),
-        coordinator.retired_callers() > 0,
-    )
+    Told {
+        rows: rows.map(|edge| edge.entry_count).sum::<u64>() + registry.departed_totals().entries,
+        gaps: gaps
+            .map(|(gap, repeats)| {
+                assert_eq!(gap.pid, Some(8), "the gap names the process");
+                gap.units.expect("a refused count has its number") * repeats
+            })
+            .sum(),
+        folded: coordinator.retired_callers() > 0,
+        row: match with_calls[..] {
+            [row] => Some(row),
+            _ => None,
+        },
+        readings,
+    }
 }
 
 #[test]
@@ -824,21 +889,30 @@ fn possible(word: &[char]) -> bool {
         && count('A') <= 1
         && (count('A') == 0 || count('B') == 1 && before('B', 'A'))
         && count('E') <= 1
+        && count('F') <= 1
+        && before('R', 'F')
+        && before('R', 'r')
         && ['M', 'S', 'B', 'A', 'W']
             .iter()
             .all(|scan| count('E') == 0 || first(*scan).is_none_or(|at| Some(at) < first('E')))
 }
 
-/// Every order of up to five steps, with every way to publish between them.
-#[test]
-fn every_short_order_tells_each_call_once() {
+/// Plays every order of `len` of the steps, with every way to publish between
+/// them. Gives how many there are, and those that do not tell each call once
+/// or, in a capture with an `end`, name a wrong instant for the row.
+pub(super) fn wrong_orders(
+    steps: &[char],
+    len: std::ops::RangeInclusive<u32>,
+    end: Option<Stop>,
+) -> (usize, Vec<String>) {
     // R: the kernel's row. C: a later count. M: the provider is mapped.
     // S: a second provider shares the place. B: only the second is mapped.
     // A: a scan sees both. W: the place goes to the second. E: the process
-    // ends. A bar in the message is a publication.
-    let steps = ['R', 'C', 'M', 'S', 'B', 'A', 'W', 'E'];
+    // ends. F: no further count may wait. r: the same row again. A bar in the
+    // message is a publication.
     let mut ran = 0;
-    for len in 2..=5u32 {
+    let mut wrong = Vec::new();
+    for len in len {
         for code in 0..steps.len().pow(len) {
             let word: Vec<char> = (0..len)
                 .map(|at| steps[code / steps.len().pow(at) % steps.len()])
@@ -860,27 +934,43 @@ fn every_short_order_tells_each_call_once() {
                         kernel = kernel * 2 + 3;
                     }
                     groups.last_mut().unwrap().push(match step {
-                        'R' => Step::RowOnly(kernel),
+                        'R' | 'r' => Step::RowOnly(kernel),
                         'C' => Step::Count(kernel),
                         'M' => Step::Mapped,
                         'S' => Step::Shared,
                         'B' => Step::OnlyB,
                         'A' => Step::Both,
                         'W' => Step::Swap,
+                        'F' => Step::Full,
                         _ => Step::Ends,
                     });
                 }
                 let groups: Vec<&[Step]> = groups.iter().map(Vec::as_slice).collect();
-                let (rows, gaps) = told(&groups);
-                assert_eq!(
-                    rows + gaps,
-                    kernel,
-                    "{text}: {rows} in rows, {gaps} in gaps"
-                );
+                let told = report(&groups, end);
                 ran += 1;
+                if told.rows + told.gaps != kernel || end.is_some() && !told.until_is_right() {
+                    wrong.push(format!(
+                        "{text}: {} in rows, {} in gaps of {kernel}; the row {:?} of {:?}",
+                        told.rows, told.gaps, told.row, told.readings
+                    ));
+                }
             }
         }
     }
+    (ran, wrong)
+}
+
+/// Every order of up to five steps, with every way to publish between them.
+#[test]
+fn every_short_order_tells_each_call_once() {
+    let steps = ['R', 'C', 'M', 'S', 'B', 'A', 'W', 'E'];
+    let (ran, wrong) = wrong_orders(&steps, 2..=5, None);
+    assert!(
+        wrong.is_empty(),
+        "{} orders:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
     assert_eq!(ran, 1790, "the orders that are possible");
 }
 

@@ -40,6 +40,14 @@ versioned separately and are opaque, exact dispatch keys.
   not `started_before_attach`. A `--module` library that no scan found mapped
   says so, and the line goes once the library is seen. A refused live capture
   is said once. A missing file no longer states that its process exited.
+- `inventory` could count calls twice when a very large number of counts
+  (32,768) waited at once: a gap named the calls of a count that could not
+  wait, and the next count brought them again. They are now told once, and the
+  row says that it is complete only through the reading before them. The same
+  could happen, without that many counts, when a program's record was read
+  several times before its first count was placed.
+- Calls that waited for their provider when a program ended just after a
+  skipped mapping hook are now released at once, not only at a later limit.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

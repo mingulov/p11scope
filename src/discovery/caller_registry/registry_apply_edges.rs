@@ -16,8 +16,9 @@ owned_state! {
         /// Waiting counts whose calls a later waiting count has too, with that
         /// later one: when both are refused, only the later one names them.
         contained_counts: std::collections::HashMap<u64, u64>,
-        /// Calls of a waiting count that an earlier one already put in a row.
-        placed_before: std::collections::HashMap<u64, u64>,
+        /// Calls of a waiting count that an earlier one already put in a row,
+        /// and which row, unless they are in several.
+        placed_before: std::collections::HashMap<u64, (u64, Option<ModuleKey>)>,
     }
 }
 
@@ -222,6 +223,8 @@ impl CallerRegistry {
         since_ns: u64,
         base: u64,
     ) {
+        let placed_before = self.witness.placed_before.remove(&pending_id);
+        let (mut in_row, mut row) = placed_before.unwrap_or((0, None));
         let outcome = match self.place_bound_row(caller, modules) {
             RowPlacement::Edge { key, .. } => {
                 let admitted = self
@@ -232,14 +235,19 @@ impl CallerRegistry {
                 if !admitted {
                     PendingCountOutcome::Unadmitted { module: key }
                 } else {
+                    // The first calls may be in the row of another provider.
+                    let elsewhere = in_row > 0 && row.as_ref() != Some(&key);
+                    let told = if elsewhere { in_row } else { 0 };
+                    row = (!elsewhere).then(|| key.clone());
+                    in_row = in_row.max(count);
                     self.apply(
                         Mutation::NoteCountedUse {
                             caller,
                             module: key.clone(),
-                            count,
+                            count: count.saturating_sub(told),
                             first_ns,
                             last_ns,
-                            base,
+                            base: base + told,
                         },
                         None,
                     );
@@ -263,13 +271,9 @@ impl CallerRegistry {
                 reason: PendingRejection::Ambiguous,
             },
         };
-        let mut in_row = self.witness.placed_before.remove(&pending_id).unwrap_or(0);
-        if matches!(outcome, PendingCountOutcome::Placed { .. }) {
-            in_row = in_row.max(count);
-        }
         if let Some(later) = self.witness.contained_counts.remove(&pending_id) {
             if in_row > 0 {
-                self.witness.placed_before.insert(later, in_row);
+                self.witness.placed_before.insert(later, (in_row, row));
             }
         } else if let PendingCountOutcome::Rejected { reason } = &outcome
             && count > in_row

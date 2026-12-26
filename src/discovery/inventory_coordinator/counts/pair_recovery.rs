@@ -546,6 +546,14 @@ impl PairRecovery {
         }
     }
 
+    /// The row has the calls of this reading too, although the pair waits.
+    pub(in crate::discovery::engine::inventory_coordinator) fn counted_through(
+        &mut self,
+        read_ns: u64,
+    ) {
+        self.counted_until_ns = self.counted_until_ns.max(read_ns);
+    }
+
     /// A count waits for its row; `shared` when more than one could own it.
     pub(in crate::discovery::engine::inventory_coordinator) fn wait_for_row(
         &mut self,

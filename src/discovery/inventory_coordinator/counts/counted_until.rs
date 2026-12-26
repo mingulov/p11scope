@@ -5,29 +5,66 @@
 use super::*;
 use std::collections::BTreeMap;
 
+/// What the end of the counting said about the rows.
+#[derive(Debug, Default)]
+pub(crate) struct SaidAtEnd {
+    /// Through when each row is complete, with every count that waited then.
+    rows: BTreeMap<(CallerId, ModuleId), u64>,
+    /// Pairs whose waiting count could still go to more than one row.
+    undecided: HashSet<PairKey>,
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The publication refused the waiting count of a pair: its row is
-    /// complete only through the reading before it. Says so in the row, also
-    /// after the counting ended, and returns that instant.
+    /// complete only through the reading before it. Returns that instant, and
+    /// takes back what the end of the counting said of the row. Before the end
+    /// the row names its last reading anyway.
     pub(super) fn counted_until_without(&mut self, key: PairKey, caller: CallerId) -> Option<u64> {
-        let Some(PairTarget::Pending {
-            modules,
-            base_since,
-            ..
-        }) = self.pairs.pair_targets.get(&key)
-        else {
-            return None;
+        let (modules, base_since) = match self.pairs.pair_targets.get(&key)? {
+            PairTarget::Pending {
+                modules,
+                base_since,
+                ..
+            } => (&modules[..], *base_since),
+            // An earlier waiting count got its row just now.
+            PairTarget::Bound {
+                module, base_since, ..
+            } => (std::slice::from_ref(module), *base_since),
+            _ => return None,
         };
-        let before = *base_since;
-        if let [module] = &modules[..]
+        let before = self.placement.row_end(&key).unwrap_or(base_since);
+        if let [module] = modules
             && let Some(id) = self.registry.module_id_for(module)
-            && let Some(edge) = self.registry.edge(caller, id)
+            && let Some(said) = self.placement.said_at_end()
+            && let Some(until_ns) = said.rows.get_mut(&(caller, id))
         {
-            let told = self.registry.counted_until_ns(edge).unwrap_or(before);
-            self.registry
-                .note_counted_until(caller, module, told.min(before));
+            *until_ns = before.min(*until_ns);
+            self.registry.note_counted_until(caller, module, *until_ns);
         }
         Some(before)
+    }
+
+    /// The row got the calls of a reading of `key`. Once the counting has
+    /// ended the row has its instant already, unless it was not known then
+    /// which row would get them.
+    pub(super) fn note_row_took(
+        &mut self,
+        key: &PairKey,
+        caller: CallerId,
+        module: &ModuleKey,
+        read_ns: u64,
+    ) {
+        let mut until_ns = read_ns;
+        if let Some(said) = self.placement.said_at_end()
+            && let Some(id) = self.registry.module_id_for(module)
+            && let Some(row_ns) = said.rows.get(&(caller, id))
+        {
+            if !said.undecided.contains(key) {
+                return;
+            }
+            until_ns = read_ns.min(*row_ns);
+        }
+        self.registry.note_counted_until(caller, module, until_ns);
     }
 
     /// The counting ends: every counted row gets the instant through which
@@ -42,9 +79,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .and_then(|capture| capture.counters_read_ns)
             .unwrap_or(0);
         let mut until: BTreeMap<(CallerId, ModuleId), u64> = BTreeMap::new();
+        let mut undecided = HashSet::new();
         for (key, target) in &self.pairs.pair_targets {
             let held = self.pairs.pair_counts.get(key).map(|held| held.read());
+            let row_end = self.placement.row_end(key);
             let complete = |added: u64, added_ns: u64| match held {
+                _ if row_end.is_some() => row_end.unwrap_or(added_ns),
                 Some(held) if held.count > added => added_ns,
                 Some(held) => all_read_ns.max(held.anchor_ns),
                 None => added_ns,
@@ -71,7 +111,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .registry
                         .module_id_for(module)
                         .map(|module| ((*caller, module), complete(*staged, *staged_ns))),
-                    _ => None,
+                    _ => {
+                        undecided.insert(*key);
+                        None
+                    }
                 },
                 PairTarget::Suspended { caller, .. } => {
                     self.recovery.recoveries.get(key).map(|recovery| {
@@ -87,15 +130,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .or_insert(at_ns);
             }
         }
-        for ((caller, module), until_ns) in until {
+        for ((caller, module), until_ns) in &until {
             let Some(module) = self
                 .registry
-                .module(module)
+                .module(*module)
                 .map(|record| record.key.clone())
             else {
                 continue;
             };
-            self.registry.note_counted_until(caller, &module, until_ns);
+            self.registry
+                .note_counted_until(*caller, &module, *until_ns);
         }
+        self.placement.say_at_end(SaidAtEnd {
+            rows: until,
+            undecided,
+        });
     }
 }

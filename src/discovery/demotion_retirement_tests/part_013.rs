@@ -500,6 +500,7 @@ fn demotion_retirement_round6_fold_gate_pending_count_blocks_fold() {
                 diagnostic_observation: 0,
                 diagnostic_transition: 0,
             },
+            base: 0,
             generation: Some(0),
             origin: PendingCountOrigin::Untracked,
             diagnostic: None,

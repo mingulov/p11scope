@@ -916,6 +916,7 @@ mod tests {
             "TAIL_CALLS",
             "TASK_COOKIE",
             "THREAD_OWNER",
+            "UNMARKED_SHARER",
             "WATCHED_FILES",
         ];
         for mode in [

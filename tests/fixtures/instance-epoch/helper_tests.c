@@ -70,9 +70,10 @@ static unsigned pid_start_lookups;
 /* The image-continuity unit's result at the authentic entry boundary.
  * The epoch unit must withhold and erase stamps when this authority refuses. */
 static int image_entry_ok = 1;
+static u64 pid_tgid = (77ULL << 32) | 78;
 u32 p11_image_entry(u64 tgid, u64 cookie, u64 exec_id)
 {
-    assert(tgid == 77 && cookie == 1 && exec_id == 0);
+    assert(tgid == pid_tgid >> 32 && cookie == 1 && exec_id == 0);
     return image_entry_ok;
 }
 
@@ -99,7 +100,6 @@ static int record_present[4];
 static int storage_fail;
 static int storage_lookup_fail_once;
 static int storage_creates;
-static u64 pid_tgid = (77ULL << 32) | 78;
 static int read_fail_at = -1;
 static int reads;
 unsigned char STOP_GATE;
@@ -129,6 +129,11 @@ static struct instance_entry start_values[4];
 static int start_used[4];
 static int start_update_fail;
 static int start_deletes;
+/* UNMARKED_SHARER with room for one note. */
+static u32 note_key;
+static u64 note_value;
+static int note_present;
+static int note_full;
 
 u32 p11_root_propagate_thread(struct task_struct *forked, u64 clone_flags)
 {
@@ -175,6 +180,15 @@ u32 p11_link_emit_fork(u32 child_tgid, u64 clone_flags,
 
 static long update(void *map, const void *key, const void *value, u64 flags)
 {
+    if (map == &UNMARKED_SHARER) {
+        assert(flags == 0);
+        if (note_full)
+            return -7;
+        memcpy(&note_key, key, sizeof(note_key));
+        memcpy(&note_value, value, sizeof(note_value));
+        note_present = 1;
+        return 0;
+    }
     assert(map == &INSTANCE_START && flags == 0);
     if (start_update_fail)
         return -12;
@@ -194,6 +208,11 @@ static long update(void *map, const void *key, const void *value, u64 flags)
 
 static long delete(void *map, const void *key)
 {
+    if (map == &UNMARKED_SHARER) {
+        if (note_present && note_key == *(const u32 *)key)
+            note_present = 0;
+        return 0;
+    }
     assert(map == &INSTANCE_START);
     start_deletes++;
     for (int i = 0; i < 4; i++)
@@ -218,6 +237,8 @@ static void *lookup(void *map, const void *key)
     }
     if (map == &SLOT_FILE)
         return index < P11SCOPE_INSTANCE_SLOT_BOUND ? &slot_file[index] : 0;
+    if (map == &UNMARKED_SHARER)
+        return note_present && index == note_key ? &note_value : 0;
     if (map == &G_EPOCH)
         return !g_epoch_missing && index < INST_FILE_SLOTS ? &g_epoch[index] : 0;
     if (map == &INSTANCE_GEN)
@@ -332,6 +353,12 @@ static void reset(void)
     memset(slot_file, 0, sizeof(slot_file));
     memset(start_used, 0, sizeof(start_used));
     start_update_fail = 0;
+    note_present = note_full = 0;
+    pid_tgid = (77ULL << 32) | 78;
+    leader.tgid = thread.tgid = 77;
+    child.tgid = 88;
+    leader.start_boottime = 0;
+    child.start_boottime = 5000;
 #if defined(P11SCOPE_JOURNAL_MARKER) || defined(P11SCOPE_JOURNAL_GAP)
     memset(&marker_ctl_cell, 0, sizeof(marker_ctl_cell));
     marker_ctl_missing = 0;
@@ -413,6 +440,107 @@ static struct instance_stamp stamp(u32 endpoint)
     return out.return_stamp;
 }
 
+static void run_as(struct task_struct___p11inst *task, u32 process)
+{
+    current_task = task;
+    pid_tgid = ((u64)process << 32) | process;
+}
+
+/* A child that shares memory and whose mark the kernel refused at its fork. */
+static void refuse_the_mark(void)
+{
+    reset();
+    slot_file[3] = 6;
+    mm.mm_users.counter = 2;
+    storage_fail = 1;
+    assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
+    storage_fail = 0;
+    assert(!record_present[1] && !gen[INST_GEN_STICKY] && !gen[INST_GEN_FAULT]);
+}
+
+/* Its calls are refused by name whoever its parent is: nothing here tells the
+ * hooks of a creator that ended or that made it a sibling (CLONE_PARENT). */
+static void check_unmarked_sharer(void)
+{
+    const u16 refused = INST_STAMP_VALID | INST_STAMP_SHARED_MM;
+
+    refuse_the_mark();
+    record_present[0] = 1;
+    records[0].slot_plus1[0] = 6;
+    records[0].epoch[0] = 4;
+    storage_fail = 1;
+    run_as(&child, 88);
+    assert(stamp(3).flags == refused && !record_present[1]);
+    /* The program it shares with goes on, and sees what the child maps. */
+    run_as(&thread, 77);
+    struct instance_stamp of_program = stamp(3);
+    assert(of_program.flags == INST_STAMP_VALID && of_program.epoch == 4);
+    run_as(&child, 88);
+    map_hook(&vma);
+    run_as(&thread, 77);
+    assert(stamp(3).global == of_program.global + 1 && !counters.local_bumps);
+
+    /* With storage again the record gets the mark, for a scan. */
+    storage_fail = 0;
+    run_as(&child, 88);
+    assert(stamp(3).flags == refused);
+    assert(record_present[1] && records[1].flags == INST_RECORD_SHARED_MM);
+
+    /* A mapping hook makes the record before the first call. */
+    refuse_the_mark();
+    run_as(&child, 88);
+    mm.mm_users.counter = 1;
+    map_hook(&vma);
+    assert(record_present[1] && !counters.local_bumps && counters.shared == 1);
+    assert(stamp(3).flags == refused);
+
+#if defined(P11SCOPE_JOURNAL_MARKER) || defined(P11SCOPE_JOURNAL_GAP)
+    /* A call outside the scope makes the record before the first call. */
+    refuse_the_mark();
+    run_as(&child, 88);
+    gen[INST_GEN_ATTACH] = 7;
+    assert(p11_instance_scope_gap() == 1 && record_present[1]);
+    assert(stamp(3).flags == refused);
+#endif
+
+    /* A mark lost to other writers is noted as well. */
+    reset();
+    slot_file[3] = 6;
+    record_present[1] = 1;
+    cas_lose = INST_CAS_TRIES;
+    assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
+    assert(!cas_lose && !gen[INST_GEN_STICKY] && !gen[INST_GEN_FAULT]);
+    run_as(&child, 88);
+    assert(stamp(3).flags == refused);
+
+    /* Its end says so too. */
+    struct instance_exit_summary out = { 0 };
+    refuse_the_mark();
+    run_as(&child, 88);
+    assert(p11_instance_exit_summary(&out) == 0 && out.flags == INST_RECORD_SHARED_MM);
+
+    /* An unreadable start time is refused; another process that got the
+     * number later is not. */
+    read_fail_at = reads;
+    assert(stamp(3).flags == refused);
+    read_fail_at = -1;
+    records[1].flags = 0;
+    child.start_boottime++;
+    assert(stamp(3).flags == INST_STAMP_VALID);
+
+    /* Nor is the child once it runs a program of its own. */
+    refuse_the_mark();
+    run_as(&child, 88);
+    assert(p11_instance_exec() == 0 && !record_present[1]);
+    assert(stamp(3).flags == INST_STAMP_VALID && !record_present[1]);
+
+    /* No room for the note: the whole capture is refused, by name. */
+    reset();
+    storage_fail = note_full = 1;
+    assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
+    assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED && gen[INST_GEN_FAULT] == 1);
+}
+
 static void denied_scope_shared_mm_birth(void)
 {
     /* No wrapper task-shape read may follow denied scope. The opaque child
@@ -456,15 +584,15 @@ static void denied_scope_shared_mm_birth(void)
     assert(!storage_creates && !record_present[1] && !stop_gate_cell);
     assert(!gen[INST_GEN_FAULT] && !gen[INST_GEN_STICKY]);
 
-    /* Denied semantic scope must not hide an unmarkable mm sharer. */
+    /* The same birth when the kernel refuses the child's storage: the mark
+     * is noted beside it and nothing else is refused. */
     reset();
     ctx[1] = INST_CLONE_VM;
     storage_fail = 1;
     assert(task_newtask(ctx) == 0);
     assert(root_calls == 1 && scope_calls == 1 && !identity_calls && !emit_calls);
     assert(!storage_creates && !record_present[1] && !stop_gate_cell);
-    assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED);
-    assert(gen[INST_GEN_FAULT] == 1 && counters.faults == 1);
+    assert(!gen[INST_GEN_STICKY] && !gen[INST_GEN_FAULT] && !counters.faults);
 
     reset();
     record_present[1] = 1;
@@ -472,8 +600,7 @@ static void denied_scope_shared_mm_birth(void)
     assert(task_newtask(ctx) == 0);
     assert(root_calls == 1 && scope_calls == 1 && !identity_calls && !emit_calls);
     assert(!records[1].flags && !storage_creates && !stop_gate_cell);
-    assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED);
-    assert(gen[INST_GEN_FAULT] == 1 && counters.faults == 1 && !cas_lose);
+    assert(!gen[INST_GEN_STICKY] && !gen[INST_GEN_FAULT] && !counters.faults && !cas_lose);
 
     /* The actual stop gate precedes all root/epoch/scope/identity accesses. */
     reset();
@@ -1281,18 +1408,11 @@ int main(int argc, char **argv)
     assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM | INST_CLONE_THREAD) == 0);
     assert(p11_instance_fork((struct task_struct *)&child, 0) == 0);
     assert(!storage_creates && !gen[INST_GEN_STICKY]);
-    /* Marking failure (no storage, no child, lost CAS): sticky + fault. */
-    storage_fail = 1;
-    assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
-    assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED && gen[INST_GEN_FAULT] == 1);
+    /* No child to mark or to note: sticky + fault. */
     reset();
     assert(p11_instance_fork(0, INST_CLONE_VM) == 0);
     assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED && gen[INST_GEN_FAULT] == 1);
-    reset();
-    record_present[1] = 1;
-    cas_lose = INST_CAS_TRIES;
-    assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
-    assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED && gen[INST_GEN_FAULT] == 1);
+    check_unmarked_sharer();
 
     /* Exec: clears SHARED_MM, stamps the attach generation, creates nothing. */
     reset();

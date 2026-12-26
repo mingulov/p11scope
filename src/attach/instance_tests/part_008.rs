@@ -172,3 +172,128 @@ fn privileged_foreign_or_shared_writable_mapping_moves_the_epoch() -> Result<()>
     );
     Ok(())
 }
+
+/// Calls into the kernel's task storage on `cpu`, again and again, while
+/// `body` runs elsewhere.
+fn with_storage_calls_on<T>(
+    cpu: usize,
+    harness: &Harness,
+    target: &mut Target,
+    body: impl FnOnce(&mut Target) -> Result<T>,
+) -> Result<T> {
+    let pin = target.pin.clone();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let calls = scope.spawn(|| -> Result<()> {
+            // SAFETY: a plain bit set, and this thread's own affinity.
+            let bound = unsafe {
+                let mut set: libc::cpu_set_t = std::mem::zeroed();
+                libc::CPU_SET(cpu, &mut set);
+                libc::sched_setaffinity(0, size_of_val(&set), &raw const set)
+            };
+            ensure!(bound == 0, "{}", std::io::Error::last_os_error());
+            let maps = harness.session.instance_maps();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                maps.record(pin.pidfd()?)?;
+            }
+            Ok(())
+        });
+        let out = body(target);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        calls.join().expect("the storage calls")?;
+        out
+    })
+}
+
+/// Before Linux 7.0 a kernel that interrupts its own code refuses to create
+/// task storage while it is inside another storage call on that CPU.
+fn kernel_refuses_storage_at_times() -> Result<bool> {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
+    let major: u32 = release.split('.').next().unwrap_or_default().parse()?;
+    let modes = std::fs::read_to_string("/sys/kernel/debug/sched/preempt").unwrap_or_default();
+    Ok(major < 7 && modes.contains("(full)"))
+}
+
+/// A process that shares the program's memory, and whose fork got no storage
+/// for the mark, is refused by name at its call, although its parent is a
+/// stranger: it was made as a sibling, or its creator has ended. The program's
+/// own calls go on.
+#[test]
+#[ignore = "privileged: loads BPF, attaches fentry hooks and uprobes"]
+fn privileged_instance_sharer_forked_without_storage_is_refused_by_name() -> Result<()> {
+    const SHARERS: usize = 400;
+    let directory = tempfile::tempdir()?;
+    let provider = compile(directory.path(), true)?;
+    let source = directory.path().join("instance-sharers.c");
+    std::fs::write(
+        &source,
+        include_str!("../../../tests/fixtures/instance-sharers.c"),
+    )?;
+    let driver = directory.path().join("sharers");
+    let built = Command::new("cc")
+        .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o"])
+        .args([&driver, &source])
+        .arg("-ldl")
+        .output()?;
+    ensure!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    // SAFETY: a plain bit set, filled with this thread's own affinity.
+    let cpu = unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        let read = libc::sched_getaffinity(0, size_of_val(&set), &raw mut set);
+        ensure!(read == 0, "{}", std::io::Error::last_os_error());
+        (0..libc::CPU_SETSIZE as usize)
+            .find(|cpu| libc::CPU_ISSET(*cpu, &set))
+            .context("no CPU")?
+    };
+    let (on, count) = (cpu.to_string(), SHARERS.to_string());
+    let mut target = Target::spawn(
+        &driver,
+        &[provider.as_os_str(), on.as_ref(), count.as_ref()],
+        &[],
+    )?;
+    ensure!(target.line(Duration::from_secs(10))? == "READY");
+    let (_view, pins, plan, _key) = pin_and_plan(target.pid(), &provider, &["C_GetSlotInfo"])?;
+    let mut harness =
+        Harness::start_with_scope(&plan, &Scope::System, &pins, BackendSelection::Singles)?;
+    target.command(b'c')?;
+    let before = single_join(&pump_until(&mut harness, &target, 1)?)?;
+
+    let made = with_storage_calls_on(cpu, &harness, &mut target, |target| target.command(b's'))?;
+    ensure!(made == format!("SHARERS {SHARERS}"), "{made}");
+    let shared = pump_until(&mut harness, &target, SHARERS)?;
+    let mut told: BTreeMap<String, u64> = BTreeMap::new();
+    for routed in &shared {
+        *told.entry(format!("{:?}", routed.route)).or_default() += 1;
+    }
+    let noted = harness.session.instance_maps().unmarked_sharers()?;
+    eprintln!("{noted} of {SHARERS} forks got no storage; their calls: {told:?}");
+    // The call itself can meet the same refusal; it is then without an image.
+    ensure!(
+        shared.iter().all(|routed| matches!(
+            routed.route,
+            Route::Unknown(
+                UnknownReason::SharedMm | UnknownReason::InvalidImage | UnknownReason::Unstamped
+            )
+        )),
+        "a sharer was taken for an ordinary process: {told:?}"
+    );
+    let by_name = shared
+        .iter()
+        .filter(|routed| routed.route == Route::Unknown(UnknownReason::SharedMm))
+        .count();
+    ensure!(by_name > SHARERS / 2, "{told:?}");
+    ensure!(
+        noted > 0 || !kernel_refuses_storage_at_times()?,
+        "no fork met the refusal, so nothing was tested"
+    );
+
+    target.command(b'c')?;
+    let after = single_join(&pump_until(&mut harness, &target, 1)?)?;
+    ensure!(after == before, "the sharers ended the program's instance");
+    ensure!(harness.session.instance_maps().sticky()? == 0);
+    Ok(())
+}

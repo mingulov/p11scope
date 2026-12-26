@@ -218,6 +218,12 @@
     },
     {
       "file": "src/attach/instance_tests.rs",
+      "path": "attach::instance_tests::privileged_instance_sharer_forked_without_storage_is_refused_by_name",
+      "reason": "privileged: loads BPF, attaches fentry hooks and uprobes",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/instance_tests.rs",
       "path": "attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins",
       "reason": "privileged: needs a small-state build, run by hand (1-entry INSTANCE_START eviction injection; evicted calls surface Unstamped, sequential calls join); re-deferred to 0.9.0: small-state build lane in CI",
       "cell": "privileged",

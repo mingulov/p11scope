@@ -36,6 +36,8 @@ typedef unsigned long long u64;
 #else
 #define INST_START_ENTRIES 16384U
 #endif
+/* Notes of forked sharers without a mark (UNMARKED_SHARER). */
+#define INST_UNMARKED_SHARERS 4096U
 #ifndef P11SCOPE_INSTANCE_SLOT_BOUND
 #define P11SCOPE_INSTANCE_SLOT_BOUND 512U
 #endif

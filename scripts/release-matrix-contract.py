@@ -56,6 +56,7 @@ DEFAULT_LIB_TESTS = (
     'attach::instance_tests::privileged_instance_pre_attachment_sharer_globalizes',
     'attach::instance_tests::privileged_instance_reload_race_has_zero_false_joins',
     'attach::instance_tests::privileged_instance_routing_separates_reload_sibling_and_mutation',
+    'attach::instance_tests::privileged_instance_sharer_forked_without_storage_is_refused_by_name',
     'attach::instance_tests::privileged_instance_vfork_unmap_globalizes',
     'attach::instance_tests::privileged_instance_zombie_leader_sharer_globalizes',
     'attach::inventory::activation::privileged_tests::privileged_classic_pid_scope_auto_excludes_foreign_and_reused_pid_lp64',

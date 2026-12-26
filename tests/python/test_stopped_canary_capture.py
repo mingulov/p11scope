@@ -2358,6 +2358,7 @@ class MapDumpBoundTests(unittest.TestCase):
             ("ROOT_AFFILIATION", 4, 11, 8, 20),
             ("ROOT_CTL", 4, 11, 64, 326),
             ("PROC_EPOCH", 4, 11, 152, 471),
+            ("UNMARKED_SHARER", 4, 11, 8, 20),
             ("INSTANCE_GEN", 4, 11, 8, 20),
             ("INSTANCE_START", 16, 70, 24, 150),
             ("WATCHED_FILES", 16, 55, 4, 11),

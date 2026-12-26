@@ -62,13 +62,15 @@ struct task_struct___p11inst {
     struct mm_struct___p11inst *mm;
     struct task_struct___p11inst *group_leader;
     unsigned int flags;
+    int tgid;
+    /* The thread-group start time. It names a process whose number is used
+     * again; for I4 PID-scope birth identity it is read at exec only for the
+     * in-kernel admission comparison. */
+    u64 start_boottime;
 #ifdef P11SCOPE_JOURNAL_MARKER
     /* H8-D birth marker: the leader's exec generation, read at exec
      * only. Detailed/journal only, so counter bytes stay identical. */
     u64 self_exec_id;
-    /* I4 PID-scope birth identity: the thread-group start time, read
-     * at exec only for the in-kernel admission comparison. */
-    u64 start_boottime;
 #endif
 } INST_BTF;
 
@@ -95,6 +97,17 @@ struct {
     INST_TYPE(key, int);
     INST_TYPE(value, struct instance_record);
 } PROC_EPOCH INST_SEC(".maps");
+
+/* Forked sharers whose record the kernel refused or whose mark was lost, by
+ * process number, with their start time. Exec takes the note away. A child
+ * that ends without one leaves it behind; the start time keeps it from a later
+ * process with the same number. */
+struct {
+    INST_UINT(type, 1); /* HASH: a full one refuses, it never forgets */
+    INST_UINT(max_entries, INST_UNMARKED_SHARERS);
+    INST_TYPE(key, u32);
+    INST_TYPE(value, u64);
+} UNMARKED_SHARER INST_SEC(".maps");
 
 struct {
     INST_UINT(type, 2);
@@ -246,6 +259,23 @@ static INST_INLINE int inst_set_flags(struct instance_record *rec, u64 bits)
             return 1;
     }
     return 0;
+}
+
+/* Whether the current process was forked into another one's memory and has run
+ * no program of its own since. The record says so, or the note of its fork: the
+ * note is asked with or without a record, because any hook may have made the
+ * record later. Who the parent is does not matter. In doubt, 1. */
+static INST_INLINE int inst_is_sharer(struct task_struct___p11inst *leader,
+                                      struct instance_record *rec)
+{
+    u32 tgid = (u32)(inst_pid_tgid() >> 32);
+    u64 started = 0;
+    u64 *note;
+
+    if (rec && (*(volatile u64 *)&rec->flags & INST_RECORD_SHARED_MM))
+        return 1;
+    note = inst_map_lookup(&UNMARKED_SHARER, &tgid);
+    return note && (INST_READ(started, leader->start_boottime) || *(volatile u64 *)note == started);
 }
 
 /* Index of `slot` in the record, claiming a free cell with CAS 0->slot+1.
@@ -439,8 +469,8 @@ static INST_INLINE int inst_note_vma(u64 vma_addr, int calibrate)
      *   a new user still needs a clone from an existing user, and the only
      *   one is current. A clone that completed before the read is already
      *   counted (and a post-attachment CLONE_VM non-thread child is
-     *   SHARED_MM-marked anyway); a thread created after the read shares
-     *   this same leader record and sees the bump.
+     *   SHARED_MM-marked, or noted, anyway); a thread created after the
+     *   read shares this same leader record and sees the bump.
      * - Kthread borrow (kthread_use_mm/use_mm) takes an mm_count
      *   reference, never mm_users — but it DOES set the borrower's
      *   task->mm to the borrowed mm, so a borrower passes the
@@ -481,7 +511,7 @@ static INST_INLINE int inst_note_vma(u64 vma_addr, int calibrate)
         inst_global(slot, counters);
         return 0;
     }
-    if (*(volatile u64 *)&rec->flags & INST_RECORD_SHARED_MM) {
+    if (inst_is_sharer(leader, rec)) {
         /* A CLONE_VM sharer: its mm is another process's too. */
         inst_count(counters ? &counters->shared : 0);
         inst_global(slot, counters);
@@ -545,12 +575,26 @@ int p11_inst_vma_retcopy(u64 *ctx)
     return inst_note_vma(ret, 0);
 }
 
+static INST_INLINE int inst_note_sharer(struct task_struct___p11inst *child)
+{
+    u64 started = 0;
+    int tgid = 0;
+
+    return !INST_READ(tgid, child->tgid) && !INST_READ(started, child->start_boottime) &&
+           !inst_map_update(&UNMARKED_SHARER, &tgid, &started, 0 /* BPF_ANY */);
+}
+
 /* Fork: a CLONE_VM child that is not a thread shares its parent's mm, so
  * its own mutations must not be localized to its record. A non-exported
  * noinline subprogram of the typed task_newtask root: bpf-linker internalizes
  * it, so the verifier checks it in the caller's context (the child stays a
- * trusted task) while the root's own lowering stays separate. Marking
- * failure raises the fault generation: never an unmarked sharer silently. */
+ * trusted task) while the root's own lowering stays separate.
+ *
+ * The record can fail in ordinary use: before Linux 7.0 the kernel refuses to
+ * create task storage while another task on the same CPU is interrupted inside
+ * a storage call, which full preemption allows; a retry here cannot outlast
+ * that task. UNMARKED_SHARER, an ordinary map, then keeps the mark. Without
+ * either the fault generation rises: never an unmarked sharer silently. */
 __attribute__((noinline)) u32 p11_instance_fork(struct task_struct *child, u64 clone_flags)
 {
     struct instance_record init;
@@ -567,28 +611,32 @@ __attribute__((noinline)) u32 p11_instance_fork(struct task_struct *child, u64 c
     INST_PUT(init.journal_bootstrap, 0);
     INST_PUT(init.flags, INST_RECORD_SHARED_MM);
     rec = child ? inst_storage_get(&PROC_EPOCH, child, &init, 1) : 0;
-    if (!rec || !inst_set_flags(rec, INST_RECORD_SHARED_MM)) {
-        /* An unmarked sharer would localize mutations of another process's
-         * mm to its own record for the rest of its life: no later epoch can
-         * repair that, so routing is disabled for the capture. */
-        inst_sticky(INST_STICKY_FORK_UNMARKED);
-        inst_fault(inst_counters());
+    if (rec && inst_set_flags(rec, INST_RECORD_SHARED_MM))
+        return 1;
+    if (child && inst_note_sharer((struct task_struct___p11inst *)child))
         return 0;
-    }
-    return 1;
+    /* An unmarked sharer would localize mutations of another process's
+     * mm to its own record for the rest of its life: no later epoch can
+     * repair that, so routing is disabled for the capture. */
+    inst_sticky(INST_STICKY_FORK_UNMARKED);
+    inst_fault(inst_counters());
+    return 0;
 }
 
-/* Exec: a new mm. Clear SHARED_MM (a vfork child that exec'd owns its own mm
- * again) and OBSERVER (a new program), and stamp the attach generation for
- * Stage B bootstrap. Never creates a record: absent means epoch 0. */
+/* Exec: a new mm. Clear SHARED_MM and its note (a vfork child that exec'd owns
+ * its own mm again) and OBSERVER (a new program), and stamp the attach
+ * generation for Stage B bootstrap. Never creates a record: absent means
+ * epoch 0. */
 __attribute__((noinline)) u32 p11_instance_exec(void)
 {
     struct task_struct___p11inst *current = inst_current_task();
     struct task_struct___p11inst *leader;
     struct instance_record *rec;
+    u32 tgid = (u32)(inst_pid_tgid() >> 32);
     u32 key = INST_GEN_ATTACH;
     u64 *attach;
 
+    inst_map_delete(&UNMARKED_SHARER, &tgid);
     if (!current)
         return 0;
     leader = current->group_leader;
@@ -614,8 +662,9 @@ __attribute__((noinline)) u32 p11_instance_exec(void)
 
 /* Exit summary: a no-create read of the leader record for the kind-7 exit
  * record, mirroring p11_instance_exec's lookup. Copies the eight slot+1
- * cells and ORs the record flags into the caller's word; absent record,
- * missing task/leader, or null out contributes nothing and returns 0.
+ * cells and ORs the record flags into the caller's word; an absent record
+ * contributes at most the noted SHARED_MM, a missing task/leader or null out
+ * nothing, and all three return 0.
  * Reads kernel VMA/file/mm metadata only, like every hook in this unit. */
 __attribute__((noinline)) u32 p11_instance_exit_summary(struct instance_exit_summary *out)
 {
@@ -635,6 +684,8 @@ __attribute__((noinline)) u32 p11_instance_exit_summary(struct instance_exit_sum
     if (!leader)
         return 0;
     rec = inst_storage_get(&PROC_EPOCH, leader, 0, 0);
+    if (inst_is_sharer(leader, rec))
+        out->flags |= INST_RECORD_SHARED_MM;
     if (!rec)
         return 0;
 #pragma unroll
@@ -847,8 +898,9 @@ latch_fault:
 #endif
 
 /* The continuity stamp for the caller of endpoint `endpoint_slot`; reads
- * only map cells and the caller's record. Inlined into the two helpers so no
- * call chain grows below the probes' frames. */
+ * only map cells and the caller's record, except that it stores a mark that
+ * the fork could only note. Inlined into the two helpers so no call chain grows
+ * below the probes' frames. */
 static INST_INLINE u32 inst_stamp(u32 endpoint_slot, struct instance_stamp *out)
 {
     struct task_struct___p11inst *current;
@@ -905,6 +957,16 @@ static INST_INLINE u32 inst_stamp(u32 endpoint_slot, struct instance_stamp *out)
         return 1;
     }
     rec = inst_storage_get(&PROC_EPOCH, leader, 0, 0);
+    if (inst_is_sharer(leader, rec)) {
+        /* The stamp says so whatever the record holds. The record gets the
+         * mark too, for a scan of this process; if that fails, the next call
+         * tries again. */
+        out->flags |= INST_STAMP_SHARED_MM;
+        if (!rec)
+            rec = inst_storage_get(&PROC_EPOCH, leader, 0, 1 /* F_CREATE */);
+        if (rec)
+            inst_set_flags(rec, INST_RECORD_SHARED_MM);
+    }
     if (!rec)
         return 1; /* never mutated a watched file: local epoch 0 */
     flags = *(volatile u64 *)&rec->flags & INST_RECORD_FLAG_MASK;

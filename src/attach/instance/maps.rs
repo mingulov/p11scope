@@ -49,6 +49,17 @@ impl InstanceMaps<'_> {
         proc_record(self.ebpf, pidfd)
     }
 
+    /// Forks of sharers whose mark went into a note instead of the record.
+    #[cfg(test)]
+    pub(crate) fn unmarked_sharers(&self) -> Result<usize> {
+        let map: aya::maps::HashMap<&MapData, u32, u64> = aya::maps::HashMap::try_from(
+            self.ebpf
+                .map(map_key!("UNMARKED_SHARER"))
+                .context("UNMARKED_SHARER map")?,
+        )?;
+        Ok(map.keys().collect::<Result<Vec<_>, _>>()?.len())
+    }
+
     /// The Detailed-only admission control row (`JOURNAL_MARKER_CTL[0]`):
     /// spent permits plus the failed latch. Userspace never writes it.
     /// Live read (UNRUN); the birth observation pulls it through the

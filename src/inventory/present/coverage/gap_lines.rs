@@ -110,21 +110,11 @@ pub(in crate::inventory_present) fn gap_line_with_head(
     format!("{head}{kept_full}...{tail}")
 }
 
-/// The neutral successor spelling of
-/// [`crate::discovery::scan::REPLACED_PROVIDER_REASON`] (the wording
-/// lane owns the constant): `present` matches it verbatim so the text
-/// disclosure below works on either side of the constant change.
-pub(in crate::inventory_present) const REPLACED_FILE_REASON_NEXT: &str =
-    "replaced on disk while running; not examined, calls not counted";
-
 /// True for a gap naming a running copy whose file was replaced on
-/// disk while it runs: the live replaced-provider reason or its
-/// neutral successor. The pre-wording spelling has no producer once
-/// the constant change lands, so no test pins it; then both arms
-/// coincide and the second may fold into the first.
+/// disk while it runs: the live replaced-provider reason, owned by
+/// the wording lane ([`crate::discovery::scan::REPLACED_PROVIDER_REASON`]).
 pub(in crate::inventory_present) fn is_replaced_file_gap(reason: &str) -> bool {
     reason == crate::discovery::scan::REPLACED_PROVIDER_REASON
-        || reason == REPLACED_FILE_REASON_NEXT
 }
 
 /// Not-counted notices listed before the block folds: one per

@@ -28,16 +28,6 @@ macro_rules! eprintln {
     }};
 }
 
-#[cfg(not(test))]
-#[allow(unused_macros)]
-macro_rules! eprint {
-    ($($arg:tt)*) => {{
-        #[allow(clippy::useless_format)]
-        let text = format!($($arg)*);
-        let _ = $crate::sink::try_stderr_text(&text);
-    }};
-}
-
 /// Best-effort bounded stderr for a scan progress line. Formatting and
 /// argument evaluation stay inside the enabled branch: verbose-only,
 /// and off while the dashboard owns the terminal (see

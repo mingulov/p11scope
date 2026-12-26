@@ -234,7 +234,7 @@ impl KnownKeyIndex {
             }
             match checks.mapped_identity(object) {
                 Ok(mapped) => {
-                    if mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(*key)) {
+                    if mapped.key_is_identity(*key) {
                         index.identity_keys.insert(*key);
                     }
                     if mapped.is_overlay_or_unproven() {
@@ -294,7 +294,7 @@ impl KnownKeyIndex {
             }
             match &mapped {
                 Ok(mapped) => {
-                    if mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key)) {
+                    if mapped.key_is_identity(key) {
                         index.identity_keys.insert(key);
                     }
                     if mapped.is_overlay_or_unproven() {

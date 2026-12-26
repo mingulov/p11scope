@@ -62,8 +62,9 @@ pub(in crate::discovery::scan) fn decode_candidate(
             raw_path,
             ..
         } => {
-            deleted_owner = (inode != 0 && raw_path.ends_with(b" (deleted)"))
-                .then_some((device, inode, raw_path));
+            deleted_owner = (inode != 0
+                && scopekit_procfs::maps::deleted_name(&raw_path).is_some())
+            .then_some((device, inode, raw_path));
             Some((device, inode, file_offset))
         }
         _ => None,

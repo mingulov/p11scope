@@ -148,7 +148,7 @@ impl ResumeCursor {
                         self.fresh.insert(*task);
                     }
                 }
-                MemberOutcome::Unattempted => {
+                MemberOutcome::Unattempted | MemberOutcome::Unreadable => {
                     // Stays never-attempted: out of every tier, so the
                     // next pass retries it before any retried member.
                     self.examined.remove(task);

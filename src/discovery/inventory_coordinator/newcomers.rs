@@ -530,7 +530,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 Some(true) => {
                     turns.push(task);
                     // It could not be read: that was its turn.
-                    if outcome == MemberOutcome::Unattempted {
+                    if matches!(
+                        outcome,
+                        MemberOutcome::Unattempted | MemberOutcome::Unreadable
+                    ) {
                         outcome = MemberOutcome::Examined;
                     }
                 }

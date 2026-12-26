@@ -107,6 +107,9 @@ versioned separately and are opaque, exact dispatch keys.
 - A report whose every process was covered, though there were more than one
   pass scans, listed `attribution complete` among the gaps. It is now a note of
   the kind `attribution_complete`.
+- `inventory --system` with many processes that it may not read could leave
+  programs with a library unscanned. A process that could not be read no longer
+  goes before them.
 - `inventory --cgroup` could go on saying that no complete walk of the cgroup
   followed one that was cut short, although later walks were complete.
 - `inventory --cgroup` counted no library in a pass in which one library's

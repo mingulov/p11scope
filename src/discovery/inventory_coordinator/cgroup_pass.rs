@@ -707,6 +707,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if matches!(process.status, MemberStatus::MapsMatched) {
             return MemberOutcome::Examined;
         }
+        if matches!(process.status, MemberStatus::Unreadable { .. })
+            && process.work_disposition == MemberWorkDisposition::NoBudgetStop
+        {
+            return MemberOutcome::Unreadable;
+        }
         if !matches!(process.status, MemberStatus::Scanned) {
             return MemberOutcome::Unattempted;
         }

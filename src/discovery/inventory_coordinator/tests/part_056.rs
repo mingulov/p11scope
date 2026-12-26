@@ -309,3 +309,46 @@ fn a_program_scanned_before_is_never_overdue() {
     }
     assert_eq!(scanned.len(), 3);
 }
+
+/// `--system`: processes that can never be read fill the scan limit.
+#[test]
+fn processes_that_cannot_be_read_do_not_displace_those_that_can() {
+    use crate::discovery::engine::{ScanPreference, select_scan_candidates};
+    use crate::discovery::scan_pass::{MemberOutcome, ResumeCursor};
+    use scopekit_procfs::maps::{Device, MapEntry};
+    let provider = |pid: u32| {
+        let entry = MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode: u64::from(pid),
+            raw_path: Some(format!("/opt/p11-{pid}.so").into_bytes()),
+        };
+        (pid, vec![entry])
+    };
+    let mut cursor = ResumeCursor::default();
+    let mut sweep: Vec<_> = (1..=2).map(provider).collect();
+    sweep.extend((10..=14).map(|pid| (pid, Vec::new())));
+    let mut passes = Vec::new();
+    for _ in 0..12 {
+        let tiers = cursor.tiers_for_selection(|_| Some(1));
+        let selected = select_scan_candidates(&sweep, 3, ScanPreference::Tiers(&tiers));
+        let outcomes: Vec<_> = (sweep.iter())
+            .map(|(pid, _)| match (selected.contains(pid), *pid < 10) {
+                (true, true) => ((*pid, Some(1)), MemberOutcome::Decoded, 1),
+                (true, false) => ((*pid, None), MemberOutcome::Unreadable, 0),
+                (false, _) => ((*pid, None), MemberOutcome::Unattempted, 0),
+            })
+            .collect();
+        cursor.note_member_outcomes(&outcomes);
+        passes.push(selected);
+    }
+    assert!(
+        passes[6..]
+            .iter()
+            .all(|pass| pass.contains(&1) && pass.contains(&2)),
+        "{passes:?}"
+    );
+}

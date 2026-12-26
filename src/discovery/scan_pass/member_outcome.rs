@@ -27,9 +27,13 @@ pub(crate) enum MemberOutcome {
     /// Its own scan was cut short by a non-budget truncation (mapping
     /// race, replaced file): stays fresh without accruing.
     CutShortOther,
-    /// Not attempted this pass (unavailable, unreadable, exited,
-    /// not selected): stays fresh without accruing.
+    /// Not attempted this pass (unavailable, exited, not selected): stays
+    /// fresh without accruing.
     Unattempted,
+    /// Selected, but nothing of it could be read. Stays fresh like
+    /// [`Self::Unattempted`], but it got its try: its later waits do not put
+    /// it before the processes that can be scanned.
+    Unreadable,
 }
 
 impl MemberOutcome {

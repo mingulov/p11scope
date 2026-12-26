@@ -717,37 +717,5 @@ pub(super) fn render_gaps(out: &mut String, title: &str, gaps: &[PidGap], verbos
 pub(super) fn render_excluded(out: &mut String, catalog: &Catalog) {
     let (excluded, unmatched) =
         crate::render::aggregate_excluded(&catalog.excluded, &catalog.exclude_inputs);
-    if !excluded.is_empty() {
-        if excluded.len() == 1 {
-            let _ = writeln!(out, "Excluded by you (1 file):");
-        } else {
-            let _ = writeln!(out, "Excluded by you ({} files):", excluded.len());
-        }
-        for item in &excluded {
-            let processes = if item.processes == 1 {
-                "1 process mapped it".to_string()
-            } else {
-                format!("{} processes mapped it", item.processes)
-            };
-            let _ = writeln!(
-                out,
-                "  {}: excluded by you (device {} inode {}, {processes}); calls into this file were not observed",
-                crate::render::escape_controls(&item.path),
-                item.dev,
-                item.ino,
-            );
-        }
-    }
-    if !unmatched.is_empty() {
-        let _ = writeln!(
-            out,
-            "Unmatched exclusions ({}): {}",
-            unmatched.len(),
-            unmatched
-                .iter()
-                .map(|input| crate::render::escape_controls(input))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
+    out.push_str(&crate::render::left_out_lines(&excluded, &unmatched, &[]));
 }

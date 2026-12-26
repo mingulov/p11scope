@@ -45,6 +45,63 @@ pub(crate) fn aggregate_excluded(
         .collect();
     (excluded, unmatched)
 }
+
+/// The operator's own exclusions, echoed at every verbosity: an
+/// exclusion changes what the coverage above means, so it is never
+/// silent — not even under `--quiet`. One owner for every text view
+/// (pid and system inspect, inventory, capture verdicts); JSON keeps
+/// the raw rows. `unmatched_modules` carries inventory's extra
+/// `--module` line; other views pass an empty slice.
+pub(crate) fn left_out_lines(
+    excluded: &[ExcludedOut],
+    unmatched_excludes: &[String],
+    unmatched_modules: &[String],
+) -> String {
+    let mut out = String::new();
+    if !excluded.is_empty() {
+        if excluded.len() == 1 {
+            out.push_str("Excluded by you (1 file):\n");
+        } else {
+            out.push_str(&format!("Excluded by you ({} files):\n", excluded.len()));
+        }
+        for item in excluded {
+            let processes = if item.processes == 1 {
+                "1 process mapped it".to_string()
+            } else {
+                format!("{} processes mapped it", item.processes)
+            };
+            out.push_str(&format!(
+                "  {}: excluded by you (device {} inode {}, {processes}); calls into this file were not observed\n",
+                crate::render::escape_controls(&item.path),
+                item.dev,
+                item.ino,
+            ));
+        }
+    }
+    if !unmatched_excludes.is_empty() {
+        out.push_str(&format!(
+            "Unmatched exclusions ({}): {}\n",
+            unmatched_excludes.len(),
+            unmatched_excludes
+                .iter()
+                .map(|input| crate::render::escape_controls(input))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if !unmatched_modules.is_empty() {
+        out.push_str(&format!(
+            "Unmatched --module inputs ({}): {}\n",
+            unmatched_modules.len(),
+            unmatched_modules
+                .iter()
+                .map(|input| crate::render::escape_controls(input))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    out
+}
 /// Match `--module` inputs against discovered modules at evidence
 /// assembly, mirroring the scan-time narrowing: a verbatim target-view
 /// path match counts even when the observer cannot open the input (the

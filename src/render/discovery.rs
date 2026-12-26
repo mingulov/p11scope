@@ -12,7 +12,7 @@ pub(crate) use exit_rescan::{
     EXIT_RESCAN_PUBLIC_REASON, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
 };
 pub use exit_rescan::{ExitRescanEntry, ExitRescanEvidence};
-pub(crate) use matching::{aggregate_excluded, match_module_inputs};
+pub(crate) use matching::{aggregate_excluded, left_out_lines, match_module_inputs};
 /// Which live-discovery strategy each exact bound context used (design §9.2).
 /// Only `debug_state_every_hit` leaves no completeness gap.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]

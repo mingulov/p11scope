@@ -193,39 +193,7 @@ fn render_text_with_application(
         };
         render_folded_skips(&mut out, &skips);
     }
-    if !excluded.is_empty() {
-        if excluded.len() == 1 {
-            let _ = writeln!(out, "Excluded by you (1 file):");
-        } else {
-            let _ = writeln!(out, "Excluded by you ({} files):", excluded.len());
-        }
-        for item in excluded {
-            let processes = if item.processes == 1 {
-                "1 process mapped it".to_string()
-            } else {
-                format!("{} processes mapped it", item.processes)
-            };
-            let _ = writeln!(
-                out,
-                "  {}: excluded by you (device {} inode {}, {processes}); calls into this file were not observed",
-                crate::render::escape_controls(&item.path),
-                item.dev,
-                item.ino,
-            );
-        }
-    }
-    if !unmatched.is_empty() {
-        let _ = writeln!(
-            out,
-            "Unmatched exclusions ({}): {}",
-            unmatched.len(),
-            unmatched
-                .iter()
-                .map(|input| crate::render::escape_controls(input))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
+    out.push_str(&crate::render::left_out_lines(excluded, unmatched, &[]));
     render_coverage(&mut out, outcome);
     if verbosity == crate::cli::TextVerbosity::Concise {
         let _ = writeln!(out, "{}", crate::cli::VERBOSE_HINT);
@@ -399,7 +367,9 @@ fn pin_for_module<'a>(
 }
 
 /// One `interface` line of a module's listing; `table` is the version of the
-/// table it points at, when that table was read.
+/// table it points at, when that table was read. Names print as they are,
+/// like every other text view: only control characters are rewritten, by
+/// the one [`crate::render::escape_controls`] rule — never as codes.
 pub(crate) fn interface_line(interface: &ScannedInterface, table: Option<(u8, u8)>) -> String {
     let name = interface
         .name_lossy
@@ -409,7 +379,7 @@ pub(crate) fn interface_line(interface: &ScannedInterface, table: Option<(u8, u8
             "unreadable" => "(unreadable)",
             _ => "(unknown)",
         });
-    let name = name.escape_default();
+    let name = crate::render::escape_controls(name);
     let target = table.map_or("-".to_string(), |(major, minor)| format!("{major}.{minor}"));
     format!(
         "interface  [{}] \"{name}\"  flags {:#x}  -> table {target}",

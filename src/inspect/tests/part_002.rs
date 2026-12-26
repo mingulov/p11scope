@@ -480,6 +480,26 @@ fn concise_module_without_tables_reads_unscanned() {
 
 /// F6: a `known_prefix` walk (newer functions unknown) downgrades
 /// coverage to partial, even with no skips.
+/// 2.39: an interface name with a non-ASCII letter prints as it is,
+/// like every other text view — never as escape codes.
+#[test]
+fn interface_line_prints_non_ascii_names_as_they_are() {
+    let interface = crate::discovery::scan::ScannedInterface {
+        index: 0,
+        name_class: "exact_standard",
+        name_lossy: Some("PKCS Paiement Sécurisé".into()),
+        name_private: None,
+        flags: 0,
+        table: Some(0),
+    };
+    let line = interface_line(&interface, Some((2, 40)));
+    assert!(
+        line.contains("PKCS Paiement Sécurisé"),
+        "non-ASCII names print as themselves: {line}"
+    );
+    assert!(!line.contains("\\u{"), "{line}");
+}
+
 #[test]
 fn pid_inspect_partial_walk_downgrades_coverage_to_partial() {
     let mut outcome = sample();

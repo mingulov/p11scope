@@ -150,50 +150,9 @@ pub(in crate::inventory_present) fn render_excluded_lines(
     unmatched_excludes: &[String],
     unmatched_modules: &[String],
 ) {
-    use std::fmt::Write as _;
-    if !excluded_modules.is_empty() {
-        if excluded_modules.len() == 1 {
-            let _ = writeln!(out, "Excluded by you (1 file):");
-        } else {
-            let _ = writeln!(out, "Excluded by you ({} files):", excluded_modules.len());
-        }
-        for excluded in excluded_modules {
-            let processes = if excluded.processes == 1 {
-                "1 process mapped it".to_string()
-            } else {
-                format!("{} processes mapped it", excluded.processes)
-            };
-            let _ = writeln!(
-                out,
-                "  {}: excluded by you (device {} inode {}, {processes}); calls into this file were not observed",
-                escape_controls(&excluded.path),
-                excluded.dev,
-                excluded.ino,
-            );
-        }
-    }
-    if !unmatched_excludes.is_empty() {
-        let _ = writeln!(
-            out,
-            "Unmatched exclusions ({}): {}",
-            unmatched_excludes.len(),
-            unmatched_excludes
-                .iter()
-                .map(|input| escape_controls(input))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-    if !unmatched_modules.is_empty() {
-        let _ = writeln!(
-            out,
-            "Unmatched --module inputs ({}): {}",
-            unmatched_modules.len(),
-            unmatched_modules
-                .iter()
-                .map(|input| escape_controls(input))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
+    out.push_str(&crate::render::left_out_lines(
+        excluded_modules,
+        unmatched_excludes,
+        unmatched_modules,
+    ));
 }

@@ -273,41 +273,11 @@ pub(in crate::render) fn module_gap_lines(ev: &Evidence) -> String {
 /// matched nothing. A declared choice, not a loss — calls into excluded
 /// files were not observed, and the rest of the capture can still be exact.
 pub(in crate::render) fn excluded_lines(ev: &Evidence) -> String {
-    let mut out = String::new();
-    let total = ev.discovery.excluded_modules.len();
-    if total > 0 {
-        if total == 1 {
-            out.push_str("Excluded by you (1 file):\n");
-        } else {
-            out.push_str(&format!("Excluded by you ({total} files):\n"));
-        }
-        for excluded in &ev.discovery.excluded_modules {
-            let processes = if excluded.processes == 1 {
-                "1 process mapped it".to_string()
-            } else {
-                format!("{} processes mapped it", excluded.processes)
-            };
-            out.push_str(&format!(
-                "  {}: excluded by you (device {} inode {}, {processes}); calls into this file were not observed\n",
-                escape_controls(&excluded.path),
-                excluded.dev,
-                excluded.ino,
-            ));
-        }
-    }
-    if !ev.discovery.unmatched_excludes.is_empty() {
-        out.push_str(&format!(
-            "Unmatched exclusions ({}): {}\n",
-            ev.discovery.unmatched_excludes.len(),
-            ev.discovery
-                .unmatched_excludes
-                .iter()
-                .map(|input| escape_controls(input))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    out
+    super::super::left_out_lines(
+        &ev.discovery.excluded_modules,
+        &ev.discovery.unmatched_excludes,
+        &[],
+    )
 }
 
 /// One named gap line's body: the status, the planner's reason, and what

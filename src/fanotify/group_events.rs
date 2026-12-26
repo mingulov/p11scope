@@ -195,10 +195,14 @@ pub(super) fn arm_with_bound<T: Send + 'static>(
     let dup = group.try_clone().ok();
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_helper = Arc::clone(&cancel);
-    let pass = run_with_bound("p11scope-learn-mark", LEARN_WORKER_BOUND, move || {
-        let outcome = mark(&group, &cancel_helper);
-        (group, outcome)
-    });
+    let pass = run_with_bound(
+        "p11scope-learn-mark",
+        time_limit(LEARN_WORKER_BOUND),
+        move || {
+            let outcome = mark(&group, &cancel_helper);
+            (group, outcome)
+        },
+    );
     let Some(result) = pass else {
         cancel.store(true, Ordering::Release);
         if let Some(dup) = dup {

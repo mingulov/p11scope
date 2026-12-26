@@ -64,6 +64,33 @@ const LEARN_CHANNEL_DEPTH: usize = 64;
 /// overflow/unavailable gap.
 const LEARN_WORKER_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The bound that applies here. In a test no such time limit runs out: on a
+/// busy machine learning would be given up, or a loss counted, where the test
+/// expects neither. A test of a limit asks for the real ones.
+fn time_limit(product: std::time::Duration) -> std::time::Duration {
+    #[cfg(test)]
+    if !real_time_limits::are_on() {
+        return std::time::Duration::from_secs(600);
+    }
+    product
+}
+
+/// For a test of [`time_limit`]: its own thread then has the product's limits.
+#[cfg(test)]
+mod real_time_limits {
+    thread_local! {
+        static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn are_on() -> bool {
+        ON.get()
+    }
+
+    pub(super) fn ask() {
+        ON.set(true);
+    }
+}
+
 /// Runs `work` on a named helper thread, waiting at most `bound` for
 /// it: `Some` when it finishes in time, `None` on timeout (the helper
 /// handle is dropped, which detaches the thread, so it finishes on

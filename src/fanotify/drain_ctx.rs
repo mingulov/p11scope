@@ -67,6 +67,18 @@ pub(super) struct LearnShutdownState {
     pub(super) loss_other: std::sync::atomic::AtomicU64,
     pub(super) final_stats: std::sync::Mutex<DrainStats>,
     pub(super) unexpected_exit_filed: AtomicBool,
+    /// [`FINAL_DRAIN_BOUND`] as it applies to the thread that made this state:
+    /// the drain runs on another one.
+    pub(super) final_drain_bound: FinalDrainBound,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FinalDrainBound(std::time::Duration);
+
+impl Default for FinalDrainBound {
+    fn default() -> Self {
+        Self(time_limit(FINAL_DRAIN_BOUND))
+    }
 }
 
 impl LearnShutdownState {
@@ -148,8 +160,9 @@ pub(super) const FINAL_DRAIN_BOUND: std::time::Duration = std::time::Duration::f
 /// tests) or the lock is poisoned.
 pub(super) fn tail_deadline_from(state: &LearnShutdownState) -> std::time::Instant {
     let stop = state.stop.lock().ok().and_then(|guard| *guard);
-    stop.map(|at| at + FINAL_DRAIN_BOUND)
-        .unwrap_or_else(|| crate::clock::now() + FINAL_DRAIN_BOUND)
+    let bound = state.final_drain_bound.0;
+    stop.map(|at| at + bound)
+        .unwrap_or_else(|| crate::clock::now() + bound)
 }
 
 /// Drain counters for the periodic `-v` telemetry line: counts only,

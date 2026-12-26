@@ -255,7 +255,7 @@ impl FileLearner {
             // A panic breaks the channel (the sender drops unsent), so
             // a disconnect also means the thread is gone and the join
             // below reaps it without blocking.
-            let deadline = crate::clock::now() + LEARN_WORKER_BOUND;
+            let deadline = crate::clock::now() + time_limit(LEARN_WORKER_BOUND);
             let exited = loop {
                 pump();
                 let now = crate::clock::now();

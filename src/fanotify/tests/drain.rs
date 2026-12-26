@@ -427,6 +427,7 @@ fn learn_pidfd_info_parses_reuse_immune_handle() {
 /// twin exits promptly with no loss.
 #[test]
 fn learn_bounded_join_detaches_blocked_drain() {
+    super::real_time_limits::ask();
     let state = std::sync::Arc::new(super::LearnShutdownState::default());
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || {
@@ -556,6 +557,7 @@ fn learn_arming_timeout_detaches_the_helper() {
 #[test]
 #[ignore = "needs CAP_SYS_ADMIN fanotify group"]
 fn learn_live_arming_timeout_flushes_marks_and_closes_dup() {
+    super::real_time_limits::ask();
     use std::os::unix::io::AsRawFd;
     use std::sync::atomic::{AtomicBool, Ordering};
     let dir = tempfile::tempdir().unwrap();
@@ -638,6 +640,7 @@ fn learn_live_arming_timeout_flushes_marks_and_closes_dup() {
 /// timeout still reports loss for the overflow gap.
 #[test]
 fn learn_bounded_join_detaches_the_drain_thread() {
+    super::real_time_limits::ask();
     let (id_tx, id_rx) = std::sync::mpsc::channel::<usize>();
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
     let state = std::sync::Arc::new(super::LearnShutdownState::default());
@@ -678,6 +681,7 @@ fn learn_bounded_join_detaches_the_drain_thread() {
 #[test]
 fn learn_blocked_send_marks_lost_tail_at_shutdown() {
     use std::sync::atomic::Ordering;
+    super::real_time_limits::ask();
     let (tx, _rx) = std::sync::mpsc::sync_channel::<super::LearnMsg>(0);
     let state = std::sync::Arc::new(super::LearnShutdownState::default());
     // Rendezvous channel with no receiver progress: the first send
@@ -713,6 +717,7 @@ fn learn_blocked_send_marks_lost_tail_at_shutdown() {
 #[test]
 fn learn_tail_deadline_anchors_to_the_stop_instant() {
     use std::os::unix::io::FromRawFd;
+    super::real_time_limits::ask();
     // SAFETY: libc pipe into a live array; checked before use.
     let fds = crate::test_support::cloexec_pipe();
     // SAFETY: fresh owned fds from the pipe above.

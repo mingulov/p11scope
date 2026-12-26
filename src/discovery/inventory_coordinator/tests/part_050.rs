@@ -6,7 +6,7 @@
 /// exhaustion verdict exactly once.
 #[test]
 fn walk_bound_terminal_history_has_no_stale_progress_and_single_verdicts() {
-    const WALK_UNITS: usize = 8000;
+    const WALK_UNITS: usize = 7800;
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
     let mut state = CgroupWalkState::default();
     let mut unfinished_first = false;

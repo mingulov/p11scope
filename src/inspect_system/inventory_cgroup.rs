@@ -24,7 +24,7 @@ pub(crate) use scoped_collect::{capped_member_selection, charged_census_over_cap
 
 // Private processing/custody ceilings, not a release qualification envelope.
 const PROCESS_PIN_LIMIT: usize = 128;
-const DEFAULT_DEEP_SCAN_LIMIT: usize = 32;
+pub(crate) const DEFAULT_DEEP_SCAN_LIMIT: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScopedCollectionOutcome {
@@ -127,6 +127,8 @@ impl CgroupJobFence {
 /// checkpoints and publication. It is never renewed inside a transaction.
 #[derive(Clone)]
 pub(crate) struct SharedCollectionWork {
+    /// The work units this pass may use.
+    limit: usize,
     budget: Arc<Mutex<CgroupWalkBudget>>,
     control: CollectionControl,
     fence: CgroupJobFence,
@@ -141,6 +143,7 @@ pub(crate) struct SharedCollectionWork {
 impl SharedCollectionWork {
     fn new(limits: CgroupWalkLimits, control: CollectionControl, fence: CgroupJobFence) -> Self {
         Self {
+            limit: limits.work_units,
             budget: Arc::new(Mutex::new(CgroupWalkBudget::new(limits))),
             control,
             fence,
@@ -398,6 +401,18 @@ impl CgroupCollection {
     pub(crate) fn issued_by(&self, fence: &CgroupFence) -> bool {
         self.work.fence.issued_by(fence)
     }
+    /// The pass ran into the end of its work allowance.
+    pub(crate) fn out_of_work(&self) -> bool {
+        matches!(
+            self.work.stopped(),
+            Some(CollectionOutcome::Incomplete(CgroupIncomplete::WorkLimit))
+        )
+    }
+    /// The part of the work allowance used, and the whole of it.
+    pub(crate) fn work_used(&self) -> (usize, usize) {
+        let budget = self.work.budget.lock().unwrap();
+        (budget.used.units, self.work.limit)
+    }
     /// The members this pass took for a deep scan.
     pub(crate) fn taken(&self) -> BTreeSet<u32> {
         self.collection
@@ -573,7 +588,6 @@ impl CgroupCollection {
         ) {
             return false;
         }
-        let mut entries = 0usize;
         for member in &collection.members {
             if !self.work.charge(
                 member
@@ -603,7 +617,6 @@ impl CgroupCollection {
                     {
                         return false;
                     }
-                    entries = entries.saturating_add(table.entries.len());
                 }
             }
         }
@@ -626,7 +639,6 @@ impl CgroupCollection {
             {
                 return false;
             }
-            entries = entries.saturating_add(functions);
         }
         let modules = bound
             .reconciled
@@ -643,10 +655,11 @@ impl CgroupCollection {
             }
             pins = pins.saturating_add(1);
         }
+        // Each table entry was charged above, once, which is what lowering
+        // does with it; only the pins are compared with one another.
         self.work.charge(
-            entries
-                .saturating_mul(modules.saturating_add(1))
-                .saturating_mul(8)
+            modules
+                .saturating_mul(16)
                 .saturating_add(pins.saturating_mul(pins).saturating_mul(4))
                 .saturating_add(
                     collection

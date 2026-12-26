@@ -1,13 +1,14 @@
 
 /// A cgroup of programs that each load their own copy of one library, read
-/// with a deep scan of one process per pass.
+/// with a deep scan of one process per pass unless the test says otherwise.
 struct OwnCopies {
     dir: tempfile::TempDir,
-    provider: PathBuf,
     copies: Vec<PathBuf>,
     children: Vec<crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild>,
     coordinator: InventoryCoordinator<OsProcessSource>,
     walk: CgroupWalkState,
+    scan_limit: usize,
+    work_units: usize,
 }
 
 impl OwnCopies {
@@ -40,11 +41,12 @@ impl OwnCopies {
             .collect();
         let scene = Self {
             dir,
-            provider,
             copies,
             children,
             coordinator,
             walk: CgroupWalkState::default(),
+            scan_limit: 1,
+            work_units: CgroupWalkLimits::default().work_units,
         };
         scene.list(0..programs);
         scene
@@ -66,9 +68,12 @@ impl OwnCopies {
             .coordinator
             .cgroup_collector(
                 std::mem::take(&mut self.walk),
-                CgroupWalkLimits::default(),
+                CgroupWalkLimits {
+                    work_units: self.work_units,
+                    ..CgroupWalkLimits::default()
+                },
                 CollectionControl::new(None),
-                Some(1),
+                Some(self.scan_limit),
                 scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
@@ -158,3 +163,28 @@ fn processes_that_come_and_go_do_not_start_the_cgroup_round_again() {
     scene.pass();
     assert_eq!(scene.hooked(), [0, 1, 2]);
 }
+
+#[test]
+fn the_libraries_of_sixty_programs_fit_the_allowance_of_one_cgroup_pass() {
+    let mut scene = OwnCopies::new(60);
+    scene.scan_limit = 128;
+    scene.pass();
+    assert_eq!(scene.hooked().len(), 60);
+}
+
+#[test]
+fn a_cgroup_pass_short_of_work_counts_a_part_and_goes_on() {
+    let mut scene = OwnCopies::new(6);
+    scene.scan_limit = 128;
+    scene.work_units = TOO_FEW_FOR_SIX;
+    let mut counted = Vec::new();
+    for _ in 0..8 {
+        scene.pass();
+        counted.push(scene.hooked().len());
+    }
+    assert_eq!(counted[0], 0, "six do not fit: {counted:?}");
+    assert!((1..6).contains(&counted[1]), "a part fits: {counted:?}");
+    assert_eq!(counted[7], 6, "{counted:?}");
+}
+
+const TOO_FEW_FOR_SIX: usize = 1 << 16;

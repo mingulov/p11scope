@@ -83,6 +83,10 @@ versioned separately and are opaque, exact dispatch keys.
   the counters failed too, wrote a report with no function rows that did not
   say the counts are unknown. The report now has `snapshot_failure`
   and names it as a cause, in the JSON and in the coverage line.
+- `inventory --cgroup` over some tens of containers, each with its own copy
+  of a library, could count none and report that the work allowance was used
+  up. The allowance is now charged for the work that is done, and a pass that
+  still runs out takes fewer processes next time.
 - `inventory --cgroup` with more processes than `--max-scan-pids` read the
   same processes in every pass, so libraries of the others were never
   counted, while the report said `attribution complete`. Each pass now takes

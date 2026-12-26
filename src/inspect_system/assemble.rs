@@ -455,16 +455,21 @@ pub(super) fn assemble(
         .refused_modules_typed()
         .map(|(object, skipped, kind)| (object, (skipped, kind)))
         .collect();
+    // One pass over the slots, not one per module.
+    let mut endpoints = BTreeMap::new();
+    for slot in plan.slots.iter().filter(|slot| plan.is_active(slot.index)) {
+        for (index, id) in slot.module_ids.iter().enumerate() {
+            if !slot.module_ids[..index].contains(id) {
+                *endpoints.entry(*id).or_insert(0usize) += 1;
+            }
+        }
+    }
     let admitted: BTreeMap<PinnedObjectId, usize> = plan
         .modules
         .iter()
         .map(|module| {
-            let endpoints = plan
-                .slots
-                .iter()
-                .filter(|slot| plan.is_active(slot.index) && slot.module_ids.contains(&module.id))
-                .count();
-            (module.object, endpoints)
+            let count = endpoints.get(&module.id).copied().unwrap_or(0);
+            (module.object, count)
         })
         .collect();
 

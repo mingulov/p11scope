@@ -477,6 +477,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 _ => None,
             };
+            self.cgroup_pass.note_work(
+                taken.len(),
+                collection.out_of_work(),
+                collection.work_used(),
+            );
             // A pass that could not hook looked at nobody: the same members
             // are taken again.
             self.cgroup_pass.publishing(if absorbed.is_some() {

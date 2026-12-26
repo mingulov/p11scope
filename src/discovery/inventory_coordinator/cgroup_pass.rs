@@ -32,6 +32,9 @@ owned_state! {
         /// The members the pass being published took, until its members are
         /// recorded. Set for the cgroup scope only.
         taken: Option<BTreeSet<u32>>,
+        /// How many members a pass takes, when fewer than asked for: set
+        /// after a pass that ran out of work allowance.
+        share: Option<usize>,
         /// Last valid scan-progress summary while the carried bundle is out
         /// with the worker: the completed pass stashes it as it takes the
         /// bundle back, and collecting the next job stashes the same
@@ -53,6 +56,7 @@ impl CgroupPass {
             walk_incomplete_passes: 0,
             looked: BTreeSet::new(),
             taken: None,
+            share: None,
             last_scan_progress: None,
         }
     }
@@ -72,6 +76,26 @@ impl CgroupPass {
 
     pub(crate) fn publishing(&mut self, taken: BTreeSet<u32>) {
         self.taken = Some(taken);
+    }
+
+    /// The deep-scan limit of the next pass, given the one asked for.
+    fn share_of(&self, asked: Option<usize>) -> Option<usize> {
+        let Some(share) = self.share else {
+            return asked;
+        };
+        let asked =
+            asked.unwrap_or(crate::inspect_system::inventory_cgroup::DEFAULT_DEEP_SCAN_LIMIT);
+        Some(asked.min(share))
+    }
+
+    /// A pass that ran out of work allowance took `taken` members: the next
+    /// one does a part of that. With room to spare the part grows again.
+    pub(crate) fn note_work(&mut self, taken: usize, out_of_work: bool, used: (usize, usize)) {
+        if out_of_work {
+            self.share = Some((taken / 2).max(1));
+        } else if used.0 < used.1 / 2 {
+            self.share = self.share.map(|share| share.saturating_mul(2));
+        }
     }
 
     pub(crate) fn take_taken(&mut self) -> Option<BTreeSet<u32>> {
@@ -524,7 +548,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             state,
             limits,
             control,
-            max_scan_pids,
+            max_scan_pids: self.cgroup_pass.share_of(max_scan_pids),
             scan_budget: self.collector_budget(
                 crate::discovery::scan::CaptureWorkBudget::for_inventory(work)
                     .with_retained_file_facts(carried),

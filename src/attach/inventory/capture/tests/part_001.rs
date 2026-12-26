@@ -298,7 +298,7 @@ impl InventoryLinkIo for FakeIo {
             .iter()
             .filter(|id| self.slow.is_empty() || self.slow.contains(id))
             .count();
-        std::thread::sleep(self.group_delay + self.site_delay * costly as u32);
+        crate::clock::sleep(self.group_delay + self.site_delay * costly as u32);
         // Leaves linked before a halt live briefly, then close.
         let halt_leaves = |io: &Self| {
             let leaves: Vec<FakeLink> = (0..io.leaves_before_halt)

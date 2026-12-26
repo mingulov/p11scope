@@ -164,8 +164,11 @@ fn what_a_window_leaves_waits_in_the_order_it_was_given() {
         ..TargetDelta::default()
     };
     let mut harness = Harness::multi(4096, None);
+    // The clock stands still but for the links, so the first one ends the
+    // window however busy the machine is.
+    let _clock = crate::clock::posed::pose();
     harness.io.group_delay = Duration::from_millis(80);
-    let window = ExtendWindow::new(1000, Instant::now() + Duration::from_millis(50)).unwrap();
+    let window = ExtendWindow::new(1000, crate::clock::now() + Duration::from_millis(50)).unwrap();
     let receipt = harness.extend_with_custody(waiting, &set, window, &mut || Ok(()));
     let set_now = receipt.attached.len();
     assert!((1..1000).contains(&set_now), "{set_now}");

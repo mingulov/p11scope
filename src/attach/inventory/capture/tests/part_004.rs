@@ -649,6 +649,7 @@ fn an_expensive_measured_link_shrinks_the_next_link_of_that_object() {
     let mut fixture = SetFixture::new(n);
     let delta = fixture.pass("a.so", n);
     let mut harness = Harness::multi(n, None);
+    let _clock = crate::clock::posed::pose();
     harness.io.site_delay = Duration::from_millis(3);
     let source = Mapped {
         set: &fixture.set,
@@ -658,8 +659,8 @@ fn an_expensive_measured_link_shrinks_the_next_link_of_that_object() {
     assert_eq!(receipt.attached.len(), n as usize);
     let sizes = group_sizes(&harness);
     assert_eq!(sizes[0], MULTI_LINK_MAX_SITES);
-    // About 3 ms per site measured: 200 ms fits at most 66.
-    assert!((40..=66).contains(&sizes[1]), "{sizes:?}");
+    // 3 ms per site on the posed clock: 200 ms fits 66.
+    assert_eq!(sizes[1], 66, "{sizes:?}");
     harness.assert_group_invariants();
 }
 
@@ -672,8 +673,10 @@ fn the_extend_deadline_stops_between_links() {
     let mut fixture = SetFixture::new(n);
     let delta = fixture.pass("a.so", n);
     let mut harness = Harness::multi(n, None);
+    let _clock = crate::clock::posed::pose();
     harness.io.group_delay = Duration::from_millis(80);
-    let window = ExtendWindow::new(n as usize, Instant::now() + Duration::from_millis(50)).unwrap();
+    let window =
+        ExtendWindow::new(n as usize, crate::clock::now() + Duration::from_millis(50)).unwrap();
     let receipt = harness.extend_with_custody(delta, &fixture.set, window, &mut || Ok(()));
     assert_eq!(receipt.attached.len(), MULTI_LINK_MAX_SITES);
     assert_eq!(receipt.deferred.endpoints.len(), 2 * MULTI_LINK_MAX_SITES);

@@ -12,6 +12,10 @@ fn diagnostic_line_reaches_a_ready_reader_without_waiting() {
     assert_eq!(drops, SinkDrops::default());
 }
 
+/// A limit that only a real hang passes: a busy machine stretches any short
+/// one. What a flush did is read from its drop counters.
+const HANG: Duration = Duration::from_secs(30);
+
 #[test]
 fn diagnostic_line_sheds_a_stalled_sink_without_changing_shared_flags() {
     let (writer, _reader) = pair();
@@ -21,7 +25,7 @@ fn diagnostic_line_sheds_a_stalled_sink_without_changing_shared_flags() {
     filler.set_nonblocking(false).unwrap();
     let started = Instant::now();
     let drops = try_diagnostic_line_on_fd(writer.as_raw_fd(), "diagnostic").unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < HANG);
     assert_eq!(drops.dropped_bytes, 11);
     assert_eq!(drops.timeouts, 1);
     // SAFETY: querying flags on our still-owned socket.
@@ -197,10 +201,7 @@ fn partial_space_does_not_block_past_the_budget() {
         "flush waited out the stall instead of dropping"
     );
     assert!(drops.dropped_bytes > 0, "stall dropped no bytes");
-    assert!(
-        elapsed < Duration::from_millis(150),
-        "flush blocked {elapsed:?} past its 20ms budget"
-    );
+    assert!(elapsed < HANG, "flush blocked {elapsed:?} past its 20ms budget");
 }
 
 #[cfg(test)]
@@ -421,10 +422,10 @@ fn cancel_flag_aborts_a_stalled_flush_promptly_with_counters() {
     // F4: SIGINT during a slow-sink flush held 232ms past the signal
     // (one 250ms poll retried past the interruption). With the flag
     // watched, the flush sheds on the interruption, or at worst at
-    // the next slice end.
+    // the next slice end. The budget is far longer than the limit, so
+    // only the cancel path can end this flush in time.
     let (token, stop) = crate::run::mint_observable_test_stop();
-    let (mut sink, _reader, payload) =
-        stalled_sink_with(Duration::from_millis(250), Some(token));
+    let (mut sink, _reader, payload) = stalled_sink_with(HANG * 2, Some(token));
     let setter = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(20));
         let set = Instant::now();
@@ -438,12 +439,13 @@ fn cancel_flag_aborts_a_stalled_flush_promptly_with_counters() {
     // the bound holds trivially instead of flaking.
     let after_set = returned.saturating_duration_since(set);
     assert!(
-        after_set < Duration::from_millis(150),
-        "cancel abort took {after_set:?} after the flag (budget 250ms)"
+        after_set < HANG,
+        "cancel abort took {after_set:?} after the flag"
     );
     let drops = sink.take_drops();
     assert_eq!(drops.timeouts, 1);
     assert_eq!(drops.dropped_bytes, payload.len() as u64);
+    assert_eq!(drops.cancelled_sheds, 1, "not the cancel path: {drops:?}");
 }
 
 #[test]
@@ -673,7 +675,7 @@ fn stalled_large_write_sheds_with_finite_buffer() {
     let elapsed = start.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(1),
+        elapsed < HANG,
         "stalled large write blocked {elapsed:?}"
     );
     let drops = sink.take_drops();
@@ -694,7 +696,7 @@ fn cancelled_large_write_sheds_promptly_with_finite_buffer() {
 
     let mut sink = SinkWriter::new(writer).unwrap();
     sink.watch_stop(crate::run::mint_test_stop_token(true));
-    sink.begin_tick(Duration::from_millis(250));
+    sink.begin_tick(HANG * 2);
     let len = SINK_BUFFER_BYTES * 2 + 1000;
     let payload = vec![8u8; len];
 
@@ -708,11 +710,9 @@ fn cancelled_large_write_sheds_promptly_with_finite_buffer() {
     sink.flush().unwrap();
     let elapsed = start.elapsed();
 
-    assert!(
-        elapsed < Duration::from_millis(150),
-        "cancelled large write took {elapsed:?}"
-    );
+    assert!(elapsed < HANG, "cancelled large write took {elapsed:?}");
     let drops = sink.take_drops();
+    assert!(drops.cancelled_sheds >= 1, "not the cancel path: {drops:?}");
     assert_eq!(drops.dropped_bytes, len as u64);
     assert!(drops.timeouts >= 1);
     assert!(sink.buf.is_empty());

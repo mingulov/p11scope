@@ -218,11 +218,12 @@ fn calls_refused_storage(session: &Session) -> Result<u64> {
 }
 
 /// Before Linux 7.0 a kernel that interrupts its own code refuses to create
-/// task storage while it is inside another storage call on that CPU.
+/// task storage while it is inside another storage call on that CPU. An
+/// unreadable preemption file is an error, never a quiet "no".
 fn kernel_refuses_storage_at_times() -> Result<bool> {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
     let major: u32 = release.split('.').next().unwrap_or_default().parse()?;
-    let modes = std::fs::read_to_string("/sys/kernel/debug/sched/preempt").unwrap_or_default();
+    let modes = crate::forced_cells::disturb::kernel_preempt_modes()?;
     Ok(major < 7 && modes.contains("(full)"))
 }
 

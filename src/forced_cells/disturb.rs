@@ -9,6 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use anyhow::Context as _;
+
 use crate::attach::bpf_sys::{BPF_OBJ_GET_INFO_BY_FD, bpf_raw};
 
 /// Compile a fixture of `tests/fixtures/forced` into `into`.
@@ -204,13 +206,31 @@ pub(super) fn hook_skips(prefix: &str) -> Option<u64> {
     skips
 }
 
+/// The kernel's preemption modes, with the present one in brackets. An
+/// unreadable file is an error that names the path, never a silent excuse:
+/// both callers must know whether the kernel interrupts its own code.
+pub(crate) fn kernel_preempt_modes() -> anyhow::Result<String> {
+    read_preempt_modes_from(Path::new("/sys/kernel/debug/sched/preempt"))
+}
+
+fn read_preempt_modes_from(path: &Path) -> anyhow::Result<String> {
+    std::fs::read_to_string(path).with_context(|| {
+        format!(
+            "cannot read kernel preemption modes from {}",
+            path.display()
+        )
+    })
+}
+
 /// Ends the cell as "not tested here" on a kernel that never interrupts its own
 /// code: a program start is then not entered again while a hook on it runs, so
 /// the kernel has no reason to skip the hook. Distributions choose that mode for
-/// many kernels before 7.0; `preempt=full` at boot changes it. Where the mode
-/// cannot be read the cell goes on, and is red if the fault never happens.
+/// many kernels before 7.0; `preempt=full` at boot changes it. Only a readable
+/// file that names another mode excuses the cell; an unreadable one is red.
 pub(super) fn needs_a_kernel_that_interrupts_itself() {
-    let modes = std::fs::read_to_string("/sys/kernel/debug/sched/preempt").unwrap_or_default();
+    let modes = kernel_preempt_modes().unwrap_or_else(|error| {
+        panic!("cannot tell whether the kernel interrupts its own code: {error:#}")
+    });
     if never_interrupts_itself(&modes) {
         // On a line of its own: the test's name stands before the first output.
         println!("\nP11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself");
@@ -236,6 +256,32 @@ fn only_a_mode_without_interruption_excuses_a_cell() {
     assert!(!never_interrupts_itself("none voluntary (full) \n"));
     assert!(!never_interrupts_itself("none voluntary full (lazy) \n"));
     assert!(!never_interrupts_itself(""));
+}
+
+#[test]
+fn an_unreadable_preempt_file_is_an_error_that_names_it() {
+    let missing = std::env::temp_dir().join("p11scope-no-such-preempt-modes");
+    assert!(
+        !missing.exists(),
+        "the probe path must stay missing: {}",
+        missing.display()
+    );
+    let error = read_preempt_modes_from(&missing).expect_err("a missing preempt file must error");
+    assert!(
+        format!("{error:#}").contains(&*missing.to_string_lossy()),
+        "the error names the path: {error:#}"
+    );
+}
+
+#[test]
+fn a_readable_preempt_file_reports_its_modes() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let path = folder.path().join("preempt");
+    std::fs::write(&path, "none voluntary (full)\n").expect("write the modes");
+    assert_eq!(
+        read_preempt_modes_from(&path).expect("a readable file"),
+        "none voluntary (full)\n"
+    );
 }
 
 /// Nothing was wrong, but the fault did not happen, so nothing was judged.

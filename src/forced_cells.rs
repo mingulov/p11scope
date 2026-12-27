@@ -9,7 +9,7 @@
 //! it, the capture and its report.
 
 mod burst_at_end;
-mod disturb;
+pub(crate) mod disturb;
 mod file_change;
 mod moving_mapping;
 mod pkcs11;

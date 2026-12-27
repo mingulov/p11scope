@@ -83,12 +83,20 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations` shows the keys when the PKCS#11 library
   lies on an overlay file system, as in every ordinary container. Before, the
   calls were counted, but no signature got a key.
-- `run` no longer ends when a step of its start fails after the hooks are
-  there, for example when the discovery records cannot be read. The program
-  starts, its calls are counted, and the report names the gap, as with `--pid`
-  and `--system`. The same holds for the look right after the program started,
-  when no pause is used. The start still ends when the program is gone or its file
-  was replaced meanwhile.
+- `run` no longer ends when a step of its start fails, for example when the
+  discovery records cannot be read or the hook that finds libraries opened
+  later cannot be set. The program starts, calls through the hooks that are set
+  are counted, and the report names the gap, as with `--pid` and `--system`.
+  The same holds for the look right after the program started, when no pause
+  is used. The start still ends when the program is gone or its file was
+  replaced meanwhile, and with `--counter-mode` when the counters cannot be set
+  up.
+- When the hook that finds libraries opened later cannot be set in a program,
+  `run`, `profile` and `trace` now say so, in the text and in JSON: `calls may
+  be missing: the hook that finds libraries opened later could not be set`.
+  Until now the report showed only `discovery unavailable`, and `run` also said
+  that the program had not revalidated after its start when only the hook was
+  missing.
 - A library that is overwritten while p11scope reads it no longer gets a hook
   at a wrong address. It is read again, and the report says so when the file
   never holds still. The needed libraries of a very large file with an odd

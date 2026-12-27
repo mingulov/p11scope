@@ -28,7 +28,10 @@ pub(in crate::discovery::engine) fn classify_owned_prearm_attach(
         },
         GenerationMutation::Committed(Err(error)) => OwnedPrearmAttachDisposition::Lifecycle {
             producer_exists: false,
-            reason: format!("dynamic loader attachment invariant failed: {error}"),
+            reason: format!(
+                "{}: dynamic loader attachment invariant failed: {error}",
+                crate::render::LOADER_HOOK_UNSET_REASON
+            ),
         },
         GenerationMutation::PrecheckFailed => OwnedPrearmAttachDisposition::Lifecycle {
             producer_exists: false,

@@ -445,6 +445,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
             crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON,
             MAPPINGS_KEPT_CHANGING,
         ),
+        (LOADER_HOOK_UNSET_REASON, LOADER_HOOK_UNSET_REASON),
         (crate::discovery::scan::MAPPING_CHANGED_REASON, DISCOVERY_UNAVAILABLE),
         (
             "manifest object unavailable: cannot open the file now (os error 13)",

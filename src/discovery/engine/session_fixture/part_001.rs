@@ -58,6 +58,8 @@ pub(crate) struct ScriptedSession {
     counter_reads: Cell<u64>,
     pub(crate) detach_exports: Vec<DynamicExportIdentity>,
     pub(crate) detach_failed: bool,
+    /// The kernel refuses every hook in a dynamic loader.
+    pub(crate) refuse_dynamic_loader: bool,
     detach_failures: Vec<String>,
     pub(crate) detached: Vec<LoaderContextId>,
     /// Slot counts of every `detach_slots` call, in order.

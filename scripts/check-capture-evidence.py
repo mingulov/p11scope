@@ -1531,6 +1531,11 @@ MAPPINGS_KEPT_CHANGING_REASON = (
     "a program changed its mappings each time p11scope read it, so a library "
     "was not looked at in that program; its calls may be missing"
 )
+# The hook in the dynamic loader of a program was not set.
+LOADER_HOOK_UNSET_REASON = (
+    "calls may be missing: the hook that finds libraries opened later "
+    "could not be set"
+)
 # Run-tree (v0.7.0): a run that follows the command's child processes
 # files its scope gaps under its own subject with finite reasons
 # (render.rs `capture_skipped_out` run-tree arm). The survivor count
@@ -1890,6 +1895,7 @@ DISCOVERY_REASONS = {
     EXIT_RESCAN_UNPROVEN_REASON,
     SCAN_BUDGET_REASON,
     MAPPINGS_KEPT_CHANGING_REASON,
+    LOADER_HOOK_UNSET_REASON,
     LOADER_CONTEXT_REASON,
 }
 ENTRY_REASONS = {"null pointer", ENTRY_UNAVAILABLE}

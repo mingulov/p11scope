@@ -147,3 +147,20 @@ fn tick_deferral_causes_project_from_their_producers() {
         "{hold}"
     );
 }
+
+#[test]
+fn a_missing_loader_hook_is_said_in_the_coverage_line() {
+    use crate::cli::TextVerbosity;
+    let mut ev = super::tests::evidence();
+    ev.skipped = vec![capture_skipped_out(&Skipped {
+        subject: "live loader arming".into(),
+        reason: LOADER_HOOK_UNSET_REASON.into(),
+    })];
+    ev.verdict();
+    for verbosity in [TextVerbosity::Concise, TextVerbosity::Verbose] {
+        let text = scope_summary_with_verbosity("pid", &[], &ev, verbosity);
+        assert!(text.contains(LOADER_HOOK_UNSET_REASON), "{text}");
+        assert!(!text.contains("could not be set: 1"), "{text}");
+        assert!(!text.contains("discovery step"), "{text}");
+    }
+}

@@ -172,8 +172,26 @@ fn a_failed_first_publication_is_a_gap() {
     });
 }
 
-/// The functions are hooked by then, and the program can be found like any
-/// other when it runs.
+const HOOK_UNSET: &str = crate::render::LOADER_HOOK_UNSET_REASON;
+
+/// The skip rows as the report has them.
+fn public_rows(engine: &Engine) -> Vec<(String, String)> {
+    engine
+        .publish
+        .counters
+        .object_skips
+        .iter()
+        .map(crate::render::capture_skipped_out)
+        .map(|row| (row.name, row.reason))
+        .collect()
+}
+
+fn hook_unset_row() -> [(String, String); 1] {
+    [("discovery subject".into(), HOOK_UNSET.into())]
+}
+
+/// The start goes on. A session that can set no hook any more ends the
+/// arming there, so more than the hook may be missing.
 #[test]
 fn a_loader_hook_that_fails_is_a_gap() {
     both_ways_go_on(
@@ -182,6 +200,65 @@ fn a_loader_hook_that_fails_is_a_gap() {
             session.detach_failed = true;
             let _ = session.detach_dynamic_context(LoaderContextId::from_case_id(0));
         },
+    );
+    both_ways_go_on(HOOK_UNSET, |_, session| {
+        session.detach_failed = true;
+        let _ = session.detach_dynamic_context(LoaderContextId::from_case_id(0));
+    });
+}
+
+/// The kernel refuses the one hook. The report says that calls may be
+/// missing, in one row, also after the second try that follows the release.
+#[test]
+fn a_refused_loader_hook_says_that_calls_may_be_missing() {
+    use crate::discovery::pause::{PauseIo, SessionPauseIo};
+    for held in [true, false] {
+        let (_fixture, mut child, mut engine) = held_program();
+        let mut session = scripted();
+        session.refuse_dynamic_loader = true;
+        if held {
+            engine.finish_start(&mut session, Some(&child)).unwrap();
+            assert_eq!(public_rows(&engine), hook_unset_row());
+            child.release().unwrap();
+            assert!(child.revalidate_after_exec().unwrap(), "the file is right");
+            let no = || -> Result<bool, String> { Ok(false) };
+            SessionPauseIo::new(&mut engine, &mut session, &child, &no, &no)
+                .revalidate_after_release(false)
+                .unwrap();
+        } else {
+            engine.finish_start(&mut session, None).unwrap();
+            engine
+                .complete_initial_arming(&mut session, &|| false)
+                .unwrap();
+        }
+        assert_eq!(public_rows(&engine), hook_unset_row(), "held {held}");
+        assert_eq!(session.dynamic_loader_attach_calls, 0, "held {held}");
+    }
+}
+
+/// A program that is no longer the checked one is named as that.
+#[test]
+fn a_file_replaced_after_the_release_keeps_its_own_cause() {
+    use crate::discovery::pause::{PauseIo, SessionPauseIo};
+    let (fixture, mut child, mut engine) = held_program();
+    let mut session = scripted();
+    engine.finish_start(&mut session, Some(&child)).unwrap();
+    child.release().unwrap();
+    let runner = fixture._dir.path().join("seed-runner");
+    let kept = fixture._dir.path().join("seed-runner-kept");
+    std::fs::rename(&runner, &kept).unwrap();
+    std::fs::copy(&kept, &runner).unwrap();
+    let no = || -> Result<bool, String> { Ok(false) };
+    SessionPauseIo::new(&mut engine, &mut session, &child, &no, &no)
+        .revalidate_after_release(false)
+        .unwrap();
+    assert!(
+        engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("did not revalidate after exec"))
     );
 }
 

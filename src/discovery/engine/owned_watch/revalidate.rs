@@ -74,10 +74,14 @@ impl Engine {
             )?;
             additions_allowed &= complete;
         }
-        self.mark_partial(
-            "owned initial-set discovery",
-            "the direct executable identity did not revalidate after exec; ordinary live discovery remains the fallback",
-        );
+        // With the right file and no hook, the arming before the release has
+        // said why; the loop below tries once more.
+        if !direct_stable {
+            self.mark_partial(
+                "owned initial-set discovery",
+                "the direct executable identity did not revalidate after exec; ordinary live discovery remains the fallback",
+            );
+        }
         let mut changed = false;
         for position in 0..self.view_table.views().len() {
             if !self.view_table.views()[position].still_the_same() {

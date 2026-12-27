@@ -676,6 +676,11 @@ impl EngineSession for ScriptedSession {
         }
         attachment_admission(&self.detach_failures, true)
             .map_err(DynamicLoaderAttachFailure::Registry)?;
+        if self.refuse_dynamic_loader {
+            return Err(DynamicLoaderAttachFailure::KernelUnavailable(
+                anyhow::anyhow!("scripted refusal"),
+            ));
+        }
         self.dynamic_loader_links.push(identity);
         self.dynamic_loader_attach_calls += 1;
         self.call_order.push("loader");

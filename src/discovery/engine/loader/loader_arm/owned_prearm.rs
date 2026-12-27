@@ -123,8 +123,8 @@ impl Engine {
             .filter(|hook| loader_snapshot.is_executable_offset(hook.file_offset))
         else {
             self.mark_partial(
-                "owned initial-set discovery",
-                "the exact PT_INTERP had no executable _dl_debug_state definition",
+                LOADER_ARMING_SUBJECT,
+                crate::render::LOADER_HOOK_UNSET_REASON,
             );
             return Ok(OwnedLoaderPrearmOutcome::Unavailable);
         };
@@ -222,8 +222,8 @@ impl Engine {
                     bail!(errors.join("; "));
                 }
                 self.mark_partial(
-                    "owned initial-set discovery",
-                    "the exact PT_INTERP loader hook was unavailable before barrier release",
+                    LOADER_ARMING_SUBJECT,
+                    crate::render::LOADER_HOOK_UNSET_REASON,
                 );
                 Ok(OwnedLoaderPrearmOutcome::Unavailable)
             }

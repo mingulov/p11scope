@@ -126,10 +126,7 @@ impl Engine {
             );
         }
         let Some(hook) = loader_facts.hook.clone().map_err(anyhow::Error::msg)? else {
-            return self.loader_arm_gap(
-                view_id,
-                "the exact loader had no executable _dl_debug_state definition",
-            );
+            return self.loader_arm_gap(view_id, crate::render::LOADER_HOOK_UNSET_REASON);
         };
         let loader_mapping =
             match unique_mapping_for_offset(&locator.authority.loader_maps, hook.file_offset) {
@@ -322,14 +319,15 @@ impl Engine {
                 match error {
                     DynamicLoaderAttachFailure::KernelUnavailable(_) => {
                         self.mark_partial(
-                            "live loader arming",
-                            "the fixed-purpose loader attachment failed",
+                            LOADER_ARMING_SUBJECT,
+                            crate::render::LOADER_HOOK_UNSET_REASON,
                         );
                         false
                     }
                     error => {
                         return Err(LoaderArmFailure::invariant(anyhow!(
-                            "dynamic loader attachment invariant failed: {error}"
+                            "{}: dynamic loader attachment invariant failed: {error}",
+                            crate::render::LOADER_HOOK_UNSET_REASON
                         )));
                     }
                 }

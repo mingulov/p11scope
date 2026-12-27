@@ -59,6 +59,7 @@ PRODUCER_CONSTANTS = (
     # or live-ring dequeue gaps without aborting siblings.
     "MANIFEST_OBJECT_UNAVAILABLE",
     "MAPPINGS_KEPT_CHANGING",
+    "LOADER_HOOK_UNSET_REASON",
     "PREARM_OBJECT_UNAVAILABLE",
     "DISCOVERY_TRANSPORT_UNAVAILABLE",
     # Gap-noise folds: mid-flight exits, scan-budget stops and
@@ -194,7 +195,7 @@ def producer_reasons():
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
-    twenty-four discovery reasons; the run-tree scope renders one of its three
+    twenty-five discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
     of its eighteen reasons under its own subject, the metrics
     short-lived scope renders its one reason under its own subject,
@@ -231,6 +232,7 @@ def producer_reasons():
         const["DISCOVERY_WORK_CEILING_DEFERRED"],
         const["MANIFEST_OBJECT_UNAVAILABLE"],
         const["MAPPINGS_KEPT_CHANGING"],
+        const["LOADER_HOOK_UNSET_REASON"],
         const["PREARM_OBJECT_UNAVAILABLE"],
         const["DISCOVERY_TRANSPORT_UNAVAILABLE"],
         const["MID_FLIGHT_REASON"],
@@ -301,7 +303,7 @@ def producer_reasons():
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
-        and len(discovery) == 24
+        and len(discovery) == 25
         and len(run_tree) == 3
         and len(learned) == 23
         and len(metrics) == 1

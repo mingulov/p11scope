@@ -219,6 +219,7 @@ pub(super) fn cause_fragments(
                             && skip.reason != LOADER_CONTEXT_REASON
                             && skip.reason != EXIT_RESCAN_PUBLIC_REASON
                             && skip.reason != EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
+                            && skip.reason != LOADER_HOOK_UNSET_REASON
                         {
                             subjects += 1;
                         }
@@ -252,6 +253,7 @@ pub(super) fn cause_fragments(
                 // order; the labels are the finite public reasons, never
                 // raw skip text, so no target data can reach this line.
                 for reason in [
+                    LOADER_HOOK_UNSET_REASON,
                     PROCESS_VIEW_CAPACITY_EXHAUSTED,
                     DEEP_SCAN_SELECTION_CAPPED,
                     LOADER_CONTEXT_CAPACITY_EXHAUSTED,
@@ -299,7 +301,10 @@ pub(super) fn cause_fragments(
                         .iter()
                         .filter(|skip| skip.reason == reason)
                         .count() as u64;
-                    if hits > 0 {
+                    // The rows do not say how many programs lack the hook.
+                    if hits > 0 && reason == LOADER_HOOK_UNSET_REASON {
+                        fragments.push(tag(reason.into()));
+                    } else if hits > 0 {
                         fragments.push(tag(format!("{reason}: {hits}")));
                     }
                 }

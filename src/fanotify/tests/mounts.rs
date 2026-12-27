@@ -925,24 +925,34 @@ fn learn_startup_adoption_preserves_cursor_and_gap() {
     assert!(pending.initial_gap_owed, "one uncovered mount owes the gap");
 }
 
-/// A mark the kernel refuses is never credited, by either mark step: the
-/// descriptor here is no fanotify group, so `fanotify_mark` fails whatever
-/// the privileges are.
-#[test]
-fn learn_refused_mark_is_resolved_but_not_credited() {
+/// The host's mount table and a descriptor that is no fanotify group, so that
+/// `fanotify_mark` fails whatever the privileges are.
+fn refused_mark_fixture() -> (Vec<super::MountToMark>, std::os::fd::OwnedFd) {
     let table = super::read_mount_table(
         std::path::Path::new("/proc/self/mountinfo"),
         super::MOUNTINFO_CAP,
         &mut || true,
     );
     let not_a_group = std::os::fd::OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+    (table.mounts, not_a_group)
+}
+
+/// A mark the kernel refuses is resolved and never credited.
+#[test]
+fn learn_refused_arming_mark_is_not_credited() {
+    let (mounts, not_a_group) = refused_mark_fixture();
     let root = std::path::Path::new("/");
-    let outcome = super::try_mark_filesystem(&not_a_group, root, &table.mounts);
+    let outcome = super::try_mark_filesystem(&not_a_group, root, &mounts);
     assert!(outcome.resolved.is_some(), "the root mount resolves");
     assert_eq!(outcome.marked, None, "a refused mark is no coverage");
+}
 
+#[test]
+fn learn_refused_remark_is_not_credited() {
+    let (mounts, not_a_group) = refused_mark_fixture();
     let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(not_a_group)));
-    let outcome = super::try_mark_filesystem_shared(&shared, root, &table.mounts);
+    let root = std::path::Path::new("/");
+    let outcome = super::try_mark_filesystem_shared(&shared, root, &mounts);
     assert!(outcome.resolved.is_some(), "the root mount resolves");
     assert_eq!(outcome.marked, None, "a refused mark is no coverage");
 }

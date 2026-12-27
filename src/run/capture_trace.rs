@@ -359,11 +359,14 @@ pub(super) fn capture_trace(
         stage_ring_and_wait(engine, session, paused, &scheduling, drain, last_frame)?;
     }
     })();
-            let loop_result =
-                look_before_the_end(engine, session, owned.is_some(), loop_result, |plan| {
-                    state.sync_plan(plan);
-                    tracer.sync_plan(plan);
-                });
+            let loop_result = look_before_the_end(
+                engine,
+                session,
+                owned.is_some(),
+                loop_result,
+                &mut state,
+                Some(&mut tracer),
+            );
             let stop_started = crate::clock::now();
             stop_capture_loop(
                 engine,
@@ -491,9 +494,7 @@ pub(super) fn capture_trace(
                     engine.apply_quiesced_discovery(session, staged_records, staged_malformed);
                 poll_terminal_cancellation();
                 if discovery_result? {
-                    let plan = engine.plan();
-                    state.sync_plan(plan);
-                    tracer.sync_plan(plan);
+                    readers_follow(&mut state, Some(&mut tracer), engine.plan());
                 }
                 service_trace_identity_terminal(engine, session, &mut identities, &mut terminal);
                 Ok((quiesced, stop_quiescence))

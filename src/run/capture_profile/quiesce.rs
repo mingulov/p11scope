@@ -129,8 +129,7 @@ pub(super) fn quiesce_profile(
     };
     poll_terminal_cancellation();
     if discovery_result? {
-        let plan = engine.plan();
-        state.sync_plan(plan);
+        readers_follow(state, None, engine.plan());
     }
     Ok((quiesced, stop_quiescence))
 }

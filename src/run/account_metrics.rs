@@ -670,6 +670,20 @@ pub(crate) fn resolve_capture_ring_bytes(
     }
 }
 
+/// Both readers of the calls, the semantic state and a trace's tracer, read by
+/// `plan` from here on. A reader left behind loses the mechanisms and sessions
+/// of calls, so they are only moved together.
+pub(super) fn readers_follow(
+    state: &mut semantics::State,
+    tracer: Option<&mut trace::Tracer>,
+    plan: &crate::plan::AttachPlan,
+) {
+    state.sync_plan(plan);
+    if let Some(tracer) = tracer {
+        tracer.sync_plan(plan);
+    }
+}
+
 pub(super) struct CaptureConsumers<'state> {
     pub(super) state: &'state mut semantics::State,
     pub(super) tracker: &'state mut process::Tracker,
@@ -689,10 +703,7 @@ impl CaptureConsumers<'_> {
         if !changed && self.state.follows(plan) {
             return;
         }
-        self.state.sync_plan(plan);
-        if let Some(tracer) = self.tracer.as_deref_mut() {
-            tracer.sync_plan(plan);
-        }
+        readers_follow(self.state, self.tracer.as_deref_mut(), plan);
     }
 }
 

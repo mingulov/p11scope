@@ -482,9 +482,14 @@ pub(super) fn capture_profile(
         stage_ring_and_wait(engine, session, paused, &scheduling, drain, last_frame)?;
     }
     })();
-    let loop_result = look_before_the_end(engine, session, owned.is_some(), loop_result, |plan| {
-        state.sync_plan(plan)
-    });
+    let loop_result = look_before_the_end(
+        engine,
+        session,
+        owned.is_some(),
+        loop_result,
+        &mut state,
+        None,
+    );
     stop_capture_loop(
         engine,
         session,

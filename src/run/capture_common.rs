@@ -134,10 +134,7 @@ pub(super) fn arm_around_ready<S: EngineSession>(
         interrupted.interrupted()
             || duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)
     })?;
-    state.sync_plan(engine.plan());
-    if let Some(tracer) = tracer {
-        tracer.sync_plan(engine.plan());
-    }
+    readers_follow(state, tracer, engine.plan());
     armed(engine, session);
     if ready_after {
         ready(session);
@@ -519,7 +516,8 @@ pub(super) fn look_before_the_end(
     session: &mut Session,
     owned: bool,
     loop_result: Result<CaptureEnd, ObserverFatal>,
-    mut sync_plan: impl FnMut(&crate::plan::AttachPlan),
+    state: &mut semantics::State,
+    tracer: Option<&mut trace::Tracer>,
 ) -> Result<CaptureEnd, ObserverFatal> {
     let end = loop_result?;
     if !owned && matches!(end, CaptureEnd::DurationExpired | CaptureEnd::TargetExit) {
@@ -527,7 +525,7 @@ pub(super) fn look_before_the_end(
             .look_before_the_end(session)
             .map_err(|error| ObserverFatal::lift_loop_error(FatalSite::DiscoveryPass, error))?;
         if changed {
-            sync_plan(engine.plan());
+            readers_follow(state, tracer, engine.plan());
         }
     }
     Ok(end)

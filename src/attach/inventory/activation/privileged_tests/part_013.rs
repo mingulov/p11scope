@@ -39,7 +39,7 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
     )?;
     ensure!(first.attach_failures().is_empty() && first.attached_probes() == 4);
     let first_ids = OwnedIds::detailed(&first)?;
-    // Exact healthy Allowlisted Singles inventory: 47 maps (the 32 maps
+    // Exact healthy Allowlisted Singles inventory: 49 maps (the 32 maps
     // before 13d8b62d3, its four image maps, the three object-custody maps
     // OBJECT_START/OBJECT_ZERO/OBJECT_DESCRIPTORS from 9d9a9a443, the
     // three selected-detail maps linked by 4b5c780bb, named
@@ -52,7 +52,9 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
     // state, fixed 4096x136 B values, ~544 KiB plus hash buckets) from
     // 10314c849, plus INTERNAL (per-CPU suppressed-firing counts,
     // 512x8 B per CPU base, loader-resized with STATS) from a19590867;
-    // wide builds carry 2112-slot SLOT_OBJECT/INTERNAL), plus the two
+    // wide builds carry 2112-slot SLOT_OBJECT/INTERNAL), and the two maps
+    // for a child in its parent's memory that got no mark (UNMARKED_SHARER
+    // and its number, SHARER_NOTES), plus the two
     // birth-marker maps when this build carries the birth marker
     // (shipped by default since the WU-2b journal+marker activation):
     // JOURNAL_MARKER_CTL and the PID-scope birth witness PID_START_TICK;
@@ -60,7 +62,7 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
     // iterator (the selected programs stay unloaded outside a selected
     // session); seven base links plus four hook links. Query links are
     // temporary and absent from this retained census.
-    let detailed_census = (47 + 2 * usize::from(cfg!(p11scope_birth_marker)), 18, 11);
+    let detailed_census = (49 + 2 * usize::from(cfg!(p11scope_birth_marker)), 18, 11);
     let first_census = (
         first_ids.maps.len(),
         first_ids.programs.len(),

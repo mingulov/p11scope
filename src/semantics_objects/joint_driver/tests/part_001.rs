@@ -19,10 +19,45 @@
         }
     }
 
-    struct ArrivingRecords(std::rc::Rc<RefCell<std::collections::VecDeque<Vec<u8>>>>);
+    /// Records that a test adds while the drain already exists.
+    struct ArrivingRecords {
+        queue: std::rc::Rc<RefCell<std::collections::VecDeque<Vec<u8>>>>,
+        taken: usize,
+    }
+    impl ArrivingRecords {
+        fn new(queue: &std::rc::Rc<RefCell<std::collections::VecDeque<Vec<u8>>>>) -> Self {
+            Self {
+                queue: queue.clone(),
+                taken: 0,
+            }
+        }
+    }
     impl RecordSource for ArrivingRecords {
         fn next_record(&mut self) -> Option<impl std::ops::Deref<Target = [u8]> + '_> {
-            self.0.borrow_mut().pop_front()
+            let record = self.queue.borrow_mut().pop_front();
+            self.taken += usize::from(record.is_some());
+            record
+        }
+    }
+    impl BoundedRecordSource for ArrivingRecords {
+        fn positions(&self) -> aya::maps::ring_buf::RingBufPositions {
+            aya::maps::ring_buf::RingBufPositions {
+                consumer: self.taken * 8,
+                producer: (self.taken + self.queue.borrow().len()) * 8,
+                capacity: 65_536,
+            }
+        }
+        fn consumer(&self) -> usize {
+            self.taken * 8
+        }
+        fn bounded_record(
+            &mut self,
+            _stop: usize,
+        ) -> anyhow::Result<crate::events::BoundedRecord<impl std::ops::Deref<Target = [u8]> + '_>>
+        {
+            Err::<crate::events::BoundedRecord<Vec<u8>>, _>(anyhow::anyhow!(
+                "these tests set no stop position"
+            ))
         }
     }
 
@@ -313,15 +348,7 @@
         let pool = SemanticResourcePool::default();
         let mut adapter = resource_adapter(&pool);
         let fault = SteadyFault(Cell::new(None));
-        let mut quantum = RawJointQuantum::collect_with_adapter(
-            &mut drain,
-            &rows,
-            4_096,
-            &fault,
-            &retained,
-            |bytes| pool.reserve(bytes),
-            &mut adapter,
-        )
+        let mut quantum = RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4_096, None, &fault, &retained, |bytes| pool.reserve(bytes), &mut adapter)
         .unwrap();
         assert_eq!(adapter.ledger.census(), 1_024);
         let (poll, allocations, _) = crate::test_alloc::count_allocs_during(|| {
@@ -402,15 +429,7 @@
         let pool = SemanticResourcePool::default();
         let mut adapter = resource_adapter(&pool);
         let fault = SteadyFault(Cell::new(None));
-        let mut first = RawJointQuantum::collect_with_adapter(
-            &mut drain,
-            &rows,
-            4_096,
-            &fault,
-            &retained,
-            |bytes| pool.reserve(bytes),
-            &mut adapter,
-        )
+        let mut first = RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4_096, None, &fault, &retained, |bytes| pool.reserve(bytes), &mut adapter)
         .unwrap();
         for _ in 0..3 {
             first

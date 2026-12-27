@@ -537,14 +537,7 @@ fn joint_unlinked_discarded_stream_resyncs_next_collect() {
     )
     .unwrap();
     counter.set(1);
-    raw.continue_collect_with_adapter(
-        &mut drain,
-        &publish_object_descriptors(),
-        1,
-        &fault,
-        &retained,
-        owner.adapter_mut(),
-    )
+    raw.continue_collect(&mut drain, &publish_object_descriptors(), 1, &fault)
     .unwrap();
     assert_eq!(raw.audit.malformed_delta, 0, "no malformed input here");
     assert_eq!(raw.audit.discarded_delta, 1, "one discarded reservation");

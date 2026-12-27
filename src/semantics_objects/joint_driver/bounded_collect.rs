@@ -22,33 +22,6 @@ impl RawJointQuantum {
         end.is_some_and(|end| q.events_at_bound(end))
     }
 
-    /// The production cursor-bound collector.
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn collect_bounded_with_adapter<S: BoundedRecordSource>(
-        drain: &mut EventDrain<S>,
-        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
-        limit: usize,
-        stop: Option<EventsStop>,
-        fault: &impl FaultEpoch,
-        producers: &SessionDrainProducers,
-        reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
-        adapter: &mut JournalAdapter,
-    ) -> Result<Self, RawQuantumRefusal> {
-        Self::begin_bounded_with_adapter(
-            drain,
-            descriptors,
-            limit,
-            limit.min(1_024),
-            stop,
-            fault,
-            producers,
-            reserve,
-            adapter,
-        )
-        .map(|(raw, _)| raw)
-    }
-
     /// Allocate the complete original independently from its first work slice.
     /// None means no cursor poll occurred, never an observed-empty proof.
     #[allow(clippy::too_many_arguments)] // Same owner/cursor inputs plus independent capacity and work.
@@ -85,14 +58,7 @@ impl RawJointQuantum {
             fault,
             producers,
             reserve,
-            Some((
-                &mut adapter.ledger,
-                adapter.staged.open(),
-                producers,
-                adapter.taint.tainted_images(),
-                adapter.taint.derived_absent(),
-            )),
-            0,
+            adapter.ledger.generation(),
         )?;
         // Read no more records than the shared ledger can reserve for. At
         // least one record keeps a requested first poll real; a full ledger

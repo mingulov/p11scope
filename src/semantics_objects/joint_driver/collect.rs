@@ -5,75 +5,12 @@
 use super::*;
 
 impl RawJointQuantum {
-    /// Collect validated original records through the actual retained cursor.
-    /// Reserve both arrays from the capture's existing pool BEFORE allocation,
-    /// fault reads or polling. Refusal leaves the cursor untouched. Comparing
-    /// the retained producer pair here establishes only wire custody: the
-    /// existing admission-based SessionDrainGrant remains necessary for ingest.
-    #[cfg(test)]
-    pub(crate) fn collect<S: RecordSource>(
-        drain: &mut EventDrain<S>,
-        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
-        limit: usize,
-        fault: &impl FaultEpoch,
-        producers: &SessionDrainProducers,
-        reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
-    ) -> Result<Self, RawQuantumRefusal> {
-        Self::collect_inner(
-            drain,
-            descriptors,
-            limit,
-            fault,
-            producers,
-            reserve,
-            None,
-            limit.min(1_024),
-        )
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)] // One retained cursor, pool and resource owner, no second handle.
-    pub(crate) fn collect_with_adapter<S: RecordSource>(
-        drain: &mut EventDrain<S>,
-        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
-        limit: usize,
-        fault: &impl FaultEpoch,
-        producers: &SessionDrainProducers,
-        reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
-        adapter: &mut JournalAdapter,
-    ) -> Result<Self, RawQuantumRefusal> {
-        if drain.domain_id() != producers.events_id() {
-            return Err(RawQuantumRefusal::ForeignDrain);
-        }
-        if !adapter.bind_resource_producers(producers) {
-            return Err(RawQuantumRefusal::ForeignCapture);
-        }
-        if adapter.ledger.generation().is_none() {
-            return Err(RawQuantumRefusal::ForeignLedger);
-        }
-        adapter
-            .ledger
-            .prepare_capacity()
-            .map_err(RawQuantumRefusal::Ledger)?;
-        Self::collect_inner(
-            drain,
-            descriptors,
-            limit,
-            fault,
-            producers,
-            reserve,
-            Some((
-                &mut adapter.ledger,
-                adapter.staged.open(),
-                producers,
-                adapter.taint.tainted_images(),
-                adapter.taint.derived_absent(),
-            )),
-            limit.min(1_024),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)] // Common allocation path for the marked legacy fixture and actual owner.
+    /// Allocate the whole quantum before any read. The arrays are reserved
+    /// from the capture's pool BEFORE allocation, fault reads or polling, so a
+    /// refusal leaves the cursor untouched. Comparing the retained producer
+    /// pair establishes only wire custody: ingest still needs the
+    /// admission-based SessionDrainGrant.
+    #[allow(clippy::too_many_arguments)] // One retained cursor, pool and ledger.
     pub(super) fn collect_inner<S: RecordSource>(
         drain: &mut EventDrain<S>,
         descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
@@ -81,8 +18,7 @@ impl RawJointQuantum {
         fault: &impl FaultEpoch,
         producers: &SessionDrainProducers,
         reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
-        resources: Option<ResourceContext<'_>>,
-        initial_work: usize,
+        ledger_generation: Option<LedgerGeneration>,
     ) -> Result<Self, RawQuantumRefusal> {
         if drain.domain_id() != producers.events_id() {
             return Err(RawQuantumRefusal::ForeignDrain);
@@ -141,7 +77,7 @@ impl RawJointQuantum {
             drain_domain: drain.domain_id(),
             h0_allocated_below: 0,
         };
-        let mut retained = Self {
+        let retained = Self {
             identity,
             ordered,
             ordinary,
@@ -161,16 +97,11 @@ impl RawJointQuantum {
             h0_owner: None,
             finish: None,
             invocations,
-            ledger_generation: resources
-                .as_ref()
-                .and_then(|(ledger, _, _, _, _)| ledger.generation()),
+            ledger_generation,
             resource_refused: false,
             cuts: None,
             _charge: charge,
         };
-        if initial_work != 0 {
-            retained.poll_slice(drain, descriptors, initial_work, fault, resources);
-        }
         Ok(retained)
     }
 }

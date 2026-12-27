@@ -48,8 +48,12 @@ mod intake;
 mod owner;
 #[path = "joint_driver/polling.rs"]
 mod polling;
+
 #[path = "joint_driver/refusals.rs"]
 mod refusals;
+#[cfg(test)]
+#[path = "joint_driver/test_collectors.rs"]
+mod test_collectors;
 #[path = "joint_driver/validation.rs"]
 mod validation;
 pub(crate) use ingested::*;

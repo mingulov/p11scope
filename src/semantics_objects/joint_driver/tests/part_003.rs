@@ -64,7 +64,7 @@
                 .into_iter()
                 .collect::<std::collections::VecDeque<_>>(),
         ));
-        let mut drain = EventDrain::over_domain(ArrivingRecords(pending), events);
+        let mut drain = EventDrain::over_domain(ArrivingRecords::new(&pending), events);
         RawJointQuantum::collect_with_adapter(
             &mut drain,
             &rows,

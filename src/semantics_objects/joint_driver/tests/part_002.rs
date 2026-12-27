@@ -16,15 +16,7 @@
         let pool = SemanticResourcePool::default();
         let mut adapter = resource_adapter(&pool);
         let fault = SteadyFault(Cell::new(None));
-        let mut quantum = RawJointQuantum::collect_with_adapter(
-            &mut drain,
-            &rows,
-            4,
-            &fault,
-            &retained,
-            |bytes| pool.reserve(bytes),
-            &mut adapter,
-        )
+        let mut quantum = RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4, None, &fault, &retained, |bytes| pool.reserve(bytes), &mut adapter)
         .unwrap();
         let origin = quantum.ordinary[0].joint_resource.unwrap();
         for foreign in [
@@ -45,7 +37,7 @@
                     &mut adapter,
                 )
             });
-            assert_eq!(result, Err(RawQuantumRefusal::ForeignCapture));
+            assert_eq!(result, Err(RawQuantumRefusal::ForeignDrain));
             assert_eq!(allocations, 0);
             assert_eq!(pool.snapshot().charged_bytes, before);
             assert_eq!(adapter.ledger.census(), 1);
@@ -154,7 +146,7 @@
                 begin.to_vec(),
                 crate::events::event_bytes(&ordinary).to_vec(),
             ])));
-            let mut drain = EventDrain::over_domain(ArrivingRecords(pending.clone()), events);
+            let mut drain = EventDrain::over_domain(ArrivingRecords::new(&pending), events);
             let start = RawJointQuantum::collect_with_adapter(
                 &mut drain,
                 &rows,
@@ -257,20 +249,21 @@
         ])));
         let events = EventsDomain::test_standin(38);
         let retained = producers(&events);
-        let mut drain = EventDrain::over_domain(ArrivingRecords(queue.clone()), events);
+        let mut adapter = resource_adapter(&SemanticResourcePool::default());
+        let mut drain = EventDrain::over_domain(ArrivingRecords::new(&queue), events);
         let pool = SemanticResourcePool::default();
         let fault = SteadyFault(Cell::new(None));
         let mut quantum =
-            RawJointQuantum::collect(&mut drain, &rows, 4_096, &fault, &retained, |bytes| {
+            RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4_096, None, &fault, &retained, |bytes| {
                 pool.reserve(bytes)
-            })
+            }, &mut adapter)
             .unwrap();
         let charged = pool.snapshot().charged_bytes;
         assert_eq!(quantum.ordered.len(), 1);
         assert_eq!(quantum.pending_h0_records(), 0);
         for _ in 0..16 {
             let idle = quantum
-                .continue_collect(&mut drain, &rows, 1_024, &fault, &retained)
+                .continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter)
                 .unwrap();
             assert_eq!(idle.attempted, 0);
             assert_eq!(quantum.ordered.len(), 1);
@@ -280,7 +273,7 @@
         // manufacture an END, expiry or new raw reservation.
         queue.borrow_mut().push_back(end.to_vec());
         let returned = quantum
-            .continue_collect(&mut drain, &rows, 1_024, &fault, &retained)
+            .continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter)
             .unwrap();
         assert_eq!(returned.attempted, 1);
         assert_eq!(quantum.ordered.len(), 2);
@@ -318,20 +311,21 @@
         );
         let events = EventsDomain::test_standin(39);
         let retained = producers(&events);
+        let mut adapter = resource_adapter(&SemanticResourcePool::default());
         let mut drain = EventDrain::over_domain(ScriptedRecords::records(records, 2_048), events);
         let pool = SemanticResourcePool::default();
         let fault = SteadyFault(Cell::new(None));
         let mut quantum =
-            RawJointQuantum::collect(&mut drain, &rows, 4_096, &fault, &retained, |bytes| {
+            RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4_096, None, &fault, &retained, |bytes| {
                 pool.reserve(bytes)
-            })
+            }, &mut adapter)
             .unwrap();
         let charged = pool.snapshot().charged_bytes;
         assert_eq!(quantum.ordered.len(), 1_024);
         assert_eq!(quantum.pending_h0_records(), 0);
         assert_eq!(drain.source().remaining(), 1_024);
         let poll = quantum
-            .continue_collect(&mut drain, &rows, 1_024, &fault, &retained)
+            .continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter)
             .unwrap();
         assert_eq!(poll.attempted, 1_024);
         assert_eq!(quantum.ordered.len(), 2_048);
@@ -355,6 +349,7 @@
         let rows = publish_object_descriptors();
         let events = EventsDomain::test_standin(40);
         let retained = producers(&events);
+        let mut adapter = resource_adapter(&SemanticResourcePool::default());
         let mut drain = EventDrain::over_domain(
             ScriptedRecords::records(vec![vec![0xff; 3]; 1_027], 1_025),
             events,
@@ -362,21 +357,21 @@
         let pool = SemanticResourcePool::default();
         let fault = SteadyFault(Cell::new(None));
         let mut quantum =
-            RawJointQuantum::collect(&mut drain, &rows, 1_025, &fault, &retained, |bytes| {
+            RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 1_025, None, &fault, &retained, |bytes| {
                 pool.reserve(bytes)
-            })
+            }, &mut adapter)
             .unwrap();
         assert_eq!(quantum.audit.malformed_delta, 1_024);
         assert_eq!(quantum.ordered.len(), 0);
         let poll = quantum
-            .continue_collect(&mut drain, &rows, 1_024, &fault, &retained)
+            .continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter)
             .unwrap();
         assert_eq!(poll.attempted, 1);
         assert_eq!(drain.source().remaining(), 2);
         assert_eq!(quantum.audit.malformed_delta, 1_025);
         assert_eq!(quantum.pending_h0_records(), 0);
         assert!(matches!(
-            quantum.continue_collect(&mut drain, &rows, 1_024, &fault, &retained),
+            quantum.continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter),
             Err(RawQuantumRefusal::Capacity)
         ));
         assert_eq!(drain.source().remaining(), 2);
@@ -388,27 +383,28 @@
         let rows = publish_object_descriptors();
         let events = EventsDomain::test_standin(41);
         let retained = producers(&events);
+        let mut adapter = resource_adapter(&SemanticResourcePool::default());
         let begin = begin_bytes(1, 1, function_id("C_Sign"), 0);
         let mut drain =
             EventDrain::over_domain(ScriptedRecords::records([begin.to_vec()], 1), events);
         let pool = SemanticResourcePool::default();
         let fault = SteadyFault(Cell::new(None));
         let mut quantum =
-            RawJointQuantum::collect(&mut drain, &rows, 4_096, &fault, &retained, |bytes| {
+            RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4_096, None, &fault, &retained, |bytes| {
                 pool.reserve(bytes)
-            })
+            }, &mut adapter)
             .unwrap();
         let original = (quantum.audit.fault_before, quantum.audit.fault_after);
         let charged = pool.snapshot().charged_bytes;
         fault.0.set(Some(FaultReadError::Unreadable));
         assert!(matches!(
-            quantum.continue_collect(&mut drain, &rows, 1_024, &fault, &retained),
+            quantum.continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter),
             Err(RawQuantumRefusal::Fault(FaultReadError::Unreadable))
         ));
         fault.0.set(None);
         assert_eq!(
             quantum
-                .continue_collect(&mut drain, &rows, 1_024, &fault, &retained)
+                .continue_collect_with_adapter(&mut drain, &rows, 1_024, &fault, &retained, &mut adapter)
                 .unwrap()
                 .attempted,
             0
@@ -435,37 +431,38 @@
         let begin = begin_bytes(1, 1, function_id("C_Sign"), 0);
         let events = EventsDomain::test_standin(42);
         let retained = producers(&events);
+        let mut adapter = resource_adapter(&SemanticResourcePool::default());
         let queue = std::rc::Rc::new(RefCell::new(std::collections::VecDeque::new()));
-        let mut drain = EventDrain::over_domain(ArrivingRecords(queue.clone()), events.clone());
+        let mut drain = EventDrain::over_domain(ArrivingRecords::new(&queue), events.clone());
         let fault = SteadyFault(Cell::new(None));
         let pool = SemanticResourcePool::default();
         let mut quantum =
-            RawJointQuantum::collect(&mut drain, &rows, 4, &fault, &retained, |bytes| {
+            RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4, None, &fault, &retained, |bytes| {
                 pool.reserve(bytes)
-            })
+            }, &mut adapter)
             .unwrap();
         queue.borrow_mut().push_back(begin.to_vec());
         let stranger = producers(&events);
         assert_eq!(
-            quantum.continue_collect(&mut drain, &rows, 1, &fault, &stranger),
-            Err(RawQuantumRefusal::ForeignCapture)
+            quantum.continue_collect_with_adapter(&mut drain, &rows, 1, &fault, &stranger, &mut adapter),
+            Err(RawQuantumRefusal::ForeignDrain)
         );
         let mut changed_rows = rows;
         changed_rows[0].guard ^= 1;
         assert_eq!(
-            quantum.continue_collect(&mut drain, &changed_rows, 1, &fault, &retained),
+            quantum.continue_collect_with_adapter(&mut drain, &changed_rows, 1, &fault, &retained, &mut adapter),
             Err(RawQuantumRefusal::ForeignDescriptors)
         );
         let foreign_events = EventsDomain::test_standin(43);
         let mut foreign_drain =
-            EventDrain::over_domain(ArrivingRecords(queue.clone()), foreign_events);
+            EventDrain::over_domain(ArrivingRecords::new(&queue), foreign_events);
         assert_eq!(
-            quantum.continue_collect(&mut foreign_drain, &rows, 1, &fault, &retained),
+            quantum.continue_collect_with_adapter(&mut foreign_drain, &rows, 1, &fault, &retained, &mut adapter),
             Err(RawQuantumRefusal::ForeignDrain)
         );
         for work in [0, 1_025] {
             assert_eq!(
-                quantum.continue_collect(&mut drain, &rows, work, &fault, &retained),
+                quantum.continue_collect_with_adapter(&mut drain, &rows, work, &fault, &retained, &mut adapter),
                 Err(RawQuantumRefusal::InvalidLimit)
             );
         }
@@ -473,7 +470,7 @@
         assert_eq!(quantum.attempted, 0);
         assert_eq!(
             quantum
-                .continue_collect(&mut drain, &rows, 1, &fault, &retained)
+                .continue_collect_with_adapter(&mut drain, &rows, 1, &fault, &retained, &mut adapter)
                 .unwrap()
                 .attempted,
             1
@@ -494,16 +491,17 @@
             let rows = publish_object_descriptors();
             let events = EventsDomain::test_standin(44);
             let retained = producers(&events);
+            let mut adapter = resource_adapter(&SemanticResourcePool::default());
             let mut drain = EventDrain::over_domain(ScriptedRecords::records([], 0), events);
             let fault = MutableFault(Cell::new(7));
             let pool = SemanticResourcePool::default();
             let mut quantum =
-                RawJointQuantum::collect(&mut drain, &rows, 4, &fault, &retained, |bytes| {
+                RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4, None, &fault, &retained, |bytes| {
                     pool.reserve(bytes)
-                })
+                }, &mut adapter)
                 .unwrap();
             fault.0.set(if saturated { u64::MAX } else { 8 });
-            let changed = quantum.continue_collect(&mut drain, &rows, 1, &fault, &retained);
+            let changed = quantum.continue_collect_with_adapter(&mut drain, &rows, 1, &fault, &retained, &mut adapter);
             if saturated {
                 assert_eq!(
                     changed,
@@ -516,7 +514,7 @@
             fault.0.set(7);
             assert_eq!(
                 quantum
-                    .continue_collect(&mut drain, &rows, 1, &fault, &retained)
+                    .continue_collect_with_adapter(&mut drain, &rows, 1, &fault, &retained, &mut adapter)
                     .unwrap()
                     .attempted,
                 0
@@ -562,7 +560,7 @@
             counter.set(later);
             assert_eq!(
                 quantum
-                    .continue_collect(&mut drain, &rows, 1, &fault, &retained)
+                    .continue_collect(&mut drain, &rows, 1, &fault)
                     .unwrap()
                     .attempted,
                 0
@@ -594,7 +592,7 @@
             );
             counter.set(2);
             quantum
-                .continue_collect(&mut drain, &rows, 1, &fault, &retained)
+                .continue_collect(&mut drain, &rows, 1, &fault)
                 .unwrap();
             assert_eq!(quantum.audit.counter_error, expected_error || later > 2);
             assert_eq!(quantum.audit.malformed_delta, 0);

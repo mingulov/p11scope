@@ -523,10 +523,37 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
     use crate::events::{EventDrain, EventsDomain, RecordSource, record_bytes};
     use crate::semantics_edge::resources::SemanticResourcePool;
     use crate::semantics_objects::journal::joint_driver::{RawJointQuantum, RawQuantumRefusal};
-    struct Arriving(std::rc::Rc<std::cell::RefCell<VecDeque<Vec<u8>>>>);
+    struct Arriving {
+        queue: std::rc::Rc<std::cell::RefCell<VecDeque<Vec<u8>>>>,
+        taken: usize,
+    }
     impl RecordSource for Arriving {
         fn next_record(&mut self) -> Option<impl std::ops::Deref<Target = [u8]> + '_> {
-            self.0.borrow_mut().pop_front()
+            let record = self.queue.borrow_mut().pop_front();
+            self.taken += usize::from(record.is_some());
+            record
+        }
+    }
+    impl crate::events::BoundedRecordSource for Arriving {
+        fn positions(&self) -> aya::maps::ring_buf::RingBufPositions {
+            aya::maps::ring_buf::RingBufPositions {
+                consumer: self.taken * 8,
+                producer: (self.taken + self.queue.borrow().len()) * 8,
+                capacity: 65_536,
+            }
+        }
+        fn consumer(&self) -> usize {
+            self.taken * 8
+        }
+        fn bounded_record(
+            &mut self,
+            _stop: usize,
+        ) -> anyhow::Result<
+            crate::events::BoundedRecord<impl std::ops::Deref<Target = [u8]> + '_>,
+        > {
+            Err::<crate::events::BoundedRecord<Vec<u8>>, _>(anyhow::anyhow!(
+                "this test sets no stop position"
+            ))
         }
     }
     struct Fault;
@@ -546,14 +573,19 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
     )])));
     let events = EventsDomain::test_standin(47);
     let producers = crate::attach::SessionDrainProducers::test_pair(io.domain, events.clone());
-    let mut drain = EventDrain::over_domain(Arriving(queue.clone()), events);
+    let mut drain = EventDrain::over_domain(Arriving {
+            queue: queue.clone(),
+            taken: 0,
+        }, events);
     let pool = SemanticResourcePool::default();
     let rows = p11scope_ebpf_common::object_wire::publish_object_descriptors();
-    let mut quantum =
-        RawJointQuantum::collect(&mut drain, &rows, 4_096, &Fault, &producers, |bytes| {
-            pool.reserve(bytes)
-        })
-        .unwrap();
+    let ledger_pool = SemanticResourcePool::default();
+    let mut adapter = crate::semantics_objects::journal::JournalAdapter::with_ledger(
+        crate::semantics_objects::journal::JournalLimits::policy(),
+        crate::semantics_objects::journal::StagingLedger::with_resources(ledger_pool.reserver()),
+    );
+    let mut quantum = RawJointQuantum::collect_bounded_with_adapter(&mut drain, &rows, 4_096, None, &Fault, &producers, |bytes| pool.reserve(bytes), &mut adapter)
+    .unwrap();
     let capacities = quantum.retained_capacities();
     let charged = pool.snapshot().charged_bytes;
     let first = capture.tick_collected_with(&mut io, &mut quantum).unwrap();
@@ -569,7 +601,14 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
     io.now += Duration::from_secs(3);
     assert_eq!(
         quantum
-            .continue_collect(&mut drain, &rows, 1_024, &Fault, &producers)
+            .continue_collect_with_adapter(
+                &mut drain,
+                &rows,
+                1_024,
+                &Fault,
+                &producers,
+                &mut adapter
+            )
             .unwrap()
             .attempted,
         0
@@ -579,7 +618,14 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
         .extend([record_bytes(&call.base), record_bytes(&call.base)]);
     assert_eq!(
         quantum
-            .continue_collect(&mut drain, &rows, 1, &Fault, &producers)
+            .continue_collect_with_adapter(
+                &mut drain,
+                &rows,
+                1,
+                &Fault,
+                &producers,
+                &mut adapter
+            )
             .unwrap()
             .attempted,
         1
@@ -591,7 +637,14 @@ fn joint_collected_leaf_lifecycle_preserves_capacity_then_routes_later_call_once
     assert_eq!(quantum.retained_capacities(), capacities);
     assert_eq!(pool.snapshot().charged_bytes, charged);
     assert_eq!(
-        quantum.continue_collect(&mut drain, &rows, 1, &Fault, &producers),
+        quantum.continue_collect_with_adapter(
+            &mut drain,
+            &rows,
+            1,
+            &Fault,
+            &producers,
+            &mut adapter
+        ),
         Err(RawQuantumRefusal::H0Active)
     );
     assert_eq!(queue.borrow().len(), 1);

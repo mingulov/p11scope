@@ -39,7 +39,10 @@ pub(super) fn inventory_maps(
     capacity: NonZeroU32,
 ) -> BTreeMap<&'static str, (InventoryMapKind, ExactMapMetadata)> {
     use InventoryMapKind as K;
-    #[cfg_attr(feature = "stub-object-attributes", allow(unused_mut))]
+    #[cfg_attr(
+        feature = "stub-object-attributes",
+        allow(unused_mut, reason = "the P0 build adds no maps")
+    )]
     let mut rows = vec![
         (
             "CONFIG",

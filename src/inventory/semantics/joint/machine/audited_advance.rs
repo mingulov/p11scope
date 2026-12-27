@@ -18,6 +18,24 @@ impl LiveJointMachine {
         budget: &mut JointWorkBudget,
         q: Option<&CollectedFinishQ>,
     ) -> (Phase, Result<Step, SemanticRefusal>) {
+        // A try that found newer mappings of a process asked for one new look
+        // at it, and cannot succeed before. The look goes first, or a pass
+        // with room for one step would only ever try. It has one turn, so it
+        // cannot hold the try either.
+        if self.watch.take_look_turn() {
+            lane.service_take_refresh_sweep(&mut budget.remaining_actions, budget.deadline);
+            if !budget.available() {
+                return (
+                    Phase::Audited {
+                        frame,
+                        identity,
+                        base,
+                    },
+                    Ok(Step::Yield),
+                );
+            }
+        }
+        // Measured behind the look: only the try itself is progress.
         let before = budget.remaining_actions;
         let deadline = budget.deadline;
         let final_original = self.finish.is_final_original(identity);
@@ -279,18 +297,7 @@ impl LiveJointMachine {
                 } else {
                     self.watch.progressed();
                 }
-                // Cadence: a seal retry stall re-observes
-                // one take-raced key before the next attempt,
-                // so one refresh scan lands per stall instead
-                // of starving behind the burst. Debit before
-                // work: an exhausted credit or a past service
-                // deadline preserves every interest with zero
-                // new I/O for the next eligible step. No
-                // queued interests means no raced take, and
-                // the service stays a pure yield.
-                if budget.available() {
-                    lane.service_take_refresh_sweep(&mut budget.remaining_actions, budget.deadline);
-                }
+                self.watch.give_look_turn();
                 (
                     Phase::Audited {
                         frame,

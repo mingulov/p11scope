@@ -309,9 +309,8 @@ fn joint_audited_retry_sweeps_queued_take_refresh() {
     assert_eq!(phase_of(&scene), "Audited");
 }
 
-/// Machine cadence spends before it scans: a wedged Audited poll
-/// with one credit spends it and preserves its scannable queued
-/// key with zero new I/O, while the next credited step scans it.
+/// A pass with one step spends it on the try and leaves the queued key
+/// without any new I/O; the next passes with one step scan the key.
 #[test]
 fn joint_audited_retry_preserves_refresh_on_exhausted_credit() {
     let mut scene = primed_scene(1);
@@ -366,18 +365,16 @@ fn joint_audited_retry_preserves_refresh_on_exhausted_credit() {
     let scans_before = scene.scene.real.h0.0.borrow().capture.take_refresh_scans();
     let io_before = scene.scene.real.h0.0.borrow().io.scan_results.len();
     let leaves_before = scene.scene.real.h0.0.borrow().io.script.spy.leaves();
-    for _ in 0..2 {
-        let outcome = scene
-            .service(1)
-            .expect("a wedged Audited poll yields Pending");
-        assert!(
-            matches!(
-                outcome,
-                crate::inventory_semantics::JointServiceProgress::Pending
-            ),
-            "the hook keeps the Pending yield"
-        );
-    }
+    let outcome = scene
+        .service(1)
+        .expect("a wedged Audited poll yields Pending");
+    assert!(
+        matches!(
+            outcome,
+            crate::inventory_semantics::JointServiceProgress::Pending
+        ),
+        "the hook keeps the Pending yield"
+    );
     {
         let held = scene.scene.real.h0.0.borrow();
         assert_eq!(
@@ -402,28 +399,30 @@ fn joint_audited_retry_preserves_refresh_on_exhausted_credit() {
         );
     }
     assert_eq!(phase_of(&scene), "Audited");
-    let outcome = scene.service(10).expect("the next credited step runs");
-    assert!(
-        matches!(
-            outcome,
-            crate::inventory_semantics::JointServiceProgress::Pending
-        ),
-        "the credited retry still yields Pending"
-    );
+    for _ in 0..40 {
+        let outcome = scene.service(1).expect("the next credited steps run");
+        assert!(
+            matches!(
+                outcome,
+                crate::inventory_semantics::JointServiceProgress::Pending
+            ),
+            "the credited retry still yields Pending"
+        );
+    }
     {
         let held = scene.scene.real.h0.0.borrow();
         assert_eq!(
             held.capture.refresh_interest_count_for_test(),
             0,
-            "the credited step drains the interest"
+            "the credited steps drain the interest"
         );
         assert!(
             held.capture.take_refresh_scans() > scans_before,
-            "the credited step scans the key"
+            "the credited steps scan the key"
         );
         assert!(
             held.io.scan_results.len() > io_before,
-            "the credited step does I/O"
+            "the credited steps do I/O"
         );
     }
 }
@@ -524,24 +523,29 @@ fn joint_audited_retry_preserves_refresh_on_past_deadline() {
         );
     }
     assert_eq!(phase_of(&scene), "Audited");
-    let outcome = scene.service(10).expect("the next live-deadline step runs");
-    assert!(
-        matches!(
-            outcome,
-            crate::inventory_semantics::JointServiceProgress::Pending
-        ),
-        "the live-deadline retry still yields Pending"
-    );
+    // The first may be the turn of the try.
+    for _ in 0..2 {
+        let outcome = scene
+            .service(10)
+            .expect("the next live-deadline steps run");
+        assert!(
+            matches!(
+                outcome,
+                crate::inventory_semantics::JointServiceProgress::Pending
+            ),
+            "the live-deadline retry still yields Pending"
+        );
+    }
     {
         let held = scene.scene.real.h0.0.borrow();
         assert_eq!(
             held.capture.refresh_interest_count_for_test(),
             0,
-            "the live-deadline step drains the interest"
+            "the live-deadline steps drain the interest"
         );
         assert!(
             held.capture.take_refresh_scans() > scans_before,
-            "the live-deadline step scans the key"
+            "the live-deadline steps scan the key"
         );
     }
 }

@@ -39,6 +39,9 @@ owned_state! {
         /// Consecutive running Idle ticks that yielded on an ingest-break
         /// void the semantic pool could not pay for (reset when one applies).
         unpaid_void_yields: u32,
+        /// The last Audited try did not publish: the look it may have asked
+        /// for comes before the next one.
+        look_turn: bool,
     }
 }
 
@@ -48,6 +51,16 @@ impl ProgressWatch {
         self.finish_polls = 0;
         self.audit_polls = 0;
         self.stalled_since = None;
+    }
+
+    /// The try did not publish: next is the look, if one was asked for.
+    pub(super) fn give_look_turn(&mut self) {
+        self.look_turn = true;
+    }
+
+    /// Whether it is the look's turn, which this call uses up.
+    pub(super) fn take_look_turn(&mut self) -> bool {
+        std::mem::take(&mut self.look_turn)
     }
 
     /// Count one Finish poll without progress and return how long the

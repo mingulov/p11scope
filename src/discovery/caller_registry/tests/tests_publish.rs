@@ -271,6 +271,7 @@ pub(super) fn retirement_ends_edges_with_their_counts_retained() {
         "process exited (pid names no process)".into(),
         120,
     );
+    registry.publish();
     let id = registry.module_id_for(&key).unwrap();
     let edge = registry.edge(CallerId(0), id).unwrap();
     assert_eq!(edge.mapping, MappingState::Ended);

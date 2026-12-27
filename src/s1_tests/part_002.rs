@@ -671,7 +671,7 @@ fn divergent_harness() -> Harness {
         );
     }
     // Three gaps with distinct subjects: capture loss, a semantic
-    // call without mapping evidence, entries without mapping evidence.
+    // call without mapping evidence, counts without mapping evidence.
     harness.note_semantic_loss("divergent replay loss");
     harness.observe_semantic(caller, &scale_key(99), init("C_SignInit", 7, RSA_PSS, 700));
     harness

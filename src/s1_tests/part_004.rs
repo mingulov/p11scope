@@ -198,13 +198,19 @@ fn assert_four_way_semantic_agreement(document: &serde_json::Value, presentation
                 )),
                 "snapshot bare label for {caller}->{module}: {snapshot_line}"
             );
+            // A gap reason may hold any of these words, so only the
+            // other rows are searched.
+            let detail: String = block
+                .lines()
+                .filter(|line| !line.contains("gap ["))
+                .collect();
             assert!(
-                !block.contains("mechs ")
-                    && !block.contains("mech [")
-                    && !block.contains("ops ")
-                    && !block.contains("active ")
-                    && !block.contains("ev ")
-                    && !block.contains("hidden"),
+                !detail.contains("mechs ")
+                    && !detail.contains("mech [")
+                    && !detail.contains("ops ")
+                    && !detail.contains("active ")
+                    && !detail.contains("ev ")
+                    && !detail.contains("hidden"),
                 "dashboard bare label for {caller}->{module}: {block}"
             );
             continue;

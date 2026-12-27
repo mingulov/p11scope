@@ -289,7 +289,7 @@ fn unreadable_process_namespace_is_a_hard_error_with_guidance() {
         assert!(!error.contains("needs root"), "{error}");
         assert!(error.contains("unknown, not absent"), "{error}");
         assert!(
-            !error.contains("/maps"),
+            !error.replace(&fix, "").contains("/maps"),
             "the namespace lookup failed: {error}"
         );
     }

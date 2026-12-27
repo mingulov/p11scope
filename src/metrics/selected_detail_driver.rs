@@ -19,7 +19,6 @@ use crate::attach::Scope;
 use crate::attach::counter_banks::{BankRefusal, DetailToggleRefusal};
 use crate::attach::{LifecycleFacts, PidContinuityRefusal, Session, clock_origins_comparable};
 use crate::discovery::identity::PinnedObjects;
-use crate::inventory_promotion::PromotionRefusal;
 use crate::plan::{AdmissionPolicy, AttachKey, AttachPlan, Slot};
 use crate::process::PidPin;
 use crate::semantics_edge::resources::SemanticResourceReserver;
@@ -66,53 +65,34 @@ impl std::fmt::Debug for ResolvedSelection {
     }
 }
 
-/// Why the driver refused before/without touching the promotion
-/// machinery. The lifecycle ([`PromotionRefusal`]) and adapter
-/// ([`SelectedDetailRefusal`]) vocabularies pass through unwrapped;
-/// the driver adds only its own selection/host words. The report
-/// ledger records [`name`](Self::name) for every terminal refusal.
+/// Why the driver refused the selection or withheld its detail. The report
+/// records [`name`](Self::name) for every terminal refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelectedDriverRefusal {
-    Promotion(PromotionRefusal),
     Detail(SelectedDetailRefusal),
     /// The CLI name matched zero broad slots.
     EndpointUnknown,
-    // NOTE: the pre-K0 `bundle_unavailable` seam word is retired from
-    // production; it stays in the schema vocabulary (schema JSON +
-    // oracle) so reports written before K0 still validate.
+    /// The CLI name matched more than one broad slot.
+    EndpointAmbiguous,
+    /// The scope names no single process.
+    ScopeUnsupported,
+    UnknownCaller,
+    CallerRetired,
+    /// The selected process replaced itself, or that could not be ruled out.
+    CallerChanged,
 }
 
 impl SelectedDriverRefusal {
-    /// Stable static words for the report ledger (ASCII, no escapes).
-    /// The lifecycle vocabulary keeps its `promotion_` prefix so the
-    /// two recorded vocabularies never collide; the adapter words
-    /// pass through unchanged.
+    /// Stable static words for the report (ASCII, no escapes).
     pub(crate) fn name(&self) -> &'static str {
         match self {
-            Self::Promotion(reason) => match reason {
-                PromotionRefusal::Disabled => "promotion_disabled",
-                PromotionRefusal::Busy => "promotion_busy",
-                PromotionRefusal::Duplicate => "promotion_duplicate",
-                PromotionRefusal::AlreadyDetailed => "promotion_already_detailed",
-                PromotionRefusal::Exhausted => "promotion_exhausted",
-                PromotionRefusal::ForeignCapture => "promotion_foreign_capture",
-                PromotionRefusal::StaleView => "promotion_stale_view",
-                PromotionRefusal::UnknownCaller => "promotion_unknown_caller",
-                PromotionRefusal::CallerRetired => "promotion_caller_retired",
-                PromotionRefusal::CallerChanged => "promotion_caller_changed",
-                PromotionRefusal::ProviderChanged => "promotion_provider_changed",
-                PromotionRefusal::ProviderUnloaded => "promotion_provider_unloaded",
-                PromotionRefusal::ManifestUnavailable => "promotion_manifest_unavailable",
-                PromotionRefusal::EndpointAmbiguous => "promotion_endpoint_ambiguous",
-                PromotionRefusal::EndpointDependency => "promotion_endpoint_dependency",
-                PromotionRefusal::ScopeEnded => "promotion_scope_ended",
-                PromotionRefusal::ScopeUnsupported => "promotion_scope_unsupported",
-                PromotionRefusal::PreparationFailed => "promotion_preparation_failed",
-                PromotionRefusal::ActivationFailed => "promotion_activation_failed",
-                PromotionRefusal::Capacity => "promotion_capacity",
-            },
             Self::Detail(detail) => detail.name(),
             Self::EndpointUnknown => "endpoint_unknown",
+            Self::EndpointAmbiguous => "promotion_endpoint_ambiguous",
+            Self::ScopeUnsupported => "promotion_scope_unsupported",
+            Self::UnknownCaller => "promotion_unknown_caller",
+            Self::CallerRetired => "promotion_caller_retired",
+            Self::CallerChanged => "promotion_caller_changed",
         }
     }
 }
@@ -123,12 +103,13 @@ impl SelectedDriverRefusal {
 ///   bug or a non-counter capture — refused, never adapted);
 /// - the name must match exactly one slot's names (zero ⇒
 ///   [`EndpointUnknown`](SelectedDriverRefusal::EndpointUnknown),
-///   two or more ⇒ [`PromotionRefusal::EndpointAmbiguous`], never
+///   two or more ⇒
+///   [`EndpointAmbiguous`](SelectedDriverRefusal::EndpointAmbiguous), never
 ///   first-match; an aliased slot resolves as its whole group);
 /// - the scope must resolve to one live original (`--pid` pins and
 ///   re-checks liveness; `--system`, and a `--cgroup` without an owned
 ///   child, cannot name one original ⇒
-///   [`PromotionRefusal::ScopeUnsupported`]; a cgroup scope with an
+///   [`ScopeUnsupported`](SelectedDriverRefusal::ScopeUnsupported); a cgroup scope with an
 ///   owned child resolves to that child, whose pin carries the
 ///   window's continuity rules).
 ///
@@ -140,7 +121,9 @@ pub(crate) fn resolve_selection(
     scope: &Scope,
     owned: Option<u32>,
 ) -> Result<ResolvedSelection, SelectedDriverRefusal> {
-    use SelectedDriverRefusal::{Detail, EndpointUnknown, Promotion};
+    use SelectedDriverRefusal::{
+        CallerRetired, Detail, EndpointAmbiguous, EndpointUnknown, ScopeUnsupported, UnknownCaller,
+    };
     if !matches!(broad_plan.admission_policy(), AdmissionPolicy::Counters(_)) {
         return Err(Detail(SelectedDetailRefusal::BroadPlanTopology));
     }
@@ -151,7 +134,7 @@ pub(crate) fn resolve_selection(
     for slot in &broad_plan.slots {
         if slot.names.iter().any(|name| name == spec) {
             if matched.is_some() {
-                return Err(Promotion(PromotionRefusal::EndpointAmbiguous));
+                return Err(EndpointAmbiguous);
             }
             matched = Some(slot);
         }
@@ -161,15 +144,14 @@ pub(crate) fn resolve_selection(
         Scope::Pid(pid) => *pid,
         Scope::Cgroup { .. } => match owned.filter(|pid| *pid != 0) {
             Some(pid) => pid,
-            None => return Err(Promotion(PromotionRefusal::ScopeUnsupported)),
+            None => return Err(ScopeUnsupported),
         },
         Scope::System => {
-            return Err(Promotion(PromotionRefusal::ScopeUnsupported));
+            return Err(ScopeUnsupported);
         }
     };
-    let pin = Arc::new(PidPin::open(pid).map_err(|_| Promotion(PromotionRefusal::UnknownCaller))?);
-    pin.open_proc_dir()
-        .map_err(|_| Promotion(PromotionRefusal::CallerRetired))?;
+    let pin = Arc::new(PidPin::open(pid).map_err(|_| UnknownCaller)?);
+    pin.open_proc_dir().map_err(|_| CallerRetired)?;
     Ok(ResolvedSelection {
         slot: slot.index,
         physical: AttachKey {

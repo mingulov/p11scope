@@ -9,8 +9,7 @@ mod rows;
 use rows::refusal_name;
 pub(super) use rows::{render_aggregate_bracket, render_detail_rows};
 
-/// Why a detail window was not opened or was withheld at close. The
-/// lifecycle's own refusals stay `PromotionRefusal`.
+/// Why a detail window was not opened or was withheld at close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SelectedDetailRefusal {
     Gate(DetailToggleRefusal),

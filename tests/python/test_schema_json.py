@@ -173,22 +173,22 @@ class SchemaOracleAgreement(unittest.TestCase):
         observation["causes"].append("snapshot_failure")
         return document
 
-    def selected_document(self, *, selection="resolved", events=(), mode="counts",
+    def selected_document(self, *, selection="resolved", mode="counts",
                           with_close_products=False):
         """A metrics document carrying the 6.15 selection envelope. The
-        default mirrors the R1 root positive shape: the resolved slot
-        plus the honest host-seam refusal and no window yet. Selection
+        default is the resolved slot with a later refusal and no closed
+        window. Selection
         "unresolved" mirrors the named-refusal record; "omitted" drops
-        the record (a close-only ledger)."""
+        the record (close products only)."""
         document = self.metrics_document()
-        section = {"events": list(events)}
+        section = {"events": []}
         if selection == "resolved":
             section["selection"] = {
                 "endpoint": "counter_bank_growth_e0007",
                 "slot": 7,
                 "file_offset": 0x120,
                 "names": ["counter_bank_growth_e0007"],
-                "refusal": "bundle_unavailable",
+                "refusal": "broad_plan_topology",
             }
         elif selection == "unresolved":
             section["selection"] = {
@@ -198,39 +198,10 @@ class SchemaOracleAgreement(unittest.TestCase):
         elif selection != "omitted":
             raise AssertionError(f"unknown selection shape: {selection!r}")
         if with_close_products:
-            section["lineage"] = self.selected_lineage()
             section["aggregate"] = self.selected_bracket(detail=False, mode=mode)
             section["detail"] = self.selected_bracket(detail=True, mode=mode)
         document["evidence"]["selected_detail"] = section
         return document
-
-    @staticmethod
-    def selected_mark(seq):
-        return {
-            "seq": seq,
-            "generation": 7,
-            "indices": [0, 1, 2, 3],
-            "bank_ids": [[0, 0], [1, 0]],
-            "transaction": None,
-        }
-
-    def selected_lineage(self):
-        return {
-            "request": 3,
-            "caller": 3,
-            "provider": 5,
-            "view": 11,
-            "endpoint_offset": 144,
-            "broad_original_index": 1,
-            "broad_generation": 7,
-            "detail_generation": 9,
-            "broad_read_seq_before": 1,
-            "broad_read_seq_after": 2,
-            "broad_mark_before": self.selected_mark(1),
-            "broad_mark_after": self.selected_mark(2),
-            "drift": None,
-            "after_read": "matched",
-        }
 
     @staticmethod
     def selected_row(mode, slot=0):
@@ -264,33 +235,6 @@ class SchemaOracleAgreement(unittest.TestCase):
             fragment["seq_before"] = 1
             fragment["seq_after"] = 2
         return fragment
-
-    @staticmethod
-    def selected_events_covering_every_row():
-        return [
-            {"event": "reserved", "request": 3, "caller": 3, "provider": 5,
-             "seq": 1, "note": "selected 0x80"},
-            {"event": "bound", "request": 3, "caller": 3, "provider": 5, "seq": 1},
-            {"event": "cas_won", "request": 3, "caller": 3, "provider": 5, "seq": 1},
-            {"event": "cas_refused", "request": 3, "caller": 3, "provider": 5, "seq": 1},
-            {"event": "closed", "request": 3, "caller": 3, "provider": 5, "seq": 2},
-            {"event": "cancelled_unactivated", "request": 4, "caller": 3,
-             "provider": 5, "seq": 2, "note": "cancelled before delivery"},
-            {"event": "close_refused", "request": 4, "caller": 3, "provider": 5,
-             "view": 11, "endpoint_offset": 128, "refusal": "quarantined"},
-            {"event": "reserve_refused", "request": 5, "caller": 3, "provider": 5,
-             "refusal": "window_active", "seq": None},
-            {"event": "reserve_refused", "request": 6, "caller": 3, "provider": 5,
-             "refusal": "child_shape", "seq": 2},
-            {"event": "start_refused", "request": 7, "caller": 3, "provider": 5,
-             "reason": "ambiguous endpoints"},
-            {"event": "promotion_outcome", "request": 3, "outcome": "refused",
-             "reason": "preparation failed"},
-            {"event": "promotion_outcome", "request": 4, "outcome": "ended",
-             "reason": "run stopped"},
-            {"event": "promotion_outcome", "request": 5, "outcome": "active",
-             "caller": 3, "provider": 5},
-        ]
 
     def test_counter_collection_optional_fresh_modes_and_unknown_window(self):
         legacy = self.metrics_document()
@@ -767,43 +711,20 @@ class SchemaOracleAgreement(unittest.TestCase):
     def test_selected_detail_unresolved_and_driver_refusal_shapes(self):
         unresolved = self.selected_document(selection="unresolved")
         CHECKER["exact_metrics_schema"](unresolved)
-        for refusal in ("promotion_activation_failed", "promotion_scope_unsupported",
-                        "broad_plan_topology", "window_active", "endpoint_unknown",
-                        "bundle_unavailable"):
+        for refusal in ("promotion_caller_changed", "promotion_scope_unsupported",
+                        "broad_plan_topology", "quarantined", "endpoint_unknown"):
             with self.subTest(refusal=refusal):
                 document = self.selected_document(selection="unresolved")
                 document["evidence"]["selected_detail"]["selection"]["refusal"] = refusal
                 CHECKER["exact_metrics_schema"](document)
-        omitted = self.selected_document(
-            selection="omitted", events=[{"event": "closed", "request": 3, "caller": 3,
-                                                  "provider": 5, "seq": 2}],
-            with_close_products=True)
+        omitted = self.selected_document(selection="omitted", with_close_products=True)
         CHECKER["exact_metrics_schema"](omitted)
 
     def test_selected_detail_close_products_shape(self):
-        """Every ledger row kind plus lineage and both brackets pass in
-        each counter mode; drift variants and mismatch words pass."""
+        """Both brackets pass in each counter mode."""
         for mode in ("counts", "timestamps", "latency"):
             with self.subTest(mode=mode):
-                document = self.selected_document(
-                    events=self.selected_events_covering_every_row(),
-                    mode=mode, with_close_products=True)
-                CHECKER["exact_metrics_schema"](document)
-        drifts = (None,
-                  {"kind": "generation", "before": 7, "after": 9},
-                  {"kind": "indices", "before": [0, 1], "after": [0, 1, 2]},
-                  {"kind": "bank_ids", "bank": 1, "before": 0, "after": None},
-                  {"kind": "transaction", "before": None, "after": 12})
-        for drift in drifts:
-            with self.subTest(drift=drift):
-                document = self.selected_document(with_close_products=True)
-                document["evidence"]["selected_detail"]["lineage"]["drift"] = drift
-                CHECKER["exact_metrics_schema"](document)
-        for after_read in ("matched", "unavailable", "mismatched:generation",
-                           "mismatched:rows", "mismatched:rejected"):
-            with self.subTest(after_read=after_read):
-                document = self.selected_document(with_close_products=True)
-                document["evidence"]["selected_detail"]["lineage"]["after_read"] = after_read
+                document = self.selected_document(mode=mode, with_close_products=True)
                 CHECKER["exact_metrics_schema"](document)
 
     def test_selected_detail_rejects_forbidden_identities(self):
@@ -814,22 +735,16 @@ class SchemaOracleAgreement(unittest.TestCase):
         resolved["evidence"]["selected_detail"]["selection"]["original_pid"] = 4242
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](resolved)
-        full = self.selected_document(
-            events=self.selected_events_covering_every_row(),
-            with_close_products=True)
+        full = self.selected_document(with_close_products=True)
         section = full["evidence"]["selected_detail"]
         section["original_pid"] = 4242
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](full)
         del section["original_pid"]
-        section["events"][0]["original_pid"] = 4242
+        section["events"] = [{"original_pid": 4242}]
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](full)
-        del section["events"][0]["original_pid"]
-        section["lineage"]["original_pid"] = 4242
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_metrics_schema"](full)
-        del section["lineage"]["original_pid"]
+        section["events"] = []
         section["aggregate"]["rows"][0]["original_pid"] = 4242
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](full)
@@ -837,19 +752,10 @@ class SchemaOracleAgreement(unittest.TestCase):
     def test_selected_detail_rejects_unknown_nested_fields(self):
         """Every nested object is closed: one unknown field at each level
         fails, and the historical lane rejects the whole envelope."""
-        full = self.selected_document(
-            events=self.selected_events_covering_every_row(),
-            with_close_products=True)
+        full = self.selected_document(with_close_products=True)
         mutations = [
             ("envelope", []),
             ("selection", ["selection"]),
-            ("window row", ["events", 0]),
-            ("close_refused row", ["events", 6]),
-            ("reserve_refused row", ["events", 7]),
-            ("start_refused row", ["events", 9]),
-            ("outcome row", ["events", 10]),
-            ("lineage", ["lineage"]),
-            ("mark", ["lineage", "broad_mark_before"]),
             ("aggregate", ["aggregate"]),
             ("detail", ["detail"]),
             ("cell row", ["aggregate", "rows", 0]),
@@ -871,33 +777,17 @@ class SchemaOracleAgreement(unittest.TestCase):
             CHECKER["exact_historical_metrics_schema"](historical)
 
     def test_selected_detail_rejects_bad_vocabularies(self):
-        """Finite words only: bad refusals, labels, outcomes, modes and
+        """Finite words only: bad refusals, modes and
         mode-conditional row keys fail, as do uncorrelated slot/offset
         and empty endpoint/names."""
-        full = self.selected_document(
-            events=self.selected_events_covering_every_row(),
-            with_close_products=True)
+        full = self.selected_document(with_close_products=True)
         cases = [
             ("selection", {"refusal": "no_such_refusal"}),
-            ("selection", {"refusal": "preparation failed"}),
+            ("selection", {"refusal": "promotion_busy"}),
             ("selection", {"endpoint": ""}),
             ("selection", {"names": []}),
             ("selection", {"names": [""]}),
             ("selection", {"slot": True}),
-            ("events.6", {"refusal": "window_active"}),
-            ("events.7", {"refusal": "no_such_word"}),
-            ("events.7", {"seq": True}),
-            ("events.9", {"reason": "no such reason"}),
-            ("events.10", {"reason": "run stopped"}),
-            ("events.11", {"reason": "preparation failed"}),
-            ("events.12", {"reason": "run stopped"}),
-            ("events.10", {"outcome": "active"}),
-            ("events.12", {"outcome": "refused"}),
-            ("lineage", {"after_read": "mismatched:nope"}),
-            ("lineage", {"after_read": "matched "}),
-            ("lineage", {"broad_generation": 0}),
-            ("lineage", {"drift": {"kind": "nope", "before": 1, "after": 2}}),
-            ("lineage", {"drift": {"kind": "generation", "before": 0, "after": 2}}),
             ("aggregate", {"scope": "detail"}),
             ("aggregate", {"mode": "requested"}),
             ("aggregate", {"mode_mixed": 0}),
@@ -954,54 +844,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                          set(CHECKER["SELECTED_DETAIL_SELECTION_REQUIRED"]))
         self.assertEqual(set(selection["properties"]["refusal"]["enum"]),
                          set(CHECKER["SELECTED_DETAIL_SELECTION_REFUSALS"]))
-        branches = section["properties"]["events"]["items"]["anyOf"]
-        self.assertEqual(len(branches), 7)
-        window = next(branch for branch in branches
-                      if "enum" in branch["properties"]["event"])
-        self.assertEqual(set(window["properties"]["event"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_WINDOW_EVENTS"]))
-        by_event = {branch["properties"]["event"]["const"]: branch
-                    for branch in branches
-                    if "const" in branch["properties"]["event"]}
-        self.assertEqual(set(window["required"]),
-                         set(CHECKER["SELECTED_DETAIL_WINDOW_ROW_KEYS"]))
-        self.assertEqual(
-            set(window["properties"]),
-            set(CHECKER["SELECTED_DETAIL_WINDOW_ROW_KEYS"]) | {"note"})
-        self.assertEqual(set(by_event["close_refused"]["required"]),
-                         set(CHECKER["SELECTED_DETAIL_CLOSE_REFUSED_KEYS"]))
-        self.assertEqual(set(by_event["close_refused"]["properties"]["refusal"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_GATE_WORDS"]))
-        self.assertEqual(set(by_event["reserve_refused"]["required"]),
-                         set(CHECKER["SELECTED_DETAIL_RESERVE_REFUSED_KEYS"]))
-        self.assertEqual(set(by_event["reserve_refused"]["properties"]["refusal"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_ADAPTER_WORDS"]))
-        self.assertEqual(set(by_event["start_refused"]["required"]),
-                         set(CHECKER["SELECTED_DETAIL_START_REFUSED_KEYS"]))
-        self.assertEqual(set(by_event["start_refused"]["properties"]["reason"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_REFUSAL_LABELS"]))
-        outcomes = [branch for branch in branches
-                    if branch["properties"]["event"].get("const") == "promotion_outcome"]
-        self.assertEqual(len(outcomes), 3)
-        by_outcome = {branch["properties"]["outcome"]["const"]: branch
-                      for branch in outcomes}
-        self.assertEqual(set(by_outcome), set(CHECKER["SELECTED_DETAIL_OUTCOMES"]))
-        self.assertEqual(set(by_outcome["refused"]["properties"]["reason"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_REFUSAL_LABELS"]))
-        self.assertEqual(set(by_outcome["ended"]["properties"]["reason"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_END_LABELS"]))
-        self.assertEqual(set(by_outcome["active"]["required"]),
-                         {"event", "request", "outcome", "caller", "provider"})
-        lineage = section["properties"]["lineage"]
-        self.assertEqual(set(lineage["required"]),
-                         set(CHECKER["SELECTED_DETAIL_LINEAGE_KEYS"]))
-        self.assertEqual(set(lineage["properties"]["after_read"]["enum"]),
-                         set(CHECKER["SELECTED_DETAIL_AFTER_READS"]))
-        drifts = lineage["properties"]["drift"]["anyOf"]
-        self.assertIn({"type": "null"}, drifts)
-        self.assertEqual({branch["properties"]["kind"]["const"] for branch in drifts
-                          if branch.get("type") == "object"},
-                         set(CHECKER["SELECTED_DETAIL_DRIFT_KINDS"]))
+        self.assertEqual(section["properties"]["events"], {"type": "array", "maxItems": 0})
         for fragment, keys in (("aggregate", CHECKER["SELECTED_DETAIL_AGGREGATE_KEYS"]),
                                ("detail", CHECKER["SELECTED_DETAIL_DETAIL_KEYS"])):
             with self.subTest(fragment=fragment):
@@ -1033,9 +876,6 @@ class SchemaOracleAgreement(unittest.TestCase):
                 buckets = linked["latency"]["properties"]["buckets"]
                 self.assertEqual(buckets["minItems"], CHECKER["SELECTED_DETAIL_LATENCY_BUCKETS"])
                 self.assertEqual(buckets["maxItems"], CHECKER["SELECTED_DETAIL_LATENCY_BUCKETS"])
-        mark = SCHEMA["$defs"]["selected_detail_bracket_mark"]
-        self.assertEqual(set(mark["required"]), set(CHECKER["SELECTED_DETAIL_MARK_KEYS"]))
-        self.assertEqual(set(mark["properties"]), set(CHECKER["SELECTED_DETAIL_MARK_KEYS"]))
 
     def test_current_metrics_requires_backend_but_historical_shape_excludes_it(self):
         current = self.metrics_document()

@@ -210,7 +210,7 @@ fn resolve_selection_matches_exactly_one_plan_slot_by_name() {
     let ambiguous = resolve_selection("C_Sign", &multi.plan, &scope, None).unwrap_err();
     assert_eq!(
         ambiguous,
-        SelectedDriverRefusal::Promotion(PromotionRefusal::EndpointAmbiguous)
+        SelectedDriverRefusal::EndpointAmbiguous
     );
 
     let mut aliased = multi.plan.clone();
@@ -245,13 +245,13 @@ fn resolve_selection_pins_pid_original_and_refuses_other_shapes() {
         .unwrap_err();
     assert_eq!(
         no_such,
-        SelectedDriverRefusal::Promotion(PromotionRefusal::UnknownCaller)
+        SelectedDriverRefusal::UnknownCaller
     );
     let system =
         resolve_selection("C_Toggle0001", &scene.plan, &Scope::System, None).unwrap_err();
     assert_eq!(
         system,
-        SelectedDriverRefusal::Promotion(PromotionRefusal::ScopeUnsupported)
+        SelectedDriverRefusal::ScopeUnsupported
     );
     let dir = tempfile::tempdir().unwrap();
     let held =
@@ -269,7 +269,7 @@ fn resolve_selection_pins_pid_original_and_refuses_other_shapes() {
     .unwrap_err();
     assert_eq!(
         cgroup,
-        SelectedDriverRefusal::Promotion(PromotionRefusal::ScopeUnsupported)
+        SelectedDriverRefusal::ScopeUnsupported
     );
     let detailed = AttachPlan::from_slots(scene.plan.slots.clone());
     let topology = resolve_selection(
@@ -326,7 +326,7 @@ fn resolve_selection_refuses_a_zero_owned_pid() {
     let refused = resolve_selection("C_Toggle0001", &scene.plan, &scope, Some(0)).unwrap_err();
     assert_eq!(
         refused,
-        SelectedDriverRefusal::Promotion(PromotionRefusal::ScopeUnsupported)
+        SelectedDriverRefusal::ScopeUnsupported
     );
 }
 

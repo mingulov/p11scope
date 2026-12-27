@@ -248,9 +248,9 @@ fn scan_k0_tail(
     malformed: u64,
     selection_stamp: Option<u64>,
 ) -> Option<SelectedDriverRefusal> {
-    use SelectedDriverRefusal::Promotion;
+    use SelectedDriverRefusal::CallerChanged;
     if malformed > 0 {
-        return Some(Promotion(PromotionRefusal::CallerChanged));
+        return Some(CallerChanged);
     }
     for record in records {
         if (record.pid_tgid >> 32) as u32 != pid {
@@ -264,10 +264,10 @@ fn scan_k0_tail(
         }
         match record.kind {
             DISCOVERY_KIND_EXEC => {
-                return Some(Promotion(PromotionRefusal::CallerChanged));
+                return Some(CallerChanged);
             }
             DISCOVERY_KIND_LEADER_EXIT if record.hook_ts_ns == 0 => {
-                return Some(Promotion(PromotionRefusal::CallerChanged));
+                return Some(CallerChanged);
             }
             _ => {}
         }
@@ -323,7 +323,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     ledger: &mut SelectionLedger,
 ) {
     use super::super::selected_detail::{render_aggregate_bracket, render_detail_rows};
-    use SelectedDriverRefusal::{Detail, Promotion};
+    use SelectedDriverRefusal::{CallerChanged, Detail};
     let K0Window {
         resolved,
         mut collector,
@@ -364,16 +364,16 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     let after_witness = match after_facts {
         Ok(Some(facts)) => facts,
         _ => {
-            ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+            ledger.mark_selection_refused(CallerChanged.name());
             return;
         }
     };
     if ring_grew {
-        ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+        ledger.mark_selection_refused(CallerChanged.name());
         return;
     }
     if after_witness.fault_serial != before.fault_serial {
-        ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+        ledger.mark_selection_refused(CallerChanged.name());
         return;
     }
     // An exec stamped strictly before the selection read's start is
@@ -381,7 +381,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     // an exec inside the read and any later exec void. A zero
     // timestamp never is outside (fail closed).
     if after_witness.exec_since(&before, selection_stamp) {
-        ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+        ledger.mark_selection_refused(CallerChanged.name());
         return;
     }
     if let Some(refusal) = scan_k0_tail(
@@ -404,7 +404,7 @@ pub(in crate::metrics) fn close_k0_window_with_tail_and_losses(
     if let Ok(read) = &after {
         let kernel = read.view().kernel;
         if kernel.control.halted() || kernel.unknown_cells != 0 {
-            ledger.mark_selection_refused(Promotion(PromotionRefusal::CallerChanged).name());
+            ledger.mark_selection_refused(CallerChanged.name());
             return;
         }
     }
@@ -566,9 +566,7 @@ pub(crate) fn k0_owned_clock_refusal(
     owned: bool,
     comparable: bool,
 ) -> Option<SelectedDriverRefusal> {
-    (owned && !comparable).then_some(SelectedDriverRefusal::Promotion(
-        PromotionRefusal::ScopeUnsupported,
-    ))
+    (owned && !comparable).then_some(SelectedDriverRefusal::ScopeUnsupported)
 }
 
 /// Everything `run_terminal` needs to close an opened K0 window: the

@@ -559,6 +559,8 @@ impl Engine {
             entry.settled = None;
             entry.unproductive = 0;
             entry.next_eligible_ns = 0;
+            // Another process gets the time a newly noticed one gets. An exec
+            // is the same process and keeps what is left of its time.
             if is.is_some_and(|is| is.start != was.start) {
                 self.owned_watch.owned_watch_seen.insert(pid, now_ns);
             }
@@ -767,13 +769,10 @@ const OWNED_WATCH_SETTLED_LOOKS: usize = 8;
 /// The state of member `pid`, or `None` when it cannot be read.
 pub(super) fn owned_watch_member_state(proc_root: &Path, pid: u32) -> Option<MemberState> {
     use std::hash::{Hash as _, Hasher as _};
-    use std::io::Read as _;
     let dir = proc_root.join(pid.to_string());
-    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
-    let start = stat.rsplit_once(')')?.1.split_ascii_whitespace().nth(19)?;
-    let mut maps = Vec::new();
-    let file = std::fs::File::open(dir.join("maps")).ok()?;
-    file.take(16 << 20).read_to_end(&mut maps).ok()?;
+    let stat = scopekit_procfs::stat::read_stat_path(dir.join("stat")).ok()?;
+    // The whole listing or none: a cut one would hide what comes after it.
+    let maps = scopekit_procfs::maps_read::read_maps_bytes(dir.join("maps")).ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for line in maps.split(|byte| *byte == b'\n') {
         let perms = line.split(|byte| *byte == b' ').nth(1);
@@ -782,7 +781,7 @@ pub(super) fn owned_watch_member_state(proc_root: &Path, pid: u32) -> Option<Mem
         }
     }
     Some(MemberState {
-        start: start.parse().ok()?,
+        start: scopekit_procfs::stat::start_time_from_stat(&stat).ok()?,
         maps: hasher.finish(),
     })
 }

@@ -714,9 +714,9 @@ if [ "$PRIVATE" -eq 1 ] && [ -z "$IMAGE" ]; then
 else
     N4_IMAGE=${IMAGE:-p11scope-ctr-shared:$TOKEN}
 fi
-OWNED=1
 CAPTURE_PIDS=
-IMAGE_SHARED=0
+# Until this run loads or builds the image, it is not this run's to remove.
+IMAGE_SHARED=1
 
 fact "cell=N4 host=$HOST token=$TOKEN date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fact "observer=$OBSERVER sha256=$(sha256sum "$OBSERVER" | awk '{print $1}')"
@@ -738,14 +738,19 @@ fi
 record_docker_facts || unrun "docker info failed"
 assert_name_free "$N4_O" || unrun "container $N4_O already exists"
 assert_name_free "$N4_L" || unrun "container $N4_L already exists"
+# Owned from here: the names are free, so the trap removes only what this
+# run creates. A refusal above must delete nothing.
+OWNED=1
 
 if [ "$PRIVATE" -eq 1 ]; then
+    IMAGE_SHARED=0
     load_bundle || unrun "bundle load failed"
     fact "downloads: none (bundle load only)"
 elif image_present "$N4_IMAGE"; then
     IMAGE_SHARED=1
     fact "image-shared=yes ($N4_IMAGE reused from the D1 build; kept after)"
 else
+    IMAGE_SHARED=0
     build_image || fail_cell "image build failed"
     fact "downloads: base $HOLDER_BASE; apt archive packages per $HOLDER_DOCKERFILE (gcc, softhsm2; unpinned, repeatable not bit-reproducible)"
 fi

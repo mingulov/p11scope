@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 COPYUP = ROOT / "scripts" / "docker-copyup-changed-e2e.sh"
 SHARED = ROOT / "scripts" / "docker-shared-layer-e2e.sh"
+LATE = ROOT / "scripts" / "late-provider-negative.sh"
 
 STUB_SUDO = """#!/bin/sh
 if [ "$1" = "-n" ]; then shift; fi
@@ -53,7 +54,7 @@ exit 1
 
 class E2eCleanupTests(unittest.TestCase):
     def setUp(self):
-        for script in (COPYUP, SHARED):
+        for script in (COPYUP, SHARED, LATE):
             self.assertTrue(script.is_file(), f"{script} is missing")
         self.temp = tempfile.TemporaryDirectory(prefix="e2e-cleanup-")
         self.addCleanup(self.temp.cleanup)
@@ -94,6 +95,10 @@ class E2eCleanupTests(unittest.TestCase):
     def test_shared_refusal_deletes_nothing(self):
         self.assert_no_delete(
             self.run_refused(SHARED, "d1-a-t1\nd1-b-t1"), "d1-a-t1")
+
+    def test_late_provider_refusal_deletes_nothing(self):
+        self.assert_no_delete(
+            self.run_refused(LATE, "n4-l-t1"), "n4-l-t1")
 
 
 if __name__ == "__main__":

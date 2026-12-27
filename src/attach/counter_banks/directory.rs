@@ -224,6 +224,17 @@ impl BankDirectory {
         Ok(())
     }
 
+    /// Banks that `extent` covers and that have no map yet.
+    fn unallocated_banks(&self, extent: BankExtent) -> usize {
+        (0..self.geometry.banks as usize)
+            .filter(|&bank| {
+                self.bank_ids.get(bank).copied().flatten().is_none()
+                    && bank >= (extent.first / self.geometry.cells) as usize
+                    && bank <= ((extent.end - 1) / self.geometry.cells) as usize
+            })
+            .count()
+    }
+
     pub(super) fn validate_reservation(
         &self,
         plan: &AttachPlan,
@@ -231,13 +242,7 @@ impl BankDirectory {
         reservation: BankReservation,
         cpus: usize,
     ) -> Result<(), BankRefusal> {
-        let new_banks = (0..self.geometry.banks as usize)
-            .filter(|&bank| {
-                self.bank_ids.get(bank).copied().flatten().is_none()
-                    && bank >= (extent.first / self.geometry.cells) as usize
-                    && bank <= ((extent.end - 1) / self.geometry.cells) as usize
-            })
-            .count();
+        let new_banks = self.unallocated_banks(extent);
         let (retained, transient, metadata, fds) = stage_requirements(
             self.geometry,
             &plan.slots,
@@ -318,13 +323,7 @@ impl BankDirectory {
             return BankPublication::Refused(reason);
         }
         let existing_banks = self.bank_ids.iter().flatten().count();
-        let new_banks = (0..self.geometry.banks as usize)
-            .filter(|&bank| {
-                self.bank_ids.get(bank).copied().flatten().is_none()
-                    && bank >= (extent.first / self.geometry.cells) as usize
-                    && bank <= ((extent.end - 1) / self.geometry.cells) as usize
-            })
-            .count();
+        let new_banks = self.unallocated_banks(extent);
         let total_after = match existing_banks.checked_add(new_banks) {
             Some(total) => total,
             None => return BankPublication::Refused(BankRefusal::Budget),

@@ -1128,7 +1128,10 @@ calls made before the attach stay missing and the run reports
 a member's calls made before its probes attached are missing, and the
 report names them as it does for any late attach (`PARTIAL`, the
 unobserved window of the module, `pid_descendant_gaps` for members that
-retired first). Use `--pause auto` to count them. The one wait that
+retired first). Where a member retired before it was looked at, or a
+file was learned after its first use, the short report adds that
+`--pause never` held no child process and that `--pause auto` holds them.
+Use `--pause auto` to count them. The one wait that
 stays under every policy is before the command's own `exec`: the command
 starts only once the hooks are there.
 The run also learns the transient member's decoded provider tables,

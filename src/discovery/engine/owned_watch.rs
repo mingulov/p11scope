@@ -314,6 +314,15 @@ impl Engine {
         self.owned_run.child_pid().is_some()
     }
 
+    pub(crate) fn members_not_held(&self) -> bool {
+        self.owned_run.members_not_held()
+    }
+
+    /// The run holds no child process, by the operator's choice.
+    pub(crate) fn note_members_not_held(&mut self) {
+        self.owned_run.set_members_not_held();
+    }
+
     pub(super) fn mark_owned_selection_pending(&mut self, generation: NonZeroU64) {
         let prior_selection_loss = {
             let history = self.publish.capture_facts().visible_history();

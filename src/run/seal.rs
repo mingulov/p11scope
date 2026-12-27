@@ -600,6 +600,7 @@ pub(crate) fn evidence_for(
     }
     ev.watched_late = render::watched_late(&ev, reports);
     ev.facts.counts_only = !include_selection;
+    ev.facts.members_not_held = engine.members_not_held();
     ev.verdict();
     ev
 }

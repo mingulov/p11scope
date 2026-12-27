@@ -14,7 +14,9 @@ mod library_gaps;
 mod module_gaps;
 mod reasons;
 mod skip_rows;
-pub(crate) use library_gaps::{add_library_gaps, early_calls_line, standard_functions};
+pub(crate) use library_gaps::{
+    add_library_gaps, early_calls_line, standard_functions, unheld_children_line,
+};
 pub(in crate::render) use library_gaps::{is_partly_watched, says_what_may_be_missing};
 pub(crate) use module_gaps::watched_late;
 pub(in crate::render) use module_gaps::{
@@ -833,6 +835,10 @@ pub fn scope_summary_with_verbosity_and_internal(
     if verbosity != TextVerbosity::Quiet {
         if let Some(line) = early_calls_line(ev) {
             text.push_str(&line);
+            text.push('\n');
+        }
+        if let Some(line) = unheld_children_line(ev) {
+            text.push_str(line);
             text.push('\n');
         }
         text.push_str(&unattributed_provider_line(ev, verbose, reports));

@@ -645,9 +645,19 @@ fn privileged_run_tree_pause_never_stops_no_child_or_grandchild() {
             ]
             .map(str::to_string)
             .to_vec();
-            let mut capture = spawn_run(&args, &conf);
+            let short = dir.path().join("short");
+            let kept = std::fs::File::create(&short).expect("short report");
+            let mut capture = spawn_run_to(&args, &conf, kept.into());
             let status = capture.wait_expect("run");
+            let short = std::fs::read_to_string(&short).expect("short report");
             let case = format!("--pause {policy}, {generation}");
+            // The children here exit at once: without the stop some of
+            // them are never looked at, and the report names the way out.
+            assert_eq!(
+                short.contains("--pause auto holds them"),
+                policy == "never",
+                "{case}: {short}"
+            );
             assert!(status.success(), "{case}: run exits with the status 0");
             let seen = std::fs::read_to_string(&seen).expect("watcher report");
             let counts: Vec<u32> = seen

@@ -56,6 +56,8 @@ pub struct VerdictFacts {
     legacy_gaps: crate::metrics::LegacyReadGaps,
     /// The user's stop came while the programs were loaded.
     pub(crate) stopped_before_attach: bool,
+    /// `--pause never` held no child process while its hooks were set.
+    pub(crate) members_not_held: bool,
 }
 
 impl Evidence {

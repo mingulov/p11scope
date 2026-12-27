@@ -64,6 +64,20 @@ pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// The way out for calls of children that `--pause never` let go by. Said only
+/// when the capture saw a process it may have missed calls of, or a library
+/// learned after its first use.
+pub(crate) fn unheld_children_line(ev: &Evidence) -> Option<&'static str> {
+    let missed = ev.pid_descendant_gaps > 0
+        || ev
+            .skipped
+            .iter()
+            .any(|row| row.name == LEARNED_SKIP_SUBJECT && row.reason == LEARNED_FIRST_RUN_REASON);
+    (ev.facts.members_not_held && missed).then_some(
+        "--pause never held no child process while its hooks were set; --pause auto holds them.",
+    )
+}
+
 fn has_window(module: &DiscoveredModule, reason: UnobservedReason) -> bool {
     (module.unobserved_windows.iter().flatten())
         .any(|window| window.reason == reason && window.end_ns > window.start_ns)

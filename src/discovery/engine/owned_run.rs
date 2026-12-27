@@ -29,6 +29,8 @@ owned_state! {
         /// target-exec consumer even under a generation-admitting scope
         /// (the run cgroup); `None` for profile/trace captures.
         extensive_owned: Option<u32>,
+        /// `--pause never`: no child is held while its hooks are set.
+        members_not_held: bool,
     }
 }
 
@@ -36,6 +38,15 @@ impl OwnedRunState {
     /// The PID of the child that `run` started; `None` in other captures.
     pub(in crate::discovery::engine) fn child_pid(&self) -> Option<u32> {
         self.owned_run_pid
+    }
+
+    /// Whether the operator chose to hold no child process.
+    pub(in crate::discovery::engine) fn members_not_held(&self) -> bool {
+        self.members_not_held
+    }
+
+    pub(in crate::discovery::engine) fn set_members_not_held(&mut self) {
+        self.members_not_held = true;
     }
 
     /// The capture starts for this child.
@@ -140,6 +151,7 @@ impl OwnedRunState {
             pause_owned_batch: false,
             run_tree_handed_back: 0,
             extensive_owned: None,
+            members_not_held: false,
         }
     }
 }

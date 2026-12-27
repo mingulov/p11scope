@@ -29,7 +29,8 @@ versioned separately and are opaque, exact dispatch keys.
   first map of a file p11scope had not seen. With `never`, calls that
   children make before their probes are attached are no longer counted and
   the report reads `PARTIAL`; `--pause auto` (the default, unchanged, as is
-  `always`) counts them.
+  `always`) counts them. The short report says so where a child may have
+  been missed.
 - Builds use Rust 1.101.0. The container helper stays on 1.99.1 until the
   official Rust images for 1.101.0 are published.
 - A missing right now reads the same in every command, with advice that works

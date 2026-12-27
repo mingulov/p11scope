@@ -133,11 +133,16 @@ fn bin() -> PathBuf {
 /// Spawns `p11scope run` with stderr inherited (diagnostics stay
 /// visible) and returns the guarded capture.
 fn spawn_run(args: &[String], conf: &Path) -> GuardedChild {
+    spawn_run_to(args, conf, Stdio::null())
+}
+
+/// [`spawn_run`] with the short report kept where `stdout` says.
+fn spawn_run_to(args: &[String], conf: &Path, stdout: Stdio) -> GuardedChild {
     let child = Command::new(bin())
         .args(args)
         .env("SOFTHSM2_CONF", conf)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(stdout)
         .stderr(Stdio::inherit())
         .spawn()
         .expect("spawn run");

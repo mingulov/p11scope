@@ -424,3 +424,24 @@ fn a_library_used_before_its_hooks_is_named_in_the_text() {
     assert!(text.contains("before all its functions were hooked"), "{text}");
     assert!(text.contains("/opt/late.so"), "{text}");
 }
+
+/// The way out is named only where `--pause never` held no child and the
+/// capture may have missed a child's calls: never as a standing remark.
+#[test]
+fn pause_never_names_auto_only_where_a_child_may_have_been_missed() {
+    let said = |ev: &Evidence| scope_summary("cgroup", &[], ev).contains("--pause auto");
+    let mut ev = evidence();
+    ev.facts.members_not_held = true;
+    assert!(!said(&ev), "nothing was missed");
+    ev.pid_descendant_gaps = 1;
+    assert!(said(&ev));
+    ev.facts.members_not_held = false;
+    assert!(!said(&ev), "the children were held, or could not be under any policy");
+    ev.facts.members_not_held = true;
+    ev.pid_descendant_gaps = 0;
+    ev.skipped.push(SkippedOut {
+        name: LEARNED_SKIP_SUBJECT.into(),
+        reason: LEARNED_FIRST_RUN_REASON.into(),
+    });
+    assert!(said(&ev));
+}

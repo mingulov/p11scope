@@ -618,10 +618,16 @@ pub(super) fn start_run_member_stops_with(
     policy: cli::PausePolicy,
     start: impl FnOnce() -> anyhow::Result<crate::attach::member_stop::MemberStopHooks>,
 ) -> Option<crate::attach::member_stop::MemberStopHooks> {
-    if policy == cli::PausePolicy::Never || engine.module_only_active() {
-        // No member-stop hooks: descendants are never stopped, scanned or
-        // staged for learning. No unavailable gap files: the option or the
-        // mode is the reason, not a load failure.
+    // No member-stop hooks under `never` or module-only: descendants are never
+    // stopped, scanned or staged for learning. No unavailable gap files: the
+    // option or the mode is the reason, not a load failure.
+    if engine.module_only_active() {
+        return None;
+    }
+    if policy == cli::PausePolicy::Never {
+        // The report names `--pause auto` when a child's calls may be missing.
+        // Module-only holds no child under any policy, so it says nothing.
+        engine.note_members_not_held();
         return None;
     }
     match start() {

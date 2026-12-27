@@ -610,6 +610,8 @@ fn only_pause_never_skips_the_member_stop_start() {
         });
         assert!(out.is_none());
         assert_eq!(started.get(), starts, "{policy:?}");
+        // The report says so only for the operator's own choice.
+        assert_eq!(engine.members_not_held(), !starts, "{policy:?}");
         assert_eq!(
             engine.object_skips_for_test().len(),
             usize::from(starts),
@@ -632,6 +634,7 @@ fn module_only_member_stop_start_never_runs() {
     });
     assert!(out.is_none());
     assert!(!started.get(), "member-stop hooks never started");
+    assert!(!engine.members_not_held(), "no policy holds them here");
     assert!(
         engine.object_skips_for_test().is_empty(),
         "no unavailable gap: {:?}",

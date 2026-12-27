@@ -325,6 +325,14 @@ stop_private_daemon() {
         "$TASK_ROOT/docker.sock" "$TASK_ROOT/dockerd.pid" "$TASK_ROOT/dockerd.start"
 }
 
+# Record which process the pid file names, by its start time.
+pin_private_daemon() {
+    pin_pid=$(cat "$TASK_ROOT/dockerd.pid" 2>/dev/null || true)
+    pin_start=$(proc_starttime "$pin_pid" 2>/dev/null || true)
+    [ -n "$pin_pid" ] && [ -n "$pin_start" ] || return 1
+    printf '%s\n' "$pin_start" >"$TASK_ROOT/dockerd.start"
+}
+
 start_private_daemon() {
     [ ! -e "$TASK_ROOT/docker.sock" ] \
         || { echo "socket $TASK_ROOT/docker.sock already exists" >&2; return 1; }
@@ -338,15 +346,13 @@ start_private_daemon() {
     i=0
     while [ "$i" -lt 120 ]; do
         if dcli info >/dev/null 2>&1; then
-            pin_pid=$(cat "$TASK_ROOT/dockerd.pid" 2>/dev/null || true)
-            pin_start=$(proc_starttime "$pin_pid" 2>/dev/null || true)
-            if [ -n "$pin_pid" ] && [ -n "$pin_start" ]; then
-                printf '%s\n' "$pin_start" >"$TASK_ROOT/dockerd.start" || return 1
-                return 0
-            fi
+            pin_private_daemon && return 0
             echo "dockerd answered but has no pinnable pid" >&2
             return 1
         fi
+        # Pin the daemon as soon as it has named itself: one that never
+        # answers must still be stopped.
+        pin_private_daemon || true
         sleep 1
         i=$((i + 1))
     done
@@ -705,6 +711,47 @@ st_daemon_stop() {
         [ -e "$stub/task3/$kept" ] || { echo "unpinned stop deleted $kept" >&2; exit 1; }
     done
     kill "$nopin" 2>/dev/null || true
+    # The pid file may appear only as the daemon answers: it is read then too.
+    mkdir -p "$stub/late/bin" "$stub/late/task"
+    printf '#!/bin/sh\nexit 0\n' > "$stub/late/bin/dockerd"
+    cat > "$stub/late/bin/docker" <<'EOF'
+#!/bin/sh
+echo "$STUB_PID" > "$STUB_PIDFILE"
+EOF
+    chmod +x "$stub/late/bin/dockerd" "$stub/late/bin/docker"
+    sleep 60 &
+    named=$!
+    PATH="$stub/late/bin:$stub:$PATH" TASK_ROOT=$stub/late/task PRIVATE=1 \
+        STUB_PID=$named STUB_PIDFILE=$stub/late/task/dockerd.pid \
+        FACTS=$stub/late/facts.log start_private_daemon >/dev/null \
+        || { echo "an answering daemon was refused" >&2; kill "$named" 2>/dev/null || true; exit 1; }
+    kill "$named" 2>/dev/null || true
+    [ -s "$stub/late/task/dockerd.start" ] || { echo "answering daemon not pinned" >&2; exit 1; }
+    # A daemon that never answers is pinned all the same, so it is stopped.
+    mkdir -p "$stub/hung/bin" "$stub/hung/task"
+    cat > "$stub/hung/bin/dockerd" <<'EOF'
+#!/bin/sh
+while [ "$1" != "--pidfile" ]; do shift; done
+echo $$ > "$2"
+exec /bin/sleep 60
+EOF
+    printf '#!/bin/sh\nexit 1\n' > "$stub/hung/bin/docker"
+    printf '#!/bin/sh\nexec /bin/sleep 0.01\n' > "$stub/hung/bin/sleep"
+    chmod +x "$stub/hung/bin/dockerd" "$stub/hung/bin/docker" "$stub/hung/bin/sleep"
+    if PATH="$stub/hung/bin:$stub:$PATH" TASK_ROOT=$stub/hung/task PRIVATE=1 \
+            FACTS=$stub/hung/facts.log start_private_daemon >/dev/null 2>&1; then
+        echo "a daemon that never answered was accepted" >&2
+        exit 1
+    fi
+    hung=$(cat "$stub/hung/task/dockerd.pid") \
+        || { echo "stub dockerd never started" >&2; exit 1; }
+    PATH="$stub:$PATH" TASK_ROOT=$stub/hung/task stop_private_daemon >/dev/null 2>&1 \
+        || { echo "hung daemon not stopped" >&2; kill "$hung" 2>/dev/null || true; exit 1; }
+    if kill -0 "$hung" 2>/dev/null; then
+        echo "hung daemon survived its stop" >&2
+        kill "$hung" 2>/dev/null || true
+        exit 1
+    fi
 }
 
 st_cgroup_and_mounts() {

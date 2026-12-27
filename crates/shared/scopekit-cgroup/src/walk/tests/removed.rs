@@ -9,19 +9,22 @@ use super::*;
 #[test]
 fn a_group_removed_at_any_step_of_the_walk_costs_only_itself() {
     for successor in [false, true] {
-        let (mut seen_removed, mut steps) = (0, 0);
+        let (mut seen_removed, mut walked_successor, mut steps) = (0, 0, 0);
         for step in 0.. {
             let (dir, root) = tree();
             child(dir.path(), "a", "11\n");
             child(dir.path(), "goes", "21\n22\n");
             child(dir.path(), "goes/inner", "23\n");
             child(dir.path(), "z", "31\n");
+            // Kept elsewhere, so that no other group gets its number.
+            let outside = tempfile::tempdir().unwrap();
+            let old = outside.path().join("old");
             let (path, checks) = (dir.path().to_path_buf(), Arc::new(AtomicUsize::new(0)));
             let count = Arc::clone(&checks);
             let start = Instant::now();
             let control = CollectionControl::with_clock(Some(start), move || {
                 if count.fetch_add(1, Ordering::Relaxed) == step {
-                    fs::remove_dir_all(path.join("goes")).unwrap();
+                    fs::rename(path.join("goes"), &old).unwrap();
                     if successor {
                         child(&path, "goes", "24\n");
                     }
@@ -47,6 +50,7 @@ fn a_group_removed_at_any_step_of_the_walk_costs_only_itself() {
             let told = whole || found.contains(&24) || result.removed > 0;
             assert!(told || seen_removed == 0, "{at}: {found:?}");
             seen_removed += usize::from(result.removed > 0);
+            walked_successor += usize::from(result.removed > 0 && found.contains(&24));
             steps = step;
             if checks.load(Ordering::Relaxed) <= step {
                 break;
@@ -56,6 +60,8 @@ fn a_group_removed_at_any_step_of_the_walk_costs_only_itself() {
             steps > 40 && seen_removed > 10,
             "{steps} steps, {seen_removed} removed"
         );
+        // It came between the listing of its name and the opening of it.
+        assert_eq!(walked_successor > 0, successor);
     }
 }
 

@@ -178,7 +178,8 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations`: a program with a PKCS#11 library that
   replaced itself (`exec`) while p11scope looked at it, as the workers of a
   server do that start commands, could take the keys from all other programs.
-  Now it costs only itself, and the report counts such programs.
+  Now it costs only itself, and the report counts such programs. The same
+  holds for a program that p11scope met in the middle of its exit.
 - `inventory --cgroup --key-operations` began to track a program only some
   passes after its first call, and often showed no keys for a program that was
   already running. It now begins at the first call, as with `--system`.

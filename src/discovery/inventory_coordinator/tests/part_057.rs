@@ -60,6 +60,31 @@ fn a_last_look_that_runs_out_fails_the_pass_and_forgets_nobody() {
     assert_eq!(known, 141, "all are still known");
 }
 
+/// A program outside of the part runs on, but its group is gone: only it is
+/// not known to be here any more.
+#[test]
+fn a_removed_group_outside_of_the_part_does_not_fail_the_pass() {
+    let mut scene = OwnCopies::new(1);
+    scene.scan_limit = 32;
+    let sleepers = Sleepers::new(140);
+    scene.list_apart(&sleepers);
+    for _ in 0..3 {
+        scene.pass();
+    }
+    let mut collection = scene.collect();
+    let pinned: BTreeSet<u32> = collection.member_pids().collect();
+    let groups = sleepers.listed();
+    let (index, pid) = (groups.lines().map(|pid| pid.parse::<u32>().unwrap()).enumerate())
+        .find(|(_, pid)| !pinned.contains(pid))
+        .unwrap();
+    std::fs::remove_dir_all(scene.dir.path().join(format!("g{index:03}"))).unwrap();
+    collection.sample_end(&BTreeSet::new());
+    assert!(collection.proves_its_share());
+    let here: BTreeSet<u32> = collection.elsewhere().map(|(pid, _)| pid).collect();
+    assert!(!here.contains(&pid));
+    assert_eq!(here.len() + pinned.len(), 140);
+}
+
 #[test]
 fn a_round_that_began_after_a_cut_pass_is_a_complete_walk() {
     let mut scene = OwnCopies::new(1);

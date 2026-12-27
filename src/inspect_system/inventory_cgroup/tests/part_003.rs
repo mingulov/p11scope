@@ -19,7 +19,13 @@ fn a_member_that_goes_away_at_any_step_of_a_pass_costs_only_itself() {
         Some(CollectionStage::Prepared),
         None,
     ];
-    for how in ["ended", "not collected", "moved", "group removed"] {
+    for how in [
+        "ended",
+        "not collected",
+        "moved",
+        "group removed",
+        "moved, then its group removed",
+    ] {
         // With a limit of one the memory maps are read first, and one of the
         // two waits for its turn.
         for limit in [None, Some(1)] {
@@ -43,11 +49,12 @@ fn a_member_that_goes_away_at_any_step_of_a_pass_costs_only_itself() {
                     if std::mem::replace(&mut gone, true) {
                         return;
                     }
-                    if how != "moved" {
+                    let moved = how.starts_with("moved");
+                    if !moved {
                         other.kill().unwrap();
                     }
                     match how {
-                        "moved" => {}
+                        _ if moved => {}
                         "not collected" => {
                             while !crate::process::main_thread_finished(other_pid) {
                                 std::thread::yield_now();
@@ -55,7 +62,7 @@ fn a_member_that_goes_away_at_any_step_of_a_pass_costs_only_itself() {
                         }
                         _ => drop(other.wait().unwrap()),
                     }
-                    if how == "group removed" {
+                    if how.ends_with("group removed") {
                         std::fs::remove_file(&listed).unwrap();
                         std::fs::remove_dir(&leaf).unwrap();
                     } else {
@@ -95,7 +102,7 @@ fn a_member_that_goes_away_at_any_step_of_a_pass_costs_only_itself() {
                 );
                 assert_eq!(
                     collection.left(),
-                    if how == "moved" {
+                    if how.starts_with("moved") {
                         LeftCounts { moved: 1, ..Default::default() }
                     } else {
                         LeftCounts { ended: 1, ..Default::default() }
@@ -262,7 +269,8 @@ impl Changes {
         let started = std::time::Instant::now();
         loop {
             let now = left::program_places(self.shell.id());
-            if now.is_some() && now != self.was {
+            // The kernel fills in the stack last.
+            if now != self.was && now.is_some_and(|[_, _, stack]| stack != 0) {
                 break;
             }
             assert!(started.elapsed().as_secs() < 30);
@@ -350,6 +358,27 @@ fn a_member_that_replaces_itself_costs_only_itself() {
     assert_eq!(met, 6);
 }
 
+/// Pinned while its exec was not over: its memory was not filled in then.
+#[test]
+fn a_member_pinned_in_the_middle_of_its_exec_is_replaced_by_the_new_program() {
+    let other = Changes::into("sleep 300");
+    let pid = other.shell.id();
+    let (_fixture, root) = fixture(pid);
+    let mut collection = collect(request(root), &[], &HookRegistry::default(), policy());
+    let member = collection.originals.get_mut(&pid).unwrap();
+    for (places, replaced) in [(other.was, 0), (None, 0), (Some([0; 3]), 1)] {
+        member.places = places;
+        let mut left = left::Left::default();
+        assert_eq!(left.is_out(member), replaced == 1, "{places:?}");
+        assert_eq!(left.counts(), LeftCounts { replaced, ..Default::default() });
+    }
+    // Where the kernel hides the places, another file says it.
+    member.places = None;
+    member.generation.exe = read_exe_identity(std::process::id());
+    assert!(member.generation.exe.is_some());
+    assert!(left::Left::default().is_out(member));
+}
+
 /// A scan that broke off for another reason still fails the pass.
 #[test]
 fn a_broken_scan_of_an_unchanged_program_is_no_exec() {
@@ -363,4 +392,61 @@ fn a_broken_scan_of_an_unchanged_program_is_no_exec() {
     sampled(&mut collection, pid);
     assert_eq!(collection.left(), LeftCounts::default());
     assert!(!collection.proves_its_share());
+}
+
+/// It has let go of its memory, which takes a while, and has not finished yet:
+/// no file is read of it any more, and its handle still says that it runs.
+#[test]
+fn a_member_in_the_middle_of_its_exit_has_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("large.c");
+    std::fs::write(
+        &source,
+        "#include <sys/mman.h>\n#include <unistd.h>\n\
+         int main(void) { unsigned long n = 256UL << 20;\n\
+         char *m = mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\n\
+         if (m == MAP_FAILED) return 1; madvise(m, n, MADV_NOHUGEPAGE);\n\
+         for (unsigned long i = 0; i < n; i += 4096) m[i] = 1;\n\
+         if (write(1, \"r\", 1) != 1) return 1; for (;;) pause(); }\n",
+    )
+    .unwrap();
+    let program = dir.path().join("large");
+    let built = std::process::Command::new("cc")
+        .arg("-o")
+        .args([&program, &source])
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let mut met = 0;
+    for _ in 0..20 {
+        let mut child = std::process::Command::new(&program)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = [0];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
+        let pid = child.id();
+        let (_fixture, root) = fixture(pid);
+        let collection = collect(request(root), &[], &HookRegistry::default(), policy());
+        let member = &collection.originals[&pid];
+        let mut left = left::Left::default();
+        assert!(!left.is_out(member));
+        child.kill().unwrap();
+        while read_exe_identity(pid).is_some() {
+            std::hint::spin_loop();
+        }
+        let out = left.is_out(member);
+        // The question counts only when the exit lasted longer than it.
+        let lasted = !crate::process::main_thread_finished(pid);
+        child.wait().unwrap();
+        if lasted {
+            assert!(out);
+            assert_eq!(left.counts(), LeftCounts { ended: 1, ..Default::default() });
+            met += 1;
+            if met == 3 {
+                return;
+            }
+        }
+    }
+    panic!("the exit was met {met} times in 20");
 }

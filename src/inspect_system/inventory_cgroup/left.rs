@@ -40,8 +40,10 @@ impl Left {
         let view = &member.original;
         let ended = matches!(view.life(), Life::Ended(_))
             // In the middle of its exit it has no memory any more, so its
-            // scan fails, but it has not finished yet.
-            || matches!(view.life_within(None), Life::Ended(_));
+            // scan fails, but it has not finished yet. The count of its
+            // threads proves that only when the main one has finished.
+            || matches!(view.life_within(None), Life::Ended(_))
+            || number_has_ended(view.pid(), member.generation.start_time);
         if ended {
             self.ended.insert(view.pid());
         }
@@ -130,15 +132,16 @@ impl Left {
 }
 
 /// Where the program of a process is in memory: start and end of its code and
-/// start of its stack. Not known when the kernel hides them or the memory is
-/// not filled in. A program can change the places of its arguments itself, so
-/// those say nothing.
+/// start of its stack. All zero while an exec has not filled the new memory in
+/// yet, so one that was pinned at that moment shows a change after it. Not
+/// known when the kernel hides them, which it says with ones. A program can
+/// change the places of its arguments itself, so those say nothing.
 pub(super) fn program_places(pid: u32) -> Option<[u64; 3]> {
     let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")).ok()?;
     let [code, code_end, stack, ..] = scopekit_procfs::stat::parse_stat(stat.as_bytes())
         .ok()?
         .program_places?;
-    (code > 1 && code_end > 1 && stack != 0).then_some([code, code_end, stack])
+    ([code, code_end] != [1, 1]).then_some([code, code_end, stack])
 }
 
 /// Whether the process that had this number, started at `start` if that is

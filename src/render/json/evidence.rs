@@ -24,6 +24,16 @@ pub(crate) fn versioned_evidence(ev: &Evidence) -> serde_json::Value {
         "attach_backend".into(),
         serde_json::to_value(&ev.attach_backend).expect("attach backend evidence serializes"),
     );
+    insert_engine_evidence(object, ev);
+    evidence
+}
+
+/// What the engine counts beside the serialized fields, the same in the
+/// profile and the metrics evidence.
+pub(super) fn insert_engine_evidence(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    ev: &Evidence,
+) {
     object.insert("pid_descendant_gaps".into(), ev.pid_descendant_gaps.into());
     object.insert(
         "pid_descendant_gaps_admitted".into(),
@@ -66,5 +76,4 @@ pub(crate) fn versioned_evidence(ev: &Evidence) -> serde_json::Value {
     if let Some(split) = ev.discovery.gap_exit_mappings {
         object.insert("gap_exit_mappings".into(), exit_mappings_split_json(&split));
     }
-    evidence
 }

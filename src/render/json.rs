@@ -840,37 +840,7 @@ pub(crate) fn metrics_evidence_base_value(ev: &Evidence) -> serde_json::Value {
     // fanotify drain exist there); owned-run metrics may stage via
     // run-tree learning, which is policy-independent. The rest are
     // live.
-    object.insert("pid_descendant_gaps".into(), ev.pid_descendant_gaps.into());
-    object.insert(
-        "pid_descendant_gaps_admitted".into(),
-        ev.pid_descendant_gaps_admitted.into(),
-    );
-    insert_exit_rescan_counts(object, ev);
-    object.insert(
-        "member_stop_attached".into(),
-        ev.member_stop_attached.into(),
-    );
-    object.insert(
-        "member_stop_unattached".into(),
-        ev.member_stop_unattached.into(),
-    );
-    object.insert("multi_rebuild_gaps".into(), ev.multi_rebuild_gaps.into());
-    object.insert(
-        "learned_staged_files".into(),
-        ev.learned_staged_files.into(),
-    );
-    object.insert("learned_event_loss".into(), ev.learned_event_loss.into());
-    object.insert("learned_cap_skipped".into(), ev.learned_cap_skipped.into());
-    object.insert("learned_proof_gaps".into(), ev.learned_proof_gaps.into());
-    if let Some(hints) = ev.gap_exe_hints {
-        object.insert("gap_exe_hints".into(), static_hint_split_json(&hints));
-    }
-    if let Some(split) = ev.discovery.gap_exit_mappings {
-        object.insert("gap_exit_mappings".into(), exit_mappings_split_json(&split));
-    }
-    if let Some(hints) = ev.target_exec_hints {
-        object.insert("target_exec_hints".into(), static_hint_split_json(&hints));
-    }
+    evidence::insert_engine_evidence(object, ev);
     evidence
 }
 

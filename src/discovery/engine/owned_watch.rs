@@ -13,11 +13,12 @@ owned_state! {
         /// before building anything.
         #[cfg(test)]
         owned_learn_proofs_built_for_test: u64,
-        /// Unproven owned-tree members for the watch rescan rotation (E1).
-        /// Members join at notice and leave once a scan proves a provider
-        /// (then the file stages), they exit, or the rescan horizon
-        /// passes. Bounded by `OWNED_WATCH_UNPROVEN_CAP`; overflow members
-        /// stay for the ordinary frame path with their honest gaps.
+        /// Watched owned-tree members (E1). A member joins at notice and
+        /// leaves when it exits or the rescan horizon passes. One whose
+        /// providers are proven is settled: it is not scanned again while its
+        /// [`MemberState`] stays and no rewritten file is read. The unproven
+        /// ones rotate through scans; `OWNED_WATCH_UNPROVEN_CAP` bounds them,
+        /// and overflow members stay for the ordinary frame path.
         owned_watch_unproven: BTreeMap<u32, OwnedWatchEntry>,
         /// Incomplete scans per owned run member view, for the bounded
         /// prompt rescan (`OWNED_INCOMPLETE_SCAN_RETRIES`). A complete scan
@@ -131,6 +132,16 @@ impl OwnedWatchState {
             .retain(|view, _| retained.contains(view));
         self.owned_table_gap_scans
             .retain(|view, _| retained.contains(view));
+    }
+
+    /// Every settled member is to be scanned again.
+    pub(in crate::discovery::engine) fn unsettle(&mut self) {
+        for entry in self.owned_watch_unproven.values_mut() {
+            if entry.settled.take().is_some() {
+                entry.unproductive = 0;
+                entry.next_eligible_ns = 0;
+            }
+        }
     }
 
     /// A provider file was staged: members sitting out a rescan backoff are
@@ -414,8 +425,9 @@ impl Engine {
         // below (promptness for newborns).
         let mut just_inserted = Vec::new();
         if !unseen.is_empty() {
+            let unproven = self.owned_watch.owned_watch_unproven.values();
             let room = OWNED_WATCH_UNPROVEN_CAP
-                .saturating_sub(self.owned_watch.owned_watch_unproven.len());
+                .saturating_sub(unproven.filter(|entry| entry.settled.is_none()).count());
             // Lazily classify in pid order (`unseen` inherits the live
             // `BTreeSet` order), stopping once `room` user pids are taken;
             // a full rotation (`room == 0`) pays zero stat reads. Re-noticed
@@ -435,6 +447,7 @@ impl Engine {
                         unproductive: 0,
                         next_eligible_ns: 0,
                         image: None,
+                        settled: None,
                     },
                 );
                 self.owned_watch
@@ -444,6 +457,7 @@ impl Engine {
                 just_inserted.push(pid);
             }
         }
+        self.look_at_settled_members(now_ns);
         // Scan up to two members per run: just-noticed members first
         // (promptness for newborns, whose dlopen may be milliseconds
         // away), then fair rotation after the cursor over
@@ -469,7 +483,11 @@ impl Engine {
                 if picks.len() >= 2 {
                     break;
                 }
-                if picks.contains(&pid) {
+                if picks.contains(&pid)
+                    || self.owned_watch.owned_watch_unproven[&pid]
+                        .settled
+                        .is_some()
+                {
                     continue;
                 }
                 // A backed-off member that exec'd a new image is a new
@@ -520,6 +538,32 @@ impl Engine {
             }
             self.scan_owned_watch_member(pid, now_ns);
             self.owned_watch.owned_watch_cursor = Some(pid);
+        }
+    }
+
+    /// Returns settled members to the rotation when their state differs: a
+    /// new or gone file mapping of code, an exec, or another process under
+    /// the number. A look costs one maps read and no discovery allowance.
+    fn look_at_settled_members(&mut self, now_ns: u64) {
+        let proc_root = self.inputs.proc_root();
+        let due = (self.owned_watch.owned_watch_unproven.iter_mut())
+            .filter(|(_, entry)| entry.next_eligible_ns <= now_ns)
+            .filter_map(|(pid, entry)| Some((*pid, entry.settled?, entry)))
+            .take(OWNED_WATCH_SETTLED_LOOKS);
+        for (pid, was, entry) in due {
+            let is = owned_watch_member_state(proc_root, pid);
+            if is == Some(was) {
+                entry.unproductive = entry.unproductive.saturating_add(1).min(4);
+                entry.next_eligible_ns =
+                    now_ns.saturating_add(owned_watch_rescan_delay_ns(entry.unproductive));
+                continue;
+            }
+            entry.settled = None;
+            entry.unproductive = 0;
+            entry.next_eligible_ns = 0;
+            if is.is_some_and(|is| is.start != was.start) {
+                self.owned_watch.owned_watch_seen.insert(pid, now_ns);
+            }
         }
     }
 
@@ -707,6 +751,42 @@ pub(super) struct OwnedWatchEntry {
     /// last scan: an exec to a new image restarts the streak, so an
     /// interpreter's re-exec is proven promptly, not after a backoff.
     pub(super) image: Option<(u64, u64)>,
+    /// Set when a scan proved all this member has: the state it was in then.
+    pub(super) settled: Option<MemberState>,
+}
+
+/// What says that a settled member is still the one that was scanned: its
+/// start time and its executable file mappings (place, file and name).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MemberState {
+    pub(super) start: u64,
+    maps: u64,
+}
+
+/// How many settled members one watch run looks at.
+const OWNED_WATCH_SETTLED_LOOKS: usize = 8;
+
+/// The state of member `pid`, or `None` when it cannot be read.
+pub(super) fn owned_watch_member_state(proc_root: &Path, pid: u32) -> Option<MemberState> {
+    use std::hash::{Hash as _, Hasher as _};
+    use std::io::Read as _;
+    let dir = proc_root.join(pid.to_string());
+    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    let start = stat.rsplit_once(')')?.1.split_ascii_whitespace().nth(19)?;
+    let mut maps = Vec::new();
+    let file = std::fs::File::open(dir.join("maps")).ok()?;
+    file.take(16 << 20).read_to_end(&mut maps).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for line in maps.split(|byte| *byte == b'\n') {
+        let perms = line.split(|byte| *byte == b' ').nth(1);
+        if perms.is_some_and(|perms| perms.get(2) == Some(&b'x')) && line.contains(&b'/') {
+            line.hash(&mut hasher);
+        }
+    }
+    Some(MemberState {
+        start: start.parse().ok()?,
+        maps: hasher.finish(),
+    })
 }
 
 /// Minimum gap between owned-tree watch runs, in nanoseconds: the

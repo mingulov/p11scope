@@ -141,6 +141,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
             unproductive: 7,
             next_eligible_ns: u64::MAX,
             image: None,
+            settled: None,
         },
     );
     let file = std::fs::File::open(&so).expect("open prompt fixture");

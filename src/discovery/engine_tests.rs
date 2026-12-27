@@ -221,6 +221,8 @@ mod file_read_tables;
 
 #[path = "engine_tests/half_loaded_children.rs"]
 mod half_loaded_children;
+#[path = "engine_tests/settled_members.rs"]
+mod settled_members;
 
 #[path = "engine_tests/returned_tables.rs"]
 mod returned_tables;

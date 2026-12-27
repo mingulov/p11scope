@@ -248,6 +248,11 @@ impl LearnState {
             .any(|queued| queued.stamp.numbers() == identity)
     }
 
+    /// A proof with this key has been filed.
+    pub(in crate::discovery::engine) fn is_filed(&self, key: &OwnedLearnedKey) -> bool {
+        self.owned_learned_staged.contains(key)
+    }
+
     /// Queues a candidate for staging; a full queue gives it back.
     pub(in crate::discovery) fn queue_candidate(
         &mut self,

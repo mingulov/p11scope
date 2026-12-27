@@ -14,10 +14,8 @@ fn scan(engine: &mut Engine, cgroup: &std::path::Path, child: u32, now: u64) -> 
     let tables = (engine.learn.run_learned_modules.iter())
         .map(|module| module.tables.len())
         .sum();
-    (
-        engine.owned_watch.owned_watch_unproven.contains_key(&child),
-        tables,
-    )
+    let entry = engine.owned_watch.owned_watch_unproven.get(&child);
+    (entry.is_some_and(|entry| entry.settled.is_none()), tables)
 }
 
 #[test]

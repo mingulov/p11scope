@@ -8,8 +8,8 @@ use super::*;
 impl Engine {
     /// Scans one watched member through a fresh transient view and
     /// stages any provider file the scan proves, harvesting the
-    /// scan's decoded tables beside it; the member then leaves
-    /// rotation (its file is learned). A view that cannot be opened
+    /// scan's decoded tables beside it; the member is then settled
+    /// (its files are learned). A view that cannot be opened
     /// means the member left (dropped at once, not at the next
     /// enumeration) — unless the capture budget refused the open, which
     /// is not an exit (the member stays, backed off). Any other
@@ -21,6 +21,8 @@ impl Engine {
     /// what they retain.
     pub(in crate::discovery::engine) fn scan_owned_watch_member(&mut self, pid: u32, now_ns: u64) {
         let image = owned_watch_member_image(self.inputs.proc_root(), pid);
+        // Read before the scan: what is mapped during it differs afterwards.
+        let state = owned_watch_member_state(self.inputs.proc_root(), pid);
         let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) else {
             return;
         };
@@ -165,14 +167,20 @@ impl Engine {
             self.backoff_owned_watch_member(pid, now_ns, scan_bytes);
             return;
         }
-        // The entry settles only through the paced call: attempted
-        // proofs stage, paced-out proofs queue with the proving pin
-        // (or refuse loudly when full), so removing the entry here
-        // loses nothing even when the member exits before the next
-        // round.
+        // Attempted proofs stage through the paced call, paced-out
+        // proofs queue with the proving pin (or refuse loudly when
+        // full).
         self.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&view));
-        if complete {
-            self.owned_watch.owned_watch_unproven.remove(&pid);
+        // A proof that did not stage is tried again by another scan.
+        let staged = proofs.iter().all(|proof| {
+            owned_learn_key(&pins, proof).is_some_and(|key| self.learn.is_filed(&key))
+        });
+        if complete && staged && state.is_some() {
+            if let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) {
+                entry.settled = state;
+                entry.unproductive = 0;
+                entry.next_eligible_ns = now_ns.saturating_add(OWNED_WATCH_SCAN_MIN_NS);
+            }
         } else {
             // Something is still open, such as a second table that the
             // loader has not finished: look again within the horizon.

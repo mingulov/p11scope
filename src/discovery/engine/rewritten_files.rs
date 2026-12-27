@@ -479,6 +479,10 @@ impl Engine {
             .filter(|(_, file)| file.due.is_some_and(|due| due <= now))
             .map(|(key, _)| *key)
             .collect();
+        // A member that only the run-tree watch knows has no view to scan.
+        if !due.is_empty() {
+            self.owned_watch.unsettle();
+        }
         let deadline = maps_deadline();
         for key in due {
             if self.rewritten_files.files[&key].asked {

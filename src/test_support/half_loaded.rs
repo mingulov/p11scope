@@ -115,7 +115,10 @@ int main(int argc, char **argv) {
     }
     puts("filled"); fflush(stdout);
   }
-  while (fgets(line, sizeof line, stdin)) ;
+  while (fgets(line, sizeof line, stdin)) {
+    if (mmap(0, st.st_size, PROT_READ | PROT_EXEC, MAP_PRIVATE, other, 0) == MAP_FAILED) return 5;
+    puts("again"); fflush(stdout);
+  }
   return 0;
 }
 "#;
@@ -329,6 +332,12 @@ impl HalfLoaded {
     pub(crate) fn fill_half(&mut self) {
         self.input.as_mut().unwrap().write_all(b"\n").unwrap();
         self.wait_for("filled");
+    }
+
+    /// Maps code once more, when both halves are filled.
+    pub(crate) fn map_again(&mut self) {
+        self.input.as_mut().unwrap().write_all(b"\n").unwrap();
+        self.wait_for("again");
     }
 
     fn wait_for(&mut self, wanted: &str) {

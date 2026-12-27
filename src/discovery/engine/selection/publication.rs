@@ -96,10 +96,6 @@ pub(in crate::discovery::engine) fn publication_module(
     }
 }
 
-pub(in crate::discovery::engine) fn little_u16(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))
-}
-
 pub(in crate::discovery::engine) fn commit_cleaned_candidate_identity(
     candidate: &mut LiveCandidate,
     pinned: PinnedObjects,

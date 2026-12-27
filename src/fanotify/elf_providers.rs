@@ -150,14 +150,15 @@ pub(crate) fn prove_with_loader(
 /// name, exact or version-suffixed (`C_GetFunctionList@@NSS_3.4`).
 /// No vendor or path list is consulted.
 pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
-    const ENTRY_POINTS: [&str; 3] = ["C_GetFunctionList", "C_GetInterface", "C_GetInterfaceList"];
     exports.iter().any(|(name, _)| {
-        ENTRY_POINTS.iter().any(|entry| {
-            name == entry
-                || name
-                    .strip_prefix(entry)
-                    .is_some_and(|rest| rest.starts_with('@'))
-        })
+        p11scope_manifest::validate::GETTER_NAMES
+            .iter()
+            .any(|entry| {
+                name == entry
+                    || name
+                        .strip_prefix(entry)
+                        .is_some_and(|rest| rest.starts_with('@'))
+            })
     })
 }
 

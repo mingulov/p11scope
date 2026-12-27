@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::plan;
+use p11scope_manifest::validate::GETTER_NAMES;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How each of these rows starts.
@@ -16,9 +17,6 @@ const TABLE_UNKNOWN: &str = "calls may be missing: its function table was not id
 /// function at all, only the ones a program asks for the table with.
 const ONLY_TABLE_GETTERS: &str = "calls may be missing: --module-only does not read its function \
                                   table, and only the functions that hand the table out are hooked";
-
-/// The functions a program uses to ask for a table.
-const TABLE_GETTERS: [&str; 3] = ["C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"];
 
 /// Whether a `modules_skipped` row leaves some functions of its file watched.
 pub(in crate::render) fn is_partly_watched(reason: &str) -> bool {
@@ -181,7 +179,7 @@ pub(crate) fn add_library_gaps<'a>(
             let not_exported = standard_functions(&exported)
                 .filter(|name| !exported.contains(name))
                 .count();
-            if !names.is_empty() && names.iter().all(|name| TABLE_GETTERS.contains(name)) {
+            if !names.is_empty() && names.iter().all(|name| GETTER_NAMES.contains(name)) {
                 rows.insert((module.path.clone(), ONLY_TABLE_GETTERS.into()));
             } else if not_exported > 0 {
                 rows.insert((

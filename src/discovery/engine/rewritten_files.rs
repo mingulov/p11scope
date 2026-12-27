@@ -16,10 +16,16 @@ const PROMPT_READINGS: u32 = 2;
 /// The kernel lets go of hooks within milliseconds.
 const FIRST_LOOK: u64 = 20_000_000;
 
+/// One second, doubled once for every time it did not help, up to the longest
+/// pause.
+pub(super) fn doubled_pause(doublings: u32) -> u64 {
+    (SECOND << doublings.min(6)).min(LONGEST_PAUSE)
+}
+
 fn pause_after(readings: u32) -> u64 {
     match readings.checked_sub(PROMPT_READINGS) {
         None => 0,
-        Some(late) => (SECOND << late.min(6)).min(LONGEST_PAUSE),
+        Some(late) => doubled_pause(late),
     }
 }
 

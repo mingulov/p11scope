@@ -6,10 +6,9 @@
 //! opened the file is scanned until its table was read.
 
 use super::*;
-use crate::discovery::engine::rewritten_files::{maps_deadline, pin_maps};
+use crate::discovery::engine::rewritten_files::{doubled_pause, maps_deadline, pin_maps};
 
 const SECOND: u64 = 1_000_000_000;
-const LONGEST_PAUSE: u64 = 60 * SECOND;
 /// Processes remembered for one file.
 const OPENERS: usize = 1024;
 /// A process opens a file before it maps it. One that still has not after this
@@ -21,7 +20,7 @@ const LOOKS_PER_TICK: usize = 64;
 const QUEUE_SHARE: usize = MAX_PENDING_REFRESH / 2;
 
 fn pause_after(times: u32) -> u64 {
-    (SECOND << times.saturating_sub(1).min(6)).min(LONGEST_PAUSE)
+    doubled_pause(times.saturating_sub(1))
 }
 
 /// A process that opened a learned file.

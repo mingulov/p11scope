@@ -151,10 +151,7 @@ pub(crate) fn unverified_forward_refusal(name: &str) -> &'static str {
 /// bind additionally requires a function-entry proof for every
 /// uncorroborated entry (see `bind_scanned_modules_strict`).
 pub(crate) fn forwardable_getter(name: &str) -> bool {
-    matches!(
-        name,
-        "C_GetFunctionList" | "C_GetInterface" | "C_GetInterfaceList"
-    )
+    p11scope_manifest::validate::GETTER_NAMES.contains(&name)
 }
 
 /// Whether a getter entry forwarded out of its module is a genuine linker

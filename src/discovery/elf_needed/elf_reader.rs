@@ -5,6 +5,7 @@
 //! Bounded reads of the needed entries of an ELF file.
 
 use super::*;
+use p11scope_ebpf_common::le_bytes::{u16_at, u32_at, u64_at};
 
 /// Row B: the `DT_NEEDED` names and optional `DT_SONAME` of one object.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,20 +51,6 @@ impl BoundedReader<'_> {
     }
 }
 
-pub(super) fn le_u16(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes([bytes[0], bytes[1]])
-}
-
-pub(super) fn le_u32(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-}
-
-pub(super) fn le_u64(bytes: &[u8]) -> u64 {
-    u64::from_le_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-    ])
-}
-
 /// Row B: read one object's `DT_NEEDED` names and optional `DT_SONAME`
 /// through bounded spans (header, program headers, dynamic array,
 /// string table). Every span is charged to the per-analysis budget,
@@ -99,15 +86,15 @@ pub(crate) fn read_elf_needed(
     }
     let (phoff, phentsize, phnum) = if bits32 {
         (
-            u64::from(le_u32(&ehdr[0x1c..0x20])),
-            usize::from(le_u16(&ehdr[0x2a..0x2c])),
-            le_u16(&ehdr[0x2c..0x2e]),
+            u64::from(u32_at(&ehdr, 0x1c)),
+            usize::from(u16_at(&ehdr, 0x2a)),
+            u16_at(&ehdr, 0x2c),
         )
     } else {
         (
-            le_u64(&ehdr[0x20..0x28]),
-            usize::from(le_u16(&ehdr[0x36..0x38])),
-            le_u16(&ehdr[0x38..0x3a]),
+            u64_at(&ehdr, 0x20),
+            usize::from(u16_at(&ehdr, 0x36)),
+            u16_at(&ehdr, 0x38),
         )
     };
     if phnum == 0 {
@@ -129,10 +116,10 @@ pub(crate) fn read_elf_needed(
     let mut dynamics = 0;
     for index in 0..usize::from(phnum) {
         let base = index * phentsize;
-        let p_type = le_u32(&phdrs[base..base + 4]);
+        let p_type = u32_at(&phdrs, base);
         let word = |at32: usize, at64: usize| match bits32 {
-            true => u64::from(le_u32(&phdrs[base + at32..base + at32 + 4])),
-            false => le_u64(&phdrs[base + at64..base + at64 + 8]),
+            true => u64::from(u32_at(&phdrs, base + at32)),
+            false => u64_at(&phdrs, base + at64),
         };
         let (p_offset, p_vaddr, p_filesz) = (word(4, 8), word(8, 16), word(16, 32));
         if p_type == 1 {
@@ -172,12 +159,9 @@ pub(crate) fn read_elf_needed(
     let mut strsz: Option<u64> = None;
     for chunk in dyn_bytes.chunks_exact(entsize as usize) {
         let (tag, val) = if bits32 {
-            (
-                u64::from(le_u32(&chunk[0..4])),
-                u64::from(le_u32(&chunk[4..8])),
-            )
+            (u64::from(u32_at(chunk, 0)), u64::from(u32_at(chunk, 4)))
         } else {
-            (le_u64(&chunk[0..8]), le_u64(&chunk[8..16]))
+            (u64_at(chunk, 0), u64_at(chunk, 8))
         };
         match tag {
             0 => break,

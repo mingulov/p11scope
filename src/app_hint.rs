@@ -8,6 +8,7 @@
 //! only — never identity, admission, or join keys. See the allowlist-v3
 //! "App identity hints" rows and the Phase A design spec.
 
+use crate::caller_metadata::is_user_manager_service;
 use scopekit_procfs::cgroup::{cgroup_v2_path, read_cgroup_path};
 use scopekit_procfs::task_text::{read_cmdline_prefix, read_comm};
 
@@ -561,15 +562,6 @@ fn bounded_hint(value: String, source: AppHintSource) -> Option<AppHint> {
     Some(AppHint { value, source })
 }
 
-/// Whether a `0::` path component is the user-manager service,
-/// exactly `user@<digits>.service`.
-fn is_user_manager_service(component: &str) -> bool {
-    component
-        .strip_prefix("user@")
-        .and_then(|rest| rest.strip_suffix(".service"))
-        .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit()))
-}
-
 /// Leaf-of-`0::` cgroup hint: `snap <snap>` for snap scopes, the unit
 /// name for services, the opaque leaf for `app-*.scope`. Generic
 /// sessions, slices, and container shapes yield nothing.
@@ -591,7 +583,7 @@ fn cgroup_hint(cgroup: &str) -> Option<AppHint> {
     let mut user_managers = 0;
     for ancestor in parts {
         let ancestor = ancestor.trim_end();
-        if is_user_manager_service(ancestor) {
+        if is_user_manager_service(ancestor.as_bytes()) {
             user_managers += 1;
         } else if !ancestor.ends_with(".slice") {
             return None;

@@ -123,7 +123,7 @@ fn unit_from_components(components: &[&[u8]]) -> Option<String> {
 
 /// Whether a raw component (never unescaped, per systemd) names a user
 /// manager service: `user@<uid>.service` with a numeric uid.
-fn is_user_manager_service(component: &[u8]) -> bool {
+pub(crate) fn is_user_manager_service(component: &[u8]) -> bool {
     component
         .strip_prefix(b"user@")
         .and_then(|rest| rest.strip_suffix(b".service"))

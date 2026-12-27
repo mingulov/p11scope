@@ -228,7 +228,7 @@ pub(super) fn drain_capture_terminal<'state, C, T>(
     engine_of: impl for<'context> Fn(&'context mut C) -> &'context mut Engine,
     snapshot_and_publish: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
 ) -> Result<T> {
-    drain_capture_terminal_steps(
+    drain_capture_terminal_with(
         context,
         consumers,
         quiesced,
@@ -242,45 +242,10 @@ pub(super) fn drain_capture_terminal<'state, C, T>(
     )
 }
 
-/// The sequence with gap recorders of the test's own.
-#[cfg(test)]
+// Explicit phase callbacks keep the terminal sequence visible at each caller.
+// Tests call it directly, with gap recorders of their own.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain_capture_terminal_with<'state, C, T>(
-    context: &mut C,
-    consumers: &mut CaptureConsumers<'state>,
-    quiesced: Option<TerminalQuiescence>,
-    diagnostics: &mut dyn Write,
-    discovery: impl for<'phase> FnOnce(
-        &'phase mut C,
-        &mut CaptureConsumers<'state>,
-        Option<TerminalQuiescence>,
-    ) -> Result<TerminalDiscoveryOutcome<'phase>>,
-    root: impl FnOnce(
-        &mut C,
-        &mut CaptureConsumers<'state>,
-    ) -> (Result<OriginalRootDrain>, Option<anyhow::Error>),
-    root_gap: impl FnOnce(&mut C),
-    drain: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<()>,
-    drain_gap: impl FnOnce(&mut C),
-    snapshot_and_publish: impl FnOnce(&mut C, &mut CaptureConsumers<'state>) -> Result<T>,
-) -> Result<T> {
-    drain_capture_terminal_steps(
-        context,
-        consumers,
-        quiesced,
-        diagnostics,
-        discovery,
-        root,
-        root_gap,
-        drain,
-        drain_gap,
-        snapshot_and_publish,
-    )
-}
-
-// Explicit phase callbacks keep the terminal sequence visible at each caller.
-#[allow(clippy::too_many_arguments)]
-fn drain_capture_terminal_steps<'state, C, T>(
     context: &mut C,
     consumers: &mut CaptureConsumers<'state>,
     quiesced: Option<TerminalQuiescence>,

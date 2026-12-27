@@ -564,18 +564,18 @@ fn cgroup_native_owner_refresh_commits_in_transaction() {
 fn cgroup_native_owner_refresh_migration_refuses_without_commit() {
     // Migration-out while the commit runs: refresh preparation ran,
     // but the final sample grants no permit, so nothing commits, the
-    // owner and its facts stand, the refusal names the permit, and
-    // no provider metadata is read after the sample. The incomplete
-    // transaction suspends nobody.
+    // refusal names the permit, and no provider metadata is read after
+    // the sample. The fresh look proves that this member has left, so
+    // its owner is suspended at once and not a pass later.
     let mut scene = ScopedNativeScene::new();
     let script: Vec<_> = (1..=10).map(|generation| (generation, 41, 1)).collect();
     let acquired = scene.set_scripted_acquisition(&script);
     let completion = scene.commit_membership_pass(false);
     assert_eq!(completion.outcome, ScopedCollectionOutcome::Complete);
-    let owner = scene
-        .coordinator
-        .owner_of(scene.caller)
-        .expect("the stable member activates");
+    assert!(
+        scene.coordinator.owner_of(scene.caller).is_some(),
+        "the stable member activates"
+    );
 
     let pid = scene.child_id();
     let (completion, _receipt, reads) =
@@ -586,8 +586,8 @@ fn cgroup_native_owner_refresh_migration_refuses_without_commit() {
     ));
     assert_eq!(
         scene.coordinator.owner_of(scene.caller),
-        Some(owner),
-        "the owner stands across a refused refresh"
+        None,
+        "a member that has left keeps no owner"
     );
     assert_eq!(
         acquired.borrow().calls(),
@@ -612,18 +612,9 @@ fn cgroup_native_owner_refresh_migration_refuses_without_commit() {
             .map(|gap| (gap.subject.clone(), gap.reason.clone()))
             .collect::<Vec<_>>()
     );
-    assert_no_suspended_gap(&scene);
-    assert_eq!(staged_counts(&scene), (1, 0, 0));
-    let epochs = scene
-        .coordinator
-        .engine
-        .inventory_owner_epochs(owner)
-        .unwrap();
-    assert_eq!(
-        epochs.image_state,
-        super::super::inventory::ImageCheck::Exact,
-        "prior exact facts are retained"
-    );
+    let suspended = |gap: &crate::discovery::caller_registry::RegistryGap| gap.subject == SUSPENDED_SUBJECT;
+    assert!(scene.coordinator.registry().gaps().iter().any(suspended));
+    assert_eq!(staged_counts(&scene), (0, 0, 0));
     assert_eq!(reads.post_sample, 0, "no post-sample provider reads");
     scene.assert_conserved_physical_use();
 }

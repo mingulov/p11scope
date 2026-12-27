@@ -15,7 +15,7 @@ use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild
 use crate::inspect_system::inventory_cgroup::ScopedCollectionGap;
 use crate::process::PidPin;
 use p11scope_ebpf_common::{DISCOVERY_KIND_EXEC, DiscoveryRecord};
-use scopekit_cgroup::walk::{CgroupIncomplete, CollectionStop};
+use scopekit_cgroup::walk::CollectionStop;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 include!("cgroup_native_owner_tests/part_001.rs");

@@ -357,6 +357,7 @@ impl Presentation {
         if let Some(gap) = coordinator.live_walk_incomplete_gap() {
             gaps.push(gap);
         }
+        gaps.extend(coordinator.live_members_left_gaps());
         if object_observations.reason == "bootstrap_unavailable"
             && let Some(gap) = coordinator.live_cgroup_parts_gap()
         {

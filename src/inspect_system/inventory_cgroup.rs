@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod catalog;
+mod left;
 mod parts;
 mod scoped_collect;
 pub(crate) use parts::CgroupParts;
@@ -44,6 +45,9 @@ pub(crate) enum ScopedCollectionGap {
     NotAllLookedAt,
     /// Nothing failed; the cgroup has more members than one pass pins.
     PartOfScope,
+    /// Nothing failed; members ended or were moved while the pass looked at
+    /// them.
+    MembersLeft,
     /// A `--max-scan-pids` request above the per-transaction pin limit met
     /// a cgroup with more members than one transaction pins.
     DeepScanLimit,
@@ -76,6 +80,9 @@ impl ScopedCollectionOutcome {
             Self::Incomplete(ScopedCollectionGap::NotAllLookedAt) => {
                 "not every process of the cgroup has been looked at yet"
             }
+            Self::Incomplete(ScopedCollectionGap::MembersLeft) => {
+                "programs ended or were moved while the pass looked at them"
+            }
             Self::Incomplete(ScopedCollectionGap::PartOfScope) => {
                 "the cgroup has more members than the 128 one pass takes; the passes take turns"
             }
@@ -99,7 +106,10 @@ impl ScopedCollectionOutcome {
         self.of_a_part()
             || matches!(
                 self,
-                Self::Complete | Self::Incomplete(ScopedCollectionGap::NotAllLookedAt)
+                Self::Complete
+                    | Self::Incomplete(
+                        ScopedCollectionGap::NotAllLookedAt | ScopedCollectionGap::MembersLeft
+                    )
             )
     }
 }
@@ -402,6 +412,7 @@ pub(crate) struct CgroupCollection {
     end: Option<MembershipSamples>,
     ready: BTreeSet<u32>,
     invalidated: BTreeSet<u32>,
+    left: left::Left,
     eligible: BTreeSet<u32>,
     looked_earlier: crate::discovery::scan_pass::LookedMembers,
     /// Members whose memory map this pass had no work left to read.
@@ -459,6 +470,19 @@ impl CgroupCollection {
     pub(crate) fn whole_scope(&self) -> bool {
         self.whole_scope
     }
+    /// The walk of this pass came to the end of the cgroup.
+    pub(crate) fn round_ends(&self) -> bool {
+        self.turn.round_ends
+    }
+    /// How many members ended while the pass looked at them, and how many
+    /// were moved.
+    pub(crate) fn left(&self) -> (usize, usize) {
+        self.left.counts()
+    }
+    /// The pass has nothing more to say about this member.
+    fn is_out(&self, pid: u32) -> bool {
+        self.invalidated.contains(&pid) || self.left.contains(pid)
+    }
     /// The members this pass took for a deep scan.
     pub(crate) fn taken(&self) -> BTreeSet<u32> {
         self.collection
@@ -511,7 +535,7 @@ impl CgroupCollection {
     /// it says nothing about them.
     pub(crate) fn waiting(&self) -> impl Iterator<Item = (u32, &MemberGeneration)> {
         (self.originals.iter())
-            .filter(|(pid, _)| !self.ready.contains(pid) && !self.invalidated.contains(pid))
+            .filter(|(pid, _)| !self.ready.contains(pid) && !self.is_out(**pid))
             .map(|(pid, member)| (*pid, &member.generation))
             .chain(self.elsewhere())
     }
@@ -525,7 +549,16 @@ impl CgroupCollection {
             self.outcome = outcome;
         }
     }
-    pub(crate) fn preparation_failed(&mut self) {
+    /// Who left costs only itself, but such a pass is not complete.
+    fn note_left(&mut self) {
+        if !self.left.is_empty() && self.outcome == ScopedCollectionOutcome::Complete {
+            self.outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft);
+        }
+    }
+    pub(crate) fn preparation_failed(&mut self, pid: u32) {
+        if (self.originals.get(&pid)).is_some_and(|member| self.left.ended(member)) {
+            return self.note_left();
+        }
         self.note(ScopedCollectionOutcome::Incomplete(
             ScopedCollectionGap::ProcessUnavailable,
         ));
@@ -539,10 +572,7 @@ impl CgroupCollection {
         }
     }
     pub(crate) fn preparation(&self, pid: u32) -> Option<CgroupPreparation<'_>> {
-        if !self.work.fence.current()
-            || self.invalidated.contains(&pid)
-            || !self.eligible.contains(&pid)
-        {
+        if !self.work.fence.current() || self.is_out(pid) || !self.eligible.contains(&pid) {
             return None;
         }
         let member = self.originals.get(&pid)?;
@@ -569,26 +599,28 @@ impl CgroupCollection {
                 break;
             }
             if let Some(member) = self.originals.get(&pid)
-                && !self.invalidated.contains(&pid)
+                && !self.is_out(pid)
                 && original_matches(member)
             {
                 self.ready.insert(pid);
-            } else {
+            } else if !(self.originals.get(&pid)).is_some_and(|member| self.left.ended(member)) {
                 self.note(ScopedCollectionOutcome::Incomplete(
                     ScopedCollectionGap::GenerationChanged,
                 ));
             }
         }
-        // Move the walker-owned locator allocation through the transaction;
-        // no extra path copies escape the walker path budget.
-        self.locators.retain(|pid, _| self.ready.contains(pid));
+        // Who waits for its turn is asked too: it keeps what it had only when
+        // it is still here. The walker-owned locators move through the
+        // transaction; no extra path copies escape the walker path budget.
+        self.locators
+            .retain(|pid, _| !self.invalidated.contains(pid) && !self.left.contains(*pid));
         // A frozen pass 0 hands the stop-acceptance gate its never-stopping
         // control, so the gate ignores SIGINT there; the harness never
         // selects pass 0.
         if let Some(observer) = &self.observer {
             observer.final_pre_read(
                 |pid, start_time| {
-                    self.locators.contains_key(&pid)
+                    self.ready.contains(&pid)
                         && self
                             .originals
                             .get(&pid)
@@ -597,32 +629,29 @@ impl CgroupCollection {
                 self.work.control(),
             );
         }
+        let mut failed = None;
         let end = self.work.sample(&self.root, &self.locators);
         if let Some(observer) = &self.observer {
-            let present = self
-                .locators
-                .keys()
-                .copied()
+            let present = (self.ready.iter().copied())
                 .filter(|pid| end.answer(*pid) == MembershipOutcome::Present)
                 .collect();
             observer.sampled(end.outcome.into(), &present);
         }
-        self.note(end.outcome.into());
-        if self
-            .locators
-            .keys()
-            .any(|pid| end.answer(*pid) != MembershipOutcome::Present)
-        {
-            self.note(ScopedCollectionOutcome::Incomplete(
-                ScopedCollectionGap::Membership(CgroupIncomplete::ChangedMembership),
-            ));
+        for pid in self.locators.keys() {
+            if let Err(unknown) = self.left.listed(&end, &self.originals[pid]) {
+                failed.get_or_insert(unknown);
+            }
         }
+        if let Some(unknown) = failed {
+            self.note(unknown);
+        }
+        self.note_left();
         self.end = Some(end);
         self.sample_elsewhere();
     }
     pub(crate) fn permit(&self, pid: u32) -> Option<CgroupAdmissionPermit<'_>> {
         if !self.ready.contains(&pid)
-            || self.invalidated.contains(&pid)
+            || self.is_out(pid)
             || self.end.as_ref()?.answer(pid) != MembershipOutcome::Present
         {
             return None;

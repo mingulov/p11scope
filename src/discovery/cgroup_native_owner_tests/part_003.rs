@@ -74,6 +74,9 @@ impl ScopedNativeScene {
                             PassAction::RetainOnly(pid) => {
                                 std::fs::write(&membership, format!("{pid}\n")).unwrap();
                             }
+                            PassAction::Damaged(pid) => {
+                                damage_list(&membership, pid);
+                            }
                             PassAction::KillChild => {
                                 if let Some(pid) = hook_pid {
                                     // SAFETY: pid named the scene's owned child;

@@ -126,7 +126,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                     if let Err(HandoffRefusal::Refused(failure)) = verified {
                         self.successor.take(old);
-                        collection.preparation_failed();
+                        collection.preparation_failed(pid);
                         scoped_events.push(CallerEvent::AdmitFailed {
                             pid,
                             reason: failure.reason,
@@ -158,7 +158,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         prepared.insert(pid, pin);
                     }
                     Err(failure) => {
-                        collection.preparation_failed();
+                        collection.preparation_failed(pid);
                         scoped_events.push(CallerEvent::AdmitFailed {
                             pid,
                             reason: failure.reason,
@@ -619,10 +619,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         }
                     }
                     (None, _) => {
-                        // A permit missing while the transaction
-                        // is still complete was lost after the
-                        // final sample (earlier loss already
-                        // incompleted it): the member no longer
+                        // A permit missing while nothing failed: the
+                        // member itself ended or was moved. It no longer
                         // stands, so withdraw its admission
                         // standing for this pass's teardown. A
                         // permit refused through latched
@@ -687,12 +685,27 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // the non-unwinding handler before revisions are cut.
             self.revise_engine_tail_after_scoped_owners();
             let outcome = collection.outcome(); // final cancellation/deadline poll
-            // A walk that saw the whole scope covers the earlier ones that
-            // were cut short, however much of the pass came after it.
-            let whole_walk = collection.whole_scope();
-            if whole_walk {
-                self.cgroup_pass.walk_completed();
-            }
+            self.cgroup_pass.count_left(collection.left());
+            // A shared-work stop with genuine resumable progress records no
+            // terminal verdict below: the per-pass view already names the
+            // continuation, and the live terminal gap does. Only stalls
+            // without resumable progress enter the terminal history.
+            let translated = matches!(
+                outcome,
+                ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
+                    CgroupIncomplete::WorkLimit
+                ))
+            ) && self
+                .cgroup_pass
+                .file_facts()
+                .scan_progress_totals()
+                .is_some();
+            // Not silent: counted until a complete walk follows.
+            self.cgroup_pass.walked(
+                collection.whole_scope(),
+                collection.round_ends(),
+                translated,
+            );
             if scan_only {
                 self.registry.record_gap(RegistryGap {
                     caller: None,
@@ -712,21 +725,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 if !cgroup_share_proven {
                     allowed_callers.clear();
                 }
-                // A shared-work stop with genuine resumable progress
-                // records no terminal verdict here: the per-pass view
-                // already names the continuation, and the live terminal
-                // gap does. Only stalls without resumable progress
-                // enter the terminal history.
-                let translated = matches!(
-                    outcome,
-                    ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
-                        CgroupIncomplete::WorkLimit
-                    ))
-                ) && self
-                    .cgroup_pass
-                    .file_facts()
-                    .scan_progress_totals()
-                    .is_some();
                 let nobody_waits = self.looked_rows.all_looked()
                     && match outcome {
                         ScopedCollectionOutcome::Incomplete(
@@ -737,12 +735,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         }
                         _ => false,
                     };
-                if translated {
-                    // Not silent: counted until a complete walk follows.
-                    if !whole_walk {
-                        self.cgroup_pass.count_resumable_walk();
-                    }
-                } else if !nobody_waits {
+                // Who left has a counted row of its own.
+                let only_left = outcome
+                    == ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft);
+                if !translated && !nobody_waits && !only_left {
                     let row = RegistryGap {
                         caller: None,
                         module: None,

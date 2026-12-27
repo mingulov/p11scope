@@ -504,8 +504,8 @@ fn cgroup_native_owner_death_refusal_publishes_engine_revisions() {
 #[test]
 fn cgroup_native_owner_permitted_member_of_incomplete_transaction_releases_without_activation() {
     // (Some permit, Incomplete outcome): the retained member keeps
-    // its final-sample permit while a migrated sibling makes the
-    // transaction incomplete, so the fence releases the permitted
+    // its final-sample permit while nothing is known of its sibling,
+    // which makes the transaction incomplete, so the fence releases the permitted
     // member without activation. Authority stays scan-pinned,
     // counts stay conserved, and no staged state survives.
     let mut scene = ScopedNativeScene::new();
@@ -528,7 +528,7 @@ fn cgroup_native_owner_permitted_member_of_incomplete_transaction_releases_witho
     let (completion, receipt, reads) = scene.commit_observed_pass(
         Some(first_caller),
         first_pid,
-        PassAction::RetainOnly(first_pid),
+        PassAction::Damaged(Some(first_pid)),
     );
     assert!(matches!(
         completion.outcome,
@@ -575,7 +575,7 @@ fn cgroup_native_owner_permitted_member_of_incomplete_transaction_releases_witho
                 && gap.pid == Some(second_pid)
                 && gap.reason.contains("final-sample permit")
         }),
-        "the migrated member refuses by the permit reason"
+        "the other member refuses by the permit reason"
     );
     let (owners, reservations, leases) = scene
         .coordinator

@@ -9,6 +9,7 @@ struct OwnCopies {
     walk: CgroupWalkState,
     scan_limit: usize,
     work_units: usize,
+    directories: usize,
 }
 
 impl OwnCopies {
@@ -47,6 +48,7 @@ impl OwnCopies {
             walk: CgroupWalkState::default(),
             scan_limit: 1,
             work_units: CgroupWalkLimits::default().work_units,
+            directories: CgroupWalkLimits::default().directories,
         };
         scene.list(0..programs);
         scene
@@ -75,6 +77,7 @@ impl OwnCopies {
                 std::mem::take(&mut self.walk),
                 CgroupWalkLimits {
                     work_units: self.work_units,
+                    directories: self.directories,
                     ..CgroupWalkLimits::default()
                 },
                 CollectionControl::new(None),

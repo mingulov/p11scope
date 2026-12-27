@@ -206,7 +206,7 @@ fn more_memory_alone_does_not_make_a_program_unlooked() {
 #[test]
 fn the_row_about_a_cut_walk_goes_after_a_whole_walk() {
     let mut scene = OwnCopies::new(3);
-    scene.coordinator.cgroup_pass.count_resumable_walk();
+    scene.coordinator.cgroup_pass.walked(false, false, true);
     assert!(scene.coordinator.live_walk_incomplete_gap().is_some());
     scene.pass();
     let row = scene.coordinator.live_walk_incomplete_gap();

@@ -122,10 +122,18 @@ struct ScopedNativeScene {
 enum PassAction {
     Stable,
     MigrateOut,
-    /// Migrate every member out except `0`: the retained member keeps
-    /// its final-sample permit while the transaction goes incomplete.
+    /// Migrate every member out except `0`, which keeps its final-sample
+    /// permit.
     RetainOnly(u32),
+    /// The list is damaged after `0`: `0` keeps its permit, of everybody
+    /// else nothing is known, so the transaction is incomplete.
+    Damaged(Option<u32>),
     KillChild,
+}
+
+fn damage_list(list: &Path, pid: Option<u32>) {
+    let kept = pid.map(|pid| format!("{pid}\n")).unwrap_or_default();
+    std::fs::write(list, format!("{kept}damaged\n")).unwrap();
 }
 
 impl ScopedNativeScene {
@@ -573,6 +581,7 @@ impl ScopedNativeScene {
                     PassAction::RetainOnly(pid) => {
                         std::fs::write(&membership, format!("{pid}\n")).unwrap();
                     }
+                    PassAction::Damaged(pid) => damage_list(&membership, pid),
                     PassAction::KillChild => {
                         if let Some(pid) = hook_pid {
                             // SAFETY: pid named the scene's owned child;
@@ -729,9 +738,7 @@ fn cgroup_native_owner_migration_during_provider_retention_refuses_activation() 
     let completion = scene.commit_membership_pass(true);
     assert_eq!(
         completion.outcome,
-        ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
-            CgroupIncomplete::ChangedMembership,
-        ))
+        ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft)
     );
     assert_eq!(completion.admitted, 0);
     assert_eq!(

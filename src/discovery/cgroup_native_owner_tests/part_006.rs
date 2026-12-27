@@ -111,10 +111,10 @@ fn cgroup_native_owner_refresh_incomplete_transaction_abandons_prepared_state() 
         .unwrap();
     assert_eq!((epochs.requested, epochs.serviced), (1, 1));
 
-    // Incomplete pass: the owner keeps its permit while the sibling
-    // migrates out during provider retention.
+    // Incomplete pass: the owner keeps its permit while the list becomes
+    // unreadable after it during provider retention.
     let (completion, _, _) =
-        scene.commit_observed_pass(None, first_pid, PassAction::RetainOnly(first_pid));
+        scene.commit_observed_pass(None, first_pid, PassAction::Damaged(Some(first_pid)));
     assert!(matches!(
         completion.outcome,
         ScopedCollectionOutcome::Incomplete(_)
@@ -148,6 +148,7 @@ fn cgroup_native_owner_refresh_incomplete_transaction_abandons_prepared_state() 
     assert_no_suspended_gap(&scene);
 
     // Landing pass over the retained membership: refresh commits.
+    scene.rewrite_membership(&[first_pid]);
     let completion = scene.commit_membership_pass_for(None, first_pid, PassAction::Stable);
     assert_eq!(completion.outcome, ScopedCollectionOutcome::Complete);
     assert_eq!(acquired.borrow().calls(), 20);
@@ -385,8 +386,8 @@ fn cgroup_native_owner_suspends_retired_member_and_keeps_history() {
 
 #[test]
 fn cgroup_native_owner_incomplete_pass_never_suspends() {
-    // A failed collection proves no absence: the member migrates
-    // out mid-commit, the transaction is incomplete, and the owner
+    // A failed collection proves no absence: the list cannot be read
+    // mid-commit, the transaction is incomplete, and the owner
     // stands unsuspended even though its refresh prepared and was
     // refused for want of a permit.
     let mut scene = ScopedNativeScene::new();
@@ -397,7 +398,7 @@ fn cgroup_native_owner_incomplete_pass_never_suspends() {
     let owner = scene.coordinator.owner_of(scene.caller).expect("active");
 
     let pid = scene.child_id();
-    let (completion, _, _) = scene.commit_observed_pass(None, pid, PassAction::MigrateOut);
+    let (completion, _, _) = scene.commit_observed_pass(None, pid, PassAction::Damaged(None));
     assert!(matches!(
         completion.outcome,
         ScopedCollectionOutcome::Incomplete(_)

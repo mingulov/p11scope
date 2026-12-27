@@ -87,6 +87,7 @@ pub(crate) fn collect_with(
     };
     let mut pinned = BTreeMap::new();
     let mut requests = BTreeMap::new();
+    let mut left = left::Left::default();
     for (index, (pid, locator)) in candidates.candidates.into_iter().enumerate() {
         if !work.charge(6) {
             break;
@@ -99,26 +100,24 @@ pub(crate) fn collect_with(
                     start_time: view.start_time(),
                     exe: read_exe_identity(pid),
                 };
-                if generation.start_time.is_some()
-                    && generation.exe.is_some()
-                    && view.still_the_same()
+                let member = MemberTransaction {
+                    original: Arc::new(view),
+                    generation,
+                };
+                if member.generation.start_time.is_some()
+                    && member.generation.exe.is_some()
+                    && member.original.still_the_same()
                 {
                     requests.insert(pid, locator);
-                    pinned.insert(
-                        pid,
-                        MemberTransaction {
-                            original: Arc::new(view),
-                            generation,
-                        },
-                    );
-                } else if outcome == ScopedCollectionOutcome::Complete {
+                    pinned.insert(pid, member);
+                } else if !left.ended(&member) && outcome == ScopedCollectionOutcome::Complete {
                     outcome = ScopedCollectionOutcome::Incomplete(
                         ScopedCollectionGap::ProcessUnavailable,
                     );
                 }
             }
             Err(_) => {
-                if outcome == ScopedCollectionOutcome::Complete {
+                if !left.ended_unpinned(pid) && outcome == ScopedCollectionOutcome::Complete {
                     outcome = ScopedCollectionOutcome::Incomplete(
                         ScopedCollectionGap::ProcessUnavailable,
                     );
@@ -128,15 +127,15 @@ pub(crate) fn collect_with(
     }
     checkpoint(CollectionStage::Begin);
     let begin = work.sample(&request.root, &requests);
-    if outcome == ScopedCollectionOutcome::Complete {
-        outcome = begin.outcome.into();
-    }
-    pinned.retain(|pid, _| begin.answer(*pid) == MembershipOutcome::Present);
-    if pinned.len() != requests.len() && outcome == ScopedCollectionOutcome::Complete {
-        outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
-            CgroupIncomplete::ChangedMembership,
-        ));
-    }
+    pinned.retain(|_, member| match left.listed(&begin, member) {
+        Ok(here) => here,
+        Err(unknown) => {
+            if outcome == ScopedCollectionOutcome::Complete {
+                outcome = unknown;
+            }
+            false
+        }
+    });
     requests.retain(|pid, _| pinned.contains_key(pid));
     if !work.charge(pinned.len().saturating_mul(6).saturating_add(1)) {
         pinned.clear();
@@ -184,7 +183,10 @@ pub(crate) fn collect_with(
             .into_selection_with_unavailable();
             sweep.append(&mut swept);
             sweep_unavailable.extend(unavailable);
-            if skip.is_some() && outcome == ScopedCollectionOutcome::Complete {
+            if skip.is_some()
+                && outcome == ScopedCollectionOutcome::Complete
+                && !left.ended(&pinned[&pid])
+            {
                 outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::ScanIncomplete);
             }
         }
@@ -340,28 +342,29 @@ pub(crate) fn collect_with(
         if !work.charge(member.gaps.len().saturating_add(3)) {
             break;
         }
-        if outcome == ScopedCollectionOutcome::Complete
-            && (!matches!(member.status, MemberStatus::Scanned)
-                || member
-                    .gaps
-                    .iter()
-                    .any(|gap| member_gap_truncates_transaction(&gap.reason)))
-        {
+        let original = &pinned[&member.pid];
+        let cut = !matches!(member.status, MemberStatus::Scanned)
+            || (member.gaps.iter()).any(|gap| member_gap_truncates_transaction(&gap.reason));
+        let same = member.status.attributable()
+            && member.generation.as_ref() == Some(&original.generation);
+        if (cut || !same) && left.ended(original) {
+            continue;
+        }
+        if cut && outcome == ScopedCollectionOutcome::Complete {
             outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::ScanIncomplete);
         }
-        if member.status.attributable()
-            && member.generation.as_ref()
-                == pinned.get(&member.pid).map(|original| &original.generation)
-        {
+        if same {
             eligible.insert(member.pid);
         } else if outcome == ScopedCollectionOutcome::Complete {
             outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::ScanIncomplete);
         }
     }
     if let Some(attributed) = &attributed {
+        let unread =
+            (collection.sweep_unavailable.iter()).filter(|pid| !collection.selected.contains(pid));
+        let mut lost = unread.chain(attributed.attribution.member_losses.keys());
         if outcome == ScopedCollectionOutcome::Complete
-            && (attributed.attribution.unavailable > 0
-                || !attributed.attribution.losses.is_empty()
+            && (lost.any(|pid| !left.ended(&pinned[pid]))
                 || !attributed.changed.is_empty()
                 || !attributed.refused.is_empty())
         {
@@ -393,6 +396,9 @@ pub(crate) fn collect_with(
                 .is_some_and(|attributed| !attributed.attribution.unexamined.is_empty()))
     {
         outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
+    }
+    if outcome == ScopedCollectionOutcome::Complete && !left.is_empty() {
+        outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft);
     }
     progress!("p11scope: collector {}", handles.diagnostic_line());
     let libraries = (collection.members.iter())
@@ -428,6 +434,7 @@ pub(crate) fn collect_with(
         end: None,
         ready: BTreeSet::new(),
         invalidated: BTreeSet::new(),
+        left,
         eligible,
         looked_earlier: request.round.looked,
         unread,

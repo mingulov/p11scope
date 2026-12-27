@@ -67,12 +67,15 @@ impl CgroupCollection {
                 .unexamined
                 .retain(|pid, _| not_looked.contains(pid));
         }
-        if allowed.len() != self.originals.len() {
+        let stayed = (self.originals.keys())
+            .filter(|pid| !self.left.contains(**pid))
+            .count();
+        if allowed.len() != stayed {
             // Members this pass neither scanned nor lost only wait for a
             // later one.
             let only_wait = allowed.iter().all(|pid| self.originals.contains_key(pid))
                 && (self.originals.keys())
-                    .filter(|pid| !allowed.contains(pid))
+                    .filter(|pid| !allowed.contains(pid) && !self.left.contains(**pid))
                     .all(|pid| {
                         !collection.selected.contains(pid) && !self.invalidated.contains(pid)
                     });

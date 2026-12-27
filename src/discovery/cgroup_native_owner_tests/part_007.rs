@@ -341,3 +341,38 @@ fn cgroup_native_owner_pass_over_a_part_proves_that_part_only() {
     assert_eq!(taken, left);
     assert_suspended_gap(&scene, first, first_pid, SUSPENDED_ABSENT_REASON);
 }
+
+#[test]
+fn cgroup_native_owner_moved_sibling_does_not_stop_the_activation_of_the_other() {
+    // Each member has an answer of its own: the one that was moved during
+    // the commit refuses by name, the other one is activated by this pass.
+    let mut scene = ScopedNativeScene::new();
+    let second_child = scene.spawn_second_child("ready-b");
+    let (second_caller, second_pid, _) = scene.admit_and_settle_second_member(second_child, 42, 11);
+    let (first_caller, first_pid) = (scene.caller, scene.child_id());
+    let tickets = if first_pid < second_pid {
+        [(41, 1), (42, 6)]
+    } else {
+        [(42, 1), (41, 6)]
+    };
+    let script: Vec<_> = (tickets.into_iter())
+        .flat_map(|(ticket, first)| (first..first + 5).map(move |at| (at, ticket, 1)))
+        .collect();
+    scene.set_scripted_acquisition(&script);
+    let (completion, _, _) = scene.commit_observed_pass(
+        Some(first_caller),
+        first_pid,
+        PassAction::RetainOnly(first_pid),
+    );
+    assert_eq!(
+        completion.outcome,
+        ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft)
+    );
+    assert!(scene.coordinator.owner_of(first_caller).is_some());
+    assert_eq!(scene.coordinator.owner_of(second_caller), None);
+    let refused: Vec<_> = (scene.coordinator.registry().gaps().iter())
+        .filter(|gap| gap.subject == "native owner activation refused")
+        .map(|gap| gap.pid)
+        .collect();
+    assert_eq!(refused, [Some(second_pid)]);
+}

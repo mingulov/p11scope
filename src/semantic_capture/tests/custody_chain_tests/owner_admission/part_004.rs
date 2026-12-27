@@ -611,3 +611,46 @@ fn owner_admission_cgroup_member_outside_of_the_part_keeps_its_history_until_it_
     std::fs::write(&members, sleepers.listed()).unwrap();
     assert_eq!(pass(&mut scene), (false, false));
 }
+
+/// Another program of the same pass ends or is moved, in a small cgroup and
+/// in one of 142 processes.
+#[test]
+fn owner_admission_cgroup_member_keeps_its_scope_when_another_goes_away_during_a_pass() {
+    use crate::discovery::engine::inventory_coordinator::tests::Sleepers;
+
+    for more in [0, 140] {
+        for ends in [true, false] {
+            let mut scene = AdmissionScene::new(Selection::Cgroup);
+            scene.prepare_without_cookie();
+            scene.observe_entry();
+            scene.pass();
+            scene.assert_admitted();
+            let list = scene.dir.path().join("cgroup.procs");
+            let (other, sleepers) = (Sleepers::new(1), Sleepers::new(more));
+            // It is one of the last part, so that the list does not change
+            // under a walk: a real one has no time of change.
+            let stay = format!("{}\n{}", scene.child.id(), sleepers.listed());
+            std::fs::write(&list, format!("{stay}{}", other.listed())).unwrap();
+            for _ in 0..3 {
+                scene.pass();
+            }
+            let collected = scene.collect();
+            let CollectedPass::Cgroup(Ok(collection)) = &collected else {
+                panic!("a cgroup collection is required");
+            };
+            let gone = other.listed();
+            assert!((collection.member_pids()).any(|pid| gone == format!("{pid}\n")));
+            if ends {
+                drop(other);
+            }
+            std::fs::write(&list, &stay).unwrap();
+            scene.apply(collected);
+            for _ in 0..3 {
+                let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+                assert!(binding.unwrap().scope_current(), "{more} more, ends {ends}");
+                scene.pass();
+            }
+            assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 0);
+        }
+    }
+}

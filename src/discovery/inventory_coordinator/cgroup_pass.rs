@@ -26,6 +26,11 @@ owned_state! {
         /// counted since the last complete walk. A complete walk resets
         /// it; while it is nonzero the terminal view names it.
         walk_incomplete_passes: u64,
+        /// One of them belongs to the round that is not at its end yet.
+        round_was_cut: bool,
+        /// Programs that ended, and that were moved, while a pass of this run
+        /// looked at them.
+        left: (u64, u64),
         /// The members the pass being published took, until its members are
         /// recorded. Set for the cgroup scope only.
         taken: Option<BTreeSet<u32>>,
@@ -55,6 +60,8 @@ impl CgroupPass {
             cgroup_file_facts: crate::discovery::scan::RetainedFileFacts::default(),
             history_refusals: 0,
             walk_incomplete_passes: 0,
+            round_was_cut: false,
+            left: (0, 0),
             taken: None,
             share: None,
             parts: Default::default(),
@@ -117,14 +124,25 @@ impl CgroupPass {
         self.pending_cgroup.take()
     }
 
-    /// Whether the last walk was cut short but can go on: counted here,
-    /// and named until a complete walk follows.
-    pub(crate) fn count_resumable_walk(&mut self) {
-        self.walk_incomplete_passes = self.walk_incomplete_passes.saturating_add(1);
+    /// Counts a pass whose walk was `cut` short but can go on, until the
+    /// `whole` cgroup was walked after it: by one pass, however much of that
+    /// pass came after the walk, or by a round of passes that began later.
+    pub(crate) fn walked(&mut self, whole: bool, round_ends: bool, cut: bool) {
+        if cut && !whole {
+            self.walk_incomplete_passes = self.walk_incomplete_passes.saturating_add(1);
+            self.round_was_cut = true;
+        }
+        if whole || (round_ends && !self.round_was_cut) {
+            self.walk_incomplete_passes = 0;
+        }
+        if round_ends {
+            self.round_was_cut = false;
+        }
     }
 
-    pub(crate) fn walk_completed(&mut self) {
-        self.walk_incomplete_passes = 0;
+    pub(crate) fn count_left(&mut self, (ended, moved): (usize, usize)) {
+        self.left.0 = self.left.0.saturating_add(ended as u64);
+        self.left.1 = self.left.1.saturating_add(moved as u64);
     }
 
     pub(crate) fn file_facts(&self) -> &crate::discovery::scan::RetainedFileFacts {
@@ -231,6 +249,9 @@ pub(super) fn walk_generation_departed(seen: Option<Option<u64>>, start_time: u6
 /// Terminal row subject for membership walks cut short by the shared
 /// work limit with no complete walk after them.
 pub(crate) const CGROUP_WALK_INCOMPLETE_SUBJECT: &str = "cgroup membership walk incomplete";
+
+/// Row subject for programs that went away during a pass.
+pub(crate) const CGROUP_MEMBERS_LEFT_SUBJECT: &str = "cgroup programs that went away";
 
 pub(crate) fn cgroup_walk_incomplete_reason(passes: u64) -> String {
     format!(
@@ -531,6 +552,36 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             budget: None,
             repeats: 1,
         })
+    }
+
+    /// The programs that went away while a pass looked at them, one row for
+    /// those that ended and one for those that were moved.
+    pub(crate) fn live_members_left_gaps(&self) -> Vec<crate::inventory_present::GapView> {
+        let (ended, moved) = self.cgroup_pass.left;
+        let rows = [
+            (
+                ended,
+                "ended while a pass looked at them; calls that no earlier pass had bound to \
+                 a library may be missing",
+            ),
+            (
+                moved,
+                "were moved to another cgroup while a pass looked at them; one that is still \
+                 inside the watched cgroup is found again by a later pass, and its keys and \
+                 calls may be missing from the move on",
+            ),
+        ];
+        (rows.into_iter().filter(|(count, _)| *count > 0))
+            .map(|(count, what)| crate::inventory_present::GapView {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: CGROUP_MEMBERS_LEFT_SUBJECT.to_string(),
+                reason: format!("{count} program(s) {what}"),
+                budget: None,
+                repeats: 1,
+            })
+            .collect()
     }
 
     /// Whether libraries of the cgroup may be unknown only because no pass has

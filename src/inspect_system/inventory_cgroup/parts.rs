@@ -83,6 +83,8 @@ pub(super) struct Turn {
     pub(super) listed: BTreeMap<u32, MemberLocator>,
     /// The known members outside of this part that are in the cgroup now.
     pub(super) elsewhere: BTreeMap<u32, MemberGeneration>,
+    /// Those that are not there any more, or run something else.
+    pub(super) gone: BTreeSet<u32>,
     pub(super) scanned: BTreeSet<u32>,
     /// The libraries with a function table, and who of `scanned` maps them.
     pub(super) libraries: BTreeSet<(ObjectKey, u32)>,
@@ -96,10 +98,12 @@ impl CgroupCollection {
             parts.members.clear();
         }
         parts.partial = self.turn.part;
-        parts.members.retain(|pid, _| {
-            self.originals.contains_key(pid) || self.turn.elsewhere.contains_key(pid)
-        });
+        // Whom nobody could ask stays known, so that the next pass asks.
+        (parts.members).retain(|pid, _| !self.turn.gone.contains(pid) && !self.left.contains(*pid));
         for (pid, locator) in std::mem::take(&mut self.turn.listed) {
+            if self.left.contains(pid) {
+                continue;
+            }
             if let Some(member) = self.originals.get(&pid) {
                 (parts.members).insert(pid, (locator, member.generation.clone()));
             }
@@ -130,17 +134,47 @@ impl CgroupCollection {
         }
         let others = self.turn.known.others(&self.originals);
         let sample = self.work.sample(&self.root, &others);
+        let mut failed = None;
         for pid in others.into_keys() {
-            if sample.answer(pid) != MembershipOutcome::Present || !self.work.charge(4) {
-                continue;
+            let known = self.turn.known.generation(pid);
+            match sample.answer(pid) {
+                // Out of work, which the outcome of the pass says.
+                MembershipOutcome::Present if !self.work.charge(4) => break,
+                MembershipOutcome::Present => {}
+                // Without its directory nothing proves that this one is here.
+                // The others have their own answers, so only it is lost.
+                MembershipOutcome::AbsentAtLeaf
+                | MembershipOutcome::Unknown(CgroupIncomplete::ReplacedDirectory) => {
+                    self.turn.gone.insert(pid);
+                    continue;
+                }
+                MembershipOutcome::Unknown(reason) => {
+                    let start = known.and_then(|generation| generation.start_time);
+                    if left::number_has_ended(pid, start) {
+                        self.turn.gone.insert(pid);
+                    } else {
+                        failed.get_or_insert(CollectionOutcome::Incomplete(reason));
+                    }
+                    continue;
+                }
+                MembershipOutcome::Cancelled(stop) => {
+                    failed.get_or_insert(CollectionOutcome::Cancelled(stop));
+                    continue;
+                }
             }
             let now = MemberGeneration {
                 start_time: crate::process::process_start_time(pid).ok(),
                 exe: read_exe_identity(pid),
             };
-            if self.turn.known.generation(pid) == Some(&now) {
+            if known == Some(&now) {
                 self.turn.elsewhere.insert(pid, now);
+            } else {
+                self.turn.gone.insert(pid);
             }
+        }
+        // A look that ran out says nothing of whom it did not reach.
+        if let Some(outcome) = failed {
+            self.note(outcome.into());
         }
     }
 

@@ -225,7 +225,7 @@ fn the_time_of_a_look_is_taken_from_the_scans() {
     let entries = &engine.owned_watch.owned_watch_members;
     let scans: u32 = scanned.iter().map(|pid| entries[pid].scans).sum();
     assert_eq!(scans, 1);
-    for child in &mut children {
+    for child in children {
         child.close();
     }
 }

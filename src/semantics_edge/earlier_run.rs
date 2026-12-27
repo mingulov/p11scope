@@ -5,6 +5,7 @@
 //! the present run.
 
 use super::*;
+use crate::library_run::Refusal;
 
 impl EdgeSemantics {
     /// Whether the call says nothing about the present run of the library
@@ -21,13 +22,21 @@ impl EdgeSemantics {
             }
             lifecycle::FINALIZE if call.rv == CkRv::OK.0 => self.run.end_is_late(call.began_ns()),
             _ => {
-                let told = call.rv == CkRv::CRYPTOKI_NOT_INITIALIZED.0;
-                self.run.is_over_for(call.began_ns(), told)
+                let began = call.began_ns();
+                let refusal = Refusal::of(call.rv);
+                let opened = self.open.get(&call.session).map(|open| open.opened);
+                if descriptor.lifecycle == lifecycle::OPEN_SESSION {
+                    // Its number is the answer, not the session it was given.
+                    self.run.is_over_for(began, refusal, None)
+                        || opened.is_some_and(|opened| opened.began >= self.run.reach(began))
+                } else {
+                    self.run.is_over_for(began, refusal, opened)
+                }
             }
         }
     }
 
-    /// The disposal ends all operations by a cursor of its own and does not
+    /// The disposal ends operations by a cursor of its own and does not
     /// observe the `C_Finalize` for it.
     pub(crate) fn note_end_of_run(&mut self, call: &SemanticCall) {
         let ends = crate::kinds::descriptor(&call.function)

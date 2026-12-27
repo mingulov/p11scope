@@ -42,9 +42,9 @@ pub(crate) enum SessionPost {
     /// SESSION_CLOSED/HANDLE_INVALID reconcile: count
     /// state_reconciliations when anything retired.
     Reconcile,
-    /// OPEN_SESSION OK reuse: insert the new open (session→slot) with
+    /// OPEN_SESSION OK reuse: insert the new open with
     /// headroom counting (dropped when full).
-    Open { slot: u64 },
+    Open { opened: OpenSession },
 }
 
 #[derive(Debug, Clone)]
@@ -66,8 +66,13 @@ pub(crate) enum EdgeRetireScope {
     /// owned pendings, float owned async, forget owned opens. When
     /// `close_all` also ends unproven sessions (active/pending with
     /// no open) as Unknown (CLOSE_ALL_SESSIONS OK); otherwise owned
-    /// only (LOGIN/LOGOUT OK/PIN_LOCKED).
-    Slot { slot: u64, close_all: bool },
+    /// only (LOGIN/LOGOUT OK/PIN_LOCKED). Sessions opened at or after
+    /// `reach` are not meant.
+    Slot {
+        slot: u64,
+        close_all: bool,
+        reach: u64,
+    },
     /// Selected machines/pendings/async on one session by cancel
     /// flags (SESSION_CANCEL OK / OPERATION_CANCEL_FAILED ambiguity
     /// when `ambiguous`).
@@ -76,6 +81,21 @@ pub(crate) enum EdgeRetireScope {
         flags: u64,
         ambiguous: bool,
     },
+}
+
+impl EdgeRetireScope {
+    /// Whether the scope is found by the rows of the open sessions.
+    pub(super) fn reads_open(&self) -> bool {
+        matches!(self, Self::Slot { .. })
+    }
+
+    /// Whether such a scope covers the session with this row.
+    pub(super) fn covers(&self, open: &OpenSession) -> bool {
+        match self {
+            Self::Slot { slot, reach, .. } => open.slot == *slot && open.opened.began < *reach,
+            _ => false,
+        }
+    }
 }
 
 /// Resumable budgeted retire cursor for one staged head's subset
@@ -105,9 +125,9 @@ pub(crate) struct EdgeRetireCursor {
     /// Whether the session's open existed before the forget (Session
     /// Close/Reconcile posts): set during the Open forget.
     pub(super) session_had_open: Option<bool>,
-    /// Pending OPEN insert (session, slot) after the forget (Session
+    /// Pending OPEN insert after the forget (Session
     /// Open post): set after forget completes, cleared after insert.
-    pub(super) open_insert_pending: Option<(u64, u64)>,
+    pub(super) open_insert_pending: Option<(u64, OpenSession)>,
     /// Whether Selected unknown-flags counting ran (first poll).
     pub(super) selected_counted: bool,
     /// Retained active visit (charged next lookup + decision): held
@@ -119,10 +139,10 @@ pub(crate) struct EdgeRetireCursor {
     /// Retained detached visit (charged next lookup + staged value /
     /// open decision).
     pub(super) pending_detached: Option<DetachedVisit>,
-    /// Retained slot-open visit (session + owner): held across
+    /// Retained slot-open visit (session + its row): held across
     /// yields so a refused removal charge never re-reads or skips
     /// the unbind.
-    pub(super) pending_open: Option<(u64, u64)>,
+    pub(super) pending_open: Option<(u64, OpenSession)>,
 }
 
 /// One scanned active machine with its end/skip decision (`None`

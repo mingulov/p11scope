@@ -1,4 +1,18 @@
 
+    /// A run of the library with random calls; with `restarted`, a second start
+    /// follows, whose sessions stand beside those of the first run.
+    fn seed_run(edge: &mut EdgeSemantics, seed: u64, restarted: bool) {
+        edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 50));
+        seed_edge(edge, seed);
+        if restarted {
+            edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 9_000));
+            for session in 1..=3 {
+                edge.observe(&call("C_OpenSession", session, CkRv::OK.0, 9_100));
+                edge.observe(&init("C_SignInit", session, RSA_PSS, 9_200));
+            }
+        }
+    }
+
     /// Budgeted retire cursors match synchronous observe exactly:
     /// same end maps, counters, evidence and effect order, one leaf
     /// per visit/terminal/drop/unbind, over random seeds and every
@@ -6,19 +20,23 @@
     #[test]
     fn budgeted_retire_matches_synchronous_observe() {
         use crate::semantics_objects::journal::LeafBudget;
-        for seed in 0..30u64 {
-            for retiring in retiring_calls() {
+        for (seed, late) in (0..30u64).flat_map(|seed| [(seed, false), (seed, true)]) {
+            for mut retiring in retiring_calls() {
+                if late {
+                    // It began before the second start.
+                    retiring.duration_ns = retiring.ts_ns - 8_000;
+                }
                 let origin = EffectOrigin {
                     function: retiring.function.clone(),
                     session: retiring.session,
                     ts_ns: retiring.ts_ns,
                 };
                 let mut sync_edge = EdgeSemantics::default();
-                seed_edge(&mut sync_edge, seed);
+                seed_run(&mut sync_edge, seed, late);
                 let mut sync_effects = Vec::new();
                 sync_edge.observe_with_effects(&retiring, &origin, &mut sync_effects);
                 let mut budgeted_edge = EdgeSemantics::default();
-                seed_edge(&mut budgeted_edge, seed);
+                seed_run(&mut budgeted_edge, seed, late);
                 let mut budgeted_effects = Vec::new();
                 match budgeted_edge.would_retire_scope(&retiring) {
                     RetirePeek::NoOp | RetirePeek::Bounded => {
@@ -52,6 +70,7 @@
                     RetirePeek::All {
                         count_reconciliations,
                     } => {
+                        budgeted_edge.note_end_of_run(&retiring);
                         let mut cursor = budgeted_edge.start_budgeted_invalidation(
                             false,
                             Some(&origin),
@@ -133,6 +152,11 @@
                         sync_edge.unknown
                     ),
                     "seed {seed} {}: counters match",
+                    retiring.function
+                );
+                assert_eq!(
+                    budgeted_edge.run, sync_edge.run,
+                    "seed {seed} {}: the same run of the library",
                     retiring.function
                 );
                 assert_eq!(
@@ -378,7 +402,7 @@
         use crate::semantics_objects::journal::LeafBudget;
         let mut edge = EdgeSemantics::default();
         edge.observe(&call("C_OpenSession", 7, CkRv::OK.0, 90));
-        let slot = edge.open.get(&7).copied().expect("session 7 open");
+        let slot = edge.open.get(&7).expect("session 7 open").slot;
         let sign_id = crate::kinds::function_id("C_Sign").unwrap();
         let mut pending = op("C_Sign", 7, 100);
         pending.rv = CkRv::PENDING.0;
@@ -403,6 +427,7 @@
             EdgeRetireScope::Slot {
                 slot,
                 close_all: true,
+                reach: u64::MAX,
             },
             &origin,
         );

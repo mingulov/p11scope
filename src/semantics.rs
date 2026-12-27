@@ -335,6 +335,8 @@ fn scoped_detached(
 struct SessionInfo {
     pseudonym: u64,
     slot: u64,
+    /// In nanoseconds: an older call with this number means an earlier session.
+    opened: crate::library_run::Opened,
     fork_safe: bool,
 }
 

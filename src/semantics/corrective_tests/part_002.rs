@@ -67,6 +67,7 @@
             SessionInfo {
                 pseudonym: 1,
                 slot: 3,
+                opened: Default::default(),
                 fork_safe: true,
             },
         );
@@ -75,6 +76,7 @@
             SessionInfo {
                 pseudonym: 2,
                 slot: 3,
+                opened: Default::default(),
                 fork_safe: false,
             },
         );
@@ -163,6 +165,7 @@
                 SessionInfo {
                     pseudonym: handle,
                     slot: 0,
+                    opened: Default::default(),
                     fork_safe: true,
                 },
             );
@@ -684,6 +687,7 @@
                 SessionInfo {
                     pseudonym: handle,
                     slot: 0,
+                    opened: Default::default(),
                     fork_safe: true,
                 },
             );

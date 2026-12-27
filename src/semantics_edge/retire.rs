@@ -68,7 +68,9 @@ impl EdgeSemantics {
                     RetirePeek::Subset(EdgeRetireScope::Session {
                         session: call.session,
                         end_unknown: true,
-                        post: SessionPost::Open { slot: call.slot_id },
+                        post: SessionPost::Open {
+                            opened: call.opened_session(),
+                        },
                     })
                 } else {
                     RetirePeek::Bounded
@@ -90,6 +92,7 @@ impl EdgeSemantics {
                     RetirePeek::Subset(EdgeRetireScope::Slot {
                         slot: call.slot_id,
                         close_all: true,
+                        reach: self.run.reach(call.began_ns()),
                     })
                 } else {
                     RetirePeek::Bounded
@@ -110,10 +113,11 @@ impl EdgeSemantics {
                 }
                 #[cfg(test)]
                 self.bump_edge_read_for_test();
-                match self.open.get(&call.session).copied() {
+                match self.open.get(&call.session).map(|open| open.slot) {
                     Some(slot) => RetirePeek::Subset(EdgeRetireScope::Slot {
                         slot,
                         close_all: false,
+                        reach: u64::MAX,
                     }),
                     None => RetirePeek::Bounded,
                 }
@@ -240,11 +244,9 @@ impl EdgeSemantics {
                     let decision = match cursor.pending_active.expect("visit retained").decision {
                         Some(decision) => decision,
                         None => {
-                            // Slot decisions read the open map
+                            // These decisions read the open map
                             // (charged); all others are pure.
-                            if matches!(cursor.scope, EdgeRetireScope::Slot { .. })
-                                && !budget.try_charge()
-                            {
+                            if cursor.scope.reads_open() && !budget.try_charge() {
                                 return false;
                             }
                             let (session, bit) = next;
@@ -305,7 +307,7 @@ impl EdgeSemantics {
                             continue;
                         };
                         // Session decisions are pure (always doomed);
-                        // Slot/Selected decisions read below.
+                        // the others read below.
                         let doomed = if matches!(cursor.scope, EdgeRetireScope::Session { .. }) {
                             Some(true)
                         } else {
@@ -478,11 +480,11 @@ impl EdgeSemantics {
                                 cursor.changed = true;
                             }
                             cursor.session_had_open = Some(had);
-                            if let SessionPost::Open { slot } = post {
-                                cursor.open_insert_pending = Some((session, slot));
+                            if let SessionPost::Open { opened } = post {
+                                cursor.open_insert_pending = Some((session, opened));
                             }
                         }
-                        if let Some((ins_session, ins_slot)) = cursor.open_insert_pending {
+                        if let Some((ins_session, opened)) = cursor.open_insert_pending {
                             if !budget.try_charge() {
                                 return false;
                             }
@@ -498,7 +500,7 @@ impl EdgeSemantics {
                             let full = self.open.len() >= MAX_EDGE_SESSIONS;
                             use std::collections::btree_map::Entry;
                             match self.open.entry(ins_session) {
-                                Entry::Occupied(mut slot) => {
+                                Entry::Occupied(mut row) => {
                                     if let Some(prepared) = self.resource_transition.as_mut() {
                                         let lease = prepared
                                             .reservation
@@ -508,9 +510,9 @@ impl EdgeSemantics {
                                             .expect("admitted owner")
                                             .absorb(lease);
                                     }
-                                    slot.insert(ins_slot);
+                                    row.insert(opened);
                                 }
-                                Entry::Vacant(slot) => {
+                                Entry::Vacant(row) => {
                                     if full {
                                         self.dropped = self.dropped.saturating_add(1);
                                     } else {
@@ -523,7 +525,7 @@ impl EdgeSemantics {
                                                 .expect("admitted owner")
                                                 .absorb(lease);
                                         }
-                                        slot.insert(ins_slot);
+                                        row.insert(opened);
                                     }
                                 }
                             }
@@ -561,11 +563,12 @@ impl EdgeSemantics {
                         }
                         cursor.phase = EdgeRetirePhase::Done;
                     }
-                    EdgeRetireScope::Slot { slot, close_all } => {
-                        if !close_all {
-                            cursor.phase = EdgeRetirePhase::Done;
-                            continue;
-                        }
+                    EdgeRetireScope::Slot {
+                        close_all: false, ..
+                    } => {
+                        cursor.phase = EdgeRetirePhase::Done;
+                    }
+                    EdgeRetireScope::Slot { .. } => {
                         if cursor.pending_open.is_none() {
                             if !budget.try_charge() {
                                 return false;
@@ -576,8 +579,8 @@ impl EdgeSemantics {
                             };
                             cursor.pending_open = Some(next);
                         }
-                        let (session, owner) = cursor.pending_open.expect("visit retained");
-                        if owner == slot {
+                        let (session, open) = cursor.pending_open.expect("visit retained");
+                        if cursor.scope.covers(&open) {
                             if !budget.try_charge() {
                                 return false;
                             }
@@ -662,21 +665,19 @@ impl EdgeSemantics {
                     EndState::Cancelled
                 })
             }
-            EdgeRetireScope::Slot { slot, close_all } => {
+            EdgeRetireScope::Slot { .. } => {
                 #[cfg(test)]
                 self.bump_edge_read_for_test();
-                if *close_all && cursor.slot_unproven_pass {
-                    match self.open.get(&session) {
+                let open = self.open.get(&session);
+                if cursor.slot_unproven_pass {
+                    match open {
                         None => RetireActiveDecision::End(EndState::Unknown),
                         Some(_) => RetireActiveDecision::Skip,
                     }
+                } else if open.is_some_and(|open| cursor.scope.covers(open)) {
+                    RetireActiveDecision::End(EndState::Cancelled)
                 } else {
-                    match self.open.get(&session) {
-                        Some(owner) if owner == slot => {
-                            RetireActiveDecision::End(EndState::Cancelled)
-                        }
-                        _ => RetireActiveDecision::Skip,
-                    }
+                    RetireActiveDecision::Skip
                 }
             }
             EdgeRetireScope::Selected { flags, .. } => {
@@ -730,12 +731,18 @@ impl EdgeSemantics {
         match &cursor.scope {
             EdgeRetireScope::Session { .. } => true,
             EdgeRetireScope::SessionMachines { .. } => false,
-            EdgeRetireScope::Slot { slot, close_all } => {
+            scope @ EdgeRetireScope::Slot { .. } => {
                 #[cfg(test)]
                 self.bump_edge_read_for_test();
                 match self.open.get(&next.0) {
-                    Some(owner) => owner == slot,
-                    None => *close_all,
+                    Some(open) => scope.covers(open),
+                    None => matches!(
+                        scope,
+                        EdgeRetireScope::Slot {
+                            close_all: true,
+                            ..
+                        }
+                    ),
                 }
             }
             EdgeRetireScope::Selected {
@@ -817,40 +824,39 @@ impl EdgeSemantics {
         }
     }
 
-    /// Slot detached action from a retained open read (Slot scope
-    /// only): float owned (or close-all orphaned) ids, keep the rest.
-    /// Mirrors the synchronous arm exactly.
+    /// Detached action from a retained open read, for scopes that are found
+    /// by the open sessions: float owned (or close-all orphaned) ids, keep
+    /// the rest. Mirrors the synchronous arms.
     pub(super) fn detached_slot_action(
         scope: &EdgeRetireScope,
-        open: Option<u64>,
+        open: Option<OpenSession>,
     ) -> RetireDetachedAction {
-        let EdgeRetireScope::Slot { slot, close_all } = scope else {
-            debug_assert!(false, "only Slot scopes read the owner's open");
-            return RetireDetachedAction::Keep;
-        };
-        match open {
-            Some(candidate) if candidate == *slot => RetireDetachedAction::Float,
-            Some(_) => RetireDetachedAction::Keep,
-            None if *close_all => RetireDetachedAction::Float,
-            None => RetireDetachedAction::Keep,
+        debug_assert!(scope.reads_open(), "other scopes do not read the open row");
+        let covered = open.is_some_and(|open| scope.covers(&open));
+        match scope {
+            EdgeRetireScope::Slot { close_all, .. }
+                if covered || (*close_all && open.is_none()) =>
+            {
+                RetireDetachedAction::Float
+            }
+            _ => RetireDetachedAction::Keep,
         }
     }
 
-    /// Next open key for slot-scope scans.
-    /// Next open entry for the retire scan: session + slot in one
-    /// charged lookup (the caller compares the retained slot, never
+    /// Next open entry for the retire scan: session + row in one
+    /// charged lookup (the caller compares the retained row, never
     /// re-reading).
-    pub(super) fn retire_next_open(&self, cursor: &EdgeRetireCursor) -> Option<(u64, u64)> {
+    pub(super) fn retire_next_open(&self, cursor: &EdgeRetireCursor) -> Option<(u64, OpenSession)> {
         #[cfg(test)]
         self.bump_edge_read_for_test();
         use std::ops::Bound::{Excluded, Unbounded};
         match cursor.open_done_upto {
-            None => self.open.iter().next().map(|(key, slot)| (*key, *slot)),
+            None => self.open.iter().next().map(|(key, open)| (*key, *open)),
             Some(done) => self
                 .open
                 .range((Excluded(done), Unbounded))
                 .next()
-                .map(|(key, slot)| (*key, *slot)),
+                .map(|(key, open)| (*key, *open)),
         }
     }
 }

@@ -11,8 +11,12 @@ mod restarted_by_threads;
 impl SigningScene {
     /// Like `settled`, with the calls that end and start a library hooked too.
     pub(in super::super) fn settled_for_restarts(modules: u32) -> Self {
+        Self::settled_for_restarts_with(modules, &[])
+    }
+
+    fn settled_for_restarts_with(modules: u32, more: &[&'static str]) -> Self {
         let files: Vec<u32> = (0..modules).collect();
-        let functions = [
+        let mut functions = vec![
             "C_CreateObject",
             "C_SignInit",
             "C_SignUpdate",
@@ -20,6 +24,7 @@ impl SigningScene {
             "C_Finalize",
             "C_Initialize",
         ];
+        functions.extend(more);
         let machine = MachineScene::with_initial_files_and_functions(
             modules as usize,
             &files,

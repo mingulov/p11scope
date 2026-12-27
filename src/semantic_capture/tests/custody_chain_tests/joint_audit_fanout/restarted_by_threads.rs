@@ -106,6 +106,29 @@ impl SigningScene {
     }
 }
 
+/// The new run opens a session and signs in it, but has not ended yet.
+const NEW_RUN: [&str; 4] = [
+    "C_OpenSession",
+    "C_CreateObject",
+    "C_SignInit",
+    "C_SignUpdate",
+];
+
+impl SigningScene {
+    fn read_a_batch(&mut self) {
+        self.sign_once(std::process::id(), 0);
+        self.publish();
+        self.drain();
+    }
+
+    /// The key that was made last.
+    fn last_key(&self, pid: u32) -> [u64; 5] {
+        let uses = self.sign_uses(pid);
+        let named = uses.iter().rfind(|row| row.0.is_some());
+        named.expect("a key with a name").1
+    }
+}
+
 /// Two threads end the library, one starts it again, and the other one is told
 /// "not initialized" only then.
 #[test]
@@ -225,4 +248,40 @@ fn a_late_begin_of_an_old_signature_is_told_as_unknown() {
     assert_eq!(before, [5, 5, 0, 0, 0]);
     assert_eq!(after, [1, 1, 0, 0, 0]);
     assert_eq!(lost, [0, 0, 0, 0, 1]);
+}
+
+/// The start returns before the end that came first, and the last part of a
+/// signature of the old run returns after the new run has begun its own.
+#[test]
+fn a_start_before_the_end_and_a_late_part() {
+    for rv in [
+        CkRv::OK,
+        CkRv::CRYPTOKI_NOT_INITIALIZED,
+        CkRv::SESSION_HANDLE_INVALID,
+    ] {
+        let mut scene = SigningScene::settled_for_restarts_with(1, &["C_OpenSession"]);
+        let pid = scene.other.id();
+        scene.restart(pid, 0);
+        for function in NEW_RUN {
+            scene.one_call(pid, 0, function);
+        }
+        let old = scene.another_thread_begins(pid, "C_SignFinal");
+        let end = scene.another_thread_begins(pid, "C_Finalize");
+        scene.one_call(pid, 0, "C_Initialize");
+        for function in NEW_RUN {
+            scene.one_call(pid, 0, function);
+        }
+        scene.it_returns(&old, rv.0);
+        scene.it_returns(&end, 0);
+        scene.read_a_batch();
+        assert_eq!(scene.last_key(pid), [1, 0, 0, 0, 0], "{rv:?}");
+        scene.one_call(pid, 0, "C_SignFinal");
+        scene.read_a_batch();
+        assert_eq!(scene.last_key(pid), [1, 1, 0, 0, 0], "{rv:?}");
+        // The signature of the old run ended with it.
+        let uses = scene.sign_uses(pid);
+        let lost = uses.iter().filter(|row| row.0.is_none());
+        let told: u64 = lost.map(|(_, counts)| counts.iter().sum::<u64>()).sum();
+        assert_eq!(told, 1, "{rv:?} {uses:?}");
+    }
 }

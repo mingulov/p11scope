@@ -182,6 +182,7 @@
             SessionInfo {
                 pseudonym: 1,
                 slot: 1,
+                opened: Default::default(),
                 fork_safe: false,
             },
         );

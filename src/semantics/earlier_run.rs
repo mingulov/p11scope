@@ -5,7 +5,7 @@
 //! the present run.
 
 use super::*;
-use crate::library_run::LibraryRun;
+use crate::library_run::{LibraryRun, Refusal};
 
 pub(super) fn began_ns(ev: &Event) -> u64 {
     ev.ts_ns.saturating_sub(ev.duration_ns)
@@ -21,16 +21,35 @@ impl State {
         ev: &Event,
         meta: &SlotMeta,
     ) -> bool {
-        let Some(run) = self.runs.get(&(process, meta.module)) else {
+        if meta.module == MODULE_UNRESOLVED {
+            // Several libraries may use the same session number here.
             return false;
-        };
+        }
+        let run = self.run_of(process, meta.module);
         match meta.semantics.lifecycle {
             lifecycle::CRYPTOKI_INITIALIZE => {
                 ev.rv == CkRv::OK.0 && run.start_is_late(began_ns(ev))
             }
             lifecycle::FINALIZE if ev.rv == CkRv::OK.0 => run.end_is_late(began_ns(ev)),
-            _ => run.is_over_for(began_ns(ev), ev.rv == CkRv::CRYPTOKI_NOT_INITIALIZED.0),
+            _ => {
+                let began = began_ns(ev);
+                let refusal = Refusal::of(ev.rv);
+                let session = (process, meta.session(ev.session));
+                let opened = self.open.get(&session).map(|info| info.opened);
+                if meta.semantics.lifecycle == lifecycle::OPEN_SESSION {
+                    // Its number is the answer, not the session it was given.
+                    run.is_over_for(began, refusal, None)
+                        || opened.is_some_and(|opened| opened.began >= run.reach(began))
+                } else {
+                    run.is_over_for(began, refusal, opened)
+                }
+            }
         }
+    }
+
+    pub(super) fn run_of(&self, process: ProcessKey, module: ModuleId) -> LibraryRun {
+        let run = self.runs.get(&(process, module));
+        run.copied().unwrap_or_default()
     }
 
     pub(super) fn note_run(

@@ -172,6 +172,17 @@ impl SemanticCall {
         self.capture & capture::MECHANISM_MASK
     }
 
+    /// The session that this `C_OpenSession` opened.
+    fn opened_session(&self) -> OpenSession {
+        OpenSession {
+            slot: self.slot_id,
+            opened: crate::library_run::Opened {
+                began: self.began_ns(),
+                returned: self.ts_ns,
+            },
+        }
+    }
+
     fn began_ns(&self) -> u64 {
         self.ts_ns.saturating_sub(self.duration_ns)
     }
@@ -591,12 +602,21 @@ impl EdgeEvidence {
     }
 }
 
+/// A session whose `C_OpenSession` was seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpenSession {
+    /// PKCS#11 slot id.
+    slot: u64,
+    /// In nanoseconds: an older call with this number means an earlier session.
+    opened: crate::library_run::Opened,
+}
+
 /// The per-edge semantic reducer. Not `Clone`: edges own theirs.
 #[derive(Default)]
 pub(crate) struct EdgeSemantics {
-    /// Open sessions: raw handle → PKCS#11 slot id. Raw handles are
-    /// internal keys only (S2 owns session identity).
-    open: BTreeMap<u64, u64>,
+    /// Open sessions by raw handle. Raw handles are internal keys only
+    /// (S2 owns session identity).
+    open: BTreeMap<u64, OpenSession>,
     /// Live operation machines: (raw session handle, operation bit).
     active: BTreeMap<(u64, u16), OpMachine>,
     mechs: BTreeMap<u64, EdgeMechStat>,

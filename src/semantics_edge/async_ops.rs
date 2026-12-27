@@ -76,7 +76,7 @@ impl EdgeSemantics {
                 }
             }
             lifecycle::ASYNC_GET_ID if call.rv == CkRv::OK.0 => {
-                let Some(slot) = self.open.get(&call.session).copied() else {
+                let Some(slot) = self.open.get(&call.session).map(|open| open.slot) else {
                     self.orphans = self.orphans.saturating_add(1);
                     return;
                 };
@@ -116,7 +116,7 @@ impl EdgeSemantics {
                 self.evict_async_if_needed(sink);
             }
             lifecycle::ASYNC_JOIN if call.rv == CkRv::OK.0 => {
-                let Some(slot) = self.open.get(&call.session).copied() else {
+                let Some(slot) = self.open.get(&call.session).map(|open| open.slot) else {
                     self.orphans = self.orphans.saturating_add(1);
                     return;
                 };

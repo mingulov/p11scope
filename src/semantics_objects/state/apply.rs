@@ -3,6 +3,7 @@
 //! split-from: src/semantics_objects/state.rs
 
 use super::*;
+use crate::library_run::Refusal;
 
 impl ModelState {
     pub(super) fn apply_begin(&mut self, token: CallToken) {
@@ -132,7 +133,7 @@ impl ModelState {
         } else if call.is_finalize() && !told {
             run.end_is_late(call.begin)
         } else {
-            run.is_over_for(call.begin, told)
+            run.is_over_for(call.begin, told.then_some(Refusal::Library), None)
         }
     }
 
@@ -160,7 +161,7 @@ impl ModelState {
         let state = self.domains.get_mut(&call.domain).expect("domain");
         let already = !completion.malformed
             && CkRv(completion.rv) == CkRv::CRYPTOKI_ALREADY_INITIALIZED
-            && !state.run.is_over_for(call.begin, false);
+            && !state.run.is_over_for(call.begin, None, None);
         if already || outcome.success_like() || outcome == Outcome::Pending {
             state.stopped = false;
         }

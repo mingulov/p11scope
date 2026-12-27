@@ -31,7 +31,7 @@ const fn leaf_node<K, V>() -> usize {
     internal_node::<K, V>() - 12 * 8
 }
 
-const OPEN_NODE: usize = internal_node::<u64, u64>();
+const OPEN_NODE: usize = internal_node::<u64, super::OpenSession>();
 const ACTIVE_NODE: usize = internal_node::<(u64, u16), super::OpMachine>();
 const MECHANISM_NODE: usize = internal_node::<u64, super::EdgeMechStat>();
 const PENDING_NODE: usize = internal_node::<(u64, u32), super::PendingCall>();
@@ -75,7 +75,7 @@ const _: () = {
     assert!(CATEGORY_NODE + 32 <= CATEGORY_CHARGE);
     assert!(FUNCTION_NODE + 32 <= FUNCTION_CHARGE);
     assert!(RETURN_NODE + 32 <= RETURN_CHARGE);
-    let empty_roots = leaf_node::<u64, u64>()
+    let empty_roots = leaf_node::<u64, super::OpenSession>()
         + leaf_node::<(u64, u16), super::OpMachine>()
         + leaf_node::<u64, super::EdgeMechStat>()
         + leaf_node::<(u64, u32), super::PendingCall>()

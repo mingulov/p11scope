@@ -250,6 +250,10 @@ impl State {
                         SessionInfo {
                             pseudonym: *counter,
                             slot: ev.slot_id,
+                            opened: crate::library_run::Opened {
+                                began: began_ns(ev),
+                                returned: ev.ts_ns,
+                            },
                             fork_safe: meta.fork_safe,
                         },
                     );
@@ -275,10 +279,13 @@ impl State {
                 // Only this module's sessions on that PKCS#11 slot id: another
                 // module in the same process numbers its slots independently.
                 let owned = scoped(process, Some(meta.module));
+                let reach = self.run_of(process, meta.module).reach(began_ns(ev));
                 let sessions: Vec<SessionRef> = self
                     .open
                     .iter()
-                    .filter(|((owner, open), info)| owned(owner, open) && info.slot == ev.slot_id)
+                    .filter(|((owner, open), info)| {
+                        owned(owner, open) && info.slot == ev.slot_id && info.opened.began < reach
+                    })
                     .map(|((_, open), _)| *open)
                     .collect();
                 for session in sessions {

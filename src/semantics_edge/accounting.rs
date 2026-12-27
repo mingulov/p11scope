@@ -11,7 +11,11 @@ impl EdgeSemantics {
         use crate::memory_counters::{HEAP_MAP_ENTRY, HEAP_MECH_ROW, counter_row};
         use std::mem::size_of;
         crate::memory_counters::EdgeLens {
-            open: counter_row(self.open.len(), size_of::<(u64, u64)>(), HEAP_MAP_ENTRY),
+            open: counter_row(
+                self.open.len(),
+                size_of::<(u64, OpenSession)>(),
+                HEAP_MAP_ENTRY,
+            ),
             active: counter_row(
                 self.active.len(),
                 size_of::<((u64, u16), OpMachine)>(),

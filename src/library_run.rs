@@ -8,6 +8,34 @@
 //! sessions, keys and operations of the new run. This is the one place that
 //! decides it, for the model of the keys as for the reducers of the operations.
 
+use pkcs11_types::CkRv;
+
+/// The times of the `C_OpenSession` of a session.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Opened {
+    pub(crate) began: u64,
+    pub(crate) returned: u64,
+}
+
+/// What an answer says is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// "Not initialized".
+    Library,
+    /// The session is closed or its number invalid.
+    Session,
+}
+
+impl Refusal {
+    pub(crate) fn of(rv: u64) -> Option<Self> {
+        match CkRv(rv) {
+            CkRv::CRYPTOKI_NOT_INITIALIZED => Some(Self::Library),
+            CkRv::SESSION_CLOSED | CkRv::SESSION_HANDLE_INVALID => Some(Self::Session),
+            _ => None,
+        }
+    }
+}
+
 /// What is known of the starts and ends of one library in one program.
 ///
 /// Points in time are plain numbers of any one clock: the model counts in
@@ -78,8 +106,35 @@ impl LibraryRun {
 
     /// Whether a call that began at `begin` belongs to an earlier run. One that
     /// was told "not initialized" does so too when it began during the start.
-    pub(crate) fn is_over_for(&self, begin: u64, told_not_initialized: bool) -> bool {
-        begin < self.from || (told_not_initialized && begin < self.started)
+    ///
+    /// `opened` is the `C_OpenSession` of its session, if that was seen. No call
+    /// can know a session before that, so an older call means an earlier session
+    /// of the same number. One that was told the session is gone does so too when
+    /// it began while the session was being opened.
+    pub(crate) fn is_over_for(
+        &self,
+        begin: u64,
+        refusal: Option<Refusal>,
+        opened: Option<Opened>,
+    ) -> bool {
+        begin < self.from
+            || (refusal == Some(Refusal::Library) && begin < self.started)
+            || opened.is_some_and(|opened| {
+                begin < opened.began
+                    || (refusal == Some(Refusal::Session) && begin < opened.returned)
+            })
+    }
+
+    /// Up to where a session may have been opened to be meant by a call that
+    /// began at `begin` and names all sessions, or by a `C_OpenSession` that got
+    /// a number in use. When the library was started meanwhile, such a call may
+    /// be of the run before, and later sessions are not its own.
+    pub(crate) fn reach(&self, begin: u64) -> u64 {
+        if begin < self.started {
+            begin
+        } else {
+            u64::MAX
+        }
     }
 
     /// Whether a successful `C_Finalize` that began at `begin` ended the run

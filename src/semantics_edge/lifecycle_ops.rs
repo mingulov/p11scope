@@ -27,7 +27,7 @@ impl EdgeSemantics {
                     self.dropped = self.dropped.saturating_add(1);
                 } else {
                     self.retain_resource_charge(resources::OPEN_BINDING_CHARGE);
-                    self.open.insert(call.session, call.slot_id);
+                    self.open.insert(call.session, call.opened_session());
                 }
             }
             lifecycle::CLOSE_SESSION if call.rv == CkRv::OK.0 => {
@@ -63,10 +63,11 @@ impl EdgeSemantics {
                     .collect();
                 // This edge's sessions on that PKCS#11 slot id end by
                 // observed close — a proven scope end, hence cancelled.
+                let reach = self.run.reach(call.began_ns());
                 let owned: Vec<u64> = self
                     .open
                     .iter()
-                    .filter(|(_, slot)| **slot == call.slot_id)
+                    .filter(|(_, open)| open.slot == call.slot_id && open.opened.began < reach)
                     .map(|(session, _)| *session)
                     .collect();
                 for session in owned {
@@ -133,13 +134,13 @@ impl EdgeSemantics {
         if !Self::auth_retires_slot(call) {
             return;
         }
-        let Some(slot) = self.open.get(&call.session).copied() else {
+        let Some(slot) = self.open.get(&call.session).map(|open| open.slot) else {
             return;
         };
         let owned: Vec<u64> = self
             .open
             .iter()
-            .filter(|(_, candidate)| **candidate == slot)
+            .filter(|(_, candidate)| candidate.slot == slot)
             .map(|(session, _)| *session)
             .collect();
         let mut changed = false;

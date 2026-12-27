@@ -70,3 +70,81 @@
         state.observe(&at(end(), 90, 100));
         assert!(state.open.is_empty());
     }
+
+    /// The start returns before the end that came first. A call of the old run
+    /// that returns even before that end leaves the new session alone.
+    #[test]
+    fn a_late_call_before_the_late_end_leaves_the_new_session_alone() {
+        let p = plan(&[
+            "C_Initialize",
+            "C_Finalize",
+            "C_OpenSession",
+            "C_SignInit",
+            "C_SignFinal",
+            "C_CloseSession",
+            "C_CloseAllSessions",
+        ]);
+        for (name, rv) in [
+            ("C_SignFinal", CkRv::OK),
+            ("C_SignFinal", CkRv::SESSION_HANDLE_INVALID),
+            ("C_CloseSession", CkRv::OK),
+            ("C_CloseAllSessions", CkRv::OK),
+            ("C_OpenSession", CkRv::OK),
+        ] {
+            let mut state = State::new(&p);
+            state.observe(&at(event(&p, "C_Initialize", SESSION_NONE, 0), 10, 20));
+            state.observe(&at(open(&p, 7, 1), 30, 40));
+            state.observe(&at(event(&p, "C_Initialize", SESSION_NONE, 0), 80, 90));
+            state.observe(&at(open(&p, 7, 1), 100, 110));
+            state.observe(&at(mechanism(&p, "C_SignInit", 7, 0x101, 0), 120, 130));
+            let late = match name {
+                "C_OpenSession" => open(&p, 7, 1),
+                "C_CloseAllSessions" => Event {
+                    slot_id: 1,
+                    ..event(&p, name, SESSION_NONE, 0)
+                },
+                _ => event(&p, name, 7, rv.0),
+            };
+            state.observe(&at(late, 50, 140));
+            state.observe(&at(event(&p, "C_Finalize", SESSION_NONE, 0), 60, 150));
+            assert_eq!(state.open.len(), 1, "{name} {rv:?}");
+            assert_eq!(state.active_ops.len(), 1, "{name} {rv:?}");
+            assert_eq!(state.unmatched_closes, 0, "{name} {rv:?}");
+        }
+    }
+
+    /// A thread asks for a session by an old number while another one is just
+    /// getting that number for a new session. Being told that there is none says
+    /// nothing about the new one.
+    #[test]
+    fn a_refusal_from_before_the_session_was_open_does_not_close_it() {
+        let p = plan(&["C_OpenSession", "C_SignFinal", "C_SignInit"]);
+        for (begin, left) in [(105, 1), (111, 0)] {
+            let mut state = State::new(&p);
+            state.observe(&at(open(&p, 7, 1), 100, 110));
+            state.observe(&at(mechanism(&p, "C_SignInit", 7, 0x101, 0), 112, 115));
+            let refusal = event(&p, "C_SignFinal", 7, CkRv::SESSION_HANDLE_INVALID.0);
+            state.observe(&at(refusal, begin, 120));
+            assert_eq!(state.open.len(), left, "{begin}");
+            assert_eq!(state.active_ops.len(), left, "{begin}");
+        }
+    }
+
+    /// What is remembered of the runs goes with the program.
+    #[test]
+    fn the_runs_of_a_library_are_freed_with_the_program() {
+        let p = plan(&["C_Initialize", "C_Finalize", "C_OpenSession"]);
+        for exec in [false, true] {
+            let mut state = State::new(&p);
+            state.observe(&at(event(&p, "C_Initialize", SESSION_NONE, 0), 10, 20));
+            assert_eq!(state.runs.len(), 1);
+            let gone: BTreeSet<ProcessKey> = state.runs.keys().map(|(owner, _)| *owner).collect();
+            if exec {
+                state.retire_processes_for_exec(&gone);
+            } else {
+                state.retire_processes(&gone);
+            }
+            assert!(state.runs.is_empty());
+            assert_eq!(state.state_keys, state.retained_dynamic_keys());
+        }
+    }

@@ -24,12 +24,25 @@ pub(super) struct ExecRow {
     pub(super) path: Vec<u8>,
 }
 
+pub(super) const NOT_THE_MAPPED_FILE: &str = "the opened member file is no longer the mapped inode";
+
 /// The opened file of a row, with the kernel's own file behind it where that had
 /// to be asked to accept it.
 pub(super) struct RowFile {
     pub(super) file: std::fs::File,
     pub(super) meta: std::fs::Metadata,
     pub(super) kernel: Option<KernelFile>,
+    /// Opened in the layer below the overlay that the row is on.
+    pub(super) is_below: bool,
+}
+
+impl RowFile {
+    pub(super) fn opened_as(&self) -> OpenedAs {
+        OpenedAs {
+            stamp: Stamp::of(&self.meta),
+            kernel: self.kernel,
+        }
+    }
 }
 
 /// Each mount of a `mountinfo` listing: its filesystem type and its
@@ -218,6 +231,98 @@ pub(super) fn kernel_file_within(
     ask(file)
 }
 
+/// Opens the file a maps row names. The `map_files` link follows the
+/// VMA's own file and needs `CAP_CHECKPOINT_RESTORE` or `CAP_SYS_ADMIN`;
+/// without either (or when that open fails) the row's path is opened
+/// through the member's root. Either way the opened file must
+/// still be the row's (see [`opened_row_file`]). A refusal only means the
+/// row is not proven this pass.
+pub(super) fn open_exec_row(
+    proc: &crate::process::ProcPin<'_>,
+    pid: u32,
+    row: &ExecRow,
+    deadline: std::time::Instant,
+) -> Result<RowFile, String> {
+    #[cfg(test)]
+    if let Some(injected) = super::super::tests::member_stop_charge::injected_open(row.key) {
+        return injected.map(|(file, meta)| RowFile {
+            file,
+            meta,
+            kernel: None,
+            is_below: false,
+        });
+    }
+    let ask = &mut |file: &std::fs::File| kernel_file_within(file, deadline);
+    let opened = if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
+        opened_row_file(file, row, true, ask)
+    } else {
+        open_by_path(pid, row, ask)
+    };
+    if opened.is_err() && row.stopping {
+        // A container changed the file since: every way to it leads to the copy.
+        return file_below(proc, &row.path, row.key, deadline).ok_or(NOT_THE_MAPPED_FILE.into());
+    }
+    opened
+}
+
+fn open_by_path(
+    pid: u32,
+    row: &ExecRow,
+    ask: &mut dyn FnMut(&std::fs::File) -> Option<KernelFile>,
+) -> Result<RowFile, String> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = scopekit_procfs::maps::deleted_name(&row.path).unwrap_or(&row.path);
+    let mut rooted = std::ffi::OsString::from(format!("/proc/{pid}/root"));
+    rooted.push(std::ffi::OsStr::from_bytes(path));
+    let file =
+        std::fs::File::open(&rooted).map_err(|error| format!("opening member file: {error}"))?;
+    opened_row_file(file, row, false, ask)
+}
+
+/// The file with this kernel's `key` in a layer below the overlay that `path` of
+/// the program is on. A container that changes a file works on a copy; the file
+/// from before stays there, and the programs that loaded it go on with it. The
+/// key proves it: a path of a layer can lead to anything here.
+pub(super) fn file_below(
+    proc: &crate::process::ProcPin<'_>,
+    path: &[u8],
+    key: MemberFileKey,
+    deadline: std::time::Instant,
+) -> Option<RowFile> {
+    let path = std::str::from_utf8(scopekit_procfs::maps::deleted_name(path).unwrap_or(path));
+    let path = crate::discovery::identity::normalize_target_path(path.ok()?)?;
+    let layers = paths_below(proc, std::path::Path::new(&path), deadline)?;
+    layers.into_iter().find_map(|layer| {
+        let file = scopekit_heldfile::open::open_object(&layer).ok()?;
+        let kernel = kernel_file_within(&file, deadline).filter(|file| file.key() == key)?;
+        let meta = file.metadata().ok()?;
+        Some(RowFile {
+            file,
+            meta,
+            kernel: Some(kernel),
+            is_below: true,
+        })
+    })
+}
+
+/// The mount table names the layers by the paths of who mounted them, so they
+/// are opened from here and not through the root of the program.
+fn paths_below(
+    proc: &crate::process::ProcPin<'_>,
+    path: &std::path::Path,
+    deadline: std::time::Instant,
+) -> Option<Vec<std::path::PathBuf>> {
+    #[cfg(test)]
+    if let Some(layer) = tests::layer_below() {
+        return Some(vec![layer]);
+    }
+    let mounts = proc.read_mountinfo(deadline, MEMBER_STOP_MAPS_BYTES).ok()?;
+    let mounts = String::from_utf8_lossy(&mounts);
+    Some(scopekit_procfs::mountinfo::lower_candidates_from_mountinfo(
+        &mounts, path,
+    ))
+}
+
 /// Accepts an opened file only when its inode number is the one the
 /// maps snapshot printed. Another thread of the stopped member may remap
 /// the range between the snapshot and the open, and a path may name a
@@ -260,9 +365,14 @@ pub(super) fn opened_row_file(
         ino == row.maps_ino && is_the_rows(&file, row)
     };
     if accepted {
-        Ok(RowFile { file, meta, kernel })
+        Ok(RowFile {
+            file,
+            meta,
+            kernel,
+            is_below: false,
+        })
     } else {
-        Err("the opened member file is no longer the mapped inode".into())
+        Err(NOT_THE_MAPPED_FILE.into())
     }
 }
 

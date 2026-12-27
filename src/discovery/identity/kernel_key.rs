@@ -11,6 +11,7 @@
 //! Who can ask is the hook that stops the programs of a `run`. Without it no
 //! file has a key, and the files are told apart as far as their numbers allow.
 
+use super::{Entry, PinnedObjectId, PinnedObjects};
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::Stamp;
 use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, InodeNumbers, inode_numbers};
@@ -125,6 +126,54 @@ impl KernelKey {
             let _ = self.0.set(answer);
         }
         self.0.get().copied()
+    }
+}
+
+impl PinnedObjects {
+    /// Whether the object is the copy that a container made of a known one. Of
+    /// two files that the overlay showed, the copy is the later one: the file
+    /// from before cannot be opened by its path any more. That one can still be
+    /// opened in the layer below, at any time.
+    pub(crate) fn is_changed_copy(&self, id: PinnedObjectId) -> bool {
+        self.by_id.get(&id).is_some_and(|copy| {
+            self.by_id.iter().any(|(other, it)| {
+                let is_before = if it.fd_dev == copy.fd_dev {
+                    *other < id
+                } else {
+                    copy.overlay && !it.overlay && it.sha256 == copy.sha256
+                };
+                is_before && it.pin.parts().0 == copy.pin.parts().0 && it.is_told_apart_from(copy)
+            })
+        })
+    }
+
+    /// The pins whose files show the numbers of `file`, with whether each can be
+    /// that file. More than one file has them after a change in a container.
+    fn shown_like(&self, file: FileId) -> impl Iterator<Item = bool> {
+        let entries = self.by_id.values();
+        let shown = entries.filter(move |entry| {
+            let own = (entry.fd_dev, entry.pin.parts().0);
+            let names = || entry.names.mapped_as(true);
+            own == file.numbers || names().iter().any(|it| (it.dev, it.ino) == file.numbers)
+        });
+        shown.map(move |entry| !are_apart(entry.kernel_file(), file.kernel))
+    }
+
+    /// Whether the file is held open here.
+    pub(crate) fn holds(&self, file: FileId) -> bool {
+        self.shown_like(file).any(|same| same)
+    }
+
+    /// Whether another file with the numbers of `file` is held open here, or the
+    /// one below the overlay that programs know by the same `path`.
+    pub(crate) fn holds_another_like(&self, file: FileId, path: &str) -> bool {
+        let is_below = |entry: &Entry| {
+            !entry.overlay
+                && entry.path == path
+                && entry.pin.parts().0 == file.numbers.1
+                && are_apart(entry.kernel_file(), file.kernel)
+        };
+        self.shown_like(file).any(|same| !same) || self.by_id.values().any(is_below)
     }
 }
 

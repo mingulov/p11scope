@@ -28,7 +28,7 @@ mod resume;
 #[path = "member_stop/row_opening.rs"]
 mod row_opening;
 
-type ProviderRows = Vec<(MemberFileKey, crate::fanotify::LearnedCandidate)>;
+type ProviderRows = Vec<(ExecRow, crate::fanotify::LearnedCandidate)>;
 
 /// The kernel half the service drives: the pending rows, the clearance
 /// table, the counters and the end-of-capture switch. A trait so the
@@ -116,6 +116,8 @@ pub(crate) struct HeldMember {
     pin: crate::process::PidPin,
     /// Kernel identities to clear when the hold ends.
     files: Vec<MemberFileKey>,
+    /// The paths of the providers as `maps` shows them.
+    paths: Vec<Vec<u8>>,
     /// The providers staged for this member: the hold ends when all of them are
     /// attached.
     providers: Vec<OpenedAs>,
@@ -188,10 +190,27 @@ impl MemberStopState {
         self.stop_staged.contains(identity)
     }
 
-    /// Whether a stopped program waits for the hooks of this file.
-    pub(crate) fn is_held_for(&self, file: &OpenedAs) -> bool {
-        let mut waited = self.held.values().flat_map(|held| &held.providers);
-        waited.any(|provider| provider == file)
+    /// The file `before` in the layer below, for the stopped programs that wait
+    /// for its hooks. From now on they wait for the file opened there.
+    pub(crate) fn hold_for_file_below(
+        &mut self,
+        before: &OpenedAs,
+    ) -> Option<(std::fs::File, OpenedAs)> {
+        let key = before.kernel?.key();
+        let deadline = crate::clock::now() + MEMBER_STOP_MEMBER_BUDGET;
+        let below = self.held.values().find_map(|held| {
+            let waits = held.providers.contains(before);
+            let proc = waits.then(|| held.pin.open_proc_dir().ok()).flatten()?;
+            let mut paths = held.paths.iter();
+            paths.find_map(|path| file_below(&proc, path, key, deadline))
+        })?;
+        let now = below.opened_as();
+        let waited = self.held.values_mut().flat_map(|held| &mut held.providers);
+        waited
+            .filter(|file| *file == before)
+            .for_each(|file| *file = now);
+        self.note_stop_staged(now.id());
+        Some((below.file, now))
     }
 
     /// Records a provider identity staged by a stop, bounded: past the
@@ -345,39 +364,6 @@ pub(crate) fn stopped_member_moved_out(pin: &crate::process::PidPin, stop_ns: u6
         && pin.still_the_same()
 }
 
-/// Opens the file a maps row names. The `map_files` link follows the
-/// VMA's own file and needs `CAP_CHECKPOINT_RESTORE` or `CAP_SYS_ADMIN`;
-/// without either (or when that open fails) the row's path is opened
-/// through the member's root. Either way the opened file must
-/// still be the row's (see [`opened_row_file`]). A refusal only means the
-/// row is not proven this pass.
-fn open_exec_row(
-    proc: &crate::process::ProcPin<'_>,
-    pid: u32,
-    row: &ExecRow,
-    deadline: std::time::Instant,
-) -> Result<RowFile, String> {
-    use std::os::unix::ffi::OsStrExt as _;
-    #[cfg(test)]
-    if let Some(injected) = super::tests::member_stop_charge::injected_open(row.key) {
-        return injected.map(|(file, meta)| RowFile {
-            file,
-            meta,
-            kernel: None,
-        });
-    }
-    let ask = &mut |file: &std::fs::File| kernel_file_within(file, deadline);
-    if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
-        return opened_row_file(file, row, true, ask);
-    }
-    let path = scopekit_procfs::maps::deleted_name(&row.path).unwrap_or(&row.path);
-    let mut rooted = std::ffi::OsString::from(format!("/proc/{pid}/root"));
-    rooted.push(std::ffi::OsStr::from_bytes(path));
-    let file =
-        std::fs::File::open(&rooted).map_err(|error| format!("opening member file: {error}"))?;
-    opened_row_file(file, row, false, ask)
-}
-
 impl Engine {
     /// Member-stop backstop coverage: provider mappers held until
     /// their probes attached, and provider mappers resumed before
@@ -497,6 +483,7 @@ impl Engine {
             HeldMember {
                 pin,
                 files: Vec::new(),
+                paths: Vec::new(),
                 providers: vec![
                     Stamp::joined(
                         u64::MAX,
@@ -746,7 +733,7 @@ impl Engine {
         // named first-use gap is filed.
         let stopping_proven = cleared.contains(&stop.file)
             || self.member_stops.cleared.contains(&stop.file)
-            || providers.iter().any(|(key, _)| *key == stop.file);
+            || providers.iter().any(|(row, _)| row.key == stop.file);
         if !stopping_proven || walk_unproven {
             self.member_stops.stats.unproven_resumes =
                 self.member_stops.stats.unproven_resumes.saturating_add(1);
@@ -759,10 +746,11 @@ impl Engine {
         // Read only after its bound: staged, but resumed at once, and
         // its first calls may run before the probes.
         let too_late = now_ns.saturating_sub(since_ns) >= MEMBER_STOP_HOLD_NS;
-        let mut files = Vec::new();
+        let (mut files, mut paths) = (Vec::new(), Vec::new());
         let mut identities = Vec::new();
-        for (key, candidate) in providers {
-            files.push(key);
+        for (row, candidate) in providers {
+            files.push(row.key);
+            paths.push(row.path);
             let file = candidate.opened_as();
             identities.push(file);
             // The watch of the run tree can have queued it before: the program
@@ -796,6 +784,7 @@ impl Engine {
             HeldMember {
                 pin,
                 files,
+                paths,
                 providers: identities,
                 since_ns,
             },
@@ -837,6 +826,7 @@ impl Engine {
         let mut cleared = Vec::new();
         let mut providers = Vec::new();
         let (mut charged, mut unproven) = (Ok(()), false);
+        let mut stopped_at = None;
         for row in rows {
             if self.member_stops.cleared.contains(&row.key) || seen.contains(&row.key) {
                 continue;
@@ -846,10 +836,22 @@ impl Engine {
                 break;
             }
             seen.insert(row.key);
+            // The mapping the program was stopped at, a second time under the
+            // numbers of `maps`. Its path can lead to a copy by now, which this
+            // program does not have.
+            if stopped_at == Some(row.start) {
+                cleared.push(row.key);
+                continue;
+            }
             let Ok(opened) = open_exec_row(proc, pin.pid(), &row, deadline) else {
                 continue;
             };
-            let RowFile { file, meta, kernel } = opened;
+            let RowFile {
+                file,
+                meta,
+                kernel,
+                is_below,
+            } = opened;
             let naming = || match pin.pidfd() {
                 Ok(fd) => crate::fanotify::loader_exe_for_pidfd(fd),
                 Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
@@ -872,10 +874,15 @@ impl Engine {
                     cleared.push(row.key);
                 }
                 Ok(crate::fanotify::Proof::Provider((loader_exe, loader_unknown_reason))) => {
-                    let display_path = crate::fanotify::display_path_for(&file)
+                    stopped_at = stopped_at.or(row.stopping.then_some(row.start));
+                    // Where the storage of a container is, is not for the report.
+                    let own_path = || crate::fanotify::display_path_for(&file);
+                    let display_path = (!is_below)
+                        .then(own_path)
+                        .flatten()
                         .unwrap_or_else(|| String::from_utf8_lossy(&row.path).into_owned());
                     providers.push((
-                        row.key,
+                        row,
                         crate::fanotify::LearnedCandidate {
                             kernel: kernel.or_else(|| ask(&file)),
                             file,
@@ -949,4 +956,4 @@ impl Engine {
 
 #[cfg(test)]
 #[path = "member_stop/tests.rs"]
-mod tests;
+pub(crate) mod tests;

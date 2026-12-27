@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 use super::file_read_tables::{full_provider, stopped_at};
 use super::*;
+use crate::discovery::engine::member_stop::tests::let_the_layer_below_have;
 use crate::discovery::identity::kernel_key::{KernelFile, ask, let_kernel_name_files};
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::file::opened::fake::let_folder_be_an_overlay;
@@ -42,6 +43,11 @@ const EXT4: u64 = 0xef53;
 const BEFORE: MemberFileKey = MemberFileKey { dev: 0x43, ino: 53 };
 const COPY: MemberFileKey = MemberFileKey { dev: 0x43, ino: 61 };
 
+/// The library in the layer below the overlay.
+fn below(library: &Path) -> PathBuf {
+    library.with_extension("below")
+}
+
 /// A library in a container. `stat` shows one file before and after the touch;
 /// the kernel says which one was opened.
 struct InAContainer {
@@ -68,6 +74,10 @@ impl InAContainer {
         let answers = touch_after.clone();
         let kernel = let_kernel_name_files(move |file| {
             let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
+            let is_below = opened.as_ref().is_ok_and(|it| *it == below(&path));
+            if is_below {
+                return Some(KernelFile::new(BEFORE, EXT4));
+            }
             let is_library = opened.is_ok_and(|opened| opened == path);
             if is_library && let Some(left) = answers.get() {
                 now.set(now.get() || left == 0);
@@ -99,6 +109,19 @@ impl InAContainer {
             io: ScriptedMemberStops::default(),
             programs: Vec::new(),
         }
+    }
+
+    /// The storage of the containers can be reached from here.
+    fn have_the_layer_below(&self) -> impl Drop + use<> {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let_the_layer_below_have(None);
+            }
+        }
+        std::fs::copy(&self.library, below(&self.library)).unwrap();
+        let_the_layer_below_have(Some(below(&self.library)));
+        Guard
     }
 
     /// The container changes the time of the library.
@@ -249,21 +272,45 @@ fn a_file_that_the_kernel_does_not_name_is_not_hooked_and_the_report_says_so() {
     assert!(rows.iter().any(|row| row.reason == unnamed), "{rows:?}");
 }
 
-/// The touch comes between the look at the stopped program and the staging. The
-/// program is not let go at once: until the end of its hold a scan can find the
-/// old file in the layer below. The copy is hooked meanwhile.
+/// The touch comes between the look at the stopped program and the staging, and
+/// the storage of the container cannot be reached from here. Nothing can hook the
+/// old file then, so its program does not wait, and the report says it.
 #[test]
-fn a_program_with_the_file_from_before_waits_for_a_scan_to_the_end_of_its_hold() {
+fn a_program_whose_file_nobody_can_open_any_more_goes_on_at_once() {
     let mut lab = InAContainer::new();
     lab.touch_after.set(Some(1));
     lab.load(1);
     lab.pass(2);
+    lab.pass(3);
     assert!(lab.touched.get());
-    assert_eq!(lab.staged().len(), 1);
-    assert!(lab.engine.member_stops_held());
-    assert!(!files_the_first_use_row(&lab.engine));
-    lab.pass(2 + super::member_stop::MEMBER_STOP_HOLD_NS);
     assert!(!lab.engine.member_stops_held());
     assert!(files_the_first_use_row(&lab.engine));
-    assert_eq!(lab.engine.member_stop_stats_for_test().timed_out, 1);
+    assert_eq!(lab.engine.member_stop_stats_for_test().refused_resumes, 1);
+}
+
+/// The touch can come at any moment while the first program is stopped: before
+/// its library is opened, or before the hooks go in. Every path leads to the copy
+/// then, but the old file is still in the layer below. It gets its hooks there,
+/// and the report names it by the path of the program.
+#[test]
+fn the_file_from_before_is_hooked_in_the_layer_below() {
+    for answers in [0, 1] {
+        let mut lab = InAContainer::new();
+        let _below = lab.have_the_layer_below();
+        lab.touch_after.set(Some(answers));
+        lab.load(1);
+        lab.pass(2);
+        lab.pass(3);
+        assert!(lab.touched.get());
+        assert!(!lab.engine.member_stops_held(), "touch after {answers}");
+        let stats = lab.engine.member_stop_stats_for_test();
+        assert_eq!(
+            stats.attached_resumes, 1,
+            "touch after {answers}: {stats:?}"
+        );
+        assert_eq!(stats.unproven_resumes, 0, "touch after {answers}");
+        assert!(!files_the_first_use_row(&lab.engine));
+        let path = lab.library.to_string_lossy().into_owned();
+        assert_eq!(lab.staged(), [path]);
+    }
 }

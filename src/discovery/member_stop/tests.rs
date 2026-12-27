@@ -603,3 +603,17 @@ d000-e000 r-xp 00000000 103:05 77  /opt/with space.so\n";
 fn on_disk(key: MemberFileKey) -> KernelFile {
     KernelFile::new(key, 0xef53)
 }
+
+thread_local! {
+    static LAYER_BELOW: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The file that this test has in the layer below an overlay.
+pub(super) fn layer_below() -> Option<std::path::PathBuf> {
+    LAYER_BELOW.with_borrow(Clone::clone)
+}
+
+pub(crate) fn let_the_layer_below_have(file: Option<std::path::PathBuf>) {
+    LAYER_BELOW.set(file);
+}

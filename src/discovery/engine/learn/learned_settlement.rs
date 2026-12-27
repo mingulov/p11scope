@@ -50,9 +50,11 @@ impl Engine {
     }
 
     /// The candidate as its path leads to it now, because a hook goes in by the
-    /// path. After a change in a container that is the copy. The file before it
-    /// can get no hook any more: its programs go on, and the report says that
-    /// calls can be missing.
+    /// path. After a change in a container that is the copy. A program that is
+    /// stopped at the file from before gets that one hooked in the layer below,
+    /// and the copy comes with the stop of the first program that loads it.
+    /// Without that the old file gets no hook: its programs go on, and the report
+    /// says that calls can be missing.
     fn open_as_it_is_now(
         &mut self,
         candidate: crate::fanotify::LearnedCandidate,
@@ -79,13 +81,16 @@ impl Engine {
         }
         let stamp = Stamp::of(&file.metadata().ok()?);
         let before = candidate.opened_as();
-        if self.member_stops.is_held_for(&before) {
-            // A scan can still find the old file in the layer below. The program
-            // waits for that to the end of its hold, which reports what is missing.
+        if let Some((file, below)) = self.member_stops.hold_for_file_below(&before) {
             self.note_learned_settled(before);
-        } else {
-            self.give_up_file(before, crate::render::LEARNED_FIRST_RUN_REASON);
+            let candidate = crate::fanotify::LearnedCandidate {
+                file,
+                stamp: below.stamp,
+                ..candidate
+            };
+            return (!self.learned_is_known(candidate.opened_as())).then_some(candidate);
         }
+        self.give_up_file(before, crate::render::LEARNED_FIRST_RUN_REASON);
         let copy = crate::fanotify::LearnedCandidate {
             file,
             stamp,
@@ -298,7 +303,7 @@ impl Engine {
         )
         .changed_copy(
             self.pins_everywhere()
-                .any(|pins| pins.holds_another_like(id)),
+                .any(|pins| pins.holds_another_like(id, &candidate.display_path)),
         );
         // Pin-failure retries re-prove against a fresh per-pass budget
         // instead of the capture budget: a transient race under capture

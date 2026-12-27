@@ -54,7 +54,6 @@ impl ConservativePlanCursor {
             ConservativePlanPhase::Retire => self.retire_one(old),
             ConservativePlanPhase::Ready
             | ConservativePlanPhase::Installed
-            | ConservativePlanPhase::Reclaim
             | ConservativePlanPhase::Reclaimed
             | ConservativePlanPhase::Cancelled
             | ConservativePlanPhase::Refused => Err(GraphRefusal::Cancelled),

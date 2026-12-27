@@ -34,9 +34,7 @@ impl AttachPlan {
         {
             return Ok(GraphStep::Ready);
         }
-        if cursor.phase == ConservativePlanPhase::Reclaim
-            || cursor.phase == ConservativePlanPhase::Reclaimed
-        {
+        if cursor.phase == ConservativePlanPhase::Reclaimed {
             return Err(GraphRefusal::Cancelled);
         }
         for _ in 0..work {

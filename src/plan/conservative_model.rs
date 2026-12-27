@@ -107,7 +107,6 @@ pub(super) enum ConservativePlanPhase {
     Installed,
     Cancelled,
     Refused,
-    Reclaim,
     Reclaimed,
 }
 
@@ -198,5 +197,4 @@ pub(crate) struct ConservativePlanCursor {
     pub(super) output: Option<AttachPlan>,
     pub(super) delta: Option<AttachDelta>,
     pub(super) old: Option<AttachPlan>,
-    pub(super) reclaim_step: u8,
 }

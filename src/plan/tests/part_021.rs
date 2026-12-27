@@ -1,4 +1,33 @@
 
+/// Reclaim drops the whole derivation at once and returns the bytes it
+/// was charged for.
+#[test]
+fn conservative_reclaim_drops_everything_and_returns_the_reservation() {
+    use crate::discovery::identity::GraphStep;
+    use crate::semantics_edge::resources::SemanticResourcePool;
+
+    let surviving = [scanned_with(TEST_OBJECT, "/retained.so", [0x10])];
+    let old = build_from_reconciled_modules(&surviving);
+    let pins = PinnedObjects::empty();
+    let mut stable = |object: PinnedObjectId| Some(ModuleId(object.0));
+    let pool = SemanticResourcePool::default();
+    let reserve = pool.reserver();
+    let mut cursor = ConservativePlanCursor::new();
+    let sources = ConservativePlanSources::new(&surviving, &[], &pins, false);
+    assert_eq!(
+        old.poll_conservative_rebuild(sources, &mut stable, &mut cursor, &reserve, 100_000)
+            .unwrap(),
+        GraphStep::Ready
+    );
+    assert!(cursor.plan().is_some());
+    assert!(pool.snapshot().charged_bytes > 0);
+
+    cursor.reclaim();
+    assert!(cursor.plan().is_none());
+    assert!(cursor.delta().is_none());
+    assert_eq!(pool.snapshot().charged_bytes, 0);
+}
+
 /// Every merge record carries its typed kind: awaiting-publication,
 /// whole, closure prefix, provider prefix, and growth omission.
 #[test]

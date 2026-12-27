@@ -91,7 +91,6 @@ impl ConservativePlanCursor {
             output: None,
             delta: None,
             old: None,
-            reclaim_step: 0,
         }
     }
 

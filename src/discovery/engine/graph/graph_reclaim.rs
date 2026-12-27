@@ -52,14 +52,11 @@ impl Engine {
     ) -> GraphService {
         loop {
             match graph.reclaim_step {
-                0 => match graph.plan.reclaim(GRAPH_STRIDE) {
-                    GraphStep::Ready => {
-                        graph.reclaim_step = 1;
-                        return Self::graph_idle(true);
-                    }
-                    GraphStep::Advanced => return Self::graph_idle(true),
-                    GraphStep::Yielded => return Self::graph_idle(false),
-                },
+                0 => {
+                    graph.plan.reclaim();
+                    graph.reclaim_step = 1;
+                    return Self::graph_idle(true);
+                }
                 1 => {
                     let handoff = match graph.handoff.as_mut() {
                         Some(handoff) => handoff,

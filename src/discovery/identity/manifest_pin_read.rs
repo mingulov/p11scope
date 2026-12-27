@@ -3,7 +3,6 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
-use scopekit_identity::file::change::read_steady;
 
 /// v0.8.0: the manifest/pre-arm batch byte allowance as an
 /// incremental progress budget. `spent` seeds with already-retained

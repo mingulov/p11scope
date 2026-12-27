@@ -2,10 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/identity.rs
 
+use scopekit_identity::file::change::pin_of;
 use std::cell::Cell;
 
 thread_local! {
-    static INJECT_CHANGE_ONCE: Cell<bool> = const { Cell::new(false) };
+    static INJECT_CHANGE: Cell<InjectedChange> = const { Cell::new(InjectedChange::None) };
     static PAD_MOUNTINFO: Cell<Option<(u32, usize)>> = const { Cell::new(None) };
     static PAD_OVERLAY_MAPS: Cell<Option<(u32, usize)>> = const { Cell::new(None) };
     static LAST_OVERLAY_PROBE: Cell<
@@ -13,12 +14,44 @@ thread_local! {
     > = const { Cell::new(None) };
 }
 
-pub fn inject_file_change_once() {
-    INJECT_CHANGE_ONCE.with(|flag| flag.set(true));
+/// How the next pinned file changes while it is read.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum InjectedChange {
+    #[default]
+    None,
+    OneReading,
+    EveryReading,
 }
 
-pub(crate) fn take_injected_file_change() -> bool {
-    INJECT_CHANGE_ONCE.with(|flag| flag.replace(false))
+/// The next pinned file is touched during its first reading only.
+pub fn inject_file_change_once() {
+    INJECT_CHANGE.with(|it| it.set(InjectedChange::OneReading));
+}
+
+/// The next pinned file is touched during every reading of it.
+pub fn inject_file_change_at_every_reading() {
+    INJECT_CHANGE.with(|it| it.set(InjectedChange::EveryReading));
+}
+
+pub(crate) fn take_injected_file_change() -> InjectedChange {
+    INJECT_CHANGE.with(Cell::take)
+}
+
+/// Called inside one reading of `file`: moves its change time, if asked to.
+pub(crate) fn change_while_read(file: &std::fs::File, injected: &mut InjectedChange) {
+    match *injected {
+        InjectedChange::None => return,
+        InjectedChange::OneReading => *injected = InjectedChange::None,
+        InjectedChange::EveryReading => {}
+    }
+    let before = pin_of(file).expect("the pinned file is open");
+    let mtime = file.metadata().and_then(|md| md.modified()).expect("mtime");
+    // A change within one step of the coarse clock keeps the change time.
+    while pin_of(file).expect("the pinned file is open") == before {
+        file.set_modified(mtime + std::time::Duration::from_secs(2))
+            .expect("the test owns its file");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// Appends `append_bytes` of synthetic high-mount-ID rows to

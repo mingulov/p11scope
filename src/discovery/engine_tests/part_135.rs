@@ -533,7 +533,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
     let probe = std::fs::File::open(&library).unwrap();
     let identity = crate::fanotify::file_generation(&probe).unwrap();
     // The first prove HITs the race and requeues instead of refusing.
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(engine.member_stops_held(), "intake holds the mapper");
     assert_eq!(

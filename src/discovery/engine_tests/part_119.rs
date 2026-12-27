@@ -817,7 +817,7 @@ fn learned_pin_failure_retries_before_filing() {
     engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         engine.publish.counters.object_skips.is_empty(),

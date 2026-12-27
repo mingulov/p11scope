@@ -103,7 +103,7 @@
         assert_eq!(skipped.len(), 1, "the changed object is reported once");
         assert_eq!(
             skipped[0].reason,
-            "file changed while it was being identified - retry"
+            CHANGED_AT_EVERY_READ
         );
     }
 

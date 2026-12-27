@@ -665,7 +665,7 @@ impl PinOutcome {
     pub(super) fn for_changed_mid_read() -> Self {
         Self::unproven(
             UnprovenCause::ChangedMidRead,
-            "file changed while it was being identified - retry".to_string(),
+            CHANGED_AT_EVERY_READ.to_string(),
         )
     }
 }

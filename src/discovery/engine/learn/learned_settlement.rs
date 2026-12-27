@@ -427,10 +427,9 @@ impl Engine {
                 self.requeue_learned_candidate(candidate);
                 return;
             }
-            // A file-changed pin is not yet a refusal: the file was
-            // modified between the pre-hash pin and the post-hash
-            // verification, so the hashed bytes are not the pinned
-            // bytes. Requeue for a later tick without filing; the
+            // A file that changed at every reading is not yet a refusal:
+            // no bytes of it can be trusted so far. Requeue for a later
+            // tick without filing; the
             // retry re-proves the settled file and stages (silently,
             // if the scan won). Past the retry bound, past the
             // retry-map cap, or at the end-of-capture flush (no later
@@ -443,13 +442,8 @@ impl Engine {
             // at once: retrying it would only re-prove the same refusal.
             const LEARNED_PIN_RETRIES: u8 = 10;
             const LEARNED_PIN_RETRY_CAP: usize = 128;
-            // Anchored to the full prearm file-changed phrase: the bare
-            // "retry" substring also matches the terminal-wait tail
-            // ("the run does not retry"), which must never trigger a retry.
-            const LEARNED_PIN_RETRY_REASON: &str =
-                "file changed while it was being identified - retry";
             let worth_retrying = |skip: &&Skipped| {
-                skip.reason.contains(LEARNED_PIN_RETRY_REASON)
+                skip.reason.contains(CHANGED_AT_EVERY_READ)
                     || crate::discovery::scan::names_pass_allowance(&skip.reason)
             };
             let transient = pinning.skipped.iter().any(|skip| worth_retrying(&skip));

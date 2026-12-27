@@ -22,7 +22,7 @@
         let mountinfo_ceiling = scopekit_procfs::mountinfo::MOUNTINFO_CEILING_REASON;
         let cases = [
             (
-                "file changed while it was being identified - retry",
+                CHANGED_AT_EVERY_READ,
                 "bracket",
             ),
             ("cannot identify the file now (unexpected EOF)", "identify"),
@@ -75,13 +75,13 @@
         // Unprefixed input maps by the same vocabulary (defensive: the
         // call sites only pass prearm-prefixed reasons).
         assert_eq!(
-            super::learned_pin_stage("file changed while it was being identified - retry"),
+            super::learned_pin_stage(CHANGED_AT_EVERY_READ),
             "bracket"
         );
         // The family gate: the internal refusal shape passes, the bare
         // public label does not.
         assert!(super::is_prearm_unavailable_reason(
-            "prearm object unavailable: file changed while it was being identified - retry"
+            &format!("prearm object unavailable: {CHANGED_AT_EVERY_READ}")
         ));
         assert!(!super::is_prearm_unavailable_reason(
             "prearm object unavailable"

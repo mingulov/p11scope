@@ -280,7 +280,7 @@
             PinOutcome::for_changed_mid_read(),
             PinOutcome::Unproven {
                 cause: UnprovenCause::ChangedMidRead,
-                reason: "file changed while it was being identified - retry".into(),
+                reason: CHANGED_AT_EVERY_READ.into(),
             },
             "mid-read change is missing evidence"
         );

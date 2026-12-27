@@ -55,7 +55,7 @@ pub(crate) fn learned_pin_stage(reason: &str) -> &'static str {
     {
         return "budget";
     }
-    if detail.starts_with("file changed while it was being identified") {
+    if detail.starts_with(CHANGED_AT_EVERY_READ) {
         return "bracket";
     }
     if detail.starts_with("cannot identify the file now") {
@@ -133,7 +133,7 @@ impl PrearmPinError {
 }
 
 /// Pins `--prearm-module` paths through the existing worker discipline
-/// (packet 6.13, R2-D1-1/2/3): open-first, `(ino, size, ctime)` bracket,
+/// (packet 6.13, R2-D1-1/2/3): open-first, an undisturbed reading,
 /// whole-file hash, attach via `/proc/self/fd/N` only. Value resolution is
 /// manifest-locator resolution through retained views — an explicit
 /// canonical `/proc/<pid>/root/...` locator binds to that retained view;
@@ -246,7 +246,7 @@ pub(crate) struct PrearmProvedPinning {
 }
 
 /// Prove every pre-arm request without filing: open, identify,
-/// hash, bracket, stamp the self-mapping proof and split the
+/// hash until undisturbed, stamp the self-mapping proof and split the
 /// provenance input. Holds one owned fd per proven object until
 /// the caller files (bounded by the 512-object budget check);
 /// pre-arm lists are operator-curated and tiny in practice.
@@ -383,76 +383,52 @@ pub(super) fn prove_prearm_requests_in_views(
                 Some(table)
             }
         };
-        let pin = match pin_of(&file) {
-            Ok(pin) => pin,
-            Err(error) => {
-                skipped.push(Skipped {
-                    subject: display.clone(),
-                    reason: format!("prearm object unavailable: {error}"),
-                });
-                continue;
-            }
-        };
-        opened.push((display, opened_at, file, pin, mountinfo, loader_pid));
+        opened.push((display, opened_at, file, mountinfo, loader_pid));
     }
 
-    // Phase 2: identify, hash, bracket and prove every opened object.
+    // Phase 2: identify, hash and prove every opened object.
     let mut proved_objects = Vec::new();
     let mut batch_spent = prior_bytes;
-    for (spelling, opened_at, file, pin, mountinfo, loader_pid) in opened {
-        let inspected = match inspect_file_with_reader_exporting(
-            &file,
-            |file, bytes, offset| {
-                let allowed = batch_byte_allowance(batch_spent, bytes.len())
-                    .map_err(std::io::Error::other)?;
-                let read = file.read_at(&mut bytes[..allowed], offset)?;
-                batch_spent = batch_spent.saturating_add(read as u64);
-                Ok(read)
-            },
-            &standard_function_names(),
-        ) {
-            Ok(inspected) => inspected,
+    for (spelling, opened_at, file, mountinfo, loader_pid) in opened {
+        // Test-only: change the file while it is read. Production never does.
+        #[cfg(test)]
+        let mut injected = prearm_pin_test::take_injected_file_change();
+        // A write that lands during the hash must not become the baseline the
+        // capture trusts, so only a reading that nothing disturbed counts. The
+        // clock read precedes the check it timestamps.
+        let spent_before = batch_spent;
+        let read = read_steady(&file, |_| {
+            batch_spent = spent_before;
+            let inspected = inspect_file_with_reader_exporting(
+                &file,
+                |file, bytes, offset| {
+                    let allowed = batch_byte_allowance(batch_spent, bytes.len())
+                        .map_err(std::io::Error::other)?;
+                    let read = file.read_at(&mut bytes[..allowed], offset)?;
+                    batch_spent = batch_spent.saturating_add(read as u64);
+                    Ok(read)
+                },
+                &standard_function_names(),
+            )?;
+            #[cfg(test)]
+            prearm_pin_test::change_while_read(&file, &mut injected);
+            Ok((inspected, crate::attach::monotonic_ns()))
+        });
+        let ((inspected, verified_ns), pin) = match read {
+            Ok(read) => read,
             Err(error) => {
+                let reason = if error == CHANGED_AT_EVERY_READ {
+                    format!("prearm object unavailable: {error}")
+                } else {
+                    format!("prearm object unavailable: cannot identify the file now ({error})")
+                };
                 skipped.push(Skipped {
                     subject: spelling.clone(),
-                    reason: format!(
-                        "prearm object unavailable: cannot identify the file now ({error})"
-                    ),
+                    reason,
                 });
                 continue;
             }
         };
-        // The pin was taken before the bytes were hashed; a write that lands
-        // during the hash must not become the baseline the capture trusts.
-        // The clock read precedes the verification it timestamps.
-        let verified_ns = crate::attach::monotonic_ns();
-        // Test-only: drive the real file-changed race once (mtime bump
-        // between the pins, no budget touched). Production never sets it.
-        #[cfg(test)]
-        if crate::discovery::identity::prearm_pin_test::take_injected_file_change()
-            && let Ok(mtime) = file.metadata().and_then(|md| md.modified())
-        {
-            let bumped = mtime + std::time::Duration::from_secs(2);
-            let _ = file.set_modified(bumped);
-        }
-        match pin_of(&file) {
-            Ok(after) if after == pin => {}
-            Ok(_) => {
-                skipped.push(Skipped {
-                    subject: spelling.clone(),
-                    reason: "prearm object unavailable: file changed while it was being identified - retry"
-                        .into(),
-                });
-                continue;
-            }
-            Err(error) => {
-                skipped.push(Skipped {
-                    subject: spelling.clone(),
-                    reason: format!("prearm object unavailable: {error}"),
-                });
-                continue;
-            }
-        }
         let mapping =
             match identity_with_loader_fallback(&file, mountinfo.as_deref(), loader_pid, budget) {
                 Ok(mapping) => mapping,
@@ -654,5 +630,7 @@ pub(crate) fn pin_prearm_requests_in_views_with_budget(
     Ok(file_prearm_proved_objects(proved, &mut filing))
 }
 
+#[cfg(test)]
+mod changed_tests;
 #[cfg(test)]
 mod ifunc_tests;

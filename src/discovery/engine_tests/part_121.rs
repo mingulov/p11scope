@@ -27,7 +27,7 @@ fn learned_pin_failure_files_immediately_at_flush() {
     engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.flush_learned_files_at_capture_end();
     assert!(
         engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
@@ -135,7 +135,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     assert_eq!(engine.learn.learned_pin_retries.len(), 128);
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         engine.learn.learned_settled.contains_key(&stamp.numbers().into()),

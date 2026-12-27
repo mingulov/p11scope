@@ -39,7 +39,7 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
     let work_ceiling = engine.budget.work_ceiling();
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         !engine.learn.pending_learned.is_empty(),
@@ -122,7 +122,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
     engine.inputs.scope = Scope::System;
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         !engine.learn.pending_learned.is_empty(),
@@ -212,7 +212,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(2, 1_048_589);
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         !engine.learn.pending_learned.is_empty(),
@@ -445,7 +445,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
         1,
         OVERLAY_MAPS_PROBE_PADDING_BYTES,
     );
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         !engine.learn.pending_learned.is_empty(),
@@ -547,7 +547,7 @@ fn learned_pin_failure_files_after_bounded_retries() {
     engine.set_learned_rx_for_test(rx);
     let _drain_alive = &tx;
     for _ in 0..10 {
-        crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+        crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
         engine.service_learned_files();
         assert!(
             engine.publish.counters.object_skips.is_empty(),
@@ -559,7 +559,7 @@ fn learned_pin_failure_files_after_bounded_retries() {
             "retries settle nothing"
         );
     }
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
@@ -711,14 +711,14 @@ fn drive_learned_pin_lines(
     };
     let (_fixture, mut engine, stamp, _alive) = learned_pin_lines_engine();
     let (capture, _file) = LearnedPinStderrCapture::start(stderr_path);
-    crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+    crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
         !engine.learn.pending_learned.is_empty(),
         "the pin requeues at {verbosity:?}"
     );
     for _ in 0..10 {
-        crate::discovery::identity::prearm_pin_test::inject_file_change_once();
+        crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
         engine.service_learned_files();
     }
     assert!(

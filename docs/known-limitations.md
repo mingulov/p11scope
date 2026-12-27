@@ -1319,6 +1319,11 @@ its table, the gap is `no program was seen receiving the function table of a
 learned provider file; calls through another table than the ones in the file
 may be missing`.
 
+Where such a file exports only its getter (`p11-kit-trust.so`), a child of the
+started command has all its calls counted, but the functions stay unnamed
+(`function #2 (unnamed)`): the names need a program that is seen receiving the
+table, and that is watched only for the started program itself.
+
 ### File learning sees only the observer's mount namespace
 
 Learning marks come from the observer's own mount table

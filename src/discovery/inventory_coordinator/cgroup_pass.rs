@@ -28,9 +28,8 @@ owned_state! {
         walk_incomplete_passes: u64,
         /// One of them belongs to the round that is not at its end yet.
         round_was_cut: bool,
-        /// Programs that ended, and that were moved, while a pass of this run
-        /// looked at them.
-        left: (u64, u64),
+        /// What went away while the passes of this run looked at it.
+        left: crate::inspect_system::inventory_cgroup::LeftCounts,
         /// The members the pass being published took, until its members are
         /// recorded. Set for the cgroup scope only.
         taken: Option<BTreeSet<u32>>,
@@ -61,7 +60,7 @@ impl CgroupPass {
             history_refusals: 0,
             walk_incomplete_passes: 0,
             round_was_cut: false,
-            left: (0, 0),
+            left: Default::default(),
             taken: None,
             share: None,
             parts: Default::default(),
@@ -140,9 +139,10 @@ impl CgroupPass {
         }
     }
 
-    pub(crate) fn count_left(&mut self, (ended, moved): (usize, usize)) {
-        self.left.0 = self.left.0.saturating_add(ended as u64);
-        self.left.1 = self.left.1.saturating_add(moved as u64);
+    pub(crate) fn count_left(&mut self, pass: crate::inspect_system::inventory_cgroup::LeftCounts) {
+        self.left.ended = self.left.ended.saturating_add(pass.ended);
+        self.left.moved = self.left.moved.saturating_add(pass.moved);
+        self.left.groups = self.left.groups.saturating_add(pass.groups);
     }
 
     pub(crate) fn file_facts(&self) -> &crate::discovery::scan::RetainedFileFacts {
@@ -557,18 +557,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The programs that went away while a pass looked at them, one row for
     /// those that ended and one for those that were moved.
     pub(crate) fn live_members_left_gaps(&self) -> Vec<crate::inventory_present::GapView> {
-        let (ended, moved) = self.cgroup_pass.left;
+        let left = self.cgroup_pass.left;
         let rows = [
             (
-                ended,
-                "ended while a pass looked at them; calls that no earlier pass had bound to \
+                left.ended,
+                "program(s) ended while a pass looked at them; calls that no earlier pass had bound to \
                  a library may be missing",
             ),
             (
-                moved,
-                "were moved to another cgroup while a pass looked at them; one that is still \
+                left.moved,
+                "program(s) were moved to another cgroup while a pass looked at them; one that is still \
                  inside the watched cgroup is found again by a later pass, and its keys and \
                  calls may be missing from the move on",
+            ),
+            (
+                left.groups,
+                "cgroup(s) were removed while a pass read them; a program that was only in \
+                 one of them may be missing",
             ),
         ];
         (rows.into_iter().filter(|(count, _)| *count > 0))
@@ -577,7 +582,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 module: None,
                 pid: None,
                 subject: CGROUP_MEMBERS_LEFT_SUBJECT.to_string(),
-                reason: format!("{count} program(s) {what}"),
+                reason: format!("{count} {what}"),
                 budget: None,
                 repeats: 1,
             })

@@ -74,7 +74,7 @@ fn sample_inner(
                 .metadata()
                 .map_err(|_| incomplete(CgroupIncomplete::ReplacedDirectory))?;
             if (metadata.dev(), metadata.ino()) != member.key() {
-                return Err(incomplete(CgroupIncomplete::ReplacedDirectory));
+                return Err(incomplete(CgroupIncomplete::RemovedDirectory));
             }
             let (file, stamp) = open_members(&directory, budget, control, retained + 2)?;
             let mut stream = MemberStream::new(file, stamp);
@@ -129,7 +129,12 @@ fn sample_inner(
         })();
         if let Err(outcome) = result {
             let group = &mut samples.groups[index];
-            group.invalidated = outcome == incomplete(CgroupIncomplete::ReplacedDirectory);
+            group.invalidated = matches!(
+                outcome,
+                CollectionOutcome::Incomplete(
+                    CgroupIncomplete::ReplacedDirectory | CgroupIncomplete::RemovedDirectory
+                )
+            );
             group.fallback = Some(match outcome {
                 CollectionOutcome::Incomplete(reason) => MembershipOutcome::Unknown(reason),
                 CollectionOutcome::Cancelled(reason) => MembershipOutcome::Cancelled(reason),

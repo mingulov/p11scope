@@ -24,7 +24,12 @@ pub enum CgroupIncomplete {
     MalformedMembership,
     UnreadableMembership,
     UnreadableDirectory,
+    /// A known directory could not be opened again, for a reason that does
+    /// not say what became of it.
     ReplacedDirectory,
+    /// Proven: the group is not there any more. A cgroup can only be removed
+    /// when no program is in it, so its members have ended or were moved.
+    RemovedDirectory,
     UnsupportedMembership,
     ChangedMembership,
     Continuation,
@@ -89,6 +94,9 @@ pub struct CandidateBatch {
     pub candidates: BTreeMap<u32, MemberLocator>,
     /// A complete traversal still supplies only candidates, never scope absence.
     pub outcome: CollectionOutcome,
+    /// Groups that were removed while this pass read them. They do not stop
+    /// the traversal, but it may not have seen who was in them.
+    pub removed: usize,
     pub work: CgroupWork,
 }
 

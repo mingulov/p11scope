@@ -15,9 +15,23 @@ pub(super) struct Left {
     /// They run on, but are not listed where they were. That can be in
     /// another part of the watched cgroup, where a later pass finds them.
     moved: BTreeSet<u32>,
+    /// Groups that were removed while the walk read them.
+    groups: usize,
+}
+
+/// How many of each kind a pass met.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct LeftCounts {
+    pub(crate) ended: usize,
+    pub(crate) moved: usize,
+    pub(crate) groups: usize,
 }
 
 impl Left {
+    pub(super) fn groups(&mut self, removed: usize) {
+        self.groups += removed;
+    }
+
     /// Whether the pinned member has ended.
     pub(super) fn ended(&mut self, member: &MemberTransaction) -> bool {
         let view = &member.original;
@@ -53,7 +67,11 @@ impl Left {
                 return Err(ScopedCollectionOutcome::Cancelled(stop));
             }
             _ if self.ended(member) => return Ok(false),
-            MembershipOutcome::AbsentAtLeaf if member.original.still_the_same() => {
+            // A group that is gone has no members, so this one was moved out.
+            MembershipOutcome::AbsentAtLeaf
+            | MembershipOutcome::Unknown(CgroupIncomplete::RemovedDirectory)
+                if member.original.still_the_same() =>
+            {
                 self.moved.insert(member.original.pid());
                 return Ok(false);
             }
@@ -69,12 +87,15 @@ impl Left {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.ended.is_empty() && self.moved.is_empty()
+        self.counts() == LeftCounts::default()
     }
 
-    /// How many ended, and how many were moved.
-    pub(super) fn counts(&self) -> (usize, usize) {
-        (self.ended.len(), self.moved.len())
+    pub(super) fn counts(&self) -> LeftCounts {
+        LeftCounts {
+            ended: self.ended.len(),
+            moved: self.moved.len(),
+            groups: self.groups,
+        }
     }
 }
 

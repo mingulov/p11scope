@@ -44,6 +44,7 @@ pub(crate) fn collect_with(
         CandidateBatch {
             candidates: BTreeMap::new(),
             outcome: work.stopped().unwrap(),
+            removed: 0,
             work: Default::default(),
         }
     };
@@ -88,6 +89,7 @@ pub(crate) fn collect_with(
     let mut pinned = BTreeMap::new();
     let mut requests = BTreeMap::new();
     let mut left = left::Left::default();
+    left.groups(candidates.removed);
     for (index, (pid, locator)) in candidates.candidates.into_iter().enumerate() {
         if !work.charge(6) {
             break;

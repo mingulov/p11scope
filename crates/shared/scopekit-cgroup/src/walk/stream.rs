@@ -128,8 +128,9 @@ impl MemberStream {
                     libc::read(self.file.as_raw_fd(), self.buffer.as_mut_ptr().cast(), len)
                 };
                 if amount < 0 {
+                    let why = unreadable(&self.file);
                     checkpoint(context.control)?;
-                    return Err(incomplete(CgroupIncomplete::UnreadableMembership));
+                    return Err(why);
                 }
                 self.available = amount as usize;
                 self.cursor = 0;
@@ -216,8 +217,16 @@ pub(crate) fn open_relative(
         )
     };
     if fd < 0 {
+        // Only this answer says that it is gone. The root itself is never
+        // looked up by a name, so of it this proves nothing.
+        let removed = std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT)
+            && !relative.as_os_str().is_empty();
         checkpoint(control)?;
-        return Err(incomplete(CgroupIncomplete::UnreadableDirectory));
+        return Err(incomplete(if removed {
+            CgroupIncomplete::RemovedDirectory
+        } else {
+            CgroupIncomplete::UnreadableDirectory
+        }));
     }
     // SAFETY: a successful openat2 returned a new, owned descriptor.
     let directory = unsafe { File::from_raw_fd(fd as _) };
@@ -266,10 +275,55 @@ pub(crate) fn validate(
         .metadata()
         .map_err(|_| incomplete(CgroupIncomplete::ReplacedDirectory))?;
     checkpoint(control)?;
+    // Another group has the name by now, so the known one is gone.
     if (metadata.dev(), metadata.ino()) != member.key() {
-        return Err(incomplete(CgroupIncomplete::ReplacedDirectory));
+        return Err(incomplete(CgroupIncomplete::RemovedDirectory));
     }
     Ok(())
+}
+
+/// What to say of a group that could not be read because of `issue`: that it
+/// was removed if this is proven, else the issue.
+pub(crate) fn removed_or(
+    issue: CollectionOutcome,
+    root: &File,
+    member: &MemberLocator,
+    budget: &mut CgroupWalkBudget,
+    control: &CollectionControl,
+    live_fds: usize,
+) -> CollectionOutcome {
+    match validate(root, member, budget, control, live_fds) {
+        Ok(()) => issue,
+        Err(outcome) if outcome == incomplete(CgroupIncomplete::ReplacedDirectory) => issue,
+        Err(outcome) => outcome,
+    }
+}
+
+/// Whether an error of the member list proves that the group is on its way
+/// out: a cgroup has the list from its first moment, and its removal takes the
+/// list away some moments before the directory.
+fn being_removed(error: &std::io::Error, on_cgroup2: bool) -> bool {
+    on_cgroup2 && matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENODEV))
+}
+
+fn on_cgroup2(file: &File) -> bool {
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: fstatfs fills the structure on success; the descriptor is owned.
+    unsafe {
+        libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) == 0
+            && stat.assume_init().f_type == libc::CGROUP2_SUPER_MAGIC
+    }
+}
+
+/// What a failed open or read of a member list, of a file on `file`'s file
+/// system, says. Asks for the last OS error first.
+fn unreadable(file: &File) -> CollectionOutcome {
+    let error = std::io::Error::last_os_error();
+    incomplete(if being_removed(&error, on_cgroup2(file)) {
+        CgroupIncomplete::RemovedDirectory
+    } else {
+        CgroupIncomplete::UnreadableMembership
+    })
 }
 
 pub(crate) fn open_members(
@@ -296,8 +350,9 @@ pub(crate) fn open_members(
         )
     };
     if fd < 0 {
+        let why = unreadable(directory);
         checkpoint(control)?;
-        return Err(incomplete(CgroupIncomplete::UnreadableMembership));
+        return Err(why);
     }
     // SAFETY: successful openat2 returned a new owned descriptor.
     let file = unsafe { File::from_raw_fd(fd as _) };
@@ -317,6 +372,26 @@ pub(crate) fn open_members(
 mod tests {
     use super::super::limits::CgroupWalkLimits;
     use super::*;
+
+    #[test]
+    fn only_a_missing_list_on_the_cgroup_file_system_says_removed() {
+        let error = std::io::Error::from_raw_os_error;
+        for (code, removed) in [
+            (libc::ENOENT, true),
+            (libc::ENODEV, true),
+            (libc::EACCES, false),
+            (libc::EOPNOTSUPP, false),
+            (libc::EMFILE, false),
+        ] {
+            assert_eq!(being_removed(&error(code), true), removed, "{code}");
+            assert!(!being_removed(&error(code), false), "{code}");
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert!(!on_cgroup2(&File::open(temp.path()).expect("open")));
+        if let Ok(root) = File::open("/sys/fs/cgroup/cgroup.controllers") {
+            assert!(on_cgroup2(&root));
+        }
+    }
 
     #[test]
     fn open_relative_refuses_symlink_components() {

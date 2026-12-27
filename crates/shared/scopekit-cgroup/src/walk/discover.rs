@@ -10,7 +10,8 @@ use super::outcome::{
     CandidateBatch, CgroupIncomplete, CollectionOutcome, MemberLocator, checkpoint, incomplete,
 };
 use super::stream::{
-    CHUNK, MemberStream, ReadContext, Record, locator, open_members, open_relative, validate,
+    CHUNK, MemberStream, ReadContext, Record, locator, open_members, open_relative, removed_or,
+    validate,
 };
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -82,6 +83,7 @@ pub fn next_candidates(
     quota: CandidateQuota,
 ) -> CandidateBatch {
     let mut candidates = BTreeMap::new();
+    let mut removed = 0;
     let previous = budget.slice_end();
     let end = budget.used.units.saturating_add(quota.work_units);
     budget.set_slice_end(Some(previous.map_or(end, |old| old.min(end))));
@@ -92,6 +94,7 @@ pub fn next_candidates(
         control,
         quota.candidates,
         &mut candidates,
+        &mut removed,
     )
     .unwrap_or_else(|outcome| outcome);
     budget.set_slice_end(previous);
@@ -99,8 +102,42 @@ pub fn next_candidates(
     CandidateBatch {
         candidates,
         outcome,
+        removed,
         work: budget.used,
     }
+}
+
+/// What a group that cannot be read costs the walk: nothing but itself when it
+/// was removed; else the walk goes on, but names the reason. `true`: the group
+/// itself is lost, and not only its member list. `Err`: the walk ends here.
+/// A watched cgroup that goes away itself leaves nothing to say of its members.
+fn lost(
+    outcome: CollectionOutcome,
+    member: Option<&MemberLocator>,
+    reason: &mut Option<CgroupIncomplete>,
+    removed: &mut usize,
+) -> Result<bool, CollectionOutcome> {
+    let CollectionOutcome::Incomplete(issue) = outcome else {
+        return Err(outcome);
+    };
+    match issue {
+        CgroupIncomplete::RemovedDirectory if member.is_some_and(|member| member.bytes() == 0) => {
+            reason.get_or_insert(CgroupIncomplete::UnreadableDirectory);
+        }
+        CgroupIncomplete::RemovedDirectory => *removed += 1,
+        CgroupIncomplete::ReplacedDirectory => {
+            reason.get_or_insert(issue);
+        }
+        CgroupIncomplete::UnreadableDirectory
+        | CgroupIncomplete::UnreadableMembership
+        | CgroupIncomplete::UnsupportedMembership
+        | CgroupIncomplete::ChangedMembership => {
+            reason.get_or_insert(issue);
+            return Ok(false);
+        }
+        _ => return Err(outcome),
+    }
+    Ok(true)
 }
 
 fn walk_inner(
@@ -110,6 +147,7 @@ fn walk_inner(
     control: &CollectionControl,
     quota: usize,
     candidates: &mut BTreeMap<u32, MemberLocator>,
+    removed: &mut usize,
 ) -> Result<CollectionOutcome, CollectionOutcome> {
     checkpoint(control)?;
     let mut reason = None;
@@ -143,27 +181,34 @@ fn walk_inner(
         let live_fds = state.fd_count() + 1;
         let frame = state.frames.last_mut().expect("nonempty");
         if let Err(outcome) = validate(root, &frame.locator, budget, control, live_fds) {
-            if outcome == incomplete(CgroupIncomplete::ReplacedDirectory) {
-                reason.get_or_insert(CgroupIncomplete::ReplacedDirectory);
-                state.pop();
-                continue;
-            }
-            return Err(outcome);
+            lost(outcome, Some(&frame.locator), &mut reason, removed)?;
+            state.pop();
+            continue;
         }
         if !frame.members_done {
             let stream_live = if frame.stream.is_none() {
                 let (file, stamp) = match open_members(&frame.directory, budget, control, live_fds)
                 {
                     Ok(opened) => opened,
-                    Err(CollectionOutcome::Incomplete(
-                        issue @ (CgroupIncomplete::UnreadableMembership
-                        | CgroupIncomplete::UnsupportedMembership),
-                    )) => {
-                        reason.get_or_insert(issue);
+                    Err(
+                        issue @ CollectionOutcome::Incomplete(
+                            CgroupIncomplete::UnreadableMembership
+                            | CgroupIncomplete::UnsupportedMembership,
+                        ),
+                    ) => {
+                        let locator = &frame.locator;
+                        let why = removed_or(issue, root, locator, budget, control, live_fds);
                         frame.members_done = true;
+                        if lost(why, Some(locator), &mut reason, removed)? {
+                            state.pop();
+                        }
                         continue;
                     }
-                    Err(outcome) => return Err(outcome),
+                    Err(outcome) => {
+                        lost(outcome, Some(&frame.locator), &mut reason, removed)?;
+                        state.pop();
+                        continue;
+                    }
                 };
                 frame.stream = Some(MemberStream::new(file, stamp));
                 live_fds + 1
@@ -211,22 +256,27 @@ fn walk_inner(
                     frame.members_done = true;
                     continue;
                 }
-                Err(CollectionOutcome::Incomplete(
-                    issue @ (CgroupIncomplete::UnreadableMembership
-                    | CgroupIncomplete::UnsupportedMembership
-                    | CgroupIncomplete::ChangedMembership),
-                )) => {
-                    reason.get_or_insert(issue);
+                Err(
+                    issue @ CollectionOutcome::Incomplete(
+                        CgroupIncomplete::UnreadableMembership
+                        | CgroupIncomplete::UnsupportedMembership
+                        | CgroupIncomplete::ChangedMembership,
+                    ),
+                ) => {
+                    let locator = &frame.locator;
+                    let why = removed_or(issue, root, locator, budget, control, stream_live);
                     frame.stream = None;
                     frame.members_done = true;
+                    if lost(why, Some(locator), &mut reason, removed)? {
+                        state.pop();
+                    }
                     continue;
                 }
-                Err(CollectionOutcome::Incomplete(CgroupIncomplete::ReplacedDirectory)) => {
-                    reason.get_or_insert(CgroupIncomplete::ReplacedDirectory);
+                Err(outcome) => {
+                    lost(outcome, Some(&frame.locator), &mut reason, removed)?;
                     state.pop();
                     continue;
                 }
-                Err(outcome) => return Err(outcome),
             }
         }
         budget.charge_work(control, 1)?;
@@ -245,19 +295,17 @@ fn walk_inner(
                 frame.cursor = 0;
             }
             checkpoint(control)?;
-            if amount < 0 {
-                reason.get_or_insert(CgroupIncomplete::UnreadableDirectory);
+            let read = if amount < 0 {
+                let issue = incomplete(CgroupIncomplete::UnreadableDirectory);
+                let locator = &frame.locator;
+                Err(removed_or(issue, root, locator, budget, control, live_fds))
+            } else {
+                validate(root, &frame.locator, budget, control, live_fds)
+            };
+            if let Err(outcome) = read {
+                lost(outcome, Some(&frame.locator), &mut reason, removed)?;
                 state.pop();
                 continue;
-            }
-            match validate(root, &frame.locator, budget, control, live_fds) {
-                Ok(()) => {}
-                Err(CollectionOutcome::Incomplete(CgroupIncomplete::ReplacedDirectory)) => {
-                    reason.get_or_insert(CgroupIncomplete::ReplacedDirectory);
-                    state.pop();
-                    continue;
-                }
-                Err(outcome) => return Err(outcome),
             }
             if amount == 0 {
                 state.pop();
@@ -351,18 +399,18 @@ fn walk_inner(
             Ok(directory) => {
                 let member = locator(&directory, path, budget, control)?;
                 frame.cursor += length;
+                // Another group may have the name since the directory was
+                // read: a service that starts again. It is walked as well.
                 if member.key() != (key.0, inode) {
-                    reason.get_or_insert(CgroupIncomplete::ReplacedDirectory);
-                    continue;
+                    *removed += 1;
                 }
                 state.path_bytes += member.bytes();
                 state.frames.push(WalkFrame::new(directory, member));
             }
-            Err(CollectionOutcome::Incomplete(CgroupIncomplete::UnreadableDirectory)) => {
-                reason.get_or_insert(CgroupIncomplete::UnreadableDirectory);
+            Err(outcome) => {
+                lost(outcome, None, &mut reason, removed)?;
                 frame.cursor += length;
             }
-            Err(outcome) => return Err(outcome),
         }
     }
     checkpoint(control)?;
@@ -374,4 +422,26 @@ fn walk_inner(
         },
         incomplete,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_group_below_the_watched_one_may_go_away() {
+        let gone = incomplete(CgroupIncomplete::RemovedDirectory);
+        for (path, removed_groups, said) in [
+            ("leaf", 1, None),
+            ("", 0, Some(CgroupIncomplete::UnreadableDirectory)),
+        ] {
+            let member = MemberLocator::from_parts(PathBuf::from(path), 1, 2);
+            let (mut reason, mut removed) = (None, 0);
+            assert_eq!(
+                lost(gone, Some(&member), &mut reason, &mut removed),
+                Ok(true)
+            );
+            assert_eq!((removed, reason), (removed_groups, said), "{path:?}");
+        }
+    }
 }

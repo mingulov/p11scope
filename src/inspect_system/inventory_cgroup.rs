@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 mod catalog;
 mod left;
+pub(crate) use left::LeftCounts;
 mod parts;
 mod scoped_collect;
 pub(crate) use parts::CgroupParts;
@@ -474,9 +475,8 @@ impl CgroupCollection {
     pub(crate) fn round_ends(&self) -> bool {
         self.turn.round_ends
     }
-    /// How many members ended while the pass looked at them, and how many
-    /// were moved.
-    pub(crate) fn left(&self) -> (usize, usize) {
+    /// How many members went away while the pass looked at them.
+    pub(crate) fn left(&self) -> LeftCounts {
         self.left.counts()
     }
     /// The pass has nothing more to say about this member.

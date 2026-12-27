@@ -144,7 +144,9 @@ impl CgroupCollection {
                 // Without its directory nothing proves that this one is here.
                 // The others have their own answers, so only it is lost.
                 MembershipOutcome::AbsentAtLeaf
-                | MembershipOutcome::Unknown(CgroupIncomplete::ReplacedDirectory) => {
+                | MembershipOutcome::Unknown(
+                    CgroupIncomplete::ReplacedDirectory | CgroupIncomplete::RemovedDirectory,
+                ) => {
                     self.turn.gone.insert(pid);
                     continue;
                 }

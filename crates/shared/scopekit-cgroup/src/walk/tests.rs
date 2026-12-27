@@ -328,7 +328,7 @@ fn replaced_resumed_directory_does_not_supply_stale_members() {
             &mut budget,
             &CollectionControl::new(None)
         ),
-        MembershipOutcome::Unknown(CgroupIncomplete::ReplacedDirectory)
+        MembershipOutcome::Unknown(CgroupIncomplete::RemovedDirectory)
     );
 }
 #[test]
@@ -922,3 +922,5 @@ fn each_injected_cap_is_explicit_and_fd_peak_is_bounded() {
         assert!(result.work.peak_open_fds <= fd_cap);
     }
 }
+
+mod removed;

@@ -133,6 +133,7 @@ fn a_library_is_shown_by_every_pass_also_after_its_holder_ended() {
 
 #[test]
 fn programs_that_went_away_are_counted_in_a_row_for_each_way() {
+    use crate::inspect_system::inventory_cgroup::LeftCounts;
     let mut scene = OwnCopies::new(1);
     scene.scan_limit = 32;
     let reasons = |scene: &OwnCopies| -> Vec<String> {
@@ -154,9 +155,14 @@ fn programs_that_went_away_are_counted_in_a_row_for_each_way() {
         scene.apply(collection);
         assert_eq!(reasons(&scene).len(), rows);
     }
+    for _ in 0..2 {
+        (scene.coordinator.cgroup_pass).count_left(LeftCounts { groups: 2, ..Default::default() });
+    }
     let told = reasons(&scene);
+    assert_eq!(told.len(), 3);
     assert!(told[0].starts_with("2 program(s) ended"), "{told:?}");
     assert!(told[1].starts_with("1 program(s) were moved"), "{told:?}");
+    assert!(told[2].starts_with("4 cgroup(s) were removed"), "{told:?}");
     let failed = |gap: &RegistryGap| gap.subject == "cgroup scope transaction incomplete";
     assert!(!scene.coordinator.registry.gaps().iter().any(failed));
 }

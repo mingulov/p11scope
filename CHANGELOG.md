@@ -171,6 +171,10 @@ versioned separately and are opaque, exact dispatch keys.
   from all other programs. Now it costs only itself, and the report counts such
   programs. The report also no longer says that no complete walk of a large
   group followed when one did.
+- `inventory --cgroup --key-operations`: a cgroup inside the watched one that
+  was removed while p11scope read the groups, as container runtimes and systemd
+  do for each short job, could take the keys from all programs until a later
+  pass. Now it costs only itself, and the report counts such groups.
 - `inventory --cgroup --key-operations` began to track a program only some
   passes after its first call, and often showed no keys for a program that was
   already running. It now begins at the first call, as with `--system`.

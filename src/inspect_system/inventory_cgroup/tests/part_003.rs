@@ -95,7 +95,11 @@ fn a_member_that_goes_away_at_any_step_of_a_pass_costs_only_itself() {
                 );
                 assert_eq!(
                     collection.left(),
-                    if how == "moved" { (0, 1) } else { (1, 0) },
+                    if how == "moved" {
+                        LeftCounts { moved: 1, ..Default::default() }
+                    } else {
+                        LeftCounts { ended: 1, ..Default::default() }
+                    },
                     "{at}"
                 );
                 assert!(
@@ -148,7 +152,7 @@ fn only_a_proof_says_that_a_member_has_ended() {
                 }
             }
             let at = format!("{step}, proven {proven}");
-            assert_eq!(collection.left(), (usize::from(proven), 0), "{at}");
+            assert_eq!(collection.left(), LeftCounts { ended: usize::from(proven), ..Default::default() }, "{at}");
             assert_eq!(collection.proves_its_share(), proven, "{at}");
             assert!(collection.permit(pid).is_none(), "{at}");
         }
@@ -190,4 +194,43 @@ fn a_program_that_goes_on_without_its_main_thread_has_not_ended() {
     child.wait().unwrap();
     assert_eq!(runs, [false, false]);
     assert!(left::number_has_ended(pid, start));
+}
+
+/// A group beside the program is removed at any moment of the walk.
+#[test]
+fn a_group_removed_during_the_walk_does_not_fail_the_pass() {
+    use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
+    use std::time::{Duration, Instant};
+    let child = OwnedStoppedChild::new();
+    let pid = child.id();
+    let mut met = 0;
+    for step in 0..60 {
+        let (fixture, root) = fixture(pid);
+        let leaf = fixture.path().join("leaf");
+        std::fs::create_dir(&leaf).unwrap();
+        std::fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let (now, checks) = (Instant::now(), std::sync::atomic::AtomicUsize::new(0));
+        let mut request = request(root);
+        request.control = CollectionControl::with_clock(Some(now + Duration::from_secs(1)), move || {
+            if checks.fetch_add(1, Ordering::Relaxed) == step {
+                std::fs::remove_dir_all(&leaf).unwrap();
+            }
+            now
+        });
+        let mut collection =
+            collect_with(request, &[], &HookRegistry::default(), policy(), &mut |_| {});
+        sampled(&mut collection, pid);
+        let groups = collection.left().groups;
+        assert!(collection.permit(pid).is_some(), "at check {step}");
+        assert!(collection.whole_scope(), "at check {step}");
+        // It is told, and such a pass is not called complete.
+        let expected = if groups == 0 {
+            ScopedCollectionOutcome::Complete
+        } else {
+            ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft)
+        };
+        assert_eq!(collection.outcome(), expected, "at check {step}");
+        met += groups;
+    }
+    assert!(met >= 3, "only {met} walks met the removal");
 }

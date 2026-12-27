@@ -79,12 +79,13 @@ fn refusal_debug_forms_are_exact_and_path_free() {
         CgroupIncomplete::UnreadableMembership,
         CgroupIncomplete::UnreadableDirectory,
         CgroupIncomplete::ReplacedDirectory,
+        CgroupIncomplete::RemovedDirectory,
         CgroupIncomplete::UnsupportedMembership,
         CgroupIncomplete::ChangedMembership,
         CgroupIncomplete::Continuation,
         CgroupIncomplete::DiscoverySlice,
     ];
-    assert_eq!(incompletes.len(), 16, "every CgroupIncomplete variant");
+    assert_eq!(incompletes.len(), 17, "every CgroupIncomplete variant");
     for reason in incompletes {
         let debug = format!("{reason:?}");
         assert!(!debug.contains('/') && !debug.chars().any(|c| c.is_ascii_digit()));

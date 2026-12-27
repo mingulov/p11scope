@@ -4484,7 +4484,8 @@ a silent drop.
   check, costs only itself: the calls of a program that was gone before a pass
   had finished with it may be missing. A program that was moved to another
   place inside the cgroup keeps its calls, but its keys may be missing from
-  then on. When a program replaces itself with another one (`exec`) during a
+  then on. A cgroup inside that is removed while a pass reads it costs only
+  itself too: a program that was only there may be missing. When a program replaces itself with another one (`exec`) during a
   pass, that pass still proves nothing about the others either: their keys
   end, and calls until a later pass show no key. The same holds for every pass
   over a cgroup with some thousand groups inside, which has no room left to
@@ -4492,7 +4493,8 @@ a silent drop.
 - Kernels/conditions: all.
 - Disclosure: a gap names the size of the cgroup and how far the first round
   of passes is; `cgroup programs that went away` counts the programs that
-  ended and those that were moved while a pass looked at them; `cgroup scope
+  ended, those that were moved and the cgroups that were removed while a pass
+  looked at them; `cgroup scope
   transaction incomplete` names a pass that failed; and a gap counts the calls
   without a proven provider load.
 - Workaround: none.

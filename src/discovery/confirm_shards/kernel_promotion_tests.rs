@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/confirm_shards.rs
 
-use super::{AcceptedKind, SegmentProof, attribute_unselected_with_segment_proof};
+use super::{AcceptedKind, SegmentProof, ShardableIo, SweepAttribution};
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::identity::{ExaminedObject, PinnedObjectId};
 use crate::discovery::kernel_identity::{ProofDecision, RunFailure};
@@ -442,4 +442,42 @@ fn immediate_promotion_with_hook_charges_prepare_prove_finish_on_the_pin() {
         detail.contains(&format!("inode {LIBC}")),
         "the loss must name the stale libc key, not the provider: {detail}"
     );
+}
+
+/// The sweep over a kernel proof with no private witness, so a refused
+/// overlay key keeps its named loss. The product always runs a witness.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attribute_unselected_with_segment_proof<Io, F>(
+    sweep: &[(u32, Vec<MapEntry>)],
+    unavailable: &BTreeSet<u32>,
+    selected: &BTreeSet<u32>,
+    index: &KnownKeyIndex,
+    budget: &mut CaptureWorkBudget,
+    policy: SegmentPolicy,
+    owner: &ReservationOwner,
+    threads: usize,
+    make_io: &F,
+    hook: &mut impl SegmentProof,
+) -> SweepAttribution
+where
+    Io: ShardableIo,
+    Io::Pin: Send,
+    F: Fn() -> Io + Sync,
+{
+    super::attribute_optional::attribute_unselected_with_optional_proof(
+        sweep,
+        unavailable,
+        selected,
+        index,
+        budget,
+        policy,
+        owner,
+        threads,
+        make_io,
+        Some(hook),
+        None,
+        0,
+        0,
+    )
+    .0
 }

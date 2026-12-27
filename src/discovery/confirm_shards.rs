@@ -58,3 +58,5 @@ mod tests;
 /// the scripted hook and fd-backed pins stay with the driver fix.
 #[cfg(test)]
 mod kernel_promotion_tests;
+#[cfg(test)]
+pub(crate) use self::kernel_promotion_tests::attribute_unselected_with_segment_proof;

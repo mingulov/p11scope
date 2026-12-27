@@ -6,45 +6,6 @@
 
 use super::*;
 
-/// Same fixed policy for serial and parallel executors. Production supplies
-/// one census/owner; tests inject H and range quotas without changing rlimits.
-#[allow(dead_code)] // Dormant until D3d explicitly activates this entry.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn attribute_unselected_with_segment_proof<Io, F>(
-    sweep: &[(u32, Vec<MapEntry>)],
-    unavailable: &BTreeSet<u32>,
-    selected: &BTreeSet<u32>,
-    index: &KnownKeyIndex,
-    budget: &mut CaptureWorkBudget,
-    policy: SegmentPolicy,
-    owner: &ReservationOwner,
-    threads: usize,
-    make_io: &F,
-    hook: &mut impl SegmentProof,
-) -> SweepAttribution
-where
-    Io: ShardableIo,
-    Io::Pin: Send,
-    F: Fn() -> Io + Sync,
-{
-    attribute_unselected_with_optional_proof(
-        sweep,
-        unavailable,
-        selected,
-        index,
-        budget,
-        policy,
-        owner,
-        threads,
-        make_io,
-        Some(hook),
-        None,
-        0,
-        0,
-    )
-    .0
-}
-
 /// Kernel sweep with an optional private witness for overlay refusals
 /// with no sweep route (live capture watched providers). `None` keeps
 /// today's named loss; `Some` proves each refused overlay key through

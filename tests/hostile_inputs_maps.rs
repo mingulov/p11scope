@@ -138,7 +138,7 @@ fn address_and_offset_extremes_never_overflow() {
         ("10-20-30", "0", "00:00", "0", false),               // doubled dash
         ("zz-1000", "0", "00:00", "0", false),
         ("0x10-0x20", "0", "00:00", "0", false), // 0x prefix is not hex
-        ("+10-20", "0", "00:00", "0", true),     // from_str_radix accepts leading '+', value exact
+        ("+10-20", "0", "00:00", "0", false),    // the kernel writes no sign
         ("10 -20", "0", "00:00", "0", false),    // space splits the range field
         ("0-1000", "-1", "00:00", "0", false),
         ("0-1000", "0", "08:01", "18446744073709551616", false), // inode overflow
@@ -170,9 +170,6 @@ fn address_and_offset_extremes_never_overflow() {
             }
         }
     }
-    // The leading-'+' range decodes to its exact value.
-    let entries = parse_maps(b"+10-20 r-xp 0 00:00 0 /lib/x.so\n").unwrap();
-    assert_eq!((entries[0].start, entries[0].end), (16, 32));
     // The maximum accepted values decode exactly.
     let entries = parse_maps(
         b"fffffffffffffffe-ffffffffffffffff r-xp ffffffffffffffff ff:ff 18446744073709551615 /x\n",

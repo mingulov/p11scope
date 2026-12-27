@@ -130,6 +130,7 @@ RUN = [
     ("test_gate0_identity.py", []),
     ("test_gate0_tool_failure.py", []),
     ("test_getter_manifest.py", []),
+    ("test_shared_script_parts.py", []),
     ("test_guest_stage_local.py", []),
     ("test_caller_reasons_overflow_oracle.py", []),
     ("test_discovery_retry_classes_oracle.py", []),

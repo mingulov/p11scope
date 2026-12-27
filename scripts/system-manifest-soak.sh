@@ -211,31 +211,7 @@ if [ "$MODE" = live ] && [ "$IS_ROOT" -eq 0 ]; then
     # test or capture would charge these samples. Run under
     # `flock "$LOCK" $0`. Dry-run takes no lock (nothing privileged runs)
     # and root owns its machine (no lock proof required).
-    python3 -I - "$LOCK" "$$" <<'EOF' || refuse "run under flock $LOCK: no ancestor holds the privileged lock"
-import os, sys
-path, me = sys.argv[1], int(sys.argv[2])
-try:
-    inode = str(os.stat(path).st_ino)
-except OSError:
-    sys.exit(1)
-holders = []
-for line in open("/proc/locks"):
-    fields = line.split()
-    if "->" in fields:
-        continue
-    if (len(fields) >= 6 and fields[1] == "FLOCK" and fields[3] == "WRITE"
-            and fields[5].rsplit(":", 1)[-1] == inode):
-        holders.append(int(fields[4]))
-chain, pid = {me}, me
-while pid > 1:
-    try:
-        status = open(f"/proc/{pid}/status").read()
-    except OSError:
-        break
-    pid = int(next(l.split()[1] for l in status.splitlines() if l.startswith("PPid:")))
-    chain.add(pid)
-sys.exit(0 if any(h in chain for h in holders) else 1)
-EOF
+    privileged_lock_held "$LOCK" || refuse "run under flock $LOCK: no ancestor holds the privileged lock"
 fi
 
 # Best-effort source subject: a dirty tracked tree cannot be attested,

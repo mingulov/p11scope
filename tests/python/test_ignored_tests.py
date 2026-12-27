@@ -143,6 +143,9 @@ INTEGRATION_EXPECTED = [
     "tests/module_only_cli.rs:privileged_profile_system_module_only_exact_counts",
     "tests/module_only_cli.rs:privileged_profile_system_module_only_unlisted_zero_records",
     "tests/module_only_cli.rs:privileged_run_module_only_exact_counts",
+    "tests/stop_while_loading.rs:privileged_profile_stopped_while_loading_ends_cleanly",
+    "tests/stop_while_loading.rs:privileged_profile_counters_stopped_while_loading_ends_cleanly",
+    "tests/stop_while_loading.rs:privileged_run_stopped_while_loading_never_starts_the_command",
 ]
 
 # The revived opt-in groups, pinned literally so a dropped or renamed
@@ -2307,7 +2310,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "COUNTER_BANK_PROOF_TESTS=0",
             "COUNTER_ARTIFACTS_TESTS=2",
             "DISCOVER_BTRFS_SUBVOL_TESTS=1",
-            "INTEGRATION_TESTS=37",
+            "INTEGRATION_TESTS=40",
         ):
             with self.subTest(pin=pin):
                 self.assertIn(pin, result.stdout)
@@ -2487,14 +2490,19 @@ class IgnoredTestsTests(unittest.TestCase):
             write_fake_integration_binary(
                 deps, "trace_pid_target",
                 ["privileged_trace_pid_names_target_on_stderr"])
+            write_fake_integration_binary(
+                deps, "stop_while_loading",
+                ["privileged_profile_stopped_while_loading_ends_cleanly",
+                 "privileged_profile_counters_stopped_while_loading_ends_cleanly",
+                 "privileged_run_stopped_while_loading_never_starts_the_command"])
             result = run_runner("--list-integration", str(deps))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        self.assertIn("integration (37)", result.stdout)
+        self.assertIn("integration (40)", result.stdout)
         for entry in INTEGRATION_EXPECTED:
             self.assertIn(entry, result.stdout)
         self.assertIn("verify: integration curation selects exactly one "
-                      "test per entry (37 entries)", result.stdout)
+                      "test per entry (40 entries)", result.stdout)
 
     def test_integration_list_mode_refuses_zero_selection(self):
         # The inventory_identity binary below is missing one of its two

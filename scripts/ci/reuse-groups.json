@@ -370,6 +370,7 @@
       "tests/python/test_openssl_pkcs11_cells.py",
       "tests/python/test_browser_cells.py",
       "tests/trace_pid_target.rs",
+      "tests/stop_while_loading.rs",
       "tests/identity_iter_standalone.rs",
       "tests/identity_iter_standalone/**",
       "tests/exec_task_continuity.rs",

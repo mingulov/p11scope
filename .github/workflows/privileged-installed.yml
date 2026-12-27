@@ -724,6 +724,9 @@ jobs:
           failed=0
           for cell in \
               trace_pid_target:privileged_trace_pid_names_target_on_stderr \
+              stop_while_loading:privileged_profile_stopped_while_loading_ends_cleanly \
+              stop_while_loading:privileged_profile_counters_stopped_while_loading_ends_cleanly \
+              stop_while_loading:privileged_run_stopped_while_loading_never_starts_the_command \
               identity_iter_standalone:identity_loader_strict_gate_requires_btf_and_both_programs \
               identity_iter_standalone:none_btf_load_never_verifies_programs \
               exec_task_continuity:exec_task_core_shapes_kernel_load_without_attachment \

@@ -49,7 +49,7 @@ pub(crate) struct KeyOperationEmitter {
     pub(super) deferred_total: u64,
     pub(super) carried_bytes: u64,
     pub(super) largest_line: u64,
-    pub(super) keys: (std::hash::RandomState, std::hash::RandomState),
+    pub(super) keys: DigestKeys,
 }
 
 impl Default for KeyOperationEmitter {
@@ -71,7 +71,7 @@ impl KeyOperationEmitter {
             deferred_total: 0,
             carried_bytes: 0,
             largest_line: 0,
-            keys: (std::hash::RandomState::new(), std::hash::RandomState::new()),
+            keys: DigestKeys::default(),
         }
     }
 
@@ -107,11 +107,7 @@ impl KeyOperationEmitter {
     /// bucket (both are implied by the tracking key and travel in
     /// the event for ordering).
     pub(super) fn digest(&self, payload: &serde_json::Value) -> (u64, u64) {
-        let bytes = payload["row"].to_string();
-        (
-            self.keys.0.hash_one(bytes.as_bytes()),
-            self.keys.1.hash_one(bytes.as_bytes()),
-        )
+        self.keys.digest(&payload["row"])
     }
 
     /// Whether the stream still carries this exact payload: same

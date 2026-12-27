@@ -102,6 +102,20 @@ pub(crate) struct EdgeSweep {
     pub dumped: bool,
 }
 
+/// The keys of one emitter's 128-bit payload digests, new for every stream.
+#[derive(Debug, Default)]
+pub(super) struct DigestKeys(std::hash::RandomState, std::hash::RandomState);
+
+impl DigestKeys {
+    pub(super) fn digest(&self, payload: &serde_json::Value) -> (u64, u64) {
+        let bytes = payload.to_string();
+        (
+            self.0.hash_one(bytes.as_bytes()),
+            self.1.hash_one(bytes.as_bytes()),
+        )
+    }
+}
+
 /// The single place `edge_observed` records are written (DR-C5-EDGE).
 /// **Every emitter that appends edge records (the per-pass emitter, the
 /// stop-time emitter, the final sweep before `ended`, the snapshot sync
@@ -144,7 +158,7 @@ pub(crate) struct EdgeEmitter {
     pub(super) carried_bytes: u64,
     /// The largest edge record line written so far.
     pub(super) largest_line: u64,
-    pub(super) keys: (std::hash::RandomState, std::hash::RandomState),
+    pub(super) keys: DigestKeys,
 }
 
 impl Default for EdgeEmitter {
@@ -167,7 +181,7 @@ impl EdgeEmitter {
             per_pass,
             carried_bytes: 0,
             largest_line: 0,
-            keys: (std::hash::RandomState::new(), std::hash::RandomState::new()),
+            keys: DigestKeys::default(),
         }
     }
 
@@ -211,10 +225,9 @@ impl EdgeEmitter {
     ) -> bool {
         let key = (caller, module);
         !self.queued.contains(&key)
-            && self
-                .digests
-                .get(&key)
-                .is_some_and(|digest| digest.exact == self.digest(&edge_payload(edge, identities)))
+            && self.digests.get(&key).is_some_and(|digest| {
+                digest.exact == self.keys.digest(&edge_payload(edge, identities))
+            })
     }
 
     /// Drop a folded edge's digest and queued keys: its rows left the
@@ -253,14 +266,6 @@ impl EdgeEmitter {
         Ok(emitted)
     }
 
-    pub(super) fn digest(&self, payload: &serde_json::Value) -> (u64, u64) {
-        let bytes = payload.to_string();
-        (
-            self.keys.0.hash_one(bytes.as_bytes()),
-            self.keys.1.hash_one(bytes.as_bytes()),
-        )
-    }
-
     /// Whether one contiguous copy of every tracked edge's record, plus
     /// a tail of at most [`DUMP_TAIL_RESERVE`] bytes, is guaranteed to
     /// survive retention (the mid-run refresh condition).
@@ -271,12 +276,12 @@ impl EdgeEmitter {
     /// [`EdgeEmitter::fits`] for a known tail of `tail` bytes (the sweep's
     /// dump, followed by `reserve(tail)` and then only that tail).
     pub(super) fn fits_with_tail(&self, writer: &EventWriter, tail: u64) -> bool {
-        let slack = DUMP_LINE_SLACK.saturating_mul(self.digests.len() as u64);
-        let dump = self
-            .carried_bytes
-            .saturating_add(slack)
-            .saturating_add(tail);
-        dump <= writer.contiguous_capacity(self.largest_line.saturating_add(DUMP_LINE_SLACK))
+        writer.dump_fits(
+            self.digests.len(),
+            self.carried_bytes,
+            self.largest_line,
+            tail,
+        )
     }
 
     /// Whether `key`'s last record is gone from disk.
@@ -309,8 +314,8 @@ impl EdgeEmitter {
         limit: usize,
         at_ns: u64,
     ) -> Result<(), String> {
-        let exact = self.digest(&payload);
-        let identity = self.digest(&payload["identity_context"]);
+        let exact = self.keys.digest(&payload);
+        let identity = self.keys.digest(&payload["identity_context"]);
         let bytes = writer.append_sized("edge_observed", payload, at_ns)?;
         self.largest_line = self.largest_line.max(bytes);
         let key = (edge.caller, edge.module);
@@ -355,7 +360,7 @@ impl EdgeEmitter {
                 None => true,
                 Some(digest) => {
                     digest.class != EdgeClass::of(edge)
-                        || digest.identity != self.digest(&identities.edge_context(edge))
+                        || digest.identity != self.keys.digest(&identities.edge_context(edge))
                         || (refresh && digest.generation < writer.oldest_generation())
                         || Self::count_due(digest, edge, at_ns)
                 }
@@ -381,7 +386,7 @@ impl EdgeEmitter {
             if self.digests.get(&key).is_some_and(|digest| {
                 digest.class == EdgeClass::of(edge)
                     && edge.entry_count == digest.emitted_count
-                    && digest.identity == self.digest(&identities.edge_context(edge))
+                    && digest.identity == self.keys.digest(&identities.edge_context(edge))
             }) && !self.evicted(&key, writer)
             {
                 continue;
@@ -422,7 +427,7 @@ impl EdgeEmitter {
             let key = (edge.caller, edge.module);
             let payload = edge_payload(edge, identities);
             let carried = self.digests.get(&key).is_some_and(|digest| {
-                digest.exact == self.digest(&payload)
+                digest.exact == self.keys.digest(&payload)
                     && digest.generation >= writer.oldest_generation()
             });
             if carried {

@@ -298,6 +298,21 @@ impl EventWriter {
         (self.max_files as u64 - 1).saturating_mul(per_file)
     }
 
+    /// Whether one contiguous copy of `records` last records, `carried_bytes`
+    /// together and none longer than `largest_line`, plus a tail of `tail`
+    /// bytes, is guaranteed to survive retention.
+    pub(super) fn dump_fits(
+        &self,
+        records: usize,
+        carried_bytes: u64,
+        largest_line: u64,
+        tail: u64,
+    ) -> bool {
+        let slack = DUMP_LINE_SLACK.saturating_mul(records as u64);
+        let dump = carried_bytes.saturating_add(slack).saturating_add(tail);
+        dump <= self.contiguous_capacity(largest_line.saturating_add(DUMP_LINE_SLACK))
+    }
+
     /// Write the terminal `ended` event, flush, and sync the live
     /// file. The stdout sink writes `ended` through the same
     /// shed-with-counters path instead (itself possibly shed) and

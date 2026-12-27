@@ -18,25 +18,19 @@ pub(crate) fn combined_dump_fits(
     writer: &EventWriter,
     tail: u64,
 ) -> bool {
-    let slack = DUMP_LINE_SLACK.saturating_mul(
-        edges
-            .tracked_len()
-            .saturating_add(instances.tracked_len())
-            .saturating_add(key_operations.tracked_len()) as u64,
-    );
-    let dump = edges
+    let rows = edges
+        .tracked_len()
+        .saturating_add(instances.tracked_len())
+        .saturating_add(key_operations.tracked_len());
+    let carried = edges
         .carried_bytes()
         .saturating_add(instances.carried_bytes())
-        .saturating_add(key_operations.carried_bytes())
-        .saturating_add(slack)
-        .saturating_add(tail);
-    dump <= writer.contiguous_capacity(
-        edges
-            .largest_line()
-            .max(instances.largest_line())
-            .max(key_operations.largest_line())
-            .saturating_add(DUMP_LINE_SLACK),
-    )
+        .saturating_add(key_operations.carried_bytes());
+    let largest = edges
+        .largest_line()
+        .max(instances.largest_line())
+        .max(key_operations.largest_line());
+    writer.dump_fits(rows, carried, largest, tail)
 }
 
 /// The exact `ended` payload and its four unretained counts:

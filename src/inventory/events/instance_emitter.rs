@@ -85,7 +85,7 @@ pub(crate) struct InstanceEmitter {
     pub(super) carried_bytes: u64,
     /// The largest instance record line written so far.
     pub(super) largest_line: u64,
-    pub(super) keys: (std::hash::RandomState, std::hash::RandomState),
+    pub(super) keys: DigestKeys,
 }
 
 impl Default for InstanceEmitter {
@@ -108,7 +108,7 @@ impl InstanceEmitter {
             per_pass,
             carried_bytes: 0,
             largest_line: 0,
-            keys: (std::hash::RandomState::new(), std::hash::RandomState::new()),
+            keys: DigestKeys::default(),
         }
     }
 
@@ -149,9 +149,12 @@ impl InstanceEmitter {
             && !self.queued.contains(&(id, InstanceKind::Edge))
             && self.digests.get(&id).is_some_and(|digest| {
                 digest.instance.as_ref().is_some_and(|row| {
-                    row.exact == self.digest(&crate::inventory::instance_json(instance))
+                    row.exact == self.keys.digest(&crate::inventory::instance_json(instance))
                 }) && digest.edge.as_ref().is_some_and(|row| {
-                    row.exact == self.digest(&crate::inventory::instance_semantic_json(edge))
+                    row.exact
+                        == self
+                            .keys
+                            .digest(&crate::inventory::instance_semantic_json(edge))
                 })
             })
     }
@@ -175,24 +178,16 @@ impl InstanceEmitter {
         }
     }
 
-    pub(super) fn digest(&self, payload: &serde_json::Value) -> (u64, u64) {
-        let bytes = payload.to_string();
-        (
-            self.keys.0.hash_one(bytes.as_bytes()),
-            self.keys.1.hash_one(bytes.as_bytes()),
-        )
-    }
-
     /// Whether one contiguous copy of every tracked instance row, plus
     /// a tail of at most [`DUMP_TAIL_RESERVE`] bytes, is guaranteed to
     /// survive retention (the mid-run refresh condition).
     pub(super) fn fits(&self, writer: &EventWriter) -> bool {
-        let slack = DUMP_LINE_SLACK.saturating_mul(self.digests.len() as u64);
-        let dump = self
-            .carried_bytes
-            .saturating_add(slack)
-            .saturating_add(DUMP_TAIL_RESERVE);
-        dump <= writer.contiguous_capacity(self.largest_line.saturating_add(DUMP_LINE_SLACK))
+        writer.dump_fits(
+            self.digests.len(),
+            self.carried_bytes,
+            self.largest_line,
+            DUMP_TAIL_RESERVE,
+        )
     }
 
     /// Mark one row dirty and queue it unless it already waits. A row
@@ -240,7 +235,7 @@ impl InstanceEmitter {
         limit: usize,
         at_ns: u64,
     ) -> Result<(), String> {
-        let exact = self.digest(&payload);
+        let exact = self.keys.digest(&payload);
         let name = match kind {
             InstanceKind::Instance => "instance_observed",
             InstanceKind::Edge => "semantic_edge_observed",
@@ -282,7 +277,7 @@ impl InstanceEmitter {
         refresh: bool,
         limit: usize,
     ) -> bool {
-        let exact = self.digest(payload);
+        let exact = self.keys.digest(payload);
         let due = match self.digests.get(&id) {
             None => true,
             Some(digest) => {
@@ -387,7 +382,7 @@ impl InstanceEmitter {
             let Some(payload) = current else {
                 continue;
             };
-            let exact = self.digest(&payload);
+            let exact = self.keys.digest(&payload);
             if self.digests.get(&id).is_some_and(|digest| {
                 let carried = match kind {
                     InstanceKind::Instance => &digest.instance,
@@ -435,7 +430,7 @@ impl InstanceEmitter {
             let payload = crate::inventory::instance_json(row);
             let carried = self.digests.get(&row.id).is_some_and(|digest| {
                 digest.instance.is_some_and(|carried| {
-                    carried.exact == self.digest(&payload)
+                    carried.exact == self.keys.digest(&payload)
                         && carried.generation >= writer.oldest_generation()
                 })
             });
@@ -456,7 +451,7 @@ impl InstanceEmitter {
             let payload = crate::inventory::instance_semantic_json(row);
             let carried = self.digests.get(&row.instance).is_some_and(|digest| {
                 digest.edge.is_some_and(|carried| {
-                    carried.exact == self.digest(&payload)
+                    carried.exact == self.keys.digest(&payload)
                         && carried.generation >= writer.oldest_generation()
                 })
             });

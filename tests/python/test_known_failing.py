@@ -80,6 +80,23 @@ def result_doc(entries=(), runner="python-suite", host="github", complete=True, 
     }
 
 
+CONVERTER = ROOT / "scripts/ci/privileged-lib-results.py"
+
+
+def copy_scripts(root, *names):
+    """Put these checked-in scripts at the same place under ``root/scripts``."""
+    for name in names:
+        target = Path(root) / "scripts" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts" / name, target)
+
+
+def run_converter(selection, verdicts, output, host="github", converter=CONVERTER):
+    return subprocess.run([sys.executable, "-I", str(converter), str(selection),
+                           str(verdicts), str(output), host],
+                          capture_output=True, text=True)
+
+
 class Fixture:
     def __init__(self, test_case):
         self.temp = tempfile.TemporaryDirectory(prefix="known-failing-test-")
@@ -114,10 +131,19 @@ class Fixture:
             "-->\n" + headings,
             encoding="utf-8")
 
-    def release_doc(self):
-        path = self.root / "docs/releases/v0.7.2.md"
+    def sample(self, rows):
+        """KI-01, the two-test sample suite and these known-failing rows."""
+        self.registry()
+        self.python_suite()
+        self.rows(rows)
+
+    def release_doc(self, version="0.7.2", text=None):
+        """Release notes for ``version``; their presence expires rows."""
+        path = self.root / f"docs/releases/v{version}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# p11scope v0.7.2\n", encoding="utf-8")
+        data = text if text is not None else f"# p11scope v{version}\n"
+        path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+        return path
 
     def python_suite(self):
         suite = self.root / "tests/python/test_sample.py"
@@ -169,9 +195,7 @@ def fixture(case):
 class StaticValidationTests(unittest.TestCase):
     def assert_bad_row(self, bad_row, needle):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([bad_row])
+        f.sample([bad_row])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn(needle, result.stderr)
@@ -184,9 +208,7 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_valid_python_row_passes_executable_discovery(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row()])
+        f.sample([row()])
         result = f.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -215,9 +237,7 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_released_tree_with_rows_and_registry_passes(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row()])
+        f.sample([row()])
         f.release_doc()
         result = f.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -226,9 +246,7 @@ class StaticValidationTests(unittest.TestCase):
         for hosts in (["fedora"], ["fedora-sm1"], ["github", "fedora-sm1"]):
             with self.subTest(hosts=hosts):
                 f = fixture(self)
-                f.registry()
-                f.python_suite()
-                f.rows([row(hosts=hosts)])
+                f.sample([row(hosts=hosts)])
                 result = f.run_checker()
                 self.assertNotEqual(result.returncode, 0, result.stderr)
                 self.assertIn("no CI judge", result.stderr)
@@ -237,17 +255,13 @@ class StaticValidationTests(unittest.TestCase):
         for hosts in (["github"], ["github", "vng"]):
             with self.subTest(hosts=hosts):
                 f = fixture(self)
-                f.registry()
-                f.python_suite()
-                f.rows([row(hosts=hosts)])
+                f.sample([row(hosts=hosts)])
                 result = f.run_checker()
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_python_suite_row_without_github_has_no_judge(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(hosts=["vng"])])
+        f.sample([row(hosts=["vng"])])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no CI judge", result.stderr)
@@ -255,17 +269,13 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_strict_browser_runner_is_a_suite_stream(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(runner="python-suite-strict-browser")])
+        f.sample([row(runner="python-suite-strict-browser")])
         result = f.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_strict_browser_row_without_github_has_no_judge(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(runner="python-suite-strict-browser", hosts=["vng"])])
+        f.sample([row(runner="python-suite-strict-browser", hosts=["vng"])])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no CI judge", result.stderr)
@@ -289,9 +299,7 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_wrong_vocabulary_runner_is_refused(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(runner="bogus-runner")])
+        f.sample([row(runner="bogus-runner")])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("runner is not in the closed runner vocabulary", result.stderr)
@@ -493,12 +501,8 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_row_expires_once_its_target_release_exists(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(target="0.7.3")])
-        target_doc = f.root / "docs/releases/v0.7.3.md"
-        target_doc.parent.mkdir(parents=True, exist_ok=True)
-        target_doc.write_text("# p11scope v0.7.3\n", encoding="utf-8")
+        f.sample([row(target="0.7.3")])
+        target_doc = f.release_doc("0.7.3")
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rows expire at their target release", result.stderr)
@@ -511,38 +515,25 @@ class StaticValidationTests(unittest.TestCase):
         checker = load_script(CHECKER, "known_failing_checker_draft_marker")
         self.assertEqual(checker.RELEASE_DRAFT_MARKER, "Status: draft (not released)")
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(target="0.8.0")])
-        target_doc = f.root / "docs/releases/v0.8.0.md"
-        target_doc.parent.mkdir(parents=True, exist_ok=True)
-        target_doc.write_text(
-            "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n",
-            encoding="utf-8")
+        f.sample([row(target="0.8.0")])
+        target_doc = f.release_doc(
+            "0.8.0",
+            "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n")
         result = f.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_same_notes_without_the_marker_expire_rows(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(target="0.8.0")])
-        target_doc = f.root / "docs/releases/v0.8.0.md"
-        target_doc.parent.mkdir(parents=True, exist_ok=True)
-        target_doc.write_text(
-            "# p11scope v0.8.0 (draft notes)\n\n## [Unreleased]\n", encoding="utf-8")
+        f.sample([row(target="0.8.0")])
+        target_doc = f.release_doc("0.8.0", "# p11scope v0.8.0 (draft notes)\n\n## [Unreleased]\n")
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rows expire at their target release", result.stderr)
 
     def test_undecodable_release_notes_still_expire_rows(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(target="0.7.3")])
-        target_doc = f.root / "docs/releases/v0.7.3.md"
-        target_doc.parent.mkdir(parents=True, exist_ok=True)
-        target_doc.write_bytes(b"# p11scope v0.7.3\n\xff\n")
+        f.sample([row(target="0.7.3")])
+        target_doc = f.release_doc("0.7.3", b"# p11scope v0.7.3\n\xff\n")
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rows expire at their target release", result.stderr)
@@ -558,12 +549,8 @@ class StaticValidationTests(unittest.TestCase):
         for label, line in lookalikes.items():
             with self.subTest(label):
                 f = fixture(self)
-                f.registry()
-                f.python_suite()
-                f.rows([row(target="0.8.0")])
-                target_doc = f.root / "docs/releases/v0.8.0.md"
-                target_doc.parent.mkdir(parents=True, exist_ok=True)
-                target_doc.write_text(f"# p11scope v0.8.0\n\n{line}\n", encoding="utf-8")
+                f.sample([row(target="0.8.0")])
+                target_doc = f.release_doc("0.8.0", f"# p11scope v0.8.0\n\n{line}\n")
                 result = f.run_checker()
                 self.assertNotEqual(result.returncode, 0, label)
                 self.assertIn("rows expire at their target release", result.stderr)
@@ -573,9 +560,7 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_nonstring_signature_branch_is_refused_typed(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(signature={"cell": "X", "branch": []})])
+        f.sample([row(signature={"cell": "X", "branch": []})])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("signature branch must be a typed token string", result.stderr)
@@ -648,8 +633,7 @@ class StaticValidationTests(unittest.TestCase):
         member, args = self.real_run_entries()[0]
         f = fixture(self)
         f.registry()
-        shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                     f.root / "scripts/run-python-suites.py")
+        copy_scripts(f.root, "run-python-suites.py")
         suite = f.root / f"tests/python/{member}"
         suite.parent.mkdir(parents=True, exist_ok=True)
         suite.write_text("import unittest\n", encoding="utf-8")
@@ -760,9 +744,7 @@ class StaticValidationTests(unittest.TestCase):
         self.assert_bad_row(row(signature={}), "nonempty object")
         # Nested typed values are valid when every leaf is enum-like.
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(signature={"cell": "X", "branch": "typed_branch", "nested": {"branches": ["A", "B"], "count": 2, "exact": True}})])
+        f.sample([row(signature={"cell": "X", "branch": "typed_branch", "nested": {"branches": ["A", "B"], "count": 2, "exact": True}})])
         self.assertEqual(f.run_checker().returncode, 0)
 
     def test_sha_and_plain_reason_are_validated(self):
@@ -790,9 +772,7 @@ class StaticValidationTests(unittest.TestCase):
 
     def test_executable_discovery_rejects_lexically_present_missing_test(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(test="Sample.test_missing")])
+        f.sample([row(test="Sample.test_missing")])
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("executable discovery did not find exact test id", result.stderr)
@@ -1164,9 +1144,7 @@ class DepthLimitTests(unittest.TestCase):
 class ResultDocumentTests(unittest.TestCase):
     def make_f(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row()])
+        f.sample([row()])
         return f
 
     def assert_bad_results(self, document, needle):
@@ -1382,9 +1360,7 @@ class ResultDocumentTests(unittest.TestCase):
 
     def test_results_mode_skips_executable_discovery(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row(test="Sample.test_missing")])
+        f.sample([row(test="Sample.test_missing")])
         static = f.run_checker()
         self.assertNotEqual(static.returncode, 0)
         self.assertIn("executable discovery did not find exact test id", static.stderr)
@@ -1419,9 +1395,7 @@ class FallbackBranchTests(unittest.TestCase):
         for branch, signature in cases:
             with self.subTest(branch=branch):
                 f = fixture(self)
-                f.registry()
-                f.python_suite()
-                f.rows([row(signature=signature)])
+                f.sample([row(signature=signature)])
                 result = f.run_checker()
                 self.assertNotEqual(result.returncode, 0, branch)
                 self.assertIn("generic producer state or scope token", result.stderr)
@@ -2554,17 +2528,14 @@ class ProducerTests(unittest.TestCase):
             output = temp / "out.json"
             selection.write_text(test_name + "\n")
             verdicts.write_text(test_name + "\tXFAIL\n")
-            converter = ROOT / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads(output.read_text())
             self.assertEqual(data["runner"], "privileged-lib")
             self.assertEqual(len(data["selection"]), 1)
             self.assertEqual(data["results"][0]["signature"], {"oracle": "runner-xfail", "verdict": "XFAIL"})
             verdicts.write_text("")
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("one-to-one", result.stderr)
 
@@ -3127,10 +3098,7 @@ class ShutdownCrashTests(unittest.TestCase):
 
     def test_atexit_crash_fails_typed_run(self):
         f = fixture(self)
-        shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                     f.root / "scripts/run-python-suites.py")
-        shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                     f.root / "scripts/check-known-failing.py")
+        copy_scripts(f.root, "run-python-suites.py", "check-known-failing.py")
         suite = f.root / "tests/python/test_crash_atexit.py"
         suite.parent.mkdir(parents=True, exist_ok=True)
         suite.write_text(self.CRASH_BODY, encoding="utf-8")
@@ -3150,6 +3118,17 @@ class ShutdownCrashTests(unittest.TestCase):
                          "process_exit_inconsistent")
 
 
+def merge_one_fragment(temp, fragment, exit_code):
+    """Merge one test_sample.py fragment; the problems and the rows by test."""
+    runner = load_script(ROOT / "scripts/run-python-suites.py",
+                         "python_suite_runner_one_fragment")
+    output = temp / "merged.json"
+    problems = runner.merge_typed_fragments(
+        [(fragment, "test_sample.py", [], exit_code)], output, "github")
+    document = json.loads(output.read_text(encoding="utf-8"))
+    return problems, {item["test"]: item for item in document["results"]}
+
+
 class FragmentAdmissionTests(unittest.TestCase):
     TEMPLATE = (
         '{"schema": "p11scope/python-suite-fragment/v1", '
@@ -3160,17 +3139,11 @@ class FragmentAdmissionTests(unittest.TestCase):
         '"signature": {"cell": "X", "branch": "B"}}], "suite_events": []}\n')
 
     def merge_text(self, text):
-        runner = load_script(ROOT / "scripts/run-python-suites.py",
-                             "python_suite_runner_admission")
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
             fragment = temp / "fragment.json"
             fragment.write_text(text, encoding="utf-8")
-            output = temp / "merged.json"
-            problems = runner.merge_typed_fragments(
-                [(fragment, "test_sample.py", [], 1)], output, "github")
-            document = json.loads(output.read_text(encoding="utf-8"))
-            rows = {item["test"]: item for item in document["results"]}
+            problems, rows = merge_one_fragment(temp, fragment, 1)
             return problems, rows["<suite-process>"]
 
     def test_boolean_process_exit_is_fragment_invalid(self):
@@ -3195,40 +3168,26 @@ class FragmentAdmissionTests(unittest.TestCase):
     def test_null_and_scalar_fragments_are_fragment_invalid(self):
         for text in ("null", "0", "[]", "true", "{oops"):
             with self.subTest(text=text):
-                runner = load_script(ROOT / "scripts/run-python-suites.py",
-                                     "python_suite_runner_null_doc")
                 with tempfile.TemporaryDirectory() as temporary:
                     temp = Path(temporary)
                     fragment = temp / "fragment.json"
                     fragment.write_text(text + "\n", encoding="utf-8")
-                    output = temp / "merged.json"
-                    problems = runner.merge_typed_fragments(
-                        [(fragment, "test_sample.py", [], 0)], output, "github")
-                    document = json.loads(output.read_text(encoding="utf-8"))
-                    rows = {item["test"]: item for item in document["results"]}
+                    problems, rows = merge_one_fragment(temp, fragment, 0)
                     self.assertTrue(problems)
                     self.assertEqual(rows["<suite-process>"]["state"], "failed")
                     self.assertEqual(rows["<suite-process>"]["signature"]["branch"],
                                      "fragment_invalid")
 
     def test_missing_fragment_is_fragment_invalid(self):
-        runner = load_script(ROOT / "scripts/run-python-suites.py",
-                             "python_suite_runner_absent_fragment")
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            output = temp / "merged.json"
-            problems = runner.merge_typed_fragments(
-                [(temp / "absent.json", "test_sample.py", [], 1)], output, "github")
-            document = json.loads(output.read_text(encoding="utf-8"))
-            rows = {item["test"]: item for item in document["results"]}
+            problems, rows = merge_one_fragment(temp, temp / "absent.json", 1)
             self.assertTrue(problems)
             self.assertEqual(rows["<suite-process>"]["state"], "failed")
             self.assertEqual(rows["<suite-process>"]["signature"]["branch"],
                              "fragment_invalid")
 
     def test_trailing_malformed_suite_event_is_fragment_invalid(self):
-        runner = load_script(ROOT / "scripts/run-python-suites.py",
-                             "python_suite_runner_trailing_event")
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
             fragment = temp / "fragment.json"
@@ -3244,28 +3203,18 @@ class FragmentAdmissionTests(unittest.TestCase):
                     {"event": "tearDownModule", "state": "failed", "signature": 42},
                 ],
             })
-            output = temp / "merged.json"
-            problems = runner.merge_typed_fragments(
-                [(fragment, "test_sample.py", [], 1)], output, "github")
-            document = json.loads(output.read_text(encoding="utf-8"))
-            rows = {item["test"]: item for item in document["results"]}
+            problems, rows = merge_one_fragment(temp, fragment, 1)
             self.assertTrue(problems)
             self.assertEqual(rows["<suite-process>"]["state"], "failed")
             self.assertEqual(rows["<suite-process>"]["signature"]["branch"],
                              "fragment_invalid")
 
     def test_undecodable_fragment_is_fragment_invalid(self):
-        runner = load_script(ROOT / "scripts/run-python-suites.py",
-                             "python_suite_runner_undecodable")
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
             fragment = temp / "fragment.json"
             fragment.write_bytes(b'{"process_exit": \xff}\n')
-            output = temp / "merged.json"
-            problems = runner.merge_typed_fragments(
-                [(fragment, "test_sample.py", [], 1)], output, "github")
-            document = json.loads(output.read_text(encoding="utf-8"))
-            rows = {item["test"]: item for item in document["results"]}
+            problems, rows = merge_one_fragment(temp, fragment, 1)
             self.assertTrue(problems)
             self.assertEqual(rows["<suite-process>"]["state"], "failed")
             self.assertEqual(rows["<suite-process>"]["signature"]["branch"],
@@ -3397,10 +3346,7 @@ class TypedEnvironmentTests(unittest.TestCase):
 
     def run_tiny_suite(self, env):
         f = fixture(self)
-        shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                     f.root / "scripts/run-python-suites.py")
-        shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                     f.root / "scripts/check-known-failing.py")
+        copy_scripts(f.root, "run-python-suites.py", "check-known-failing.py")
         suite = f.root / "tests/python/test_sample.py"
         suite.parent.mkdir(parents=True, exist_ok=True)
         suite.write_text(self.BODY, encoding="utf-8")
@@ -3467,10 +3413,7 @@ class TypedEnvironmentTests(unittest.TestCase):
     def test_strict_absorption_returns_success_on_covered_failure(self):
         f = fixture(self)
         f.registry()
-        shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                     f.root / "scripts/run-python-suites.py")
-        shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                     f.root / "scripts/check-known-failing.py")
+        copy_scripts(f.root, "run-python-suites.py", "check-known-failing.py")
         # Borrow a production-registered suite name so the file-based RUN
         # proof holds; only the file content is the tiny failing body.
         suite = f.root / "tests/python/test_known_failing.py"
@@ -3496,10 +3439,7 @@ class TypedEnvironmentTests(unittest.TestCase):
 
     def test_typed_runner_env_reaches_the_merged_document(self):
         f = fixture(self)
-        shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                     f.root / "scripts/run-python-suites.py")
-        shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                     f.root / "scripts/check-known-failing.py")
+        copy_scripts(f.root, "run-python-suites.py", "check-known-failing.py")
         suite = f.root / "tests/python/test_sample.py"
         suite.parent.mkdir(parents=True, exist_ok=True)
         suite.write_text(self.BODY, encoding="utf-8")
@@ -3525,10 +3465,7 @@ class TypedEnvironmentTests(unittest.TestCase):
 
     def test_typed_output_directory_fails_run(self):
         f = fixture(self)
-        shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                     f.root / "scripts/run-python-suites.py")
-        shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                     f.root / "scripts/check-known-failing.py")
+        copy_scripts(f.root, "run-python-suites.py", "check-known-failing.py")
         suite = f.root / "tests/python/test_sample.py"
         suite.parent.mkdir(parents=True, exist_ok=True)
         suite.write_text(self.BODY, encoding="utf-8")
@@ -3961,9 +3898,7 @@ class NeutralTerminalStateTests(unittest.TestCase):
 
     def test_listed_skip_is_not_terminal_failure_evidence(self):
         f = fixture(self)
-        f.registry()
-        f.python_suite()
-        f.rows([row()])
+        f.sample([row()])
         doc = result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
                            "state": "skipped", "signature": {"branch": "host_prerequisite"}}])
         result = f.run_checker("--results", str(f.results_file(doc)))
@@ -3990,9 +3925,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             output = temp / "out.json"
             selection.write_text(test_name + "\n")
             verdicts.write_text(test_name + "\tPASS\n")
-            converter = ROOT / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads(output.read_text())
             self.assertEqual(data["selection"][0]["path"], "src/attach/inventory/activation/privileged_tests.rs")
@@ -4008,9 +3941,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             selection.write_text(test_name + "\n")
             write_json(sidecar, {"cell": "X", "branch": "exactly_one_module"})
             verdicts.write_text(test_name + "\tFAIL\t" + str(sidecar) + "\n")
-            converter = ROOT / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertEqual(result.returncode, 0, result.stderr)
             data = json.loads(output.read_text())
             self.assertEqual(data["results"][0]["signature"], {"cell": "X", "branch": "exactly_one_module"})
@@ -4026,9 +3957,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             selection.write_text(test_name + "\n")
             sidecar.write_text('{"branch":"raw prose with spaces"}\n', encoding="utf-8")
             verdicts.write_text(test_name + "\tFAIL\t" + str(sidecar) + "\n")
-            converter = ROOT / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("typed signature", result.stderr)
 
@@ -4043,9 +3972,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             selection.write_text(test_name + "\n")
             sidecar.write_text('{"cell":"X","branch":"x","branch":"y"}\n', encoding="utf-8")
             verdicts.write_text(test_name + "\tFAIL\t" + str(sidecar) + "\n")
-            converter = ROOT / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("missing or invalid JSON", result.stderr)
 
@@ -4062,9 +3989,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
                     selection.write_text(test_name + "\n")
                     sidecar.write_text(content, encoding="utf-8")
                     verdicts.write_text(test_name + "\tFAIL\t" + str(sidecar) + "\n")
-                    converter = ROOT / "scripts/ci/privileged-lib-results.py"
-                    result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                            capture_output=True, text=True)
+                    result = run_converter(selection, verdicts, output)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("not a typed signature", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
@@ -4074,12 +3999,8 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             with self.subTest(content=content):
                 with tempfile.TemporaryDirectory() as temporary:
                     temp = Path(temporary)
-                    (temp / "scripts/ci").mkdir(parents=True)
+                    copy_scripts(temp, "ci/privileged-lib-results.py", "check-known-failing.py")
                     (temp / "tests").mkdir()
-                    shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                                 temp / "scripts/ci/privileged-lib-results.py")
-                    shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                                 temp / "scripts/check-known-failing.py")
                     (temp / "tests/ignored-tests.json").write_text(content, encoding="utf-8")
                     selection = temp / "selection.txt"
                     verdicts = temp / "verdicts.tsv"
@@ -4087,8 +4008,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
                     selection.write_text("X\n")
                     verdicts.write_text("X\tPASS\n")
                     converter = temp / "scripts/ci/privileged-lib-results.py"
-                    result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                            capture_output=True, text=True)
+                    result = run_converter(selection, verdicts, output, converter=converter)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("cannot read ignored-test registry", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
@@ -4099,12 +4019,8 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             with self.subTest(content=content):
                 with tempfile.TemporaryDirectory() as temporary:
                     temp = Path(temporary)
-                    (temp / "scripts/ci").mkdir(parents=True)
+                    copy_scripts(temp, "ci/privileged-lib-results.py", "check-known-failing.py")
                     (temp / "tests").mkdir()
-                    shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                                 temp / "scripts/ci/privileged-lib-results.py")
-                    shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                                 temp / "scripts/check-known-failing.py")
                     (temp / "tests/ignored-tests.json").write_text(content, encoding="utf-8")
                     selection = temp / "selection.txt"
                     verdicts = temp / "verdicts.tsv"
@@ -4112,8 +4028,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
                     selection.write_text("X\n")
                     verdicts.write_text("X\tPASS\n")
                     converter = temp / "scripts/ci/privileged-lib-results.py"
-                    result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                            capture_output=True, text=True)
+                    result = run_converter(selection, verdicts, output, converter=converter)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("must be an object with a sites list", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
@@ -4121,20 +4036,15 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def test_converter_fails_loud_on_missing_registry(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            (temp / "scripts/ci").mkdir(parents=True)
+            copy_scripts(temp, "ci/privileged-lib-results.py", "check-known-failing.py")
             (temp / "tests").mkdir()
-            shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                         temp / "scripts/ci/privileged-lib-results.py")
-            shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                         temp / "scripts/check-known-failing.py")
             selection = temp / "selection.txt"
             verdicts = temp / "verdicts.tsv"
             output = temp / "out.json"
             selection.write_text("X\n")
             verdicts.write_text("X\tPASS\n")
             converter = temp / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output, converter=converter)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("cannot read ignored-test registry", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
@@ -4149,10 +4059,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             output = temp / "out.json"
             selection.write_text(test_name + "\n")
             verdicts.write_text(test_name + "\tPASS\nNOT-A-VERDICT-LINE\n")
-            converter = ROOT / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                     str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("malformed verdict line 2", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
@@ -4177,16 +4084,12 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
                         verdicts.write_text(test_name + "\tFAIL\t" + str(sidecar) + "\n")
                     sidecar.write_bytes(b'{"branch": "\xff"}\n' if name == "sidecar"
                                         else b'{"cell": "X", "branch": "B"}\n')
-                    converter = ROOT / "scripts/ci/privileged-lib-results.py"
-                    result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                             str(verdicts), str(output), "github"],
-                                            capture_output=True, text=True)
+                    result = run_converter(selection, verdicts, output)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(needle, result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
 
     def test_converter_rejects_bad_host_and_shapes_typed(self):
-        converter = ROOT / "scripts/ci/privileged-lib-results.py"
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
             selection = temp / "selection.txt"
@@ -4194,30 +4097,23 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             output = temp / "out.json"
             selection.write_text("X\n")
             verdicts.write_text("X\tPASS\n")
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                     str(verdicts), str(output), "mars"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output, host="mars")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unknown host", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             verdicts.write_text("X\n")
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                     str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("malformed verdict line", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             selection.write_text("")
             verdicts.write_text("")
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                     str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("selection is empty or duplicated", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
 
     def test_converter_rejects_verdict_shape_violations_typed(self):
-        converter = ROOT / "scripts/ci/privileged-lib-results.py"
         name = "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64"
         cases = (
             ("bad-verdict", f"{name}\tMAYBE\n", "verdict outside the closed"),
@@ -4238,9 +4134,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
                     else:
                         selection.write_text(name + "\n")
                         verdicts.write_text(payload)
-                    result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                             str(verdicts), str(output), "github"],
-                                            capture_output=True, text=True)
+                    result = run_converter(selection, verdicts, output)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(needle, result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
@@ -4262,14 +4156,11 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def test_converter_maps_healthy_registry(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            (temp / "scripts/ci").mkdir(parents=True)
+            copy_scripts(
+                temp, "ci/privileged-lib-results.py", "check-known-failing.py",
+                "check-ignored-tests.py",
+            )
             (temp / "tests").mkdir()
-            shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                         temp / "scripts/ci/privileged-lib-results.py")
-            shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                         temp / "scripts/check-known-failing.py")
-            shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                         temp / "scripts/check-ignored-tests.py")
             (temp / "tests/ignored-tests.json").write_text(
                 '{"schema": "p11scope/ignored-tests/v1", "sites": ['
                 '{"file": "src/b.rs", "path": "X"}]}\n',
@@ -4280,8 +4171,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             selection.write_text("X\n")
             verdicts.write_text("X\tPASS\n")
             converter = temp / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output, converter=converter)
             self.assertEqual(result.returncode, 0, result.stderr)
             document = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(document["results"][0]["path"], "src/b.rs")
@@ -4289,11 +4179,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def token_index_case(self, label, base):
         temp = Path(tempfile.mkdtemp(prefix="known-failing-token-index-"))
         self.addCleanup(shutil.rmtree, temp, True)
-        (temp / "scripts/ci").mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                     temp / "scripts/ci/privileged-lib-results.py")
-        shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                     temp / "scripts/check-ignored-tests.py")
+        copy_scripts(temp, "ci/privileged-lib-results.py", "check-ignored-tests.py")
         (temp / base).mkdir()
         (temp / base / "zzz_bad.rs").write_bytes(b"fn broken_\xff() {}\n")
         (temp / base / "good.rs").write_text("fn ExampleToken() {}\n", encoding="utf-8")
@@ -4323,11 +4209,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def token_index_blocked_case(self, label, base):
         temp = Path(tempfile.mkdtemp(prefix="known-failing-token-blocked-"))
         self.addCleanup(shutil.rmtree, temp, True)
-        (temp / "scripts/ci").mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                     temp / "scripts/ci/privileged-lib-results.py")
-        shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                     temp / "scripts/check-ignored-tests.py")
+        copy_scripts(temp, "ci/privileged-lib-results.py", "check-ignored-tests.py")
         (temp / base / "blocked").mkdir(parents=True)
         (temp / base / "ok.rs").write_text("fn ExampleToken() {}\n", encoding="utf-8")
         (temp / base / "blocked/x.rs").write_text("fn ExampleToken() {}\n", encoding="utf-8")
@@ -4367,11 +4249,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def token_index_dangling_case(self, label, base):
         temp = Path(tempfile.mkdtemp(prefix="known-failing-token-dangling-"))
         self.addCleanup(shutil.rmtree, temp, True)
-        (temp / "scripts/ci").mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                     temp / "scripts/ci/privileged-lib-results.py")
-        shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                     temp / "scripts/check-ignored-tests.py")
+        copy_scripts(temp, "ci/privileged-lib-results.py", "check-ignored-tests.py")
         (temp / base).mkdir()
         (temp / base / "good.rs").write_text("fn ExampleToken() {}\n", encoding="utf-8")
         os.symlink(temp / base / "gone.rs", temp / base / "zzz_dangling.rs")
@@ -4401,14 +4279,11 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def test_hidden_duplicate_token_refuses_conversion(self):
         temp = Path(tempfile.mkdtemp(prefix="known-failing-token-flip-"))
         self.addCleanup(shutil.rmtree, temp, True)
-        (temp / "scripts/ci").mkdir(parents=True)
+        copy_scripts(
+            temp, "ci/privileged-lib-results.py", "check-known-failing.py",
+            "check-ignored-tests.py",
+        )
         (temp / "tests").mkdir()
-        shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                     temp / "scripts/ci/privileged-lib-results.py")
-        shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                     temp / "scripts/check-known-failing.py")
-        shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                     temp / "scripts/check-ignored-tests.py")
         (temp / "tests/ignored-tests.json").write_text(
             '{"schema": "p11scope/ignored-tests/v1", "sites": []}\n', encoding="utf-8")
         (temp / "src/blocked").mkdir(parents=True)
@@ -4429,14 +4304,11 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def test_blocked_directory_never_greens_conversion(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            (temp / "scripts/ci").mkdir(parents=True)
+            copy_scripts(
+                temp, "ci/privileged-lib-results.py", "check-known-failing.py",
+                "check-ignored-tests.py",
+            )
             (temp / "tests").mkdir()
-            shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                         temp / "scripts/ci/privileged-lib-results.py")
-            shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                         temp / "scripts/check-known-failing.py")
-            shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                         temp / "scripts/check-ignored-tests.py")
             (temp / "tests/ignored-tests.json").write_text(
                 '{"schema": "p11scope/ignored-tests/v1", "sites": []}\n', encoding="utf-8")
             (temp / "src/blocked").mkdir(parents=True)
@@ -4473,14 +4345,11 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def test_undecodable_rust_source_refuses_conversion(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            (temp / "scripts/ci").mkdir(parents=True)
+            copy_scripts(
+                temp, "ci/privileged-lib-results.py", "check-known-failing.py",
+                "check-ignored-tests.py",
+            )
             (temp / "tests").mkdir()
-            shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                         temp / "scripts/ci/privileged-lib-results.py")
-            shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                         temp / "scripts/check-known-failing.py")
-            shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                         temp / "scripts/check-ignored-tests.py")
             (temp / "tests/ignored-tests.json").write_text(
                 '{"schema": "p11scope/ignored-tests/v1", "sites": ['
                 '{"file": "src/a.rs", "path": "X"}]}\n', encoding="utf-8")
@@ -4492,9 +4361,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             selection.write_text("X\n", encoding="utf-8")
             verdicts.write_text("X\tPASS\n", encoding="utf-8")
             converter = temp / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection),
-                                     str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output, converter=converter)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("cannot read Rust source src/bad.rs", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
@@ -4503,12 +4370,8 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
     def test_converter_refuses_duplicate_key_registry(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            (temp / "scripts/ci").mkdir(parents=True)
+            copy_scripts(temp, "ci/privileged-lib-results.py", "check-known-failing.py")
             (temp / "tests").mkdir()
-            shutil.copy2(ROOT / "scripts/ci/privileged-lib-results.py",
-                         temp / "scripts/ci/privileged-lib-results.py")
-            shutil.copy2(ROOT / "scripts/check-known-failing.py",
-                         temp / "scripts/check-known-failing.py")
             (temp / "tests/ignored-tests.json").write_text(
                 '{"schema": "p11scope/ignored-tests/v1", "sites": ['
                 '{"file": "src/a.rs", "path": "X", "file": "src/b.rs"}]}\n',
@@ -4520,8 +4383,7 @@ class PrivilegedTypedBranchTests(unittest.TestCase):
             selection.write_text(test_name + "\n")
             verdicts.write_text(test_name + "\tPASS\n")
             converter = temp / "scripts/ci/privileged-lib-results.py"
-            result = subprocess.run([sys.executable, "-I", str(converter), str(selection), str(verdicts), str(output), "github"],
-                                    capture_output=True, text=True)
+            result = run_converter(selection, verdicts, output, converter=converter)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("cannot read ignored-test registry", result.stderr)
 
@@ -5188,7 +5050,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 (temp / "scripts/ci").mkdir(parents=True)
                 (temp / "tests").mkdir()
                 (temp / "scripts/check-known-failing.py").write_text(CHECKER.read_text(encoding="utf-8"), encoding="utf-8")
-                shutil.copy2(ROOT / "scripts/check-ignored-tests.py", temp / "scripts/check-ignored-tests.py")
+                copy_scripts(temp, "check-ignored-tests.py")
                 shutil.copy2(ROOT / "tests/ignored-tests.json", temp / "tests/ignored-tests.json")
                 script = temp / "scripts/ci/privileged-lib-results.py"
                 script.write_text(source, encoding="utf-8")
@@ -5247,7 +5109,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 (temp / "scripts/ci").mkdir(parents=True)
                 (temp / "tests").mkdir()
                 (temp / "scripts/check-known-failing.py").write_text(CHECKER.read_text(encoding="utf-8"), encoding="utf-8")
-                shutil.copy2(ROOT / "scripts/check-ignored-tests.py", temp / "scripts/check-ignored-tests.py")
+                copy_scripts(temp, "check-ignored-tests.py")
                 (temp / "tests/ignored-tests.json").write_text("null\n", encoding="utf-8")
                 os.symlink(ROOT / "src", temp / "src")
                 script = temp / "scripts/ci/privileged-lib-results.py"
@@ -5446,7 +5308,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 temp = Path(temporary)
                 (temp / "scripts/ci").mkdir(parents=True)
                 (temp / "scripts/check-known-failing.py").write_text(CHECKER.read_text(encoding="utf-8"), encoding="utf-8")
-                shutil.copy2(ROOT / "scripts/check-ignored-tests.py", temp / "scripts/check-ignored-tests.py")
+                copy_scripts(temp, "check-ignored-tests.py")
                 os.symlink(ROOT / "src", temp / "src")
                 script = temp / "scripts/ci/privileged-lib-results.py"
                 script.write_text(source, encoding="utf-8")
@@ -5546,8 +5408,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 script = temp / "check-known-failing.py"
                 script.write_text(source, encoding="utf-8")
                 (temp / "scripts").mkdir()
-                shutil.copy2(ROOT / "scripts/run-python-suites.py",
-                             temp / "scripts/run-python-suites.py")
+                copy_scripts(temp, "run-python-suites.py")
                 module = load_script(script, f"checker_registry_noexec_{label}")
                 probe_row = {"path": "tests/python/test_cell_results.py",
                              "runner": "python-suite", "invocation": []}
@@ -5587,7 +5448,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 (temp / "scripts/ci").mkdir(parents=True)
                 (temp / "tests").mkdir()
                 (temp / "scripts/check-known-failing.py").write_text(CHECKER.read_text(encoding="utf-8"), encoding="utf-8")
-                shutil.copy2(ROOT / "scripts/check-ignored-tests.py", temp / "scripts/check-ignored-tests.py")
+                copy_scripts(temp, "check-ignored-tests.py")
                 shutil.copy2(ROOT / "tests/ignored-tests.json", temp / "tests/ignored-tests.json")
                 os.symlink(ROOT / "src", temp / "src")
                 script = temp / "scripts/ci/privileged-lib-results.py"
@@ -5985,8 +5846,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temporary:
                 temp = Path(temporary)
                 (temp / "scripts/ci").mkdir(parents=True)
-                shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                             temp / "scripts/check-ignored-tests.py")
+                copy_scripts(temp, "check-ignored-tests.py")
                 (temp / "src").mkdir()
                 (temp / "src/bad.rs").write_bytes(b"fn broken_\xff() {}\n")
                 script = temp / "scripts/ci/privileged-lib-results.py"
@@ -6225,8 +6085,7 @@ class ProducerMutationSweepTests(unittest.TestCase):
                 (temp / "tests").mkdir()
                 (temp / "scripts/check-known-failing.py").write_text(
                     CHECKER.read_text(encoding="utf-8"), encoding="utf-8")
-                shutil.copy2(ROOT / "scripts/check-ignored-tests.py",
-                             temp / "scripts/check-ignored-tests.py")
+                copy_scripts(temp, "check-ignored-tests.py")
                 (temp / "tests/ignored-tests.json").write_text(
                     '{"schema": "p11scope/ignored-tests/v1", "sites": ['
                     '{"file": "src/a.rs", "path": "X"}]}\n', encoding="utf-8")
@@ -6587,15 +6446,11 @@ def checker_mutant_case(name, case):
         doc["results"].append({**mutant_pass_item("Other.test"), "invocation": []})
         return f, doc
     if name == "exact-types":
-        f.registry()
-        f.python_suite()
-        f.rows([row(signature={"cell": "X", "branch": "B", "count": 1})])
+        f.sample([row(signature={"cell": "X", "branch": "B", "count": 1})])
         return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
                             "signature": {"cell": "X", "branch": "B", "count": True}}])
     if name == "stale-row":
-        f.registry()
-        f.python_suite()
-        f.rows([row()])
+        f.sample([row()])
         return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_x",
                             "state": "passed", "signature": None}])
     if name == "unlisted-failure":
@@ -6630,9 +6485,7 @@ def checker_mutant_case(name, case):
         doc["results"].append({**mutant_pass_item(), "invocation": []})
         return f, doc
     if name == "host-limited-refused":
-        f.registry()
-        f.python_suite()
-        f.rows([row(hosts=["github", "fedora-sm1"])])
+        f.sample([row(hosts=["github", "fedora-sm1"])])
         return f, None
     if name == "release-needs-registry":
         f.release_doc()
@@ -6644,9 +6497,7 @@ def checker_mutant_case(name, case):
                     runner="cell:scripts/ci/cells.sh")])
         return f, None
     if name == "cell-equality-signature":
-        f.registry()
-        f.python_suite()
-        f.rows([row(signature={"cell": "OTHER", "branch": "B"})])
+        f.sample([row(signature={"cell": "OTHER", "branch": "B"})])
         return f, None
     if name == "privileged-lib-refused":
         f.registry()
@@ -6661,28 +6512,18 @@ def checker_mutant_case(name, case):
         f.rows([row(runner="privileged-lib")])
         return f, None
     if name == "runner-vocabulary":
-        f.registry()
-        f.python_suite()
-        f.rows([row(runner="bogus-runner")])
+        f.sample([row(runner="bogus-runner")])
         return f, None
     if name == "results-discovery-skip":
-        f.registry()
-        f.python_suite()
-        f.rows([row(test="Sample.test_missing")])
+        f.sample([row(test="Sample.test_missing")])
         return f, result_doc([{"path": "tests/python/test_sample.py", "test": "Sample.test_missing"}])
     if name == "generic-branch-refused":
-        f.registry()
-        f.python_suite()
-        f.rows([row(signature={"branch": "failed", "exception": "AssertionError",
+        f.sample([row(signature={"branch": "failed", "exception": "AssertionError",
                                 "oracle": "unittest"})])
         return f, None
     if name == "target-release-expiry":
-        f.registry()
-        f.python_suite()
-        f.rows([row(target="0.7.3")])
-        target_doc = f.root / "docs/releases/v0.7.3.md"
-        target_doc.parent.mkdir(parents=True, exist_ok=True)
-        target_doc.write_text("# p11scope v0.7.3\n", encoding="utf-8")
+        f.sample([row(target="0.7.3")])
+        target_doc = f.release_doc("0.7.3")
         return f, None
     if name == "strict-registration-required":
         f.registry()
@@ -6697,19 +6538,13 @@ def checker_mutant_case(name, case):
                     path="tests/python/test_other.py", test="Other.test_y")])
         return f, None
     if name == "suite-runner-github-judge":
-        f.registry()
-        f.python_suite()
-        f.rows([row(runner="python-suite-strict-browser", hosts=["vng"])])
+        f.sample([row(runner="python-suite-strict-browser", hosts=["vng"])])
         return f, None
     if name == "draft-marker-recognized":
-        f.registry()
-        f.python_suite()
-        f.rows([row(target="0.8.0")])
-        target_doc = f.root / "docs/releases/v0.8.0.md"
-        target_doc.parent.mkdir(parents=True, exist_ok=True)
-        target_doc.write_text(
-            "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n",
-            encoding="utf-8")
+        f.sample([row(target="0.8.0")])
+        target_doc = f.release_doc(
+            "0.8.0",
+            "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n")
         return f, None
     if name == "bogus-host-refused":
         f.registry()
@@ -6765,9 +6600,7 @@ def checker_mutant_case(name, case):
         (f.root / "tests/ignored-tests.json").write_text("null\n", encoding="utf-8")
         return f, None
     if name == "signature-branch-string":
-        f.registry()
-        f.python_suite()
-        f.rows([row(signature={"cell": "X", "branch": []})])
+        f.sample([row(signature={"cell": "X", "branch": []})])
         return f, None
     if name in ("host-matrix-pinned-cell", "host-matrix-pinned-driver",
                 "host-matrix-pinned-sha", "host-matrix-hosts-subset"):
@@ -6796,9 +6629,7 @@ def checker_mutant_case(name, case):
         f.rows([base])
         return f, None
     if name == "host-matrix-unknown-last-green":
-        f.registry()
-        f.python_suite()
-        f.rows([row(last_green_sha="bogus")])
+        f.sample([row(last_green_sha="bogus")])
         return f, None
     if name in ("identity-kind-host-requires-driver", "static-host-skip",
                 "ignored-wanted-get-guard"):
@@ -6839,9 +6670,7 @@ def checker_mutant_case(name, case):
         f.rows([mutant_host_row(path="docs/qualification/system-test-manifest.md")])
         return f, None
     if name == "equiv-repo-driver-message":
-        f.registry()
-        f.python_suite()
-        f.rows([row(driver=dict(MUTANT_CELL2_DRIVER))])
+        f.sample([row(driver=dict(MUTANT_CELL2_DRIVER))])
         return f, None
     if name == "equiv-driver-name-format":
         f.registry()

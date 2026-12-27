@@ -54,9 +54,8 @@ pub const CKR_BUFFER_TOO_SMALL: u64 = 336;
 /// `CKR_PENDING` (516): no result pointer is ever read on pending.
 pub const CKR_PENDING: u64 = 516;
 
-/// At most eight inspected slots per template; at most eight Find handles.
+/// At most eight inspected slots per template.
 pub const MAX_ATTRIBUTE_SLOTS: u64 = 8;
-pub const MAX_FIND_HANDLES: u64 = 8;
 
 /// Finite attribute-cell statuses (brief wire codes 0..=10).
 pub mod attr_status {
@@ -220,26 +219,6 @@ pub struct EntryInputVerdict {
     pub supported: bool,
     pub statuses: [u8; 2],
     pub object_flags: u32,
-}
-
-/// Return result-handle verdict: finite codes plus flag contributions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ReturnHandlesVerdict {
-    pub statuses: [u8; 2],
-    pub object_flags: u32,
-}
-
-/// Find return verdict: per-element codes, bounded length, validity and the
-/// Find flag bits. `result_cell` is the constant unavailable cell adapters
-/// emit in the single-handle result position (Find carries no single handle;
-/// facts live in the Find section, never a pointer word).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct FindVerdict {
-    pub statuses: [u8; 8],
-    pub len: u8,
-    pub valid: bool,
-    pub flags: u8,
-    pub result_cell: (u8, u64),
 }
 
 /// Get entry verdict: finite copy of the retained counts/flags for asserts.

@@ -1,8 +1,7 @@
 /// G05/E4: the production attribute path refuses before unsafe reads.
 /// Unknown and excluded selectors authorize no pointer/length reads;
 /// rejected cells carry finite status while usable disjoint neighbors
-/// survive; SetAttributeValue authorizes zero template reads under the
-/// approved policy. Contamination vectors are representable on their
+/// survive. Contamination vectors are representable on their
 /// layout (a 64-bit-only vector cannot arrive through a four-byte read).
 /// Both layers drive the PRODUCTION entry adapter the BPF entry calls:
 /// the stored side pair plus the emitted wire list. RED while E4 is
@@ -11,14 +10,8 @@
 fn object_attributes_refuse_before_unsafe_read() {
     use p11scope_ebpf_common::ARG_NONE;
     use p11scope_ebpf_common::LinuxLayout;
-    use p11scope_ebpf_common::object_capture::{
-        DeriveEntry, attr_kind, attr_status, authorize_entry_templates,
-    };
+    use p11scope_ebpf_common::object_capture::{attr_kind, attr_status};
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
-    let set_fn: u32 = pkcs11_module::FUNCTION_NAMES
-        .iter()
-        .position(|name| *name == "C_SetAttributeValue")
-        .expect("C_SetAttributeValue exists") as u32;
     for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
         let w = layout.word_bytes() as u64;
         // The fixture enforces target width: high bits programmed on a
@@ -113,15 +106,6 @@ fn object_attributes_refuse_before_unsafe_read() {
         assert!(
             prod_tail.requested[0] == expected,
             "{layout:?} production tail emits neighbor and rejection"
-        );
-        // SetAttributeValue is an invalidation/control call: zero
-        // template reads under the approved policy.
-        let templates =
-            authorize_entry_templates(set_fn, [(0x40000, 2), (0, 0)], DeriveEntry::Unavailable);
-        assert_eq!(
-            templates,
-            [None, None],
-            "{layout:?} Set authorizes no template"
         );
     }
 }

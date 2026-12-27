@@ -44,17 +44,6 @@ pub const ROOT_REFUND_FAILED: u64 = 256;
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for RootAffiliationControl {}
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ThreadOwner {
-    pub original_pid_tgid: u64,
-    pub discovery_cookies: [u64; 64],
-    pub occupied: u64,
-    pub selection_domains: u64,
-    pub start_count: u32,
-    pub flags: u32,
-}
-
 /// OWNER_CTL[0]: initialize limit=THREAD_OWNER_LIMIT and other fields zero,
 /// freeze userspace mutation before links. Poison is terminal for these maps.
 #[repr(C)]
@@ -83,8 +72,6 @@ pub const OWNER_START_COUNT_MISMATCH: u64 = 512;
 pub const OWNER_START_ROW_MISSING: u64 = 1024;
 pub const OWNER_DIRECTORY_MISMATCH: u64 = 2048;
 
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for ThreadOwner {}
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for ThreadOwnerControl {}
 

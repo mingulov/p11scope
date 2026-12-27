@@ -54,7 +54,7 @@ fn object_producer_continuity_denied_authority_reads_nothing() {
                 layout,
                 word_reader(&target),
             );
-            assert_eq!(verdict.statuses[0], hst::PROTOCOL_UNAVAILABLE, "{name}");
+            assert_eq!(verdict.statuses[0], hst::ABSENT, "{name}");
             assert_eq!(words, [0, 0]);
             assert_log(&target, &[]);
             let target = fresh(w);

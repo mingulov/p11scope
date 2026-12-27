@@ -237,8 +237,7 @@ fn derive_harness() -> (
 /// G04/E3: ia32 Derive membership precedes the arg-5 stack read. Exactly
 /// the four mechanism words 0x21, 0x393, 0x1050, 0x1051 authorize the
 /// arg-5 fetch on each ABI; null, unreadable, unsupported and high-bit
-/// mechanisms fetch arg5 zero times, retain nothing and authorize no
-/// template access. A matching CKR_OK return reads phKey once;
+/// mechanisms fetch arg5 zero times and retain nothing. A matching CKR_OK return reads phKey once;
 /// changed/missing S1 return evidence reads it zero times. Entry and
 /// return both run through the production adapters, so an unconditional
 /// production arg-5 fetch fails this test.
@@ -247,15 +246,10 @@ fn object_ia32_derive_membership_precedes_arg5_read() {
     use p11scope_ebpf_common::LinuxLayout;
     use p11scope_ebpf_common::capture;
     use p11scope_ebpf_common::object_capture::{
-        DeriveEntry, authorize_derive_return, authorize_entry_templates, derive_mechanism_code,
-        handle_status,
+        DeriveEntry, authorize_derive_return, derive_mechanism_code, handle_status,
     };
     use p11scope_ebpf_common::object_flow::adapter_fill_return;
     use p11scope_ebpf_common::object_policy::ScalarDeriveMechanism;
-    let derive_fn: u32 = pkcs11_module::FUNCTION_NAMES
-        .iter()
-        .position(|name| *name == "C_DeriveKey")
-        .expect("C_DeriveKey exists") as u32;
     let accepted = [
         (0x21u64, ScalarDeriveMechanism::DhPkcs),
         (0x393u64, ScalarDeriveMechanism::Sha256),
@@ -283,11 +277,6 @@ fn object_ia32_derive_membership_precedes_arg5_read() {
             target.borrow().log(),
             &[(adapter::READ_WORD, 0x30000, 8)],
             "LP64 {code:#x} reads only the mechanism word"
-        );
-        let templates = authorize_entry_templates(derive_fn, [(0x50000, 2), (0, 0)], entry);
-        assert!(
-            templates[0].is_some(),
-            "LP64 {code:#x} authorizes its template pair"
         );
     }
     // ia32 positives: arg5 is a stack word through the shared address.
@@ -418,12 +407,6 @@ fn object_ia32_derive_membership_precedes_arg5_read() {
                     0,
                     "ia32 {name} reads the arg-5 stack word zero times"
                 );
-                let templates = authorize_entry_templates(
-                    derive_fn,
-                    [(0x50000, 2), (0, 0)],
-                    DeriveEntry::Unavailable,
-                );
-                assert_eq!(templates, [None, None], "{name} authorizes no template");
             } else {
                 if let Some(word) = programmed {
                     target.borrow_mut().set_word(0x30000, word);
@@ -442,12 +425,6 @@ fn object_ia32_derive_membership_precedes_arg5_read() {
                     0,
                     "LP64 {name} performs zero arg-5 fetches"
                 );
-                let templates = authorize_entry_templates(
-                    derive_fn,
-                    [(0x50000, 2), (0, 0)],
-                    DeriveEntry::Unavailable,
-                );
-                assert_eq!(templates, [None, None], "{name} authorizes no template");
             }
         }
         // Changed/missing S1 return evidence reads phKey zero times

@@ -351,7 +351,7 @@ pub const ATTRIBUTE_CAPTURE_WIRED: bool = !cfg!(feature = "stub-object-attribute
 /// outcomes, never failures. `fetch_arg` supplies entry arguments (probe
 /// registers/stack on BPF, a spy on host).
 ///
-/// Dispatch mirrors `authorize_entry_templates`: the Get family retains
+/// Dispatch by family: the Get family retains
 /// pair zero through the Get entry seam (never request-inspected);
 /// other families inspect each present pair through the request seam,
 /// with the pair-zero scalars as pair one's alias peer; Derive
@@ -584,9 +584,8 @@ unsafe fn zero_find_cells(tail: *mut ObjectCallWire) {
 
 /// Production Find emission adapter body: refuse before any read unless
 /// continuity joined, then stream the bounded Find protocol straight into
-/// the reserved tail, mirroring `capture_find_return` without its 8-word
-/// stack array. Non-Find families succeed trivially. Every refusal
-/// leaves the zeroed section with only its flag byte set; a changed
+/// the reserved tail, with no 8-word stack array. Non-Find families succeed
+/// trivially. Every refusal leaves the zeroed section with only its flag byte set; a changed
 /// count re-zeroes the streamed cells.
 ///
 /// # Safety

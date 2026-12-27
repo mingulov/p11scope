@@ -256,8 +256,8 @@ fn object_producer_object_family_matrix() {
                 assert_eq!(words, [0, 0], "{name} rv {rv:#x}");
                 assert_log(&target, &[]);
             }
-            // Denied ownership/phase reads nothing. Continuity stays
-            // joined here: these cases deny on owner/phase only.
+            // A denied owner or phase joins nothing: the adapter reads and
+            // writes nothing.
             for authority in [
                 ReturnAuthority {
                     owner_live: false,
@@ -288,7 +288,7 @@ fn object_producer_object_family_matrix() {
                 );
                 assert_eq!(
                     verdict.statuses,
-                    [hst::PROTOCOL_UNAVAILABLE, hst::ABSENT],
+                    [hst::ABSENT, hst::ABSENT],
                     "{name} teardown"
                 );
                 assert_log(&target, &[]);
@@ -572,7 +572,7 @@ fn object_producer_object_family_matrix() {
         );
         assert_eq!(
             verdict.statuses,
-            [hst::PROTOCOL_UNAVAILABLE, hst::PROTOCOL_UNAVAILABLE]
+            [hst::ABSENT, hst::ABSENT]
         );
         assert_log(&target, &[]);
     }

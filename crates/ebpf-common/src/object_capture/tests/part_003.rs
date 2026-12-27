@@ -636,7 +636,6 @@ fn object_producer_find_zero_eight_nine_and_races() {
         ]
     );
     assert_eq!(words[..4], [0x2001, 0, 0, 0x2004]);
-    assert_eq!(verdict.result_cell, (hst::PROTOCOL_UNAVAILABLE, 0));
 
     // (f) Changed counts discard the whole batch with only the changed flag.
     for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
@@ -780,5 +779,4 @@ fn object_producer_find_zero_eight_nine_and_races() {
         word_reader(&target),
     );
     assert!(verdict.valid);
-    assert_eq!(verdict.result_cell, (hst::PROTOCOL_UNAVAILABLE, 0));
 }

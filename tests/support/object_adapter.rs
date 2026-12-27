@@ -144,6 +144,7 @@ pub fn rv_ok() -> u64 {
 
 /// Fully authorized return authority (live owner, ready phase, joined
 /// continuity).
+#[allow(dead_code)] // Only one of the test binaries with this support reads Get results.
 pub fn owner_ready_authority() -> ReturnAuthority {
     ReturnAuthority::AUTHORIZED
 }

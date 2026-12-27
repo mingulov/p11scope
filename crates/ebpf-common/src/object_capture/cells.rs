@@ -128,23 +128,6 @@ pub fn alias_scan_core(
     (alias, flags)
 }
 
-/// Host-testable packed form of the BPF global boundary: decode, run the
-/// shared core with an injected reader, pack. The BPF `p11_alias_scan` global
-/// is this same sequence with a BPF-local reader bound inside.
-#[inline(always)]
-pub fn alias_scan_packed(
-    base: u64,
-    count: u64,
-    skip_tag: u64,
-    ptr: u64,
-    len: u64,
-    reader: &mut impl crate::WordReader,
-) -> u64 {
-    let (skip, layout) = decode_alias_skip_layout(skip_tag);
-    let (alias, flags) = alias_scan_core(base, count, skip, ptr, len, layout, reader);
-    pack_alias_scan(alias, flags)
-}
-
 /// Bounded neighbor rescan. On the BPF target this calls the `p11_alias_scan`
 /// global (scalar-only, verified once); on host it runs the shared core
 /// directly. Both publish identically.
@@ -345,17 +328,6 @@ pub fn alias_capacity_core(
         && spans_overlap(ptr, len, other_ptr, other_cap)
 }
 
-/// Host-testable form of the BPF global boundary: decode, run the shared
-/// core, return the verdict scalar. The BPF `p11_alias_capacity` global is
-/// this same sequence.
-#[inline(always)]
-pub fn alias_capacity_packed(ptr: u64, len: u64, other_ptr: u64, other_cap: u64, wb: u64) -> u64 {
-    let Some(layout) = decode_alias_capacity_layout(wb) else {
-        return 0;
-    };
-    u64::from(alias_capacity_core(ptr, len, other_ptr, other_cap, layout))
-}
-
 /// Per-neighbor capacity verdict. On the BPF target this calls the
 /// `p11_alias_capacity` global (scalar-only, verified once); on host it runs
 /// the shared core directly. Both agree.
@@ -377,27 +349,6 @@ pub(super) fn alias_capacity_hit(
     {
         alias_capacity_core(ptr, len, other_ptr, other_cap, layout)
     }
-}
-
-/// Host-testable packed form of the BPF global boundary: decode, run the
-/// shared core with injected readers, pack. The BPF `p11_stable_cell` global
-/// is this same sequence with BPF-local readers bound inside.
-#[inline(always)]
-pub fn stable_cell_packed(
-    base: u64,
-    index: u64,
-    kind_layout: u64,
-    ptr: u64,
-    len: u64,
-    reader: &mut impl crate::WordReader,
-    read_bytes: &mut impl FnMut(u64, &mut [u8]) -> Result<(), ()>,
-) -> u64 {
-    let Some((kind, layout)) = decode_stable_kind_layout(kind_layout) else {
-        return stable_cell_poison();
-    };
-    let (status, value, write_value, contrib) =
-        stable_cell_core(base, index, kind, ptr, len, layout, reader, read_bytes);
-    pack_stable_cell(status, value, write_value, contrib)
 }
 
 /// Publish one stable cell. On the BPF target this calls the `p11_stable_cell`

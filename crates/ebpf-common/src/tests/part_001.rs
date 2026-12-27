@@ -360,15 +360,7 @@ fn image_identity_refuses_missing_cookie_and_changed_image() {
 
 #[test]
 fn physical_owner_and_control_have_exact_native_layouts() {
-    use core::mem::{align_of, offset_of, size_of};
-    assert_eq!(size_of::<ThreadOwner>(), 544);
-    assert_eq!(align_of::<ThreadOwner>(), 8);
-    assert_eq!(offset_of!(ThreadOwner, original_pid_tgid), 0);
-    assert_eq!(offset_of!(ThreadOwner, discovery_cookies), 8);
-    assert_eq!(offset_of!(ThreadOwner, occupied), 520);
-    assert_eq!(offset_of!(ThreadOwner, selection_domains), 528);
-    assert_eq!(offset_of!(ThreadOwner, start_count), 536);
-    assert_eq!(offset_of!(ThreadOwner, flags), 540);
+    use core::mem::{offset_of, size_of};
     assert_eq!(size_of::<ThreadOwnerControl>(), 56);
     assert_eq!(offset_of!(ThreadOwnerControl, limit), 0);
     assert_eq!(offset_of!(ThreadOwnerControl, outstanding), 8);

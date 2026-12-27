@@ -390,14 +390,10 @@ fn privileged_inventory_preparation_freezes_all_nine_protected_maps() -> Result<
     );
     let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd as i32) };
     let owner_key = pidfd.as_raw_fd() as u32;
-    let owner = p11scope_ebpf_common::ThreadOwner {
-        original_pid_tgid: u64::from(std::process::id()) << 32 | u64::from(std::process::id()),
-        discovery_cookies: [0; 64],
-        occupied: 0,
-        selection_domains: 0,
-        start_count: 0,
-        flags: 0,
-    };
+    // A native `struct thread_owner` (544 bytes) with only its leading
+    // pid_tgid set.
+    let mut owner = [0u64; 68];
+    owner[0] = u64::from(std::process::id()) << 32 | u64::from(std::process::id());
     let mut proved_task_key = false;
     let prepared = PreparedInventory::prepare_inner(
         Scope::System,

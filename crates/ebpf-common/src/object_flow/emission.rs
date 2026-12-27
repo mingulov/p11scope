@@ -36,8 +36,7 @@ fn slot_word(ptr: u64, layout: LinuxLayout, reader: &mut impl crate::WordReader)
 
 /// Production return-fill adapter body (H7-E1): refuse before any read
 /// unless continuity joined, then read both result handles at their
-/// retained pointers and advance READY to RETURNING, mirroring
-/// `capture_return_handles`. Find carries its facts in the Find section
+/// retained pointers and advance READY to RETURNING. Find carries its facts in the Find section
 /// (emission reads the retained array base, never a handle) and skips
 /// here; families without results keep absent cells. `rv` is the
 /// normalized return value, `mech_status`/`mech` the S1 return-time

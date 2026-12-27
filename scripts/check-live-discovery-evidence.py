@@ -894,6 +894,17 @@ def build_manifest(private_root, root, kernel_bases, fixture_bits=None, *, bindi
     return manifest
 
 
+def self_test_binding(private_root, root):
+    """Stands for the prepared dependencies where a test has none."""
+    return {"self_test": str(private_root)}
+
+
+def self_test_manifest(private_root, root, fixture_bits=None):
+    """Fixtures built and frozen for the self-test and its Python suites."""
+    build_fixtures(root, frozen_paths(private_root)["fixtures"], fixture_bits)
+    return build_manifest(private_root, root, {}, fixture_bits, binding=self_test_binding)
+
+
 def write_manifest(private_root, root, kernel_bases=None, fixture_bits=None):
     paths = frozen_paths(private_root)
     check([(not paths["manifest"].exists() and not paths["manifest"].is_symlink(),
@@ -2273,22 +2284,15 @@ def self_test():
         _reject(lambda: elf_facts(foreign), "foreign ELF machine")
         print("ELF32 layout, source offsets, and malformed/x32/foreign refusals: OK")
 
-        def no_inputs(private_root, root):
-            return {"self_test": str(private_root)}
-
-        def fixture_manifest(private_root, bits=None):
-            build_fixtures(root, frozen_paths(private_root)["fixtures"], bits)
-            return build_manifest(private_root, root, {}, bits, binding=no_inputs)
-
         def bind(manifest):
-            bind_manifest(manifest, root, binding=no_inputs)
+            bind_manifest(manifest, root, binding=self_test_binding)
 
         width_manifests = {}
         for bits, abi in ((32, "linux-ilp32"), (64, "linux-lp64")):
             width_root = Path(temporary) / f"private-{bits}"
             width_paths = prepare_private_root(root, width_root)
             width_paths["manifest"].write_text(json.dumps(
-                fixture_manifest(width_root, bits)
+                self_test_manifest(width_root, root, bits)
             ))
             width_manifest = load_manifest(width_paths["manifest"])
             bind(width_manifest)
@@ -2320,7 +2324,7 @@ def self_test():
         private_root = Path(temporary) / "private"
         paths = prepare_private_root(root, private_root)
         paths["manifest"].write_text(json.dumps(
-            fixture_manifest(private_root)
+            self_test_manifest(private_root, root)
         ))
         manifest = load_manifest(paths["manifest"])
         bind(manifest)

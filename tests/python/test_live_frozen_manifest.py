@@ -30,14 +30,12 @@ class FrozenManifestTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="live-frozen-", dir="/var/tmp")
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
-        # The historical manifest path is what the checker's own self-test
-        # uses for bind_manifest mutation coverage (no prepared inputs).
+        # Built and bound as the checker's own self-test does it (no prepared inputs).
         self.paths = self.checker.prepare_private_root(ROOT, self.work / "private")
-        self.manifest = self.checker._historical_fixture_manifest(
-            self.work / "private", ROOT, {})
+        self.manifest = self.checker.self_test_manifest(self.work / "private", ROOT)
 
     def bind(self, manifest):
-        self.checker.bind_manifest(manifest, ROOT)
+        self.checker.bind_manifest(manifest, ROOT, binding=self.checker.self_test_binding)
 
     def test_baseline_binds(self):
         """Healthy twin: the frozen manifest binds."""

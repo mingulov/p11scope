@@ -29,8 +29,7 @@ class RowLaneTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.checker.prepare_private_root(ROOT, self.work / "private")
-        self.manifest = self.checker._historical_fixture_manifest(
-            self.work / "private", ROOT, {})
+        self.manifest = self.checker.self_test_manifest(self.work / "private", ROOT)
         self.manifest["__digest__"] = "f" * 64
         self.kernel = self.manifest["kernels"][0]
 

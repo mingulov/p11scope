@@ -50,14 +50,12 @@ fn learned_pin_failure_files_immediately_at_flush() {
     );
 }
 
-/// A learned pin that hits capture exhaustion files immediately instead
-/// of retrying: the capture budget never renews, so a retry would only
-/// re-prove the same refusal with the same exhausted budget. The
-/// exhaustion is a spent capture window (the production-reachable
-/// attempted-I/O ceiling via charged reads), not the zero-limits branch
-/// production defaults never reach.
+/// A learned pin that meets a used-up allowance is not refused: it waits, and
+/// the retry has a budget of its own. The exhaustion is a spent capture window
+/// (the production-reachable attempted-I/O ceiling via charged reads), not the
+/// zero-limits branch production defaults never reach.
 #[test]
-fn learned_pin_failure_files_immediately_when_capture_exhausted() {
+fn learned_pin_waits_when_the_capture_allowance_is_used_up() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
@@ -86,29 +84,17 @@ fn learned_pin_failure_files_immediately_when_capture_exhausted() {
     let _drain_alive = &tx;
     engine.service_learned_files();
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
-        "an exhausted pin settles at once"
+        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        "a used-up allowance settles nothing"
     );
+    assert_eq!(engine.learn.pending_learned.len(), 1, "the file waits");
     assert!(
-        engine.learn.pending_learned.is_empty(),
-        "an exhausted pin requeues nothing"
+        engine.publish.counters.object_skips.is_empty(),
+        "nothing is lost yet: {:?}",
+        engine.publish.counters.object_skips
     );
-    assert!(
-        !engine.learn.learned_pin_retries.contains_key(&stamp.numbers()),
-        "an exhausted pin leaves no retry count"
-    );
-    let public: Vec<_> = engine
-        .publish.counters
-        .object_skips
-        .iter()
-        .map(render::capture_skipped_out)
-        .collect();
-    assert!(
-        public
-            .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
-        "an exhausted pin files its failure at once: {public:?}"
-    );
+    engine.service_learned_files();
+    assert_eq!(engine.learned_staged_files_for_test(), 1);
 }
 
 /// Past the retry-map cap a file-changed pin files at once instead of

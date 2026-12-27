@@ -55,13 +55,14 @@ owned_state! {
         /// past the bound) and leaves at settle.
         learned_waited: BTreeMap<(u64, u64), ObjectKey>,
         /// Learned pin-failure retries per identity: a file-changed pin
-        /// (the file was modified mid-identify) requeues for a later tick
+        /// (the file was modified mid-identify) or a used-up pass allowance
+        /// requeues for a later tick
         /// instead of filing immediately, so the retry re-proves the
         /// settled file and stages. Bounded like the load tally; past the
         /// cap a failure files at once, past the per-identity retry bound
         /// it files as a persistent loss, and at the end-of-capture flush
-        /// it files at once (no later tick exists). Capture exhaustion
-        /// never retries (the budget never renews). Entries leave at settle.
+        /// it files at once (no later tick exists). Entries leave at
+        /// settle.
         learned_pin_retries: BTreeMap<(u64, u64), u8>,
         /// End-of-capture flush is running: failing learned pins file
         /// immediately instead of requeueing. Set once by the flush;

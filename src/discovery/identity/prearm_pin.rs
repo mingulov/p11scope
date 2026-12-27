@@ -48,8 +48,7 @@ pub(crate) fn learned_pin_stage(reason: &str) -> &'static str {
         .strip_prefix(PREARM_UNAVAILABLE_PREFIX)
         .map_or(reason, str::trim_start);
     // Allowance refusals first: they arrive wrapped in the mountinfo
-    // and identify legs, and they are permanent under DetailedLegacy
-    // (the capture budget never renews).
+    // and identify legs.
     if detail.contains(WORK_CEILING_REASON)
         || detail.contains(IO_CEILING_REASON)
         || detail.contains("total more than the")

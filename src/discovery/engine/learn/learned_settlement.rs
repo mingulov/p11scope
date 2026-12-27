@@ -340,10 +340,8 @@ impl Engine {
             // tick exists) the failure files as a persistent loss,
             // never silently. The discarded batch below is re-proved
             // on the retry, so a persistent failure re-files its own
-            // row then. Capture exhaustion (any ceiling) files at once
-            // below: the capture budget never renews, so retrying it
-            // would only re-prove the same refusal with the same
-            // exhausted budget. Any other refusal (an unparseable
+            // row then. A used-up pass allowance is retried the same way:
+            // the retry has a budget of its own. Any other refusal (an unparseable
             // file, an unnormalizable path, an I/O error) also files
             // at once: retrying it would only re-prove the same refusal.
             const LEARNED_PIN_RETRIES: u8 = 10;
@@ -353,10 +351,11 @@ impl Engine {
             // ("the run does not retry"), which must never trigger a retry.
             const LEARNED_PIN_RETRY_REASON: &str =
                 "file changed while it was being identified - retry";
-            let transient = pinning
-                .skipped
-                .iter()
-                .any(|skip| skip.reason.contains(LEARNED_PIN_RETRY_REASON));
+            let worth_retrying = |skip: &&Skipped| {
+                skip.reason.contains(LEARNED_PIN_RETRY_REASON)
+                    || crate::discovery::scan::names_pass_allowance(&skip.reason)
+            };
+            let transient = pinning.skipped.iter().any(|skip| worth_retrying(&skip));
             let retries = self
                 .learn
                 .learned_pin_retries
@@ -375,14 +374,10 @@ impl Engine {
                 self.learn
                     .learned_pin_retries
                     .insert(identity.numbers(), retries + 1);
-                // The transient race, requeued unfiled: name it so a
-                // host cell that recovers still shows the race fired
+                // Requeued unfiled: name it so a host cell that
+                // recovers still shows that it fired
                 // (a silent staging leaves no other trace of it).
-                if let Some(trigger) = pinning
-                    .skipped
-                    .iter()
-                    .find(|skip| skip.reason.contains(LEARNED_PIN_RETRY_REASON))
-                {
+                if let Some(trigger) = pinning.skipped.iter().find(worth_retrying) {
                     Self::note_learned_pin_line(format!(
                         "p11scope: learned pin requeued ({}): {}",
                         crate::discovery::identity::learned_pin_stage(&trigger.reason),

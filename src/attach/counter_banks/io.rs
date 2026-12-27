@@ -214,7 +214,6 @@ impl<'a> CounterPreparation<'a> {
                 backend,
                 link_staging: Arc::new(AtomicU64::new(0)),
                 terminal: Some(terminal),
-                detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
                 last_check: None,
             },
             _scratch: scratch,

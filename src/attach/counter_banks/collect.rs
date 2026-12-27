@@ -37,8 +37,6 @@ pub(crate) struct CounterBanks {
     pub(super) link_staging: Arc<AtomicU64>,
     pub(super) terminal: Option<ResourceLease>,
     /// EVENTS ring each detail-window child is charged (and must load):
-    /// `resolve_detail_child_ring_bytes` of the session's `--ring-bytes`.
-    pub(super) detail_child_ring_bytes: u32,
     /// Name of the check behind the last staging that refused a bare
     /// `Topology`.
     pub(super) last_check: Option<&'static str>,

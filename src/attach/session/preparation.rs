@@ -522,8 +522,7 @@ impl Session {
                 detach: Teardown::new(CleanupWorker::pre_start()),
                 #[cfg(feature = "h6-reexec-diagnostic")]
                 reexec_diagnostic: None,
-                counter_banks: counter
-                    .map(|prepared| prepared.banks.with_detail_child_ring_bytes(ring_bytes)),
+                counter_banks: counter.map(|prepared| prepared.banks),
             },
             prepared_instance.expect("preparation established image program load result"),
         ))

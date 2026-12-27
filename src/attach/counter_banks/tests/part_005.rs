@@ -39,7 +39,6 @@ fn staging_precharges_before_native_mutation_and_links_return_first() {
         backend: super::super::AttachBackend::Singles,
         link_staging: Arc::new(AtomicU64::new(0)),
         terminal: None,
-        detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
         last_check: None,
     };
     let targets = plan(2).slots;
@@ -481,31 +480,6 @@ fn reader_metadata(name: &str) -> Result<super::super::ExactMapMetadata, BankRef
     Ok(super::super::map_metadata(kind, key, value, entries, flags))
 }
 
-/// Detail-window children keep the pre-v0.7.0 4 MiB ring unless the
-/// session names `--ring-bytes`; the banks carry the one resolver's
-/// value, and the loader sets it from the session's `ring_bytes`.
-#[test]
-fn detail_child_ring_follows_the_one_resolver() {
-    let pool = SemanticResourcePool::reference_limit(64 * 1024 * 1024);
-    assert_eq!(
-        reader_banks(&pool).detail_child_ring_bytes(),
-        crate::run::DETAIL_CHILD_RING_BYTES
-    );
-    assert_eq!(crate::run::DETAIL_CHILD_RING_BYTES, 4 * 1024 * 1024);
-    assert_eq!(
-        reader_banks(&pool)
-            .with_detail_child_ring_bytes(None)
-            .detail_child_ring_bytes(),
-        4 * 1024 * 1024
-    );
-    assert_eq!(
-        reader_banks(&pool)
-            .with_detail_child_ring_bytes(Some(1 << 26))
-            .detail_child_ring_bytes(),
-        1 << 26
-    );
-}
-
 fn reader_banks(pool: &SemanticResourcePool) -> CounterBanks {
     CounterBanks {
         geometry: BankGeometry::legacy(),
@@ -515,7 +489,6 @@ fn reader_banks(pool: &SemanticResourcePool) -> CounterBanks {
         backend: super::super::AttachBackend::Singles,
         link_staging: Arc::new(AtomicU64::new(0)),
         terminal: None,
-        detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
         last_check: None,
     }
 }
@@ -643,7 +616,6 @@ fn growth_owned_history_with_backend(
             backend,
             link_staging: Arc::new(AtomicU64::new(0)),
             terminal: None,
-            detail_child_ring_bytes: crate::run::resolve_detail_child_ring_bytes(None),
             last_check: None,
         },
         pool,

@@ -135,18 +135,6 @@ fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>
 }
 
 impl CounterBanks {
-    /// Sizes every detail-window child from the session's `--ring-bytes`
-    /// through `run`'s `resolve_detail_child_ring_bytes`.
-    pub(super) fn with_detail_child_ring_bytes(mut self, ring_bytes: Option<u32>) -> Self {
-        self.detail_child_ring_bytes = crate::run::resolve_detail_child_ring_bytes(ring_bytes);
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn detail_child_ring_bytes(&self) -> u32 {
-        self.detail_child_ring_bytes
-    }
-
     pub(super) fn geometry_mode(&self) -> CounterMode {
         self.geometry.mode()
     }

@@ -126,7 +126,7 @@ receipt_begin() {
     receipt_install_traps
     receipt_lock
     RECEIPT_HEAD=$(git rev-parse HEAD) || exit 77; RECEIPT_TREE=$(git rev-parse 'HEAD^{tree}') || exit 77
-    git diff --quiet && git diff --cached --quiet || exit 77
+    receipt_tree_clean || exit 77
     receipt_hash_sources
     receipt_record_start "$t4_argument"
     receipt_record_sources
@@ -232,7 +232,7 @@ receipt_finalize() {
     if [ "$t4_result" -ne 77 ]; then
         [ "$(git rev-parse HEAD 2>/dev/null)" = "$RECEIPT_HEAD" ] || t4_result=1
         [ "$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" = "$RECEIPT_TREE" ] || t4_result=1
-        git diff --quiet && git diff --cached --quiet || t4_result=1
+        receipt_tree_clean 2>/dev/null || t4_result=1
         receipt_check_sources || t4_result=1
         receipt_check_inputs || t4_result=1
     fi

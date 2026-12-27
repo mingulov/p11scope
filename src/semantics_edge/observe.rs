@@ -30,6 +30,22 @@ impl EdgeSemantics {
         self.observe_inner(call, origin, &[], &CompletionEvidence::NONE, false, sink)
     }
 
+    /// Count a call that is reduced while older calls of the program still wait
+    /// for theirs, when its answer would end sessions or operations: that says
+    /// nothing about what the waiting calls did before it. Returns whether it
+    /// was such an answer. If nobody saw the library or session end, the next
+    /// call that waits in the queue is told so too.
+    pub(crate) fn count_ahead_of_queue(&mut self, call: &SemanticCall) -> bool {
+        if crate::library_run::Refusal::of(call.rv).is_none() {
+            return false;
+        }
+        if self.gate(call).is_some() {
+            self.calls = self.calls.saturating_add(1);
+            self.last_seen_ns = self.last_seen_ns.max(call.ts_ns);
+        }
+        true
+    }
+
     /// Joint replay with H3 resource reservation (N14): prepares the
     /// growth reservation BEFORE the single replay pass (fallback
     /// passes no receipts). On refusal returns Err WITHOUT

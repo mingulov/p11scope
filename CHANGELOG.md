@@ -100,6 +100,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `--key-operations`: when a program closed its PKCS#11 library straight after
   a call, the key details of all programs could wait up to six seconds. They
   no longer do.
+- `--key-operations`: a signature that was complete is no longer counted as
+  cancelled when a call that has to do with no key, such as `C_GetTokenInfo` or
+  `C_WaitForSlotEvent`, is told right after it that the library or the session
+  is gone.
 - An `inventory` gap that read `semantic input refused ... slot` now says in
   words that a call was left out of the key details, and why.
 - `doctor` and `inspect` no longer say "process generation changed": they say

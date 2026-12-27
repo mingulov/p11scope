@@ -119,10 +119,12 @@ impl CallerRegistry {
                         // proved-irrelevant call (the frozen endpoint
                         // table: info and session-state reads) touches
                         // nothing the proof relies on and completes no
-                        // operation, so it can neither overtake nor
-                        // orphan a queued call: it reduces direct and
-                        // the feed stays Joint, queued calls still
-                        // waiting for their seals. Anything else
+                        // operation: it reduces direct and the feed
+                        // stays Joint, queued calls still waiting for
+                        // their seals. Its answer may say that the
+                        // library or session is gone; that must not
+                        // overtake them, so it is only counted
+                        // (`count_ahead_of_queue`). Anything else
                         // unsealable (negative-only, unlisted, unknown)
                         // stays fail-closed on the ordered fallback.
                         Err(StagingRefusal::Unsealable) => {
@@ -259,7 +261,12 @@ impl CallerRegistry {
         if direct_counted_in_stage || state.feed.note_direct_reduction(&input.facts.function) {
             input.lose_details(CallLoss::HistoryEnded);
         }
+        // Only a call that changes no key leaves others waiting here.
+        let overtakes = state.feed.mode() == FeedMode::Joint && state.feed.staged_len() > 0;
         let reducer = state.semantics.as_mut().expect("materialized above");
+        if overtakes && reducer.count_ahead_of_queue(&input.facts) {
+            return Ok(fallback_refused);
+        }
         let mut outer = NoSink;
         let mut tee = KeyUseTee::new(
             &mut outer,

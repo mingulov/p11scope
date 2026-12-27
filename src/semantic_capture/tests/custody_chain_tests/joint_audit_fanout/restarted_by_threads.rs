@@ -285,3 +285,65 @@ fn a_start_before_the_end_and_a_late_part() {
         assert_eq!(told, 1, "{rv:?} {uses:?}");
     }
 }
+
+/// A signature lasts over two batches of the reader and ends well; then its
+/// session is closed or the library ended, and a call that has to do with no key
+/// is told so. Such a call does not wait for the others, and it does not cancel
+/// what they completed.
+#[test]
+fn an_answer_to_a_call_without_a_key_cancels_no_complete_signature() {
+    use CkRv as Rv;
+    let mut wrong = Vec::new();
+    for (function, ended_by, told) in [
+        ("C_GetTokenInfo", "C_Finalize", Rv::CRYPTOKI_NOT_INITIALIZED),
+        (
+            "C_WaitForSlotEvent",
+            "C_Finalize",
+            Rv::CRYPTOKI_NOT_INITIALIZED,
+        ),
+        (
+            "C_GetSessionInfo",
+            "C_Finalize",
+            Rv::CRYPTOKI_NOT_INITIALIZED,
+        ),
+        (
+            "C_GenerateRandom",
+            "C_Finalize",
+            Rv::CRYPTOKI_NOT_INITIALIZED,
+        ),
+        (
+            "C_GetSessionInfo",
+            "C_CloseSession",
+            Rv::SESSION_HANDLE_INVALID,
+        ),
+        ("C_GenerateRandom", "C_CloseSession", Rv::SESSION_CLOSED),
+        // The twin: this one waits with the others.
+        ("C_SignUpdate", "C_Finalize", Rv::CRYPTOKI_NOT_INITIALIZED),
+    ] {
+        let waits = function == "C_SignUpdate";
+        let more: Vec<&str> = [function, "C_CloseSession"][usize::from(waits)..].into();
+        let mut scene = SigningScene::settled_for_restarts_with(1, &more);
+        let pid = scene.other.id();
+        scene.one_call(pid, 0, "C_SignInit");
+        scene.one_call(pid, 0, "C_SignUpdate");
+        scene.read_a_batch();
+        scene.one_call(pid, 0, "C_SignFinal");
+        scene.one_call(pid, 0, ended_by);
+        scene.sequence += 1;
+        let records = &scene.machine.scene;
+        let (begin, end) = records.encoded_with_rv(pid, 0, function, scene.sequence, told.0);
+        if waits {
+            scene.record(&begin);
+            scene.record(&end);
+        } else {
+            // It has no entry record of its own, only the plain call.
+            scene.record(&end[24..392]);
+        }
+        scene.read_a_batch();
+        let uses = scene.sign_uses(pid);
+        if uses[0].1 != [6, 6, 0, 0, 0] {
+            wrong.push(format!("{function} after {ended_by}: {uses:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

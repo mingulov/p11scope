@@ -556,28 +556,143 @@ fn s2s3_initialize_finalize_reinit_split() {
         view(&h.project(), old).lifetime,
         Lifetime::AccessEnded(ObjectGap::Finalize)
     );
-    let era = h.add_domain(ObjectDomain::reference(1, 1, 1, 1, 2), true);
-    h.run_in(era, 1, init_call(), 2, ok());
-    h.settle_in(era, 2);
+    h.run(9, init_call(), 10, ok());
+    h.settle(10);
+    h.run(11, open_in(slot(SLOT1)), 12, ok().session_out(SA));
+    let y = h.run(13, create(SA), 14, ok().result(0, H1));
+    let effects = h.settle(14);
+    let new = created(&effects, y, 0).expect("the new start qualifies its calls");
+    assert_ne!(new, old, "handle-value reuse across a restart never merges");
+    let p = h.project();
     assert_eq!(
-        h.project().gap(ObjectGap::UnseenFinalize),
-        0,
-        "the successor first success mints"
-    );
-    h.run_in(era, 3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
-    let y = h.run_in(era, 5, create(SA), 6, ok().result(0, H1));
-    let effects = h.settle_in(era, 6);
-    let new = created(&effects, y, 0).expect("re-init mint qualifies the new era");
-    assert_ne!(new, old, "handle-value reuse across eras never merges");
-    assert_eq!(
-        view(&h.project(), new).origin,
+        view(&p, new).origin,
         ViewOrigin::Created(CreationFamily::Create)
     );
     assert_eq!(
-        h.try_begin_in(0, 9, create(SA)),
-        Err(ObjectGap::DomainEnded),
-        "the ended era stays ended: no resurrection"
+        view(&p, old).lifetime,
+        Lifetime::AccessEnded(ObjectGap::Finalize),
+        "the old object stays as it was"
     );
+    assert_eq!(p.gap(ObjectGap::UnseenFinalize), 0);
+}
+
+/// Everything about a restart in one settlement, three times over: each start
+/// has an object of its own under the same numbers.
+#[test]
+fn s2s3_three_restarts_settle_together() {
+    let mut h = Hist::qualified();
+    let mut made = Vec::new();
+    for round in 0..4 {
+        let at = round * 10;
+        h.run(at + 1, init_call(), at + 2, ok());
+        h.run(at + 3, open_in(slot(SLOT1)), at + 4, ok().session_out(SA));
+        made.push(h.run(at + 5, create(SA), at + 6, ok().result(0, H1)));
+        h.run(at + 7, call("C_Finalize"), at + 8, ok());
+    }
+    let effects = h.settle(38);
+    let ids: std::collections::BTreeSet<_> = made
+        .iter()
+        .map(|call| created(&effects, *call, 0).expect("an object of this start"))
+        .collect();
+    assert_eq!(ids.len(), 4);
+    let p = h.project();
+    for id in ids {
+        assert_eq!(
+            view(&p, id).lifetime,
+            Lifetime::AccessEnded(ObjectGap::Finalize)
+        );
+    }
+    assert_eq!(p.gap(ObjectGap::UnseenFinalize), 0);
+}
+
+/// A call of another thread is open while the library is restarted. Whatever
+/// it answers says nothing about the objects of the new start, and does not
+/// take the old ones back.
+#[test]
+fn s2s3_call_open_across_a_restart_touches_neither_side() {
+    let answers = [
+        rv(CkRv::CRYPTOKI_NOT_INITIALIZED),
+        rv(CkRv::SESSION_HANDLE_INVALID),
+        ok().result(0, H1),
+    ];
+    for (case, answer) in answers.into_iter().enumerate() {
+        let mut h = Hist::qualified();
+        h.run(1, init_call(), 2, ok());
+        h.run(3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
+        let x = h.run(5, create(SA), 6, ok().result(0, H1));
+        let effects = h.settle(6);
+        let old = created(&effects, x, 0).unwrap();
+        let open = h.begin(7, create(SA));
+        h.run(8, call("C_Finalize"), 9, ok());
+        h.run(10, init_call(), 11, ok());
+        h.run(12, open_in(slot(SLOT1)), 13, ok().session_out(SA));
+        h.settle(13);
+        h.done(open, 14, answer);
+        let y = h.run(15, create(SA), 16, ok().result(0, H1));
+        let used = h.run(17, sign_init(SA, H1), 18, ok());
+        let effects = h.settle(18);
+        assert_eq!(created(&effects, open, 0), None, "case {case}");
+        let new = created(&effects, y, 0).expect("created after the restart");
+        let signed_with: Vec<_> = effects
+            .effects
+            .iter()
+            .filter_map(|effect| match effect {
+                ObjectEffect::Referenced { call, object, .. } if *call == used => Some(*object),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(signed_with, [new], "case {case}");
+        let p = h.project();
+        let old = view(&p, old);
+        assert_eq!(
+            old.lifetime,
+            Lifetime::AccessEnded(ObjectGap::Finalize),
+            "case {case}"
+        );
+        assert_eq!(old.attribution, Attribution::Valid, "case {case}");
+    }
+}
+
+/// Calls made while the library is not started answer so. That is no sign of
+/// an end nobody saw: the objects from before keep their history.
+#[test]
+fn s2s3_not_initialized_after_finalize_is_expected() {
+    let mut h = Hist::qualified();
+    h.run(1, init_call(), 2, ok());
+    h.run(3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
+    let x = h.run(5, create(SA), 6, ok().result(0, H1));
+    h.run(7, call("C_Finalize"), 8, ok());
+    h.run(9, call("C_Finalize"), 10, rv(CkRv::CRYPTOKI_NOT_INITIALIZED));
+    let effects = h.settle(10);
+    let old = created(&effects, x, 0).unwrap();
+    assert_eq!(view(&h.project(), old).attribution, Attribution::Valid);
+    // Once it runs again, the same answer means that an end was not seen.
+    h.run(11, init_call(), 12, ok());
+    h.run(13, get_size(SA, H1), 14, rv(CkRv::CRYPTOKI_NOT_INITIALIZED));
+    h.settle(14);
+    assert_eq!(h.project().gap(ObjectGap::UnseenFinalize), 1);
+}
+
+/// The history before the end had a hole. The end is seen, so the objects of
+/// the new start are known again.
+#[test]
+fn s2s3_restart_after_a_loss_has_objects_of_its_own() {
+    let mut h = Hist::qualified();
+    h.run(1, init_call(), 2, ok());
+    h.run(3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
+    let x = h.run(5, create(SA), 6, ok().result(0, H1));
+    let effects = h.settle(6);
+    let old = created(&effects, x, 0).unwrap();
+    h.model
+        .invalidate(AffectedScope::Capture, ObjectGap::OutcomeLost, &mut h.ledger);
+    h.rebootstrap(0, 7);
+    h.run(8, call("C_Finalize"), 9, ok());
+    h.run(10, init_call(), 11, ok());
+    h.run(12, open_in(slot(SLOT1)), 13, ok().session_out(SA));
+    let y = h.run(14, create(SA), 15, ok().result(0, H1));
+    let effects = h.settle(15);
+    let new = created(&effects, y, 0).expect("known again");
+    assert_ne!(new, old);
 }
 
 #[test]

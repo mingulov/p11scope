@@ -632,12 +632,8 @@ struct DomainState {
     /// A new bootstrap must lie strictly above this cut.
     fence_floor: Option<u64>,
     ended: Option<ObjectGap>,
-    /// The domain ended through a qualified successful `C_Finalize`
-    /// applied while every other call of the domain had already
-    /// completed: completed history, not a refusal. Any other ending
-    /// (an ambiguous Finalize, exec, fork, unload, ID exhaustion, or a
-    /// Finalize overlapping an unfinished call) leaves it false.
-    completed: bool,
+    /// Where the last successful `C_Finalize` returned.
+    finalized: Option<u64>,
     /// Proof generation: every void increments it, so snapshots taken
     /// under an earlier proof can never publish.
     generation: u64,
@@ -654,6 +650,13 @@ struct DomainState {
     bindings: BTreeMap<(SessionIncarnation, ObjectHandle), Binding>,
     keys: BTreeMap<CallKey, CallToken>,
     cuts: BTreeSet<u64>,
+}
+
+impl DomainState {
+    /// The library was finalized and is not known to be started again.
+    fn is_finalized(&self) -> bool {
+        self.finalized.is_some() && !self.initialized
+    }
 }
 
 // Compile-time guard: records that carry raw reference cuts must never

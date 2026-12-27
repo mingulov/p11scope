@@ -59,6 +59,11 @@ impl ModelState {
         // the removal escalations below, this only retires, ends or
         // contradicts, so it applies even to an unqualified end.
         if !completion.malformed && rv == CkRv::CRYPTOKI_NOT_INITIALIZED {
+            let state = &self.domains[&call.domain];
+            if state.is_finalized() || state.finalized.is_some_and(|at| call.begin < at) {
+                // The `C_Finalize` was seen: this is the answer to expect.
+                return;
+            }
             self.contradict(
                 call.domain,
                 ObjectGap::UnseenFinalize,
@@ -370,7 +375,7 @@ impl ModelState {
                     self.apply_close_all(token, call, outcome, effects)
                 }
                 lifecycle::LOGOUT => self.apply_logout(call, outcome, session, effects),
-                lifecycle::FINALIZE => self.apply_finalize(token, call, outcome, effects, ledger),
+                lifecycle::FINALIZE => self.apply_finalize(call, outcome, effects, ledger),
                 lifecycle::SESSION_CANCEL => self.apply_cancel(outcome, session),
                 _ => {}
             },

@@ -5,13 +5,12 @@
 use super::*;
 
 impl ModelState {
-    /// Whether `domain` ended through a qualified successful
-    /// `C_Finalize` with nothing of it left unfinished (completed
-    /// history). False for a live, unknown or otherwise ended domain.
+    /// Whether the last use of the library in `domain` ended with a successful
+    /// `C_Finalize` and no `C_Initialize` followed. It may still follow.
     pub(in crate::semantics_objects) fn domain_completed(&self, domain: ObjectDomain) -> bool {
         self.domains
             .get(&domain)
-            .is_some_and(|state| state.ended == Some(ObjectGap::Finalize) && state.completed)
+            .is_some_and(DomainState::is_finalized)
     }
 
     // -----------------------------------------------------------------------
@@ -41,14 +40,17 @@ impl ModelState {
         self.flush_deferred_releases(ledger);
     }
 
-    pub(super) fn clear_domain(
+    /// End every live view with `lifetime` and every live session, and forget
+    /// their handles: none of them means the same from here on.
+    pub(super) fn end_views_and_sessions(
         &mut self,
         domain: ObjectDomain,
+        lifetime: Lifetime,
         reason: ObjectGap,
         effects: &mut ObjectEffects,
     ) {
         for id in self.live_views(domain) {
-            self.end_view(id, Lifetime::Retired(reason), effects);
+            self.end_view(id, lifetime, effects);
         }
         let live: Vec<SessionIncarnation> = self.domains[&domain]
             .live_sessions
@@ -63,6 +65,15 @@ impl ModelState {
         for (s, h) in leftovers {
             self.set_binding(domain, s, h, None);
         }
+    }
+
+    pub(super) fn clear_domain(
+        &mut self,
+        domain: ObjectDomain,
+        reason: ObjectGap,
+        effects: &mut ObjectEffects,
+    ) {
+        self.end_views_and_sessions(domain, Lifetime::Retired(reason), reason, effects);
         for token in self.domain_calls(domain) {
             self.fence(token);
         }
@@ -94,22 +105,7 @@ impl ModelState {
         if !self.domains.contains_key(&domain) {
             return;
         }
-        for id in self.live_views(domain) {
-            self.end_view(id, Lifetime::Retired(reason), effects);
-        }
-        let live: Vec<SessionIncarnation> = self.domains[&domain]
-            .live_sessions
-            .values()
-            .copied()
-            .collect();
-        for s in live {
-            self.end_session(s, SessionEnd::Uncertain(reason), effects);
-        }
-        let leftovers: Vec<(SessionIncarnation, ObjectHandle)> =
-            self.domains[&domain].bindings.keys().copied().collect();
-        for (s, h) in leftovers {
-            self.set_binding(domain, s, h, None);
-        }
+        self.end_views_and_sessions(domain, Lifetime::Retired(reason), reason, effects);
         let max_cut = self.domains[&domain].cuts.iter().next_back().copied();
         let state = self.domains.get_mut(&domain).expect("domain");
         state.bootstrap = None;

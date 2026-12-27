@@ -481,9 +481,8 @@ impl JournalAdapter {
         }
         debug_assert!(prefix.settled_len <= prefix.settled.len());
         self.domains.seal_through(key, frontier);
-        if model.domain_completed(domain) {
-            self.domains.complete_era(key);
-        }
+        self.domains
+            .note_completed(key, model.domain_completed(domain));
         self.domains
             .pin_bootstrap(key, bootstrap.proof().era, bootstrap.birth_cut());
         self.prune_settled(key, frontier);

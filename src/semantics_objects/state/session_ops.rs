@@ -229,7 +229,6 @@ impl ModelState {
 
     pub(super) fn apply_finalize(
         &mut self,
-        token: CallToken,
         call: &PendingCall,
         outcome: Outcome,
         effects: &mut ObjectEffects,
@@ -238,25 +237,31 @@ impl ModelState {
         if !outcome.may_affect() {
             return;
         }
-        let lifetime = if outcome == Outcome::Ok {
-            Lifetime::AccessEnded(ObjectGap::Finalize)
-        } else {
-            Lifetime::Retired(ObjectGap::AmbiguousOutcome)
-        };
-        // Completed history: a successful Finalize with nothing else of
-        // this domain still unfinished. end_domain removes every other
-        // call; one that never completed was cut short, not completed.
-        let completed = outcome == Outcome::Ok
-            && self.domain_calls(call.domain).into_iter().all(|other| {
-                other == token || self.pending.get(&other).is_some_and(|c| c.end_applied)
-            });
-        for id in self.live_views(call.domain) {
-            self.end_view(id, lifetime, effects);
+        let reason = ObjectGap::Finalize;
+        if outcome != Outcome::Ok {
+            // Nobody knows whether the library still runs.
+            let lifetime = Lifetime::Retired(ObjectGap::AmbiguousOutcome);
+            self.end_views_and_sessions(call.domain, lifetime, reason, effects);
+            self.end_domain(call.domain, reason, effects, ledger);
+            return;
         }
-        self.end_domain(call.domain, ObjectGap::Finalize, effects, ledger);
-        self.domains
-            .get_mut(&call.domain)
-            .expect("ended domain")
-            .completed = completed;
+        // The program may start the library again. The record of its calls has
+        // no gap here, so it goes on: only the sessions and objects end, and
+        // their handle numbers mean something else afterwards.
+        self.end_views_and_sessions(call.domain, Lifetime::AccessEnded(reason), reason, effects);
+        // Another thread's call that is not finished yet looked its handles
+        // up before this end: it proves nothing about what comes after.
+        for other in self.domain_calls(call.domain) {
+            let other = self.pending.get_mut(&other).expect("pending call");
+            if other.begin_applied && !other.end_applied {
+                other.snapshot = EMPTY_SNAPSHOT;
+            }
+        }
+        let cut = call.end_cut().expect("a finished call");
+        let state = self.domains.get_mut(&call.domain).expect("domain");
+        state.bootstrap = Some(cut);
+        state.initialized = false;
+        state.finalized = Some(cut);
+        self.flush_deferred_releases(ledger);
     }
 }

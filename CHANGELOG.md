@@ -77,6 +77,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `--key-operations`: a program that calls `C_Finalize` and then `C_Initialize`
+  again keeps its key rows. Keys used after the restart have rows of their own,
+  also under an old handle number; before, their uses were lost or shown
+  without a key.
 - An `inventory` gap that read `semantic input refused ... slot` now says in
   words that a call was left out of the key details, and why.
 - `doctor` and `inspect` no longer say "process generation changed": they say

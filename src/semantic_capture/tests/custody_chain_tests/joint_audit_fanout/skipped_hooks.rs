@@ -49,7 +49,10 @@ impl std::ops::Sub for Fate {
 
 impl SigningScene {
     fn new(modules: u32) -> Self {
-        let mut machine = MachineScene::new(modules as usize);
+        Self::with_machine(MachineScene::new(modules as usize), modules)
+    }
+
+    fn with_machine(mut machine: MachineScene, modules: u32) -> Self {
         let other = OwnedStoppedChild::new();
         let caller = super::super::sem1_feed::admit_mapped(&mut machine.scene.real, other.id());
         super::super::sem1_feed::production_bind(
@@ -162,10 +165,13 @@ impl SigningScene {
 impl SigningScene {
     /// Key tracking runs: the first batch was sealed.
     fn settled(modules: u32) -> Self {
-        let mut scene = Self::new(modules);
-        scene.publish();
-        assert_eq!(scene.batch(), scene.all_of(5), "{:#?}", scene.rows());
-        scene
+        Self::new(modules).settle()
+    }
+
+    fn settle(mut self) -> Self {
+        self.publish();
+        assert_eq!(self.batch(), self.all_of(5), "{:#?}", self.rows());
+        self
     }
 
     /// What `count` signatures per module and process become when nothing

@@ -223,12 +223,12 @@ impl Domains {
         state.sealed_through = frontier;
     }
 
-    pub(super) fn complete_era(&mut self, key: JournalDomainKey) {
+    pub(super) fn note_completed(&mut self, key: JournalDomainKey, completed: bool) {
         self.keys
             .edit()
             .get_mut(&key)
             .expect("sealed key")
-            .era_completed = true;
+            .era_completed = completed;
     }
 
     /// An S1-only original of this key was disposed.

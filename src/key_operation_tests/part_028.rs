@@ -305,8 +305,7 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
     // Stage 3: a successful finalize ends a live era inside its
     // seal (fresh scene: finalize retires live views, and stage 2
     // already retired this scene's). The commit shows the ended era
-    // honestly; a later quantum on the ended domain is refused at
-    // conversion — nothing joins across the split.
+    // honestly; nothing joins across the split.
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
     let mut staging = JointStaging::select_joint(Some(&bootstrap));
@@ -389,22 +388,21 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
         (1, 0, 0, 1),
         "the live binding closes to key_join_lost exactly once"
     );
-    prepare_call(
+    // The library may be used again: a new object stands beside the old one.
+    drive_quantum(
         &mut scene,
         &mut staging,
+        &mut joint,
+        &mut keyuse,
+        &mut sink,
         &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let failure = scene.seal().expect_err("nothing joins across the split");
-    assert_eq!(failure.gap, JournalGap::ModelRefused);
-    assert!(
-        scene
-            .model
-            .project()
-            .objects
-            .iter()
-            .all(|view| matches!(view.lifetime, Lifetime::AccessEnded(ObjectGap::Finalize))),
-        "the refused quantum changes nothing"
-    );
+    let after = scene.model.project().objects;
+    assert_eq!(after.len(), 2);
+    let ended = after
+        .iter()
+        .filter(|view| matches!(view.lifetime, Lifetime::AccessEnded(ObjectGap::Finalize)));
+    assert_eq!(ended.count(), 1, "the old object stays ended");
     // Stage 4: a failed finalize keeps state (twin scene).
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();

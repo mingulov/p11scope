@@ -281,10 +281,9 @@ pub(super) struct JournalDomainState {
     pub(super) s1only_original_refused: bool,
     pub(super) tainted: bool,
     pub(super) era_ended: bool,
-    /// A seal of this key settled a qualified successful `C_Finalize`
-    /// that left nothing unfinished (the model's completed domain). The
-    /// era is completed history: a later seal with nothing new for this
-    /// key succeeds empty instead of refusing `DomainEnded`.
+    /// The last calls of this key ended with a successful `C_Finalize`. While
+    /// nothing new comes, a later seal succeeds empty without the model,
+    /// which may have dropped the domain to make room.
     pub(super) era_completed: bool,
     pub(super) sealed_through: u64,
     pub(super) bootstraps: BTreeMap<u64, u64>,

@@ -397,15 +397,11 @@ fn key_operation_lifecycle_copy_find_outputs_through_seal() {
     );
 }
 
-/// Finding 2 — INCOMPLETE (pending 6.04 sealed era issuance):
-/// successful finalize ends the old era through its seal; a successor
-/// Initialize on the ended domain is refused at conversion — no fresh
-/// sealed `init_era` is constructed or propagated here. The old rows
-/// stay access-ended, the refused quantum changes nothing, and the
-/// commit stays honest. Successful reinitialize through the owning
-/// journal/seal is NOT delivered by 607a; see `docs/schema/inventory-v1.md`.
+/// A program finalizes its library and starts it again. The old key and its
+/// uses stay as they were; the key made afterwards, under the same handle
+/// number, has uses of its own.
 #[test]
-fn key_operation_lifecycle_reinitialize_successor_blocked_pending_sealed_era() {
+fn key_operation_lifecycle_reinitialize_starts_new_keys() {
     use crate::semantics_objects::{Lifetime, ObjectGap};
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
@@ -461,46 +457,31 @@ fn key_operation_lifecycle_reinitialize_successor_blocked_pending_sealed_era() {
     );
     assert_eq!(committed.objects[0].lifetime, "access_ended");
     assert_eq!(committed.objects[0].lifetime_reason, Some("finalize"));
-    // A successor Initialize admitted against the ended domain is
-    // refused at conversion: nothing joins across the split, and no
-    // successor domain is minted here.
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0),
-    );
-    let failure = scene
-        .seal()
-        .expect_err("no successor joins across the split");
-    assert_eq!(failure.gap, JournalGap::ModelRefused);
+    let old = projection.objects[0].id;
+    for call in [
+        ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0),
+        ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+        ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
+        ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
+    ] {
+        drive_quantum(
+            &mut scene,
+            &mut staging,
+            &mut joint,
+            &mut keyuse,
+            &mut sink,
+            &call,
+        );
+    }
     let projection = scene.model.project();
-    assert_eq!(
-        projection.objects.len(),
-        1,
-        "the refused quantum mints no successor"
-    );
-    assert!(
-        projection
-            .objects
-            .iter()
-            .all(|view| matches!(view.lifetime, Lifetime::AccessEnded(ObjectGap::Finalize))),
-        "the refused quantum changes nothing"
-    );
-    // Same raw words in a later quantum are likewise refused (the
-    // first refusal taints the key, so the second reports taint):
-    // old tickets stay stale, never resurrected.
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let failure = scene.seal().expect_err("old-domain calls stay refused");
-    assert_eq!(failure.gap, JournalGap::DomainTainted);
-    assert_eq!(
-        scene.model.project().objects.len(),
-        1,
-        "no resurrection under reused words"
-    );
+    assert_eq!(projection.objects.len(), 2, "the new key beside the old");
+    let mut uses: Vec<_> = keyuse
+        .aggregates()
+        .iter()
+        .map(|(key, row)| (key.object == old.as_u64(), row.started, row.completed))
+        .collect();
+    uses.sort_unstable();
+    assert_eq!(uses, [(false, 1, 1), (true, 1, 0)]);
 }
 
 /// Fail-visible C4: an ordered staging fallback ends the Joint feed and

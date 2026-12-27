@@ -801,16 +801,12 @@ fn s2s3_lifecycle_loss_and_prefix_contradiction_finalize_and_new_era() {
         Lifetime::AccessEnded(ObjectGap::Finalize)
     );
     assert!(p.sessions.iter().all(|s| s.state != SessionState::Live));
-    assert_eq!(
-        h.try_begin_in(0, 7, create(SA)),
-        Err(ObjectGap::DomainEnded),
-        "finalize ends the initialization era"
-    );
-    let era = h.add_domain(ObjectDomain::reference(1, 1, 1, 1, 2), true);
-    h.run_in(era, 1, open_in(slot(SLOT1)), 2, ok().session_out(SA));
-    let seen = h.run_in(era, 3, get_size(SA, H1), 4, ok());
-    let e2 = h.settle_in(era, 4);
-    assert_ne!(sole(first_observed(&e2, seen)), id, "no old ID recovery");
+    // Started again: the old handle numbers mean something else.
+    h.run(7, call("C_Initialize"), 8, ok());
+    h.run(9, open_in(slot(SLOT1)), 10, ok().session_out(SA));
+    let seen = h.run(11, get_size(SA, H1), 12, ok());
+    let effects = h.settle(12);
+    assert_ne!(sole(first_observed(&effects, seen)), id, "no old ID recovery");
 }
 
 #[test]

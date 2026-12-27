@@ -136,12 +136,10 @@ fn object_journal_failed_finalize_keeps_era_live() {
     assert!(later.prefix.settled().is_empty());
 }
 
-/// Twin: new history for the finalized key after its completed era
-/// (the client calls again) cannot be proved under the ended domain;
-/// the seal keeps today's refusal (the ended model refuses the new
-/// call's conversion) instead of succeeding with nothing new.
+/// Twin: the client calls again after its completed era. The key goes on: the
+/// record has no hole between the end and the new calls.
 #[test]
-fn object_journal_sealed_finalize_with_new_history_still_ends_era() {
+fn object_journal_sealed_finalize_with_new_history_goes_on() {
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
     let (mut scene, proof) = enriched_claim_scene("C_Finalize", |_, _| {}, |_| {});
     let bootstrap = scene.bootstrap(proof, 0);
@@ -155,14 +153,10 @@ fn object_journal_sealed_finalize_with_new_history_still_ends_era() {
         scene.ingest(&end_bytes(&create, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50)),
         JournalDisposition::EndStaged
     );
-    let failure = scene
+    let sealed = scene
         .seal(&bootstrap)
-        .expect_err("new history after a completed era is not nothing new");
-    assert_eq!(failure.gap, JournalGap::ModelRefused);
-    assert_eq!(
-        crate::semantics_key_use::disposition_of(failure.gap),
-        crate::semantics_key_use::SealFailureDisposition::Fallback
-    );
+        .unwrap_or_else(|failure| panic!("new history seals: {:?}", failure.gap));
+    assert_eq!(sealed.prefix.settled().len(), 1);
 }
 
 /// A claim on the entry's own entry-time identity that reports a

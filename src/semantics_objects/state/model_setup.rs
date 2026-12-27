@@ -266,8 +266,8 @@ impl ModelState {
     }
 
     /// Explicitly register a domain record (counted against the instance
-    /// budget). Idempotent while held. Under the cap, ended domains with no
-    /// remaining claims are pruned first. A recently pruned identity is
+    /// budget). Idempotent while held. Under the cap, ended and finalized
+    /// domains with no remaining claims are pruned first. A recently pruned identity is
     /// refused (`DomainPruned`).
     pub(in crate::semantics_objects) fn register_domain(
         &mut self,
@@ -303,14 +303,16 @@ impl ModelState {
         }
     }
 
-    /// Remove ended domains that hold no ticket, live view or live session,
+    /// Remove ended or finalized domains that hold no ticket, live view or live session,
     /// after pruning their records. Runs only from registration under the
     /// cap, never inside a replay.
     pub(super) fn prune_domains(&mut self) {
         let ended: Vec<ObjectDomain> = self
             .domains
             .iter()
-            .filter(|(_, state)| state.ended.is_some() && state.keys.is_empty())
+            .filter(|(_, state)| {
+                (state.ended.is_some() || state.is_finalized()) && state.keys.is_empty()
+            })
             .map(|(domain, _)| *domain)
             .collect();
         for domain in ended {

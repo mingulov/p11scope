@@ -5,6 +5,9 @@
 
 use super::*;
 
+#[path = "restarted_library.rs"]
+mod restarted_library;
+
 impl SigningScene {
     fn sign_once(&mut self, pid: u32, module: u32) {
         for function in ["C_SignInit", "C_SignUpdate", "C_SignFinal"] {

@@ -184,7 +184,11 @@ impl ModelState {
                 continue;
             }
             let y = &self.pending[&token_y];
-            if y.fenced || y.begin >= x_end || y.end_cut().is_some_and(|end| end <= x.begin) {
+            if y.fenced
+                || (self.belongs_to_earlier_run(y) && !y.is_finalize())
+                || y.begin >= x_end
+                || y.end_cut().is_some_and(|end| end <= x.begin)
+            {
                 continue;
             }
             if y.kind == CallKind::Neutral {

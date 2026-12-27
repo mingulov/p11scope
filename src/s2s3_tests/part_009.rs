@@ -123,8 +123,8 @@ fn s2s3_restart_after_a_loss_has_objects_of_its_own() {
 }
 
 /// The second end of a library is not seen, only the answer after it. The
-/// second start came after a loss, or began before the first end, so the model
-/// did not take it as a proven start. It is still a sign that the library ran:
+/// second start came after a loss, so the model did not take it as a proven
+/// start, or it began before the first end. The library ran all the same:
 /// nothing from the second run stays open.
 #[test]
 fn s2s3_unseen_end_of_an_unproven_start_ends_its_objects() {
@@ -192,4 +192,21 @@ fn s2s3_loss_after_the_end_may_hide_a_start() {
     h.run(5, get_size(SA, H1), 6, rv(CkRv::CRYPTOKI_NOT_INITIALIZED));
     h.settle(6);
     assert_eq!(h.project().gap(ObjectGap::UnseenFinalize), 1);
+}
+
+/// One thread ends the library while another still starts it: the end returns
+/// last and counts.
+#[test]
+fn s2s3_end_that_began_before_the_start_still_ends() {
+    let mut h = Hist::qualified();
+    let start = h.begin(1, init_call());
+    let end = h.begin(2, call("C_Finalize"));
+    h.done(start, 3, ok());
+    h.run(4, open_in(slot(SLOT1)), 5, ok().session_out(SA));
+    h.done(end, 6, ok());
+    h.run(7, get_size(SA, H1), 8, rv(CkRv::CRYPTOKI_NOT_INITIALIZED));
+    h.settle(8);
+    let p = h.project();
+    assert!(p.sessions.iter().all(|s| s.state != SessionState::Live));
+    assert_eq!(p.gap(ObjectGap::UnseenFinalize), 0);
 }

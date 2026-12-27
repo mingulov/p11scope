@@ -123,11 +123,24 @@ impl ModelState {
             for (_cut, is_end, token) in events {
                 // A contradiction inside this replay fences or releases the
                 // remaining calls: their events no longer apply.
-                if self.pending.get(&token).is_none_or(|c| c.fenced) {
+                let Some(call) = self.pending.get(&token) else {
+                    continue;
+                };
+                let (key, fenced) = (call.key, call.fenced);
+                let replay_start = effects.effects.len() - base;
+                if fenced {
+                    // The end is told all the same, without an effect: the
+                    // reader waits for the end of every call.
+                    if is_end {
+                        let end = SettlementTransition::End {
+                            key,
+                            token,
+                            cut: _cut,
+                        };
+                        record(end, replay_start..replay_start);
+                    }
                     continue;
                 }
-                let key = self.pending[&token].key;
-                let replay_start = effects.effects.len() - base;
                 #[cfg(test)]
                 let effect_start = effects.effects.len() - base;
                 if is_end {

@@ -249,19 +249,11 @@ impl ModelState {
         // no gap here, so it goes on: only the sessions and objects end, and
         // their handle numbers mean something else afterwards.
         self.end_views_and_sessions(call.domain, Lifetime::AccessEnded(reason), reason, effects);
-        // Another thread's call that is not finished yet looked its handles
-        // up before this end: it proves nothing about what comes after.
-        for other in self.domain_calls(call.domain) {
-            let other = self.pending.get_mut(&other).expect("pending call");
-            if other.begin_applied && !other.end_applied {
-                other.snapshot = EMPTY_SNAPSHOT;
-            }
-        }
         let cut = call.end_cut().expect("a finished call");
         let state = self.domains.get_mut(&call.domain).expect("domain");
         state.bootstrap = Some(cut);
         state.initialized = false;
-        state.finalized = Some(cut);
+        state.run_changed = Some(cut);
         state.stopped = true;
         self.flush_deferred_releases(ledger);
     }

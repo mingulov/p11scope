@@ -101,3 +101,70 @@ fn a_restart_beside_a_lost_call_has_new_keys() {
         assert_eq!((before, after), (5, 15), "{lost_first} {:#?}", scene.rows());
     }
 }
+
+/// Another thread is inside a call while the library is restarted. The call
+/// ends before, while or after the new keys are used.
+#[test]
+fn a_call_open_across_a_restart_hides_no_key() {
+    for (case, publish_often) in [(0, false), (1, false), (0, true), (1, true)] {
+        let mut scene = SigningScene::settled_for_restarts(1);
+        let pid = scene.other.id();
+        scene.sequence += 1;
+        let (mut begin, _) = scene
+            .machine
+            .scene
+            .encoded(pid, 0, "C_CreateObject", scene.sequence);
+        let thread = u64::from(pid) + 1_000;
+        begin[8..16].copy_from_slice(&thread.to_le_bytes());
+        begin[24..32].copy_from_slice(&((u64::from(pid) << 32) | thread).to_le_bytes());
+        let end = end_bytes(
+            &begin,
+            p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE,
+            0,
+            ENTRY_NS + 10,
+        );
+        scene.record(&begin);
+        for function in ["C_Finalize", "C_Initialize"] {
+            if publish_often {
+                scene.publish();
+                scene.drain();
+            }
+            scene.one_call(pid, 0, function);
+        }
+        if case == 0 {
+            scene.record(&end);
+        }
+        scene.sign_once(pid, 0);
+        if case == 1 {
+            scene.record(&end);
+        }
+        scene.sign_with(pid, &[0], 3);
+        let keys = scene.keys_by_library(pid);
+        assert_eq!(keys, [[5, 4]], "{case} {publish_often} {:#?}", scene.rows());
+    }
+}
+
+/// An end of the library was missed: a call answers "not initialized" out of
+/// nowhere. The old key gets nothing any more, and the reader does not stand
+/// still over it.
+#[test]
+fn a_missed_end_does_not_stop_the_reader() {
+    let mut scene = SigningScene::settled_for_restarts(1);
+    let pid = scene.other.id();
+    scene.sequence += 1;
+    let (begin, end) = scene.machine.scene.encoded_with_rv(
+        pid,
+        0,
+        "C_SignInit",
+        scene.sequence,
+        pkcs11_types::CkRv::CRYPTOKI_NOT_INITIALIZED.0,
+    );
+    scene.record(&begin);
+    scene.record(&end);
+    scene.one_call(pid, 0, "C_Initialize");
+    scene.sign_with(pid, &[0], 6);
+    let keys = scene.keys_by_library(pid);
+    assert_eq!(keys[0][0], 5, "{keys:?} {:#?}", scene.rows());
+    let signer = std::process::id();
+    assert_eq!(scene.keys_by_library(signer), [[5]], "the other program");
+}

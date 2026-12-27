@@ -731,9 +731,8 @@ fn s2s3_initialize_straddler_fence_is_causal() {
         None,
         "the fenced remover replays nothing"
     );
-    // Settlement trace: fenced calls replay their pre-mint begins
-    // (one non-terminal step each) but no terminal end; the mint and
-    // the post-split join replay fully.
+    // Settlement trace: every call has its begin and its end, because the
+    // reader waits for both; the ends of these two carry nothing.
     let straddler_begins = trace
         .steps
         .iter()
@@ -756,13 +755,13 @@ fn s2s3_initialize_straddler_fence_is_causal() {
         .count();
     assert_eq!(
         (straddler_begins, straddler_ends),
-        (1, 0),
-        "the straddler began before the mint but its end never replays"
+        (1, 1),
+        "the end of the straddler is told, without an effect"
     );
     assert_eq!(
         (remover_begins, remover_ends),
-        (1, 0),
-        "the remover began before the mint but its end never replays"
+        (1, 1),
+        "the end of the remover is told, without an effect"
     );
     assert!(
         trace

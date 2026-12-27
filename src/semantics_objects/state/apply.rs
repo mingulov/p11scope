@@ -55,12 +55,17 @@ impl ModelState {
         let outcome = return_class(call.function, completion.rv, completion.malformed);
         let rv = CkRv(completion.rv);
 
+        if self.belongs_to_earlier_run(&call) && !(call.is_finalize() && outcome.may_affect()) {
+            // Another thread's call was open while the library ended or
+            // started. Its answer, also "not initialized", says nothing about
+            // the objects of this run.
+            return;
+        }
         // The module was finalized by a call this capture never saw. Like
         // the removal escalations below, this only retires, ends or
         // contradicts, so it applies even to an unqualified end.
         if !completion.malformed && rv == CkRv::CRYPTOKI_NOT_INITIALIZED {
-            let state = &self.domains[&call.domain];
-            if state.stopped || state.finalized.is_some_and(|at| call.begin < at) {
+            if self.domains[&call.domain].stopped {
                 // The `C_Finalize` was seen: this is the answer to expect.
                 return;
             }
@@ -116,22 +121,30 @@ impl ModelState {
         self.flush_deferred_releases(ledger);
     }
 
+    /// Whether the call began before the library last ended or started. A
+    /// `C_Finalize` or `C_Initialize` is judged by its return instead.
+    pub(super) fn belongs_to_earlier_run(&self, call: &PendingCall) -> bool {
+        call.kind != CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE)
+            && self.domains[&call.domain]
+                .run_changed
+                .is_some_and(|at| call.begin < at)
+    }
+
     /// An answer that only a running library gives, whether or not the call is
-    /// proven. A call from before the `C_Finalize` may have got its answer
-    /// before it too; only an OK of `C_Initialize` cannot.
+    /// proven. A `C_Initialize` from before the `C_Finalize` may have been told
+    /// "already initialized" before it too; its OK can only come after it.
     fn note_running(&mut self, call: &PendingCall, completion: &Completion, outcome: Outcome) {
         let state = self.domains.get_mut(&call.domain).expect("domain");
-        let began_after = state.finalized.is_none_or(|at| call.begin > at);
         let initialize = call.kind == CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE);
-        let already =
-            !completion.malformed && CkRv(completion.rv) == CkRv::CRYPTOKI_ALREADY_INITIALIZED;
-        let runs = match outcome {
-            Outcome::Ok if initialize => true,
-            Outcome::Ok | Outcome::Partial | Outcome::Pending => began_after,
-            _ => already && began_after,
-        };
-        if runs {
-            state.stopped = false;
+        let already = !completion.malformed
+            && CkRv(completion.rv) == CkRv::CRYPTOKI_ALREADY_INITIALIZED
+            && state.run_changed.is_none_or(|at| call.begin > at);
+        if !state.stopped || !(already || outcome.success_like() || outcome == Outcome::Pending) {
+            return;
+        }
+        state.stopped = false;
+        if initialize && outcome == Outcome::Ok {
+            state.run_changed = Some(completion.cut);
         }
     }
 
@@ -219,25 +232,13 @@ impl ModelState {
             // Uncertainty at or above the boundary: M4 mints nothing.
             return;
         }
-        // Pending and straddling calls are fenced — except fellow
-        // Initialize calls, which P4-M5 judges on the post-mint era
-        // (a concurrent second OK then contradicts). `fence` skips
-        // applied calls and the minting call itself.
-        let straddlers: Vec<CallToken> = self
-            .domain_calls(domain)
-            .into_iter()
-            .filter(|candidate| {
-                let other = &self.pending[candidate];
-                other.begin < cut
-                    && other.kind != CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE)
-            })
-            .collect();
-        for straddler in straddlers {
-            self.fence(straddler);
-        }
+        // A call that is still open keeps its end, which changes nothing
+        // ([`Self::belongs_to_earlier_run`]): the reader waits for the end of
+        // every call it was told of.
         let state = self.domains.get_mut(&domain).expect("domain");
         state.bootstrap = Some(cut);
         state.initialized = true;
+        state.run_changed = Some(cut);
     }
 
     /// Joins and actions of a qualified end. Returns false when the call

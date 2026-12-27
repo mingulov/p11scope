@@ -18,7 +18,7 @@ pub(crate) mod item_pins;
 #[cfg(test)]
 pub(crate) mod pipes;
 #[cfg(test)]
-pub(crate) use pipes::cloexec_pipe;
+pub(crate) use pipes::{cloexec_pipe, close_read_end};
 #[cfg(test)]
 pub(crate) mod split_sources;
 #[cfg(test)]

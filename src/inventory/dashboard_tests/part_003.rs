@@ -312,7 +312,7 @@ fn notices_on_a_readerless_stderr_shed_without_panicking() {
     let (reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
     // Opened while the reader is there; the reader then goes away.
     let mut late = Notices::on_fd(writer.as_raw_fd(), Duration::from_millis(100));
-    drop(reader);
+    crate::test_support::close_read_end(reader, &writer);
     let mut early = Notices::on_fd(writer.as_raw_fd(), Duration::from_millis(100));
     for line in 0..3 {
         late.line(&format!("closing line {line}"));

@@ -570,7 +570,7 @@ fn stdout_sink_acquires_a_readerless_pipe_and_sheds_epipe() {
     // No reader from the start: acquisition still succeeds (the pipe
     // is open), and every line sheds with a broken-pipe reason while
     // capture continues — the same path as a mid-run close.
-    drop(read);
+    crate::test_support::close_read_end(read, &write);
     let mut writer = stdout_test_writer(&write, std::time::Duration::from_millis(10));
     writer.begin_batch();
     let len = writer
@@ -592,7 +592,7 @@ fn stdout_sink_counts_a_closed_pipe_without_an_error() {
     // The reader closes mid-run (`head -c` exits): every later line
     // sheds with counters, nothing returns an error, and capture
     // (here: the append sequence) continues to its normal stop.
-    drop(read);
+    crate::test_support::close_read_end(read, &write);
     let mut lost_bytes = 0u64;
     for seq in 0..3 {
         let len = writer

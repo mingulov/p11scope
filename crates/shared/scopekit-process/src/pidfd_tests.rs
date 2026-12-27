@@ -17,6 +17,15 @@ fn root_fence_owned_poll_error_is_not_a_timeout() {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let fd: OwnedFd = writer.into();
+    // A program another test starts holds a copy of the reader until its
+    // exec, so wait until the last copy is gone.
+    let mut gone = libc::pollfd {
+        fd: std::os::fd::AsRawFd::as_raw_fd(&fd),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one live pollfd. The time limit only stops a hung test.
+    assert_eq!(unsafe { libc::poll(&mut gone, 1, 60_000) }, 1);
     assert!(pidfd_ready_with_timeout(&fd, 0).is_err());
 }
 

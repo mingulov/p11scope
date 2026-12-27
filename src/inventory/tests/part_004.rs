@@ -145,7 +145,7 @@ fn event_stdout_loss_surfaces_without_retiring() {
         )
         .unwrap(),
     ));
-    drop(read);
+    crate::test_support::close_read_end(read, &write);
     // A shed batch reports immediately, like a file transport
     // error — but the writer stays live for the next batch.
     let first = stream.attempt("pass publication", |writer| {
@@ -309,7 +309,7 @@ fn event_output_reports_the_exact_stdout_loss() {
         .unwrap();
         writer.begin_batch();
         let reader = if close_reader {
-            drop(read);
+            crate::test_support::close_read_end(read, &write);
             None
         } else {
             Some(std::thread::spawn(move || {
@@ -396,7 +396,7 @@ fn event_output_counts_a_shed_ended_line_alone() {
         n > 0 && delivered[n - 1] == b'\n',
         "the started line was delivered whole"
     );
-    drop(read);
+    crate::test_support::close_read_end(read, &write);
     stream.attempt("completion", |writer| {
         writer.finish(serde_json::json!({"passes": 0}), 2)
     });

@@ -659,13 +659,13 @@ fn private_reopen_failure_is_not_blocking_fallback() {
 fn closed_peer_is_io_failure() {
     let second_stop = || false;
     let (reader, writer) = pipe();
-    drop(reader);
+    crate::test_support::close_read_end(reader, &writer);
     let mut stdout = FdStdout::new(writer.as_raw_fd(), &second_stop);
     let failure = stdout.write_document(b"closed").unwrap_err();
     assert!(matches!(failure.reason, StdoutFailureReason::Io(_)));
     assert_eq!((failure.accepted, failure.total), (0, 6));
     let (writer, reader) = UnixStream::pair().unwrap();
-    drop(reader);
+    reader.shutdown(std::net::Shutdown::Both).unwrap();
     let mut stdout = FdStdout::new(writer.as_raw_fd(), &second_stop);
     let failure = stdout.write_document(b"closed").unwrap_err();
     assert!(
@@ -812,6 +812,8 @@ fn fd_counts_after_success_error_and_cancel() {
         count()
     );
     let (writer, peer) = UnixStream::pair().unwrap();
+    // Not `drop`: a program another test starts may hold a copy of the peer.
+    peer.shutdown(std::net::Shutdown::Both).unwrap();
     drop(peer);
     let before = count();
     for _ in 0..8 {

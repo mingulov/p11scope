@@ -4,7 +4,7 @@
 # run-run-tree.sh TESTBIN OUTDIR
 # run-run-tree.sh --self-test
 #
-# Runs the 11 run-tree CLI cells (tests/run_tree.rs) as root
+# Runs the 12 run-tree CLI cells (tests/run_tree.rs) as root
 # with exact-positive judging: every cell drives the real command line
 # against SoftHSM and must exit 0 with exactly one passed test. The
 # run-tree CI job calls this on the host leg directly and inside vng
@@ -22,6 +22,7 @@
 #   privileged_run_tree_arming_exhaustion_still_stages_and_counts
 #   privileged_run_tree_non_member_provider_is_never_staged
 #   privileged_run_tree_pause_never_stops_no_child_or_grandchild
+#   privileged_run_tree_children_show_mechanisms_and_sessions
 #
 # Declared intermittent failures (EXPECTED_FAILURES below) fail only
 # with one of their known signatures: such a row is qualification
@@ -69,6 +70,7 @@ privileged_run_tree_unprearmed_shortlived_parallel_never_pause_covers_waves
 privileged_run_tree_arming_exhaustion_still_stages_and_counts
 privileged_run_tree_non_member_provider_is_never_staged
 privileged_run_tree_pause_never_stops_no_child_or_grandchild
+privileged_run_tree_children_show_mechanisms_and_sessions
 )
 
 # Declared intermittent failures: one entry per (cell, known failure
@@ -268,7 +270,7 @@ run_self_test() {
     POSITIVE='test one ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
     # Every curated cell passes on the healthy shape (this also pins the
-    # eleven names: a dropped or renamed cell fails here, not silently). A
+    # twelve names: a dropped or renamed cell fails here, not silently). A
     # declared intermittent cell's pass is an ordinary qualified pass.
     for cell in "${CELLS[@]}"; do
         LOG_BODY=$POSITIVE

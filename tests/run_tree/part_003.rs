@@ -678,3 +678,135 @@ fn privileged_run_tree_pause_never_stops_no_child_or_grandchild() {
         }
     }
 }
+
+/// Hashes through one or two provider files: per file one session and N
+/// times `C_DigestInit` (SHA-256) and `C_Digest`. The second file is loaded
+/// only after the work with the first one is done.
+const DIGEST_C: &str = r#"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+typedef unsigned long ck;
+struct mechanism { ck type; void *parameter; ck length; };
+
+static int hash(const char *module, int times)
+{
+    void *library = dlopen(module, RTLD_NOW | RTLD_LOCAL), **list = NULL;
+    if (!library)
+        return 1;
+    ck (*get)(void ***) = (ck (*)(void ***))dlsym(library, "C_GetFunctionList");
+    if (!get || get(&list) || !list)
+        return 2;
+    void **call = list + 1;
+    ck slots[8], count = 8, session = 0;
+    if (((ck (*)(void *))call[0])(NULL)
+        || ((ck (*)(unsigned char, ck *, ck *))call[4])(1, slots, &count) || !count
+        || ((ck (*)(ck, ck, void *, void *, ck *))call[12])(slots[0], 4, NULL, NULL, &session))
+        return 3;
+    for (int i = 0; i < times; i++) {
+        struct mechanism sha256 = {0x250, NULL, 0};
+        unsigned char text[16] = {0}, digest[32];
+        ck length = sizeof digest;
+        if (((ck (*)(ck, struct mechanism *))call[37])(session, &sha256)
+            || ((ck (*)(ck, unsigned char *, ck, unsigned char *, ck *))call[38])(
+                   session, text, sizeof text, digest, &length))
+            return 4;
+    }
+    return ((ck (*)(ck))call[13])(session) || ((ck (*)(void *))call[1])(NULL) ? 5 : 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 3)
+        return 2;
+    for (int i = 2; i < argc; i++) {
+        if (i > 2)
+            usleep(300000);
+        int failed = hash(argv[i], atoi(argv[1]));
+        if (failed) {
+            fprintf(stderr, "digest: %s failed at step %d\n", argv[i], failed);
+            return 10 + failed;
+        }
+    }
+    return 0;
+}
+"#;
+
+/// The mechanisms and sessions of children are in the report, exactly: a
+/// child of `sh`, a second and a third one with the then known library, a
+/// grandchild, many short children, and a child that loads a second library
+/// later. Nothing about them is reported as lost.
+#[test]
+#[ignore = "privileged: run-tree child details cell (root BPF capture, runtime SoftHSM workload + token)"]
+fn privileged_run_tree_children_show_mechanisms_and_sessions() {
+    let dir = tempfile::tempdir().expect("cell dir");
+    let module = softhsm_path();
+    let conf = init_token(dir.path());
+    let digest = build_c(dir.path(), "rt-digest", DIGEST_C);
+    let copy = dir.path().join("second-softhsm.so");
+    std::fs::copy(&module, &copy).expect("copy of the provider");
+    open_cell_dir(dir.path());
+    let (d, m, c) = (digest.display(), module.display(), copy.display());
+    let many = format!("i=0; while [ $i -lt 20 ]; do {d} 1 {m} || exit 1; i=$((i+1)); done; exit 0");
+    // (case, script, hashes and sessions per file: the provider, its copy)
+    let cases = [
+        ("one child", format!("{d} 50 {m}; exit $?"), [(50, 1), (0, 0)]),
+        (
+            "three children",
+            format!("{d} 7 {m} && {d} 8 {m} && {d} 9 {m}; exit $?"),
+            [(24, 3), (0, 0)],
+        ),
+        (
+            "grandchild",
+            format!("sh -c '{d} 11 {m}; exit $?'; exit $?"),
+            [(11, 1), (0, 0)],
+        ),
+        ("many short children", many, [(20, 20), (0, 0)]),
+        (
+            "a second library later",
+            format!("{d} 13 {m} {c}; exit $?"),
+            [(13, 1), (13, 1)],
+        ),
+    ];
+    for (case, script, want) in cases {
+        let (_outdir, out) = out_dir();
+        let args: Vec<String> = ["run", "-o", out.to_str().expect("utf8 out"), "--", "sh", "-c"]
+            .map(str::to_string)
+            .into_iter()
+            .chain([script])
+            .collect();
+        let status = spawn_run(&args, &conf).wait_expect("run");
+        assert!(status.success(), "{case}: run exits with the shell's status");
+        let profile = read_profile(&out);
+        let evidence = &profile["evidence"];
+        let hashes: u64 = want.iter().map(|(hashes, _)| hashes).sum();
+        let sessions: u64 = want.iter().map(|(_, sessions)| sessions).sum();
+        // One row, for the one mechanism used; a hash is two calls.
+        let rows = profile["mechanisms"].as_array().expect("mechanisms");
+        assert_eq!(rows.len(), 1, "{case}: {rows:?}");
+        assert_eq!(rows[0]["name"], "CKM_SHA256", "{case}: {rows:?}");
+        assert_eq!(rows[0]["calls"], 2 * hashes, "{case}: {rows:?}");
+        for (file, (hashes, _)) in [&module, &copy].into_iter().zip(want) {
+            let inode = std::os::unix::fs::MetadataExt::ino(
+                &std::fs::metadata(file).expect("provider file"),
+            );
+            let calls: u64 = rows[0]["by_module"]
+                .as_array()
+                .expect("by_module")
+                .iter()
+                .filter(|row| row["module"]["ino"] == inode)
+                .map(|row| row["calls"].as_u64().expect("calls"))
+                .sum();
+            assert_eq!(calls, 2 * hashes, "{case}, {}: {rows:?}", file.display());
+        }
+        assert_eq!(profile["sessions"]["opened"], sessions, "{case}: {profile}");
+        assert_eq!(profile["sessions"]["closed"], sessions, "{case}: {profile}");
+        assert_eq!(evidence["semantic_capture_failures"], 0, "{case}: {profile}");
+        assert!(
+            evidence["pause_confirmed"].as_u64() >= Some(1),
+            "{case}: no child was held while its hooks were set: {evidence}"
+        );
+    }
+}

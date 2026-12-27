@@ -567,6 +567,7 @@ jobs:
             --intermittent-failure privileged_run_tree_arming_exhaustion_still_stages_and_counts=task/v080-replace-inplace \
             --require privileged_run_tree_non_member_provider_is_never_staged \
             --require privileged_run_tree_pause_never_stops_no_child_or_grandchild \
+            --require privileged_run_tree_children_show_mechanisms_and_sessions \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/run-run-tree.sh \
             --known-failing-host "$kf_host"

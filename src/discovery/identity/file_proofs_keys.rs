@@ -179,7 +179,7 @@ pub(super) fn pin_proof_outcome(
         opened,
         &PinRaw {
             path_deleted: path_is_deleted_marker(&raw.path),
-            key: maps_file_key(raw.key),
+            key: raw.key,
         },
         crate::discovery::scan::REPLACED_PROVIDER_REASON,
         &mut note_map_files_lacking,

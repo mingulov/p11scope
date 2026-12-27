@@ -325,7 +325,7 @@
         let mut budget = CaptureWorkBudget::default();
         let io_before = budget.attempted_io_bytes();
         let probed = KernelSelfMappingProbe
-            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key)
+            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget))
             .expect("a plain temp file probes");
         assert!(
             budget.attempted_io_bytes() > io_before,
@@ -464,14 +464,14 @@
             "an oversized charge trips the ceiling"
         );
         assert_eq!(
-            KernelSelfMappingProbe.kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key),
+            KernelSelfMappingProbe.kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)),
             None
         );
         // Ruling 11:38: the tripped interval renews — the probe
         // admits again instead of stalling permanently.
         assert_eq!(budget.pass_owner().end_pass(), Some(WORK_CEILING_REASON));
         KernelSelfMappingProbe
-            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget)).map(p11scope_manifest::identity::maps_object_key)
+            .kernel_maps_key(&file, &mut super::BudgetAdapter(&mut budget))
             .expect("the renewed interval readmits the probe");
     }
 

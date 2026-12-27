@@ -48,7 +48,7 @@ impl Engine {
         // The path of a file that was replaced since. The scan compares the
         // path before the replacement too.
         let path = &candidate.display_path;
-        let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+        let path = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
         self.outside_module_selection(&candidate.file, path.as_bytes(), named)
     }
 
@@ -143,7 +143,8 @@ impl Engine {
         else {
             return true;
         };
-        let Some(stripped) = link.as_os_str().as_bytes().strip_suffix(b" (deleted)") else {
+        let Some(stripped) = scopekit_procfs::maps::deleted_name(link.as_os_str().as_bytes())
+        else {
             return false;
         };
         let stripped = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(stripped));

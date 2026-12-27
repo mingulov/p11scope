@@ -511,9 +511,8 @@ impl HandleTable {
             key.maps == *maps
                 && !row.overlay
                 && row.file.upgrade().is_some_and(|live| {
-                    row.reusable_mapped(&live).is_some_and(|lender| {
-                        lender.key_is_identity(p11scope_manifest::identity::maps_file_key(*maps))
-                    })
+                    row.reusable_mapped(&live)
+                        .is_some_and(|lender| lender.key_is_identity(*maps))
                 })
         })
     }
@@ -562,7 +561,7 @@ impl HandleTable {
             let live = row.file.upgrade()?;
             let lender = row.reusable_mapped(&live)?;
             lender
-                .key_is_identity(p11scope_manifest::identity::maps_file_key(meta.raw.key))
+                .key_is_identity(meta.raw.key)
                 .then_some((*id, live, row.mapped))
         })
     }

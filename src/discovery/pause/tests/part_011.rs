@@ -587,10 +587,10 @@
     /// believed.
     #[test]
     fn a_child_that_may_be_traced_does_not_rule_a_stop_out() {
-        use crate::discovery::pause::task_states::parse_untraced;
-        assert!(parse_untraced("Name:\tsleep\nTracerPid:\t0\nUid:\t0\n"));
+        use scopekit_procfs::status::status_untraced;
+        assert!(status_untraced("Name:\tsleep\nTracerPid:\t0\nUid:\t0\n"));
         for status in ["TracerPid:\t812\n", "TracerPid:\t\n", "Name:\tsleep\n", ""] {
-            assert!(!parse_untraced(status), "{status:?}");
+            assert!(!status_untraced(status), "{status:?}");
         }
     }
 

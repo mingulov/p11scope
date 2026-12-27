@@ -282,9 +282,7 @@ impl Evidence {
             cause(
                 o,
                 "interface_selection",
-                !self
-                    .interface_selection
-                    .observation_complete_for(&self.discovery),
+                !self.interface_selection.observation_complete(),
             );
             cause(o, "multi_rebuild_gaps", self.multi_rebuild_gaps > 0);
         }

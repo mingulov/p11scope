@@ -524,7 +524,7 @@
         let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
         let mut probe_budget = scopekit_heldfile::UnboundedProbeBudget;
         let maps_key = scopekit_identity::file::probe::KernelSelfMappingProbe
-            .kernel_maps_key(&file, &mut probe_budget).map(p11scope_manifest::identity::maps_object_key)
+            .kernel_maps_key(&file, &mut probe_budget)
             .expect("a mapped fixture renders a maps key");
         let mut budget = CaptureWorkBudget::default();
         assert!(opened_file_matches_maps(
@@ -643,7 +643,7 @@
         );
         let mut probe_budget = scopekit_heldfile::UnboundedProbeBudget;
         let maps_key = scopekit_identity::file::probe::KernelSelfMappingProbe
-            .kernel_maps_key(&file, &mut probe_budget).map(p11scope_manifest::identity::maps_object_key)
+            .kernel_maps_key(&file, &mut probe_budget)
             .expect("a mapped file renders a maps key");
         assert_eq!(maps_key, object_key(mapping), "{path}: probe disagrees");
         drop(file);

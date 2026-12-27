@@ -328,6 +328,8 @@ impl InterfaceSelection {
     /// Every selection fact that bounds what was observed: nothing
     /// truncated, every provider covered, every standard export resolved,
     /// and no successful selection of a table the inventory does not hold.
+    /// Module-only gates on it the same way: unresolved exports and uncovered
+    /// providers count in every mode, proven or not.
     pub(super) fn observation_complete(&self) -> bool {
         !self.selection_truncated
             && self
@@ -346,13 +348,6 @@ impl InterfaceSelection {
                     && tuple.inventory_matches.is_empty()
                     && tuple.authority == SelectionAuthority::None)
             })
-    }
-    /// `observation_complete` for the verdict, discovery included for
-    /// call-site stability: module-only has NO interface-selection
-    /// carve — unresolved exports and uncovered providers gate every
-    /// mode, proven or not.
-    pub(super) fn observation_complete_for(&self, _discovery: &DiscoveryEvidence) -> bool {
-        self.observation_complete()
     }
     /// A selection-only table was counted without inventory authority: its
     /// counts are exact, its semantic attribution is withheld.

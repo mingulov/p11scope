@@ -10,6 +10,7 @@ impl EdgeSemantics {
     /// its `semantic_refused` total). Effect-free: the same
     /// implementation as [`Self::observe_with_effects`] with a no-op
     /// sink, never a second pass.
+    #[cfg(test)]
     pub(crate) fn observe(&mut self, call: &SemanticCall) -> u64 {
         let origin = EffectOrigin::placeholder();
         self.observe_with_effects(call, &origin, &mut NoSink)

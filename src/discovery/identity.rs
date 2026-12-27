@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use p11scope_manifest::identity::{
     IdentityKind, InspectedObject, MappingFileKey, fd_mount_id, inspect_file_with_reader_exporting,
-    is_missing_mount_id_error, mapping_file_key_in_mountinfo, maps_file_key, maps_object_key,
+    is_missing_mount_id_error, mapping_file_key_in_mountinfo,
 };
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use scopekit_elf::ElfAbi;
@@ -291,10 +291,7 @@ impl SelfMappingProbe for PaddedOverlayProbe {
             &mut recording,
             &mut input,
         );
-        prearm_pin_test::record_overlay_probe_answer(
-            answer.map(maps_object_key),
-            recording.bytes(),
-        );
+        prearm_pin_test::record_overlay_probe_answer(answer, recording.bytes());
         answer
     }
 }

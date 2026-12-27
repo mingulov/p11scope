@@ -371,7 +371,7 @@
             device: Device { major: 8, minor: 1 },
             inode: 42,
         };
-        let on = |identity, fs_magic| MappedFile { identity, fs_magic }.key_is_identity(p11scope_manifest::identity::maps_file_key(key));
+        let on = |identity, fs_magic| MappedFile { identity, fs_magic }.key_is_identity(key);
         let same = StatFileId::from_word(libc::makedev(8, 1), 42);
         // ext2/3/4, XFS, squashfs, EROFS: exactly the allowlist.
         for magic in [0xef53, 0x5846_5342, 0x7371_7368, 0xe0f5_e1e2] {

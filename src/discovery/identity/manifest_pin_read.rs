@@ -488,7 +488,7 @@ pub(super) fn pin_manifest_objects_with_read_policy(
             self_mapped_fallback_detailed(&entry.file, key, budget, probe)
         } {
             SelfMappedFallback::Split(probed) => {
-                entry.probed_maps_key = Some(maps_object_key(probed));
+                entry.probed_maps_key = Some(probed);
             }
             SelfMappedFallback::Agrees => {}
             SelfMappedFallback::Inconclusive => {

@@ -48,18 +48,8 @@ impl EdgeSemantics {
         &mut self,
         call: &SemanticCall,
     ) -> Result<u64, SemanticResourceRefusal> {
-        let prepared = match self.prepare_resource_transition(call) {
-            Ok(prepared) => prepared,
-            Err(refusal) => {
-                self.invalidate();
-                return Err(refusal);
-            }
-        };
-        assert!(self.resource_transition.is_none());
-        self.resource_transition = Some(prepared);
-        let refused = self.observe(call);
-        drop(self.resource_transition.take());
-        Ok(refused)
+        let origin = EffectOrigin::placeholder();
+        self.observe_with_resources_and_effects(call, &origin, &mut NoSink)
     }
 
     /// The same resourced observation, plus typed transition

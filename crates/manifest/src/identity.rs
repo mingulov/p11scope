@@ -48,8 +48,6 @@ pub use scopekit_identity::file::mount_key::{
     MappingFileKey, fd_mount_id, is_missing_mount_id_error, mapping_file_key,
     mapping_file_key_in_mountinfo,
 };
-#[cfg(feature = "identify")]
-use scopekit_procfs::maps::ObjectKey;
 
 #[cfg(feature = "identify")]
 mod proof_gaps;
@@ -256,19 +254,6 @@ fn unavailable(note: String) -> ObjectIdentity {
         reusable: false,
         note: Some(note),
     }
-}
-
-/// Returns its argument. The pin and handle tables still call it from the
-/// time when a maps row had two key types; it goes with their next change.
-#[cfg(feature = "identify")]
-pub fn maps_file_key(key: ObjectKey) -> ObjectKey {
-    key
-}
-
-/// Returns its argument, like [`maps_file_key`].
-#[cfg(feature = "identify")]
-pub fn maps_object_key(key: ObjectKey) -> ObjectKey {
-    key
 }
 
 #[cfg(feature = "identify")]

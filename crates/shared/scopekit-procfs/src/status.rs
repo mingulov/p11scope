@@ -84,6 +84,25 @@ pub fn nspid_is_container_init(nspid: &[u32]) -> bool {
     nspid.len() > 1 && nspid.last() == Some(&1) && nspid.first() != Some(&1)
 }
 
+/// True when `TracerPid:` reads `0`; a missing line does not count.
+pub fn status_untraced(status: &str) -> bool {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("TracerPid:"))
+        .map(str::trim)
+        == Some("0")
+}
+
+/// Whether `SIGSTOP` is in the process-wide pending set (`ShdPnd:`);
+/// `None` when the line is missing or malformed.
+pub fn status_stop_pending(status: &str) -> Option<bool> {
+    let set = status
+        .lines()
+        .find_map(|line| line.strip_prefix("ShdPnd:"))?;
+    let set = u64::from_str_radix(set.trim(), 16).ok()?;
+    Some(set & (1 << (libc::SIGSTOP - 1)) != 0)
+}
+
 /// Parses the peak resident set (`VmHWM`, in kB) from
 /// `/proc/self/status`. The value is read as kB, the unit the kernel
 /// emits; a missing or malformed `VmHWM:` line yields `None`, never

@@ -258,7 +258,9 @@ fn leads_nowhere(named: &Name, opened_at: &Path) -> LeadsTo {
         return LeadsTo::AnotherFile;
     }
     let shown = std::fs::read_link(format!("/proc/self/fd/{}", named.file.as_raw_fd()));
-    if shown.is_ok_and(|path| path.as_os_str().as_bytes().ends_with(b" (deleted)")) {
+    if shown.is_ok_and(|path| {
+        scopekit_procfs::maps::deleted_name(path.as_os_str().as_bytes()).is_some()
+    }) {
         return LeadsTo::Nothing { unlinked: true };
     }
     if named.overlay || is_in_an_ended_process(opened_at) {

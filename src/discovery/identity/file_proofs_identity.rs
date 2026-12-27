@@ -146,11 +146,10 @@ pub(crate) fn self_mapped_fallback_key(
 ) -> Option<ObjectKey> {
     scopekit_identity::file::probe::self_mapped_fallback_key(
         file,
-        maps_file_key(fd_key),
+        fd_key,
         &mut BudgetAdapter(budget),
         probe,
     )
-    .map(maps_object_key)
 }
 
 /// [`self_mapped_fallback_key`] with the full probe answer: the pin-time
@@ -164,7 +163,7 @@ pub(crate) fn self_mapped_fallback_detailed(
 ) -> SelfMappedFallback {
     scopekit_identity::file::probe::self_mapped_fallback_detailed(
         file,
-        maps_file_key(fd_key),
+        fd_key,
         &mut BudgetAdapter(budget),
         probe,
     )

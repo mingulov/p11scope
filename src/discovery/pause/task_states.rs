@@ -6,6 +6,7 @@
 
 use super::*;
 use scopekit_procfs::stat::{parse_task_start, parse_task_state};
+use scopekit_procfs::status::{status_stop_pending, status_untraced};
 
 /// Every task of `pid` and its `/proc` state letter. Crate-visible so the
 /// owned-run shutdown tests read tasks exactly as the coordinator does.
@@ -43,10 +44,10 @@ pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
 pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
         .map_err(|error| format!("cannot read the signals of pid {pid}: {error}"))?;
-    if parse_stop_pending(&status).ok_or_else(|| format!("cannot parse signals of pid {pid}"))? {
+    if status_stop_pending(&status).ok_or_else(|| format!("cannot parse signals of pid {pid}"))? {
         return Ok(true);
     }
-    if !parse_untraced(&status) {
+    if !status_untraced(&status) {
         return Err(format!("pid {pid} may be traced"));
     }
     let tasks = std::fs::read_dir(format!("/proc/{pid}/task"))
@@ -70,22 +71,6 @@ pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
         }
     }
     Ok(false)
-}
-
-pub(super) fn parse_untraced(status: &str) -> bool {
-    let mut lines = status.lines();
-    lines
-        .find_map(|line| line.strip_prefix("TracerPid:"))
-        .map(str::trim)
-        == Some("0")
-}
-
-fn parse_stop_pending(status: &str) -> Option<bool> {
-    let set = status
-        .lines()
-        .find_map(|line| line.strip_prefix("ShdPnd:"))?;
-    let set = u64::from_str_radix(set.trim(), 16).ok()?;
-    Some(set & (1 << (libc::SIGSTOP - 1)) != 0)
 }
 
 /// Every task of `pid` with its state letter and kernel start time, from one

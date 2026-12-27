@@ -260,8 +260,16 @@ pub(crate) fn collect_with(
         } else {
             member
         };
+        // The pass has not looked at it: it keeps what it had, and a later
+        // pass scans it again.
+        if still_loading(&member, original) && !left.is_out(original) {
+            unread.insert(*pid);
+            continue;
+        }
         members.push(member);
     }
+    selected.retain(|pid| !unread.contains(pid));
+    sweep.retain(|(pid, _)| !unread.contains(pid));
     noise.report();
     // For what the pass remembers of each map ([`maps_seen`]).
     work.charge(sweep.iter().map(|(_, maps)| maps.len()).sum());

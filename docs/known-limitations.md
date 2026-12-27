@@ -4487,12 +4487,11 @@ a silent drop.
   then on. A cgroup inside that is removed while a pass reads it costs only
   itself too: a program that was only there may be missing. So does a program
   that replaces itself with another one (`exec`) during a pass; the next pass
-  looks at it anew. Only when it starts the same file again and the system
-  does not randomise addresses, nothing shows the `exec`: if its scan broke
-  off, that pass proves nothing about the others either, their keys end, and
-  calls until a later pass show no key. The same holds for every pass over a
-  cgroup with some thousand groups inside, which has no room left to ask for
-  all programs.
+  looks at it anew. A program that is still loading a library while it is
+  read keeps what was known of it and waits for the next pass. A pass over a
+  cgroup with some thousand groups inside has no room left to ask for all
+  programs: it proves nothing, the keys end, and calls until a later pass
+  show no key.
 - Kernels/conditions: all.
 - Disclosure: a gap names the size of the cgroup and how far the first round
   of passes is; `cgroup programs that went away` counts the programs that

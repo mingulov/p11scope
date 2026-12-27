@@ -902,6 +902,19 @@ fn member_gap_truncates_transaction(reason: &str) -> bool {
         && reason != crate::discovery::scan::REPLACED_PROVIDER_REASON
 }
 
+/// Whether all that is wrong with the scan of a member is that the program
+/// mapped or unmapped a file meanwhile, as one that starts does with its
+/// libraries.
+fn still_loading(member: &MemberResult, original: &MemberTransaction) -> bool {
+    let mut cuts = (member.gaps.iter())
+        .filter(|gap| member_gap_truncates_transaction(&gap.reason))
+        .peekable();
+    matches!(member.status, MemberStatus::Scanned)
+        && member.generation.as_ref() == Some(&original.generation)
+        && cuts.peek().is_some()
+        && cuts.all(|gap| gap.reason == crate::discovery::scan::MAPPING_CHANGED_REASON)
+}
+
 /// Append one scripted gap per reason to a scanned member (test
 /// seam): the gaps join the member before the transaction fold, so
 /// call-site tests observe the real wiring.

@@ -379,19 +379,72 @@ fn a_member_pinned_in_the_middle_of_its_exec_is_replaced_by_the_new_program() {
     assert!(left::Left::default().is_out(member));
 }
 
-/// A scan that broke off for another reason still fails the pass.
+/// The second of two programs loads a library while it is read. It waits for
+/// the next pass with what it had. Any other gap of it still fails the pass.
 #[test]
-fn a_broken_scan_of_an_unchanged_program_is_no_exec() {
-    let other = Changes::into("sleep 300");
-    let pid = other.shell.id();
-    let (_fixture, root) = fixture(pid);
-    let mut request = request(root);
-    request.scripted_member_gaps =
-        vec!["memory scan refused: mapping changed during acquisition".into()];
-    let mut collection = collect(request, &[], &HookRegistry::default(), policy());
-    sampled(&mut collection, pid);
-    assert_eq!(collection.left(), LeftCounts::default());
-    assert!(!collection.proves_its_share());
+fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
+    use crate::discovery::scan::{IO_CEILING_REASON, MAPPING_CHANGED_REASON};
+    use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
+    for (gaps, waits) in [
+        (vec![MAPPING_CHANGED_REASON], true),
+        (vec![MAPPING_CHANGED_REASON, IO_CEILING_REASON], false),
+    ] {
+        let (stays, other) = (OwnedStoppedChild::new(), Changes::into("sleep 300"));
+        let (stays_pid, other_pid) = (stays.id(), other.shell.id());
+        let (fixture, root) = fixture(stays_pid);
+        let listed = format!("{stays_pid}\n{other_pid}\n");
+        std::fs::write(fixture.path().join("cgroup.procs"), listed).unwrap();
+        let mut request = request(root);
+        request.scripted_member_gaps = gaps.iter().map(|gap| (*gap).into()).collect();
+        request.scripted_member_gaps_only = Some(other_pid);
+        let mut collection = collect(request, &[], &HookRegistry::default(), policy());
+        collection.sample_end(&collection.eligible.clone());
+        assert_eq!(collection.left(), LeftCounts::default(), "{gaps:?}");
+        assert_eq!(collection.proves_its_share(), waits, "{gaps:?}");
+        if waits {
+            let not_all = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
+            assert_eq!(collection.outcome(), not_all);
+            assert_eq!(collection.taken(), BTreeSet::from([stays_pid]));
+            assert!(collection.permit(stays_pid).is_some());
+            assert!(collection.permit(other_pid).is_none());
+            let waiting: Vec<_> = collection.waiting().map(|(pid, _)| pid).collect();
+            assert_eq!(waiting, [other_pid]);
+        } else {
+            // A scan that did not end, or that read another program, is none.
+            let original = &collection.originals[&other_pid];
+            let mut members = collection.collection.take().unwrap().members;
+            let member = members.iter_mut().find(|member| member.pid == other_pid).unwrap();
+            member.gaps.retain(|gap| gap.reason == MAPPING_CHANGED_REASON);
+            assert!(still_loading(member, original));
+            let generation = member.generation.take();
+            assert!(!still_loading(member, original));
+            member.generation = generation;
+            member.status = MemberStatus::Exited;
+            assert!(!still_loading(member, original));
+        }
+    }
+}
+
+/// Where more programs run than are scanned, their maps are listed first. That
+/// list too says nothing of one whose maps changed after it.
+#[test]
+fn the_maps_listed_of_a_member_that_still_loads_are_dropped() {
+    use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
+    let programs = [(); 2].map(|()| OwnedStoppedChild::new());
+    let [large, loads] = programs.each_ref().map(|program| program.id());
+    let (fixture, root) = fixture(large);
+    std::fs::write(fixture.path().join("cgroup.procs"), format!("{large}\n{loads}\n")).unwrap();
+    for changes in [false, true] {
+        let mut request = request(root.clone());
+        request.round.too_large = [large].into();
+        if changes {
+            request.scripted_member_gaps =
+                vec![crate::discovery::scan::MAPPING_CHANGED_REASON.into()];
+        }
+        let collection = collect(request, &[], &HookRegistry::default(), policy());
+        let listed = &collection.collection.as_ref().unwrap().sweep;
+        assert_eq!(listed.iter().any(|(pid, _)| *pid == loads), !changes);
+    }
 }
 
 /// It has let go of its memory, which takes a while, and has not finished yet:

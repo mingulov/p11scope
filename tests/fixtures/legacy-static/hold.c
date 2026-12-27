@@ -23,8 +23,8 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
+#include "pkcs11-types.h"
+
 typedef CK_RV (*EntryFn)(CK_ULONG p0, CK_ULONG p1);
 
 #define CKR_OK 0UL

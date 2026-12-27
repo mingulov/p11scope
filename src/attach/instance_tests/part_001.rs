@@ -27,6 +27,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const SOURCE: &str = include_str!("../../../tests/fixtures/instance-continuity.c");
+const SHARED_TYPES: &str = include_str!("../../../tests/fixtures/pkcs11-types.h");
 const TAG_MAIN: u64 = 0x7000_0000;
 const TAG_SIBLING: u64 = 0x7100_0000;
 const TAG_RACE: u64 = 0x7200_0000;
@@ -38,6 +39,7 @@ fn compile(directory: &Path, provider: bool) -> Result<PathBuf> {
 fn compile_for_abi(directory: &Path, provider: bool, abi: ElfAbi) -> Result<PathBuf> {
     let source = directory.join("instance-continuity.c");
     std::fs::write(&source, SOURCE)?;
+    std::fs::write(directory.join("pkcs11-types.h"), SHARED_TYPES)?;
     let output = directory.join(if provider { "provider.so" } else { "driver" });
     let mut cc = Command::new("cc");
     cc.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);

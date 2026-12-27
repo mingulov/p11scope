@@ -1305,7 +1305,9 @@ class C8GateFixtureTests(unittest.TestCase):
         cls.base = Path(cls.temporary.name)
         cls.driver = cls.base / "ledger"
         cls.other = cls.base / "ledger2"
+        # -I serves the shared pkcs11-types.h the fixture includes.
         subprocess.run(["gcc", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread",
+            "-I", str(ROOT / "tests/fixtures"),
             str(ROOT / "tests/fixtures/public-cli/inventory-ledger.c"), "-ldl", "-o", str(cls.driver)],
             check=True, timeout=30)
         cls.other.write_bytes(cls.driver.read_bytes())

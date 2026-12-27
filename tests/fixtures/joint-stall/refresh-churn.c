@@ -59,6 +59,7 @@ typedef unsigned long CK_SLOT_ID;
 typedef unsigned long CK_SESSION_HANDLE;
 typedef unsigned long CK_FLAGS;
 typedef unsigned char CK_BYTE;
+/* Own block: CK_MECHANISM below names its fields parameter/parameter_len and the code uses those names. */
 
 typedef struct {
     unsigned long mechanism;

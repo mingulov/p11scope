@@ -18,9 +18,9 @@
 #include <stddef.h>
 #include <string.h>
 
-typedef unsigned long CK_RV, CK_ULONG;
+#include "pkcs11-types.h"
+
 struct list_head { unsigned char major, minor; void *functions[68]; };
-typedef struct { CK_ULONG mechanism; void *parameter; CK_ULONG length; } CK_MECHANISM;
 
 int main(int argc, char **argv)
 {

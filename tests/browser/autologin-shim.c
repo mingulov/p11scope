@@ -37,18 +37,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef unsigned char CK_BYTE;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_SLOT_ID;
-typedef unsigned long CK_SESSION_HANDLE;
+#include "pkcs11-types.h"
+
 typedef unsigned long CK_USER_TYPE;
 typedef void (*CK_NOTIFY)(CK_SESSION_HANDLE, unsigned long, void *);
-
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
 
 /* PKCS#11 v2.40 function table: version at pointer alignment, then the 68
  * entry points in specification order (same embedded-declaration pattern as

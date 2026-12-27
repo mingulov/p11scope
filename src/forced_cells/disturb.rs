@@ -17,10 +17,13 @@ use crate::attach::bpf_sys::{BPF_OBJ_GET_INFO_BY_FD, bpf_raw};
 pub(super) fn compile(source: &str, into: &Path, name: &str, arguments: &[&str]) -> PathBuf {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forced");
     let output = into.join(name);
+    // `-I tests/fixtures` serves the shared `pkcs11-types.h` the client
+    // includes; same-directory quoted headers still resolve first.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let built = Command::new("cc")
         .args(["-O1", "-Wall", "-fno-ipa-icf"])
         .arg("-I")
-        .arg(&fixtures)
+        .arg(&root)
         .arg(fixtures.join(source))
         .arg("-o")
         .arg(&output)

@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE, CK_FLAGS;
+#include "pkcs11-types.h"
 typedef struct { void *c,*d,*l,*u; CK_FLAGS flags; void *r; } INITARGS;
 static void **fns; static CK_SLOT_ID slot;
 static atomic_int go, stop, started, failed;

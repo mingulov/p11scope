@@ -58,6 +58,9 @@ impl Workload {
         let gcc = |args: &[&str], out: &Path| -> Result<()> {
             let status = Command::new("gcc")
                 .args(args)
+                // `-I tests/fixtures` serves the shared `pkcs11-types.h`
+                // the ledger fixture includes.
+                .args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")])
                 .arg("-o")
                 .arg(out)
                 .arg(ledger_source())

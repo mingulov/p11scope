@@ -1233,19 +1233,20 @@ if [ -n "${P11SCOPE_QUALIFY_GATED_BIN:-}" ] || [ -n "${P11SCOPE_QUALIFY_MT_BIN:-
   [ -x "${P11SCOPE_QUALIFY_GATED_BIN:-}" ] && [ -x "${P11SCOPE_QUALIFY_MT_BIN:-}" ] || exit 65
   cp -- "$P11SCOPE_QUALIFY_GATED_BIN" "$FIX/gated" && cp -- "$P11SCOPE_QUALIFY_MT_BIN" "$FIX/mt" || exit 65
 else
-  gcc -O1 -o "$FIX/gated" "$SRC/gated.c" -ldl && gcc -O2 -o "$FIX/mt" "$SRC/mt.c" -ldl -lpthread || exit 65
+  # -I serves the shared pkcs11-types.h the fixtures include.
+  gcc -O1 -I "$SRC/.." -o "$FIX/gated" "$SRC/gated.c" -ldl && gcc -O2 -I "$SRC/.." -o "$FIX/mt" "$SRC/mt.c" -ldl -lpthread || exit 65
 fi
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$FIX/prearm-first-use" "$SRC/prearm-first-use.c" -ldl || exit 65
-gcc -O1 -o "$FIX/cgroup-fork" "$SRC/cgroup-fork.c" -ldl || exit 65
+gcc -O1 -I "$SRC/.." -o "$FIX/cgroup-fork" "$SRC/cgroup-fork.c" -ldl || exit 65
 if [ -n "${P11SCOPE_QUALIFY_CHAIN_PARENT_BIN:-}" ]; then
   [ -x "$P11SCOPE_QUALIFY_CHAIN_PARENT_BIN" ] || exit 65
   cp -- "$P11SCOPE_QUALIFY_CHAIN_PARENT_BIN" "$FIX/chain-parent" || exit 65
 else
   gcc -O1 -o "$FIX/chain-parent" "$SRC/chain-parent.c" || exit 65
 fi
-gcc -O2 -Wall -Wextra -Werror -o "$FIX/mt_mixed" "$SRC/mt_mixed.c" -ldl -lpthread || exit 65
+gcc -O2 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/mt_mixed" "$SRC/mt_mixed.c" -ldl -lpthread || exit 65
 gcc -O2 -Wall -Wextra -Werror -o "$FIX/mt_fork" "$SRC/mt_fork.c" -ldl -lpthread || exit 65
-gcc -O2 -Wall -Wextra -Werror -o "$FIX/provider_info" "$SRC/provider_info.c" -ldl || exit 65
+gcc -O2 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/provider_info" "$SRC/provider_info.c" -ldl || exit 65
 GATED=$FIX/gated; MT=$FIX/mt; PREARM_LOADER=$FIX/prearm-first-use; CFORK=$FIX/cgroup-fork
 CHAIN_PARENT=$FIX/chain-parent
 MTM=$FIX/mt_mixed; MTF=$FIX/mt_fork; PINFO=$FIX/provider_info
@@ -1307,7 +1308,7 @@ fi
 if [ "${P11SCOPE_PUBLIC_CLI_ONLY_IA32:-0}" = 1 ]; then
   IA32_MODULE=${IA32_MODULE:-/usr/lib/i386-linux-gnu/softhsm/libsofthsm2.so}
   IA32_OK=0
-  if [ -r "$IA32_MODULE" ] && gcc -m32 -O1 -o "$FIX/gated32" "$SRC/gated.c" -ldl 2>/dev/null; then
+  if [ -r "$IA32_MODULE" ] && gcc -m32 -O1 -I "$SRC/.." -o "$FIX/gated32" "$SRC/gated.c" -ldl 2>/dev/null; then
     chmod 755 "$FIX/gated32"
     IA32_OK=1
   fi
@@ -1430,7 +1431,7 @@ counter_cell select-endpoint-system system "$GATED" profile --mode metrics --cou
 # ia32-only job (P11SCOPE_PUBLIC_CLI_ONLY_IA32=1 above) installs via apt.
 IA32_MODULE=${IA32_MODULE:-/usr/lib/i386-linux-gnu/softhsm/libsofthsm2.so}
 IA32_OK=0
-if [ -r "$IA32_MODULE" ] && gcc -m32 -O1 -o "$FIX/gated32" "$SRC/gated.c" -ldl 2>/dev/null; then
+if [ -r "$IA32_MODULE" ] && gcc -m32 -O1 -I "$SRC/.." -o "$FIX/gated32" "$SRC/gated.c" -ldl 2>/dev/null; then
   chmod 755 "$FIX/gated32"
   IA32_OK=1
 fi

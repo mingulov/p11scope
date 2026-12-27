@@ -7439,7 +7439,9 @@ def capacity_prepare(directory, population, demand=8192, custody=None):
 
     def compile_fixture(name, source, flags):
         path = binaries / name
+        # -I serves the shared pkcs11-types.h the ledger fixture includes.
         run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
+             "-I", str(root / "tests/fixtures"),
              "-o", str(path), str(root / source)], check=True, timeout=30)
         path.chmod(0o755)
         return path

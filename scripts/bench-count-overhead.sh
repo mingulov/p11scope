@@ -941,7 +941,7 @@ else
         || die "mt_count does not compile"
     gcc -O2 -Wall -Wextra -Werror -o "$WORK/bin/map_churn" "$FIX/map_churn.c" \
         || die "map_churn does not compile"
-    gcc -O1 -Wall -Wextra -Werror -o "$WORK/bin/gated" tests/fixtures/public-cli/gated.c -ldl \
+    gcc -O1 -Wall -Wextra -Werror -I tests/fixtures -o "$WORK/bin/gated" tests/fixtures/public-cli/gated.c -ldl \
         || die "gated does not compile"
 fi
 head -c 8192 /dev/zero > "$WORK/unrelated.bin" || die "cannot write the unrelated file"

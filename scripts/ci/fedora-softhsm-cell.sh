@@ -238,6 +238,7 @@ container_cell() {
   timeout --signal=TERM --kill-after=60s 600s "$RT" exec "$NAME" \
     dnf install -y softhsm gcc || return 2
   "$RT" cp "$GATED_SRC" "$NAME:/tmp/gated.c" || return 2
+  "$RT" cp "$ROOT/tests/fixtures/pkcs11-types.h" "$NAME:/tmp/pkcs11-types.h" || return 2
   "$RT" cp "$PROBE_SRC" "$NAME:/tmp/shape-probe.c" || return 2
   timeout --signal=TERM --kill-after=10s 120s "$RT" exec "$NAME" \
     gcc -O1 -o /tmp/gated /tmp/gated.c -ldl || return 2

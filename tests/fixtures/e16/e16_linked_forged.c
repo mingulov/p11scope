@@ -21,23 +21,7 @@
 
 #include <stdio.h>
 
-typedef unsigned char CK_BYTE;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_FLAGS;
-
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
-
-typedef struct {
-    char *pInterfaceName;
-    void *pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
-typedef CK_INTERFACE *CK_INTERFACE_PTR;
-typedef CK_INTERFACE_PTR *CK_INTERFACE_PTR_PTR;
+#include "pkcs11-types.h"
 
 typedef struct {
     CK_VERSION version;

@@ -66,19 +66,8 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_FLAGS;
-typedef unsigned char CK_BYTE;
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
-typedef struct {
-    char *pInterfaceName;
-    void *pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
+#include "pkcs11-types.h"
+
 typedef CK_RV (*EntryFn)(CK_ULONG p0, CK_ULONG p1);
 typedef struct {
     CK_VERSION version;

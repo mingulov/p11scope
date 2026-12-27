@@ -33,7 +33,7 @@
 
 /* Minimal PKCS#11 ABI subset (cryptoki 2.x/3.x LP64). Only the table
  * prefix through C_VerifyRecover is typed; ordinals match the pinned
- * catalog (see nest-verify-provider.c). */
+ * catalog (see nest-verify-provider.c). Own block: the driver table is cut after C_VerifyRecover. */
 typedef unsigned long CK_ULONG;
 typedef unsigned char CK_BYTE;
 typedef CK_BYTE CK_CHAR;

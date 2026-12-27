@@ -17,7 +17,8 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID;
+#include "pkcs11-types.h"
+
 typedef struct { void *c, *d, *l, *u; unsigned long flags; void *r; } INITARGS;
 #define F(i, t) ((t)fns[i])
 static void **fns;

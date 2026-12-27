@@ -44,15 +44,7 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_FLAGS;
-
-typedef struct {
-    char *pInterfaceName;
-    void *pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
+#include "pkcs11-types.h"
 
 typedef CK_RV (*fn_function_list)(void **);
 typedef CK_RV (*fn_interface_list)(CK_INTERFACE *, CK_ULONG *);

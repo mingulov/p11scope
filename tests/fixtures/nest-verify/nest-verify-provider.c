@@ -48,6 +48,7 @@
  * the pinned catalog (crates/discover/tests/fixture/
  * legacy3x_provider.c): C_Initialize 0 ... C_VerifyInit 48, C_Verify
  * 49, C_VerifyFinal 51, C_VerifyRecoverInit 52, C_VerifyRecover 53.
+ * Own block: the provider table spans all 68 entries with a generic tail, unlike the cut driver table.
  */
 typedef unsigned long CK_ULONG;
 typedef unsigned char CK_BYTE;

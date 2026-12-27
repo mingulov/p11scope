@@ -87,9 +87,11 @@ def build_prebuilt_pair(dest, *, cflags=""):
     cc_base = ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
     # shellcheck-equivalent: split caller cflags on whitespace (tests only).
     extra = cflags.split() if cflags else []
+    # -I serves the shared pkcs11-types.h the fixture includes.
+    fixtures = fixsrc.parent
     so_cmd = (["cc", "-std=c11", "-O2", "-fPIC", "-fno-ipa-icf",
                "-fno-merge-constants", "-Wall", "-Wextra", "-Werror",
-               "-shared", "-Wl,-z,defs"] + extra +
+               "-shared", "-Wl,-z,defs", "-I", str(fixtures)] + extra +
               ["-o", str(so), str(fixsrc / "legacy32.c")])
     probe_cmd = cc_base + ["-o", str(probe),
                            str(fixsrc / "shape-probe.c"), "-ldl"]

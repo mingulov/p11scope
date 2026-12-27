@@ -65,7 +65,18 @@ fn shared_build() -> Build {
         let provider_so = provider.clone().into_os_string();
         let stripped_so = stripped.clone().into_os_string();
         let workload_bin = workload.clone().into_os_string();
-        let common = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC"];
+        // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+        // multi-wrapper fixtures include.
+        let common = [
+            "-std=c11",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fPIC",
+            "-I",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"),
+        ];
         let mut args: Vec<&str> = common.to_vec();
         args.extend(["-shared", "-Wl,-z,defs", "-o"]);
         let mut full: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();

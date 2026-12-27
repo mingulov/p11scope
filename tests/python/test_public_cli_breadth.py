@@ -890,7 +890,9 @@ class ForkFixtureTests(unittest.TestCase):
         source = cls.tmp / "provider.c"; source.write_text(PROVIDER)
         cls.module = cls.tmp / "provider.so"
         subprocess.run(["gcc", "-shared", "-fPIC", "-O0", "-o", str(cls.module), str(source)], check=True)
-        subprocess.run(["gcc", "-O1", "-o", str(cls.tmp / "cgroup-fork"),
+        # -I serves the shared pkcs11-types.h the fixture includes.
+        subprocess.run(["gcc", "-O1", "-I", str(ROOT / "tests/fixtures"),
+                        "-o", str(cls.tmp / "cgroup-fork"),
                         str(ROOT / "tests/fixtures/public-cli/cgroup-fork.c"), "-ldl"], check=True)
 
     @classmethod
@@ -1036,7 +1038,8 @@ class Gated32FixtureTests(unittest.TestCase):
         subprocess.run(["gcc", "-m32", "-shared", "-fPIC", "-O1",
                         "-o", str(cls.module), str(source)], check=True)
         cls.gated = cls.tmp / "gated32"
-        subprocess.run(["gcc", "-m32", "-O1", "-o", str(cls.gated),
+        subprocess.run(["gcc", "-m32", "-O1", "-I", str(ROOT / "tests/fixtures"),
+                        "-o", str(cls.gated),
                         str(ROOT / "tests/fixtures/public-cli/gated.c"),
                         "-ldl"], check=True)
 
@@ -1143,7 +1146,8 @@ class MtFixtureTests(unittest.TestCase):
         subprocess.run(["gcc", "-shared", "-fPIC", "-O0", "-o", str(cls.ok_module),
                         str(cls.tmp / "provider-mt-ok.c")], check=True)
         flags = ["-O2", "-Wall", "-Wextra", "-Werror"]
-        subprocess.run(["gcc", *flags, "-o", str(cls.tmp / "mt_mixed"),
+        subprocess.run(["gcc", *flags, "-I", str(ROOT / "tests/fixtures"),
+                        "-o", str(cls.tmp / "mt_mixed"),
                         str(ROOT / "tests/fixtures/public-cli/mt_mixed.c"),
                         "-ldl", "-lpthread"], check=True)
         subprocess.run(["gcc", *flags, "-o", str(cls.tmp / "mt_fork"),

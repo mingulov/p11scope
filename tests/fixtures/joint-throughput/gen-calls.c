@@ -97,6 +97,7 @@ typedef unsigned long CK_SESSION_HANDLE;
 typedef unsigned long CK_OBJECT_HANDLE;
 typedef unsigned long CK_FLAGS;
 typedef unsigned char CK_BYTE;
+/* Own block: CK_MECHANISM/CK_ATTRIBUTE below use parameter/value field names that the code reads by name. */
 
 typedef struct {
     unsigned long mechanism;

@@ -85,12 +85,20 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 /// `gcc -std=c11 -O2 -Wall -Wextra -Werror <flags> -o <output> <inputs>`.
+/// `-I tests/fixtures` serves the shared `pkcs11-types.h` the e16 and
+/// live-discovery fixtures include.
 fn gcc(flags: &[&str], output: &Path, inputs: &[PathBuf], libraries: &[&str]) -> PathBuf {
     let mut args: Vec<OsString> = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
         .iter()
         .chain(flags)
         .map(OsString::from)
         .collect();
+    args.push("-I".into());
+    args.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .into_os_string(),
+    );
     args.push("-o".into());
     args.push(output.into());
     args.extend(inputs.iter().map(OsString::from));

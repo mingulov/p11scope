@@ -42,17 +42,7 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_FLAGS;
-
-typedef struct {
-    char *pInterfaceName;
-    void *pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
-typedef CK_INTERFACE *CK_INTERFACE_PTR;
-typedef CK_INTERFACE_PTR *CK_INTERFACE_PTR_PTR;
+#include "pkcs11-types.h"
 
 #define P11SCOPE_FIXTURE_MAX_INTERFACES 17
 

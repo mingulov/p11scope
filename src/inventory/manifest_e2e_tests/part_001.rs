@@ -119,6 +119,9 @@ impl E2eWorkload {
         let ledger = dir.path().join(bin);
         let status = Command::new("cc")
             .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+            // ledger, keysize and sign fixtures include.
+            .args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")])
             .arg(source)
             .arg("-o")
             .arg(&ledger)

@@ -19,21 +19,7 @@
 
 #include "e16_protocol.h"
 
-typedef unsigned char CK_BYTE;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_FLAGS;
-
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
-
-typedef struct {
-    char *pInterfaceName;
-    void *pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
+#include "pkcs11-types.h"
 
 typedef struct {
     CK_VERSION version;

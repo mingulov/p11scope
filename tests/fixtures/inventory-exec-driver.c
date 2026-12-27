@@ -21,7 +21,8 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV;
+#include "pkcs11-types.h"
+
 typedef CK_RV (*get_function_list_fn)(void **);
 
 int main(int argc, char **argv)

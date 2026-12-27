@@ -20,13 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned char CK_BYTE;
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
+#include "pkcs11-types.h"
 
 #define CKR_OK 0UL
 #define CKR_ARGUMENTS_BAD 7UL

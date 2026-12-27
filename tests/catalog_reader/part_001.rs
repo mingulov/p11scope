@@ -18,8 +18,12 @@ fn gcc(dir: &Path, out: &str, source: &Path, args: &[&str], libs: &[&str]) -> Pa
     let bin = dir.join(out);
     let mut cmd = Command::new("gcc");
     // Link inputs after the source: `--as-needed` drops a `-l` that
-    // precedes the object needing it.
-    cmd.args(args).arg("-o").arg(&bin).arg(source).args(libs);
+    // precedes the object needing it. `-I tests/fixtures` serves the
+    // shared `pkcs11-types.h` the catalog and wrapper fixtures include.
+    cmd.args(args);
+    cmd.arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"));
+    cmd.arg("-o").arg(&bin).arg(source).args(libs);
     assert!(
         cmd.status().unwrap().success(),
         "gcc failed for {out}: {cmd:?}"

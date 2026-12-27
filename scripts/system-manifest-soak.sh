@@ -279,7 +279,8 @@ fi
 install -m 0555 "$SOURCE_MODULE" "$MODULE"
 
 echo "=== build ==="
-gcc -O0 -o "$WORK/workload" tests/fixtures/public-cli/inventory-ledger.c -ldl -lpthread
+# -I serves the shared pkcs11-types.h the ledger fixture includes.
+gcc -O0 -I tests/fixtures -o "$WORK/workload" tests/fixtures/public-cli/inventory-ledger.c -ldl -lpthread
 
 if [ "$MODE" = live ]; then
     INSTALLED_SHA_PRE=$(sha256sum "$INSTALLED" | cut -d' ' -f1)

@@ -794,8 +794,9 @@ def validate_provenance(manifest, observer_bytes, *, root=ROOT, check_sources=Tr
 # --------------------------------------------------------------------------
 
 def fixture_commands(build):
-    cc = ["gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
     fixtures = ROOT / "tests" / "fixtures"
+    # -I serves the shared pkcs11-types.h the e16 fixtures include.
+    cc = ["gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(fixtures)]
     e16 = fixtures / "e16"
     shared = ["-fPIC", "-shared", "-Wl,-z,defs"]
     return [

@@ -43,9 +43,8 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE,
-    CK_OBJECT_HANDLE, CK_FLAGS;
-typedef struct { CK_ULONG mechanism; void *pParameter; CK_ULONG ulParameterLen; } CK_MECHANISM;
+#include "pkcs11-types.h"
+
 typedef struct { CK_SLOT_ID slotID; CK_ULONG state; CK_FLAGS flags; CK_ULONG ulDeviceError; } CK_SESSION_INFO;
 
 #define CKF_SERIAL_SESSION 4UL

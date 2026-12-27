@@ -267,6 +267,8 @@ fn legacy_static_table_scan_manifest_and_live() {
     let sidecar_c =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-static/sidecar.c");
     let sidecar = dir.join("sidecar.so");
+    // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+    // sidecar fixture includes.
     let mut args: Vec<std::ffi::OsString> = [
         "-std=c11",
         "-O2",
@@ -276,6 +278,8 @@ fn legacy_static_table_scan_manifest_and_live() {
         "-fPIC",
         "-shared",
         "-Wl,-z,defs",
+        "-I",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"),
         "-o",
     ]
     .iter()

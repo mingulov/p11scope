@@ -607,9 +607,10 @@ need_tools() {
 # to A, distinct inodes).
 build_fixtures() {
     local dir=$1
-    gcc -O1 -Wall -Wextra -Werror -o "$dir/ledger" "$SRC" -ldl -lpthread || die "fixture build failed"
+    # -I serves the shared pkcs11-types.h the ledger fixture includes.
+    gcc -O1 -Wall -Wextra -Werror -I "$REPO/tests/fixtures" -o "$dir/ledger" "$SRC" -ldl -lpthread || die "fixture build failed"
     cp "$dir/ledger" "$dir/ledger2" || die "copy ledger2"
-    gcc -O1 -Wall -Wextra -Werror -shared -fPIC -DINVENTORY_LEDGER_HELD_PROVIDER -o "$dir/held.so" "$SRC" \
+    gcc -O1 -Wall -Wextra -Werror -I "$REPO/tests/fixtures" -shared -fPIC -DINVENTORY_LEDGER_HELD_PROVIDER -o "$dir/held.so" "$SRC" \
         || die "held provider build failed"
     mkdir -p "$dir/copyB" "$dir/copyC" || die "mkdir provider copies"
     { cp "$MODULE" "$dir/copyB/libsofthsm2.so" && cp "$MODULE" "$dir/copyC/libsofthsm2.so"; } || die "copy providers"

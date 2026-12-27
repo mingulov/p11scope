@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* The smallest provider a signing program can use: it signs nothing. */
+/* Own block: FunctionList inlines the version bytes instead of CK_VERSION/CK_INTERFACE. */
 #include <stddef.h>
 typedef unsigned long CK_RV, CK_ULONG;
 typedef struct { unsigned char major, minor; void *slot[68]; } FunctionList;

@@ -15,8 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE, CK_OBJECT_HANDLE;
-typedef struct { unsigned long mechanism; void *p; unsigned long len; } CK_MECHANISM;
+#include "pkcs11-types.h"
 static void **fns; static volatile sig_atomic_t stop;
 static void on(int s) { (void)s; stop = 1; }
 #define F(i, t) ((t)fns[i])

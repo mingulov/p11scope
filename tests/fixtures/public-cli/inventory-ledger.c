@@ -139,9 +139,8 @@ CK_RV C_GetFunctionList(void **pp) {
 #include <time.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE, CK_OBJECT_HANDLE, CK_FLAGS;
-typedef struct { unsigned long mechanism; void *p; unsigned long len; } CK_MECHANISM;
-typedef struct { unsigned long type; void *p; unsigned long len; } CK_ATTRIBUTE;
+#include "pkcs11-types.h"
+
 typedef struct { void *create, *destroy, *lock, *unlock; CK_FLAGS flags; void *reserved; } CK_INIT_ARGS;
 typedef struct {
     unsigned char *iv; CK_ULONG iv_len; CK_ULONG iv_bits;

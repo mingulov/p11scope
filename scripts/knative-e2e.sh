@@ -1815,6 +1815,7 @@ cp scripts/k8s-profile-entry.sh "$OCTX/scripts/"
 cp LICENSE COPYRIGHT "$OCTX/"
 cp -r LICENSES "$OCTX/"
 cp tests/fixtures/public-cli/gated.c "$HCTX/tests/fixtures/public-cli/"
+cp tests/fixtures/pkcs11-types.h "$HCTX/tests/fixtures/"
 sha256sum "$OBSERVER_BIN" | tee "$WORK/observer.sha256"
 
 say "=== build images $OBS_IMAGE $KNATIVE_IMAGE ==="

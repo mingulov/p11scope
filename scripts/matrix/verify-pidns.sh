@@ -197,7 +197,7 @@ fi
 
 mkdir -p "$OUT" && chmod 755 "$OUT" && OUT=$(realpath -e "$OUT") && cd "$OUT" || exit 64
 FIX=$OUT/fix; mkdir -p "$FIX"
-gcc -O1 -o "$FIX/gated" "$SRC/gated.c" -ldl || { echo "fixture build failed" >&2; exit 65; }
+gcc -O1 -I "$SRC/.." -o "$FIX/gated" "$SRC/gated.c" -ldl || { echo "fixture build failed" >&2; exit 65; }
 chmod 755 "$FIX" "$FIX/gated"
 : > results.jsonl
 rm -rf tokens; mkdir -p tokens

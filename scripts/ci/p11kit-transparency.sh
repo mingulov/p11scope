@@ -276,7 +276,8 @@ judge_inventory_capture() {
 
 # --- setup: fixture, owned copy, token, isolated/merge configs, pins ---
 FIX=$OUT/fix; mkdir -p "$FIX"
-gcc -O1 -o "$FIX/through-proxy" "$FIXSRC/through-proxy.c" -ldl || exit 2
+# -I serves the shared pkcs11-types.h the fixture includes.
+gcc -O1 -I "$FIXSRC/.." -o "$FIX/through-proxy" "$FIXSRC/through-proxy.c" -ldl || exit 2
 gcc -O1 -o "$FIX/run-with-env" "$FIXSRC/run-with-env.c" || exit 2
 gcc -O1 -shared -fPIC -o "$FIX/premap.so" "$FIXSRC/premap.c" -ldl || exit 2
 chmod 755 "$FIX" "$FIX/through-proxy" "$FIX/run-with-env" "$FIX/premap.so"

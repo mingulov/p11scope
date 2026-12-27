@@ -29,14 +29,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_FLAGS;
-typedef unsigned char CK_BYTE;
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
+#include "pkcs11-types.h"
+
 typedef struct {
     CK_VERSION version;
     void *funcs[104];

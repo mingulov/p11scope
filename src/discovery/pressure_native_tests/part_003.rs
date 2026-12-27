@@ -75,9 +75,12 @@ impl FixtureBuild {
         let live = manifest_dir().join("tests/fixtures/pressure-live");
         let driver = dir.path().join("driver");
         // The driver links libdl, so it needs trailing -ldl past the source.
+        // `-I tests/fixtures` serves the shared `pkcs11-types.h` it includes.
         let status = Command::new("gcc")
             .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o"])
             .arg(&driver)
+            .arg("-I")
+            .arg(manifest_dir().join("tests/fixtures"))
             .arg(live.join("driver.c"))
             .arg("-ldl")
             .status()

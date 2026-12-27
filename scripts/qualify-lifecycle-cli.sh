@@ -115,12 +115,13 @@ SRC=$HERE/../tests/fixtures/lifecycle-cli
 PUBSRC=$HERE/../tests/fixtures/public-cli
 FIXSRC=$HERE/fixtures
 FIX=$OUT/fix; mkdir -p "$FIX"
-gcc -O1 -Wall -Wextra -Werror -o "$FIX/reload-workload" "$SRC/reload-workload.c" -ldl || exit 65
-gcc -O1 -Wall -Wextra -Werror -o "$FIX/late-dlopen" "$SRC/late-dlopen.c" -ldl || exit 65
-gcc -O1 -Wall -Wextra -Werror -o "$FIX/short-lived-caller" "$SRC/short-lived-caller.c" -ldl || exit 65
-gcc -O1 -Wall -Wextra -Werror -o "$FIX/inventory-ledger" "$PUBSRC/inventory-ledger.c" -ldl -lpthread || exit 65
+# -I serves the shared pkcs11-types.h the fixtures include.
+gcc -O1 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/reload-workload" "$SRC/reload-workload.c" -ldl || exit 65
+gcc -O1 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/late-dlopen" "$SRC/late-dlopen.c" -ldl || exit 65
+gcc -O1 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/short-lived-caller" "$SRC/short-lived-caller.c" -ldl || exit 65
+gcc -O1 -Wall -Wextra -Werror -I "$PUBSRC/.." -o "$FIX/inventory-ledger" "$PUBSRC/inventory-ledger.c" -ldl -lpthread || exit 65
 gcc -O2 -Wall -Wextra -Werror -o "$FIX/exec_churn" "$FIXSRC/exec_churn.c" || exit 65
-gcc -O1 -o "$FIX/gated" "$PUBSRC/gated.c" -ldl || exit 65
+gcc -O1 -I "$PUBSRC/.." -o "$FIX/gated" "$PUBSRC/gated.c" -ldl || exit 65
 chmod 755 "$FIX" "$FIX"/*
 export SOFTHSM2_CONF=$OUT/softhsm2.conf
 mkdir -p tokens

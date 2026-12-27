@@ -252,7 +252,7 @@ if [ -n "${KEYOPS_SL_SELFTEST_GATED_BIN-}" ]; then
     GATED=$KEYOPS_SL_SELFTEST_GATED_BIN
 else
     command -v gcc >/dev/null || missing "gcc"
-    gcc -O1 -Wall -Wextra -Werror -o "$BIN/gated" "$GATED_SRC" -ldl \
+    gcc -O1 -Wall -Wextra -Werror -I "$REPO/tests/fixtures" -o "$BIN/gated" "$GATED_SRC" -ldl \
         || die "gated anchor does not compile"
     GATED=$BIN/gated
 fi

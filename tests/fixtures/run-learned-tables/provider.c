@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Own block: CK_INTERFACE below names its table .functions (not .pFunctionList) and the code uses that name. */
 typedef unsigned long CK_ULONG;
 typedef CK_ULONG CK_RV;
 typedef CK_ULONG CK_FLAGS;

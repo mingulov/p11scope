@@ -39,21 +39,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef unsigned char CK_BYTE;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_RV;
-typedef unsigned long CK_SLOT_ID;
-typedef unsigned long CK_SESSION_HANDLE;
-typedef unsigned long CK_OBJECT_HANDLE;
-typedef struct {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
-typedef struct {
-    CK_ULONG mechanism;
-    void *pParameter;
-    CK_ULONG ulParameterLen;
-} CK_MECHANISM;
+#include "pkcs11-types.h"
 
 #define CKR_OK ((CK_RV)0)
 

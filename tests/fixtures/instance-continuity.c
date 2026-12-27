@@ -63,11 +63,11 @@
  * captures as the call's slot_id, so each observed call names the mapping
  * generation it ran in independently of any routing decision. */
 #define _GNU_SOURCE
+#include "pkcs11-types.h"
 #ifdef INSTANCE_PROVIDER
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
-typedef unsigned long CK_ULONG;
 /* Some text before the endpoint so it does not sit at the segment start. */
 __attribute__((noinline)) CK_ULONG instance_continuity_pad(CK_ULONG v)
 {
@@ -163,7 +163,6 @@ CK_ULONG C_SignInit(CK_ULONG session, void *mechanism, CK_ULONG key)
 #include <time.h>
 #include <unistd.h>
 
-typedef unsigned long CK_ULONG;
 typedef CK_ULONG (*slot_info_fn)(CK_ULONG, void *);
 typedef CK_ULONG (*sign_init_fn)(CK_ULONG, void *, CK_ULONG);
 

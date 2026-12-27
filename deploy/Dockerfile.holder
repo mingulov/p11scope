@@ -15,6 +15,7 @@ FROM ubuntu:26.04@sha256:3595d7fc4286a33fad0fd853a4063e654287a9c3787437d7937c94c
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY tests/fixtures/public-cli/gated.c /src/gated.c
+COPY tests/fixtures/pkcs11-types.h /src/pkcs11-types.h
 COPY tests/fixtures/public-cli/patch-unmapped.c /src/patch-unmapped.c
 RUN gcc -O1 -o /src/gated /src/gated.c -ldl && \
     gcc -O1 -o /src/patch-unmapped /src/patch-unmapped.c

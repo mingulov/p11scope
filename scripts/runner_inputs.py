@@ -52,12 +52,16 @@ _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
            "tests/fixtures/public-cli/gated.c", "tests/fixtures/public-cli/mt.c",
            "tests/fixtures/public-cli/prearm-first-use.c", "tests/fixtures/public-cli/cgroup-fork.c",
            "tests/fixtures/public-cli/chain-parent.c", "tests/fixtures/public-cli/mt_mixed.c",
-           "tests/fixtures/public-cli/mt_fork.c", "tests/fixtures/public-cli/provider_info.c")
+           "tests/fixtures/public-cli/mt_fork.c", "tests/fixtures/public-cli/provider_info.c",
+           # Shared PKCS#11 types the converted fixtures above include.
+           "tests/fixtures/pkcs11-types.h")
 # The native lanes, their C8 gate and the oracle's capacity run (every
 # capacity population compiles the catalog driver; synthetic ones also the
 # version-matrix provider). One mode: a run may take any of these paths.
 _NATIVE = ("scripts/inventory-native-oracle.py", "scripts/qualify-cgroup-trace.py", "scripts/cgroup-trace-oracle.py",
            _PIN, "tests/fixtures/public-cli/inventory-ledger.c", "tests/fixtures/catalog-driver.c",
+           # Shared PKCS#11 types the ledger fixture includes.
+           "tests/fixtures/pkcs11-types.h",
            "crates/discover/tests/fixture/version_matrix.c")
 # The canary object inputs release-matrix-contract.py hashes and stages for
 # --object-input (sources, runtime sources, producer sources).

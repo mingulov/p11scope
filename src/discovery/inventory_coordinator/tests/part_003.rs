@@ -166,7 +166,13 @@ fn gcc(
 ) -> PathBuf {
     let bin = dir.join(out);
     let mut cmd = std::process::Command::new("gcc");
-    cmd.args(args).arg("-o").arg(&bin).arg(source).args(libs);
+    // `-I tests/fixtures` serves the shared `pkcs11-types.h` the catalog
+    // fixtures include.
+    cmd.args(args);
+    cmd.arg("-I").arg(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+    );
+    cmd.arg("-o").arg(&bin).arg(source).args(libs);
     assert!(
         cmd.status().unwrap().success(),
         "gcc failed for {out}: {cmd:?}"

@@ -112,6 +112,9 @@ impl K0Workload {
         let ledger = dir.path().join("ledger");
         let status = Command::new("cc")
             .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+            // ledger fixture includes.
+            .args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")])
             .arg(ledger_source())
             .arg("-o")
             .arg(&ledger)

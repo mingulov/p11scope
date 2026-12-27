@@ -24,7 +24,7 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Minimal PKCS#11 ABI subset (cryptoki 2.x/3.x LP64). */
+/* Minimal PKCS#11 ABI subset (cryptoki 2.x/3.x LP64). Own block: the table is cut after C_Sign. */
 typedef unsigned long CK_ULONG;
 typedef unsigned char CK_BYTE;
 typedef CK_BYTE CK_CHAR;

@@ -392,6 +392,9 @@ fn keysize_canary_c_probe() -> Result<(Vec<u8>, String)> {
     let binary = dir.path().join("canary_probe");
     let status = Command::new("cc")
         .args(["-O2"])
+        // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+        // copied probe source includes.
+        .args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")])
         .arg(&dumper)
         .arg("-o")
         .arg(&binary)

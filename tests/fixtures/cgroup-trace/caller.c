@@ -26,7 +26,8 @@
 #include <time.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE;
+#include "pkcs11-types.h"
+
 typedef struct { CK_SLOT_ID slot; CK_ULONG state, flags, error; } CK_SESSION_INFO;
 static void **fns;
 static unsigned long image;

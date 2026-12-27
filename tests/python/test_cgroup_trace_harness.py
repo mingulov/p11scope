@@ -566,6 +566,7 @@ class NativeMatrixFixtureTests(unittest.TestCase):
         self.directory.mkdir()
         self.executable = self.directory / 'trace-a'
         subprocess.run(['gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread',
+                        '-I', str(ROOT / 'tests/fixtures'),
                         '-o', str(self.executable), str(ROOT / 'tests/fixtures/cgroup-trace/caller.c'),
                         '-ldl'], check=True, capture_output=True, timeout=20)
         self.successor = self.directory / 'trace-b'
@@ -837,6 +838,7 @@ class NativeFixtureTests(unittest.TestCase):
             directory.mkdir()
             executable = directory / 'trace-a'
             subprocess.run(['gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread',
+                            '-I', str(ROOT / 'tests/fixtures'),
                             '-o', str(executable), str(ROOT / 'tests/fixtures/cgroup-trace/caller.c'),
                             '-ldl'], check=True, capture_output=True, timeout=20)
             successor = directory / 'trace-b'

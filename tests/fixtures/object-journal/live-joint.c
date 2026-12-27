@@ -144,6 +144,7 @@ CK_RV C_GetFunctionList(void **pp)
 #include <time.h>
 #include <unistd.h>
 
+/* Own block: CK_MECHANISM/CK_ATTRIBUTE below use short .p/.len fields that the ledger code reads by name. */
 typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE, CK_OBJECT_HANDLE, CK_FLAGS;
 typedef struct {
     unsigned long mechanism;

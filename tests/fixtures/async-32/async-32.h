@@ -15,6 +15,7 @@
 #ifndef P11SCOPE_ASYNC32_H
 #define P11SCOPE_ASYNC32_H
 
+/* Own block: the async32 CK_MECHANISM names its fields pData/ulDataLen, so tests/fixtures/pkcs11-types.h cannot supply it. */
 typedef unsigned long CK_ULONG;
 typedef unsigned long CK_RV;
 typedef unsigned long CK_SESSION_HANDLE;

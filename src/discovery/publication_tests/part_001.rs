@@ -65,7 +65,18 @@ fn pub_build() -> PubBuild {
         let workload = dir.join("workload");
         let ls_provider = ls_dir.join("provider.so");
         let lshold = ls_dir.join("lshold");
-        let common = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC"];
+        // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+        // multi-wrapper and legacy-static fixtures include.
+        let common = [
+            "-std=c11",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fPIC",
+            "-I",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"),
+        ];
         let mut shared: Vec<std::ffi::OsString> =
             common.iter().map(std::ffi::OsString::from).collect();
         shared.extend(["-shared".into(), "-Wl,-z,defs".into(), "-o".into()]);

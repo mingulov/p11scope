@@ -266,7 +266,9 @@ fi
 cp "$PROBE" "$STAGED_PROBE"
 cp "$MANIFEST" "$STAGED_MANIFEST"
 chmod 644 "$STAGED_PROBE" "$STAGED_MANIFEST"
-if ! cc -O1 -Wall -Wextra -Werror -o "$STAGED_WORKLOAD" "$WORKLOAD_SRC" -ldl -lpthread; then
+# -I serves the shared pkcs11-types.h the workload includes; -ldl -lpthread
+# stay last (pinned by tests/python/test_check_bpf_load_journal.py).
+if ! cc -O1 -Wall -Wextra -Werror -I "$SCRIPT_DIR/../tests/fixtures" -o "$STAGED_WORKLOAD" "$WORKLOAD_SRC" -ldl -lpthread; then
     echo "# error: cannot compile the guest workload" >&2
     exit 2
 fi

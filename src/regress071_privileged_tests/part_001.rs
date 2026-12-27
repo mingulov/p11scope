@@ -72,6 +72,9 @@ fn cc_build(source: &Path, out: &Path) -> Result<()> {
     ensure!(source.exists(), "fixture {} is missing", source.display());
     let status = Command::new("cc")
         .args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+        // `-I tests/fixtures` serves the shared `pkcs11-types.h` the
+        // regress071 children include.
+        .args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")])
         .arg(source)
         .arg("-o")
         .arg(out)

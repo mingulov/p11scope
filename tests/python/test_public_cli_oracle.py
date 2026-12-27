@@ -5640,8 +5640,10 @@ class NativeFixtureTests(unittest.TestCase):
         source = cls.tmp / "provider.c"; source.write_text(PROVIDER)
         cls.module = cls.tmp / "provider.so"
         subprocess.run(["gcc", "-shared", "-fPIC", "-O0", "-o", str(cls.module), str(source)], check=True)
+        # -I serves the shared pkcs11-types.h the fixtures include.
         for name in ("gated", "mt"):
-            subprocess.run(["gcc", "-O1", "-o", str(cls.tmp / name),
+            subprocess.run(["gcc", "-O1", "-I", str(ROOT / "tests/fixtures"),
+                            "-o", str(cls.tmp / name),
                             str(ROOT / "tests/fixtures/public-cli" / (name + ".c")),
                             "-ldl", "-lpthread"], check=True)
 

@@ -109,7 +109,7 @@ shape_build_and_judge() {
   else
     # shellcheck disable=SC2086
     cc -std=c11 -O2 -fPIC -fno-ipa-icf -fno-merge-constants -Wall -Wextra -Werror \
-      -shared -Wl,-z,defs ${LEGACY32_CFLAGS:-} "$@" -o "$so" "$FIXSRC/legacy32.c" || return 2
+      -shared -Wl,-z,defs -I "$FIXSRC/.." ${LEGACY32_CFLAGS:-} "$@" -o "$so" "$FIXSRC/legacy32.c" || return 2
     cc -std=c11 -O2 -Wall -Wextra -Werror -o "$probe" "$FIXSRC/shape-probe.c" -ldl || return 2
   fi
   facts=$("$probe" "$so") || return 2

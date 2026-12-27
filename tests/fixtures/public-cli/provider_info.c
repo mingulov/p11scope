@@ -50,10 +50,10 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_FLAGS, CK_MECHANISM_TYPE;
-typedef unsigned char CK_BBOOL;
+#include "pkcs11-types.h"
 
-typedef struct { unsigned char major, minor; } CK_VERSION;
+typedef unsigned long CK_MECHANISM_TYPE;
+typedef unsigned char CK_BBOOL;
 typedef struct {
     CK_VERSION cryptokiVersion;
     unsigned char manufacturerID[32];

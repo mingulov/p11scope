@@ -104,7 +104,9 @@ cmd_setup() {
     mkdir -p "$store/tokens" "$cred" "$home/.pki/nssdb"
 
     echo "-- building the auto-login shim"
+    # -I serves the shared pkcs11-types.h the shim includes.
     cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,-z,defs \
+        -I "$SELF_DIR/../fixtures" \
         -o "$workdir/autologin-shim.so" "$SHIM_SRC" -ldl
 
     local softlib

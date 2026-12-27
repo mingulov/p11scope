@@ -91,7 +91,7 @@ pub(super) fn facts_stage_behind_publish_and_revision_advances() {
     let mut registry = registry();
     assert_eq!(
         (registry.facts_revision(), registry.published_revision()),
-        (1, 0)
+        (1, 1)
     );
     let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
     registry.note_mapping(

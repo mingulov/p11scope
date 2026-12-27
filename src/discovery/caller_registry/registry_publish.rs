@@ -13,8 +13,9 @@ owned_state! {
         /// Demoted growth staged per edge this publication (round 4,
         /// re-place): cleared at every `publish`.
         demoted_place_growth: HashMap<(CallerId, ModuleId, Option<CounterKey>), DemotedGrowth>,
+        /// Advanced by each publication, so it is also the number of the
+        /// published facts.
         facts_revision: u64,
-        published_revision: u64,
         /// Publication-pass clock for the per-edge rose marks: each
         /// publication advances it once, expiring every stale mark
         /// without a clearing sweep.
@@ -34,7 +35,6 @@ impl RegistryPublication {
             joint_publication: None,
             demoted_place_growth: HashMap::new(),
             facts_revision: 1,
-            published_revision: 0,
             entry_pass: 0,
             instance_first_observed: BTreeMap::new(),
         }
@@ -482,7 +482,6 @@ impl CallerRegistry {
         }
         self.reconcile_initial_semantic_coverage();
         self.publication.facts_revision = self.publication.facts_revision.saturating_add(1);
-        self.publication.published_revision = self.publication.facts_revision;
     }
 
     /// Disclose the initial observation interval after physical and semantic
@@ -566,7 +565,9 @@ impl CallerRegistry {
         self.publication.facts_revision
     }
 
+    /// The revision of the published facts: staged inputs do not move
+    /// [`Self::facts_revision`], so it is the same number.
     pub(crate) fn published_revision(&self) -> u64 {
-        self.publication.published_revision
+        self.publication.facts_revision
     }
 }

@@ -21,13 +21,30 @@ pub(super) fn publication_stop_cause(
         }
         return Some(cause);
     }
-    control.and_then(|control| match control.check() {
-        Err(scopekit_cgroup::walk::CollectionStop::OperatorStop) => {
-            Some(ZeroPassCause::OperatorStop)
-        }
-        Err(scopekit_cgroup::walk::CollectionStop::Deadline) => Some(ZeroPassCause::Deadline),
-        Ok(()) => None,
-    })
+    control.and_then(|control| control.check().err().map(collection_cause))
+}
+
+fn collection_cause(stop: scopekit_cgroup::walk::CollectionStop) -> ZeroPassCause {
+    match stop {
+        scopekit_cgroup::walk::CollectionStop::OperatorStop => ZeroPassCause::OperatorStop,
+        scopekit_cgroup::walk::CollectionStop::Deadline => ZeroPassCause::Deadline,
+    }
+}
+
+/// The gap of a cgroup run that a stop ended before its first collection was
+/// launched.
+pub(super) fn note_cancelled_before_launch<Pin, D: PassDriver<Pin>>(
+    driver: &mut D,
+    stop: scopekit_cgroup::walk::CollectionStop,
+) {
+    let reason = match stop {
+        scopekit_cgroup::walk::CollectionStop::OperatorStop => "operator stop",
+        scopekit_cgroup::walk::CollectionStop::Deadline => "collection deadline",
+    };
+    driver.host().note_scope_gap(
+        "cgroup collection cancelled before launch".into(),
+        reason.into(),
+    );
 }
 
 /// The running lane's acquisition handle for one driver call:
@@ -217,19 +234,10 @@ where
                     && latch_collection_stop(control, clock)
                 {
                     if passes == 0 {
-                        let reason = match control.check() {
-                            Err(scopekit_cgroup::walk::CollectionStop::OperatorStop) => {
-                                "operator stop"
-                            }
-                            Err(scopekit_cgroup::walk::CollectionStop::Deadline) => {
-                                "collection deadline"
-                            }
-                            Ok(()) => unreachable!("collection cancellation is sticky"),
-                        };
-                        driver.host().note_scope_gap(
-                            "cgroup collection cancelled before launch".into(),
-                            reason.into(),
-                        );
+                        let stop = control
+                            .check()
+                            .expect_err("collection cancellation is sticky");
+                        note_cancelled_before_launch(driver, stop);
                         driver.commit(false)?;
                     }
                     break;
@@ -763,12 +771,7 @@ where
             && let Err(stop) = control.check()
         {
             Some(ZeroPassStop {
-                cause: match stop {
-                    scopekit_cgroup::walk::CollectionStop::OperatorStop => {
-                        ZeroPassCause::OperatorStop
-                    }
-                    scopekit_cgroup::walk::CollectionStop::Deadline => ZeroPassCause::Deadline,
-                },
+                cause: collection_cause(stop),
                 discarded: discarded_collections,
                 elapsed,
             })

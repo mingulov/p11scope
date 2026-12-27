@@ -479,27 +479,16 @@ where
             },
             RetainedPass::Terminal { phase } => match *phase {
                 RetainedTerminalPhase::ScopedStartupGap => {
-                    let reason = match run
+                    let Some(stop) = run
                         .control
                         .as_ref()
                         .and_then(|control| control.check().err())
-                    {
-                        Some(scopekit_cgroup::walk::CollectionStop::OperatorStop) => {
-                            "operator stop"
-                        }
-                        Some(scopekit_cgroup::walk::CollectionStop::Deadline) => {
-                            "collection deadline"
-                        }
-                        None => {
-                            run.block = Some(RetainedBlock::Publication);
-                            continue;
-                        }
+                    else {
+                        run.block = Some(RetainedBlock::Publication);
+                        continue;
                     };
                     *phase = RetainedTerminalPhase::ScopedStartupCommit;
-                    driver.host().note_scope_gap(
-                        "cgroup collection cancelled before launch".into(),
-                        reason.into(),
-                    );
+                    note_cancelled_before_launch(driver, stop);
                 }
                 RetainedTerminalPhase::ScopedStartupCommit => {
                     *phase = RetainedTerminalPhase::ScopedStartupCommitAttempted;

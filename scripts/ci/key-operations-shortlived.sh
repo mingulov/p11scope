@@ -64,7 +64,7 @@ PIN=${PIN:-1234}
 SELFTEST=${KEYOPS_SL_SELFTEST_NO_PRIV:-0}
 
 if [ "${1-}" = "--self-test" ]; then
-    self_test_units
+    observer_control_self_test "$KEYOPS_NAME"
     exit $?
 fi
 

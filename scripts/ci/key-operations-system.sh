@@ -67,7 +67,7 @@ SELFTEST=${KEYOPS_SELFTEST_NO_PRIV:-0}
 ADMIT_SETTLE_S=0
 
 if [ "${1-}" = "--self-test" ]; then
-    self_test_units
+    observer_control_self_test "$KEYOPS_NAME"
     exit $?
 fi
 

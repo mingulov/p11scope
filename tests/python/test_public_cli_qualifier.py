@@ -808,10 +808,9 @@ class ObserverGateTests(unittest.TestCase):
     let a loaded host run the whole workload before attach."""
 
     def run_gate(self, stub, kind="inventory"):
-        funcs = extract_functions("register", "generation", "alive",
-                                  "waitfor", "observer_gate")
+        funcs = extract_functions("observer_gate")
         body = (
-            "declare -A CHILDREN; READY_TICKS=60\n"
+            ". '" + str(QUAL.parent / "owned-children.sh") + "'; READY_TICKS=60\n"
             "( %s ) 2> obs.err & pp=$!; register \"$pp\"\n"
             "sleep 30 & other=$!; register \"$other\"\n"
             "start=$(date +%%s%%N)\n"

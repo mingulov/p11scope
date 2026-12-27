@@ -22,6 +22,7 @@ set -eu
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/cell-lib.sh
 . scripts/cell-lib.sh
+. scripts/lib.sh
 # An inventory capture is ready once pass 0 has its summary line.
 CELL_READY='^p11scope: pass 0: [0-9]* scanned'
 
@@ -340,7 +341,6 @@ else
     [ -z "$TASK_ROOT$BUNDLE_DIR" ] || usage
 fi
 
-. scripts/lib.sh
 require_non_root_caller || unrun "run as a non-root user with passwordless sudo"
 for command in docker python3 stat sha256sum awk grep date; do
     command -v "$command" >/dev/null || unrun "$command required"

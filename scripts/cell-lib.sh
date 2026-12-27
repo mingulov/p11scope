@@ -6,7 +6,8 @@
 # Parts every end-to-end cell has, and those of the container cells
 # (docker-shared-layer-e2e.sh, docker-copyup-changed-e2e.sh,
 # late-provider-negative.sh); the pod cells add scripts/pod-cell-lib.sh. Source
-# it from the repository root. A script names its own cell in cell_label(); the
+# it from the repository root, and scripts/lib.sh for the private daemon's pin.
+# A script names its own cell in cell_label(); the
 # run paths use WORK and FACTS.
 
 # ------------------------------------------------------------------ all cells
@@ -274,20 +275,10 @@ load_bundle() {
     dcli image inspect "$1" >/dev/null || return 1
 }
 
-# proc_starttime PID prints field 22 of /proc/PID/stat (nothing when PID
-# is gone), parsed past comm, which may itself hold spaces and parens.
-proc_starttime() {
-    awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null
-}
-
-# daemon_alive PID PIN: PID lives and is still the pinned process. Never
-# kill -0: the daemon runs as root, so kill -0 from the caller fails
-# EPERM while it lives (a false "already dead" that would skip SIGKILL
+# The daemon is signalled only while process_matches_starttime (scripts/lib.sh)
+# holds. Never kill -0: the daemon runs as root, so kill -0 from the caller
+# fails EPERM while it lives (a false "already dead" that would skip SIGKILL
 # and leak it) and succeeds on a reused pid (signaling the wrong one).
-daemon_alive() {
-    [ -n "$1" ] && [ -n "$2" ] || return 1
-    [ "$(proc_starttime "$1")" = "$2" ]
-}
 
 # The private daemon always stops (even with --keep: fedora leaves nothing
 # running) and its state is removed.
@@ -302,18 +293,18 @@ stop_private_daemon() {
             return 1
         fi
         pin=$(cat "$TASK_ROOT/dockerd.start")
-        if daemon_alive "$pid" "$pin"; then
+        if process_matches_starttime "$pid" "$pin"; then
             sudo -n kill "$pid" 2>/dev/null || true
             i=0
-            while daemon_alive "$pid" "$pin" && [ "$i" -lt 30 ]; do
+            while process_matches_starttime "$pid" "$pin" && [ "$i" -lt 30 ]; do
                 sleep 1
                 i=$((i + 1))
             done
-            if daemon_alive "$pid" "$pin"; then
+            if process_matches_starttime "$pid" "$pin"; then
                 sudo -n kill -9 "$pid" 2>/dev/null || true
                 sleep 2
             fi
-            if daemon_alive "$pid" "$pin"; then
+            if process_matches_starttime "$pid" "$pin"; then
                 echo "dockerd $pid survived SIGKILL" >&2
                 return 1
             fi
@@ -328,7 +319,7 @@ stop_private_daemon() {
 # Record which process the pid file names, by its start time.
 pin_private_daemon() {
     pin_pid=$(cat "$TASK_ROOT/dockerd.pid" 2>/dev/null || true)
-    pin_start=$(proc_starttime "$pin_pid" 2>/dev/null || true)
+    pin_start=$(process_starttime "$pin_pid" 2>/dev/null || true)
     [ -n "$pin_pid" ] && [ -n "$pin_start" ] || return 1
     printf '%s\n' "$pin_start" >"$TASK_ROOT/dockerd.start"
 }
@@ -665,7 +656,7 @@ st_daemon_stop() {
     # shellcheck disable=SC2034
     sleeper=$!
     printf '%s' "$sleeper" > "$stub/task/dockerd.pid"
-    proc_starttime "$sleeper" > "$stub/task/dockerd.start"
+    process_starttime "$sleeper" > "$stub/task/dockerd.start"
     : > "$stub/task/docker.sock"
     PATH="$stub:$PATH" TASK_ROOT=$stub/task stop_private_daemon \
         || { echo "stop_private_daemon failed" >&2; kill "$sleeper" 2>/dev/null || true; exit 1; }
@@ -682,7 +673,7 @@ st_daemon_stop() {
     sleep 60 &
     other=$!
     printf '%s' "$other" > "$stub/task2/dockerd.pid"
-    printf '%s' "$(($(proc_starttime "$other") + 1))" > "$stub/task2/dockerd.start"
+    printf '%s' "$(($(process_starttime "$other") + 1))" > "$stub/task2/dockerd.start"
     : > "$stub/task2/docker.sock"
     PATH="$stub:$PATH" TASK_ROOT=$stub/task2 stop_private_daemon \
         >/dev/null 2>&1 \

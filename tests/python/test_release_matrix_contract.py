@@ -783,6 +783,9 @@ class MatrixContract(unittest.TestCase):
     # the list modes read exactly the verdict judge (verified by the
     # refusal probes, which remove it and watch the preflight refuse).
     MODE_PRECISE = {("scripts/run-privileged-lib-tests.sh", "list"): {"scripts/privileged_verdict.py"}}
+    # Shell that a runner reads with `.`: staged and executable like any
+    # declared shell, but not a runner with modes of its own.
+    SOURCED = {"scripts/owned-children.sh"}
     # Every runner's modes, enumerated independently of the declaration.
     MODES = {
         "scripts/qualify-public-cli.sh": {"run"},
@@ -878,7 +881,7 @@ class MatrixContract(unittest.TestCase):
                     self.assertEqual(set(inputs) & self.SELF_TEST_ONLY, set(), (runner, mode))
                     self.assertLessEqual(set(inputs) | {runner}, staged, (runner, mode))
                     for name in inputs:
-                        if name.endswith(".sh"):
+                        if name.endswith(".sh") and name not in self.SOURCED:
                             self.assertIn(name, runners, (runner, mode, name))
                         if name.endswith((".py", ".sh")) and name != self.DECLARATION:
                             self.assertLessEqual(self.closure(name) - self.SELF_TEST_ONLY - {runner}, set(inputs),
@@ -890,7 +893,7 @@ class MatrixContract(unittest.TestCase):
                          for n in inputs} - stage_inputs
         self.assertEqual(checkout_only & staged, set())
         # Every staged shell is a declared runner.
-        self.assertEqual({n for n in staged if n.endswith(".sh")}, {
+        self.assertEqual({n for n in staged if n.endswith(".sh")} - self.SOURCED, {
             r for r, modes in runners.items() if any(w == INPUTS["STAGE"] for w, _ in modes.values())})
 
     def test_declared_shell_inputs_must_be_executable(self):

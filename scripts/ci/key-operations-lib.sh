@@ -31,60 +31,6 @@ say() { echo "$KEYOPS_NAME: $*"; }
 die() { echo "$KEYOPS_NAME: harness error: $*" >&2; exit 2; }
 missing() { echo "$KEYOPS_NAME: missing prerequisite: $*" >&2; exit 77; }
 
-# pid_alive PID: true while PID exists and has not exited. Not kill -0:
-# the observer runs under sudo, whose front-end briefly holds every uid
-# as root, and kill -0 from the caller then fails with EPERM although
-# the observer lives (a false "observer died" with an empty stderr).
-pid_alive() {
-    [ -n "$1" ] || return 1
-    state=$(sed -n 's/.*) \([A-Za-z]\) .*/\1/p' "/proc/$1/stat" 2>/dev/null)
-    [ -n "$state" ] && [ "$state" != Z ] && [ "$state" != X ]
-}
-
-# signal_observer SIG: deliver SIG to the observer exactly once. A send
-# refused with EPERM during sudo's root window was never delivered, so
-# it is retried while the observer lives; one delivered signal stays one.
-signal_observer() {
-    [ -n "$OBSERVER_PID" ] || return 0
-    tries=0
-    while ! kill "-$1" "$OBSERVER_PID" 2>/dev/null; do
-        pid_alive "$OBSERVER_PID" || return 0
-        tries=$((tries + 1))
-        [ "$tries" -lt 100 ] || { echo "could not signal observer $OBSERVER_PID with $1" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-self_test_units() {
-    # Real /proc liveness: self and PID 1 exist; a reaped child does not.
-    pid_alive "$$" || { echo "self-test FAIL: self not alive" >&2; return 1; }
-    sleep 0.05 &
-    dead=$!
-    wait "$dead" 2>/dev/null || true
-    pid_alive "$dead" 2>/dev/null && { echo "self-test FAIL: dead pid alive" >&2; return 1; }
-    pid_alive 1 || { echo "self-test FAIL: init not alive" >&2; return 1; }
-    # A same-UID PID 1 is legitimate inside a container. Do not assume
-    # a signal-zero probe is denied there. Simulate only its refusal in
-    # a subshell while pid_alive still has to read the live process.
-    (
-        kill() { return 1; }
-        pid_alive "$$"
-    ) || { echo "self-test FAIL: signal refusal hid a live process" >&2; return 1; }
-    # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.
-    OBSERVER_PID=
-    signal_observer TERM || { echo "self-test FAIL: empty pid" >&2; return 1; }
-    sleep 30 &
-    OBSERVER_PID=$!
-    signal_observer TERM || { echo "self-test FAIL: TERM undelivered" >&2; return 1; }
-    sleep 0.2
-    pid_alive "$OBSERVER_PID" && { echo "self-test FAIL: sleeper survived TERM" >&2; kill -KILL "$OBSERVER_PID" 2>/dev/null || true; return 1; }
-    wait "$OBSERVER_PID" 2>/dev/null || true
-    OBSERVER_PID=
-    echo "$KEYOPS_NAME self-test: OK"
-    return 0
-}
-
 # keyops_work_dir TAG: set WORK and BIN. The observer refuses an output
 # directory below any group- or other-writable ancestor, so every -o file
 # lives under WORK and is copied to OUTDIR at the end of each cell.

@@ -72,62 +72,12 @@ mkdir -p "$OUT" && chmod 755 "$OUT" && OUT=$(realpath -e -- "$OUT") && cd "$OUT"
 : > results.jsonl
 : > trials.log
 
-# Lifecycle and custody helpers below are copied from
-# scripts/qualify-public-cli.sh at f939a5873 (its :56-70 PID-generation
-# set, :101-148 quiet waits/result/asuser/pin, and :231-267 owned-child
-# custody). asuser drops the CONTROL shim (this script is always live);
-# pin() hashes the owned provider copy; the forking waitfor/finish are
-# omitted because every capture window here uses the builtins-only waits.
-declare -A CHILDREN
-register() { local gen; gen=$(generation "$1") || return 1; CHILDREN[$1]=$gen; }
-generation() {
-  local line rest; IFS= read -r line 2>/dev/null < "/proc/$1/stat" || return 1
-  rest=${line##*) }; read -ra fields <<< "$rest"
-  [ ${#fields[@]} -ge 20 ] || return 1
-  printf '%s\n' "${fields[19]}"
-}
-alive() {
-  local line rest; IFS= read -r line 2>/dev/null < "/proc/$1/stat" || return 1
-  rest=${line##*) }; read -ra fields <<< "$rest"
-  [ "${fields[0]:-Z}" != Z ] && [ "${fields[19]:-}" = "${CHILDREN[$1]:-unknown}" ]
-}
-terminate() {
-  local pid=$1
-  if alive "$pid"; then
-    kill -TERM "$pid" 2>/dev/null || true
-    for ((i=0;i<20;i++)); do alive "$pid" || break; sleep 0.1; done
-    alive "$pid" && kill -KILL "$pid" 2>/dev/null
-    for ((i=0;i<20;i++)); do alive "$pid" || break; sleep 0.1; done
-    if alive "$pid"; then LAST_EXIT=124; return 1; fi
-  fi
-  wait "$pid" 2>/dev/null; LAST_EXIT=$?
-  unset 'CHILDREN[$pid]'
-}
-waitfor_quiet() {
-  local file=$1 needle=$2 pid=$3 ticks=$4
-  needle=${needle#^}
-  local end=$((SECONDS + (ticks + 9) / 10 + 1)) content
-  while [ "$SECONDS" -lt "$end" ]; do
-    { content=$(<"$file"); } 2>/dev/null || content=''
-    case $content in
-      *"$needle"*) return 0 ;;
-    esac
-    alive "$pid" || return 1
-  done
-  { content=$(<"$file"); } 2>/dev/null || content=''
-  case $content in
-    *"$needle"*) return 0 ;;
-  esac
-  return 1
-}
-finish_quiet() {
-  local pid=$1 ticks=$2
-  local end=$((SECONDS + (ticks + 9) / 10 + 1))
-  while alive "$pid" && [ "$SECONDS" -lt "$end" ]; do :; done
-  if alive "$pid"; then terminate "$pid"; return 1; fi
-  wait "$pid"; LAST_EXIT=$?; unset 'CHILDREN[$pid]'; return 0
-}
-touch_quiet() { : >> "$1"; }
+# result, asuser, pin and the owned-child checks below are copied from
+# scripts/qualify-public-cli.sh at f939a5873. asuser drops the CONTROL shim
+# (this script is always live); pin() hashes the owned provider copy. Every
+# capture window here uses the builtins-only waits of owned-children.sh.
+# shellcheck source=scripts/owned-children.sh
+. "$HERE/owned-children.sh" || exit 64
 result() {
   python3 - "$1" "$2" "$3" "${4:-command-contract}" <<'PY' | tee -a results.jsonl
 import json,sys

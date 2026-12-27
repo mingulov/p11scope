@@ -43,6 +43,8 @@ _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
            # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
            "scripts/lib/splitsources.py",
            "scripts/system-scope-measure.py",
+           # Sourced by the qualifier: the children it started.
+           "scripts/owned-children.sh",
            "scripts/qualify_records.py", "scripts/release-matrix-contract.py", _PIN,
            "scripts/inventory-mt-oracle.py", "scripts/system-cell-census.py", "scripts/inventory-mt-gate.py",
            "scripts/inventory-provider-info-oracle.py", "scripts/ci/result_row.py",

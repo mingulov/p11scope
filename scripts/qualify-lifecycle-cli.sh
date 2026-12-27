@@ -32,50 +32,11 @@ MODULE=$(python3 -I "$HERE/release-matrix-contract.py" --select-module "${MODULE
 READY_TICKS=1800; LEDGER_TICKS=600; EXIT_TICKS=1800
 mkdir -p "$OUT" && chmod 755 "$OUT" && OUT=$(realpath -e -- "$OUT") && cd "$OUT" || exit 64
 : > results.jsonl
-declare -A CHILDREN
-register() { local gen; gen=$(generation "$1") || return 1; CHILDREN[$1]=$gen; }
-generation() {
-  local line rest; IFS= read -r line 2>/dev/null < "/proc/$1/stat" || return 1
-  rest=${line##*) }; read -ra fields <<< "$rest"
-  [ ${#fields[@]} -ge 20 ] || return 1
-  printf '%s\n' "${fields[19]}"
-}
-alive() {
-  local line rest; IFS= read -r line 2>/dev/null < "/proc/$1/stat" || return 1
-  rest=${line##*) }; read -ra fields <<< "$rest"
-  [ "${fields[0]:-Z}" != Z ] && [ "${fields[19]:-}" = "${CHILDREN[$1]:-unknown}" ]
-}
-terminate() {
-  local pid=$1
-  if alive "$pid"; then
-    kill -TERM "$pid" 2>/dev/null || true
-    for ((i=0;i<20;i++)); do alive "$pid" || break; sleep 0.1; done
-    alive "$pid" && kill -KILL "$pid" 2>/dev/null
-    for ((i=0;i<20;i++)); do alive "$pid" || break; sleep 0.1; done
-    if alive "$pid"; then LAST_EXIT=124; return 1; fi
-  fi
-  wait "$pid" 2>/dev/null; LAST_EXIT=$?
-  unset 'CHILDREN[$pid]'
-}
+# shellcheck source=scripts/owned-children.sh
+. "$HERE/owned-children.sh" || exit 64
 cleanup() { local pid; for pid in "${!CHILDREN[@]}"; do terminate "$pid"; done; }
 trap cleanup EXIT
 trap 'exit 1' HUP TERM INT
-waitfor() {
-  local file=$1 pattern=$2 pid=$3 ticks=$4 completed=${5:-0}
-  for ((j=0;j<ticks;j++)); do
-    if [ "$completed" = 1 ]; then grep -qa -- "$pattern" "$file" 2>/dev/null && return 0; fi
-    alive "$pid" || return 1
-    grep -qa -- "$pattern" "$file" 2>/dev/null && return 0
-    sleep 0.1
-  done
-  return 1
-}
-finish() {
-  local pid=$1 ticks=$2
-  for ((j=0;j<ticks;j++)); do alive "$pid" || break; sleep 0.1; done
-  if alive "$pid"; then terminate "$pid"; return 1; fi
-  wait "$pid"; LAST_EXIT=$?; unset 'CHILDREN[$pid]'; return 0
-}
 result() {
   python3 - "$1" "$2" "$3" "${4:-command-contract}" <<'PY' | tee -a results.jsonl
 import json,sys

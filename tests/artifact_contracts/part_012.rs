@@ -65,13 +65,17 @@ fn instance_epoch_kernel_shapes_are_flavored_apart_from_other_units() {
         );
     }
     assert_eq!(
-        shapes, 6,
-        "the six CO-RE shapes moved; review this contract"
+        shapes, 7,
+        "the seven CO-RE shapes moved; review this contract"
     );
     assert!(source.contains("\nstruct task_struct; /* "));
+    let (_, mutation) = source
+        .split_once("inst_note_vma(u64 vma_addr, int calibrate)\n{")
+        .expect("the mutation hook");
+    let (mutation, _) = mutation.split_once("\n}\n").expect("its end");
     assert!(
-        !source.contains("signal_struct___p11inst"),
-        "ownership is a single mm_users read: no signal shape may return"
+        mutation.contains("mm->mm_users.counter") && !mutation.contains("signal"),
+        "ownership is a single mm_users read: the thread count must not return"
     );
     // The borrower exclusion is the flags field: kthread_use_mm sets
     // task->mm without an mm_users reference, so the task shape must

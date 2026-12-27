@@ -911,6 +911,7 @@ mod tests {
             "SELECTED_BCTL",
             "SELECTED_DETAIL",
             "SELECTED_DSTATE",
+            "SHARER_NOTES",
             "STACK_GUARD",
             "STOP_GATE",
             "TAIL_CALLS",

@@ -1072,10 +1072,10 @@ class JournalMarkerInventoryTests(unittest.TestCase):
         for name, want in rows.items():
             self.assertEqual(checker.GATE_MAPS[name], want, name)
             self.assertEqual(checker.WIDE_GATE_MAPS[name], want, name)
-        self.assertEqual(len(checker.GATE_MAPS), 55)
-        self.assertEqual(len(checker.WIDE_GATE_MAPS), 55)
-        self.assertEqual(len(checker.SAFE_MAPS), 49)
-        self.assertEqual(len(checker.WIDE_MARKER_MAPS), 49)
+        self.assertEqual(len(checker.GATE_MAPS), 57)
+        self.assertEqual(len(checker.WIDE_GATE_MAPS), 57)
+        self.assertEqual(len(checker.SAFE_MAPS), 51)
+        self.assertEqual(len(checker.WIDE_MARKER_MAPS), 51)
 
     def test_gate_variant_refuses_row_mutations(self):
         # Each v2 row mutation must refuse with its own field: a

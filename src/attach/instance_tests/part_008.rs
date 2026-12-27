@@ -174,17 +174,18 @@ fn privileged_foreign_or_shared_writable_mapping_moves_the_epoch() -> Result<()>
 }
 
 /// Calls into the kernel's task storage on `cpu`, again and again, while
-/// `body` runs elsewhere.
+/// `body` runs elsewhere. Also returns the processes that had a note meanwhile.
 fn with_storage_calls_on<T>(
     cpu: usize,
     harness: &Harness,
     target: &mut Target,
     body: impl FnOnce(&mut Target) -> Result<T>,
-) -> Result<T> {
+) -> Result<(T, BTreeSet<u32>)> {
     let pin = target.pin.clone();
     let stop = std::sync::atomic::AtomicBool::new(false);
+    let maps = harness.session.instance_maps();
     std::thread::scope(|scope| {
-        let calls = scope.spawn(|| -> Result<()> {
+        let calls = scope.spawn(|| -> Result<BTreeSet<u32>> {
             // SAFETY: a plain bit set, and this thread's own affinity.
             let bound = unsafe {
                 let mut set: libc::cpu_set_t = std::mem::zeroed();
@@ -192,17 +193,28 @@ fn with_storage_calls_on<T>(
                 libc::sched_setaffinity(0, size_of_val(&set), &raw const set)
             };
             ensure!(bound == 0, "{}", std::io::Error::last_os_error());
-            let maps = harness.session.instance_maps();
+            let mut noted = BTreeSet::new();
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 maps.record(pin.pidfd()?)?;
+                if maps.sharer_notes()? > 0 {
+                    noted.extend(maps.unmarked_sharers()?);
+                }
             }
-            Ok(())
+            Ok(noted)
         });
         let out = body(target);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        calls.join().expect("the storage calls")?;
-        out
+        let noted = calls.join().expect("the storage calls")?;
+        Ok((out?, noted))
     })
+}
+
+/// Calls whose own storage the kernel refused; each is counted here and leaves
+/// no record.
+fn calls_refused_storage(session: &Session) -> Result<u64> {
+    let owner: Array<_, ThreadOwnerControl> =
+        Array::try_from(session.ebpf.map_for_test("OWNER_CTL").context("OWNER_CTL")?)?;
+    Ok(owner.get(&0, 0)?.admission_failures)
 }
 
 /// Before Linux 7.0 a kernel that interrupts its own code refuses to create
@@ -216,12 +228,17 @@ fn kernel_refuses_storage_at_times() -> Result<bool> {
 
 /// A process that shares the program's memory, and whose fork got no storage
 /// for the mark, is refused by name at its call, although its parent is a
-/// stranger: it was made as a sibling, or its creator has ended. The program's
-/// own calls go on.
+/// stranger: it was made as a sibling, or its creator has ended. That holds for
+/// a thread that outlives the first one, and the note goes with the last. The
+/// program's own calls go on.
 #[test]
 #[ignore = "privileged: loads BPF, attaches fentry hooks and uprobes"]
 fn privileged_instance_sharer_forked_without_storage_is_refused_by_name() -> Result<()> {
+    /// Processes in one round, and rounds at most: about one fork in 200 meets
+    /// the refusal, and a round in which none does has tested nothing.
     const SHARERS: usize = 400;
+    const ROUNDS: usize = 20;
+    const ENOUGH: usize = 8;
     let directory = tempfile::tempdir()?;
     let provider = compile(directory.path(), true)?;
     let source = directory.path().join("instance-sharers.c");
@@ -262,15 +279,33 @@ fn privileged_instance_sharer_forked_without_storage_is_refused_by_name() -> Res
     target.command(b'c')?;
     let before = single_join(&pump_until(&mut harness, &target, 1)?)?;
 
-    let made = with_storage_calls_on(cpu, &harness, &mut target, |target| target.command(b's'))?;
-    ensure!(made == format!("SHARERS {SHARERS}"), "{made}");
-    let shared = pump_until(&mut harness, &target, SHARERS)?;
+    let refuses = kernel_refuses_storage_at_times()?;
+    let (mut noted, mut shared, mut started) = (BTreeSet::new(), Vec::new(), 0);
+    let mut refused = 0;
+    for _ in 0..ROUNDS {
+        let (made, seen) =
+            with_storage_calls_on(cpu, &harness, &mut target, |target| target.command(b's'))?;
+        ensure!(made == format!("SHARERS {SHARERS}"), "{made}");
+        noted.extend(seen);
+        started += SHARERS;
+        refused = usize::try_from(calls_refused_storage(&harness.session)?)?;
+        let recorded = started - refused - shared.len();
+        let calls = pump_until(&mut harness, &target, recorded)?;
+        ensure!(calls.len() == recorded, "{} of {recorded}", calls.len());
+        shared.extend(calls);
+        if !refuses || noted.len() >= ENOUGH {
+            break;
+        }
+    }
     let mut told: BTreeMap<String, u64> = BTreeMap::new();
     for routed in &shared {
         *told.entry(format!("{:?}", routed.route)).or_default() += 1;
     }
-    let noted = harness.session.instance_maps().unmarked_sharers()?;
-    eprintln!("{noted} of {SHARERS} forks got no storage; their calls: {told:?}");
+    let noted = noted.len();
+    eprintln!(
+        "{noted} of {started} forks got no storage; {refused} calls got none and were counted; \
+         the others: {told:?}"
+    );
     // The call itself can meet the same refusal; it is then without an image.
     ensure!(
         shared.iter().all(|routed| matches!(
@@ -285,10 +320,22 @@ fn privileged_instance_sharer_forked_without_storage_is_refused_by_name() -> Res
         .iter()
         .filter(|routed| routed.route == Route::Unknown(UnknownReason::SharedMm))
         .count();
-    ensure!(by_name > SHARERS / 2, "{told:?}");
+    ensure!(by_name > started / 2, "{told:?}");
     ensure!(
-        noted > 0 || !kernel_refuses_storage_at_times()?,
-        "no fork met the refusal, so nothing was tested"
+        noted >= ENOUGH || !refuses,
+        "only {noted} forks met the refusal, too few to test it"
+    );
+
+    // The last sharer reports its end just before the hook of its end runs.
+    let maps = harness.session.instance_maps();
+    let until = Instant::now() + Duration::from_secs(5);
+    while maps.sharer_notes()? > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (left, count) = (maps.unmarked_sharers()?, maps.sharer_notes()?);
+    ensure!(
+        left.is_empty() && count == 0,
+        "notes of ended processes stayed: {left:?}, counted {count}"
     );
 
     target.command(b'c')?;

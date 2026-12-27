@@ -116,6 +116,7 @@ static struct file___p11inst file = { &inode };
 static struct file___p11inst other_file = { &other_inode };
 static struct mm_struct___p11inst mm = { { 1 } };
 static struct mm_struct___p11inst other_mm = { { 1 } };
+static struct signal_struct___p11inst alive;
 static struct task_struct___p11inst leader;
 static struct task_struct___p11inst thread = { .mm = &mm, .group_leader = &leader, .flags = 0 };
 static struct task_struct___p11inst child;
@@ -134,6 +135,9 @@ static u32 note_key;
 static u64 note_value;
 static int note_present;
 static int note_full;
+static unsigned note_lookups;
+static u64 notes;
+static int notes_missing;
 
 u32 p11_root_propagate_thread(struct task_struct *forked, u64 clone_flags)
 {
@@ -182,6 +186,7 @@ static long update(void *map, const void *key, const void *value, u64 flags)
 {
     if (map == &UNMARKED_SHARER) {
         assert(flags == 0);
+        assert(notes && "counted before it is written");
         if (note_full)
             return -7;
         memcpy(&note_key, key, sizeof(note_key));
@@ -209,8 +214,9 @@ static long update(void *map, const void *key, const void *value, u64 flags)
 static long delete(void *map, const void *key)
 {
     if (map == &UNMARKED_SHARER) {
-        if (note_present && note_key == *(const u32 *)key)
-            note_present = 0;
+        if (!note_present || note_key != *(const u32 *)key)
+            return -2;
+        note_present = 0;
         return 0;
     }
     assert(map == &INSTANCE_START);
@@ -237,8 +243,12 @@ static void *lookup(void *map, const void *key)
     }
     if (map == &SLOT_FILE)
         return index < P11SCOPE_INSTANCE_SLOT_BOUND ? &slot_file[index] : 0;
-    if (map == &UNMARKED_SHARER)
+    if (map == &UNMARKED_SHARER) {
+        note_lookups++;
         return note_present && index == note_key ? &note_value : 0;
+    }
+    if (map == &SHARER_NOTES)
+        return !notes_missing && index == 0 ? &notes : 0;
     if (map == &G_EPOCH)
         return !g_epoch_missing && index < INST_FILE_SLOTS ? &g_epoch[index] : 0;
     if (map == &INSTANCE_GEN)
@@ -353,7 +363,11 @@ static void reset(void)
     memset(slot_file, 0, sizeof(slot_file));
     memset(start_used, 0, sizeof(start_used));
     start_update_fail = 0;
-    note_present = note_full = 0;
+    note_present = note_full = notes_missing = 0;
+    note_lookups = 0;
+    notes = 0;
+    alive.live.counter = 1;
+    leader.signal = thread.signal = child.signal = &alive;
     pid_tgid = (77ULL << 32) | 78;
     leader.tgid = thread.tgid = 77;
     child.tgid = 88;
@@ -530,15 +544,52 @@ static void check_unmarked_sharer(void)
 
     /* Nor is the child once it runs a program of its own. */
     refuse_the_mark();
+    assert(notes == 1);
     run_as(&child, 88);
     assert(p11_instance_exec() == 0 && !record_present[1]);
     assert(stamp(3).flags == INST_STAMP_VALID && !record_present[1]);
+    assert(!note_present && !notes);
 
-    /* No room for the note: the whole capture is refused, by name. */
+    /* A note goes with the last thread: a leader can end before the others,
+     * and their calls are still refused. */
+    refuse_the_mark();
+    run_as(&child, 88);
+    assert(p11_instance_exit() == 0 && note_present);
+    assert(stamp(3).flags == refused);
+    alive.live.counter = 0;
+    read_fail_at = reads + 1;
+    assert(p11_instance_exit() == 0 && note_present && notes == 1);
+    read_fail_at = -1;
+    assert(p11_instance_exit() == 1 && !note_present && !notes);
+    assert(p11_instance_exit() == 0 && !notes);
+    /* Another process's end takes nothing away. */
+    refuse_the_mark();
+    alive.live.counter = 0;
+    assert(p11_instance_exit() == 0 && note_present && notes == 1);
+
+    /* Without a note nobody asks the map, neither at a call nor at a mapping,
+     * a program change or an end. */
     reset();
-    storage_fail = note_full = 1;
-    assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
-    assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED && gen[INST_GEN_FAULT] == 1);
+    slot_file[3] = 6;
+    alive.live.counter = 0;
+    assert(stamp(3).flags == INST_STAMP_VALID);
+    map_hook(&vma);
+    assert(p11_instance_exec() == 1 && p11_instance_exit() == 0);
+    assert(!note_lookups);
+    /* If the count cannot be read, the map is asked. */
+    notes_missing = 1;
+    assert(stamp(3).flags == INST_STAMP_VALID && note_lookups);
+
+    /* No room for the note, or no count of it: the whole capture is refused,
+     * by name. */
+    for (int missing = 0; missing < 2; missing++) {
+        reset();
+        storage_fail = note_full = 1;
+        notes_missing = missing;
+        assert(p11_instance_fork((struct task_struct *)&child, INST_CLONE_VM) == 0);
+        assert(gen[INST_GEN_STICKY] == INST_STICKY_FORK_UNMARKED && gen[INST_GEN_FAULT] == 1);
+        assert(!notes);
+    }
 }
 
 static void denied_scope_shared_mm_birth(void)

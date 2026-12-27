@@ -406,6 +406,11 @@ pub fn sched_process_exit(_ctx: RawTracePointContext) -> u32 {
         return 0;
     }
     let rc = sched_process_exit_impl(_ctx);
+    // After the leader's exit record, which still reads the note.
+    #[cfg(not(feature = "inventory-only"))]
+    unsafe {
+        p11_instance_exit();
+    }
     stop_gate_leave();
     rc
 }

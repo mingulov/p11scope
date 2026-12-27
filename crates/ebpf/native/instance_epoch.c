@@ -58,8 +58,13 @@ struct vm_area_struct___p11inst {
     struct file___p11inst *vm_file;
     unsigned long vm_flags;
 } INST_BTF;
+struct signal_struct___p11inst {
+    inst_atomic_t live;
+} INST_BTF;
+
 struct task_struct___p11inst {
     struct mm_struct___p11inst *mm;
+    struct signal_struct___p11inst *signal;
     struct task_struct___p11inst *group_leader;
     unsigned int flags;
     int tgid;
@@ -99,15 +104,27 @@ struct {
 } PROC_EPOCH INST_SEC(".maps");
 
 /* Forked sharers whose record the kernel refused or whose mark was lost, by
- * process number, with their start time. Exec takes the note away. A child
- * that ends without one leaves it behind; the start time keeps it from a later
- * process with the same number. */
+ * process number, with their start time in nanoseconds. Only the sharer itself
+ * takes its note away, at its exec or with its last thread. If the kernel skips
+ * that hook the note stays; the start time then keeps it from a later process
+ * with the same number. */
 struct {
     INST_UINT(type, 1); /* HASH: a full one refuses, it never forgets */
     INST_UINT(max_entries, INST_UNMARKED_SHARERS);
     INST_TYPE(key, u32);
     INST_TYPE(value, u64);
 } UNMARKED_SHARER INST_SEC(".maps");
+
+/* How many notes there are, at least: raised before one is written, lowered
+ * after it is gone. While it is 0 nobody has to ask for one. A sharer cannot
+ * read a 0 beside its own note: both were written before its fork ended, and
+ * nobody else takes the note away. */
+struct {
+    INST_UINT(type, 2);
+    INST_UINT(max_entries, 1);
+    INST_TYPE(key, u32);
+    INST_TYPE(value, u64);
+} SHARER_NOTES INST_SEC(".maps");
 
 struct {
     INST_UINT(type, 2);
@@ -261,6 +278,23 @@ static INST_INLINE int inst_set_flags(struct instance_record *rec, u64 bits)
     return 0;
 }
 
+static INST_INLINE u64 *inst_note_count(void)
+{
+    u32 key = 0;
+    return inst_map_lookup(&SHARER_NOTES, &key);
+}
+
+static INST_INLINE int inst_drop_note(void)
+{
+    u32 tgid = (u32)(inst_pid_tgid() >> 32);
+    u64 *count = inst_note_count();
+
+    if (!count || !*(volatile u64 *)count || inst_map_delete(&UNMARKED_SHARER, &tgid))
+        return 0;
+    __sync_fetch_and_add(count, -1ULL);
+    return 1;
+}
+
 /* Whether the current process was forked into another one's memory and has run
  * no program of its own since. The record says so, or the note of its fork: the
  * note is asked with or without a record, because any hook may have made the
@@ -274,6 +308,9 @@ static INST_INLINE int inst_is_sharer(struct task_struct___p11inst *leader,
 
     if (rec && (*(volatile u64 *)&rec->flags & INST_RECORD_SHARED_MM))
         return 1;
+    note = inst_note_count();
+    if (note && !*(volatile u64 *)note)
+        return 0; /* what every ordinary call pays */
     note = inst_map_lookup(&UNMARKED_SHARER, &tgid);
     return note && (INST_READ(started, leader->start_boottime) || *(volatile u64 *)note == started);
 }
@@ -577,11 +614,17 @@ int p11_inst_vma_retcopy(u64 *ctx)
 
 static INST_INLINE int inst_note_sharer(struct task_struct___p11inst *child)
 {
+    u64 *count = inst_note_count();
     u64 started = 0;
     int tgid = 0;
 
-    return !INST_READ(tgid, child->tgid) && !INST_READ(started, child->start_boottime) &&
-           !inst_map_update(&UNMARKED_SHARER, &tgid, &started, 0 /* BPF_ANY */);
+    if (!count || INST_READ(tgid, child->tgid) || INST_READ(started, child->start_boottime))
+        return 0;
+    inst_add(count);
+    if (!inst_map_update(&UNMARKED_SHARER, &tgid, &started, 0 /* BPF_ANY */))
+        return 1;
+    __sync_fetch_and_add(count, -1ULL);
+    return 0;
 }
 
 /* Fork: a CLONE_VM child that is not a thread shares its parent's mm, so
@@ -632,11 +675,10 @@ __attribute__((noinline)) u32 p11_instance_exec(void)
     struct task_struct___p11inst *current = inst_current_task();
     struct task_struct___p11inst *leader;
     struct instance_record *rec;
-    u32 tgid = (u32)(inst_pid_tgid() >> 32);
     u32 key = INST_GEN_ATTACH;
     u64 *attach;
 
-    inst_map_delete(&UNMARKED_SHARER, &tgid);
+    inst_drop_note();
     if (!current)
         return 0;
     leader = current->group_leader;
@@ -658,6 +700,22 @@ __attribute__((noinline)) u32 p11_instance_exec(void)
     if (attach)
         *(volatile u64 *)&rec->exec_attach_gen = *(volatile u64 *)attach;
     return 1;
+}
+
+/* The end of a thread. The last one takes the process's note away: before this
+ * hook the kernel has counted it out of `live`, so nothing of the program runs
+ * any more. A leader can end before its threads, whose calls still need it. */
+__attribute__((noinline)) u32 p11_instance_exit(void)
+{
+    struct task_struct___p11inst *current = inst_current_task();
+    struct signal_struct___p11inst *signal = 0;
+    u64 *count = inst_note_count();
+    int live = 1;
+
+    if (!count || !*(volatile u64 *)count || !current || INST_READ(signal, current->signal) ||
+        !signal || INST_READ(live, signal->live.counter) || live)
+        return 0;
+    return inst_drop_note();
 }
 
 /* Exit summary: a no-create read of the leader record for the kind-7 exit

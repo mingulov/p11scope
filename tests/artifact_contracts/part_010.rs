@@ -817,17 +817,18 @@ fn frozen_policy_inventory_matches_embedded_object() {
     // pre-switch value. v081 nesting suppression adds SLOT_OBJECT and
     // NEST to every Detailed/journal object, so every count below is
     // two above its pre-nesting value. The internal-counts map adds
-    // INTERNAL on top, one more above the nesting value.
+    // INTERNAL on top, one more above the nesting value. The notes of
+    // unmarked sharers and their number add two maps to the same objects.
     let (maps, programs) = if gate {
-        (55, 22)
+        (57, 22)
     } else if unsafe_build {
-        (49, 27)
+        (51, 27)
     } else if wide {
-        if marker { (49, 22) } else { (47, 22) }
+        if marker { (51, 22) } else { (49, 22) }
     } else if marker {
-        (49, 22)
+        (51, 22)
     } else {
-        (47, 22)
+        (49, 22)
     };
     let report = run_ok(
         "python3",

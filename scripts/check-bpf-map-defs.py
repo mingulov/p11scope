@@ -2370,6 +2370,7 @@ _DETAILED_BASE_MAPS = {
         "SLOT_FILE": (2, 4, 4, 512, 128),
         "PROC_EPOCH": (29, 4, 152, 0, 1),
         "UNMARKED_SHARER": (1, 4, 8, 4_096),
+        "SHARER_NOTES": (2, 4, 8, 1),
         "G_EPOCH": (2, 4, 8, 1_024),
         "INSTANCE_GEN": (2, 4, 8, 4, 1024),
         "IMAGE_CONTINUITY": (1, 8, 24, 262_144, 17),
@@ -2541,7 +2542,7 @@ INVENTORY_FORBIDDEN_MAPS = {
     "STATS", "START", "RV_COUNTS", "EVENTS", "DESCRIPTORS", "MECH_SHAPE",
     "ASYNC_FUNCTIONS", "ATTR_BOOL_BITS", "PAUSE_PIDS", "TASK_COOKIE", "COOKIE_CTL",
     "ROOT_AFFILIATION", "ROOT_CTL", "WATCHED_FILES", "SLOT_FILE", "PROC_EPOCH", "G_EPOCH",
-    "UNMARKED_SHARER",
+    "UNMARKED_SHARER", "SHARER_NOTES",
     "INSTANCE_GEN", "INSTANCE_CALIB", "INSTANCE_COUNT", "INSTANCE_START",
     "JOURNAL_MARKER_CTL", "PID_START_TICK",
     "IMAGE_CONTINUITY", "IMAGE_TGID_INDEX", "IMAGE_QUERY_REQUESTS", "IMAGE_QUERY_CTL",
@@ -2774,13 +2775,13 @@ def self_test():
     assert JOURNAL_MAPS["JOURNAL_CTL"] == map_def(2, 4, 24, 1, 0)
     assert JOURNAL_MAPS["JOURNAL_MARKER_CTL"] == map_def(2, 4, 16, 1, 0)
     assert JOURNAL_MAPS["JOURNAL_CLASSES"] == map_def(2, 4, 4, 105, 128)
-    assert len(SAFE_MAPS) == 49
-    assert len(UNSAFE_MAPS) == 49
-    assert len(WIDE_MAPS) == 47
-    assert len(WIDE_MARKER_MAPS) == 49
+    assert len(SAFE_MAPS) == 51
+    assert len(UNSAFE_MAPS) == 51
+    assert len(WIDE_MAPS) == 49
+    assert len(WIDE_MARKER_MAPS) == 51
     assert WIDE_MARKER_MAPS["JOURNAL_MARKER_CTL"] == SAFE_MAPS["JOURNAL_MARKER_CTL"]
-    assert len(WIDE_UNSAFE_MAPS) == 49
-    assert len(JOURNAL_MAPS) == 53
+    assert len(WIDE_UNSAFE_MAPS) == 51
+    assert len(JOURNAL_MAPS) == 55
     assert JOURNAL_MAPS["EVIDENCE_START"] == map_def(1, 16, 32, 16_384, 0)
     assert JOURNAL_WIDE_MAPS["STATS"] == map_def(6, 4, 296, 2_112)
     assert JOURNAL_WIDE_MAPS["RV_COUNTS"] == map_def(5, 16, 8, 8_192)
@@ -2788,7 +2789,7 @@ def self_test():
     assert JOURNAL_WIDE_MAPS["JOURNAL_MARKER_CTL"] == JOURNAL_MAPS["JOURNAL_MARKER_CTL"]
     assert JOURNAL_WIDE_MAPS["EVIDENCE_START"] == JOURNAL_MAPS["EVIDENCE_START"]
     assert JOURNAL_WIDE_MAPS["PID_START_TICK"] == SAFE_MAPS["PID_FILTER"]
-    assert len(JOURNAL_WIDE_MAPS) == 53
+    assert len(JOURNAL_WIDE_MAPS) == 55
     assert len(SAFE_PROGRAMS) == 22
     assert len(UNSAFE_PROGRAMS) == 27
     assert len(JOURNAL_PROGRAMS) == 22

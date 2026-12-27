@@ -5,8 +5,9 @@
  *   s  start COUNT processes in this memory;
  *      number N calls C_GetSlotInfo(0x74000000 + N) -> SHARERS COUNT
  * No sharer has this process for its parent when it calls: an even one is made
- * as a sibling, an odd one by a helper that has ended. Each start is a
- * real-time wake on CPU, so it interrupts whatever runs there. */
+ * as a sibling, an odd one by a helper that has ended. In every second pair a
+ * thread makes the call after the first thread of its process has ended. Each
+ * start is a real-time wake on CPU, so it interrupts whatever runs there. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <linux/futex.h>
@@ -23,9 +24,12 @@ static unsigned long (*call)(unsigned long, void *);
 static unsigned long tag;
 static char sharer_stack[65536] __attribute__((aligned(16)));
 static char helper_stack[65536] __attribute__((aligned(16)));
+static char thread_stack[65536] __attribute__((aligned(16)));
 static pid_t helper;
-/* Cleared by the kernel when the sharer ends. */
+static int with_thread;
+/* Cleared by the kernel when the sharer and when its first thread ends. */
 static int alive;
+static int first_alive;
 
 static void die(const char *what)
 {
@@ -40,23 +44,38 @@ static void pause_us(long us)
     nanosleep(&t, 0);
 }
 
-static int sharer(void *unused)
+static int call_and_end(void *unused)
 {
     char info[256];
 
     (void)unused;
-    while (helper && getppid() == helper)
+    while (with_thread && __atomic_load_n(&first_alive, __ATOMIC_ACQUIRE))
         pause_us(20);
     /* Let the interrupted storage call end, so that this call gets storage. */
     pause_us(300);
     return call(tag, info) != 3;
 }
 
+static int sharer(void *unused)
+{
+    while (helper && getppid() == helper)
+        pause_us(20);
+    if (!with_thread)
+        return call_and_end(unused);
+    if (clone(call_and_end, thread_stack + sizeof thread_stack,
+              CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD |
+                  CLONE_CHILD_CLEARTID,
+              0, 0, 0, &alive) < 0)
+        die("thread");
+    return 0;
+}
+
 static int start(int flags)
 {
-    alive = 1;
+    alive = first_alive = 1;
     return clone(sharer, sharer_stack + sizeof sharer_stack,
-                 CLONE_VM | CLONE_CHILD_CLEARTID | flags, 0, 0, 0, &alive);
+                 CLONE_VM | CLONE_CHILD_CLEARTID | flags, 0, 0, 0,
+                 with_thread ? &first_alive : &alive);
 }
 
 static int start_and_end(void *unused)
@@ -80,6 +99,7 @@ static void sharers(int cpu, int count)
 
         tag = 0x74000000UL + (unsigned long)number;
         helper = 0;
+        with_thread = number / 2 % 2;
         pause_us(200 + number % 37);
         if (number % 2 == 0) {
             if (start(CLONE_PARENT) < 0)

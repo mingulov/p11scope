@@ -44,7 +44,7 @@ const HOMES: &[Home] = homes! {
     "src/attach/counter_banks": "COUNTER_BANK_COMMIT" "COUNTER_BANK_META";
     "src/attach/identity_iter": "config";
     "src/attach/image_query": "IMAGE_QUERY_CTL" "IMAGE_QUERY_REQUESTS";
-    "src/attach/instance": "G_EPOCH" "INSTANCE_CALIB" "INSTANCE_COUNT" "PROC_EPOCH" "SLOT_FILE" "UNMARKED_SHARER" "WATCHED_FILES";
+    "src/attach/instance": "G_EPOCH" "INSTANCE_CALIB" "INSTANCE_COUNT" "PROC_EPOCH" "SHARER_NOTES" "SLOT_FILE" "UNMARKED_SHARER" "WATCHED_FILES";
     "src/attach/inventory": "USAGE_CONFIG";
     "src/attach/inventory/activation": "INFO" "INFO_EVIDENCE" "INFO_KIND" "INFO_LIVE" "INFO_START" "USAGE_EVIDENCE";
     "src/attach/inventory/callers": "CALLER_EVIDENCE" "CALLER_USE" "ENDPOINT_OBJECT";

@@ -49,15 +49,27 @@ impl InstanceMaps<'_> {
         proc_record(self.ebpf, pidfd)
     }
 
-    /// Forks of sharers whose mark went into a note instead of the record.
+    /// The process numbers of living sharers whose mark went into a note
+    /// instead of the record.
     #[cfg(test)]
-    pub(crate) fn unmarked_sharers(&self) -> Result<usize> {
+    pub(crate) fn unmarked_sharers(&self) -> Result<Vec<u32>> {
         let map: aya::maps::HashMap<&MapData, u32, u64> = aya::maps::HashMap::try_from(
             self.ebpf
                 .map(map_key!("UNMARKED_SHARER"))
                 .context("UNMARKED_SHARER map")?,
         )?;
-        Ok(map.keys().collect::<Result<Vec<_>, _>>()?.len())
+        Ok(map.keys().collect::<Result<_, _>>()?)
+    }
+
+    /// How many such notes the hooks count.
+    #[cfg(test)]
+    pub(crate) fn sharer_notes(&self) -> Result<u64> {
+        let map: Array<&MapData, u64> = Array::try_from(
+            self.ebpf
+                .map(map_key!("SHARER_NOTES"))
+                .context("SHARER_NOTES map")?,
+        )?;
+        Ok(map.get(&0, 0)?)
     }
 
     /// The Detailed-only admission control row (`JOURNAL_MARKER_CTL[0]`):

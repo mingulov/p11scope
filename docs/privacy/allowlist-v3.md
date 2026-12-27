@@ -576,6 +576,10 @@ Kernel-side state, owned by the exact observer:
   generation and an attach generation, and finite hook counters. These are
   counts of file-VMA map/unmap/move events for watched provider files. No
   address, length, protection, path or content of any VMA is stored.
+- `UNMARKED_SHARER` (at most 4,096): the process number and start time of a
+  process that was forked into another one's memory while the kernel refused it
+  the record above, in any scope. It is removed when that process runs another
+  program or ends, and is never emitted. `SHARER_NOTES` is the number of these.
 - `INSTANCE_CALIB`: one transient cell holding the observer's own
   calibration mapping (`vm_start`, `s_dev`, `i_ino`), cleared after use.
 - `INSTANCE_START` (LRU, bounded): per in-flight call, keyed by the existing

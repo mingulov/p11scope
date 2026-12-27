@@ -567,6 +567,9 @@ unsafe extern "C" {
     fn p11_instance_coverage_cell() -> u64;
     #[cfg(not(feature = "inventory-only"))]
     fn p11_instance_exec() -> u32;
+    /// Every ending thread: the last one takes a note of its process away.
+    #[cfg(not(feature = "inventory-only"))]
+    fn p11_instance_exit() -> u32;
     /// 6.14 Option A exit-time mapping summary (native
     /// instance_epoch.c, linked into Detailed and counter flavors):
     /// a no-create read of the exiting leader's record into the

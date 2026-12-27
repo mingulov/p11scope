@@ -3,6 +3,7 @@
 //! split-from: src/attach/inventory/activation.rs
 
 use super::*;
+use crate::bpf_maps::counters::{cell_total, saturating_total};
 use crate::bpf_maps::map_key;
 
 /// Keymeta Task 7 (spec §17.4): one INFO ring dequeue — a raw
@@ -94,10 +95,7 @@ pub(in crate::attach::inventory) fn read_info_produced(ebpf: &Ebpf) -> Result<u6
     let map: PerCpuArray<_, u64> = PerCpuArray::try_from(
         crate::bpf_maps::counters::produced::map(ebpf).context("PRODUCED map")?,
     )?;
-    Ok(map
-        .get(&p11scope_ebpf_common::PRODUCED_INFO, 0)?
-        .iter()
-        .sum())
+    Ok(cell_total(&map, p11scope_ebpf_common::PRODUCED_INFO)?)
 }
 
 /// Keymeta Task 7 (spec §17.4): one bounded `INFO_EVIDENCE`
@@ -138,18 +136,19 @@ pub(in crate::attach::inventory) fn read_info_evidence(
     };
     read_evidence_cells(deadline, now, |index| {
         map.get(&index, 0)
-            .map(|values| values.iter().sum())
+            .map(|values| values.to_vec())
             .map_err(|error| format!("{error:#}"))
     })
 }
 
-/// The six-cell evidence loop over one cell reader: no cell starts
+/// The six-cell evidence loop over one cell reader, which gives a cell's
+/// value on each processor: no cell starts
 /// at or past the deadline, and a failed cell ends the group with
 /// its cause (later cells never start, like the `?` before it).
 pub(super) fn read_evidence_cells(
     deadline: Instant,
     now: &mut dyn FnMut() -> Instant,
-    mut read_cell: impl FnMut(u32) -> Result<u64, String>,
+    mut read_cell: impl FnMut(u32) -> Result<Vec<u64>, String>,
 ) -> InfoEvidenceRead {
     use p11scope_ebpf_common::{
         INFO_EVIDENCE_ABANDONED_CALLS, INFO_EVIDENCE_INSERT_FAILURES,
@@ -169,7 +168,7 @@ pub(super) fn read_evidence_cells(
             return InfoEvidenceRead::Yielded;
         }
         match read_cell(index) {
-            Ok(value) => *cell = value,
+            Ok(values) => *cell = saturating_total(values),
             Err(error) => return InfoEvidenceRead::Done(Err(error)),
         }
     }

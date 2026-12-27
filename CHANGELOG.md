@@ -70,6 +70,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `inventory --provider-info`: the counts of lost or unmatched provider
+  information stop at the largest number. A sum over the processors that did not
+  fit wrapped around to a small one.
 - When one kernel counter could not be read at the end, a `trace`, and a `run`
   whose startup failed, reported no totals at all and every loss as unknown.
   They now keep what was read, say "at least" when calls are among the unread,

@@ -36,7 +36,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         matches!(
             read_evidence_cells(expired, &mut now, |index| {
                 starts.borrow_mut().push(index);
-                Ok(1u64)
+                Ok(vec![1])
             }),
             InfoEvidenceRead::Yielded
         ),
@@ -61,7 +61,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         matches!(
             read_evidence_cells(deadline, &mut now, |index| {
                 starts.borrow_mut().push(index);
-                Ok(7u64)
+                Ok(vec![7])
             }),
             InfoEvidenceRead::Yielded
         ),
@@ -78,7 +78,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
     let mut now = || start;
     let read = read_evidence_cells(deadline, &mut now, |index| {
         starts.borrow_mut().push(index);
-        Ok(u64::from(index) + 1)
+        Ok(vec![u64::from(index), 1])
     });
     let InfoEvidenceRead::Done(Ok(cells)) = read else {
         panic!("a healthy group reads all six cells");
@@ -99,7 +99,7 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         if index == INFO_EVIDENCE_UNMATCHED_RETURNS {
             return Err("cells broke".to_string());
         }
-        Ok(0u64)
+        Ok(vec![0])
     });
     let InfoEvidenceRead::Done(Err(error)) = read else {
         panic!("a failed cell ends the group with its cause");
@@ -114,4 +114,17 @@ fn evidence_group_read_gates_each_cell_on_the_quantum_deadline() {
         "no cell starts past the failure: {:?}",
         starts.borrow()
     );
+}
+
+/// A cell whose processors add up to more than the type holds reads as the
+/// largest number, not as the small one a wrapped sum would give.
+#[test]
+fn evidence_cell_sum_stops_at_the_maximum() {
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(60);
+    let read = read_evidence_cells(deadline, &mut || now, |_| Ok(vec![u64::MAX, 2]));
+    let InfoEvidenceRead::Done(Ok(cells)) = read else {
+        panic!("a healthy group reads all six cells");
+    };
+    assert_eq!(cells, [u64::MAX; 6]);
 }

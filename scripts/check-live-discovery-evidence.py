@@ -36,7 +36,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import splitsources
 
 MANIFEST_SCHEMA = "p11scope-live-discovery-execution/v2"
-HISTORICAL_MANIFEST_SCHEMA = "p11scope-live-discovery-execution/v1"
 PREFLIGHT_SCHEMA = "p11scope-live-discovery-preflight/v1"
 CAMPAIGN_SCHEMA = "p11scope-live-discovery-campaign/v1"
 ROW_SCHEMA = "p11scope-live-discovery-row/v1"
@@ -51,12 +50,10 @@ FIXTURE_SOURCES = (
     "tests/fixtures/live-discovery-provider.c",
     "tests/fixtures/live-discovery-driver.c",
 )
-HISTORICAL_VALIDATORS = (
+VALIDATORS = (
     "scripts/check-live-discovery-evidence.py",
     "scripts/check-live-discovery-object.py",
     "scripts/verify-live-discovery-preflight.sh",
-)
-VALIDATORS = HISTORICAL_VALIDATORS + (
     "scripts/prepared-dependency-tools.sh",
     "scripts/prepared-dependency-snapshot.sh",
     "scripts/product-build.sh",
@@ -692,19 +689,20 @@ def companion_libc_path(driver):
     fail(f"{driver}: no libc.so.6 in its resolved dependencies")
 
 
-def _manifest_content(private_root, root, kernel_bases, fixture_bits=None, *, historical_fixture=False):
+def build_manifest(private_root, root, kernel_bases, fixture_bits=None, *, binding=prepared_binding):
     """Build the frozen fixtures, then freeze one execution manifest.
 
     Every digest, ELF identity, toolchain identity and source-bound boundary
     below is computed here and recomputed by bind_manifest; nothing is trusted
-    because a caller passed it in.
+    because a caller passed it in. `binding` is replaced by the self-test only,
+    which has no prepared dependencies to bind.
     """
     paths = frozen_paths(private_root)
-    dependencies = None if historical_fixture else prepared_binding(private_root, root)
+    dependencies = binding(private_root, root)
     constants = source_constants(root)
     inventory = production_inventory(root)
     fixtures = paths["fixtures"]
-    commands = build_fixtures(root, fixtures, fixture_bits, execute=historical_fixture)
+    commands = build_fixtures(root, fixtures, fixture_bits, execute=False)
     toolchain = {
         "cc": "gcc",
         "cc_version": tool_line(["gcc", "--version"]),
@@ -776,7 +774,7 @@ def _manifest_content(private_root, root, kernel_bases, fixture_bits=None, *, hi
     }
 
     manifest = {
-        "schema": HISTORICAL_MANIFEST_SCHEMA if historical_fixture else MANIFEST_SCHEMA,
+        "schema": MANIFEST_SCHEMA,
         "private_root": str(paths["private_root"]),
         "bpf_source": {
             "canonical_path": str((root / "crates/ebpf/src/main.rs").resolve(strict=True)),
@@ -790,7 +788,7 @@ def _manifest_content(private_root, root, kernel_bases, fixture_bits=None, *, hi
         "runner": {"path": str(paths["runner"]), "sha256": sha256_file(paths["runner"])},
         "validators": {
             name: sha256_file(root / name)
-            for name in (HISTORICAL_VALIDATORS if historical_fixture else VALIDATORS)
+            for name in VALIDATORS
         },
         "inventory": inventory,
         "cookie": {
@@ -892,18 +890,8 @@ def _manifest_content(private_root, root, kernel_bases, fixture_bits=None, *, hi
         },
         "lanes": copy.deepcopy(LANES),
     }
-    if dependencies is not None:
-        manifest["prepared_dependencies"] = dependencies
+    manifest["prepared_dependencies"] = dependencies
     return manifest
-
-
-def build_manifest(private_root, root, kernel_bases, fixture_bits=None):
-    return _manifest_content(private_root, root, kernel_bases, fixture_bits)
-
-
-def _historical_fixture_manifest(private_root, root, kernel_bases, fixture_bits=None):
-    """Only the historical v1 mutation self-test constructs unprepared fixtures."""
-    return _manifest_content(private_root, root, kernel_bases, fixture_bits, historical_fixture=True)
 
 
 def write_manifest(private_root, root, kernel_bases=None, fixture_bits=None):
@@ -935,16 +923,14 @@ def write_manifest(private_root, root, kernel_bases=None, fixture_bits=None):
 # --------------------------------------------------------------------------
 
 
-def bind_manifest(manifest, root):
+def bind_manifest(manifest, root, *, binding=prepared_binding):
     """Recompute every frozen claim. Nothing here trusts the manifest text."""
     constants = source_constants(root)
     inventory = production_inventory(root)
     paths = frozen_paths(get(manifest, "private_root", default=""))
-    check([(manifest.get("schema") in (MANIFEST_SCHEMA, HISTORICAL_MANIFEST_SCHEMA),
-            "execution manifest schema differs")])
-    if manifest["schema"] == MANIFEST_SCHEMA:
-        check([(manifest.get("prepared_dependencies") == prepared_binding(paths["private_root"], root),
-                "frozen prepared dependency binding differs")])
+    check([(manifest.get("schema") == MANIFEST_SCHEMA, "execution manifest schema differs")])
+    check([(manifest.get("prepared_dependencies") == binding(paths["private_root"], root),
+            "frozen prepared dependency binding differs")])
 
     source_path = Path(get(manifest, "bpf_source", "canonical_path", default=""))
     canonical = (root / "crates/ebpf/src/main.rs").resolve(strict=True)
@@ -998,8 +984,7 @@ def bind_manifest(manifest, root):
             (
                 manifest.get("validators") == {
                     name: sha256_file(root / name)
-                    for name in (VALIDATORS if manifest["schema"] == MANIFEST_SCHEMA
-                                 else HISTORICAL_VALIDATORS)
+                    for name in VALIDATORS
                 },
                 "a frozen validator changed after the freeze",
             ),
@@ -2119,9 +2104,9 @@ def _write_campaign(paths, manifest, state):
 
 
 def self_test():
-    # Current publication/admission is exercised with selected controlled tools.
-    # The original ELF/campaign mutation cases below retain explicit historical
-    # v1 fixture documents; no normal writer or --run admits those documents.
+    # Publication and admission of prepared dependencies are exercised with
+    # selected controlled tools. The ELF and campaign mutation cases below have
+    # no prepared inputs and bind a stand-in for them.
     subprocess.run([
         sys.executable, "-m", "unittest", "discover",
         "-s", str(repo_root() / "tests/python"),
@@ -2288,15 +2273,25 @@ def self_test():
         _reject(lambda: elf_facts(foreign), "foreign ELF machine")
         print("ELF32 layout, source offsets, and malformed/x32/foreign refusals: OK")
 
+        def no_inputs(private_root, root):
+            return {"self_test": str(private_root)}
+
+        def fixture_manifest(private_root, bits=None):
+            build_fixtures(root, frozen_paths(private_root)["fixtures"], bits)
+            return build_manifest(private_root, root, {}, bits, binding=no_inputs)
+
+        def bind(manifest):
+            bind_manifest(manifest, root, binding=no_inputs)
+
         width_manifests = {}
         for bits, abi in ((32, "linux-ilp32"), (64, "linux-lp64")):
             width_root = Path(temporary) / f"private-{bits}"
             width_paths = prepare_private_root(root, width_root)
             width_paths["manifest"].write_text(json.dumps(
-                _historical_fixture_manifest(width_root, root, {}, bits)
+                fixture_manifest(width_root, bits)
             ))
             width_manifest = load_manifest(width_paths["manifest"])
-            bind_manifest(width_manifest, root)
+            bind(width_manifest)
             fixture_abis = {
                 elf_facts(output["path"])["abi"]
                 for output in width_manifest["fixtures"]["outputs"].values()
@@ -2309,7 +2304,7 @@ def self_test():
         command = wrong_width_command["fixtures"]["commands"]["provider-hidden.so"]
         command[command.index("-m32")] = "-m64"
         _reject(
-            lambda: bind_manifest(wrong_width_command, root),
+            lambda: bind(wrong_width_command),
             "mixed fixture compiler widths",
         )
 
@@ -2319,17 +2314,17 @@ def self_test():
         destination = Path(mixed_output["path"])
         shutil.copyfile(source, destination)
         mixed_output["sha256"] = sha256_file(destination)
-        _reject(lambda: bind_manifest(mixed, root), "mixed fixture ABIs")
+        _reject(lambda: bind(mixed), "mixed fixture ABIs")
         print("explicit 32/64-bit fixture freezes and mixed-ABI refusal: OK")
 
         private_root = Path(temporary) / "private"
         paths = prepare_private_root(root, private_root)
         paths["manifest"].write_text(json.dumps(
-            _historical_fixture_manifest(private_root, root, {})
+            fixture_manifest(private_root)
         ))
         manifest = load_manifest(paths["manifest"])
-        bind_manifest(manifest, root)
-        print("historical v1 frozen manifest binding: OK")
+        bind(manifest)
+        print("frozen manifest binding: OK")
 
         outputs = manifest["fixtures"]["outputs"]
         if outputs["provider-exported.so"]["sha256"] == outputs["provider-hidden.so"]["sha256"]:
@@ -2338,6 +2333,7 @@ def self_test():
 
         for label, mutation in [
             ("manifest schema", _patch(manifest, ["schema"], "other/v1")),
+            ("prepared dependencies", _patch(manifest, ["prepared_dependencies"], {})),
             ("BPF source digest", _patch(manifest, ["bpf_source", "sha256"], "0" * 64)),
             (
                 "noncanonical BPF source",
@@ -2529,7 +2525,7 @@ def self_test():
             ("frozen deadlines", _patch(manifest, ["deadlines", "attempt_seconds"], None)),
             ("frozen topology", _patch(manifest, ["topology", "cold_boot"], _DROP)),
         ]:
-            _reject(lambda mutation=mutation: bind_manifest(mutation, root), label)
+            _reject(lambda mutation=mutation: bind(mutation), label)
         print(f"execution manifest mutations rejected: OK ({len(manifest)} frozen groups)")
 
         _write_campaign(paths, manifest, "frozen")
@@ -2974,8 +2970,6 @@ def main(argv=None):
         fail("check mode takes --campaign or --preflight, not both")
     manifest = load_manifest(args.manifest)
     if args.require_prepared_dependencies:
-        check([(manifest.get("schema") == MANIFEST_SCHEMA,
-                "prepared v2 execution manifest required; historical v1 cannot run")])
         check([(args.manifest.is_absolute()
                 and args.manifest == frozen_paths(get(manifest, "private_root", default=""))["manifest"],
                 "requested execution manifest path differs from its frozen private root")])

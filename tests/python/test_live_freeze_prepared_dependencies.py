@@ -268,29 +268,17 @@ class LiveFreezePreparedTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([path.read_bytes() for path in paths], before)
 
-    def test_coherent_historical_manifest_is_readonly_and_cannot_run(self):
+    def test_a_manifest_of_another_version_is_refused(self):
         result = self.freeze()
         self.assertEqual(result.returncode, 0, result.stderr)
         path = self.private / "execution-manifest.json"
         manifest = json.loads(path.read_text())
         manifest["schema"] = "p11scope-live-discovery-execution/v1"
         del manifest["prepared_dependencies"]
-        manifest["validators"] = {name: digest for name, digest in manifest["validators"].items()
-                                  if name in ("scripts/check-live-discovery-evidence.py",
-                                              "scripts/check-live-discovery-object.py",
-                                              "scripts/verify-live-discovery-preflight.sh")}
         path.write_text(json.dumps(manifest))
         result = self.checker("--manifest", str(path))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        harness = self.private / "frozen/preflight-harness"
-        shutil.copyfile("/bin/true", harness)
-        harness.chmod(0o700)
-        queries = len(self.prepared.invocations())
-        result = self.invoke("--run", str(self.private), "fixture-kernel")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("historical v1 cannot run", result.stderr)
-        self.assertEqual(len(self.prepared.invocations()), queries)
-        self.assertNotIn("sudo", [event["tool"] for event in self.events()])
+        self.assertIn("execution manifest schema differs", result.stderr)
 
     def test_run_missing_final_receipt_and_symlink_receipt_refuse_before_sudo(self):
         result = self.freeze()

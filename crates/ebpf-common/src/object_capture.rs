@@ -661,25 +661,6 @@ pub fn classify_derive_mechanism(
     }
 }
 
-/// Derive entry guard: classify the mechanism word and retain the
-/// already-acquired arg-5 pointer only for the accepted mechanisms.
-/// Null/invalid/unreadable/unlisted mechanisms retain nothing and
-/// authorize no template access. Callers that have not acquired arg 5
-/// yet must gate that acquisition on the returned membership (see
-/// `classify_derive_mechanism`).
-pub fn capture_derive_entry(
-    mechanism_ptr: u64,
-    out5_ptr: u64,
-    layout: LinuxLayout,
-    reader: impl crate::WordReader,
-) -> (DeriveEntry, Option<u64>) {
-    let entry = classify_derive_mechanism(mechanism_ptr, layout, reader);
-    match entry {
-        DeriveEntry::Accepted(_) => (entry, Some(out5_ptr)),
-        DeriveEntry::Unavailable => (entry, None),
-    }
-}
-
 mod handles;
 pub use handles::*;
 

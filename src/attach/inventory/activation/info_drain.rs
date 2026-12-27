@@ -176,21 +176,21 @@ pub(super) fn read_evidence_cells(
 }
 
 #[derive(Default, Debug)]
-pub(in crate::attach::inventory) struct InventoryDiscoveryService {
+pub(in crate::attach::inventory) struct InventoryRingService {
     pub(in crate::attach::inventory) dispatched: usize,
     pub(in crate::attach::inventory) record_bound_reached: bool,
     pub(in crate::attach::inventory) deadline_reached: bool,
 }
 
-pub(in crate::attach::inventory) struct InventoryDispatchFailure {
-    pub(in crate::attach::inventory) record: Option<Box<DiscoveryRecord>>,
+pub(in crate::attach::inventory) struct InventoryRingFailure<R> {
+    pub(in crate::attach::inventory) record: Option<Box<R>>,
     pub(in crate::attach::inventory) error: anyhow::Error,
     pub(in crate::attach::inventory) dispatched: usize,
 }
 
-impl fmt::Debug for InventoryDispatchFailure {
+impl<R> fmt::Debug for InventoryRingFailure<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InventoryDispatchFailure")
+        f.debug_struct("InventoryRingFailure")
             .field("has_record", &self.record.is_some())
             .field("error", &self.error)
             .field("dispatched", &self.dispatched)
@@ -198,20 +198,31 @@ impl fmt::Debug for InventoryDispatchFailure {
     }
 }
 
-pub(in crate::attach::inventory) fn service_inventory_discovery_with(
+pub(in crate::attach::inventory) type InventoryDiscoveryService = InventoryRingService;
+pub(in crate::attach::inventory) type InventoryDispatchFailure =
+    InventoryRingFailure<DiscoveryRecord>;
+pub(in crate::attach::inventory) type InventoryInfoService = InventoryRingService;
+pub(in crate::attach::inventory) type InventoryInfoDispatchFailure =
+    InventoryRingFailure<[u8; 176]>;
+
+/// One bounded quantum of a ring: a positive record bound, a deadline, no
+/// read-ahead, and exact consumed-but-undelivered evidence on dispatch
+/// failure. `ring` names the ring in the refusal of a zero bound.
+fn service_inventory_ring<R: Copy>(
+    ring: &str,
     max_records: usize,
     deadline: Instant,
-    mut dequeue: impl FnMut() -> Result<Option<DiscoveryRecord>>,
-    mut dispatch: impl FnMut(DiscoveryRecord) -> Result<()>,
-) -> std::result::Result<InventoryDiscoveryService, InventoryDispatchFailure> {
+    mut dequeue: impl FnMut() -> Result<Option<R>>,
+    mut dispatch: impl FnMut(R) -> Result<()>,
+) -> std::result::Result<InventoryRingService, InventoryRingFailure<R>> {
     if max_records == 0 {
-        return Err(InventoryDispatchFailure {
+        return Err(InventoryRingFailure {
             record: None,
-            error: anyhow::anyhow!("Inventory discovery service requires a positive record bound"),
+            error: anyhow::anyhow!("Inventory {ring} service requires a positive record bound"),
             dispatched: 0,
         });
     }
-    let mut service = InventoryDiscoveryService::default();
+    let mut service = InventoryRingService::default();
     while service.dispatched < max_records {
         if crate::clock::now() >= deadline {
             service.deadline_reached = true;
@@ -221,7 +232,7 @@ pub(in crate::attach::inventory) fn service_inventory_discovery_with(
             Ok(Some(record)) => record,
             Ok(None) => return Ok(service),
             Err(error) => {
-                return Err(InventoryDispatchFailure {
+                return Err(InventoryRingFailure {
                     record: None,
                     error,
                     dispatched: service.dispatched,
@@ -231,7 +242,7 @@ pub(in crate::attach::inventory) fn service_inventory_discovery_with(
         if let Err(error) = dispatch(record) {
             // Return exact consumed-but-undelivered evidence to the caller.
             // Never read ahead, silently discard, or queue records internally.
-            return Err(InventoryDispatchFailure {
+            return Err(InventoryRingFailure {
                 record: Some(Box::new(record)),
                 error,
                 dispatched: service.dispatched,
@@ -243,84 +254,30 @@ pub(in crate::attach::inventory) fn service_inventory_discovery_with(
     Ok(service)
 }
 
-#[derive(Default, Debug)]
-pub(in crate::attach::inventory) struct InventoryInfoService {
-    pub(in crate::attach::inventory) dispatched: usize,
-    pub(in crate::attach::inventory) record_bound_reached: bool,
-    pub(in crate::attach::inventory) deadline_reached: bool,
-}
-
-pub(in crate::attach::inventory) struct InventoryInfoDispatchFailure {
-    pub(in crate::attach::inventory) record: Option<Box<[u8; 176]>>,
-    pub(in crate::attach::inventory) error: anyhow::Error,
-    pub(in crate::attach::inventory) dispatched: usize,
-}
-
-impl fmt::Debug for InventoryInfoDispatchFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InventoryInfoDispatchFailure")
-            .field("has_record", &self.record.is_some())
-            .field("error", &self.error)
-            .field("dispatched", &self.dispatched)
-            .finish()
-    }
+pub(in crate::attach::inventory) fn service_inventory_discovery_with(
+    max_records: usize,
+    deadline: Instant,
+    dequeue: impl FnMut() -> Result<Option<DiscoveryRecord>>,
+    dispatch: impl FnMut(DiscoveryRecord) -> Result<()>,
+) -> std::result::Result<InventoryDiscoveryService, InventoryDispatchFailure> {
+    service_inventory_ring("discovery", max_records, deadline, dequeue, dispatch)
 }
 
 /// Keymeta Task 7 (spec §17.4): drain the INFO ring alongside
-/// DISCOVERY with the same bounded quantum shape — a positive
-/// record bound, a deadline, no read-ahead, and exact
-/// consumed-but-undelivered evidence on dispatch failure. A
-/// malformed frame bails with no record, like DISCOVERY.
+/// DISCOVERY with the same bounded quantum. A malformed frame bails
+/// with no record, like DISCOVERY.
 pub(in crate::attach::inventory) fn service_inventory_info_with(
     max_records: usize,
     deadline: Instant,
     mut dequeue: impl FnMut() -> Result<Option<InfoItem>>,
-    mut dispatch: impl FnMut([u8; 176]) -> Result<()>,
+    dispatch: impl FnMut([u8; 176]) -> Result<()>,
 ) -> std::result::Result<InventoryInfoService, InventoryInfoDispatchFailure> {
-    if max_records == 0 {
-        return Err(InventoryInfoDispatchFailure {
-            record: None,
-            error: anyhow::anyhow!("Inventory INFO service requires a positive record bound"),
-            dispatched: 0,
-        });
-    }
-    let mut service = InventoryInfoService::default();
-    while service.dispatched < max_records {
-        if crate::clock::now() >= deadline {
-            service.deadline_reached = true;
-            return Ok(service);
-        }
-        let record = match dequeue() {
-            Ok(Some(InfoItem::Record(record))) => record,
-            Ok(Some(InfoItem::Malformed)) => {
-                return Err(InventoryInfoDispatchFailure {
-                    record: None,
-                    error: anyhow::anyhow!("malformed Inventory INFO record"),
-                    dispatched: service.dispatched,
-                });
-            }
-            Ok(None) => return Ok(service),
-            Err(error) => {
-                return Err(InventoryInfoDispatchFailure {
-                    record: None,
-                    error,
-                    dispatched: service.dispatched,
-                });
-            }
-        };
-        if let Err(error) = dispatch(record) {
-            // Return exact consumed-but-undelivered evidence to the caller.
-            // Never read ahead, silently discard, or queue records internally.
-            return Err(InventoryInfoDispatchFailure {
-                record: Some(Box::new(record)),
-                error,
-                dispatched: service.dispatched,
-            });
-        }
-        service.dispatched += 1;
-    }
-    service.record_bound_reached = true;
-    Ok(service)
+    let dequeue = move || match dequeue()? {
+        Some(InfoItem::Record(record)) => Ok(Some(record)),
+        Some(InfoItem::Malformed) => Err(anyhow::anyhow!("malformed Inventory INFO record")),
+        None => Ok(None),
+    };
+    service_inventory_ring("INFO", max_records, deadline, dequeue, dispatch)
 }
 
 /// Open the retained INFO consumer for one activation: only when

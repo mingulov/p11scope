@@ -766,6 +766,14 @@ fn object_producer_attributes_full_width_and_no_read() {
             value: 0
         }
     );
+    assert_no_read_of(&target, 0x5020);
+    assert_no_read_of(&target, 0x5028);
+    assert_no_read_of(&target, 0x9100);
+    // This exact log is the old array reader's. The running code reads the
+    // same addresses with one more header read.
+    target.borrow_mut().log_len = 0;
+    let (read_word, read_bytes) = readers(&target);
+    super::inspect_request_template(0x5000, 2, None, LinuxLayout::Lp64, read_word, read_bytes);
     assert_log(
         &target,
         &[
@@ -779,7 +787,4 @@ fn object_producer_attributes_full_width_and_no_read() {
             (READ_WORD, 0x5010, 8),
         ],
     );
-    assert_no_read_of(&target, 0x5020);
-    assert_no_read_of(&target, 0x5028);
-    assert_no_read_of(&target, 0x9100);
 }

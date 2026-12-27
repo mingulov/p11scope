@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::object_policy::{self, ScalarDeriveMechanism};
+use crate::object_wire::{ObjectAttributeListWire, ObjectAttributeSlot, ObjectAttributeWire};
 use crate::{LinuxLayout, ARG_NONE};
 use core::cell::RefCell;
 include!("tests/part_001.rs");
@@ -16,3 +17,5 @@ include!("tests/part_005.rs");
 include!("tests/part_006.rs");
 include!("tests/part_007.rs");
 include!("tests/part_008.rs");
+include!("tests/running.rs");
+include!("tests/model.rs");

@@ -537,7 +537,7 @@ fn pqc_parameter_set_get_roundtrip_establishes() {
         target.borrow_mut().set_word(0x8000, 2);
         prog_attr(&target, 0x4000, 1, w, SEL_SEED, 0x8100, w);
         target.borrow_mut().set_word(0x8100, 2);
-        let mut state = GetEntryState::default();
+        let mut state = ObjectStart::default();
         let verdict = capture_get_entry(0x4000, 2, layout, &mut state, word_reader(&target));
         assert_eq!(verdict.inspected, 2, "{layout:?}");
         assert_eq!(verdict.slot_count, 1, "{layout:?}: the set header retains");
@@ -653,7 +653,7 @@ fn pqc_parameter_set_seed_canary_alias_get_refuses() {
         prog_attr(&target, 0x4000, 1, w, SEL_SEED, SEED_BUF + 0x10, w);
         prog_attr(&target, 0x4000, 2, w, SEL_PARAMETER_SET, 0xA000, w);
         target.borrow_mut().set_word(0xA000, 2);
-        let mut state = GetEntryState::default();
+        let mut state = ObjectStart::default();
         let verdict = capture_get_entry(0x4000, 3, layout, &mut state, word_reader(&target));
         assert_eq!(verdict.inspected, 3, "{layout:?}");
         assert_eq!(verdict.slot_count, 2, "{layout:?}: both set headers retain");

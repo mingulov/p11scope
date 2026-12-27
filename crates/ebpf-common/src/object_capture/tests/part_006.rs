@@ -72,20 +72,16 @@ fn object_producer_continuity_denied_authority_reads_nothing() {
             assert!(!verdict.valid, "{name}");
             assert_log(&target, &[]);
             let target = fresh(w);
-            let retained = GetSlot {
+            let mut state = crate::object_wire::ObjectStart {
+                get_template_base: 0x40000,
+                inspected_header_end: 0x40000 + 3 * w,
+                get_inspected: 1,
+                ..Default::default()
+            };
+            state.slots[0] = ObjectAttributeSlot {
                 value_ptr: 0x50000,
                 entry_capacity: w,
                 kind: ak::CLASS,
-                slot_index: 0,
-            };
-            let mut slots = [GetSlot::default(); 8];
-            slots[0] = retained;
-            let state = GetEntryState {
-                template_base: 0x40000,
-                header_end: 0x40000 + 3 * w,
-                inspected: 1,
-                slot_count: 1,
-                slots,
                 ..Default::default()
             };
             prog_attr(&target, 0x40000, 0, w, SEL_CLASS, 0x50000, w);
@@ -105,9 +101,8 @@ fn object_producer_continuity_denied_authority_reads_nothing() {
     }
 }
 
-// E4 executes the actual in-place production seams. The array implementation
-// above remains an independent reference; neither driver copies its outcome
-// into production state.
+// E4 executes the actual in-place production seams. Expected lists are
+// literals or come from the model, never from a second implementation.
 fn streamed_program_six(target: &RefCell<FakeTarget>, layout: LinuxLayout) {
     let w = layout.word_bytes() as u64;
     for (i, (selector, len, value)) in [
@@ -138,18 +133,18 @@ fn streamed_program_six(target: &RefCell<FakeTarget>, layout: LinuxLayout) {
 
 fn streamed_assert_list(
     out: &crate::object_wire::ObjectAttributeListWire,
-    oracle: AttributeListOutcome,
+    expected: AttributeListOutcome,
 ) {
-    assert_eq!(out.inspected, oracle.inspected);
-    assert_eq!(out.flags, oracle.flags);
+    assert_eq!(out.inspected, expected.inspected);
+    assert_eq!(out.flags, expected.flags);
     assert_eq!(out.reserved, 0);
     for i in 0..8 {
         assert_eq!(
             (out.cells[i].kind, out.cells[i].status, out.cells[i].value),
             (
-                oracle.cells[i].kind,
-                oracle.cells[i].status,
-                oracle.cells[i].value
+                expected.cells[i].kind,
+                expected.cells[i].status,
+                expected.cells[i].value
             ),
             "slot {i}"
         );
@@ -157,20 +152,18 @@ fn streamed_assert_list(
 }
 
 #[test]
-fn streamed_request_six_fields_match_reference_and_privacy() {
+fn streamed_request_six_fields_match_the_model_and_privacy() {
     for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
         let target = fresh(layout.word_bytes() as u64);
         streamed_program_six(&target, layout);
-        let (r, b) = readers(&target);
-        let oracle = inspect_request_template(0x4000, 8, None, layout, r, b);
-        target.borrow_mut().log_len = 0;
+        let expected = expected_list(&SIX_VALUES, 8, alf::PRESENT, 0);
         let mut out = crate::object_wire::ObjectAttributeListWire::default();
         let (r, b) = readers(&target);
         let flags = crate::object_flow::production_inspect_request_template(
             0x4000, 8, None, layout, &mut out, r, b,
         );
-        streamed_assert_list(&out, oracle);
-        assert_eq!(flags, oracle.object_flags);
+        streamed_assert_list(&out, expected);
+        assert_eq!(flags, expected.object_flags);
         assert_eq!(
             out.cells[..6]
                 .iter()
@@ -274,9 +267,12 @@ fn streamed_get_entry_retains_selected_headers_and_failure_flags() {
         let target = fresh(w);
         streamed_program_six(&target, layout);
         target.borrow_mut().set_fail(0x4000 + w);
-        let mut reference = GetEntryState::default();
-        let expected = capture_get_entry(0x4000, 9, layout, &mut reference, word_reader(&target));
-        target.borrow_mut().log_len = 0;
+        // The read of slot 0's pointer fails, so five of the six are kept.
+        let expected = GetEntryVerdict {
+            inspected: 8,
+            slot_count: 5,
+            entry_flags: alf::TRUNCATED | alf::HEADER_READ_FAILURE,
+        };
         let mut side = crate::object_wire::ObjectStart {
             flags: ofl::PARTIAL_RESULT as u16,
             ..Default::default()
@@ -290,16 +286,23 @@ fn streamed_get_entry_retains_selected_headers_and_failure_flags() {
         );
         assert_eq!(actual, expected);
         assert_eq!(side.get_inspected, 8);
-        assert_eq!(side.get_template_base, reference.template_base);
-        assert_eq!(side.inspected_header_end, reference.header_end);
+        assert_eq!(side.get_template_base, 0x4000);
+        assert_eq!(side.inspected_header_end, 0x4000 + 8 * 3 * w);
         assert_eq!(side.flags & 0xff, ofl::PARTIAL_RESULT as u16);
         assert_eq!((side.flags >> 8) & 15, u16::from(expected.entry_flags));
-        for i in 0..usize::from(expected.slot_count) {
+        let kept = [
+            (ak::KEY_TYPE, 1, w),
+            (ak::TOKEN, 2, 1),
+            (ak::VALUE_LEN, 3, w),
+            (ak::MODULUS_BITS, 4, w),
+            (ak::EC_PARAMS, 5, 10),
+        ];
+        assert_eq!(retained_slots(&side), 5);
+        for (i, (kind, index, capacity)) in kept.into_iter().enumerate() {
             let a = &side.slots[i];
-            let b = &reference.slots[i];
             assert_eq!(
                 (a.kind, a.slot_index, a.value_ptr, a.entry_capacity),
-                (b.kind, b.slot_index, b.value_ptr, b.entry_capacity)
+                (kind, index, 0x8000 + u64::from(index) * 32, capacity)
             );
             assert_eq!(a.returned_len, 0);
             assert_eq!(a.status, 0);
@@ -328,17 +331,7 @@ fn streamed_get_return_six_fields_and_authority_twins() {
             &mut side,
             word_reader(&target),
         );
-        let mut reference = GetEntryState::default();
-        capture_get_entry(0x4000, 8, layout, &mut reference, word_reader(&target));
-        let (r, b) = readers(&target);
-        let oracle = capture_get_return(
-            &reference,
-            CKR_OK,
-            ReturnAuthority::AUTHORIZED,
-            layout,
-            r,
-            b,
-        );
+        let expected = expected_list(&SIX_VALUES, 8, alf::PRESENT, 0);
         let mut out = crate::object_wire::ObjectAttributeListWire::default();
         let (r, b) = readers(&target);
         let flags = crate::object_flow::production_capture_get_return(
@@ -350,8 +343,8 @@ fn streamed_get_return_six_fields_and_authority_twins() {
             r,
             b,
         );
-        streamed_assert_list(&out, oracle);
-        assert_eq!(flags, oracle.object_flags);
+        streamed_assert_list(&out, expected);
+        assert_eq!(flags, expected.object_flags);
         for (rv, authority) in [
             (CKR_PENDING, ReturnAuthority::AUTHORIZED),
             (6, ReturnAuthority::AUTHORIZED),
@@ -472,7 +465,7 @@ fn streamed_get_return_entry_capacity_alias_and_race_controls() {
 }
 
 #[test]
-fn streamed_request_policy_and_span_corpus_matches_reference() {
+fn streamed_request_policy_and_span_corpus_matches_the_model() {
     for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
         let w = layout.word_bytes() as u64;
         for selector in [
@@ -546,9 +539,7 @@ fn streamed_request_policy_and_span_corpus_matches_reference() {
                     prog_attr(&target, 0x4000, 1, w, SEL_TOKEN, 0x8000, 2);
                 }
                 let count = if mode == 10 { 2 } else { 1 };
-                let (r, b) = readers(&target);
-                let expected = inspect_request_template(0x4000, count, None, layout, r, b);
-                target.borrow_mut().log_len = 0;
+                let expected = expected_request(selector, mode, layout);
                 let mut out = crate::object_wire::ObjectAttributeListWire::default();
                 let (r, b) = readers(&target);
                 let flags = crate::object_flow::production_inspect_request_template(
@@ -614,7 +605,7 @@ fn streamed_get_private_flags_never_enter_public_tail() {
 }
 
 #[test]
-fn streamed_get_partial_result_corpus_matches_reference() {
+fn streamed_get_partial_result_corpus_matches_the_model() {
     for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
         let w = layout.word_bytes() as u64;
         for rv in [
@@ -641,8 +632,6 @@ fn streamed_get_partial_result_corpus_matches_reference() {
                 if mode == 12 {
                     target.borrow_mut().set_word(0x4000, 0x11);
                 }
-                let mut reference = GetEntryState::default();
-                capture_get_entry(0x4000, 9, layout, &mut reference, word_reader(&target));
                 let mut side = crate::object_wire::ObjectStart::default();
                 crate::object_flow::production_capture_get_entry(
                     0x4000,
@@ -664,10 +653,7 @@ fn streamed_get_partial_result_corpus_matches_reference() {
                     11 => target.borrow_mut().set_word(0x8000, u64::MAX),
                     _ => {}
                 }
-                let (r, b) = readers(&target);
-                let expected =
-                    capture_get_return(&reference, rv, ReturnAuthority::AUTHORIZED, layout, r, b);
-                target.borrow_mut().log_len = 0;
+                let expected = expected_get(mode);
                 let mut out = crate::object_wire::ObjectAttributeListWire::default();
                 let (r, b) = readers(&target);
                 let flags = crate::object_flow::production_capture_get_return(

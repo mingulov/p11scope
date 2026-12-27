@@ -2,8 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: crates/ebpf-common/src/object_capture.rs
 //!
-//! Array-based request-template and GetAttributeValue capture (the reference
-//! the in-place protocol is tested against).
+//! Array-based request-template and GetAttributeValue capture. Only tests
+//! call it, for read logs and outcomes of the in-place protocol.
 
 use super::*;
 

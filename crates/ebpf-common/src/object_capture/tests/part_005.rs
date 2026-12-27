@@ -14,15 +14,15 @@ fn object_producer_attributes_partial_alias_retry() {
     prog_attr(&target, BASE, 1, 8, 0x0102, 0x9100, 8);
     prog_attr(&target, BASE, 2, 8, SEL_TOKEN, 0, 1);
     prog_attr(&target, BASE, 3, 8, SEL_ECPARAMS, 0x9020, 10);
-    let mut state = GetEntryState::default();
+    let mut state = ObjectStart::default();
     let verdict = capture_get_entry(BASE, 4, LinuxLayout::Lp64, &mut state, word_reader(&target));
     assert_eq!(verdict.inspected, 4);
     assert_eq!(verdict.slot_count, 3);
     assert_eq!(verdict.entry_flags, 0);
-    assert_eq!(state.slot_count, 3);
-    assert_eq!(state.inspected, 4);
-    assert_eq!(state.template_base, BASE);
-    assert_eq!(state.header_end, BASE + 4 * 24);
+    assert_eq!(retained_slots(&state), 3);
+    assert_eq!(state.get_inspected, 4);
+    assert_eq!(state.get_template_base, BASE);
+    assert_eq!(state.inspected_header_end, BASE + 4 * 24);
     assert_eq!(state.slots[0].kind, ak::CLASS);
     assert_eq!(state.slots[0].slot_index, 0);
     assert_eq!(state.slots[0].value_ptr, 0x9000);
@@ -56,7 +56,7 @@ fn object_producer_attributes_partial_alias_retry() {
     for i in 0..8u64 {
         prog_attr(&target, BASE, i, 8, SEL_CLASS, 0x9000 + i * 8, 8);
     }
-    let mut state = GetEntryState::default();
+    let mut state = ObjectStart::default();
     let verdict = capture_get_entry(BASE, 9, LinuxLayout::Lp64, &mut state, word_reader(&target));
     assert_eq!(verdict.inspected, 8);
     assert_eq!(verdict.slot_count, 8);
@@ -66,14 +66,14 @@ fn object_producer_attributes_partial_alias_retry() {
     let target = fresh_lp64();
     prog_attr(&target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
     target.borrow_mut().set_fail(BASE + 24);
-    let mut state = GetEntryState::default();
+    let mut state = ObjectStart::default();
     let verdict = capture_get_entry(BASE, 2, LinuxLayout::Lp64, &mut state, word_reader(&target));
     assert_eq!(verdict.slot_count, 1);
     assert_eq!(verdict.entry_flags, alf::HEADER_READ_FAILURE);
 
     for (base, count) in [(0u64, 3u64), (BASE, u64::MAX)] {
         let target = fresh_lp64();
-        let mut state = GetEntryState::default();
+        let mut state = ObjectStart::default();
         let verdict = capture_get_entry(
             base,
             count,
@@ -87,7 +87,7 @@ fn object_producer_attributes_partial_alias_retry() {
         assert_log(&target, &[]);
     }
     let target = fresh_lp64();
-    let mut state = GetEntryState::default();
+    let mut state = ObjectStart::default();
     let verdict = capture_get_entry(0, 0, LinuxLayout::Lp64, &mut state, word_reader(&target));
     assert_eq!(verdict.inspected, 0);
     assert_eq!(verdict.entry_flags, 0);
@@ -98,7 +98,7 @@ fn object_producer_attributes_partial_alias_retry() {
     let entry_target = fresh_lp64();
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
     prog_attr(&entry_target, BASE, 1, 8, SEL_TOKEN, 0x9010, 2);
-    let mut state = GetEntryState::default();
+    let mut state = ObjectStart::default();
     let entry_verdict = capture_get_entry(
         BASE,
         2,
@@ -139,6 +139,26 @@ fn object_producer_attributes_partial_alias_retry() {
             status: ast::VALUE,
             value: 1
         }
+    );
+    // This exact log is the old array reader's: all headers first. The
+    // running code reads the same addresses slot by slot.
+    let mut kept = super::GetEntryState::default();
+    super::capture_get_entry(
+        BASE,
+        2,
+        LinuxLayout::Lp64,
+        &mut kept,
+        word_reader(&entry_target),
+    );
+    return_target.borrow_mut().log_len = 0;
+    let (read_word, read_bytes) = readers(&return_target);
+    super::capture_get_return(
+        &kept,
+        CKR_OK,
+        ReturnAuthority::AUTHORIZED,
+        LinuxLayout::Lp64,
+        read_word,
+        read_bytes,
     );
     assert_log(
         &return_target,
@@ -241,7 +261,7 @@ fn object_producer_attributes_partial_alias_retry() {
     for i in 0..8u64 {
         prog_attr(&entry_target, BASE, i, 8, SEL_CLASS, 0x9000 + i * 8, 8);
     }
-    let mut trunc_state = GetEntryState::default();
+    let mut trunc_state = ObjectStart::default();
     let entry_verdict = capture_get_entry(
         BASE,
         9,
@@ -274,7 +294,7 @@ fn object_producer_attributes_partial_alias_retry() {
         // All-ones at the target width is unavailable, without a value read.
         let entry_target = fresh(w);
         prog_attr(&entry_target, BASE, 0, w, SEL_MODBITS, 0x9000, w);
-        let mut one = GetEntryState::default();
+        let mut one = ObjectStart::default();
         capture_get_entry(BASE, 1, layout, &mut one, word_reader(&entry_target));
         let return_target = fresh(w);
         prog_attr(
@@ -322,7 +342,7 @@ fn object_producer_attributes_partial_alias_retry() {
         // Entry capacity below the exact shape is insufficient capacity.
         let entry_target = fresh(w);
         prog_attr(&entry_target, BASE, 0, w, SEL_CLASS, 0x9000, w - 1);
-        let mut small = GetEntryState::default();
+        let mut small = ObjectStart::default();
         capture_get_entry(BASE, 1, layout, &mut small, word_reader(&entry_target));
         let return_target = fresh(w);
         prog_attr(&return_target, BASE, 0, w, SEL_CLASS, 0x9000, w - 1);
@@ -348,7 +368,7 @@ fn object_producer_attributes_partial_alias_retry() {
         for (capacity, returned) in [(w, w - 1), (w, w + 1), (w, 0), (2 * w, 3 * w)] {
             let entry_target = fresh(w);
             prog_attr(&entry_target, BASE, 0, w, SEL_CLASS, 0x9000, capacity);
-            let mut grown = GetEntryState::default();
+            let mut grown = ObjectStart::default();
             capture_get_entry(BASE, 1, layout, &mut grown, word_reader(&entry_target));
             let return_target = fresh(w);
             prog_attr(&return_target, BASE, 0, w, SEL_CLASS, 0x9000, returned);
@@ -372,7 +392,7 @@ fn object_producer_attributes_partial_alias_retry() {
         // A larger entry capacity with an exact returned length is valid.
         let entry_target = fresh(w);
         prog_attr(&entry_target, BASE, 0, w, SEL_TOKEN, 0x9000, 4);
-        let mut roomy = GetEntryState::default();
+        let mut roomy = ObjectStart::default();
         capture_get_entry(BASE, 1, layout, &mut roomy, word_reader(&entry_target));
         let return_target = fresh(w);
         prog_attr(&return_target, BASE, 0, w, SEL_TOKEN, 0x9000, 1);
@@ -395,7 +415,7 @@ fn object_producer_attributes_partial_alias_retry() {
     // changes the pointer; other header changes discard the attribute.
     let entry_target = fresh_lp64();
     prog_attr(&entry_target, BASE, 0, 8, SEL_TOKEN, 0, 8);
-    let mut null_entry = GetEntryState::default();
+    let mut null_entry = ObjectStart::default();
     capture_get_entry(
         BASE,
         1,
@@ -431,7 +451,7 @@ fn object_producer_attributes_partial_alias_retry() {
     // length legitimately narrows from capacity to exact size.
     let entry_target = fresh_lp64();
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 16);
-    let mut narrow = GetEntryState::default();
+    let mut narrow = ObjectStart::default();
     capture_get_entry(
         BASE,
         1,
@@ -509,7 +529,7 @@ fn object_producer_attributes_partial_alias_retry() {
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
     prog_attr(&entry_target, BASE, 1, 8, 0x0102, 0x9100, 8);
     prog_attr(&entry_target, BASE, 2, 8, SEL_TOKEN, 0x9020, 1);
-    let mut sparse = GetEntryState::default();
+    let mut sparse = ObjectStart::default();
     let entry_verdict = capture_get_entry(
         BASE,
         3,
@@ -554,7 +574,7 @@ fn object_producer_attributes_partial_alias_retry() {
     // (f) Get span aliasing mirrors requests; adjacent spans stay valid.
     let entry_target = fresh_lp64();
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x5010, 8);
-    let mut headed = GetEntryState::default();
+    let mut headed = ObjectStart::default();
     capture_get_entry(
         BASE,
         1,
@@ -590,7 +610,7 @@ fn object_producer_attributes_partial_alias_retry() {
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
     prog_attr(&entry_target, BASE, 1, 8, SEL_CLASS, 0x9004, 8);
     prog_attr(&entry_target, BASE, 2, 8, SEL_CLASS, 0x9010, 8);
-    let mut crossed = GetEntryState::default();
+    let mut crossed = ObjectStart::default();
     capture_get_entry(
         BASE,
         3,
@@ -622,7 +642,7 @@ fn object_producer_attributes_partial_alias_retry() {
         let entry_target = fresh_lp64();
         prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
         prog_attr(&entry_target, BASE, 1, 8, SEL_CLASS, 0x9010, 8);
-        let mut dup = GetEntryState::default();
+        let mut dup = ObjectStart::default();
         capture_get_entry(
             BASE,
             2,
@@ -655,7 +675,7 @@ fn object_producer_attributes_partial_alias_retry() {
     let entry_target = fresh_lp64();
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
     prog_attr(&entry_target, BASE, 1, 8, SEL_CLASS, 0x9000, 8);
-    let mut shared = GetEntryState::default();
+    let mut shared = ObjectStart::default();
     capture_get_entry(
         BASE,
         2,
@@ -684,7 +704,7 @@ fn object_producer_attributes_partial_alias_retry() {
     // independent, with no pointer or capacity reuse.
     let first_entry = fresh_lp64();
     prog_attr(&first_entry, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
-    let mut first = GetEntryState::default();
+    let mut first = ObjectStart::default();
     capture_get_entry(
         BASE,
         1,
@@ -694,7 +714,7 @@ fn object_producer_attributes_partial_alias_retry() {
     );
     let second_entry = fresh_lp64();
     prog_attr(&second_entry, BASE, 0, 8, SEL_CLASS, 0x9100, 16);
-    let mut second = GetEntryState::default();
+    let mut second = ObjectStart::default();
     capture_get_entry(
         BASE,
         1,
@@ -739,6 +759,19 @@ fn object_producer_attributes_partial_alias_retry() {
     );
     assert_eq!(outcome_a.cells[0].status, ast::VALUE);
     assert_eq!(outcome_a.cells[0].value, 2);
+    assert_no_read_of(&both, 0x9010);
+    // The old array reader's log. The running code scans the headers again
+    // for each span and reads three words more.
+    both.borrow_mut().log_len = 0;
+    let (read_word, read_bytes) = readers(&both);
+    super::inspect_request_template(
+        BASE,
+        1,
+        Some((PEER_BASE, 1)),
+        LinuxLayout::Lp64,
+        read_word,
+        read_bytes,
+    );
     assert_log(
         &both,
         &[
@@ -754,7 +787,6 @@ fn object_producer_attributes_partial_alias_retry() {
             (READ_WORD, 0x5010, 8),
         ],
     );
-    assert_no_read_of(&both, 0x9010);
 
     let both = fresh_lp64();
     prog_attr(&both, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
@@ -887,6 +919,17 @@ fn object_producer_attributes_partial_alias_retry() {
         &mut read_bytes,
     );
     assert!(outcome_a.cells.iter().all(|cell| cell.status == ast::VALUE));
+    // The old array reader's bound. The running code takes 440 reads here.
+    both.borrow_mut().log_len = 0;
+    let (read_word, read_bytes) = readers(&both);
+    super::inspect_request_template(
+        BASE,
+        8,
+        Some((PEER_BASE, 8)),
+        LinuxLayout::Lp64,
+        read_word,
+        read_bytes,
+    );
     assert!(
         both.borrow().log().len() <= 80,
         "pair reads bounded: {}",

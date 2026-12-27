@@ -924,3 +924,25 @@ fn learn_startup_adoption_preserves_cursor_and_gap() {
     let pending = super::pending_arming_from_drive(group, tx, drive, 64, true);
     assert!(pending.initial_gap_owed, "one uncovered mount owes the gap");
 }
+
+/// A mark the kernel refuses is never credited, by either mark step: the
+/// descriptor here is no fanotify group, so `fanotify_mark` fails whatever
+/// the privileges are.
+#[test]
+fn learn_refused_mark_is_resolved_but_not_credited() {
+    let table = super::read_mount_table(
+        std::path::Path::new("/proc/self/mountinfo"),
+        super::MOUNTINFO_CAP,
+        &mut || true,
+    );
+    let not_a_group = std::os::fd::OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+    let root = std::path::Path::new("/");
+    let outcome = super::try_mark_filesystem(&not_a_group, root, &table.mounts);
+    assert!(outcome.resolved.is_some(), "the root mount resolves");
+    assert_eq!(outcome.marked, None, "a refused mark is no coverage");
+
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(not_a_group)));
+    let outcome = super::try_mark_filesystem_shared(&shared, root, &table.mounts);
+    assert!(outcome.resolved.is_some(), "the root mount resolves");
+    assert_eq!(outcome.marked, None, "a refused mark is no coverage");
+}

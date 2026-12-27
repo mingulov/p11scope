@@ -612,19 +612,23 @@ pub(super) fn try_mark_filesystem(
     point: &std::path::Path,
     mounts: &[MountToMark],
 ) -> MarkOutcome {
-    try_mark_filesystem_with(point, mounts, |held| {
-        // SAFETY: libc call; the group and held descriptors are valid,
-        // and a NULL pathname marks the held descriptor's object.
-        0 == unsafe {
-            libc::fanotify_mark(
-                group.as_raw_fd(),
-                libc::FAN_MARK_ADD | libc::FAN_MARK_FILESYSTEM,
-                libc::FAN_OPEN,
-                held,
-                std::ptr::null(),
-            )
-        }
-    })
+    try_mark_filesystem_with(point, mounts, |held| add_filesystem_mark(group, held))
+}
+
+/// Adds the mark for the held object's filesystem to `group`; true when the
+/// kernel took it.
+fn add_filesystem_mark(group: &OwnedFd, held: libc::c_int) -> bool {
+    // SAFETY: libc call; the group and held descriptors are valid,
+    // and a NULL pathname marks the held descriptor's object.
+    0 == unsafe {
+        libc::fanotify_mark(
+            group.as_raw_fd(),
+            libc::FAN_MARK_ADD | libc::FAN_MARK_FILESYSTEM,
+            libc::FAN_OPEN,
+            held,
+            std::ptr::null(),
+        )
+    }
 }
 
 /// The periodic re-mark's mark step over the shared group: locks it
@@ -642,19 +646,10 @@ pub(super) fn try_mark_filesystem_shared(
         let guard = shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Some(group) = guard.as_ref() else {
-            return false;
-        };
-        // SAFETY: as above; the guard keeps the group alive across it.
-        0 == unsafe {
-            libc::fanotify_mark(
-                group.as_raw_fd(),
-                libc::FAN_MARK_ADD | libc::FAN_MARK_FILESYSTEM,
-                libc::FAN_OPEN,
-                held,
-                std::ptr::null(),
-            )
-        }
+        // The guard keeps the group alive across the call.
+        guard
+            .as_ref()
+            .is_some_and(|group| add_filesystem_mark(group, held))
     })
 }
 

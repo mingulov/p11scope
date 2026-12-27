@@ -39,6 +39,15 @@ class PrivilegedLock(unittest.TestCase):
                 stranger.communicate("\n", timeout=20)
             self.assertEqual(shell(check.replace(str(lock), str(lock) + ".none")).returncode, 1)
 
+class ObserverSignals(unittest.TestCase):
+    def test_self_test_passes_where_pid_1_is_the_callers(self):
+        # A container may run PID 1 as the caller: signal 0 to it succeeds.
+        script = ("KEYOPS_NAME=t; . scripts/lib.sh; . scripts/ci/key-operations-lib.sh; "
+                  "kill() { [ \"$1\" != -0 ] || return 0; command kill \"$@\"; }; "
+                  "self_test_units")
+        run = shell(script)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

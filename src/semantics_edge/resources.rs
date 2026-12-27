@@ -348,6 +348,10 @@ impl ResourceLease {
         Self::acquire(&self.shared, bytes)
     }
 
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub(super) fn split(&mut self, bytes: usize) -> Self {
         self.bytes = self
             .bytes
@@ -359,7 +363,7 @@ impl ResourceLease {
         }
     }
 
-    pub(super) fn absorb(&mut self, mut lease: Self) {
+    pub(crate) fn absorb(&mut self, mut lease: Self) {
         assert!(Arc::ptr_eq(&self.shared, &lease.shared));
         self.bytes = self
             .bytes

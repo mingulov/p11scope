@@ -69,7 +69,7 @@ impl JournalAdapter {
     pub(in crate::semantics_objects::journal) fn has_healthy_claimant(
         &self,
         shape: &StagedShape,
-        stuck: &[JournalDomainKey],
+        stuck: &BTreeSet<JournalDomainKey>,
     ) -> bool {
         self.claimants_naming(shape)
             .is_some_and(|claimants| claimants.keys().any(|key| !stuck.contains(key)))

@@ -183,9 +183,9 @@ impl std::fmt::Debug for JournalIngestItem {
 #[derive(Debug, Default)]
 pub(crate) struct ScopedWatchdogBreak {
     /// Stuck journal domain keys (fence + wipe + preserve scope).
-    pub(in crate::semantics_objects) domains: Vec<JournalDomainKey>,
+    pub(in crate::semantics_objects) domains: BTreeSet<JournalDomainKey>,
     /// Stuck images (open/refused wipe scope).
-    pub(in crate::semantics_objects) images: Vec<(u64, u64)>,
+    pub(in crate::semantics_objects) images: BTreeSet<(u64, u64)>,
 }
 
 /// Units of active recovery work per atomic slice (INV-2 stride):

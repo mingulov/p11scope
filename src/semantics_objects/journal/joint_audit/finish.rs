@@ -166,6 +166,30 @@ impl IngestedJointQuantum {
         }
     }
 
+    /// The carried void of a frame that is thrown away, for the consumers that
+    /// have not heard of it: the next frame has to tell them. Without that their
+    /// histories stay closed and never begin again.
+    pub(crate) fn take_untold_void(&mut self) -> Option<super::super::joint_driver::PendingVoid> {
+        let mut failure = self.void_failure.take()?;
+        let lease = self.void_storage.take().expect("a carried void is paid");
+        let told: BTreeSet<ObjectDomain> = (self.consumers.iter())
+            .filter(|consumer| consumer.state == ConsumerState::LossDelivered)
+            .map(|consumer| consumer.target.bootstrap().domain())
+            .collect();
+        if let SealFailureScope::AffectedDomains(domains) = &mut failure.scope {
+            domains.retain(|domain| !told.contains(domain));
+            if domains.is_empty() {
+                return None;
+            }
+        }
+        let bytes = lease.bytes();
+        Some(super::super::joint_driver::PendingVoid {
+            failure,
+            bytes,
+            lease,
+        })
+    }
+
     /// Abandon disposal for the exit hold: mint the frame's completion
     /// metadata without seal proof. The caller holds the semantic lane
     /// for exit, so the frame can never resume; its unfinished audit

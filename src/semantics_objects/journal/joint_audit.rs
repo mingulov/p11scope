@@ -103,8 +103,8 @@ pub(crate) struct IngestedJointQuantum {
     targets_storage: Option<ResourceLease>,
     // Every owned failure buffer drops before its retained storage is refunded.
     _storage: ResourceLease,
-    // The carried ingest-break void's own prepaid lease (its raw failure).
-    _void_storage: Option<ResourceLease>,
+    // The carried void's own prepaid lease.
+    void_storage: Option<ResourceLease>,
     // Deferred adapter rejections this frame's originals wait on: the
     // audit failure's and the carried raw refusal's per-row work (their
     // O(1) refusals already published). The frame drives them through
@@ -112,8 +112,6 @@ pub(crate) struct IngestedJointQuantum {
     // seal or delivery reads it.
     audit_fill: Option<u64>,
     raw_fill: Option<u64>,
-    // The same for the histories that end at a lost call.
-    lost_fill: Option<u64>,
     // Bound while an original was still filling: some consumers carry a
     // provisional all-key classification that the exact scope must
     // reconcile before any seal or delivery reads a consumer.

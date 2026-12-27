@@ -148,7 +148,7 @@ impl<'a> JournalLeaves<'a> {
                     self.adapter.stream.void_through(upper);
                 }
             }
-            RecoveryMode::AuditVoid { .. } | RecoveryMode::RefuseAll => {
+            RecoveryMode::LostCalls | RecoveryMode::AuditVoid { .. } | RecoveryMode::RefuseAll => {
                 self.adapter.staged.forget_drift();
             }
             RecoveryMode::Stop
@@ -276,7 +276,7 @@ impl<'a> JournalLeaves<'a> {
         &mut self,
         after: Option<CallIdentity>,
         current: Option<CallIdentity>,
-        ended: &[(u64, u64)],
+        ended: &BTreeSet<(u64, u64)>,
         credit: &mut Credit<'_>,
     ) -> ClaimsStep {
         let Some(identity) = current else {

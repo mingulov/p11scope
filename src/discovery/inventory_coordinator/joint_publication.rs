@@ -303,6 +303,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         frame: Option<crate::semantics_objects::journal::joint_audit::IngestedJointQuantum>,
         reason: String,
     ) -> JointAbandonRecord {
+        let mut frame = frame;
+        if let Some(void) = frame.as_mut().and_then(|frame| frame.take_untold_void()) {
+            self.joint_capture.carry_pending_void(void);
+        }
         let lane_owned = lane.is_some();
         // Stranded batches resolve first: the phase and the frame
         // evidence are read after the drain, so the match below acts

@@ -3,7 +3,34 @@
 //! split-from: src/semantics_objects/recovery_cursor.rs
 
 use super::*;
-use crate::semantics_objects::journal::RecoveryMode;
+use crate::semantics_objects::journal::{KeysRead, RecoveryMode};
+
+pub(super) fn lost_keys(
+    journal: &mut JournalLeaves<'_>,
+    recovery: &mut ScopedRecovery,
+    mut after: Option<KeysRead>,
+    credit: &mut Credit<'_>,
+) -> bool {
+    while let Some(process) = recovery.lost_calls.first().copied() {
+        let Some(paid) = credit.pay() else {
+            recovery.phase = ScopedRecoveryPhase::LostKeys { after };
+            return false;
+        };
+        after = match journal.key_of_process(process, after, paid) {
+            Some((key, read)) => {
+                recovery.scope.domains.insert(key);
+                recovery.scope.images.insert(read.0);
+                Some(read)
+            }
+            None => {
+                recovery.lost_calls.remove(&process);
+                None
+            }
+        };
+    }
+    recovery.phase = ScopedRecoveryPhase::ClassifyOpen { after: None };
+    true
+}
 
 pub(super) fn taint_drain_open(
     journal: &mut JournalLeaves<'_>,
@@ -50,7 +77,7 @@ pub(super) fn taint_drain_refused(
     recovery.phase = if recovery.stream {
         ScopedRecoveryPhase::FenceAll { after: None }
     } else {
-        ScopedRecoveryPhase::Fence { index: 0 }
+        ScopedRecoveryPhase::Fence { after: None }
     };
     true
 }
@@ -59,28 +86,28 @@ pub(super) fn fence(
     journal: &mut JournalLeaves<'_>,
     model: &mut ModelLeaves<'_>,
     recovery: &mut ScopedRecovery,
-    mut index: usize,
+    mut after: Option<JournalDomainKey>,
     credit: &mut Credit<'_>,
 ) -> bool {
     loop {
         if !drive_retirement(journal, model, recovery, credit) || credit.left() == 0 {
-            recovery.phase = ScopedRecoveryPhase::Fence { index };
+            recovery.phase = ScopedRecoveryPhase::Fence { after };
             return false;
         }
-        let Some(key) = recovery.scope.domains.get(index).copied() else {
+        let Some(key) = next_member(&recovery.scope.domains, after) else {
             recovery.phase = ScopedRecoveryPhase::WipeOpen { after: None };
             return true;
         };
         let paid = credit.pay().expect("credit left");
-        index += 1;
-        let retirement = if recovery.mode == RecoveryMode::Break {
-            journal.fence_scoped_key(key, recovery.upper, paid)
-        } else {
+        after = Some(key);
+        let retirement = if recovery.mode == RecoveryMode::LostCalls {
             let visit = journal.fence_lost_key(key, recovery.mode, recovery.upper, paid);
             if visit.count_unregistered {
                 model.count_unregistered_loss();
             }
             visit.retire
+        } else {
+            journal.fence_scoped_key(key, recovery.upper, paid)
         };
         if retirement.is_some() {
             recovery.model_retire = retirement;
@@ -202,15 +229,15 @@ pub(super) fn wipe_refused(
     if recovery.stream {
         journal.clear_claims_and_census();
     }
-    recovery.phase = if recovery.stream || recovery.mode == RecoveryMode::Break {
-        ScopedRecoveryPhase::Done
-    } else {
-        // A process that lost a call goes on under the same keys: its old
-        // claims would never be used and never go.
+    recovery.phase = if recovery.mode == RecoveryMode::LostCalls {
+        // The process goes on under the same keys: its old claims would never
+        // be used and never go.
         ScopedRecoveryPhase::RawClaims {
             after: None,
             current: None,
         }
+    } else {
+        ScopedRecoveryPhase::Done
     };
     true
 }

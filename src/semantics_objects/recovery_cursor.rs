@@ -185,6 +185,7 @@ pub(in crate::semantics_objects) fn run_slice(
     }
     loop {
         let finished = match recovery.phase {
+            ScopedRecoveryPhase::LostKeys { after } => lost_keys(journal, recovery, after, credit),
             ScopedRecoveryPhase::ClassifyOpen { after } => {
                 classify_open(journal, recovery, after, credit)
             }
@@ -205,7 +206,7 @@ pub(in crate::semantics_objects) fn run_slice(
             ScopedRecoveryPhase::TaintDrainRefused { read, write } => {
                 taint_drain_refused(journal, recovery, read, write, credit)
             }
-            ScopedRecoveryPhase::Fence { index } => fence(journal, model, recovery, index, credit),
+            ScopedRecoveryPhase::Fence { after } => fence(journal, model, recovery, after, credit),
             ScopedRecoveryPhase::FenceAll { after } => {
                 fence_all(journal, model, recovery, after, credit)
             }
@@ -598,7 +599,7 @@ fn overflow_drain(
     } else if recovery.stream {
         ScopedRecoveryPhase::FenceAll { after: None }
     } else {
-        ScopedRecoveryPhase::Fence { index: 0 }
+        ScopedRecoveryPhase::Fence { after: None }
     };
     true
 }

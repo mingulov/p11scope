@@ -19,7 +19,8 @@ owned_state! {
         /// break unions into the pending slot for the next void.
         scoped_recovery: Option<ScopedRecovery>,
         /// Processes with a key history that lost a call since the last
-        /// frame: the next one ends their histories.
+        /// audit. Their histories end before the next one, once the records
+        /// of those calls are read.
         lost_calls: BTreeSet<u64>,
         /// Test-only count of journal leaves (entries, refused begins, keys,
         /// claims) recovery and rejection work visited, independent of the
@@ -53,12 +54,8 @@ impl VoidWork {
             .scoped_break
             .get_or_insert_with(ScopedWatchdogBreak::default);
         for (key, image) in scoped {
-            if !entry.domains.contains(&key) {
-                entry.domains.push(key);
-            }
-            if !entry.images.contains(&image) {
-                entry.images.push(image);
-            }
+            entry.domains.insert(key);
+            entry.images.insert(image);
         }
     }
 
@@ -78,6 +75,10 @@ impl VoidWork {
 
     pub(super) fn note_lost_call(&mut self, task_cookie: u64) {
         self.lost_calls.insert(task_cookie);
+    }
+
+    pub(super) fn lost_calls_wait(&self) -> bool {
+        !self.lost_calls.is_empty()
     }
 
     #[cfg(test)]

@@ -291,7 +291,7 @@ pub(crate) struct SealFailure {
 
 /// Identity of an existing adapter refusal, never positive authority.
 /// Rare global losses retain at most JournalLimits::domain_keys domains.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(in crate::semantics_objects::journal) enum SealFailureScope {
     Unqualified,
     Domain(ObjectDomain),

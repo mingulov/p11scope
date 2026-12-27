@@ -373,6 +373,8 @@ pub(crate) struct ScopedRecovery {
     /// The taken break scope (domains to fence, images to wipe).
     /// Empty for stream recoveries, which fence and wipe everything.
     pub(in crate::semantics_objects) scope: ScopedWatchdogBreak,
+    /// Processes that lost a call, whose keys are still to come into the scope.
+    pub(in crate::semantics_objects) lost_calls: BTreeSet<u64>,
     /// Whether this recovery voids the whole stream (classify wipes
     /// every entry, the fence covers every key) rather than one
     /// stuck session.
@@ -465,6 +467,8 @@ pub(crate) struct ScopedRecovery {
 pub(in crate::semantics_objects) enum RecoveryMode {
     /// Watchdog scoped or ingest-break stream void.
     Break,
+    /// The histories of the processes that lost a call end, and only those.
+    LostCalls,
     /// Audit void: preserve staged unbounded abandonments, fence every
     /// key at the consumed upper, wipe staged custody; no
     /// invalidation. An H3 loss also counts one named loss per pending

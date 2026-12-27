@@ -24,8 +24,6 @@ pub(super) struct RejectionPlan {
     /// accumulated by the cursor.
     pub(super) scope: bool,
     pub(super) retire: Option<super::state::DomainRetirement>,
-    /// The only histories it ends; without them, it is about every one.
-    pub(super) only: Option<ScopedWatchdogBreak>,
     /// A seal-time doom's key and frozen live set.
     pub(super) doom: Option<(JournalDomainKey, BTreeSet<JournalDomainKey>)>,
 }
@@ -493,9 +491,15 @@ impl<'a> SealPools<'a> {
     }
 }
 
+/// An image and how many of its keys were read.
+pub(in crate::semantics_objects) type KeysRead = ((u64, u64), usize);
+
 /// Resumable scoped-recovery phases in order.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::semantics_objects) enum ScopedRecoveryPhase {
+    /// Take the keys of the processes that lost a call into the scope: the
+    /// image last read and how many of its keys were.
+    LostKeys { after: Option<KeysRead> },
     /// Classify open entries past the cursor (None starts at first).
     ClassifyOpen { after: Option<JournalNativeKey> },
     /// Classify refused begins from the index.
@@ -518,8 +522,8 @@ pub(in crate::semantics_objects) enum ScopedRecoveryPhase {
     TaintDrainOpen { after: Option<JournalNativeKey> },
     /// Drain tainted images' refused begins (read/write cursors).
     TaintDrainRefused { read: usize, write: usize },
-    /// Fence stuck domains from the index.
-    Fence { index: usize },
+    /// Fence the scope's domains past the cursor.
+    Fence { after: Option<JournalDomainKey> },
     /// Fence every key past the cursor (stream voids): void fence
     /// plus model loss per key, bootstrap pins cleared, failure
     /// scope accumulated.

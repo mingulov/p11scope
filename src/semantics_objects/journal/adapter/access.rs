@@ -154,12 +154,18 @@ impl JournalAdapter {
         self.voids.pend_break(scoped);
     }
 
-    /// A process lost a call: its key histories end with the frame that reads
-    /// the records of that call, and only those.
+    /// A process lost a call: its key histories, and only those, end as soon
+    /// as the records of that call are read.
     pub(crate) fn end_histories_of(&mut self, task_cookie: u64) {
         if self.has_history_of(task_cookie) {
             self.voids.note_lost_call(task_cookie);
         }
+    }
+
+    /// Whether histories still have to end at a lost call. Nothing is audited
+    /// or sealed before that is done.
+    pub(in crate::semantics_objects) fn lost_calls_open(&self) -> bool {
+        self.voids.lost_calls_wait() || self.voids.recovering()
     }
 
     /// Take the pending watchdog scoped break for the Idle void, if one
@@ -188,6 +194,7 @@ impl JournalAdapter {
     pub(crate) fn scoped_recovery_progress_for_test(&self) -> Option<(&'static str, usize, usize)> {
         let recovery = self.voids.recovery()?;
         let phase = match recovery.phase {
+            ScopedRecoveryPhase::LostKeys { .. } => "lost-keys",
             ScopedRecoveryPhase::ClassifyOpen { .. } => "classify-open",
             ScopedRecoveryPhase::ClassifyRefused { .. } => "classify-refused",
             ScopedRecoveryPhase::Preserve { .. } => "preserve",

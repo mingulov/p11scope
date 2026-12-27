@@ -617,6 +617,14 @@ impl LiveJointMachine {
                 identity,
                 base,
             } => {
+                if let Some(step) = self.end_at_lost_calls(coordinator, budget) {
+                    let phase = Phase::Auditing {
+                        original,
+                        identity,
+                        base,
+                    };
+                    return (phase, step);
+                }
                 budget.spend(1);
                 let mut original = Some(original);
                 let result = native_for_phase(io, lane, &self.births, q, |io| {
@@ -676,6 +684,14 @@ impl LiveJointMachine {
                 identity,
                 base,
             } => {
+                if let Some(step) = self.end_at_lost_calls(coordinator, budget) {
+                    let phase = Phase::Negative {
+                        original,
+                        identity,
+                        base,
+                    };
+                    return (phase, step);
+                }
                 budget.spend(1);
                 let mut original = Some(original);
                 let result = native_for_phase(io, lane, &self.births, q, |io| {

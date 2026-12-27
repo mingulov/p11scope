@@ -311,6 +311,30 @@ impl LiveJointMachine {
         )
     }
 
+    /// The step of the phases before an audit while key histories still have to
+    /// end at a lost call; `None` when nothing is left.
+    pub(super) fn end_at_lost_calls(
+        &mut self,
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        budget: &mut JointWorkBudget,
+    ) -> Option<Result<Step, SemanticRefusal>> {
+        if !coordinator.joint_capture().lost_calls_open() {
+            return None;
+        }
+        if !budget.available() {
+            return Some(Ok(Step::Yield));
+        }
+        let units = budget.remaining_actions.min(64);
+        let ended = coordinator.joint_capture_mut().poll_lost_call_ends(units);
+        Some(match ended {
+            Ok((_, spent)) => {
+                budget.spend(spent);
+                Ok(Step::Continue)
+            }
+            Err(_) => Err(SemanticRefusal::Unavailable),
+        })
+    }
+
     #[allow(clippy::result_large_err)]
     pub(super) fn advance_voiding(
         &mut self,
@@ -352,11 +376,14 @@ impl LiveJointMachine {
         // until disposal completes, then back to Idle to
         // collect above the fence. Pinned by the held-call
         // twin and the long-bucket twin.
-        let scoped = matches!(
-            coordinator.joint_capture_mut().take_last_void_scope(),
-            Some(crate::semantics_objects::journal::joint_driver::JointVoidScope::Scoped)
-        );
-        if scoped {
+        let scope = coordinator.joint_capture_mut().take_last_void_scope();
+        let Some(scope) = scope else {
+            // Work of a thrown away frame: its consumers hear of it from the
+            // next one.
+            return (Phase::Idle, Ok(Step::Continue));
+        };
+        use crate::semantics_objects::journal::joint_driver::JointVoidScope;
+        if scope == JointVoidScope::Scoped {
             coordinator.note_scope_gap(
                 crate::inventory_present::JOINT_RETAINED_S1_SUBJECT.to_string(),
                 format!(

@@ -71,7 +71,7 @@ impl IngestedJointQuantum {
 
     #[cfg(test)]
     pub(crate) fn awaits_fill_for_test(&self) -> bool {
-        self.awaits_rejection() && self.parked.is_none()
+        self.audit_fill.is_some() || self.raw_fill.is_some()
     }
 
     #[cfg(test)]

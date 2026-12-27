@@ -96,6 +96,7 @@ impl JournalAdapter {
         self.voids.clear_wiped();
         ScopedRecovery {
             scope,
+            lost_calls: BTreeSet::new(),
             stream: false,
             mode: RecoveryMode::Break,
             upper,
@@ -126,6 +127,22 @@ impl JournalAdapter {
         }
     }
 
+    /// End the histories of the processes that lost a call, at everything read
+    /// so far. The others go on.
+    pub(in crate::semantics_objects::journal) fn begin_lost_call_recovery(
+        &mut self,
+        bytes: usize,
+        lease: crate::semantics_edge::resources::ResourceLease,
+    ) -> ScopedRecovery {
+        let upper = self.stream.consumed_through();
+        ScopedRecovery {
+            mode: RecoveryMode::LostCalls,
+            lost_calls: self.voids.take_lost_calls(),
+            phase: ScopedRecoveryPhase::LostKeys { after: None },
+            ..self.begin_scoped_recovery(ScopedWatchdogBreak::default(), upper, bytes, lease)
+        }
+    }
+
     /// Start one stream recovery from a fresh stream break: the same
     /// sliced phases as a scoped recovery, but classification wipes
     /// every entry, the fence covers every key, and completion
@@ -142,6 +159,7 @@ impl JournalAdapter {
         self.voids.clear_wiped();
         ScopedRecovery {
             scope: ScopedWatchdogBreak::default(),
+            lost_calls: BTreeSet::new(),
             stream: true,
             mode: RecoveryMode::Break,
             upper,

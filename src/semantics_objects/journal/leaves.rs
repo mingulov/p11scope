@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::ConsumptionOrdinal;
 use super::{
     AbandonDisposition, CallAttribution, CallIdentity, JournalAdapter, JournalDomainKey,
-    JournalDomainProof, JournalNativeKey, ProbeDeposit, RecoveryMode, RefCut, RetainedMember,
-    ScopedRecovery, StagedShape, StagingLedger, TaintCause, abandon_disposition,
+    JournalDomainProof, JournalNativeKey, KeysRead, ProbeDeposit, RecoveryMode, RefCut,
+    RetainedMember, ScopedRecovery, StagedShape, StagingLedger, TaintCause, abandon_disposition,
     abandonment_disposes_per_call, identity_of_begin, shape_of_entry,
 };
 use crate::semantics_objects::ObjectDomain;
@@ -282,7 +282,7 @@ impl<'a> JournalLeaves<'a> {
     pub(in crate::semantics_objects) fn healthy_claimant(
         &self,
         shape: &StagedShape,
-        stuck: &[JournalDomainKey],
+        stuck: &BTreeSet<JournalDomainKey>,
         _paid: ClaimsPaid,
     ) -> bool {
         self.visit_claims(shape);
@@ -365,7 +365,8 @@ impl<'a> JournalLeaves<'a> {
         if recovery.stream {
             return Some((native, Classified::Wipe));
         }
-        let barrier = entry.converted_ticket.is_none()
+        let barrier = recovery.mode == RecoveryMode::Break
+            && entry.converted_ticket.is_none()
             && entry.begin_ordinal <= recovery.upper
             && self.adapter.stands_before_all(entry.image);
         if barrier {
@@ -396,8 +397,9 @@ impl<'a> JournalLeaves<'a> {
         if recovery.stream {
             return Some((identity, Classified::Wipe));
         }
-        let barrier =
-            refused.cut <= recovery.upper && self.adapter.stands_before_all(refused.image);
+        let barrier = recovery.mode == RecoveryMode::Break
+            && refused.cut <= recovery.upper
+            && self.adapter.stands_before_all(refused.image);
         let class = if barrier {
             Classified::Wipe
         } else if recovery.scope.images.contains(&refused.image) {
@@ -406,6 +408,25 @@ impl<'a> JournalLeaves<'a> {
             Classified::Keep
         };
         Some((identity, class))
+    }
+
+    /// The key of this process after `after` (one unit), over every program it
+    /// ran: `after` is an image and how many of its keys were read.
+    pub(in crate::semantics_objects) fn key_of_process(
+        &self,
+        task_cookie: u64,
+        after: Option<KeysRead>,
+        _paid: Paid,
+    ) -> Option<(JournalDomainKey, KeysRead)> {
+        self.visit();
+        let (from, read) = after.unwrap_or(((task_cookie, 0), 0));
+        let images = self.adapter.domains.image_keys();
+        images
+            .range(from..=(task_cookie, u64::MAX))
+            .find_map(|(image, keys)| {
+                let at = if *image == from { read } else { 0 };
+                keys.get(at).map(|key| (*key, (*image, at + 1)))
+            })
     }
 
     /// The refused-begin count (O(1) metadata).
@@ -704,10 +725,13 @@ impl<'a> JournalLeaves<'a> {
             scope,
             retire,
             count_unregistered: pending_unregistered
-                && mode
-                    == (RecoveryMode::AuditVoid {
-                        count_unregistered: true,
-                    }),
+                && matches!(
+                    mode,
+                    RecoveryMode::LostCalls
+                        | RecoveryMode::AuditVoid {
+                            count_unregistered: true
+                        }
+                ),
         }
     }
 }

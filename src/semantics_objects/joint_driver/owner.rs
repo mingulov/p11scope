@@ -207,13 +207,58 @@ impl JointCaptureOwner {
         Ok(true)
     }
 
+    /// End the key histories at the lost calls noted since the last audit, for
+    /// at most `units` leaf units. Between ingest and audit the machine calls
+    /// this until nothing is left: nothing can be sealed before, so a frame
+    /// that is thrown away later takes no decision with it, and one half done
+    /// is finished by the void of the next Idle. Returns whether all is done
+    /// and the units spent.
+    pub(crate) fn poll_lost_call_ends(
+        &mut self,
+        units: usize,
+    ) -> Result<(bool, usize), RawQuantumRefusal> {
+        if !self.adapter.voids.recovering() {
+            if !self.adapter.voids.lost_calls_wait() {
+                return Ok((true, 0));
+            }
+            let bytes = super::super::joint_audit::raw_disposition_storage_bound(
+                &self.adapter,
+                &self.model,
+            )
+            .ok_or(RawQuantumRefusal::Capacity)?;
+            let lease = self
+                .adapter
+                .ledger
+                .resource_reserver()
+                .ok_or(RawQuantumRefusal::ForeignLedger)?
+                .reserve(bytes)
+                .map_err(RawQuantumRefusal::Resource)?;
+            let recovery = self.adapter.begin_lost_call_recovery(bytes, lease);
+            self.adapter.voids.stand_recovery(recovery);
+        }
+        Ok(self.poll_void_cleanup(units))
+    }
+
+    /// Whether histories still have to end at a lost call.
+    pub(crate) fn lost_calls_open(&self) -> bool {
+        self.adapter.lost_calls_open()
+    }
+
     /// Drive the started void for at most `units` leaf units: the
     /// stream void's reservation sweep, or one scoped recovery's
     /// slices. Returns whether the void completed (and published)
     /// and the units spent.
     pub(crate) fn poll_void_cleanup(&mut self, units: usize) -> (bool, usize) {
+        // The row work of a thrown away frame comes first: nothing is read
+        // over half refused records.
+        let mut budget = units;
+        if self.adapter.rejection_pending() {
+            let (adapter, model) = self.parts();
+            if !adapter.drive_rejections(model, &mut budget) {
+                return (false, units - budget);
+            }
+        }
         if self.adapter.voids.recovering() {
-            let mut budget = units;
             let mut recovery = self
                 .adapter
                 .voids
@@ -237,18 +282,21 @@ impl JointCaptureOwner {
             return (true, spent);
         }
         if self.void_cleanup.is_none() {
-            return (true, 0);
+            return (true, units - budget);
         }
-        let (done, spent) = self.adapter.void_ingest_break_poll(units);
+        let (done, spent) = self.adapter.void_ingest_break_poll(budget);
         if done {
             self.publish_void_cleanup();
         }
-        (done, spent)
+        (done, units - budget + spent)
     }
 
-    /// Whether a started void still owns sweep or recovery work.
+    /// Whether a started void still owns sweep or recovery work, or a thrown
+    /// away frame left work on refused records.
     pub(crate) fn void_cleanup_pending(&self) -> bool {
-        self.void_cleanup.is_some() || self.adapter.voids.recovering()
+        self.void_cleanup.is_some()
+            || self.adapter.voids.recovering()
+            || self.adapter.rejection_pending()
     }
 
     /// Whether a sliced scoped recovery stands: its Voiding visits
@@ -256,7 +304,7 @@ impl JointCaptureOwner {
     /// behind it sees the honest remainder), while stream sweeps
     /// keep the coarse visit credit.
     pub(crate) fn scoped_recovery_pending(&self) -> bool {
-        self.adapter.voids.recovering()
+        self.adapter.voids.recovering() || self.adapter.rejection_pending()
     }
 
     /// Publish a completed void cleanup into `pending_void`, merging
@@ -265,7 +313,7 @@ impl JointCaptureOwner {
         let Some(cleanup) = self.void_cleanup.take() else {
             return;
         };
-        self.carry_pending_void(cleanup.failure, cleanup.bytes, cleanup.lease);
+        self.carry_pending_void(cleanup);
     }
 
     /// Complete a sliced scoped recovery: build its failure (stuck
@@ -293,13 +341,13 @@ impl JointCaptureOwner {
                 .audit
                 .note_failure(self.adapter.stream.consumed_through());
             self.last_void_scope = Some(JointVoidScope::Stream);
-            self.carry_pending_void(
+            self.carry_pending_void(PendingVoid {
                 failure,
-                recovery.bytes,
-                recovery
+                bytes: recovery.bytes,
+                lease: recovery
                     .lease
                     .expect("a break void carries its prepaid lease"),
-            );
+            });
             return;
         }
         let mut domains: Vec<crate::semantics_objects::ObjectDomain> = recovery
@@ -319,22 +367,32 @@ impl JointCaptureOwner {
             .collect();
         domains.sort();
         domains.dedup();
+        let lost_calls = recovery.mode == super::super::RecoveryMode::LostCalls;
+        if lost_calls && domains.is_empty() {
+            return;
+        }
         let failure = SealFailure {
             take_failed: None,
             scope: super::super::SealFailureScope::AffectedDomains(domains),
-            gap: INGEST_BREAK_VOID_GAP,
+            gap: if lost_calls {
+                JournalGap::H3Loss
+            } else {
+                INGEST_BREAK_VOID_GAP
+            },
             effects: recovery.effects,
             h3_voided: None,
             fence: Some(recovery.upper),
         };
-        self.last_void_scope = Some(JointVoidScope::Scoped);
-        self.carry_pending_void(
+        if !lost_calls {
+            self.last_void_scope = Some(JointVoidScope::Scoped);
+        }
+        self.carry_pending_void(PendingVoid {
             failure,
-            recovery.bytes,
-            recovery
+            bytes: recovery.bytes,
+            lease: recovery
                 .lease
                 .expect("a break void carries its prepaid lease"),
-        );
+        });
     }
 
     /// Drive one bounded void call through the caller's budget: the
@@ -511,13 +569,13 @@ impl JointCaptureOwner {
                 .audit
                 .note_failure(self.adapter.stream.consumed_through());
             self.last_void_scope = Some(JointVoidScope::Stream);
-            self.carry_pending_void(
+            self.carry_pending_void(PendingVoid {
                 failure,
-                recovery.bytes,
-                recovery
+                bytes: recovery.bytes,
+                lease: recovery
                     .lease
                     .expect("a break void carries its prepaid lease"),
-            );
+            });
             return Ok(RecoveryProgress::Done(true));
         }
         let mut domains: Vec<crate::semantics_objects::ObjectDomain> = recovery
@@ -546,44 +604,40 @@ impl JointCaptureOwner {
             fence: Some(recovery.upper),
         };
         self.last_void_scope = Some(JointVoidScope::Scoped);
-        self.carry_pending_void(
+        self.carry_pending_void(PendingVoid {
             failure,
-            recovery.bytes,
-            recovery
+            bytes: recovery.bytes,
+            lease: recovery
                 .lease
                 .expect("a break void carries its prepaid lease"),
-        );
+        });
         Ok(RecoveryProgress::Done(true))
     }
 
-    /// Keep the void's abandonment (sessions Uncertain(OutcomeLost),
-    /// views and objects retired, bootstrap voided) for the next
-    /// audit frame's consumers. The next audit frame (ingested or
-    /// disposed) takes the void in a slot of its own, and every void
-    /// needs a re-sync and an ingest first, so an older void is always
-    /// delivered before a newer one can apply. Should that ever
-    /// change, the guard below keeps the first void's failure but
-    /// raises its fence and unions its scope, so the delivered void
-    /// covers both breaks.
-    pub(super) fn carry_pending_void(
-        &mut self,
-        failure: SealFailure,
-        bytes: usize,
-        lease: crate::semantics_edge::resources::ResourceLease,
-    ) {
-        match self.pending_void.as_mut() {
-            Some(pending) => {
-                pending.failure.fence = pending.failure.fence.max(failure.fence);
-                pending.failure.merge_scope_from(&failure);
-            }
-            None => {
-                self.pending_void = Some(PendingVoid {
-                    failure,
-                    bytes,
-                    lease,
-                });
-            }
+    /// Keep a void's own failure (sessions Uncertain(OutcomeLost), views and
+    /// objects retired, bootstraps voided) for the consumers of the next audit
+    /// frame, which takes it in a slot of its own. Several can meet here: a
+    /// watchdog break, then a lost call read before the audit, or one that a
+    /// thrown away frame brought back. The frame then tells them as one, with
+    /// the highest fence and the harder of the reasons.
+    pub(crate) fn carry_pending_void(&mut self, void: PendingVoid) {
+        let Some(pending) = self.pending_void.as_mut() else {
+            self.pending_void = Some(void);
+            return;
+        };
+        let (kept, failure) = (&mut pending.failure, void.failure);
+        kept.fence = kept.fence.max(failure.fence);
+        kept.merge_scope_from(&failure);
+        if crate::semantics_key_use::disposition_of(failure.gap)
+            == crate::semantics_key_use::SealFailureDisposition::HistoryLoss
+        {
+            kept.gap = failure.gap;
         }
+        let effects = &mut kept.effects.effects;
+        effects.reserve_exact(failure.effects.effects.len());
+        effects.extend(failure.effects.effects);
+        pending.bytes = pending.bytes.saturating_add(void.bytes);
+        pending.lease.absorb(void.lease);
     }
 
     /// Take the last void's scope, if a void ran: the Idle caller uses

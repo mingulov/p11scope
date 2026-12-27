@@ -44,6 +44,9 @@ impl IngestedJointQuantum {
         let (ingested, owner, mut finalizer, producers) = authorized.into_parts();
         let preflight = (|| {
             ingested.validate_owner(owner.adapter(), producers)?;
+            if owner.adapter().lost_calls_open() {
+                return Err(RawQuantumRefusal::H3Undisposed);
+            }
             if !owner
                 .adapter()
                 .s1only_subjects_are_owned(ingested.frontier())
@@ -99,9 +102,7 @@ impl IngestedJointQuantum {
             .and_then(|_| adapter.rejection_issued_since(mark));
         // An ingest-break void's abandonment rides the next frame in its
         // own slot, so every pre-break consumer receives it.
-        let lost = adapter.end_histories_at_lost_calls(model, failure.as_ref());
         let (void_failure, void_storage, void_bytes) = take_void(owner);
-        let (void_failure, lost_fill) = with_lost_calls(void_failure, lost);
         let frame = Self {
             provenance,
             ingress: FrameIngress::Ingested,
@@ -123,10 +124,9 @@ impl IngestedJointQuantum {
             failure_storage: None,
             targets_storage: None,
             _storage: storage,
-            _void_storage: void_storage,
+            void_storage,
             audit_fill,
             raw_fill,
-            lost_fill,
             provisional: false,
             parked: None,
         };
@@ -151,6 +151,9 @@ impl IngestedJointQuantum {
         let (disposed, owner, mut finalizer, producers) = authorized.into_parts();
         let preflight = (|| {
             disposed.validate_owner(owner.adapter(), producers)?;
+            if owner.adapter().lost_calls_open() {
+                return Err(RawQuantumRefusal::H3Undisposed);
+            }
             if !owner
                 .adapter()
                 .disposed_has_only_future_input(disposed.frontier())
@@ -227,9 +230,7 @@ impl IngestedJointQuantum {
         let audit_fill = failure
             .as_ref()
             .and_then(|_| adapter.rejection_issued_since(mark));
-        let lost = adapter.end_histories_at_lost_calls(model, failure.as_ref());
         let (void_failure, void_storage, void_bytes) = take_void(owner);
-        let (void_failure, lost_fill) = with_lost_calls(void_failure, lost);
         let frame = Self {
             provenance,
             ingress: FrameIngress::Disposed(reason),
@@ -251,10 +252,9 @@ impl IngestedJointQuantum {
             failure_storage: None,
             targets_storage: None,
             _storage: storage,
-            _void_storage: void_storage,
+            void_storage,
             audit_fill,
             raw_fill,
-            lost_fill,
             provisional: false,
             parked: None,
         };
@@ -310,15 +310,14 @@ impl IngestedJointQuantum {
     /// Whether an original this frame holds still waits on its deferred
     /// rejection's per-row work.
     pub(super) fn awaits_rejection(&self) -> bool {
-        let filling = [self.audit_fill, self.raw_fill, self.lost_fill];
-        filling.iter().any(Option::is_some) || self.parked.is_some()
+        self.audit_fill.is_some() || self.raw_fill.is_some() || self.parked.is_some()
     }
 
     /// Drive this frame's deferred rejections through the shared service
     /// budget (one leaf unit per row, debited before the read) and fill
-    /// each finished one into its original, raw before audit before the lost
-    /// calls before the parked seal (their decision order). Returns true when
-    /// nothing this frame holds still waits.
+    /// each finished one into its original, raw before audit before the
+    /// parked seal (their decision order). Returns true when nothing this
+    /// frame holds still waits.
     pub(super) fn complete_rejections(
         &mut self,
         adapter: &mut super::super::JournalAdapter,
@@ -329,7 +328,6 @@ impl IngestedJointQuantum {
             let ticket = self
                 .raw_fill
                 .or(self.audit_fill)
-                .or(self.lost_fill)
                 .or(self.parked.as_ref().and_then(|parked| parked.ticket));
             let Some(ticket) = ticket else {
                 return true;
@@ -344,11 +342,6 @@ impl IngestedJointQuantum {
                     self.audit_fill = None;
                     if let Some(failure) = self.failure.as_mut() {
                         failure.fill_rejection(done);
-                    }
-                } else if self.lost_fill == Some(ticket) {
-                    self.lost_fill = None;
-                    if let Some(ended) = self.void_failure.as_mut() {
-                        ended.fill_rejection(done);
                     }
                 } else if let Some(parked) = self.parked.as_mut() {
                     parked.ticket = None;

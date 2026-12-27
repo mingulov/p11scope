@@ -16,16 +16,13 @@ mod switches;
 
 use coverage::RetainCoverageProfile as _;
 
-/// Every child spawn in this binary holds this lock, and the preflight
-/// harnesses hold it while writing their stub tools. A fork in a sibling
-/// test thread can otherwise inherit a stub's still-open write descriptor,
-/// and exec'ing that stub then fails with ETXTBSY ("Text file busy").
+/// Held by every child spawn here, and by the preflight harnesses while they
+/// write their stub tools: a fork in another test thread would inherit the
+/// open stub, and running that stub then fails with "Text file busy".
 static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn spawn_lock() -> std::sync::MutexGuard<'static, ()> {
-    SPAWN
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    SPAWN.lock().unwrap_or_else(|held| held.into_inner())
 }
 
 const OUTPUT: &str = "journal-proof-v1/p11scope-ebpf-journal-proof-v1";

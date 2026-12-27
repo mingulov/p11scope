@@ -47,6 +47,10 @@ def wrapper_contract(main, name):
 
 def hook_contract(main, identity):
     wrapper_contract(main, "sched_process_exit")
+    wrapper = function(main, "sched_process_exit")
+    if not (wrapper.index("sched_process_exit_impl(") < wrapper.index("p11_instance_exit(")
+            < wrapper.index("stop_gate_leave")):
+        raise AssertionError("a sharer's note must go after the exit record and inside the gate")
     exit_body = function(main, "sched_process_exit_impl")
     # Owner cleanup executes first and unconditionally in both cfgs. The
     # Detailed outcome is read once; a failed cleanup (1) faults through a
@@ -208,12 +212,17 @@ class RootAffiliationTests(unittest.TestCase):
         exit_admission = ("pub fn sched_process_exit(_ctx: RawTracePointContext) -> u32 {\n"
                           "    if !stop_gate_enter() {\n        return 0;\n    }\n")
         exit_call = "    let rc = sched_process_exit_impl(_ctx);\n"
+        note_gone = ("    // After the leader's exit record, which still reads the note.\n"
+                     "    #[cfg(not(feature = \"inventory-only\"))]\n"
+                     "    unsafe {\n        p11_instance_exit();\n    }\n")
+        leave = "    stop_gate_leave();\n"
         mutants += [
             main.replace(exit_admission,
                          "pub fn sched_process_exit(_ctx: RawTracePointContext) -> u32 {\n", 1),
-            main.replace(exit_call + "    stop_gate_leave();\n", exit_call, 1),
-            main.replace(exit_call + "    stop_gate_leave();\n",
-                         "    stop_gate_leave();\n" + exit_call, 1),
+            main.replace(exit_call + note_gone + leave, exit_call + note_gone, 1),
+            main.replace(exit_call + note_gone + leave, leave + exit_call + note_gone, 1),
+            main.replace(exit_call + note_gone + leave, exit_call + leave + note_gone, 1),
+            main.replace(exit_call + note_gone + leave, note_gone + exit_call + leave, 1),
             main.replace(exit_call, "    unsafe { p11_owner_cleanup() };\n" + exit_call, 1),
             main.replace("pub fn sched_process_exec(_ctx: RawTracePointContext) -> u32 {\n"
                          "    if !stop_gate_enter() {\n        return 0;\n    }\n",

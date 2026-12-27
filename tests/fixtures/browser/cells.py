@@ -227,9 +227,7 @@ def _reown_report(report: Path) -> None:
 #: the browser's children included, and Chromium reaches its provider calls in
 #: a child. On 2026-12-27 (6 runs of each `run` cell, kernel 7.0) `auto` did
 #: not abort and counted the client-cert sign in 12 of 12; `never` counted it
-#: in 5 of 6 with the spawn delay and 1 of 6 without. Under `auto` those runs
-#: attributed no mechanism and no session, so the cells that require a sign
-#: mechanism fail until that is repaired in the observer.
+#: in 5 of 6 with the spawn delay and 1 of 6 without.
 PAUSE_POLICY = {"firefox": "auto", "chromium": "auto"}
 
 

@@ -15,6 +15,7 @@ Run: python3 -I tests/python/test_cell_results.py -v
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -505,23 +506,86 @@ class CheckCellResultsTests(unittest.TestCase):
 
 
 class RunCellScriptContractTests(unittest.TestCase):
-    def setUp(self):
-        self.text = RUNNER.read_text(encoding="utf-8")
+    def run_runner(self, *argv, env=None):
+        # Absolute bash: a restricted probe PATH must not hide the shell.
+        shell = shutil.which("bash") or "bash"
+        return subprocess.run([shell, str(RUNNER), *argv],
+                              capture_output=True, text=True, timeout=30,
+                              env=env)
 
-    def test_runner_validates_with_the_checker(self):
-        self.assertIn("scripts/ci/check-cell-results.py", self.text)
-        self.assertIn("--expected-failure", self.text)
-        self.assertIn("--allow-nonqualifying", self.text)
-        self.assertIn("--require", self.text)
+    def test_runner_accepts_every_checker_forwarding_flag(self):
+        # Every flag the checker understands must survive the runner's
+        # own option parse: with a valid cell and observer each one
+        # reaches the root gate instead of dying as an unknown option.
+        if os.geteuid() == 0:
+            self.skipTest("the root gate only binds non-root callers")
+        with tempfile.TemporaryDirectory() as tmp:
+            for argv in (["--expected-failure", "foo"],
+                        ["--allow-nonqualifying", "foo"],
+                        ["--intermittent-failure", "foo"],
+                        ["--require", "foo"],
+                        ["--require-file", "foo"],
+                        ["--known-failing-results", "foo"],
+                        ["--known-failing-runner", "foo"],
+                        ["--known-failing-host", "foo"]):
+                with self.subTest(argv=argv):
+                    result = self.run_runner(
+                        "public-cli-host", "/bin/true", tmp, *argv)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("run-cell-script: must run as root", result.stderr)
 
-    def test_exit_77_always_fails(self):
-        self.assertIn("77", self.text)
-        self.assertIn("never a pass in CI", self.text)
+    def test_runner_refuses_unknown_options_and_missing_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_runner(
+                "public-cli-host", "/bin/true", tmp, "--bogus-flag")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("unknown option", result.stderr)
+            result = self.run_runner(
+                "public-cli-host", "/bin/true", tmp, "--expected-failure")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("needs a cell name", result.stderr)
 
-    def test_runner_requires_root_and_a_bare_name(self):
-        self.assertIn('must run as root', self.text)
-        self.assertIn('scripts/ci/$NAME.sh', self.text)
-        self.assertIn('without path', self.text)
+    def test_runner_rejects_names_with_a_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a/b", "a.b", ""):
+                with self.subTest(name=name):
+                    result = self.run_runner(name, "/bin/true", tmp)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("without path", result.stderr)
+            result = self.run_runner("no-such-cell", "/bin/true", tmp)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(
+                "no executable cell script: %s" % (ROOT / "scripts/ci/no-such-cell.sh"),
+                result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "the root gate only binds non-root callers")
+    def test_runner_requires_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_runner("public-cli-host", "/bin/true", tmp)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("run-cell-script: must run as root", result.stderr)
+
+    def test_prerequisite_missing_never_passes(self):
+        # The runner maps a cell's 77 (prerequisite missing) to a loud
+        # failure: pretend root past the gate and hide the cell's tools
+        # so public-cli-host stops at its gcc preflight for real.
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            shims = tmp / "shims"
+            shims.mkdir()
+            (shims / "id").write_text("#!/bin/sh\necho 0\n")
+            (shims / "id").chmod(0o700)
+            for tool in ("mkdir", "dirname"):
+                target = shutil.which(tool)
+                self.assertIsNotNone(target, "test host lacks " + tool)
+                os.symlink(target, shims / tool)
+            out = tmp / "out"
+            env = dict(os.environ, PATH=str(shims))
+            result = self.run_runner("public-cli-host", "/bin/true", str(out),
+                                     env=env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("missing prerequisite: gcc", result.stderr)
+            self.assertIn("never a pass in CI", result.stderr)
 
     def test_runner_rejects_bad_arguments_unprivileged(self):
         result = subprocess.run(

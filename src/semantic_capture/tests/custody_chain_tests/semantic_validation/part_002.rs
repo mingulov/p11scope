@@ -106,8 +106,13 @@ impl HeldProviders {
             let executable = inspected
                 .executable_ranges
                 .iter()
-                .find(|(start, end)| end - start > (resolved.len() as u64 + 1) * 0x100)
+                .find(|(start, end)| {
+                    end.saturating_sub((*start).max(0x1000)) > (resolved.len() as u64 + 1) * 0x100
+                })
                 .unwrap();
+            // Past the ELF headers: a host's `true` can begin its code segment
+            // at file offset 0, and no function lies among the headers.
+            let code = executable.0.max(0x1000);
             let functions = match pkcs11_module::tables_for(surface) {
                 pkcs11_module::TableSet::Walk(spans) => spans
                     .iter()
@@ -117,7 +122,7 @@ impl HeldProviders {
                         resolution: match resolved.iter().position(|name| *name == field.name) {
                             Some(at) => Resolution::Resolved {
                                 object: 0,
-                                file_offset: executable.0 + (at as u64 + 1) * 0x100,
+                                file_offset: code + (at as u64 + 1) * 0x100,
                             },
                             _ => Resolution::NullPointer,
                         },

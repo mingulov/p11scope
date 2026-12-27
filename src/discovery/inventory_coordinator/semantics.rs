@@ -49,8 +49,7 @@ use crate::semantic_capture::{
 use crate::semantics_edge::resources::{OWNED_ALLOCATION_PADDING, ResourceLease};
 pub(super) use finalizer::SessionFinalizerState;
 pub(crate) use finalizer::{
-    JointPublicationPorts, SessionAuditInput, SessionDisposedAuditInput, SessionH3Finalizer,
-    UnauditedH3Take,
+    JointPublicationPorts, SessionAuditInput, SessionDisposedAuditInput, UnauditedH3Take,
 };
 pub(crate) use joint::BirthDisposeCause;
 pub(crate) use joint::BirthReserveArms;
@@ -61,9 +60,7 @@ pub(super) use joint::JointCommitInput;
 pub(crate) use joint::PreparedSemanticBatch;
 use joint::{PendingSemanticBatch, PreparedAdmission, PreparedH3};
 use p11scope_ebpf_common::ImageIdentity;
-pub(crate) use promotion::{
-    PromotionAdmissionReservation, PromotionInstallCapacity, StagedPromotionAdmission,
-};
+pub(crate) use promotion::{PromotionAdmissionReservation, PromotionInstallCapacity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

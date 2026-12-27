@@ -8,11 +8,10 @@ use super::*;
 use crate::discovery::engine::inventory_coordinator::semantics::{
     PromotionAdmissionReservation, SemanticAdmissionCandidate, SemanticBindingRefusal,
 };
-use crate::inventory_semantics::{PreparedSemanticAdmission, SemanticRefusal};
+use crate::inventory_semantics::PreparedSemanticAdmission;
 
 fn prepare_owner(
     scene: &mut AdmissionScene,
-    refuse_provider_storage: bool,
 ) -> (
     SemanticAdmissionCandidate,
     PreparedSemanticAdmission,
@@ -20,12 +19,11 @@ fn prepare_owner(
 ) {
     scene.prepare_without_cookie();
     scene.observe_entry();
-    prepare_owner_after_catalog(scene, refuse_provider_storage)
+    prepare_owner_after_catalog(scene)
 }
 
 fn prepare_owner_after_catalog(
     scene: &mut AdmissionScene,
-    refuse_provider_storage: bool,
 ) -> (
     SemanticAdmissionCandidate,
     PreparedSemanticAdmission,
@@ -46,19 +44,6 @@ fn prepare_owner_after_catalog(
         pin.path,
     );
     let slot = scene.h0.0.borrow().io.held.slot(0, "C_SignInit");
-    if refuse_provider_storage {
-        // The same real pool already holds original-custody allocations.
-        // Setting its ceiling at that live baseline refuses the next copy.
-        let baseline = scene
-            .coordinator
-            .registry()
-            .semantic_resource_snapshot()
-            .charged_bytes;
-        scene
-            .coordinator
-            .registry_mut()
-            .reference_semantic_resource_limit(baseline);
-    }
     let prepared = lane
         .prepare_caller_admission(candidate.pin(), slot, &module, |bytes| {
             scene.coordinator.registry().reserve_semantic_storage(bytes)
@@ -83,7 +68,7 @@ fn promotion_stage_first_candidate_rejects_divergent_h0_original_arc() {
         .shared_semantic_custody(scene.caller())
         .unwrap();
     assert!(!Arc::ptr_eq(&original, &divergent));
-    let (candidate, prepared, _reservation) = prepare_owner_after_catalog(&mut scene, false);
+    let (candidate, prepared, _reservation) = prepare_owner_after_catalog(&mut scene);
     assert!(Arc::ptr_eq(&candidate.pin(), &original));
     let (receipt, result) = scene
         .coordinator
@@ -105,7 +90,7 @@ fn promotion_stage_first_candidate_rejects_divergent_h0_original_arc() {
 #[test]
 fn promotion_stage_immediate_consumer_healthy_control() {
     let mut scene = AdmissionScene::new(Selection::Pid);
-    let (candidate, prepared, _reservation) = prepare_owner(&mut scene, false);
+    let (candidate, prepared, _reservation) = prepare_owner(&mut scene);
     let (receipt, result) = scene
         .coordinator
         .consume_semantic_admission(candidate, prepared, None);
@@ -123,59 +108,6 @@ fn promotion_stage_immediate_consumer_healthy_control() {
         .as_mut()
         .unwrap()
         .deliver_admission_receipt(receipt);
-}
-
-#[test]
-fn promotion_stage_accepted_evidence_is_private_before_activation() {
-    let mut scene = AdmissionScene::new(Selection::Pid);
-    let (candidate, prepared, reservation) = prepare_owner(&mut scene, false);
-    let staged =
-        scene
-            .coordinator
-            .stage_promotion_admission(reservation, candidate, prepared, None);
-    let result = staged.result();
-    assert_eq!(result, Ok(()));
-    assert_eq!(
-        scene.coordinator.semantic_bindings().len(),
-        0,
-        "a prepared owner receipt cannot publish a binding before native activation"
-    );
-    assert_eq!(scene.coordinator.registry().instances().count(), 0);
-    drop(staged);
-    assert!(
-        scene
-            .coordinator
-            .prepare_legacy_semantic_candidate(scene.caller(), NativeDomainId::mint())
-            .is_some(),
-        "disposing a provisional stage leaves no current-domain admission history"
-    );
-}
-
-#[test]
-fn promotion_stage_refused_provider_leaves_no_global_admission_history() {
-    let mut scene = AdmissionScene::new(Selection::Pid);
-    let (candidate, prepared, reservation) = prepare_owner(&mut scene, true);
-    let staged =
-        scene
-            .coordinator
-            .stage_promotion_admission(reservation, candidate, prepared, None);
-    let result = staged.result();
-    assert_eq!(
-        result,
-        Err(SemanticBindingRefusal::OwnerRefused(
-            SemanticRefusal::ProviderStorage
-        ))
-    );
-    assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
-    assert_eq!(scene.coordinator.registry().instances().count(), 0);
-    drop(staged);
-    assert!(
-        scene
-            .coordinator
-            .prepare_legacy_semantic_candidate(scene.caller(), NativeDomainId::mint())
-            .is_some(),
-        "a provisional provider refusal cannot install negative history in the live coordinator"
-    );
 }
 
 #[test]

@@ -642,20 +642,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         )
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Staged H3 finalizer path: exercised by the H3 acknowledgement tests; no production seal path wires it yet.
-    pub(crate) fn session_h3_finalizer<'session>(
-        &'session mut self,
-        producers: &'session SessionDrainProducers,
-    ) -> Result<super::SessionH3Finalizer<'session>, SemanticRefusal> {
-        let state = self
-            .semantic_finalizer
-            .get_or_insert_with(|| SessionFinalizerState::new(producers.native_domain()));
-        if !state.bind_producers(producers) {
-            return Err(SemanticRefusal::Unavailable);
-        }
-        Ok(SessionH3Finalizer { state, producers })
-    }
-
     #[cfg(test)]
     pub(crate) fn reference_h3_acknowledged_below(&self) -> u64 {
         self.semantic_finalizer
@@ -689,6 +675,23 @@ mod tests {
     use crate::discovery::caller_registry::{OsProcessSource, RegistryLimits};
     use crate::discovery::engine::inventory_coordinator::InventoryCoordinator;
     use crate::discovery::hooks::HookRegistry;
+
+    impl<Source: ProcessSource> InventoryCoordinator<Source> {
+        /// The session finalizer outside a disposed quantum, for tests of
+        /// the H3 acknowledgements.
+        pub(crate) fn session_h3_finalizer<'session>(
+            &'session mut self,
+            producers: &'session SessionDrainProducers,
+        ) -> Result<super::SessionH3Finalizer<'session>, SemanticRefusal> {
+            let state = self
+                .semantic_finalizer
+                .get_or_insert_with(|| SessionFinalizerState::new(producers.native_domain()));
+            if !state.bind_producers(producers) {
+                return Err(SemanticRefusal::Unavailable);
+            }
+            Ok(SessionH3Finalizer { state, producers })
+        }
+    }
 
     fn take_coordinator() -> InventoryCoordinator<OsProcessSource> {
         InventoryCoordinator::new(

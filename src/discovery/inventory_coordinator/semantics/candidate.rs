@@ -404,46 +404,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Ok((candidate, reservation))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Staged promotion path: exercised by the promotion staging tests; no production driver wires it yet.
-    pub(crate) fn prepare_scoped_promotion_candidate(
-        &self,
-        prepared: &crate::discovery::caller_registry::PreparedScopedCaller<Source::Pin>,
-        domain: NativeDomainId,
-    ) -> Result<(SemanticAdmissionCandidate, PromotionAdmissionReservation), SemanticBindingRefusal>
-    {
-        let caller = prepared
-            .existing()
-            .ok_or(SemanticBindingRefusal::NoLiveCaller)?;
-        let pin = self
-            .adapter
-            .scoped_shared_semantic_custody(prepared)
-            .ok_or(SemanticBindingRefusal::NoLiveCaller)?;
-        // The shared factory clones the current record before comparing it
-        // with the preparation; size that actual copy even on a mismatch.
-        let path_bytes = self
-            .adapter
-            .record(caller)
-            .ok_or(SemanticBindingRefusal::NoLiveCaller)?
-            .exe
-            .as_ref()
-            .and_then(|exe| exe.path.as_ref())
-            .map_or(0, String::len);
-        let reservation = PromotionAdmissionReservation::reserve(
-            &self.registry,
-            caller,
-            domain,
-            pin,
-            path_bytes,
-        )?;
-        let candidate = self
-            .prepare_scoped_semantic_candidate(prepared, domain)
-            .ok_or(SemanticBindingRefusal::NoLiveCaller)?;
-        if !reservation.matches(&candidate) {
-            return Err(SemanticBindingRefusal::NoLiveCaller);
-        }
-        Ok((candidate, reservation))
-    }
-
     pub(crate) fn reserve_promotion_install(
         &self,
     ) -> Result<PromotionInstallCapacity, SemanticBindingRefusal> {
@@ -602,26 +562,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // The proof authorized exactly this install; its scope ends
         // here with the entry.
         Ok(live)
-    }
-
-    /// Run the ordinary consumer against fixed private storage. No registry
-    /// diagnostic, history, registration or binding is published by this call.
-    #[cfg_attr(not(test), allow(dead_code))] // Staged promotion path: exercised by the promotion staging tests; no production driver wires it yet.
-    pub(crate) fn stage_promotion_admission(
-        &self,
-        reservation: PromotionAdmissionReservation,
-        candidate: SemanticAdmissionCandidate,
-        prepared: PreparedSemanticAdmission,
-        permit: Option<crate::inspect_system::inventory_cgroup::CgroupAdmissionPermit<'_>>,
-    ) -> StagedPromotionAdmission {
-        StagedPromotionAdmission::consume(
-            &self.adapter,
-            &self.registry,
-            reservation,
-            candidate,
-            prepared,
-            permit,
-        )
     }
 
     /// Consume unchanged owner evidence under the exact current scope guard.

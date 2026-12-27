@@ -90,111 +90,9 @@ impl AdmissionStorage for SemanticBindingSet {
     }
 }
 
-/// Fixed storage for one privately consumed caller. It never aliases the live
-/// binding/history maps and cannot retain another caller through this accessor.
-struct SingleCallerStorage {
-    caller: CallerId,
-    binding: Option<SemanticCallerBinding>,
-    history: Option<SemanticAdmissionHistory>,
-    successor: Option<PublishedSemanticSuccessor>,
-    refused_successor: Option<PublishedSemanticSuccessor>,
-    /// No search for absent callers looks at staged storage.
-    revision: AbsenceRevision,
-}
-
-#[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
-impl SingleCallerStorage {
-    fn new(caller: CallerId) -> Self {
-        Self {
-            caller,
-            binding: None,
-            history: None,
-            successor: None,
-            refused_successor: None,
-            revision: AbsenceRevision::default(),
-        }
-    }
-    fn check(&self, caller: CallerId) {
-        assert_eq!(self.caller, caller);
-    }
-}
-
-impl AdmissionStorage for SingleCallerStorage {
-    fn binding(&self, caller: CallerId) -> Option<&SemanticCallerBinding> {
-        self.check(caller);
-        self.binding.as_ref()
-    }
-    fn binding_and_revision(
-        &mut self,
-        caller: CallerId,
-    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)> {
-        self.check(caller);
-        Some((self.binding.as_mut()?, &mut self.revision))
-    }
-    fn binding_count(&self) -> usize {
-        usize::from(self.binding.is_some())
-    }
-    fn binding_limit(&self) -> usize {
-        1
-    }
-    fn provider_count(&self) -> usize {
-        self.binding
-            .as_ref()
-            .map_or(0, |binding| binding.providers.len)
-    }
-    fn provider_limit(&self) -> usize {
-        1
-    }
-    fn history(&self, caller: CallerId) -> Option<&SemanticAdmissionHistory> {
-        self.check(caller);
-        self.history.as_ref()
-    }
-    fn history_mut(&mut self, caller: CallerId) -> Option<&mut SemanticAdmissionHistory> {
-        self.check(caller);
-        self.history.as_mut()
-    }
-    fn history_count(&self) -> usize {
-        usize::from(self.history.is_some())
-    }
-    fn insert_history(&mut self, caller: CallerId, history: SemanticAdmissionHistory) {
-        self.check(caller);
-        assert!(self.history.is_none());
-        self.history = Some(history);
-    }
-    fn insert_binding(
-        &mut self,
-        binding: SemanticCallerBinding,
-    ) -> Result<(), SemanticBindingRefusal> {
-        self.check(binding.caller);
-        if self.binding.is_some() {
-            return Err(SemanticBindingRefusal::Capacity);
-        }
-        self.binding = Some(binding);
-        Ok(())
-    }
-    fn take_successor(&mut self, caller: CallerId) -> Option<PublishedSemanticSuccessor> {
-        self.check(caller);
-        self.successor.take()
-    }
-    fn insert_refused_successor(
-        &mut self,
-        caller: CallerId,
-        successor: PublishedSemanticSuccessor,
-    ) {
-        self.check(caller);
-        assert!(self.refused_successor.is_none());
-        self.refused_successor = Some(successor);
-    }
-    fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor) {
-        self.check(caller);
-        self.successor = Some(successor);
-    }
-}
-
 /// Resource reservation only: it grants no admission or activation authority.
 /// Acquired before owner preparation so a provider-copy refusal still has paid
 /// local storage for the real consumer's negative-first history.
-#[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
 pub(crate) struct PromotionAdmissionReservation {
     caller: CallerId,
     domain: NativeDomainId,
@@ -214,7 +112,7 @@ impl PromotionAdmissionReservation {
     ) -> Result<Self, SemanticBindingRefusal> {
         // Both candidate and cloned history can coexist through validation;
         // include their inline owner storage and both executable-path copies.
-        let charge = std::mem::size_of::<StagedPromotionAdmission>()
+        let charge = std::mem::size_of::<SemanticAdmissionHistory>()
             .checked_add(std::mem::size_of::<SemanticAdmissionCandidate>())
             .and_then(|bytes| {
                 bytes.checked_add(
@@ -247,58 +145,6 @@ impl PromotionAdmissionReservation {
                 .and_then(|exe| exe.path.as_ref())
                 .map_or(0, String::len)
                 <= self.path_bytes
-    }
-}
-
-/// The original genuine receipt, accepted history, binding and refusal remain
-/// private. Finite result inspection does not export H0/registration authority.
-/// Dropping this value disposes only local custody; native cleanup is separate.
-#[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
-pub(crate) struct StagedPromotionAdmission {
-    #[allow(dead_code)] // Privately staged state; disposed with the stage, never read out.
-    state: SingleCallerStorage,
-    #[allow(dead_code)] // Original receipt retained for custody; never read out.
-    receipt: crate::semantic_capture::CurrentPartitionReceipt,
-    result: Result<(), SemanticBindingRefusal>,
-    #[allow(dead_code)] // Paid reservation retained with the stage; never read out.
-    reservation: PromotionAdmissionReservation,
-}
-
-#[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
-impl StagedPromotionAdmission {
-    pub(super) fn consume<Source: ProcessSource>(
-        adapter: &CallerAdapter<Source>,
-        registry: &CallerRegistry,
-        reservation: PromotionAdmissionReservation,
-        candidate: SemanticAdmissionCandidate,
-        prepared: PreparedSemanticAdmission,
-        permit: Option<crate::inspect_system::inventory_cgroup::CgroupAdmissionPermit<'_>>,
-    ) -> Self {
-        let mut state = SingleCallerStorage::new(candidate.caller);
-        let (receipt, provider) = prepared.into_parts();
-        let result = if reservation.matches(&candidate) {
-            consume_in_storage(
-                adapter, registry, &mut state, candidate, &receipt, provider, permit,
-            )
-        } else {
-            Err(SemanticBindingRefusal::Capacity)
-        };
-        Self {
-            state,
-            receipt,
-            result,
-            reservation,
-        }
-    }
-
-    pub(crate) fn result(&self) -> Result<(), SemanticBindingRefusal> {
-        self.result
-    }
-}
-
-impl std::fmt::Debug for StagedPromotionAdmission {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("StagedPromotionAdmission(<retained>)")
     }
 }
 

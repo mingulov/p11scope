@@ -4,6 +4,41 @@
 
 use super::*;
 
+/// A collection the reclaim empties one leaf at a time, so that no single
+/// step frees more than a stride.
+trait Leaves {
+    fn is_drained(&self) -> bool;
+    /// Drops one leaf; false when there was none.
+    fn drop_one(&mut self) -> bool;
+}
+
+impl<T> Leaves for Vec<T> {
+    fn is_drained(&self) -> bool {
+        self.is_empty()
+    }
+    fn drop_one(&mut self) -> bool {
+        self.pop().is_some()
+    }
+}
+
+impl<T: Ord> Leaves for BTreeSet<T> {
+    fn is_drained(&self) -> bool {
+        self.is_empty()
+    }
+    fn drop_one(&mut self) -> bool {
+        self.pop_first().is_some()
+    }
+}
+
+impl<K: Ord, V> Leaves for BTreeMap<K, V> {
+    fn is_drained(&self) -> bool {
+        self.is_empty()
+    }
+    fn drop_one(&mut self) -> bool {
+        self.pop_first().is_some()
+    }
+}
+
 impl Engine {
     /// Reclaim (§1.6): one sub-stage per credit, each up to `GRAPH_STRIDE`
     /// leaves: the plan cursor, the rebind cursor against the installed
@@ -95,230 +130,37 @@ impl Engine {
                         }
                     }
                 }
-                3 => {
-                    if graph.removed_rows.is_empty() {
-                        graph.reclaim_step = 4;
+                // Leaves dropped a stride per credit: the swapped-out rows,
+                // claims and tables, then the Facts indexes and dedup sets.
+                3..=17 => {
+                    let leaves: &mut dyn Leaves = match graph.reclaim_step {
+                        3 => &mut graph.removed_rows,
+                        4 => &mut graph.old_claims,
+                        5 => &mut graph.old_tables,
+                        6 => &mut graph.raw_rows,
+                        7 => &mut graph.old_corroboration,
+                        8 => &mut graph.old_fallbacks,
+                        9 => &mut graph.facts.dedup,
+                        10 => &mut graph.facts.plan_dedup,
+                        11 => &mut graph.facts.module_by_object,
+                        12 => &mut graph.facts.module_objects,
+                        13 => &mut graph.facts.live_views,
+                        14 => &mut graph.facts.module_provider_objects,
+                        15 => &mut graph.facts.slot_index,
+                        16 => &mut graph.facts.active_keys,
+                        _ => &mut graph.facts.drop_tables,
+                    };
+                    if leaves.is_drained() {
+                        graph.reclaim_step += 1;
                         continue;
                     }
                     for _ in 0..GRAPH_STRIDE {
-                        if graph.removed_rows.pop().is_none() {
+                        if !leaves.drop_one() {
                             break;
                         }
                     }
-                    if graph.removed_rows.is_empty() {
-                        graph.reclaim_step = 4;
-                    }
-                    return Self::graph_idle(true);
-                }
-                4 => {
-                    if graph.old_claims.is_empty() {
-                        graph.reclaim_step = 5;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.old_claims.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.old_claims.is_empty() {
-                        graph.reclaim_step = 5;
-                    }
-                    return Self::graph_idle(true);
-                }
-                5 => {
-                    if graph.old_tables.is_empty() {
-                        graph.reclaim_step = 6;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.old_tables.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.old_tables.is_empty() {
-                        graph.reclaim_step = 6;
-                    }
-                    return Self::graph_idle(true);
-                }
-                6 => {
-                    if graph.raw_rows.is_empty() {
-                        graph.reclaim_step = 7;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.raw_rows.pop().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.raw_rows.is_empty() {
-                        graph.reclaim_step = 7;
-                    }
-                    return Self::graph_idle(true);
-                }
-                // T5 leaves: swapped-out corroboration/fallbacks plus the
-                // Facts index and dedup sets, one stride per credit.
-                7 => {
-                    if graph.old_corroboration.is_empty() {
-                        graph.reclaim_step = 8;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.old_corroboration.pop().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.old_corroboration.is_empty() {
-                        graph.reclaim_step = 8;
-                    }
-                    return Self::graph_idle(true);
-                }
-                8 => {
-                    if graph.old_fallbacks.is_empty() {
-                        graph.reclaim_step = 9;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.old_fallbacks.pop().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.old_fallbacks.is_empty() {
-                        graph.reclaim_step = 9;
-                    }
-                    return Self::graph_idle(true);
-                }
-                9 => {
-                    if graph.facts.dedup.is_empty() {
-                        graph.reclaim_step = 10;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.dedup.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.dedup.is_empty() {
-                        graph.reclaim_step = 10;
-                    }
-                    return Self::graph_idle(true);
-                }
-                10 => {
-                    if graph.facts.plan_dedup.is_empty() {
-                        graph.reclaim_step = 11;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.plan_dedup.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.plan_dedup.is_empty() {
-                        graph.reclaim_step = 11;
-                    }
-                    return Self::graph_idle(true);
-                }
-                11 => {
-                    if graph.facts.module_by_object.is_empty() {
-                        graph.reclaim_step = 12;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.module_by_object.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.module_by_object.is_empty() {
-                        graph.reclaim_step = 12;
-                    }
-                    return Self::graph_idle(true);
-                }
-                12 => {
-                    if graph.facts.module_objects.is_empty() {
-                        graph.reclaim_step = 13;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.module_objects.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.module_objects.is_empty() {
-                        graph.reclaim_step = 13;
-                    }
-                    return Self::graph_idle(true);
-                }
-                13 => {
-                    if graph.facts.live_views.is_empty() {
-                        graph.reclaim_step = 14;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.live_views.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.live_views.is_empty() {
-                        graph.reclaim_step = 14;
-                    }
-                    return Self::graph_idle(true);
-                }
-                14 => {
-                    if graph.facts.module_provider_objects.is_empty() {
-                        graph.reclaim_step = 15;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.module_provider_objects.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.module_provider_objects.is_empty() {
-                        graph.reclaim_step = 15;
-                    }
-                    return Self::graph_idle(true);
-                }
-                15 => {
-                    if graph.facts.slot_index.is_empty() {
-                        graph.reclaim_step = 16;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.slot_index.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.slot_index.is_empty() {
-                        graph.reclaim_step = 16;
-                    }
-                    return Self::graph_idle(true);
-                }
-                16 => {
-                    if graph.facts.active_keys.is_empty() {
-                        graph.reclaim_step = 17;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.active_keys.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.active_keys.is_empty() {
-                        graph.reclaim_step = 17;
-                    }
-                    return Self::graph_idle(true);
-                }
-                17 => {
-                    if graph.facts.drop_tables.is_empty() {
-                        graph.reclaim_step = 18;
-                        continue;
-                    }
-                    for _ in 0..GRAPH_STRIDE {
-                        if graph.facts.drop_tables.pop_first().is_none() {
-                            break;
-                        }
-                    }
-                    if graph.facts.drop_tables.is_empty() {
-                        graph.reclaim_step = 18;
+                    if leaves.is_drained() {
+                        graph.reclaim_step += 1;
                     }
                     return Self::graph_idle(true);
                 }

@@ -461,7 +461,6 @@ pub(crate) enum StagedPeek {
 pub(crate) struct PoppedHead {
     facts: SemanticCall,
     origin: EffectOrigin,
-    position: u64,
 }
 
 /// Stuck passes at most this far apart (ns) chain into one streak;

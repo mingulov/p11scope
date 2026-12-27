@@ -68,11 +68,7 @@ impl JointStaging {
         }
         self.watchdog_tripped = true;
         while let Some(head) = self.staged.take_unproved() {
-            let bytes = head.charged_bytes();
-            let (position, native) = (head.position, head.resource_native);
-            drop(head);
-            self.release_or_pend(None, position, bytes, native);
-            self.frontier = self.frontier.max(position);
+            self.release_popped(None, head);
             self.watchdog_unsealed = self.watchdog_unsealed.saturating_add(1);
         }
         let was_joint = self.mode == FeedMode::Joint;
@@ -286,6 +282,7 @@ impl JointStaging {
     /// Charge-then-pop the staged head for budgeted disposal: grants
     /// one unit before reading. Returns `None` WITHOUT popping when
     /// the credit is exhausted (caller yields with the head retained).
+    /// A popped head is disposed history: the frontier moves past it.
     pub(crate) fn pop_head_charged(
         &mut self,
         expected: u64,
@@ -301,10 +298,11 @@ impl JointStaging {
             head.position, expected,
             "the disposal holds its head across credits"
         );
+        self.frontier = self.frontier.max(head.position);
+        self.history_disposed = self.history_disposed.saturating_add(1);
         Some(PoppedHead {
             facts: head.facts,
             origin: head.origin,
-            position: head.position,
         })
     }
 

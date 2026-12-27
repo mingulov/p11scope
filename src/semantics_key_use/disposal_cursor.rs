@@ -452,8 +452,6 @@ impl FeedDisposalCursor {
                     let Some(popped) = feed.pop_head_charged(expected, gate) else {
                         return false;
                     };
-                    feed.frontier = feed.frontier.max(popped.position);
-                    feed.history_disposed = feed.history_disposed.saturating_add(1);
                     self.pending_head = None;
                     self.head_retired = false;
                     drop(popped);
@@ -467,8 +465,6 @@ impl FeedDisposalCursor {
                     let Some(popped) = feed.pop_head_charged(expected, gate) else {
                         return false;
                     };
-                    feed.frontier = feed.frontier.max(popped.position);
-                    feed.history_disposed = feed.history_disposed.saturating_add(1);
                     self.pending_head = None;
                     drop(popped);
                     drop(self.pending_lease.take());
@@ -499,8 +495,6 @@ impl FeedDisposalCursor {
                     throwaway.observe_with_effects(&popped.facts, &popped.origin, &mut capture);
                     self.pending_effects.extend(capture.effects);
                 }
-                feed.frontier = feed.frontier.max(popped.position);
-                feed.history_disposed = feed.history_disposed.saturating_add(1);
                 self.pending_head = None;
                 // The payload drops before its lease refunds, and the
                 // lease stays retained while captured effects await

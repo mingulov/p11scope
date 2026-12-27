@@ -28,29 +28,36 @@ pub(crate) fn size_family(detail: &SizeDetail) -> Option<KeyFamily> {
 /// length-only, "RSA (non-standard length)", ...): family-implied
 /// standalone form.
 pub(crate) fn size_concise(detail: &SizeDetail) -> String {
+    size_text(size_family(detail), detail)
+}
+
+/// One size in words, after the family's name where the size does not
+/// name it itself. Wrapped material has a family only when the caller
+/// knows the wrapped key's.
+fn size_text(family: Option<KeyFamily>, detail: &SizeDetail) -> String {
+    let named = |size: String| match family {
+        Some(family) => format!("{} {size}", family_display(family)),
+        None => size,
+    };
     match detail {
         SizeDetail::Rsa {
             size_class: Some(class),
             ..
-        } => format!("RSA {class}"),
-        SizeDetail::Rsa { .. } => "RSA (non-standard length)".to_string(),
+        } => named(class.to_string()),
+        SizeDetail::Rsa { .. } => named("(non-standard length)".to_string()),
         SizeDetail::Ec {
             curve: Some(curve), ..
-        } => format!("EC {}", ec_curve_display(curve)),
+        } => named(ec_curve_display(curve).to_string()),
         SizeDetail::Ec {
             curve: None,
             octets,
-        } => format!("EC {}", ec_size_class(*octets)),
+        } => named(ec_size_class(*octets)),
         SizeDetail::Eddsa { curve, .. } => eddsa_curve_display(curve).to_string(),
-        SizeDetail::DsaClass { label, .. } => {
-            format!("DSA {}", dsa_class_display(label))
-        }
+        SizeDetail::DsaClass { label, .. } => named(dsa_class_display(label).to_string()),
         SizeDetail::PqcSet { parameter_set, .. } => pqc_set_display(parameter_set).to_string(),
         SizeDetail::WrappedMaterial {
             material_octets, ..
-        } => {
-            format!("wrapped material {material_octets} bytes")
-        }
+        } => named(format!("wrapped material {material_octets} bytes")),
     }
 }
 
@@ -265,29 +272,5 @@ pub(crate) fn same_size(a: &SizeDetail, b: &SizeDetail) -> bool {
 /// wrapped material 24 bytes"). Self-sufficient size displays (EdDSA
 /// curves, PQC sets) stand alone; every other kind names the family.
 pub(crate) fn concise_label(family: KeyFamily, detail: &SizeDetail) -> String {
-    let fam = family_display(family);
-    match detail {
-        SizeDetail::Rsa {
-            size_class: Some(class),
-            ..
-        } => format!("{fam} {class}"),
-        SizeDetail::Rsa { .. } => format!("{fam} (non-standard length)"),
-        SizeDetail::Ec {
-            curve: Some(curve), ..
-        } => format!("{fam} {}", ec_curve_display(curve)),
-        SizeDetail::Ec {
-            curve: None,
-            octets,
-        } => format!("{fam} {}", ec_size_class(*octets)),
-        SizeDetail::Eddsa { curve, .. } => eddsa_curve_display(curve).to_string(),
-        SizeDetail::DsaClass { label, .. } => {
-            format!("{fam} {}", dsa_class_display(label))
-        }
-        SizeDetail::PqcSet { parameter_set, .. } => pqc_set_display(parameter_set).to_string(),
-        SizeDetail::WrappedMaterial {
-            material_octets, ..
-        } => {
-            format!("{fam} wrapped material {material_octets} bytes")
-        }
-    }
+    size_text(Some(family), detail)
 }

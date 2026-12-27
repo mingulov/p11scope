@@ -263,6 +263,7 @@ fn is_pqc(label: &str) -> bool {
 #[test]
 fn pqc_display_label_covers_all_pqc_labels() {
     use crate::key_operation_projection::contract::METADATA_LABELS;
+    use crate::semantics_key_use::PQC_SETS;
     for label in METADATA_LABELS {
         assert_eq!(
             pqc_display_label(label).is_some(),
@@ -274,7 +275,7 @@ fn pqc_display_label_covers_all_pqc_labels() {
         .iter()
         .filter_map(|label| pqc_display_label(label))
         .collect();
-    assert_eq!(displays.len(), 18, "eighteen display names");
+    assert_eq!(displays.len(), PQC_SETS.len(), "one display name per set");
 }
 
 /// F16 residual (review item 8): spotlight segments sort by the
@@ -364,18 +365,19 @@ fn pqc_display_label_pins_all_eighteen_display_strings() {
 }
 
 /// F16 residual (review item 8): the spotlight's rank table follows
-/// the vocabulary order exactly — the eighteen PQC labels of
-/// `METADATA_LABELS` in table order rank 0..18, and nothing else
-/// ranks at all.
+/// the vocabulary order exactly. The published vocabulary holds the
+/// labels of the parameter-set table, all of them, in its order, so a
+/// set added to the table and not published (or the reverse) is seen.
 #[test]
 fn pqc_label_rank_matches_vocabulary_order() {
     use crate::key_operation_projection::contract::METADATA_LABELS;
-    let pqc: Vec<&&str> = METADATA_LABELS
-        .iter()
+    use crate::semantics_key_use::PQC_SETS;
+    let published: Vec<&str> = METADATA_LABELS
+        .into_iter()
         .filter(|label| is_pqc(label))
         .collect();
-    assert_eq!(pqc.len(), 18, "eighteen PQC labels");
-    for (rank, label) in pqc.iter().enumerate() {
+    assert_eq!(published, PQC_SETS.map(|(_, label, _)| label));
+    for (rank, label) in published.iter().enumerate() {
         assert_eq!(pqc_label_rank(label), Some(rank as u8), "{label}");
     }
     for label in ["rsa_2048", "unknown", "metadata_unknown", ""] {

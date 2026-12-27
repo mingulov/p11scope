@@ -65,31 +65,48 @@ pub(crate) fn field_index(kind: SafeAttributeKind) -> usize {
     }
 }
 
-/// F16 (7.05 PQC): the closed eighteen-value PQC parameter-set
-/// vocabulary. The `CKP_*` numbers overlap across families, so this
-/// enum — never one raw code alone — is the label identity. Fieldless
-/// (one byte), so `KeyLabel` keeps its four-byte size and the
-/// `OpMachine == 64` layout pin holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PqcCode {
-    MlDsa44,
-    MlDsa65,
-    MlDsa87,
-    MlKem512,
-    MlKem768,
-    MlKem1024,
-    SlhDsaSha2128s,
-    SlhDsaShake128s,
-    SlhDsaSha2128f,
-    SlhDsaShake128f,
-    SlhDsaSha2192s,
-    SlhDsaShake192s,
-    SlhDsaSha2192f,
-    SlhDsaShake192f,
-    SlhDsaSha2256s,
-    SlhDsaShake256s,
-    SlhDsaSha2256f,
-    SlhDsaShake256f,
+/// Declares [`PqcCode`] and [`PQC_SETS`] from one list, so a parameter set
+/// cannot have a code without a label and a display name, or stand in
+/// another order.
+macro_rules! pqc_sets {
+    ($($code:ident => $label:literal, $display:literal;)*) => {
+        /// F16 (7.05 PQC): the closed PQC parameter-set vocabulary. The
+        /// `CKP_*` numbers overlap across families, so this enum — never
+        /// one raw code alone — is the label identity. Fieldless (one
+        /// byte), so `KeyLabel` keeps its four-byte size and the
+        /// `OpMachine == 64` layout pin holds.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum PqcCode {
+            $($code),*
+        }
+
+        /// The PQC parameter sets in contract §5 table order, which is the
+        /// order of [`PqcCode`]: the code, the frozen metadata-at-use label
+        /// and the display name.
+        pub(crate) const PQC_SETS: [(PqcCode, &str, &str); [$(PqcCode::$code),*].len()] =
+            [$((PqcCode::$code, $label, $display)),*];
+    };
+}
+
+pqc_sets! {
+    MlDsa44 => "ml_dsa_44", "ML-DSA-44";
+    MlDsa65 => "ml_dsa_65", "ML-DSA-65";
+    MlDsa87 => "ml_dsa_87", "ML-DSA-87";
+    MlKem512 => "ml_kem_512", "ML-KEM-512";
+    MlKem768 => "ml_kem_768", "ML-KEM-768";
+    MlKem1024 => "ml_kem_1024", "ML-KEM-1024";
+    SlhDsaSha2128s => "slh_dsa_sha2_128s", "SLH-DSA-SHA2-128S";
+    SlhDsaShake128s => "slh_dsa_shake_128s", "SLH-DSA-SHAKE-128S";
+    SlhDsaSha2128f => "slh_dsa_sha2_128f", "SLH-DSA-SHA2-128F";
+    SlhDsaShake128f => "slh_dsa_shake_128f", "SLH-DSA-SHAKE-128F";
+    SlhDsaSha2192s => "slh_dsa_sha2_192s", "SLH-DSA-SHA2-192S";
+    SlhDsaShake192s => "slh_dsa_shake_192s", "SLH-DSA-SHAKE-192S";
+    SlhDsaSha2192f => "slh_dsa_sha2_192f", "SLH-DSA-SHA2-192F";
+    SlhDsaShake192f => "slh_dsa_shake_192f", "SLH-DSA-SHAKE-192F";
+    SlhDsaSha2256s => "slh_dsa_sha2_256s", "SLH-DSA-SHA2-256S";
+    SlhDsaShake256s => "slh_dsa_shake_256s", "SLH-DSA-SHAKE-256S";
+    SlhDsaSha2256f => "slh_dsa_sha2_256f", "SLH-DSA-SHA2-256F";
+    SlhDsaShake256f => "slh_dsa_shake_256f", "SLH-DSA-SHAKE-256F";
 }
 
 /// A combined label from established facts of the same view only,

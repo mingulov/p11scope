@@ -3,7 +3,7 @@
 //! split-from: src/semantics_key_use.rs
 
 use super::*;
-use crate::semantics_objects::PqcCode;
+pub(crate) use crate::semantics_objects::PQC_SETS;
 
 // ---------------------------------------------------------------------------
 // Key-use rows: positional receipts joined to operation transitions
@@ -95,77 +95,6 @@ pub(crate) fn role_label(role: KeyRole) -> &'static str {
     }
 }
 
-/// The PQC parameter sets in contract §5 table order, which is the order of
-/// `PqcCode`: the code, the frozen metadata-at-use label and the display name.
-pub(crate) const PQC_SETS: [(PqcCode, &str, &str); 18] = [
-    (PqcCode::MlDsa44, "ml_dsa_44", "ML-DSA-44"),
-    (PqcCode::MlDsa65, "ml_dsa_65", "ML-DSA-65"),
-    (PqcCode::MlDsa87, "ml_dsa_87", "ML-DSA-87"),
-    (PqcCode::MlKem512, "ml_kem_512", "ML-KEM-512"),
-    (PqcCode::MlKem768, "ml_kem_768", "ML-KEM-768"),
-    (PqcCode::MlKem1024, "ml_kem_1024", "ML-KEM-1024"),
-    (
-        PqcCode::SlhDsaSha2128s,
-        "slh_dsa_sha2_128s",
-        "SLH-DSA-SHA2-128S",
-    ),
-    (
-        PqcCode::SlhDsaShake128s,
-        "slh_dsa_shake_128s",
-        "SLH-DSA-SHAKE-128S",
-    ),
-    (
-        PqcCode::SlhDsaSha2128f,
-        "slh_dsa_sha2_128f",
-        "SLH-DSA-SHA2-128F",
-    ),
-    (
-        PqcCode::SlhDsaShake128f,
-        "slh_dsa_shake_128f",
-        "SLH-DSA-SHAKE-128F",
-    ),
-    (
-        PqcCode::SlhDsaSha2192s,
-        "slh_dsa_sha2_192s",
-        "SLH-DSA-SHA2-192S",
-    ),
-    (
-        PqcCode::SlhDsaShake192s,
-        "slh_dsa_shake_192s",
-        "SLH-DSA-SHAKE-192S",
-    ),
-    (
-        PqcCode::SlhDsaSha2192f,
-        "slh_dsa_sha2_192f",
-        "SLH-DSA-SHA2-192F",
-    ),
-    (
-        PqcCode::SlhDsaShake192f,
-        "slh_dsa_shake_192f",
-        "SLH-DSA-SHAKE-192F",
-    ),
-    (
-        PqcCode::SlhDsaSha2256s,
-        "slh_dsa_sha2_256s",
-        "SLH-DSA-SHA2-256S",
-    ),
-    (
-        PqcCode::SlhDsaShake256s,
-        "slh_dsa_shake_256s",
-        "SLH-DSA-SHAKE-256S",
-    ),
-    (
-        PqcCode::SlhDsaSha2256f,
-        "slh_dsa_sha2_256f",
-        "SLH-DSA-SHA2-256F",
-    ),
-    (
-        PqcCode::SlhDsaShake256f,
-        "slh_dsa_shake_256f",
-        "SLH-DSA-SHAKE-256F",
-    ),
-];
-
 /// The frozen metadata-at-use label for one established key label:
 /// shared by aggregate reservation and the projection's rows, so
 /// admission and publication cannot disagree on buckets.
@@ -233,37 +162,21 @@ pub(super) fn usable_label(receipt: &KeyReceipt) -> Option<&'static str> {
         return None;
     }
     let label = receipt.label?;
-    let required = match label {
-        KeyLabel::Aes { .. } => {
-            (1 << crate::semantics_objects::field_index(SafeAttributeKind::Class))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::KeyType))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::ValueLen))
+    // A label needs its class, its key type and the one field that sizes it,
+    // all free of conflicts.
+    let size = match label {
+        KeyLabel::Aes { .. } | KeyLabel::Hkdf { .. } | KeyLabel::GenericSecret { .. } => {
+            SafeAttributeKind::ValueLen
         }
-        KeyLabel::Rsa { .. } => {
-            (1 << crate::semantics_objects::field_index(SafeAttributeKind::Class))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::KeyType))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::ModulusBits))
-        }
-        KeyLabel::Ec { .. } => {
-            (1 << crate::semantics_objects::field_index(SafeAttributeKind::Class))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::KeyType))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::EcParams))
-        }
-        // R2 new-site: HKDF and generic-secret labels need their
-        // class, key type and value length all non-conflicting.
-        KeyLabel::Hkdf { .. } | KeyLabel::GenericSecret { .. } => {
-            (1 << crate::semantics_objects::field_index(SafeAttributeKind::Class))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::KeyType))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::ValueLen))
-        }
-        // F16 (7.05 PQC): a usable PQC label needs its class, key
-        // type and parameter set all non-conflicting.
-        KeyLabel::Pqc(..) => {
-            (1 << crate::semantics_objects::field_index(SafeAttributeKind::Class))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::KeyType))
-                | (1 << crate::semantics_objects::field_index(SafeAttributeKind::ParameterSet))
-        }
+        KeyLabel::Rsa { .. } => SafeAttributeKind::ModulusBits,
+        KeyLabel::Ec { .. } => SafeAttributeKind::EcParams,
+        KeyLabel::Pqc(..) => SafeAttributeKind::ParameterSet,
     };
+    let required = [SafeAttributeKind::Class, SafeAttributeKind::KeyType, size]
+        .into_iter()
+        .fold(0, |mask, kind| {
+            mask | (1 << crate::semantics_objects::field_index(kind))
+        });
     if receipt.metadata.conflicted & required != 0 {
         return None;
     }
@@ -300,17 +213,5 @@ pub(super) fn metadata_reason(receipt: &KeyReceipt) -> &'static str {
         "metadata_conflicting"
     } else {
         "metadata_unknown"
-    }
-}
-
-#[cfg(test)]
-mod pqc_sets_tests {
-    use super::PQC_SETS;
-
-    #[test]
-    fn pqc_sets_are_indexed_by_their_code() {
-        for (index, (code, _, _)) in PQC_SETS.iter().enumerate() {
-            assert_eq!(*code as usize, index, "{code:?}");
-        }
     }
 }

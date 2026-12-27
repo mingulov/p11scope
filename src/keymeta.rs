@@ -431,32 +431,35 @@ pub(crate) fn established_kind(label: KeyLabel) -> EstablishedKind {
         KeyLabel::GenericSecret { value_len } => {
             EstablishedKind::GenericSecret { bytes: value_len }
         }
-        KeyLabel::Pqc(code) => match code {
-            PqcCode::MlKem512 => EstablishedKind::MlKem { set: "ml_kem_512" },
-            PqcCode::MlKem768 => EstablishedKind::MlKem { set: "ml_kem_768" },
-            PqcCode::MlKem1024 => EstablishedKind::MlKem { set: "ml_kem_1024" },
-            PqcCode::MlDsa44 => EstablishedKind::MlDsa { set: "ml_dsa_44" },
-            PqcCode::MlDsa65 => EstablishedKind::MlDsa { set: "ml_dsa_65" },
-            PqcCode::MlDsa87 => EstablishedKind::MlDsa { set: "ml_dsa_87" },
-            PqcCode::SlhDsaSha2128s | PqcCode::SlhDsaShake128s => EstablishedKind::SlhDsa {
-                set: "slh_dsa_128s",
-            },
-            PqcCode::SlhDsaSha2128f | PqcCode::SlhDsaShake128f => EstablishedKind::SlhDsa {
-                set: "slh_dsa_128f",
-            },
-            PqcCode::SlhDsaSha2192s | PqcCode::SlhDsaShake192s => EstablishedKind::SlhDsa {
-                set: "slh_dsa_192s",
-            },
-            PqcCode::SlhDsaSha2192f | PqcCode::SlhDsaShake192f => EstablishedKind::SlhDsa {
-                set: "slh_dsa_192f",
-            },
-            PqcCode::SlhDsaSha2256s | PqcCode::SlhDsaShake256s => EstablishedKind::SlhDsa {
-                set: "slh_dsa_256s",
-            },
-            PqcCode::SlhDsaSha2256f | PqcCode::SlhDsaShake256f => EstablishedKind::SlhDsa {
-                set: "slh_dsa_256f",
-            },
-        },
+        KeyLabel::Pqc(code) => {
+            let label = crate::semantics_objects::PQC_SETS[code as usize].1;
+            match code {
+                PqcCode::MlKem512 | PqcCode::MlKem768 | PqcCode::MlKem1024 => {
+                    EstablishedKind::MlKem { set: label }
+                }
+                PqcCode::MlDsa44 | PqcCode::MlDsa65 | PqcCode::MlDsa87 => {
+                    EstablishedKind::MlDsa { set: label }
+                }
+                PqcCode::SlhDsaSha2128s | PqcCode::SlhDsaShake128s => EstablishedKind::SlhDsa {
+                    set: "slh_dsa_128s",
+                },
+                PqcCode::SlhDsaSha2128f | PqcCode::SlhDsaShake128f => EstablishedKind::SlhDsa {
+                    set: "slh_dsa_128f",
+                },
+                PqcCode::SlhDsaSha2192s | PqcCode::SlhDsaShake192s => EstablishedKind::SlhDsa {
+                    set: "slh_dsa_192s",
+                },
+                PqcCode::SlhDsaSha2192f | PqcCode::SlhDsaShake192f => EstablishedKind::SlhDsa {
+                    set: "slh_dsa_192f",
+                },
+                PqcCode::SlhDsaSha2256s | PqcCode::SlhDsaShake256s => EstablishedKind::SlhDsa {
+                    set: "slh_dsa_256s",
+                },
+                PqcCode::SlhDsaSha2256f | PqcCode::SlhDsaShake256f => EstablishedKind::SlhDsa {
+                    set: "slh_dsa_256f",
+                },
+            }
+        }
     }
 }
 

@@ -122,20 +122,24 @@ pub(crate) fn key_row_json(row: &KeyAggRow) -> serde_json::Value {
     })
 }
 
+fn inferred_status_label(status: crate::semantics_key_use::InferredStatus) -> &'static str {
+    use crate::semantics_key_use::InferredStatus;
+    match status {
+        InferredStatus::Inferred => "inferred",
+        InferredStatus::Unknown => "unknown",
+        InferredStatus::Conflicting => "conflicting",
+        InferredStatus::Unsupported => "unsupported",
+    }
+}
+
 /// Render one inferred family (§10.2 closed shape): status, the
 /// first value or null, supporting completions, and the pinned
 /// conflict pair plus further count when present.
 pub(crate) fn inferred_family_json(
     family: &crate::semantics_key_use::FamilyState,
 ) -> serde_json::Value {
-    use crate::semantics_key_use::InferredStatus;
     let mut rendered = serde_json::json!({
-        "status": match family.status {
-            InferredStatus::Inferred => "inferred",
-            InferredStatus::Unknown => "unknown",
-            InferredStatus::Conflicting => "conflicting",
-            InferredStatus::Unsupported => "unsupported",
-        },
+        "status": inferred_status_label(family.status),
         "value": family.value.map(crate::keymeta::family_value),
         "completions": family.completions,
     });
@@ -161,14 +165,8 @@ pub(crate) fn inferred_family_json(
 
 /// Render one inferred size (§10.2 closed shape).
 pub(crate) fn inferred_size_json(size: &crate::semantics_key_use::SizeState) -> serde_json::Value {
-    use crate::semantics_key_use::InferredStatus;
     let mut rendered = serde_json::json!({
-        "status": match size.status {
-            InferredStatus::Inferred => "inferred",
-            InferredStatus::Unknown => "unknown",
-            InferredStatus::Conflicting => "conflicting",
-            InferredStatus::Unsupported => "unsupported",
-        },
+        "status": inferred_status_label(size.status),
         "detail": size
             .detail
             .as_ref()

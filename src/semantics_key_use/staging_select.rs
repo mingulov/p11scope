@@ -294,12 +294,8 @@ impl JointStaging {
     pub(crate) fn dispose_doomed_staged_for_reseed(&mut self) -> u64 {
         let mut disposed = 0u64;
         while let Some(head) = self.staged.take_unproved() {
-            let bytes = head.charged_bytes();
-            let (position, native) = (head.position, head.resource_native);
             let function = head.facts.function.clone();
-            drop(head);
-            self.release_or_pend(None, position, bytes, native);
-            self.frontier = self.frontier.max(position);
+            self.release_popped(None, head);
             self.note_direct_reduction(&function);
             disposed = disposed.saturating_add(1);
         }
@@ -383,10 +379,7 @@ impl JointStaging {
             return None;
         }
         let head = self.staged.take_unproved()?;
-        let (position, bytes, native) = (head.position, head.charged_bytes(), head.resource_native);
-        drop(head);
-        self.release_or_pend(None, position, bytes, native);
-        self.frontier = self.frontier.max(position);
+        let position = self.release_popped(None, head);
         self.history_disposed = self.history_disposed.saturating_add(1);
         Some((position, self.backlog_head_stuck_passes))
     }

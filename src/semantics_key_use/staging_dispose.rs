@@ -59,11 +59,7 @@ impl JointStaging {
                 break;
             }
             let head = self.staged.take_unproved().expect("front verified above");
-            let bytes = head.charged_bytes();
-            let (position, native) = (head.position, head.resource_native);
-            drop(head);
-            self.release_or_pend(ledger.as_deref_mut(), position, bytes, native);
-            self.frontier = self.frontier.max(position);
+            self.release_popped(ledger.as_deref_mut(), head);
             self.history_disposed = self.history_disposed.saturating_add(1);
             disposed += 1;
         }
@@ -112,11 +108,7 @@ impl JointStaging {
                 // no seal evidence, so `internal=false` always and inner
                 // calls disposed here read `unbound`.
                 throwaway.observe_with_effects(&head.facts, &head.origin, &mut tee);
-                let bytes = head.charged_bytes();
-                let (position, native) = (head.position, head.resource_native);
-                drop(head);
-                self.release_or_pend(ledger.as_deref_mut(), position, bytes, native);
-                self.frontier = self.frontier.max(position);
+                self.release_popped(ledger.as_deref_mut(), head);
                 self.history_disposed = self.history_disposed.saturating_add(1);
                 disposed += 1;
             }
@@ -124,6 +116,22 @@ impl JointStaging {
         }
         keyuse.absorb_preserved(preserved);
         disposed
+    }
+
+    /// Take one popped head off for good: drop its payload, give its ticket
+    /// and bytes back and move the frontier past it. Returns its position.
+    /// Each caller counts it under its own reason.
+    pub(super) fn release_popped(
+        &mut self,
+        ledger: Option<&mut crate::semantics_objects::journal::StagingLedger>,
+        head: StagedCall,
+    ) -> u64 {
+        let bytes = head.charged_bytes();
+        let (position, native) = (head.position, head.resource_native);
+        drop(head);
+        self.release_or_pend(ledger, position, bytes, native);
+        self.frontier = self.frontier.max(position);
+        position
     }
 
     /// Release one popped head's ticket and bytes to the ledger when

@@ -225,6 +225,25 @@ impl AttestedSemanticLane {
         self.ring_loss.count().note_disclosed(shed);
     }
 
+    /// One read of a kernel counter, from the test script where there is
+    /// one, else from the live session; `None` when there is no counter to
+    /// read.
+    fn read_counter<T>(
+        &mut self,
+        #[cfg(test)] scripted_fails: impl FnOnce(&mut dyn LaneTestIo) -> bool,
+        #[cfg(test)] scripted: impl FnOnce(&mut dyn LaneTestIo) -> Option<T>,
+        live: impl FnOnce(&Session) -> anyhow::Result<T>,
+    ) -> Option<Result<T, ()>> {
+        #[cfg(test)]
+        if let Some(test) = self.sub.test_io.as_mut() {
+            if scripted_fails(test.as_mut()) {
+                return Some(Err(()));
+            }
+            return scripted(test.as_mut()).map(Ok);
+        }
+        Some(live(&self.live.as_ref()?.session).map_err(drop))
+    }
+
     /// Poll the EVENTS ring-loss kernel counter; `Some(delta)` when it
     /// rose since the last poll. The counter is cumulative, so a failed
     /// read only delays disclosure to the next successful poll: the
@@ -235,30 +254,15 @@ impl AttestedSemanticLane {
     /// coordinator's merged poll-and-disclose choke point instead of
     /// calling this directly, so a polled delta is never dropped.
     pub(crate) fn poll_events_ring_loss(&mut self) -> Option<u64> {
-        #[cfg(test)]
-        if let Some(test) = self.sub.test_io.as_mut() {
-            if test.events_ring_loss_fails() {
-                self.note_events_loss_unknown();
-                return None;
-            }
-            let total = test.events_ring_loss()?;
-            return self.note_ring_loss_total(total);
-        }
-        let live = self.live.as_mut()?;
-        match live.session.events_ring_loss() {
-            Ok(total) => self.note_ring_loss_total(total),
-            Err(_) => {
-                self.note_events_loss_unknown();
-                None
-            }
-        }
-    }
-
-    /// Latch unknown EVENTS loss: a counter read failed, so
-    /// events_lost may undercount until a later good read restores
-    /// the exact total. Latched, never cleared.
-    pub(super) fn note_events_loss_unknown(&mut self) {
-        self.ring_loss.read().note_unknown();
+        let read = self.read_counter(
+            #[cfg(test)]
+            |io| io.events_ring_loss_fails(),
+            #[cfg(test)]
+            |io| io.events_ring_loss(),
+            Session::events_ring_loss,
+        )?;
+        let total = self.ring_loss.read().value_of(read)?;
+        self.ring_loss.count().note_total(total)
     }
 
     /// Take the unknown-loss disclosure, once per lane: true the
@@ -266,12 +270,6 @@ impl AttestedSemanticLane {
     /// before any failure and after the gap is recorded.
     pub(crate) fn take_events_loss_unknown(&mut self) -> bool {
         self.ring_loss.read().take_unknown()
-    }
-
-    /// Fold one cumulative counter read into the lane: `Some(delta)`
-    /// on a rise above the highest value read, the next baseline.
-    pub(super) fn note_ring_loss_total(&mut self, total: u64) -> Option<u64> {
-        self.ring_loss.count().note_total(total)
     }
 
     /// Note disclosed length-stash losses (insert failures plus
@@ -286,26 +284,16 @@ impl AttestedSemanticLane {
     /// unknown-loss flag and delays disclosure to the next good
     /// read. Tests substitute the counters through [`LaneTestIo`].
     pub(crate) fn poll_length_stash_loss(&mut self) -> (Option<u64>, Option<u64>) {
-        #[cfg(test)]
-        if let Some(test) = self.sub.test_io.as_mut() {
-            if test.length_stash_loss_fails() {
-                self.length_loss.read().note_unknown();
-                return (None, None);
-            }
-            let Some((insert, mismatch)) = test.length_stash_loss() else {
-                return (None, None);
-            };
-            return self.note_length_stash_totals(insert, mismatch);
-        }
-        let Some(live) = self.live.as_mut() else {
-            return (None, None);
-        };
-        match live.session.length_stash_loss() {
-            Ok((insert, mismatch)) => self.note_length_stash_totals(insert, mismatch),
-            Err(_) => {
-                self.length_loss.read().note_unknown();
-                (None, None)
-            }
+        let read = self.read_counter(
+            #[cfg(test)]
+            |io| io.length_stash_loss_fails(),
+            #[cfg(test)]
+            |io| io.length_stash_loss(),
+            Session::length_stash_loss,
+        );
+        match read.and_then(|read| self.length_loss.read().value_of(read)) {
+            Some((insert, mismatch)) => self.length_loss.note_totals(insert, mismatch),
+            None => (None, None),
         }
     }
 
@@ -316,46 +304,30 @@ impl AttestedSemanticLane {
     /// counter's disclosure to its next good read. The machine polls
     /// insert and mismatch separately, one budgeted action each.
     pub(crate) fn poll_length_stash_insert_loss(&mut self) -> Option<u64> {
-        #[cfg(test)]
-        if let Some(test) = self.sub.test_io.as_mut() {
-            if test.length_stash_insert_loss_fails() {
-                self.length_loss.read().note_unknown();
-                return None;
-            }
-            let insert = test.length_stash_insert_loss()?;
-            return self.note_length_insert_total(insert);
-        }
-        let live = self.live.as_mut()?;
-        match live.session.length_stash_insert_failures() {
-            Ok(insert) => self.note_length_insert_total(insert),
-            Err(_) => {
-                self.length_loss.read().note_unknown();
-                None
-            }
-        }
+        let read = self.read_counter(
+            #[cfg(test)]
+            |io| io.length_stash_insert_loss_fails(),
+            #[cfg(test)]
+            |io| io.length_stash_insert_loss(),
+            Session::length_stash_insert_failures,
+        )?;
+        let insert = self.length_loss.read().value_of(read)?;
+        self.length_loss.note_insert_total(insert)
     }
 
     /// Poll the stash-mismatch kernel counter; `Some(delta)` on a
     /// rise. Mirrors [`Self::poll_length_stash_insert_loss`] on the
     /// mismatch half of the shared baseline and unknown flag.
     pub(crate) fn poll_length_stash_mismatch_loss(&mut self) -> Option<u64> {
-        #[cfg(test)]
-        if let Some(test) = self.sub.test_io.as_mut() {
-            if test.length_stash_mismatch_loss_fails() {
-                self.length_loss.read().note_unknown();
-                return None;
-            }
-            let mismatch = test.length_stash_mismatch_loss()?;
-            return self.note_length_mismatch_total(mismatch);
-        }
-        let live = self.live.as_mut()?;
-        match live.session.length_stash_mismatches() {
-            Ok(mismatch) => self.note_length_mismatch_total(mismatch),
-            Err(_) => {
-                self.length_loss.read().note_unknown();
-                None
-            }
-        }
+        let read = self.read_counter(
+            #[cfg(test)]
+            |io| io.length_stash_mismatch_loss_fails(),
+            #[cfg(test)]
+            |io| io.length_stash_mismatch_loss(),
+            Session::length_stash_mismatches,
+        )?;
+        let mismatch = self.length_loss.read().value_of(read)?;
+        self.length_loss.note_mismatch_total(mismatch)
     }
 
     /// Take the unknown-loss disclosure, once per lane (mirrors
@@ -364,39 +336,12 @@ impl AttestedSemanticLane {
         self.length_loss.read().take_unknown()
     }
 
-    /// Fold one cumulative counter read into the lane: per-counter
-    /// deltas on a rise above the highest value read of each.
-    pub(super) fn note_length_stash_totals(
-        &mut self,
-        insert: u64,
-        mismatch: u64,
-    ) -> (Option<u64>, Option<u64>) {
-        self.length_loss.note_totals(insert, mismatch)
-    }
-
-    /// Fold one insert-counter read into the lane: `Some(delta)` on
-    /// a rise. Updates only the insert half of the shared baseline;
-    /// the kernel counter only grows. A rise also waits in
-    /// [`Self::take_pending_stash_insert_delta`] for its mismatch half:
-    /// normal resume and the terminal hold take it exactly once, so
-    /// an interrupted slice never strands it.
-    pub(super) fn note_length_insert_total(&mut self, insert: u64) -> Option<u64> {
-        self.length_loss.note_insert_total(insert)
-    }
-
     /// Take the undisclosed insert-failure rise once, for disclosure
     /// beside its mismatch half. Normal resume and the terminal hold
     /// share this take: whoever discloses first gets the delta, the
     /// other sees `None`, so the rise counts exactly once.
     pub(crate) fn take_pending_stash_insert_delta(&mut self) -> Option<u64> {
         self.length_loss.take_pending_insert()
-    }
-
-    /// Fold one mismatch-counter read into the lane: `Some(delta)`
-    /// on a rise. Updates only the mismatch half of the shared
-    /// baseline.
-    pub(super) fn note_length_mismatch_total(&mut self, mismatch: u64) -> Option<u64> {
-        self.length_loss.note_mismatch_total(mismatch)
     }
 
     /// Cumulative disclosed length-stash losses (insert failures,

@@ -5,6 +5,20 @@
 use super::*;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// A loss gap of the lane belongs to no caller, module or process. The
+    /// texts are fixed, so repeat rises coalesce onto one row.
+    fn record_lane_loss_gap(&mut self, subject: &str, reason: &str) {
+        self.registry.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: subject.into(),
+            reason: reason.into(),
+            budget: None,
+            units: None,
+        });
+    }
+
     /// Disclose an EVENTS ring-loss rise: exact counts on the stop
     /// line's `lost` term and the report's event-loss account, plus
     /// one named gap. Ring loss is never folded into shed, so the
@@ -17,18 +31,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         delta: u64,
     ) {
         lane.note_events_ring_loss(delta);
-        self.registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "native capture events lost".into(),
-            reason: "the EVENTS ring was full; the kernel refused records \
+        self.record_lane_loss_gap(
+            "native capture events lost",
+            "the EVENTS ring was full; the kernel refused records \
                  before the drain could read them \
-                 (kernel reserve failures; exact count in events_lost)"
-                .into(),
-            budget: None,
-            units: None,
-        });
+                 (kernel reserve failures; exact count in events_lost)",
+        );
     }
 
     /// Poll the EVENTS ring-loss counter and disclose the outcome:
@@ -44,16 +52,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.disclose_events_ring_loss(lane, delta);
         }
         if lane.take_events_loss_unknown() {
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: "native capture events loss unknown".into(),
-                reason: "the EVENTS ring-loss counter could not be read; events_lost may undercount until a later good read restores the exact cumulative total"
-                    .into(),
-                budget: None,
-                units: None,
-            });
+            self.record_lane_loss_gap(
+            "native capture events loss unknown",
+            "the EVENTS ring-loss counter could not be read; events_lost may undercount until a later good read restores the exact cumulative total",
+        );
         }
     }
 
@@ -70,17 +72,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         mismatch: u64,
     ) {
         lane.note_length_stash_loss(insert, mismatch);
-        self.registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "key sizes lost some lengths".into(),
-            reason: "the length stash dropped retention (a full map or a \
-                 stale row; exact counts in the semantic capture summary)"
-                .into(),
-            budget: None,
-            units: None,
-        });
+        self.record_lane_loss_gap(
+            "key sizes lost some lengths",
+            "the length stash dropped retention (a full map or a \
+                 stale row; exact counts in the semantic capture summary)",
+        );
     }
 
     /// Poll the length-stash counters and disclose the outcome
@@ -119,16 +115,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.disclose_length_stash_loss(lane, insert.unwrap_or(0), mismatch.unwrap_or(0));
         }
         if lane.take_length_loss_unknown() {
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: "key sizes loss unknown".into(),
-                reason: "the length-stash counters could not be read; the summary may undercount until a later good read restores the exact cumulative totals"
-                    .into(),
-                budget: None,
-                units: None,
-            });
+            self.record_lane_loss_gap(
+            "key sizes loss unknown",
+            "the length-stash counters could not be read; the summary may undercount until a later good read restores the exact cumulative totals",
+        );
         }
     }
 }

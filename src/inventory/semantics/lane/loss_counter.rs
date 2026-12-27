@@ -43,8 +43,9 @@ owned_state! {
 }
 
 impl Undercount {
-    pub(super) fn note_unknown(&mut self) {
-        self.unknown = true;
+    /// The value of one counter read; a failed read is latched.
+    pub(super) fn value_of<T, E>(&mut self, read: Result<T, E>) -> Option<T> {
+        read.map_err(|_| self.unknown = true).ok()
     }
 
     /// True the first time a latched failure is collected for its gap.

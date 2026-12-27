@@ -100,14 +100,19 @@ impl Domains {
 
     /// Bind a new key to its image and binding; false when it exists.
     pub(super) fn insert_key(&mut self, key: JournalDomainKey) -> bool {
-        let begins_behind = self.other_libraries_settled_through(key);
-        let std::collections::btree_map::Entry::Vacant(vacant) = self.keys.edit().entry(key) else {
+        // Asked for every admitted call. An edit also when the key is known:
+        // each such call restarts the scans that watch the keys.
+        if self.keys.edit().contains_key(&key) {
             return false;
-        };
-        vacant.insert(JournalDomainState {
-            begins_behind,
-            ..JournalDomainState::default()
-        });
+        }
+        let begins_behind = self.other_libraries_settled_through(key);
+        self.keys.edit().insert(
+            key,
+            JournalDomainState {
+                begins_behind,
+                ..JournalDomainState::default()
+            },
+        );
         self.image_keys
             .edit()
             .entry((key.cookie, key.exec))

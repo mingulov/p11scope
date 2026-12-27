@@ -93,9 +93,17 @@ Since: v0.8.1 behaves the same. Fixed in: 0.8.3.
 
 In a container, a library file gets a changed copy when only its time, mode or
 owner is changed. `run` stops a program that loads such a copy until the copy is
-hooked, but for about one second at most. If the machine is too slow for that,
-or p11scope has used up its allowance for looking at programs, calls of that
-program are missing. The report says partial and names the library.
+hooked. After one second it lets the program go on without that. p11scope looks
+at this limit between two steps of its work, so on a very busy machine a program
+can be stopped for longer. With 100 programs that started at once on a changed
+copy, the longest start took 0.6 seconds.
+
+Calls of a program are missing when the machine is too slow for the limit, when
+p11scope has used up its allowance for looking at programs, or when the change
+comes in the moment in which the hooks are set. The last happens mainly on
+kernels before 6.8. The calls of a program that uses the file from before are
+missing too when p11scope cannot open the storage of the container, as from
+inside another container. The report says partial then, with the reason.
 
 Since: 0.8.2 misses all calls of every later program in this case.
 

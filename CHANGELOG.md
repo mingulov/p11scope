@@ -124,9 +124,12 @@ versioned separately and are opaque, exact dispatch keys.
   the capture ends.
 - In a container, `run` lost the calls of a later program when the library file
   had only got a new time, mode or owner since an earlier program used it. That
-  program is now stopped until the changed copy is hooked, for about a second at
-  most ([KI-59](docs/known-limitations.md#ki-59)). The copy has its own rows,
-  with `(changed copy)` after its path. 0.8.2 has this fault too.
+  program is now stopped until the changed copy is hooked, and a program that is
+  just loading the library keeps its calls when the change comes at that moment.
+  On a machine that is too busy calls can still be missing
+  ([KI-59](docs/known-limitations.md#ki-59)). The copy has its own rows, with
+  `(changed copy)` after its path in the text and `"layer": "changed_copy"` in
+  the JSON. 0.8.2 has this fault too.
 - A provider or manifest on which another program holds a write lease (a file
   served over SMB or NFS) is reported as unreadable at once, instead of holding
   p11scope until the lease is broken.

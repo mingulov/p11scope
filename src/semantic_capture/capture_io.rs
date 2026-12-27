@@ -301,6 +301,28 @@ pub(super) struct SessionIo<'a> {
     pub(super) targets: &'a [Arc<PidPin>],
 }
 
+/// The calls that the kernel could not put in the key rows; `None` when their
+/// number is not known. A halted owner refuses each call and counts none.
+/// The other refusals of an identity or of the owner table are not in the list:
+/// for a call they are in `semantic_capture_failures` or
+/// `start_insert_failures` too, and the rest are forks and library lookups.
+pub(super) fn calls_lost(evidence: &crate::metrics::KernelEvidence) -> Option<u64> {
+    if evidence.unknown_cells != 0 || evidence.control.halted() {
+        return None;
+    }
+    [
+        evidence.ring_loss,
+        evidence.start_insert_failures,
+        evidence.unmatched_returns,
+        evidence.semantic_capture_failures,
+        evidence.template_tail_failures,
+        evidence.abi_refusals,
+        evidence.nest_untracked,
+    ]
+    .into_iter()
+    .try_fold(0u64, u64::checked_add)
+}
+
 impl CaptureIo for SessionIo<'_> {
     fn domain(&self) -> Option<NativeDomainId> {
         self.session.native_domain()
@@ -340,18 +362,7 @@ impl CaptureIo for SessionIo<'_> {
         if flags & p11scope_ebpf_common::FLAG_CGROUP_FILTER != 0 {
             return None;
         }
-        let evidence = crate::metrics::kernel_evidence(self.session).ok()?;
-        [
-            evidence.ring_loss,
-            evidence.start_insert_failures,
-            evidence.unmatched_returns,
-            evidence.semantic_capture_failures,
-            evidence.template_tail_failures,
-            evidence.abi_refusals,
-            evidence.nest_untracked,
-        ]
-        .into_iter()
-        .try_fold(0u64, u64::checked_add)
+        calls_lost(&crate::metrics::kernel_evidence(self.session).ok()?)
     }
     fn raise_fault(&mut self) -> Result<u64, ()> {
         self.session.instance_maps().raise_fault().map_err(|_| ())

@@ -561,3 +561,32 @@ fn a_receipt_outlives_its_process_but_not_its_partition() {
         Err(CurrentReceiptRefusal::Partition)
     );
 }
+
+/// How many calls the key rows miss: known only when every cell was read and
+/// the kernel still counts what it refuses.
+#[test]
+fn an_unread_or_halted_counter_makes_the_lost_calls_unknown() {
+    use super::super::capture_io::calls_lost;
+    use crate::metrics::{KernelControl, KernelEvidence};
+    let counted = KernelEvidence {
+        ring_loss: 1,
+        start_insert_failures: 2,
+        semantic_capture_failures: 4,
+        // Of these, those that were calls are in the two cells above.
+        control: KernelControl {
+            identity_unavailable: 8,
+            owner_admission_failures: 16,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(calls_lost(&counted), Some(7));
+    let unread = KernelEvidence {
+        unknown_cells: 1,
+        ..counted
+    };
+    assert_eq!(calls_lost(&unread), None);
+    let mut halted = counted;
+    halted.control.owner_poison = 1;
+    assert_eq!(calls_lost(&halted), None);
+}

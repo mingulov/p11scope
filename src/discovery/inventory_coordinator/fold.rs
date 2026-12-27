@@ -363,6 +363,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             folded = Some(ctx);
             pairs = Some(work);
         }
+        let staged = self.registry.callers_with_staged_counts();
         let mut receipt = FoldReceipt::default();
         let mut credits = FOLD_CALLERS_PER_PUBLICATION;
         // Phase 3: folds with bounded credits and stop checks. Vetoed
@@ -370,6 +371,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // leave the unreached remainder carried for the next pass.
         let rest = candidates.into_iter();
         for (id, record) in rest {
+            // The next publication adds these calls to the row of the caller.
+            if staged.contains(&id) {
+                continue;
+            }
             // A sealed semantic gap still awaiting its finalizer pins
             // the row; the fold defers and the next pass retries. This
             // pure check runs before any clearing, so a deferred row

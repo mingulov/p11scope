@@ -605,6 +605,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let modules = match self.witness_modules(&row) {
             Ok(modules) => modules,
             Err(reason) => {
+                self.refuse_pair_without_provider(&PairKey::of(&row));
                 self.drop_pair_count(&row, DiagnosticReason::NotAdmitted);
                 if let Binding::Unbound(unbound) = binding {
                     self.note_preadmission(row.host_tgid, &[None], unbound, row.recorded_at_ns);

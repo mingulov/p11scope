@@ -75,6 +75,17 @@ impl PairCounts {
         );
     }
 
+    /// The caller of a counted pair, and the calls that are in its row or on
+    /// the way there.
+    pub(super) fn in_row(&self, key: &PairKey) -> Option<(CallerId, u64)> {
+        match self.pair_targets.get(key)? {
+            PairTarget::Bound { caller, staged, .. }
+            | PairTarget::Pending { caller, staged, .. } => Some((*caller, *staged)),
+            PairTarget::Suspended { caller, base, .. } => Some((*caller, *base)),
+            PairTarget::Dropped { .. } => None,
+        }
+    }
+
     /// A further waiting count of a pair that is refused already was refused
     /// too, and its gap names the calls up to `told`.
     pub(super) fn raise_refused_pair(&mut self, key: &PairKey, caller: CallerId, told: u64) {
@@ -142,6 +153,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             told_ns,
             later: None,
         });
+    }
+
+    /// The file of a counted pair belongs to no provider any more: a gap has
+    /// its calls that are in no row yet, and later those that still come.
+    pub(in crate::discovery::engine::inventory_coordinator) fn refuse_pair_without_provider(
+        &mut self,
+        key: &PairKey,
+    ) {
+        let Some((caller, in_row)) = self.pairs.in_row(key) else {
+            return;
+        };
+        let (told, told_ns) = self.pair_drop_base(key);
+        self.name_uncounted_calls(caller, in_row, told, "");
+        let who = self.with_pid(caller);
+        self.pairs.note_refused_pair(*key, who, (told, told_ns));
     }
 
     /// The caller and the pid of its process, while its record is kept.

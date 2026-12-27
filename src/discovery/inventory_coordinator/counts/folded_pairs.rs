@@ -224,15 +224,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.folded_pairs.fold_pair_drop_visits =
                 self.folded_pairs.fold_pair_drop_visits.saturating_add(1);
         }
-        let target_caller = match self.pairs.pair_targets.get(&key) {
-            Some(
-                PairTarget::Bound { caller, .. }
-                | PairTarget::Pending { caller, .. }
-                | PairTarget::Suspended { caller, .. },
-            ) => Some(*caller),
-            Some(PairTarget::Dropped { .. }) | None => None,
-        };
-        if let Some(caller) = target_caller
+        if let Some((caller, _)) = self.pairs.in_row(&key)
             && self
                 .recovery
                 .recoveries
@@ -247,13 +239,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         // Without a recovery the calls that are held and not in the row yet
         // are named here.
-        let in_row = match self.pairs.pair_targets.get(&key) {
-            Some(PairTarget::Bound { staged, .. } | PairTarget::Pending { staged, .. }) => {
-                Some(*staged)
-            }
-            Some(PairTarget::Suspended { base, .. }) => Some(*base),
-            Some(PairTarget::Dropped { .. }) | None => None,
-        };
+        let in_row = self.pairs.in_row(&key).map(|(_, in_row)| in_row);
         let held = self.pairs.pair_counts.get(&key).map(|held| held.read());
         if let (Some(in_row), Some(held)) = (in_row, held) {
             self.name_uncounted_calls(caller, in_row, held.count, "");

@@ -360,7 +360,7 @@ fn the_last_calls_of_an_ended_process_are_in_its_row() {
 #[test]
 fn a_row_waits_for_the_last_calls_only_so_long() {
     use Step::*;
-    let cases: [Case<(u64, u64, bool)>; 10] = [
+    let cases: [Case<(u64, u64, bool)>; 11] = [
         // It waits, and the counting ends meanwhile: the row stays.
         (
             &[&[Mapped, Row(3)], &[Gone], &[Fold], &[End]],
@@ -430,6 +430,11 @@ fn a_row_waits_for_the_last_calls_only_so_long() {
                 &[Count(9)],
             ],
             (9, 0, true),
+        ),
+        // A count that is not published yet goes to the row first.
+        (
+            &[&[Mapped, Row(3)], &[Gone], &[Count(9), FoldLate]],
+            (9, 0, false),
         ),
         // Without calls in question it does not wait.
         (&[&[Gone], &[Fold]], (0, 0, true)),
@@ -588,4 +593,47 @@ fn every_short_order_of_two_files_tells_each_call_once() {
         wrong[..wrong.len().min(60)].join("\n")
     );
     assert_eq!(ran, 13_356, "the orders that are possible");
+}
+
+/// The second file leaves the provider and its row is read again: the calls
+/// that come after that are in no row, so a gap has them.
+#[test]
+fn calls_of_a_file_that_left_its_provider_are_named() {
+    use Step::*;
+    let cases: [Case<(u64, u64)>; 3] = [
+        (
+            &[
+                &[TwoFiles, Mapped],
+                &[RowOnly(1)],
+                &[Row2(2), Look],
+                &[Swap],
+                &[Row2(2), Look],
+                &[Count2(6)],
+            ],
+            (3, 4),
+        ),
+        (
+            &[
+                &[TwoFiles, Mapped],
+                &[RowOnly(1)],
+                &[Row2(2), Look],
+                &[Swap, Row2(2), Look, Count2(6)],
+            ],
+            (3, 4),
+        ),
+        // The same reading brings them.
+        (
+            &[
+                &[TwoFiles, Mapped],
+                &[RowOnly(1)],
+                &[Row2(2), Look],
+                &[Swap],
+                &[Row2(6), Look],
+            ],
+            (3, 4),
+        ),
+    ];
+    for (groups, want) in cases {
+        assert_eq!(told(groups), want, "{groups:?}");
+    }
 }

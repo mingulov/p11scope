@@ -469,6 +469,18 @@ impl CallerRegistry {
         self.witness.note_contained(pending_id, later);
     }
 
+    /// Callers with calls that the next publication puts in a row or a gap.
+    pub(crate) fn callers_with_staged_counts(&self) -> HashSet<CallerId> {
+        let staged = self.intake.staged().iter();
+        staged
+            .filter_map(|mutation| match mutation {
+                Mutation::NoteCountedUse { caller, .. }
+                | Mutation::NotePendingCount { caller, .. } => Some(*caller),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Drains the last publication's pending-count placements, in apply
     /// order: one decision per staged pending count. The coordinator
     /// finalizes its pair targets from these (P3).

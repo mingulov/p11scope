@@ -763,6 +763,8 @@ unsafe impl aya::Pod for MemberFileKey {}
 unsafe impl aya::Pod for MemberStop {}
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for MemberStopConfig {}
+#[cfg(feature = "user")]
+unsafe impl aya::Pod for MemberFileAnswer {}
 
 mod event_vocabulary;
 pub use event_vocabulary::*;

@@ -70,6 +70,13 @@ struct {
     MS_TYPE(value, u64);
 } MS_COUNTS MS_SEC(".maps");
 
+struct {
+    MS_UINT(type, MS_MAP_ARRAY);
+    MS_UINT(max_entries, 1);
+    MS_TYPE(key, u32);
+    MS_TYPE(value, struct ms_answer);
+} MS_ANSWER MS_SEC(".maps");
+
 static void *(*ms_map_lookup)(void *map, const void *key) = (void *)1;
 static long (*ms_map_update)(void *map, const void *key, const void *value, u64 flags) = (void *)2;
 static long (*ms_map_delete)(void *map, const void *key) = (void *)3;
@@ -117,6 +124,22 @@ static MS_INLINE int ms_file_identity(struct vm_area_struct___p11ms *vma, struct
     return 0;
 }
 
+/* The observer mapped a page of a file it holds, to learn which identity a
+ * stop on that file would carry. */
+static MS_INLINE void ms_answer_observer(struct vm_area_struct___p11ms *vma)
+{
+    struct ms_file file = {};
+    unsigned long start = 0;
+    u32 zero = 0;
+    struct ms_answer *answer = ms_map_lookup(&MS_ANSWER, &zero);
+
+    if (!answer || ms_file_identity(vma, &file) || MS_READ(start, vma->vm_start))
+        return;
+    answer->file.dev = file.dev;
+    answer->file.ino = file.ino;
+    answer->vm_start = start;
+}
+
 MS_SEC("fentry/uprobe_mmap")
 int p11_member_map_stop(u64 *ctx)
 {
@@ -132,6 +155,10 @@ int p11_member_map_stop(u64 *ctx)
     cfg = ms_map_lookup(&MS_CFG, &zero);
     if (!cfg || !cfg->active || !vma)
         return 0;
+    if (cfg->ask_tid && cfg->ask_tid == (u32)ms_pid_tgid()) {
+        ms_answer_observer(vma);
+        return 0;
+    }
     if (MS_READ(flags, vma->vm_flags) || !(flags & MS_VM_EXEC))
         return 0;
     if (MS_READ(file, vma->vm_file) || !file)

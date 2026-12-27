@@ -549,6 +549,10 @@ impl PinnedConservativeCursor {
                 self.output_mut()?.ambiguous_keys.insert(key);
             }
         } else {
+            if self.phase == Phase::Superseded {
+                // One for each changed copy that has hooks: a few at the most.
+                self.output_mut()?.proven_copies = source.proven_copies.clone();
+            }
             self.next_phase(match self.phase {
                 Phase::Rejected => Phase::ProvenCollision,
                 Phase::ProvenCollision => Phase::Ambiguous,

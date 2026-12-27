@@ -727,11 +727,12 @@ class MemberStopMap(enum.Enum):
     """The run-tree first-map stop hook maps (crates/ebpf/native/member_stop.c):
     auxiliary, never capture state. Shapes mirror the object (pinned by the
     canary suite); flags are bpftool-observed live (MS_CFG keeps RDONLY_PROG)."""
-    CFG = ('MS_CFG', 'array', 4, 8, 1, (128,))
+    CFG = ('MS_CFG', 'array', 4, 12, 1, (128,))
     CGROUP = ('MS_CGROUP', 'cgroup_array', 4, 4, 1, (0,))
     STOPS = ('MS_STOPS', 'hash', 4, 40, 1024, (0,))
     CLEARED = ('MS_CLEARED', 'lru_hash', 16, 1, 16384, (0,))
     COUNTS = ('MS_COUNTS', 'percpu_array', 4, 8, 4, (0,))
+    ANSWER = ('MS_ANSWER', 'array', 4, 24, 1, (0,))
 
     @property
     def map_name(self):
@@ -801,9 +802,9 @@ def partition_identity_maps(rows, origin):
 def partition_member_stop_maps(rows, origin):
     """Split raw bpftool map rows into (rest, member_stop) rows.
 
-    The five run-tree hook maps are auxiliary (first-map stops), never
+    The six run-tree hook maps are auxiliary (first-map stops), never
     capture state; the origin gate keeps them out of acquisition without
-    weakening the exact capture inventory. Owned lanes carry all five
+    weakening the exact capture inventory. Owned lanes carry all six
     when the hooks start, or none when the start was refused (the
     backstop-gap path keeps the run, so absence is valid but a partial
     set is impossible); external lanes carry none (the hooks never start
@@ -836,7 +837,7 @@ def normalize_member_stop_maps(member_stop):
 
     The partition returns raw bpftool rows; dumps, receipts and the
     manifest need the strict normalized shape with the type-routed
-    oracle (dumps for the four readable maps, the kernel's own
+    oracle (dumps for the five readable maps, the kernel's own
     per-key refusal for MS_CGROUP, which has no userspace lookup).
     Empty in, empty out: external lanes and refused hook starts
     carry no hook maps.

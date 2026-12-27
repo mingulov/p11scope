@@ -175,6 +175,8 @@ int main(int argc, char **argv) {
         file,
         stamp,
         display_path: trusted[3].to_string_lossy().into_owned(),
+        changed_copy: false,
+        brought_by: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         run_learned: false,

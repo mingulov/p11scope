@@ -22,6 +22,8 @@ use std::os::unix::fs::MetadataExt as _;
 
 use self::row_opening::*;
 
+#[path = "member_stop/copy_users.rs"]
+mod copy_users;
 #[path = "member_stop/resume.rs"]
 mod resume;
 #[path = "member_stop/row_opening.rs"]
@@ -39,6 +41,10 @@ pub(crate) trait MemberStopIo {
     fn pending(&mut self) -> Result<Vec<(u32, MemberStop)>, String>;
     /// Marks a file cleared: later mappers of it never stop.
     fn clear(&mut self, file: MemberFileKey) -> Result<(), String>;
+    /// The key a stop on this file would carry: the hook reads it from a page of
+    /// the file that this process maps for the question. None when the hook gave
+    /// no answer.
+    fn kernel_file(&mut self, file: &std::fs::File) -> Option<MemberFileKey>;
     /// Deletes one pending row (before the member resumes).
     fn withdraw(&mut self, tgid: u32) -> Result<(), String>;
     /// Requested, table-full, signal-refused, identity-unread totals.
@@ -72,6 +78,9 @@ pub(crate) trait MemberStopIo {
 /// (never-stop). It is checked once per pass, so a busy observer can hold
 /// a member longer.
 pub(crate) const MEMBER_STOP_HOLD_NS: u64 = 1_000_000_000;
+/// How many known files with the numbers of the stopped one the hook is asked
+/// about: the file before the copy, as the pin sets of the capture hold it.
+const KNOWN_FILES_PER_STOP: usize = 8;
 /// How long an unsettled release yields before its rescan, so a hook
 /// call preempted on the observer's CPU can run.
 pub(crate) const MEMBER_STOP_RESCAN_DELAY: std::time::Duration =
@@ -117,6 +126,7 @@ owned_state! {
     #[derive(Default)]
     pub(crate) struct MemberStopState {
         held: BTreeMap<u32, HeldMember>,
+        copy_users: copy_users::CopyUsers,
         /// Kernel identities already cleared this capture.
         cleared: BTreeSet<MemberFileKey>,
         /// Pinned identities staged by a stop: their staging owes no
@@ -336,21 +346,23 @@ fn open_exec_row(
     pid: u32,
     row: &ExecRow,
     deadline: std::time::Instant,
+    io: &mut dyn MemberStopIo,
 ) -> Result<(std::fs::File, std::fs::Metadata), String> {
     use std::os::unix::ffi::OsStrExt as _;
     #[cfg(test)]
     if let Some(injected) = super::tests::member_stop_charge::injected_open(row.key) {
         return injected;
     }
+    let ask = &mut |file: &std::fs::File| kernel_file_within(io, file, deadline);
     if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
-        return opened_row_file(file, row, true);
+        return opened_row_file(file, row, true, ask);
     }
     let path = scopekit_procfs::maps::deleted_name(&row.path).unwrap_or(&row.path);
     let mut rooted = std::ffi::OsString::from(format!("/proc/{pid}/root"));
     rooted.push(std::ffi::OsStr::from_bytes(path));
     let file =
         std::fs::File::open(&rooted).map_err(|error| format!("opening member file: {error}"))?;
-    opened_row_file(file, row, false)
+    opened_row_file(file, row, false, ask)
 }
 
 impl Engine {
@@ -676,7 +688,7 @@ impl Engine {
                     .into_iter()
                     .partition(|row| fuse.contains(&row.maps_dev) || fuse.contains(&row.key.dev));
                 (
-                    self.prove_member_rows(&pin, &proc, rows, deadline),
+                    self.prove_member_rows(&pin, &proc, rows, deadline, io),
                     fuse_rows,
                 )
             });
@@ -735,16 +747,17 @@ impl Engine {
             files.push(key);
             let identity = candidate.stamp;
             identities.push(identity);
+            let is_copy = candidate.changed_copy;
             // The watch of the run tree can have queued it before: the program
             // is stopped all the same, so nothing of it is missed yet.
             let queued = self.learn.is_queued(identity.numbers());
-            if !queued && self.learned_is_settled(identity) {
+            if !queued && !is_copy && self.learned_is_settled(identity) {
                 continue;
             }
             if !too_late {
                 self.member_stops.note_stop_staged(identity.numbers());
             }
-            if queued {
+            if queued && !is_copy {
                 continue;
             }
             if let Some(refused) = self.learn.queue_candidate(candidate) {
@@ -773,6 +786,30 @@ impl Engine {
         true
     }
 
+    /// Whether the file of the stop is a copy that its container made since the
+    /// file before became known. It shows the numbers of that one, whose hooks
+    /// do not see it. Where the hook gives no answer it is not said to be one:
+    /// then the program waits for hooks that do not come, and the report has
+    /// that.
+    fn is_a_changed_copy(
+        &self,
+        io: &mut dyn MemberStopIo,
+        stopped: MemberFileKey,
+        file: &std::fs::File,
+        numbers: (u64, u64),
+        deadline: std::time::Instant,
+    ) -> bool {
+        if !scopekit_identity::file::probe::fd_is_on_overlayfs(file) {
+            return false;
+        }
+        let known = self.known_files(numbers);
+        !known.is_empty()
+            && known.len() <= KNOWN_FILES_PER_STOP
+            && known.iter().all(|file| {
+                kernel_file_within(io, file, deadline).is_some_and(|key| key != stopped)
+            })
+    }
+
     /// A provider mapper resumed before its probes attached: counted, and
     /// the named first-use row is filed (its first calls may be missed).
     fn note_unattached_resume(&mut self, tgid: u32) {
@@ -784,6 +821,7 @@ impl Engine {
     /// probe of a file it may use was attached (one deduped row per
     /// capture; over-reporting is the safe direction).
     fn note_first_use_gap(&mut self, tgid: u32, why: &str) {
+        self.member_stops.copy_users.ran_early();
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_FIRST_RUN_REASON,
@@ -802,6 +840,7 @@ impl Engine {
         proc: &crate::process::ProcPin<'_>,
         rows: Vec<ExecRow>,
         deadline: std::time::Instant,
+        io: &mut dyn MemberStopIo,
     ) -> (Vec<MemberFileKey>, ProviderRows, bool) {
         let mut seen = BTreeSet::new();
         let mut cleared = Vec::new();
@@ -816,9 +855,13 @@ impl Engine {
                 break;
             }
             seen.insert(row.key);
-            let Ok((file, meta)) = open_exec_row(proc, pin.pid(), &row, deadline) else {
+            let Ok((file, meta)) = open_exec_row(proc, pin.pid(), &row, deadline, io) else {
                 continue;
             };
+            let stamp = Stamp::of(&meta);
+            // Asked before the file is read, which can take the rest of the time.
+            let is_copy = row.stopping
+                && self.is_a_changed_copy(io, row.key, &file, stamp.numbers(), deadline);
             let naming = || match pin.pidfd() {
                 Ok(fd) => crate::fanotify::loader_exe_for_pidfd(fd),
                 Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
@@ -841,7 +884,6 @@ impl Engine {
                     cleared.push(row.key);
                 }
                 Ok(crate::fanotify::Proof::Provider((loader_exe, loader_unknown_reason))) => {
-                    let stamp = Stamp::of(&meta);
                     let display_path = crate::fanotify::display_path_for(&file)
                         .unwrap_or_else(|| String::from_utf8_lossy(&row.path).into_owned());
                     providers.push((
@@ -850,6 +892,8 @@ impl Engine {
                             file,
                             stamp,
                             display_path,
+                            changed_copy: is_copy,
+                            brought_by: pin.start_time().map(|start| (pin.pid(), start)),
                             loader_exe,
                             loader_unknown_reason,
                             loader_pid: None,

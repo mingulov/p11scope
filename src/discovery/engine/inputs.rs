@@ -248,7 +248,7 @@ impl CaptureInputs {
     }
 
     /// Whether this file is staged already. `any_path` ignores the spelling of
-    /// its path.
+    /// its path, but a changed copy is another file under the same key.
     pub(in crate::discovery::engine) fn is_staged(
         &self,
         input: &PrearmPinnedInput,
@@ -258,9 +258,19 @@ impl CaptureInputs {
             staged
                 .inputs
                 .iter()
-                .filter(|entry| !is_forgotten(entry))
-                .any(|entry| entry.key == input.key && (any_path || entry.path == input.path))
+                .filter(|entry| !is_forgotten(entry) && entry.key == input.key)
+                .any(|entry| {
+                    entry.path == input.path || any_path && entry.changed_copy == input.changed_copy
+                })
         })
+    }
+
+    /// Whether the file staged under this path is a changed copy.
+    pub(in crate::discovery::engine) fn is_changed_copy(&self, key: ObjectKey, path: &str) -> bool {
+        let staged = self.prearm_input.iter().flat_map(|staged| &staged.inputs);
+        staged
+            .filter(|input| input.changed_copy)
+            .any(|input| input.key == key && input.path == path)
     }
 
     /// Stages one learned file for every later process that maps it. Its pins

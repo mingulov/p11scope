@@ -703,6 +703,8 @@ fn module_only_service_learned_files_never_stages() {
             file,
             stamp,
             display_path: "/dev/null".to_string(),
+            changed_copy: false,
+            brought_by: None,
             loader_exe: None,
             loader_unknown_reason: None,
             loader_pid: None,

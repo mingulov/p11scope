@@ -669,6 +669,8 @@ impl DrainCtx<'_> {
             file,
             stamp: generation,
             display_path,
+            changed_copy: false,
+            brought_by: None,
             loader_exe,
             loader_unknown_reason,
             loader_pid: pidfd

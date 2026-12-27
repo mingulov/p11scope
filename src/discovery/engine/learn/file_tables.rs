@@ -88,8 +88,14 @@ impl Engine {
 
     /// The tables of a staged file are to be looked for in the file itself.
     pub(in crate::discovery::engine) fn search_file(&mut self, key: ObjectKey, path: &str) {
-        let known = self.learn.tables_read_from_file(key).next().is_some();
-        if known || self.learn.is_searched(key) {
+        // A changed copy is another file under the same key.
+        let is_copy = |path: &str| self.inputs.is_changed_copy(key, path);
+        let same = |of: ObjectKey, at: &str| of == key && is_copy(at) == is_copy(path);
+        let mut read = self.learn.run_learned_modules.iter();
+        let mut searched = self.learn.file_searches.iter();
+        if read.any(|it| it.is_read_from_file() && !it.tables.is_empty() && same(it.key, &it.path))
+            || searched.any(|it| same(it.key, &it.path))
+        {
             return;
         }
         self.learn.file_searches.push(WaitingFile {

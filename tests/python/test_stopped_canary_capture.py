@@ -1339,7 +1339,8 @@ def owned_case(pid, directory, case, program, provider):
                         assert member_stop == []
                         return kept, _auxiliary_rows(capture.MEMBER_STOP_MAP_SHAPES, 5000)
                     assert [row['name'] for row in member_stop] == [
-                        'MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS']
+                        'MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS',
+                        'MS_ANSWER']
                     return kept, []
                 stack.enter_context(patch.object(source, 'inventory', side_effect=mixed_inventory))
             if case == 'capture_first_watchdog':
@@ -1357,7 +1358,7 @@ def owned_case(pid, directory, case, program, provider):
                     kept, member_stop = real_inventory(group, deadline)
                     inventory_calls.append(member_stop)
                     if len(inventory_calls) == 1:
-                        assert len(member_stop) == 5
+                        assert len(member_stop) == 6
                         return kept, member_stop
                     return kept, []
                 stack.enter_context(patch.object(source, 'inventory', side_effect=changing_inventory))
@@ -1368,7 +1369,7 @@ def owned_case(pid, directory, case, program, provider):
                     kept, member_stop = real_inventory(group, deadline)
                     inventory_calls.append(member_stop)
                     if len(inventory_calls) == 1:
-                        assert len(member_stop) == 5
+                        assert len(member_stop) == 6
                         return kept, member_stop
                     extra = dict(member_stop[0], id=6000)
                     return kept, [*member_stop, extra]
@@ -1379,7 +1380,7 @@ def owned_case(pid, directory, case, program, provider):
                 def churning_inventory(group, deadline):
                     kept, member_stop = real_inventory(group, deadline)
                     inventory_calls.append(member_stop)
-                    assert len(member_stop) == 5
+                    assert len(member_stop) == 6
                     if len(inventory_calls) == 1:
                         first = [dict(row, pids=[{'pid': group.pid, 'comm': 'p11scope'}])
                                  for row in member_stop]
@@ -1420,7 +1421,7 @@ def owned_case(pid, directory, case, program, provider):
                     assert (group.fd, signal.SIGSTOP) in signals and (group.fd, signal.SIGCONT) in signals
             if case == 'capture_first_watchdog':
                 assert any(retained_states), 'watchdog was never retained'
-                assert 5 in source.inventory_ms_counts, 'hook maps never inventoried'
+                assert 6 in source.inventory_ms_counts, 'hook maps never inventoried'
             # Hook maps dump iff inventoried: five files, manifest rows
             # and receipt surfaces beside a real watchdog, none without
             # (a refused hook start manifests the capture maps only).
@@ -1430,8 +1431,8 @@ def owned_case(pid, directory, case, program, provider):
             manifest_ms = sorted(row['name'] for row in published if row['name'].startswith('MS_'))
             dumped_ms = sorted(path.name for path in
                                Path(directory).glob(f'mapdump_MS_*_{config.lane}.json'))
-            if 5 in source.inventory_ms_counts:
-                assert manifest_ms == ['MS_CFG', 'MS_CGROUP', 'MS_CLEARED',
+            if 6 in source.inventory_ms_counts:
+                assert manifest_ms == ['MS_ANSWER', 'MS_CFG', 'MS_CGROUP', 'MS_CLEARED',
                                        'MS_COUNTS', 'MS_STOPS'], manifest_ms
                 assert dumped_ms == [f'mapdump_{name}_{config.lane}.json'
                                      for name in manifest_ms], dumped_ms
@@ -1997,7 +1998,7 @@ class MemberStopPartitionTests(unittest.TestCase):
         aliased['flags'] = aliased.pop('map_flags')
         rows.append(aliased)
         _, member_stop = capture.partition_member_stop_maps(rows, 'owned')
-        self.assertEqual(len(member_stop), 5)
+        self.assertEqual(len(member_stop), 6)
         rows = [self.row(name) for name in capture.MEMBER_STOP_MAP_SHAPES if name != 'MS_STOPS']
         conflicted = self.row('MS_STOPS')
         conflicted['flags'] = 8
@@ -2033,7 +2034,7 @@ class MemberStopPartitionTests(unittest.TestCase):
         duplicate['id'] = 4242
         rows.append(duplicate)
         kept, member_stop = capture.partition_member_stop_maps(rows, 'owned')
-        self.assertEqual(len(member_stop), 5)
+        self.assertEqual(len(member_stop), 6)
         self.assertEqual(kept, [duplicate])
 
     def test_shapes_track_member_stop_object(self):
@@ -2065,12 +2066,13 @@ class MemberStopPartitionTests(unittest.TestCase):
         sizes = {'u32': 4, 'u64': 8, 'u8': 1,
                  'struct ms_cfg': static_sizeof('ms_cfg'),
                  'struct ms_file': static_sizeof('ms_file'),
+                 'struct ms_answer': static_sizeof('ms_answer'),
                  'struct ms_stop': static_sizeof('ms_stop')}
         bpf_types = {'MS_MAP_ARRAY': 'array', 'MS_MAP_CGROUP_ARRAY': 'cgroup_array',
                      'MS_MAP_HASH': 'hash', 'MS_MAP_LRU_HASH': 'lru_hash',
                      'MS_MAP_PERCPU_ARRAY': 'percpu_array'}
         blocks = source.split('MS_SEC(".maps")')
-        self.assertEqual(len(blocks), 6, 'member-stop must define exactly five maps')
+        self.assertEqual(len(blocks), 7, 'member-stop must define exactly six maps')
         seen = {}
         for block in blocks[:-1]:
             name = re.findall(r'\} (MS_\w+)$', block.strip().splitlines()[-1])
@@ -2138,11 +2140,12 @@ class MemberStopAcquisitionTests(unittest.TestCase):
         self.assertEqual([item['name'] for item in normalized],
                          list(capture.MEMBER_STOP_MAP_SHAPES))
         self.assertEqual([item['id'] for item in normalized],
-                         [5000 + index for index in range(5)])
+                         [5000 + index for index in range(6)])
         oracles = {item['name']: item['oracle'] for item in normalized}
         self.assertEqual(oracles, {
             'MS_CFG': 'dump', 'MS_CGROUP': 'refused-lookup',
-            'MS_STOPS': 'dump', 'MS_CLEARED': 'dump', 'MS_COUNTS': 'dump'})
+            'MS_STOPS': 'dump', 'MS_CLEARED': 'dump', 'MS_COUNTS': 'dump',
+            'MS_ANSWER': 'dump'})
 
     def test_normalize_empty_in_empty_out(self):
         self.assertEqual(capture.normalize_member_stop_maps([]), [])
@@ -2370,7 +2373,8 @@ class MapDumpBoundTests(unittest.TestCase):
             ("INSTANCE_CALIB", 4, 11, 40, 151),
             ("INSTANCE_COUNT", 4, 11, 80, 338),
             ("JOURNAL_MARKER_CTL", 4, 11, 16, 60),
-            ("MS_CFG", 4, 11, 8, 48),
+            ("MS_CFG", 4, 11, 12, 69),
+            ("MS_ANSWER", 4, 11, 24, 96),
             ("MS_CGROUP", 4, 11, 4, 11),
             ("MS_CLEARED", 16, 55, 1, 4),
             ("MS_STOPS", 4, 11, 40, 160),
@@ -4033,7 +4037,8 @@ class SnapshotInventoryTests(unittest.TestCase):
         self.assertEqual([argv for argv, _, _, _ in calls], [['bpftool', '-j', 'map', 'show']])
         self.assertEqual(maps, self.expected_maps(capture_rows))
         self.assertEqual([row['name'] for row in member_stop],
-                         ['MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS'])
+                         ['MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS',
+                          'MS_ANSWER'])
 
     def test_owned_inventory_strips_auxiliary_maps_from_per_id_fallback(self):
         capture_rows = self.owned_capture_rows()
@@ -4047,7 +4052,8 @@ class SnapshotInventoryTests(unittest.TestCase):
                          + [['bpftool', '-j', 'map', 'show', 'id', str(map_id)] for map_id in ids])
         self.assertEqual(maps, self.expected_maps(capture_rows))
         self.assertEqual([row['name'] for row in member_stop],
-                         ['MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS'])
+                         ['MS_CFG', 'MS_CGROUP', 'MS_STOPS', 'MS_CLEARED', 'MS_COUNTS',
+                          'MS_ANSWER'])
 
     def test_external_inventory_refuses_member_stop_maps(self):
         ms_cfg = [row for row in self.owned_aux_rows() if row['name'] == 'MS_CFG']

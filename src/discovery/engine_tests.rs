@@ -216,6 +216,8 @@ include!("engine_tests/part_170.rs");
 include!("engine_tests/part_172.rs");
 include!("engine_tests/part_177.rs");
 
+#[path = "engine_tests/changed_copy.rs"]
+mod changed_copy;
 #[path = "engine_tests/file_read_tables.rs"]
 mod file_read_tables;
 

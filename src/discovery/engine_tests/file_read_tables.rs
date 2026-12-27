@@ -53,6 +53,8 @@ fn report(engine: &mut Engine, all: &[&HalfLoadable]) {
             file,
             stamp,
             display_path: files.provider.to_string_lossy().into_owned(),
+            changed_copy: false,
+            brought_by: None,
             loader_exe: None,
             loader_unknown_reason: None,
             run_learned: false,
@@ -436,7 +438,12 @@ fn sentence(engine: &mut Engine, session: &ScriptedSession) -> Option<String> {
     crate::render::early_calls_line(&told)
 }
 
-fn stopped_at(io: &mut ScriptedMemberStops, pid: u32, library: &std::path::Path, at: u64) {
+pub(super) fn stopped_at(
+    io: &mut ScriptedMemberStops,
+    pid: u32,
+    library: &std::path::Path,
+    at: u64,
+) {
     stop_member_for_test(pid);
     let key = member_exec_key_for_test(pid, library);
     let mut row = member_stop_row(pid, library, key);
@@ -724,7 +731,12 @@ fn a_program_that_dies_as_its_library_is_hooked_leaves_the_table_owed() {
 /// A provider that exports every function. `table` is what it hands out: a
 /// table of the exported functions, one of functions that nothing names, or
 /// one that is made at run time.
-fn full_provider(dir: &std::path::Path, version: &str, more: &str, table: &str) -> PathBuf {
+pub(super) fn full_provider(
+    dir: &std::path::Path,
+    version: &str,
+    more: &str,
+    table: &str,
+) -> PathBuf {
     let names: Vec<_> = pkcs11_module::FUNCTION_LIST_FIELDS
         .iter()
         .map(|it| it.name)
@@ -895,6 +907,8 @@ fn a_library_that_a_scan_hooked_is_not_late() {
         file,
         stamp,
         display_path: files.provider.to_string_lossy().into_owned(),
+        changed_copy: false,
+        brought_by: None,
         loader_exe: None,
         loader_unknown_reason: None,
         run_learned: true,
@@ -961,7 +975,7 @@ fn a_library_that_the_watch_queued_first_is_not_late() {
     let mut session = attaching_session();
     let file = std::fs::File::open(&files.provider).unwrap();
     let path = files.provider.to_string_lossy();
-    engine.stage_learned_file(&file, &path, None, None, None, false);
+    engine.stage_learned_file(&file, &path, None, None, None, false, None);
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(engine.member_stops_held());
     for _ in 0..40 {

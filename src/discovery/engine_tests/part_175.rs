@@ -112,6 +112,8 @@ impl LearnedLoad {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
+            changed_copy: false,
+            brought_by: None,
             loader_exe: None,
             loader_unknown_reason: None,
             run_learned: false,

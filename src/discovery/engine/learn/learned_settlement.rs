@@ -31,6 +31,21 @@ impl Engine {
         }
     }
 
+    /// The files that are known under these numbers. On an overlay the copy that
+    /// a container made has the numbers of the file before.
+    pub(in crate::discovery) fn known_files(
+        &self,
+        numbers: (u64, u64),
+    ) -> Vec<std::sync::Arc<std::fs::File>> {
+        let pin_sets = self.inputs.pin_sets().chain([self.publish.pinned()]);
+        let mut files: Vec<_> = pin_sets
+            .flat_map(|pins| held_files(pins, numbers))
+            .collect();
+        files.sort_by_key(std::sync::Arc::as_ptr);
+        files.dedup_by(|one, other| std::sync::Arc::ptr_eq(one, other));
+        files
+    }
+
     /// Settled, or waiting in the staging queue.
     pub(in crate::discovery) fn learned_is_known(&mut self, stamp: Stamp) -> bool {
         self.learn.is_queued(stamp.numbers()) || self.learned_is_settled(stamp)
@@ -219,7 +234,8 @@ impl Engine {
             open,
             candidate.display_path.clone(),
             candidate.loader_pid,
-        );
+        )
+        .changed_copy(candidate.changed_copy);
         // Pin-failure retries re-prove against a fresh per-pass budget
         // instead of the capture budget: a transient race under capture
         // pressure must still recover, and the re-proof must not spend
@@ -434,6 +450,7 @@ impl Engine {
             // without this join the pieces below never resolve outside
             // the initial build. Mirrors the witness staging join.
             let committed = pinning.pins.clone();
+            self.leave_refused_copies_unknown();
             let absorbed = self.inputs.absorb_learned_pins(pinning.pins);
             attribution::note_all(&absorbed);
             for skip in absorbed {
@@ -444,6 +461,7 @@ impl Engine {
             for skip in joined {
                 self.publish.append_skip(skip);
             }
+            self.note_refused_copies_of(candidate.brought_by);
             for input in &pinning.inputs {
                 // The staged identity's key, so a later key rejection
                 // refuses the holds on it (attach impossible, never at the
@@ -663,15 +681,22 @@ impl Engine {
     }
 }
 
-/// Whether `pins` holds the file with these numbers open. Only a pin with the
-/// same inode number is asked for its device.
+/// Whether `pins` holds the file with these numbers open.
 fn holds_file(pins: &PinnedObjects, numbers: (u64, u64)) -> bool {
-    pins.pinned().any(|object| {
+    held_files(pins, numbers).next().is_some()
+}
+
+/// The open files in `pins` with these numbers. Only a pin with the same inode
+/// number is asked for its device.
+fn held_files(
+    pins: &PinnedObjects,
+    numbers: (u64, u64),
+) -> impl Iterator<Item = std::sync::Arc<std::fs::File>> {
+    pins.pinned().filter_map(move |object| {
         pins.pin_for(object.id)
-            .is_some_and(|pin| pin.parts().0 == numbers.1)
-            && pins
-                .file_for(object.id)
-                .and_then(|file| file.metadata().ok())
-                .is_some_and(|meta| Stamp::of(&meta).numbers() == numbers)
+            .filter(|pin| pin.parts().0 == numbers.1)?;
+        let file = pins.file_for(object.id)?;
+        let meta = file.metadata().ok()?;
+        (Stamp::of(&meta).numbers() == numbers).then_some(file)
     })
 }

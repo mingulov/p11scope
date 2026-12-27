@@ -242,6 +242,10 @@ impl Engine {
             }
             let (loader_exe, loader_unknown_reason) =
                 self.name_owned_learn_proof(proof, extra_views, watch_view, None);
+            let known = self.view_table.views().iter();
+            let mut known = known.chain(extra_views.iter().copied());
+            let view = watch_view.or_else(|| known.find(|view| view.id() == proof.view));
+            let brought_by = view.and_then(|view| Some((view.pid(), view.start_time()?)));
             // Fresh proofs attempt against live views: retention is
             // judged now (deferred proofs carry their defer-time
             // snapshot instead).
@@ -257,6 +261,7 @@ impl Engine {
                 loader_unknown_reason,
                 key,
                 proving_retained,
+                brought_by,
             );
         }
         self.learn.owned_learn_cursor = self
@@ -374,6 +379,7 @@ impl Engine {
     /// holds the stride credit and supplies the charged loader
     /// naming; the file resolves in the caller's pins (fresh proofs
     /// share their call's namespace).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::discovery::engine) fn stage_owned_learn_proof(
         &mut self,
         pins: &mut PinnedObjects,
@@ -382,6 +388,7 @@ impl Engine {
         loader_unknown_reason: Option<&'static str>,
         key: Option<OwnedLearnedKey>,
         proving_retained: bool,
+        brought_by: Option<(u32, u64)>,
     ) {
         self.harvest_run_learned_tables(&mut *pins, proof);
         let Some(file) = pins.file_for(proof.object) else {
@@ -403,6 +410,7 @@ impl Engine {
             loader_unknown_reason,
             key,
             proving_retained,
+            brought_by,
         );
     }
 
@@ -452,6 +460,7 @@ impl Engine {
             loader_unknown_reason,
             key,
             entry.proving_retained,
+            entry.pin.start_time().map(|start| (entry.pin.pid(), start)),
         ) {
             LearnedStageOutcome::Terminal => {}
             LearnedStageOutcome::CloneFailed => {
@@ -479,6 +488,7 @@ impl Engine {
     /// fanotify-learned file. Shared by fresh staging (held file
     /// from the caller's pins) and deferred staging (held file from
     /// the stashed proving pins).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::discovery::engine) fn stage_learned_file(
         &mut self,
         file: &std::fs::File,
@@ -487,6 +497,7 @@ impl Engine {
         loader_unknown_reason: Option<&'static str>,
         key: Option<OwnedLearnedKey>,
         proving_retained: bool,
+        brought_by: Option<(u32, u64)>,
     ) -> LearnedStageOutcome {
         #[cfg(test)]
         if self.learn.fail_learned_stage_clone_for_test {
@@ -520,6 +531,8 @@ impl Engine {
             file: held,
             stamp,
             display_path: display_path.to_owned(),
+            changed_copy: false,
+            brought_by,
             loader_exe,
             loader_pid: None,
             loader_unknown_reason,

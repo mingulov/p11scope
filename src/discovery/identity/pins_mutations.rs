@@ -472,18 +472,24 @@ impl PinnedObjects {
         // A new mode or time in a container makes a copy with the same number and
         // the same bytes. A program that loaded the library before has the old
         // file, which can also be known as the file below the container. The one
-        // that is known has the hooks, so it stays.
-        if same_key
+        // that is known has the hooks, so it stays. The copy is an object of its
+        // own when a stopped program proved that it is the one in use now, or
+        // when a scan proved that the known one is the file from before.
+        let beside = same_key
             .iter()
-            .any(|id| self.by_id[id].is_a_copy_beside(&entry))
-        {
-            skipped.push(Skipped {
-                subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
-                reason: crate::render::SECOND_COPY_REASON.into(),
+            .any(|id| self.by_id[id].is_a_copy_beside(&entry));
+        let known_is_before = !entry.pre_copy_up
+            && !self.raw_to_id.contains_key(&entry.raw)
+            && same_key.iter().any(|id| {
+                let known = &self.by_id[id];
+                known.pre_copy_up && known.is_a_copy_beside(&entry)
             });
+        let proven_copy = known_is_before || self.proven_copies.contains(&entry.raw);
+        if beside && !proven_copy {
+            skipped.push(refused_copy_row(&entry));
             return None;
         }
-        if !same_key.is_empty() {
+        if !same_key.is_empty() && !beside {
             let rewritten =
                 matches!(same_key[..], [kept] if self.by_id[&kept].was_rewritten_as(&entry));
             if let Some(id) =

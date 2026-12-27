@@ -176,6 +176,7 @@ impl Engine {
         let _ = io.withdraw(tgid);
         self.member_stops.stats.forced_resumes =
             self.member_stops.stats.forced_resumes.saturating_add(1);
+        self.member_stops.copy_users.ran_early();
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_FIRST_RUN_REASON,
@@ -428,6 +429,7 @@ impl Engine {
                 continue;
             }
             if attached {
+                self.note_kept_until_hooked(&member.pin, &member.providers);
                 self.member_stops.stats.attached_resumes =
                     self.member_stops.stats.attached_resumes.saturating_add(1);
             } else if refused {
@@ -591,6 +593,7 @@ impl Engine {
                 self.note_early_use(&held.providers, session);
             }
             if attached {
+                self.note_kept_until_hooked(&held.pin, &held.providers);
                 self.member_stops.stats.attached_resumes =
                     self.member_stops.stats.attached_resumes.saturating_add(1);
             } else if refused {
@@ -598,6 +601,7 @@ impl Engine {
                 // says its calls (from this member on) may be missed.
                 self.member_stops.stats.refused_resumes =
                     self.member_stops.stats.refused_resumes.saturating_add(1);
+                self.member_stops.copy_users.ran_early();
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     crate::render::LEARNED_FIRST_RUN_REASON,
@@ -609,6 +613,7 @@ impl Engine {
                 self.note_unattached_resume(tgid);
             }
         }
+        self.settle_copy_row();
     }
 
     /// Stops the kernel refused (table full, signal refused, identity

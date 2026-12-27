@@ -16,6 +16,8 @@ fn a_used_up_allowance_does_not_refuse_a_learned_file_for_good() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
+        changed_copy: false,
+        brought_by: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         run_learned: false,

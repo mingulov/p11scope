@@ -49,7 +49,7 @@ const HOMES: &[Home] = homes! {
     "src/attach/inventory/activation": "INFO" "INFO_EVIDENCE" "INFO_KIND" "INFO_LIVE" "INFO_START" "USAGE_EVIDENCE";
     "src/attach/inventory/callers": "CALLER_EVIDENCE" "CALLER_USE" "ENDPOINT_OBJECT";
     "src/attach/load/identity_maps": "ROOT_AFFILIATION";
-    "src/attach/member_stop": "MS_CFG" "MS_CGROUP" "MS_CLEARED" "MS_COUNTS" "MS_STOPS";
+    "src/attach/member_stop": "MS_ANSWER" "MS_CFG" "MS_CGROUP" "MS_CLEARED" "MS_COUNTS" "MS_STOPS";
     "src/attach/object_stop": "EVIDENCE_START" "JOURNAL_START";
     "src/attach/prearm_witness": "PW_CALIB" "PW_CFG" "PW_STATE" "PW_WATCHED";
     "src/attach/probes_single": "SLOT_OBJECT";

@@ -186,14 +186,14 @@ OBJECT_COMPLETION_LANES = {"object-lp64", "object-ia32"}
 OWNED_METRICS_LANES = {"owned-default-metrics", "owned-feature-metrics"}
 
 #: The run-tree first-map stop hook maps (crates/ebpf/native/member_stop.c):
-#: auxiliary, never capture state. Owned lanes dump and scan all five when
+#: auxiliary, never capture state. Owned lanes dump and scan all six when
 #: the hooks start, or none when the start was refused; the producer's
 #: partition table (capture-stopped-canary.py MemberStopMap) pins their
 #: fixed small shapes, and the self-test below refuses any drift between
 #: the two tables. Never an exclusion: every named map is a scanned
 #: surface in its own right.
 MEMBER_STOP_MAP_NAMES = frozenset({
-    "MS_CFG", "MS_CGROUP", "MS_STOPS", "MS_CLEARED", "MS_COUNTS",
+    "MS_CFG", "MS_CGROUP", "MS_STOPS", "MS_CLEARED", "MS_COUNTS", "MS_ANSWER",
 })
 
 
@@ -3582,7 +3582,7 @@ def main(argv=None):
             write_surfaces(owned)
             for label, mutate in (
                 # A partial hook set is an inventory mismatch, like any
-                # other: the owned lane carries all five or none.
+                # other: the owned lane carries all six or none.
                 ("hook maps partial", lambda m: m.pop(
                     [i["name"] for i in m].index("MS_STOPS"))),
                 # A hook row whose dump never landed is an unscanned map.

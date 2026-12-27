@@ -603,10 +603,65 @@ struct Seen {
     /// Those that no pass has taken yet. No object was lost with them, so they
     /// are not among the rows of [`PinnedObjects::absorb`].
     untold: Rows,
+    /// The copies that got no object and that nobody asked about yet.
+    refused_copies: Vec<RefusedCopy>,
+    /// The file that is being taken is such a copy.
+    refused_now: bool,
     /// The operator chose an identity backend that loads no BPF.
     must_not_ask: bool,
     #[cfg(test)]
     script: Option<ScriptedAnswer>,
+}
+
+/// More refusals than this at once are not told apart.
+const REFUSED_COPIES: usize = 64;
+
+/// A copy that got no object beside the file before: its device and inode, and
+/// the views whose programs have it. None are named when that is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefusedCopy {
+    pub(crate) numbers: (u64, u64),
+    pub(crate) views: Vec<ProcessViewId>,
+}
+
+pub(crate) fn second_copy_row() -> Skipped {
+    Skipped {
+        subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
+        reason: crate::render::SECOND_COPY_REASON.into(),
+    }
+}
+
+/// The row for a changed copy that gets no object of its own.
+pub(super) fn refused_copy_row(copy: &Entry) -> Skipped {
+    let refused = RefusedCopy {
+        numbers: (copy.fd_dev, copy.pin.parts().0),
+        views: Vec::new(),
+    };
+    with_seen(|seen| {
+        seen.refused_now = true;
+        if seen.refused_copies.len() <= REFUSED_COPIES {
+            seen.refused_copies.push(refused);
+        }
+    });
+    second_copy_row()
+}
+
+/// Names the views of the file that was just not taken, if it is such a copy.
+pub(super) fn refused_copy_is_used_by(views: Vec<ProcessViewId>) {
+    with_seen(|seen| {
+        if std::mem::take(&mut seen.refused_now)
+            && let Some(last) = seen.refused_copies.last_mut()
+        {
+            last.views = views;
+        }
+    });
+}
+
+/// The copies refused since the last call; `None` when they were too many. The
+/// numbers of views are given again, so they are to be resolved at once.
+pub(crate) fn take_refused_copies() -> Option<Vec<RefusedCopy>> {
+    let refused = with_seen(|seen| std::mem::take(&mut seen.refused_copies));
+    (refused.len() <= REFUSED_COPIES).then_some(refused)
 }
 
 /// From now on files that may be one stay apart, and a row says so.

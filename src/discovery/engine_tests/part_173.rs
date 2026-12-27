@@ -176,6 +176,8 @@ fn a_rewrite_that_file_learning_sees_first_is_counted_again_too() {
             file,
             stamp: scopekit_identity::Stamp::of(&facts),
             display_path: library.to_string_lossy().into_owned(),
+            changed_copy: false,
+            brought_by: None,
             loader_exe: None,
             loader_unknown_reason: None,
             run_learned: false,

@@ -426,11 +426,23 @@ pub struct MemberFileKey {
 
 /// The member-stop object's one config row: `active` gates every stop;
 /// `exempt_tgid` is the owned child, whose own pause chain owns it.
+/// `ask_tid` is the observer's thread while it asks for a [`MemberFileAnswer`],
+/// else 0.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct MemberStopConfig {
     pub active: u32,
     pub exempt_tgid: u32,
+    pub ask_tid: u32,
+}
+
+/// The key a stop on a file would carry, as the hook read it when the observer
+/// mapped that file at `vm_start`. All zero while nothing was answered.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct MemberFileAnswer {
+    pub file: MemberFileKey,
+    pub vm_start: u64,
 }
 
 /// One pending member stop: the file whose mapping requested it, the

@@ -13,6 +13,7 @@ impl PinnedObjects {
             raw_to_id: RawToId::default(),
             rejected_keys: BTreeSet::new(),
             superseded_keys: BTreeSet::new(),
+            proven_copies: BTreeSet::new(),
             refused_keys: BTreeSet::new(),
             proven_collision_keys: BTreeSet::new(),
             rewritten: BTreeMap::new(),
@@ -185,6 +186,7 @@ impl PinnedObjects {
         // Incoming proofs never transfer: the strict bind proves them
         // again here. This set's own proofs are untouched.
         drop(other.proven_targets);
+        self.proven_copies.extend(other.proven_copies);
         let other_raw_ownership = other.raw_ownership;
         let mut entries = other.by_id;
         let mut raws: BTreeMap<PinnedObjectId, Vec<RawObjectInstance>> = BTreeMap::new();
@@ -201,6 +203,16 @@ impl PinnedObjects {
             let raw = instances.remove(0);
             entry.raw = raw.clone();
             let id = self.insert_entry_with_aliases(entry, incoming_scan_only, &mut skipped);
+            if id.is_none() {
+                let has_it = |raws: &ScanCustody| {
+                    raws.contains(&raw) || instances.iter().any(|raw| raws.contains(raw))
+                };
+                let views = other_raw_ownership.iter();
+                let views = views
+                    .filter(|(_, raws)| has_it(raws))
+                    .map(|(view, _)| *view);
+                super::one_kernel_file::refused_copy_is_used_by(views.collect());
+            }
             if let Some(id) = id {
                 id_map.insert(old_id, id);
                 for raw in instances {

@@ -558,7 +558,7 @@ fn ending_scan_that_set_a_capture_stop_excuses_nothing() {
 /// rows the test places, and everything the service cleared, withdrew
 /// or deactivated.
 #[derive(Default)]
-struct ScriptedMemberStops {
+pub(super) struct ScriptedMemberStops {
     rows: BTreeMap<u32, p11scope_ebpf_common::MemberStop>,
     cleared: BTreeSet<p11scope_ebpf_common::MemberFileKey>,
     withdrawn: Vec<u32>,
@@ -577,7 +577,7 @@ struct ScriptedMemberStops {
     /// identity unread).
     counters: [u64; 4],
     /// Ordered log of deactivate, quiesce, pending and counters calls.
-    calls: Vec<&'static str>,
+    pub(super) calls: Vec<&'static str>,
     /// A scripted unproven grace period (`nohz_full`, one CPU).
     no_grace: bool,
     /// Rows an in-flight hook invocation inserts only after the first
@@ -585,6 +585,8 @@ struct ScriptedMemberStops {
     late_rows: BTreeMap<u32, p11scope_ebpf_common::MemberStop>,
     /// A scripted deactivation failure (the hook may still be active).
     fail_deactivate: bool,
+    /// The hook's answer for every file.
+    pub(super) kernel_file: Option<p11scope_ebpf_common::MemberFileKey>,
 }
 
 impl MemberStopIo for ScriptedMemberStops {
@@ -606,6 +608,13 @@ impl MemberStopIo for ScriptedMemberStops {
     fn clear(&mut self, file: p11scope_ebpf_common::MemberFileKey) -> Result<(), String> {
         self.cleared.insert(file);
         Ok(())
+    }
+    fn kernel_file(
+        &mut self,
+        _: &std::fs::File,
+    ) -> Option<p11scope_ebpf_common::MemberFileKey> {
+        self.calls.push("kernel file");
+        self.kernel_file
     }
     fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
         self.rows.remove(&tgid);

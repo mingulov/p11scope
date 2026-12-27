@@ -197,6 +197,19 @@ pub(super) fn with_stopping_row(
     rows
 }
 
+/// The kernel's key of an opened file, or none when the member's time is over:
+/// a question to the kernel must not keep it stopped any longer.
+pub(super) fn kernel_file_within(
+    io: &mut dyn MemberStopIo,
+    file: &std::fs::File,
+    deadline: std::time::Instant,
+) -> Option<MemberFileKey> {
+    if crate::clock::now() >= deadline {
+        return None;
+    }
+    io.kernel_file(file)
+}
+
 /// Accepts an opened file only when its inode number is the one the
 /// maps snapshot printed. Another thread of the stopped member may remap
 /// the range between the snapshot and the open, and a path may name a
@@ -205,6 +218,10 @@ pub(super) fn with_stopping_row(
 /// the hook keyed. The stopping row must open the kernel row's inode
 /// itself (the VMA's own file is the stopped one); by path, also the
 /// inode maps printed.
+/// On an overlay the numbers do not settle the stopping row. A file that was
+/// changed in a container keeps showing the number of the file it was copied
+/// from, while the hook read the one of the copy. So `ask` gets the kernel's own
+/// key of the opened file, and only the key of the stop will do.
 /// Through `map_files` the VMA's own file was opened, so inode numbers
 /// are enough. A path can lead to a file of another file system with the
 /// same number: there the row must mean the opened file, device and all.
@@ -212,6 +229,7 @@ pub(super) fn opened_row_file(
     file: std::fs::File,
     row: &ExecRow,
     through_map_files: bool,
+    ask: &mut dyn FnMut(&std::fs::File) -> Option<MemberFileKey>,
 ) -> Result<(std::fs::File, std::fs::Metadata), String> {
     let meta = file
         .metadata()
@@ -220,23 +238,29 @@ pub(super) fn opened_row_file(
     let accepted = if row.stopping {
         // By path, the file maps printed: the stopped one only when
         // that is the kernel row's inode too.
-        ino == row.key.ino && (through_map_files || ino == row.maps_ino)
+        let by_numbers = ino == row.key.ino
+            && (through_map_files || ino == row.maps_ino && is_the_rows(&file, row));
+        by_numbers && !scopekit_identity::file::probe::fd_is_on_overlayfs(&file)
+            || ask(&file) == Some(row.key)
+    } else if through_map_files {
+        // Before Linux 6.8 maps prints the numbers of the file below an overlay.
+        ino == row.maps_ino || ino == row.key.ino || is_the_rows(&file, row)
     } else {
-        ino == row.maps_ino || (through_map_files && ino == row.key.ino)
+        ino == row.maps_ino && is_the_rows(&file, row)
     };
-    if accepted && (through_map_files || path_opened_is_the_rows(&file, row)) {
+    if accepted {
         Ok((file, meta))
     } else {
         Err("the opened member file is no longer the mapped inode".into())
     }
 }
 
-/// Whether the maps row's device and inode mean this file, which was opened by
-/// its path (see [`scopekit_identity::file::rows::row_means`]). Where rows show
+/// Whether the maps row's device and inode mean this file (see
+/// [`scopekit_identity::file::rows::row_means`]). Where rows show
 /// other numbers than `fstat`, one page is mapped to see them. That has its own
 /// bounds and draws nothing on the capture's budget: a spent budget must not
 /// refuse the file that was stopped.
-fn path_opened_is_the_rows(file: &std::fs::File, row: &ExecRow) -> bool {
+fn is_the_rows(file: &std::fs::File, row: &ExecRow) -> bool {
     let row = ObjectKey {
         device: KernelDev::from_word(row.maps_dev).decode(),
         inode: row.maps_ino,

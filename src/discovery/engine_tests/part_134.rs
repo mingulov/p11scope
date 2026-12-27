@@ -31,7 +31,7 @@ fn member_exec_key_for_test(
     let wanted = path.to_string_lossy();
     for line in maps.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() >= 6 && fields[1].contains('x') && fields[5] == wanted {
+        if fields.len() >= 6 && fields[1].contains('x') && line.ends_with(&format!(" {wanted}")) {
             let (major, minor) = fields[3].split_once(':').unwrap();
             let major = u64::from_str_radix(major, 16).unwrap();
             let minor = u64::from_str_radix(minor, 16).unwrap();
@@ -50,7 +50,7 @@ fn member_exec_range_for_test(pid: u32, path: &std::path::Path) -> (u64, u64) {
     let wanted = path.to_string_lossy();
     for line in maps.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() >= 6 && fields[1].contains('x') && fields[5] == wanted {
+        if fields.len() >= 6 && fields[1].contains('x') && line.ends_with(&format!(" {wanted}")) {
             let (start, end) = fields[0].split_once('-').unwrap();
             return (
                 u64::from_str_radix(start, 16).unwrap(),
@@ -695,6 +695,8 @@ fn member_stop_refused_provider_is_no_attached_resume() {
                 file: std::fs::File::open("/dev/null").unwrap(),
                 stamp: scopekit_identity::Stamp::joined(u64::MAX, scopekit_identity::file::change::Pin::from_parts(index, 0, (0, 0))),
                 display_path: format!("/filler-{index}"),
+                changed_copy: false,
+                brought_by: None,
                 loader_exe: None,
                 loader_unknown_reason: None,
                 run_learned: true,
@@ -785,6 +787,8 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
+        changed_copy: false,
+        brought_by: None,
         loader_exe: None,
         loader_unknown_reason: None,
         loader_pid: None,

@@ -49,12 +49,15 @@ typedef unsigned char u8;
 #define MS_SIGSTOP 19U
 
 /* MS_CFG value (ARRAY 1, userspace writer): `active` gates every stop,
- * `exempt_tgid` is the owned child, whose own pause chain owns it. */
+ * `exempt_tgid` is the owned child, whose own pause chain owns it.
+ * `ask_tid` is the observer's own thread while it asks which identity the
+ * hook reads for a file (MS_ANSWER), else 0. */
 struct ms_cfg {
     u32 active;
     u32 exempt_tgid;
+    u32 ask_tid;
 };
-_Static_assert(sizeof(struct ms_cfg) == 8, "config ABI");
+_Static_assert(sizeof(struct ms_cfg) == 12, "config ABI");
 
 /* Kernel file identity: raw superblock s_dev and i_ino. */
 struct ms_file {
@@ -62,6 +65,14 @@ struct ms_file {
     u64 ino;
 };
 _Static_assert(sizeof(struct ms_file) == 16, "file key ABI");
+
+/* MS_ANSWER value (ARRAY 1): the identity of the file that thread `ask_tid`
+ * mapped at `vm_start`. All zero while nothing was answered. */
+struct ms_answer {
+    struct ms_file file;
+    u64 vm_start;
+};
+_Static_assert(sizeof(struct ms_answer) == 24, "answer ABI");
 
 /* MS_STOPS value: the file whose mapping requested the stop, the
  * monotonic time of the request and the new mapping's exact range. */

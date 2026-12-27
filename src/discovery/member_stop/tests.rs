@@ -24,6 +24,74 @@ fn own_program_row() -> (u64, u64) {
     (row.maps_dev, row.maps_ino)
 }
 
+/// Whether the file is taken for the row's when the hook gives no answer.
+fn by_numbers(file: std::fs::File, row: &ExecRow, through_map_files: bool) -> Result<(), String> {
+    opened_row_file(file, row, through_map_files, &mut |_| None).map(|_| ())
+}
+
+/// A library that was only touched in a container: the hook read the number of
+/// the copy, and maps and the opened file show the one of the file it was made
+/// from. Only the key of the stop will do, not that of a file that another
+/// thread mapped there since.
+#[test]
+fn a_touched_copy_is_the_stopped_file_when_the_hook_reads_the_same_key() {
+    let open = || std::fs::File::open("/proc/self/exe").unwrap();
+    let (maps_dev, maps_ino) = own_program_row();
+    let key = |dev, ino| MemberFileKey { dev, ino };
+    let stopped = key(maps_dev + 1, maps_ino + 7);
+    let row = ExecRow {
+        start: 0x1000,
+        end: 0x2000,
+        key: stopped,
+        maps_ino,
+        maps_dev,
+        stopping: true,
+        path: b"/x".to_vec(),
+    };
+    for through_map_files in [true, false] {
+        for (answer, taken) in [
+            (Some(stopped), true),
+            (Some(key(stopped.dev, stopped.ino + 1)), false),
+            (Some(key(stopped.dev + 1, stopped.ino)), false),
+            (Some(key(maps_dev, maps_ino)), false),
+            (None, false),
+        ] {
+            let mut asked = 0;
+            let opened = opened_row_file(open(), &row, through_map_files, &mut |file| {
+                assert_eq!(file.metadata().unwrap().ino(), maps_ino);
+                asked += 1;
+                answer
+            });
+            assert_eq!(opened.is_ok(), taken, "{answer:?}");
+            assert_eq!(asked, 1);
+        }
+    }
+    // Only the stopped mapping has a key to compare with.
+    let neighbor = ExecRow {
+        stopping: false,
+        maps_ino: maps_ino + 7,
+        ..row
+    };
+    let opened = opened_row_file(open(), &neighbor, true, &mut |_| panic!("asked"));
+    assert!(opened.is_err());
+}
+
+/// The program is stopped while the kernel is asked, so there is no question
+/// after its time.
+#[test]
+fn the_hook_is_not_asked_after_the_time_of_the_stopped_program() {
+    let key = MemberFileKey { dev: 1, ino: 2 };
+    let mut io = super::super::tests::ScriptedMemberStops::default();
+    io.kernel_file = Some(key);
+    let file = std::fs::File::open("/proc/self/exe").unwrap();
+    let now = crate::clock::now();
+    assert_eq!(kernel_file_within(&mut io, &file, now), None);
+    assert_eq!(io.calls, Vec::<&str>::new());
+    let later = now + std::time::Duration::from_secs(60);
+    assert_eq!(kernel_file_within(&mut io, &file, later), Some(key));
+    assert_eq!(io.calls, ["kernel file"]);
+}
+
 /// Opened by path, the file can be one of another file system that has the
 /// same inode number. `map_files` opens the mapping's own file.
 #[test]
@@ -39,9 +107,9 @@ fn a_path_opened_file_of_another_device_is_refused() {
         stopping: false,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row_file(open(), &row(dev), false).is_ok());
-    assert!(opened_row_file(open(), &row(dev + 1), false).is_err());
-    assert!(opened_row_file(open(), &row(dev + 1), true).is_ok());
+    assert!(by_numbers(open(), &row(dev), false).is_ok());
+    assert!(by_numbers(open(), &row(dev + 1), false).is_err());
+    assert!(by_numbers(open(), &row(dev + 1), true).is_ok());
 }
 
 #[test]
@@ -325,12 +393,12 @@ fn a_path_opened_stopping_row_needs_the_stopped_inode() {
         stopping: true,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row_file(open(), &row, false).is_err());
+    assert!(by_numbers(open(), &row, false).is_err());
     let same = ExecRow {
         key: MemberFileKey { dev: 1, ino },
         ..row
     };
-    assert!(opened_row_file(open(), &same, false).is_ok());
+    assert!(by_numbers(open(), &same, false).is_ok());
 }
 
 /// The stopping row is the kernel's exact mapping: another range at
@@ -395,12 +463,12 @@ fn a_stopping_row_opened_through_map_files_must_be_the_stopped_inode() {
         stopping: true,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row_file(open(), &row, true).is_err());
+    assert!(by_numbers(open(), &row, true).is_err());
     let exact = ExecRow {
         key: MemberFileKey { dev: 1, ino },
         ..row
     };
-    assert!(opened_row_file(open(), &exact, true).is_ok());
+    assert!(by_numbers(open(), &exact, true).is_ok());
 }
 
 #[test]
@@ -490,13 +558,13 @@ fn an_opened_file_must_be_the_mapped_inode() {
         stopping: false,
         path: b"/x".to_vec(),
     };
-    assert!(opened_row_file(open(), &row(ino, ino), true).is_ok());
-    assert!(opened_row_file(open(), &row(ino, ino), false).is_ok());
-    assert!(opened_row_file(open(), &row(ino + 1, ino + 1), true).is_err());
-    assert!(opened_row_file(open(), &row(ino + 1, ino + 1), false).is_err());
+    assert!(by_numbers(open(), &row(ino, ino), true).is_ok());
+    assert!(by_numbers(open(), &row(ino, ino), false).is_ok());
+    assert!(by_numbers(open(), &row(ino + 1, ino + 1), true).is_err());
+    assert!(by_numbers(open(), &row(ino + 1, ino + 1), false).is_err());
     // The kernel key's inode is the backing file's: map_files only.
-    assert!(opened_row_file(open(), &row(ino + 1, ino), true).is_ok());
-    assert!(opened_row_file(open(), &row(ino + 1, ino), false).is_err());
+    assert!(by_numbers(open(), &row(ino + 1, ino), true).is_ok());
+    assert!(by_numbers(open(), &row(ino + 1, ino), false).is_err());
 }
 
 #[test]

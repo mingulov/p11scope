@@ -12,6 +12,8 @@ fn learn_through_the_drain(engine: &mut Engine, library: &Path) {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
+            changed_copy: false,
+            brought_by: None,
             loader_exe: None,
             loader_unknown_reason: None,
             loader_pid: None,

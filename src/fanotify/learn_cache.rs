@@ -17,6 +17,11 @@ pub(crate) struct LearnedCandidate {
     /// Readlink of the event fd at first sight: display spelling only,
     /// never opened, never identity.
     pub(crate) display_path: String,
+    /// The kernel said at a stop that this is a copy its container made of a
+    /// file known by the same numbers.
+    pub(crate) changed_copy: bool,
+    /// The process whose stop or scan brought the file, with its start time.
+    pub(crate) brought_by: Option<(u32, u64)>,
     /// `/proc/<loader>/exe` at first sight, or the finite reason below.
     pub(crate) loader_exe: Option<String>,
     pub(crate) loader_unknown_reason: Option<&'static str>,

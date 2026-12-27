@@ -19,8 +19,8 @@ use std::fs::File;
 use anyhow::{Context as _, Result, anyhow};
 use aya::maps::{Array, CgroupArray, HashMap, MapError, PerCpuArray};
 use p11scope_ebpf_common::{
-    MEMBER_CLEARED_ENTRIES, MEMBER_STOP_COUNTERS, MEMBER_STOP_ENTRIES, MemberFileKey, MemberStop,
-    MemberStopConfig,
+    MEMBER_CLEARED_ENTRIES, MEMBER_STOP_COUNTERS, MEMBER_STOP_ENTRIES, MemberFileAnswer,
+    MemberFileKey, MemberStop, MemberStopConfig,
 };
 
 use crate::discovery::engine::MemberStopIo;
@@ -122,7 +122,7 @@ impl MemberStopHooks {
                 .set(0, cgroup.try_clone().context("cloning the run cgroup")?, 0)
                 .context("publishing the run cgroup")?;
         }
-        write_config(&mut ebpf, false, owned_tgid)?;
+        write_config(&mut ebpf, false, owned_tgid, 0)?;
         let link = {
             let program: &mut aya::programs::FEntry = ebpf
                 .program_mut(MEMBER_STOP_PROGRAM)
@@ -146,7 +146,7 @@ impl MemberStopHooks {
             watchdog::Watchdog::start(launcher, &hooks.tree, owned_tgid)
                 .map_err(|error| anyhow!(error))?,
         );
-        write_config(&mut hooks.ebpf, true, owned_tgid)?;
+        write_config(&mut hooks.ebpf, true, owned_tgid, 0)?;
         Ok(hooks)
     }
 }
@@ -229,12 +229,18 @@ pub(crate) fn rcu_grace_period() -> bool {
     unsafe { libc::syscall(libc::SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0) == 0 }
 }
 
-fn write_config(ebpf: &mut crate::bpf_maps::Ebpf, active: bool, exempt_tgid: u32) -> Result<()> {
+fn write_config(
+    ebpf: &mut crate::bpf_maps::Ebpf,
+    active: bool,
+    exempt_tgid: u32,
+    ask_tid: u32,
+) -> Result<()> {
     let mut config: Array<_, MemberStopConfig> =
         Array::try_from(ebpf.map_mut(map_key!("MS_CFG")).context("MS_CFG map")?)?;
     let row = MemberStopConfig {
         active: u32::from(active),
         exempt_tgid,
+        ask_tid,
     };
     config.set(0, row, 0).context("publishing MS_CFG")?;
     if config.get(&0, 0).context("reading back MS_CFG")? != row {
@@ -247,11 +253,12 @@ fn write_config(ebpf: &mut crate::bpf_maps::Ebpf, active: bool, exempt_tgid: u32
 /// to start instead of silently disagreeing with the engine.
 fn validate_shapes(ebpf: &crate::bpf_maps::Ebpf) -> Result<()> {
     use crate::bpf_maps::Variant;
-    let checks: [(&str, u32); 4] = [
+    let checks: [(&str, u32); 5] = [
         ("MS_STOPS", MEMBER_STOP_ENTRIES),
         ("MS_CLEARED", MEMBER_CLEARED_ENTRIES),
         ("MS_COUNTS", MEMBER_STOP_COUNTERS),
         ("MS_CFG", 1),
+        ("MS_ANSWER", 1),
     ];
     for (name, expected) in checks {
         let map = ebpf.shape(name).with_context(|| format!("{name} map"))?;
@@ -306,6 +313,23 @@ impl MemberStopIo for MemberStopHooks {
             .map_err(|error| format!("clearing a member file: {error}"))
     }
 
+    #[allow(clippy::disallowed_methods, reason = "gettid calls, not pidfd ones")]
+    fn kernel_file(&mut self, file: &File) -> Option<MemberFileKey> {
+        let config = self.config().ok()?;
+        if config.active == 0 {
+            return None;
+        }
+        // SAFETY: gettid has no preconditions.
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u32;
+        self.write_answer(NO_ANSWER)?;
+        write_config(&mut self.ebpf, true, config.exempt_tgid, tid).ok()?;
+        let page = scopekit_identity::file::map_files::OwnPage::of(file).ok();
+        let start = page.as_ref().map(|page| page.start());
+        write_config(&mut self.ebpf, true, config.exempt_tgid, 0).ok()?;
+        let answer = self.read_answer()?;
+        (answer.file.ino != 0 && Some(answer.vm_start) == start).then_some(answer.file)
+    }
+
     fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
         let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
             self.ebpf
@@ -339,16 +363,9 @@ impl MemberStopIo for MemberStopHooks {
     }
 
     fn deactivate(&mut self) -> Result<(), String> {
-        let exempt = Array::<_, MemberStopConfig>::try_from(
-            self.ebpf
-                .map(map_key!("MS_CFG"))
-                .ok_or_else(|| "MS_CFG map missing".to_string())?,
-        )
-        .and_then(|config| config.get(&0, 0))
-        .map(|row| row.exempt_tgid)
-        .unwrap_or(0);
+        let exempt = self.config().map_or(0, |row| row.exempt_tgid);
         let written =
-            write_config(&mut self.ebpf, false, exempt).map_err(|error| format!("{error:#}"));
+            write_config(&mut self.ebpf, false, exempt, 0).map_err(|error| format!("{error:#}"));
         // Detached too (idempotent with `Drop`). An invocation that read
         // `active` before the write may still insert a row and stop a
         // member, and the detach does not wait for it: `quiesce` does.
@@ -373,7 +390,31 @@ impl MemberStopIo for MemberStopHooks {
     }
 }
 
+/// The answer map while nothing was answered.
+const NO_ANSWER: MemberFileAnswer = MemberFileAnswer {
+    file: MemberFileKey { dev: 0, ino: 0 },
+    vm_start: 0,
+};
+
 impl MemberStopHooks {
+    fn config(&self) -> Result<MemberStopConfig, String> {
+        let map = self.ebpf.map(map_key!("MS_CFG"));
+        let map = map.ok_or_else(|| "MS_CFG map missing".to_string())?;
+        Array::<_, MemberStopConfig>::try_from(map)
+            .and_then(|config| config.get(&0, 0))
+            .map_err(|error| format!("MS_CFG map: {error}"))
+    }
+
+    fn write_answer(&mut self, answer: MemberFileAnswer) -> Option<()> {
+        let map = self.ebpf.map_mut(map_key!("MS_ANSWER"))?;
+        Array::try_from(map).ok()?.set(0, answer, 0).ok()
+    }
+
+    fn read_answer(&self) -> Option<MemberFileAnswer> {
+        let map = self.ebpf.map(map_key!("MS_ANSWER"))?;
+        Array::try_from(map).ok()?.get(&0, 0).ok()
+    }
+
     /// Detaches the hook (no new invocation starts). One already running
     /// may still insert a row and stop a member: the final scan runs
     /// only after [`MemberStopIo::quiesce`]. The maps stay readable while
@@ -484,7 +525,7 @@ mod tests {
     use super::*;
     use crate::fixture_guard::DieWithParent as _;
 
-    /// The built object carries exactly one fentry program and five maps
+    /// The built object carries exactly one fentry program and six maps
     /// of exact shapes: (name, type, key, value, entries, flags). Pins the
     /// C header against the ebpf-common mirror without a kernel.
     #[test]
@@ -502,18 +543,20 @@ mod tests {
         let stop_value = core::mem::size_of::<MemberStop>() as u32;
         let file_key = core::mem::size_of::<MemberFileKey>() as u32;
         let config = core::mem::size_of::<MemberStopConfig>() as u32;
+        let answer = core::mem::size_of::<MemberFileAnswer>() as u32;
         let expected: &[(&str, u32, u32, u32, u32, u32)] = &[
             ("MS_CFG", 2, 4, config, 1, 1 << 7),
             ("MS_CGROUP", 8, 4, 4, 1, 0),
             ("MS_STOPS", 1, 4, stop_value, MEMBER_STOP_ENTRIES, 0),
             ("MS_CLEARED", 9, file_key, 1, MEMBER_CLEARED_ENTRIES, 0),
             ("MS_COUNTS", 6, 4, 8, MEMBER_STOP_COUNTERS, 0),
+            ("MS_ANSWER", 2, 4, answer, 1, 0),
         ];
         let mut names: Vec<&str> = parsed.maps.keys().map(String::as_str).collect();
         names.sort_unstable();
         let mut wanted: Vec<&str> = expected.iter().map(|(name, ..)| *name).collect();
         wanted.sort_unstable();
-        assert_eq!(names, wanted, "exactly five maps");
+        assert_eq!(names, wanted, "exactly six maps");
         for (name, map_type, key, value, entries, flags) in expected {
             let map = &parsed.maps[*name];
             assert_eq!(map.map_type(), *map_type, "{name} type");
@@ -611,6 +654,19 @@ mod tests {
         }
         let (_, stop) = row.expect("the member's first exec map left a pending row");
         assert!(stop.file.ino != 0 && stop.hook_ts_ns != 0, "{stop:?}");
+        // The hook names a file we hold as the stop did, and another file not.
+        // Older kernels map a program whole and cut the end off after the hook,
+        // so only the start is where it was.
+        let start = format!("{:x}-", stop.vm_start);
+        let mapped = std::fs::read_dir(format!("/proc/{}/map_files", member.id()))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(&start))
+            .expect("the stopped mapping");
+        let mapped = File::open(mapped.path()).unwrap();
+        assert_eq!(hooks.kernel_file(&mapped), Some(stop.file));
+        let own = hooks.kernel_file(&File::open("/proc/self/exe").unwrap());
+        assert!(own.is_some_and(|own| own != stop.file), "{own:?}");
         assert!(
             hooks
                 .pending()

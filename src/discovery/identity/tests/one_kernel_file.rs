@@ -293,6 +293,7 @@
                 path: raw.path.clone(),
                 opened_at: Some(raw.path.clone().into()),
                 led_elsewhere: LedElsewhere::No,
+                changed_copy: false,
                 key: raw.key,
                 proved: Vec::new(),
                 non_executable: Vec::new(),
@@ -523,6 +524,83 @@
         let_kernel_say_for_test(ScriptedAnswer::OneFile);
         assert_eq!(fold_newly_opened(&mut two).1.len(), 0);
         assert_eq!(two.pinned().count(), 1);
+    }
+
+    /// A container touched its library, so its overlay shows a copy with the same
+    /// number and bytes. Programs that loaded the library before still have the
+    /// old file. Only a copy that a stopped program was proven to have gets
+    /// hooks beside it, and both keep their own.
+    #[test]
+    fn a_proven_copy_is_an_object_beside_the_file_before() {
+        let_kernel_say_for_test(ScriptedAnswer::Apart);
+        let dir = tempfile::tempdir().unwrap();
+        let key = overlay(102);
+        let opened = |name: &str| {
+            let mut pins = super::test_fixture::prearm_pin(key, SHA, 1);
+            reback(&mut pins, &backing_file(&dir, name));
+            super::test_fixture::pin_as_opened(&mut pins);
+            pins
+        };
+        let mut pinned = opened("before.so");
+        let before = pinned.pinned().next().unwrap().id;
+        std::fs::write(dir.path().join("before.so"), "no name shows the old file now").unwrap();
+
+        let copy = opened("copy.so");
+        let rows = pinned.absorb(copy.clone());
+        let reasons: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
+        assert_eq!(reasons, [crate::render::SECOND_COPY_REASON]);
+        assert_eq!(pinned.pinned().count(), 1);
+
+        let path = super::test_fixture::PATH;
+        let mut proven = copy;
+        // The text alone says nothing: a library can really be named like this.
+        let shown = format!("{path} (changed copy)");
+        super::test_fixture::repath_single_pin(&mut proven, &shown);
+        assert_eq!(pinned.absorb(proven.clone()), rows);
+        assert_eq!(pinned.pinned().count(), 1);
+
+        let raw = proven.raw_to_id.keys().next().unwrap().clone();
+        proven.proven_copies.insert(raw);
+        assert_eq!(pinned.absorb(proven), vec![]);
+        assert_eq!(pinned.id_for_prearm(key, path), Some(before));
+        let copy = pinned.id_for_prearm(key, &shown).unwrap();
+        assert_ne!(copy, before);
+        assert_eq!(pinned.pinned().count(), 2);
+        assert!(!pinned.rejects(key));
+    }
+
+    /// The program from before still runs, and a scan proved that it has the old
+    /// file. A scan that then meets the copy gives it hooks, also when the old
+    /// file was staged at a stop and the copy was found by the scan.
+    #[test]
+    fn a_copy_beside_the_proven_file_before_is_not_refused() {
+        let_kernel_say_for_test(ScriptedAnswer::Apart);
+        let dir = tempfile::tempdir().unwrap();
+        let key = overlay(102);
+        let mut pinned = super::test_fixture::prearm_pin(key, SHA, 1);
+        reback(&mut pinned, &backing_file(&dir, "before.so"));
+        super::test_fixture::pin_as_opened(&mut pinned);
+        std::fs::write(dir.path().join("before.so"), "no name shows the old file now").unwrap();
+
+        let mut scanned = view_pin(&module(key), 1, SHA, 1, true);
+        reback(&mut scanned, &backing_file(&dir, "copy.so"));
+        super::test_fixture::pin_as_opened(&mut scanned);
+        own_all_raws(&mut scanned);
+
+        let mut unproven = pinned.clone();
+        take_refused_copies();
+        assert_eq!(unproven.absorb(scanned.clone()), [second_copy_row()]);
+        assert_eq!(unproven.pinned().count(), 1);
+        // The report can go into who has the refused copy.
+        let refused = take_refused_copies().unwrap();
+        let views: Vec<_> = refused.iter().flat_map(|copy| &copy.views).collect();
+        assert_eq!((refused.len(), views.len()), (1, 1));
+
+        for entry in pinned.by_id.values_mut() {
+            entry.pre_copy_up = true;
+        }
+        assert_eq!(pinned.absorb(scanned), vec![]);
+        assert_eq!(pinned.pinned().count(), 2);
     }
 
     /// The copy that a container changed has the numbers of the old file.

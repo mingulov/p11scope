@@ -194,7 +194,7 @@ pub(crate) fn slot_report(
 /// map: exact zero only while the kernel `nest_suppressed` cell is
 /// also zero (promoted to `unread_internal` by
 /// [`LegacyReadGaps::note_internal_absence`] when it is not).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LegacySlotGaps {
     pub unread_stats: u64,
     pub rv_failed: bool,
@@ -220,40 +220,86 @@ pub(crate) const LEGACY_UNKNOWN_NEST_SUPPRESSED: u64 = 1 << 12;
 pub(crate) const LEGACY_UNKNOWN_NEST_UNTRACKED: u64 = 1 << 13;
 
 /// Every unknown bit set: a kernel-evidence read that never landed.
-pub(crate) const LEGACY_UNKNOWN_ALL: u64 = LEGACY_UNKNOWN_RING_LOSS
-    | LEGACY_UNKNOWN_START_INSERT
-    | LEGACY_UNKNOWN_UNMATCHED_RETURNS
-    | LEGACY_UNKNOWN_RV_UPDATES
-    | LEGACY_UNKNOWN_CGROUP_SCOPE
-    | LEGACY_UNKNOWN_SEMANTIC_CAPTURE
-    | LEGACY_UNKNOWN_TEMPLATE_TAIL
-    | LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS
-    | LEGACY_UNKNOWN_ABI_REFUSALS
-    | LEGACY_UNKNOWN_OWNER
-    | LEGACY_UNKNOWN_COOKIE
-    | LEGACY_UNKNOWN_ROOT
-    | LEGACY_UNKNOWN_NEST_SUPPRESSED
-    | LEGACY_UNKNOWN_NEST_UNTRACKED;
+pub(crate) const LEGACY_UNKNOWN_ALL: u64 = (1 << LEGACY_UNKNOWN_CELLS.len()) - 1;
 
-/// Finite cell names for the unknown bitmask, in bit order.
-pub(crate) const LEGACY_UNKNOWN_CELLS: &[(&str, u64)] = &[
-    ("ring_loss", LEGACY_UNKNOWN_RING_LOSS),
-    ("start_insert_failures", LEGACY_UNKNOWN_START_INSERT),
-    ("unmatched_returns", LEGACY_UNKNOWN_UNMATCHED_RETURNS),
-    ("rv_update_failures", LEGACY_UNKNOWN_RV_UPDATES),
-    ("cgroup_scope_failures", LEGACY_UNKNOWN_CGROUP_SCOPE),
-    ("semantic_capture_failures", LEGACY_UNKNOWN_SEMANTIC_CAPTURE),
-    ("template_tail_failures", LEGACY_UNKNOWN_TEMPLATE_TAIL),
+/// Where the number of an EVIDENCE cell goes.
+type EvidenceField = fn(&mut KernelEvidence) -> &mut u64;
+
+/// A cell of the kernel evidence: its name, the bit that marks it unread and,
+/// for an EVIDENCE cell, its index and its field.
+type LegacyCell = (&'static str, u64, Option<(u32, EvidenceField)>);
+
+/// Every cell of the kernel evidence, in bit order. The control cells are read
+/// by [`compose_legacy_controls`].
+pub(crate) const LEGACY_UNKNOWN_CELLS: &[LegacyCell] = &[
+    (
+        "ring_loss",
+        LEGACY_UNKNOWN_RING_LOSS,
+        Some((EVIDENCE_RING_LOSS, |e| &mut e.ring_loss)),
+    ),
+    (
+        "start_insert_failures",
+        LEGACY_UNKNOWN_START_INSERT,
+        Some((EVIDENCE_START_INSERT_FAILURES, |e| {
+            &mut e.start_insert_failures
+        })),
+    ),
+    (
+        "unmatched_returns",
+        LEGACY_UNKNOWN_UNMATCHED_RETURNS,
+        Some((EVIDENCE_UNMATCHED_RETURNS, |e| &mut e.unmatched_returns)),
+    ),
+    (
+        "rv_update_failures",
+        LEGACY_UNKNOWN_RV_UPDATES,
+        Some((EVIDENCE_RV_UPDATE_FAILURES, |e| &mut e.rv_update_failures)),
+    ),
+    (
+        "cgroup_scope_failures",
+        LEGACY_UNKNOWN_CGROUP_SCOPE,
+        Some((EVIDENCE_CGROUP_SCOPE_FAILURES, |e| {
+            &mut e.cgroup_scope_failures
+        })),
+    ),
+    (
+        "semantic_capture_failures",
+        LEGACY_UNKNOWN_SEMANTIC_CAPTURE,
+        Some((EVIDENCE_SEMANTIC_CAPTURE_FAILURES, |e| {
+            &mut e.semantic_capture_failures
+        })),
+    ),
+    (
+        "template_tail_failures",
+        LEGACY_UNKNOWN_TEMPLATE_TAIL,
+        Some((EVIDENCE_TEMPLATE_TAIL_FAILURES, |e| {
+            &mut e.template_tail_failures
+        })),
+    ),
     (
         "unregistered_mechanisms",
         LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS,
+        Some((EVIDENCE_UNREGISTERED_MECHANISMS, |e| {
+            &mut e.unregistered_mechanisms
+        })),
     ),
-    ("abi_refusals", LEGACY_UNKNOWN_ABI_REFUSALS),
-    ("owner", LEGACY_UNKNOWN_OWNER),
-    ("cookie", LEGACY_UNKNOWN_COOKIE),
-    ("root", LEGACY_UNKNOWN_ROOT),
-    ("nest_suppressed", LEGACY_UNKNOWN_NEST_SUPPRESSED),
-    ("nest_untracked", LEGACY_UNKNOWN_NEST_UNTRACKED),
+    (
+        "abi_refusals",
+        LEGACY_UNKNOWN_ABI_REFUSALS,
+        Some((EVIDENCE_ABI_REFUSALS, |e| &mut e.abi_refusals)),
+    ),
+    ("owner", LEGACY_UNKNOWN_OWNER, None),
+    ("cookie", LEGACY_UNKNOWN_COOKIE, None),
+    ("root", LEGACY_UNKNOWN_ROOT, None),
+    (
+        "nest_suppressed",
+        LEGACY_UNKNOWN_NEST_SUPPRESSED,
+        Some((EVIDENCE_NEST_SUPPRESSED, |e| &mut e.nest_suppressed)),
+    ),
+    (
+        "nest_untracked",
+        LEGACY_UNKNOWN_NEST_UNTRACKED,
+        Some((EVIDENCE_NEST_UNTRACKED, |e| &mut e.nest_untracked)),
+    ),
 ];
 
 fn collect_legacy_rvs(
@@ -348,87 +394,32 @@ pub(crate) fn derive_nest_untracked(kernel_total: u64, publication_failures: u64
     kernel_total.saturating_add(publication_failures)
 }
 
-/// Which EVIDENCE cell fills which field, for the strict readers: every
-/// cell must read. `publication_failures` are the userspace `SLOT_OBJECT`
-/// publication failures the session retained.
-pub(crate) fn evidence_from_cells<E>(
-    mut cell: impl FnMut(u32) -> Result<u64, E>,
-    publication_failures: u64,
-    control: KernelControl,
-) -> Result<KernelEvidence, E> {
-    Ok(KernelEvidence {
-        ring_loss: cell(EVIDENCE_RING_LOSS)?,
-        start_insert_failures: cell(EVIDENCE_START_INSERT_FAILURES)?,
-        unmatched_returns: cell(EVIDENCE_UNMATCHED_RETURNS)?,
-        rv_update_failures: cell(EVIDENCE_RV_UPDATE_FAILURES)?,
-        cgroup_scope_failures: cell(EVIDENCE_CGROUP_SCOPE_FAILURES)?,
-        semantic_capture_failures: cell(EVIDENCE_SEMANTIC_CAPTURE_FAILURES)?,
-        template_tail_failures: cell(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
-        unregistered_mechanisms: cell(EVIDENCE_UNREGISTERED_MECHANISMS)?,
-        abi_refusals: cell(EVIDENCE_ABI_REFUSALS)?,
-        nest_suppressed: cell(EVIDENCE_NEST_SUPPRESSED)?,
-        nest_untracked: derive_nest_untracked(cell(EVIDENCE_NEST_UNTRACKED)?, publication_failures),
-        control,
-        unknown_cells: 0,
-    })
-}
-
-/// The same fields when an unread cell must not fail the read: it reads 0
-/// and sets its bit in `unknown_cells`.
-pub(crate) fn evidence_with_gaps_from_cells(
+/// The kernel evidence from its EVIDENCE cells: an unread one reads 0 and
+/// sets its bit in `unknown_cells`, next to the bits of the control cells.
+/// `publication_failures` are the userspace `SLOT_OBJECT` publication
+/// failures the session retained.
+pub(crate) fn evidence_from_cells(
     cell: impl Fn(u32) -> Result<u64, ()>,
     publication_failures: u64,
     control: KernelControl,
     control_unknown: u64,
 ) -> KernelEvidence {
-    let mut unknown = control_unknown;
-    let mut read = |index: u32, bit: u64| {
-        let (value, missing) = read_legacy_evidence_cell(cell(index), bit);
-        unknown |= missing;
-        value
-    };
-    let ring_loss = read(EVIDENCE_RING_LOSS, LEGACY_UNKNOWN_RING_LOSS);
-    let start_insert_failures = read(EVIDENCE_START_INSERT_FAILURES, LEGACY_UNKNOWN_START_INSERT);
-    let unmatched_returns = read(EVIDENCE_UNMATCHED_RETURNS, LEGACY_UNKNOWN_UNMATCHED_RETURNS);
-    let rv_update_failures = read(EVIDENCE_RV_UPDATE_FAILURES, LEGACY_UNKNOWN_RV_UPDATES);
-    let cgroup_scope_failures = read(EVIDENCE_CGROUP_SCOPE_FAILURES, LEGACY_UNKNOWN_CGROUP_SCOPE);
-    let semantic_capture_failures = read(
-        EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
-        LEGACY_UNKNOWN_SEMANTIC_CAPTURE,
-    );
-    let template_tail_failures = read(
-        EVIDENCE_TEMPLATE_TAIL_FAILURES,
-        LEGACY_UNKNOWN_TEMPLATE_TAIL,
-    );
-    let unregistered_mechanisms = read(
-        EVIDENCE_UNREGISTERED_MECHANISMS,
-        LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS,
-    );
-    let abi_refusals = read(EVIDENCE_ABI_REFUSALS, LEGACY_UNKNOWN_ABI_REFUSALS);
-    let nest_suppressed = read(EVIDENCE_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_SUPPRESSED);
-    let kernel_untracked = read(EVIDENCE_NEST_UNTRACKED, LEGACY_UNKNOWN_NEST_UNTRACKED);
-    KernelEvidence {
-        ring_loss,
-        start_insert_failures,
-        unmatched_returns,
-        rv_update_failures,
-        cgroup_scope_failures,
-        semantic_capture_failures,
-        template_tail_failures,
-        unregistered_mechanisms,
-        abi_refusals,
-        nest_suppressed,
-        nest_untracked: derive_nest_untracked(kernel_untracked, publication_failures),
+    let mut evidence = KernelEvidence {
         control,
-        unknown_cells: unknown,
+        unknown_cells: control_unknown,
+        ..Default::default()
+    };
+    for (_, bit, place) in LEGACY_UNKNOWN_CELLS {
+        let Some((index, field)) = place else {
+            continue;
+        };
+        match cell(*index) {
+            Ok(value) => *field(&mut evidence) = value,
+            Err(()) => evidence.unknown_cells |= bit,
+        }
     }
-}
-
-fn read_legacy_evidence_cell(value: Result<u64, ()>, bit: u64) -> (u64, u64) {
-    match value {
-        Ok(value) => (value, 0),
-        Err(()) => (0, bit),
-    }
+    evidence.nest_untracked = derive_nest_untracked(evidence.nest_untracked, publication_failures);
+    evidence
 }
 
 /// Compose one legacy aggregate read from scripted inputs: RV entries fold
@@ -437,7 +428,7 @@ fn read_legacy_evidence_cell(value: Result<u64, ()>, bit: u64) -> (u64, u64) {
 /// fallible `get_internal`: a failed per-slot read reports zero as
 /// unknown with an `unread_internal` gap, never as exact (a missing map
 /// reads zero through an `Ok` from the caller, which records absence
-/// separately). `read_with_gaps` is this composition over live maps;
+/// separately). [`read`] is this composition over live maps;
 /// tests drive it directly.
 fn compose_legacy_read(
     plan: &AttachPlan,
@@ -463,15 +454,15 @@ fn compose_legacy_read(
         .collect();
     let (reports, mut gaps) = collect_legacy_reports(plan, get_stats, flat, get_internal);
     gaps.rv_failed = rv_failed;
-    // The gaps count unread cells; the report lists functions, as `read`
-    // does: a function whose hook was armed again has two cells and one row.
+    // The gaps count unread cells; the report lists functions: a function
+    // whose hook was armed again has two cells and one row.
     (merge_slot_reports(reports), gaps)
 }
 
 /// Compose kernel control state from typed control reads with gaps: a
 /// failed control read contributes nothing and sets its unknown bit, while
 /// a missing map (`Ok(None)`, Inventory flavors) contributes nothing
-/// without a gap bit. `kernel_evidence_with_gaps` is this composition over
+/// without a gap bit. [`kernel_evidence`] is this composition over
 /// live maps; tests drive it directly.
 fn compose_legacy_controls(
     owner: Result<Option<ThreadOwnerControl>, ()>,
@@ -501,69 +492,6 @@ fn compose_legacy_controls(
         }
     };
     (KernelControl::from_cells(owner, cookie, root), unknown)
-}
-
-/// One slot's INTERNAL total for the strict read: absent map or
-/// failed get is a typed refusal, never an exact zero.
-fn strict_internal_calls(
-    get_internal: Option<impl Fn(u32) -> Result<u64>>,
-    slot: u32,
-) -> Result<u64> {
-    let Some(get) = get_internal else {
-        anyhow::bail!("INTERNAL map absent for strict read");
-    };
-    get(slot).context("INTERNAL slot")
-}
-
-pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
-    let stats: PerCpuArray<_, SlotStats> = PerCpuArray::try_from(
-        crate::bpf_maps::counters::slot_stats::map(&session.ebpf).context("STATS map")?,
-    )?;
-    let rvs: PerCpuHashMap<_, RvKey, u64> = PerCpuHashMap::try_from(
-        session
-            .ebpf
-            .map(map_key!("RV_COUNTS"))
-            .context("RV_COUNTS map")?,
-    )?;
-    let internal: Option<PerCpuArray<_, u64>> = session
-        .ebpf
-        .map(map_key!("INTERNAL"))
-        .and_then(|map| PerCpuArray::try_from(map).ok());
-
-    let mut rv_by_slot: BTreeMap<u32, BTreeMap<u64, u64>> = BTreeMap::new();
-    for entry in rvs.iter() {
-        let (k, per_cpu) = entry?;
-        let total = saturating_total(per_cpu.iter().copied());
-        if total > 0 {
-            let slot_rv = rv_by_slot
-                .entry(k.slot)
-                .or_default()
-                .entry(k.rv)
-                .or_default();
-            *slot_rv = slot_rv.saturating_add(total);
-        }
-    }
-
-    let mut out = Vec::with_capacity(plan.slots.len());
-    for slot in &plan.slots {
-        let acc = sum_slot_stats(stats.get(&slot.index, 0)?.iter());
-        // Suppressed firings ride the INTERNAL map (same-release
-        // objects always carry it). The strict read fails whole on
-        // an absent map or a failed slot read: zero would be a
-        // silent unknown, not an exact count.
-        let get_internal = internal
-            .as_ref()
-            .map(|map| |index: u32| -> Result<u64> { Ok(cell_total(map, index)?) });
-        let internal_calls = strict_internal_calls(get_internal, slot.index)?;
-        out.push(slot_report(
-            plan,
-            slot,
-            acc,
-            rv_by_slot.remove(&slot.index).unwrap_or_default(),
-            internal_calls,
-        ));
-    }
-    Ok(merge_slot_reports(out))
 }
 
 /// Fold slot reports that count the same function in the same file
@@ -673,7 +601,7 @@ impl LossRead {
 }
 
 pub(crate) fn loss_read(session: &Session) -> Result<LossRead> {
-    kernel_evidence_with_gaps(session).map(LossRead)
+    kernel_evidence(session).map(LossRead)
 }
 
 /// Events the kernel side could not reserve ring buffer space for,
@@ -726,7 +654,7 @@ impl KernelEvidence {
                 .all(|&count| count == 0)
     }
 
-    /// A failed strict read leaves every evidence and control cell unread.
+    /// A failed read leaves every evidence and control cell unread.
     pub(crate) fn unknown() -> Self {
         Self {
             unknown_cells: LEGACY_UNKNOWN_ALL,
@@ -735,29 +663,49 @@ impl KernelEvidence {
     }
 }
 
-/// Strict exact read: every EVIDENCE and control cell must read, or the
-/// whole read fails. Callers that must survive an unrelated unread cell
-/// (trace loss accounting) read through [`kernel_evidence_with_gaps`]
-/// and project with [`ring_loss_from_evidence`] instead.
-pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
-    let control = kernel_control(session)?;
-    let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
-        crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
-    )?;
-    let read = |index| -> Result<u64> { Ok(cell_total(&evidence, index)?) };
-    evidence_from_cells(read, session.slot_object_failures(), control)
-}
-
 /// Combined gaps from one legacy read: unread STATS slots, an RV-table
 /// failure flag, and unknown kernel-evidence cells. All zeros/false/empty
 /// when the read was exact.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct LegacyReadGaps {
     pub slots: LegacySlotGaps,
     pub unknown_evidence: u64,
 }
 
 impl LegacyReadGaps {
+    /// The `legacy_collection` object of a report: counts and finite names
+    /// only, absent when the read was exact.
+    pub(crate) fn collection(&self) -> Option<serde_json::Value> {
+        (!self.is_clean()).then(|| {
+            serde_json::json!({
+                "unread_stats": self.slots.unread_stats,
+                "rv_failed": self.slots.rv_failed,
+                "unread_internal": self.slots.unread_internal,
+                "unknown_evidence": self.unknown_names(),
+            })
+        })
+    }
+
+    /// The same for the coverage line.
+    pub(crate) fn unread_text(&self) -> String {
+        let mut unread = Vec::new();
+        if self.slots.unread_stats > 0 {
+            unread.push(format!("function calls ({})", self.slots.unread_stats));
+        }
+        if self.slots.rv_failed {
+            unread.push("return values".to_string());
+        }
+        if self.slots.unread_internal > 0 {
+            unread.push(format!("internal calls ({})", self.slots.unread_internal));
+        }
+        if self.unknown_evidence == LEGACY_UNKNOWN_ALL {
+            unread.push("every loss counter".to_string());
+        } else {
+            unread.extend(self.unknown_names().into_iter().map(str::to_string));
+        }
+        format!("counters not read, so unknown: {}", unread.join(", "))
+    }
+
     pub(crate) fn is_clean(&self) -> bool {
         self.slots.unread_stats == 0
             && !self.slots.rv_failed
@@ -778,8 +726,8 @@ impl LegacyReadGaps {
     pub(crate) fn unknown_names(&self) -> Vec<&'static str> {
         LEGACY_UNKNOWN_CELLS
             .iter()
-            .filter(|(_, bit)| self.unknown_evidence & bit != 0)
-            .map(|(name, _)| *name)
+            .filter(|(_, bit, _)| self.unknown_evidence & bit != 0)
+            .map(|(name, ..)| *name)
             .collect()
     }
 }
@@ -788,7 +736,7 @@ impl LegacyReadGaps {
 /// zero as unknown with a gap count, one bad RV entry is skipped with an RV
 /// flag, and the rest stays exact. Missing STATS/RV maps remain fatal (the
 /// data source itself is gone).
-pub(crate) fn read_with_gaps(
+pub(crate) fn read(
     session: &Session,
     plan: &AttachPlan,
 ) -> Result<(Vec<SlotReport>, LegacySlotGaps)> {
@@ -834,25 +782,30 @@ pub(crate) fn read_with_gaps(
     Ok((reports, gaps))
 }
 
-/// Kernel evidence with per-cell unknowns: one unread EVIDENCE or control
-/// cell reads 0 as unknown with its bit, and the rest stays exact. A missing
-/// EVIDENCE map remains fatal; missing control maps (Inventory flavors)
-/// contribute nothing without a gap bit.
-pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvidence> {
-    let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
-        crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
-    )?;
-    let read = |index: u32| -> Result<u64, ()> { cell_total(&evidence, index).map_err(|_| ()) };
-    // Typed control reads with gaps: a control cell reads Ok(None) for map
-    // absence (Inventory flavors, no gap bit) and Err for get failures (gap).
-    let (control, control_unknown) = compose_legacy_controls(
+/// Typed control reads with gaps: a control cell reads Ok(None) for map
+/// absence (Inventory flavors, no gap bit) and Err for get failures (gap).
+fn read_legacy_controls(session: &Session) -> (KernelControl, u64) {
+    let (control, unknown) = compose_legacy_controls(
         crate::bpf_maps::identity_controls::thread_owner::report_cell(&session.ebpf)
             .map_err(|_| ()),
         crate::bpf_maps::identity_controls::cookie::report_cell(&session.ebpf).map_err(|_| ()),
         root_cell(session).map_err(|_| ()),
     );
     notice_kernel_control(&control);
-    Ok(evidence_with_gaps_from_cells(
+    (control, unknown)
+}
+
+/// Kernel evidence with per-cell unknowns: one unread EVIDENCE or control
+/// cell reads 0 as unknown with its bit, and the rest stays exact. A missing
+/// EVIDENCE map remains fatal; missing control maps (Inventory flavors)
+/// contribute nothing without a gap bit.
+pub(crate) fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
+    let evidence: PerCpuArray<_, u64> = PerCpuArray::try_from(
+        crate::bpf_maps::counters::evidence::map(&session.ebpf).context("EVIDENCE map")?,
+    )?;
+    let read = |index: u32| -> Result<u64, ()> { cell_total(&evidence, index).map_err(|_| ()) };
+    let (control, control_unknown) = read_legacy_controls(session);
+    Ok(evidence_from_cells(
         read,
         session.slot_object_failures(),
         control,

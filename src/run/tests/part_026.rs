@@ -674,7 +674,7 @@ fn pause_always_successful_arm_needs_no_gap() {
 #[test]
 fn trace_loss_report_survives_an_unrelated_unread_cell() {
     use crate::metrics::{KernelEvidence, LEGACY_UNKNOWN_CELLS, LEGACY_UNKNOWN_RING_LOSS};
-    for (cell, bit) in LEGACY_UNKNOWN_CELLS {
+    for (cell, bit, _) in LEGACY_UNKNOWN_CELLS {
         let mut last = 5u64;
         let mut stdout = Vec::new();
         let mut open = true;

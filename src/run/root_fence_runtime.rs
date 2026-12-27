@@ -175,10 +175,10 @@ fn document(
     started: SystemTime,
     label: &str,
 ) -> Result<String> {
-    let reports = metrics::read(session, engine.plan())?;
+    let (reports, gaps) = metrics::read(session, engine.plan())?;
     let kernel = metrics::kernel_evidence(session)?;
     ensure!(
-        reports.iter().map(|report| report.calls).sum::<u64>() == 2,
+        gaps == Default::default() && reports.iter().map(|report| report.calls).sum::<u64>() == 2,
         "aggregate completed-call count is not two"
     );
     for (name, rv) in [

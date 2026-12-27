@@ -372,30 +372,17 @@ impl CaptureSnapshot {
             })
     }
 
-    fn legacy_gaps(&self) -> Option<&LegacyReadGaps> {
+    pub(crate) fn legacy_gaps(&self) -> Option<&LegacyReadGaps> {
         match &self.data {
             CaptureData::Legacy(_, _, gaps) => Some(gaps),
             CaptureData::EventsOnly | CaptureData::Counter(_) => None,
         }
     }
 
-    pub(crate) fn has_legacy_gap(&self) -> bool {
-        self.legacy_gaps().is_some_and(|gaps| !gaps.is_clean())
-    }
-
     /// Optional legacy gap object for the evidence document: counts and
     /// finite reason names only. Omitted when the legacy read was exact.
     pub(crate) fn legacy_collection(&self) -> Option<serde_json::Value> {
-        let gaps = self.legacy_gaps()?;
-        if gaps.is_clean() {
-            return None;
-        }
-        Some(serde_json::json!({
-            "unread_stats": gaps.slots.unread_stats,
-            "rv_failed": gaps.slots.rv_failed,
-            "unread_internal": gaps.slots.unread_internal,
-            "unknown_evidence": gaps.unknown_names(),
-        }))
+        self.legacy_gaps()?.collection()
     }
 
     /// Metadata from this accepted protected snapshot only; per-bank

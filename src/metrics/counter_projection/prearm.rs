@@ -7,7 +7,7 @@ use super::{CaptureData, CaptureSnapshot, KernelEvidence, SlotReport};
 /// Only current, complete application counts can establish no use. A
 /// successful empty read is distinct from a missing or incomplete one.
 ///
-/// The fields are private: the two constructors are the only way to build one.
+/// The fields are private: only a snapshot of the counters builds one.
 pub(crate) struct PrearmRead<'a> {
     reports: Option<&'a [SlotReport]>,
     kernel: KernelEvidence,
@@ -42,15 +42,8 @@ impl<'a> PrearmRead<'a> {
         Self { reports, kernel }
     }
 
-    /// Strict trace reads fail as a unit. Borrow the result before the
-    /// caller substitutes an empty report for publication.
-    pub(crate) fn trace(
-        reports: &'a anyhow::Result<Vec<SlotReport>>,
-        kernel: KernelEvidence,
-    ) -> Self {
-        Self {
-            reports: reports.as_deref().ok(),
-            kernel,
-        }
+    #[cfg(test)]
+    pub(crate) fn scripted(reports: Option<&'a [SlotReport]>, kernel: KernelEvidence) -> Self {
+        Self { reports, kernel }
     }
 }

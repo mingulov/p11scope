@@ -79,7 +79,7 @@ fn prearm_terminal_pause_hold_empties_windows() {
         &session,
         &[],
         CaptureEnd::DurationExpired,
-        metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
+        metrics::PrearmRead::scripted(Some(&reports), metrics::KernelEvidence::default()),
         0,
         Some(5000),
         Some(crate::discovery::pause::PauseGateHold {
@@ -175,7 +175,7 @@ fn prearm_terminal_pause_hold_post_release_stamp_withholds_proof() {
         &session,
         &[],
         CaptureEnd::DurationExpired,
-        metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
+        metrics::PrearmRead::scripted(Some(&reports), metrics::KernelEvidence::default()),
         0,
         Some(5000),
         Some(crate::discovery::pause::PauseGateHold {
@@ -268,7 +268,7 @@ fn prearm_terminal_pause_hold_missing_release_withholds_proof() {
         &session,
         &[],
         CaptureEnd::DurationExpired,
-        metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
+        metrics::PrearmRead::scripted(Some(&reports), metrics::KernelEvidence::default()),
         0,
         Some(5000),
         Some(crate::discovery::pause::PauseGateHold {

@@ -137,7 +137,7 @@ fn legacy_projection_preserves_unknown_nesting_in_both_lanes() {
             snapshot.kernel_evidence().unknown_cells,
             if profile { 0x3001 } else { 0x3000 }
         );
-        assert!(snapshot.has_legacy_gap());
+        assert!(snapshot.legacy_collection().is_some());
         assert_eq!(
             snapshot.legacy_collection().unwrap(),
             serde_json::json!({

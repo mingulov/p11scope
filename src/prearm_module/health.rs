@@ -176,7 +176,7 @@ mod tests {
             "root",
         ];
         let mut seen = 0;
-        for (name, bit) in LEGACY_UNKNOWN_CELLS {
+        for (name, bit, _) in LEGACY_UNKNOWN_CELLS {
             let mut health = quiet();
             health.kernel.unknown_cells = *bit;
             assert!(!idle_health_clean(&health), "{name}");

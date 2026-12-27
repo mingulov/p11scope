@@ -37,6 +37,34 @@ pub(super) fn seal_unproven(
     }
 }
 
+/// The last read of the counters, for both kinds of report; a failed one is
+/// a named gap.
+fn read_counters(
+    context: &HandoffReportContext,
+    profile: bool,
+    handoff_gaps: &mut Vec<render::SkippedOut>,
+) -> Option<metrics::CaptureSnapshot> {
+    metrics::CaptureCollection::new(counter_inputs_for_capture(context.policy, context.engine))
+        .terminal(
+            context.session,
+            context.engine.plan(),
+            context.engine.pinned(),
+            profile,
+        )
+        .inspect_err(|error| {
+            emit_capture_diagnostic(&format!(
+                "p11scope: terminal counter read failed; sealing the report from partial \
+                 state: {}",
+                crate::render::escape_controls(&format!("{error:#}")),
+            ));
+            handoff_gaps.push(render::SkippedOut {
+                name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
+                reason: HANDOFF_REASON_COUNTER.to_string(),
+            });
+        })
+        .ok()
+}
+
 /// Seals a profile-kind handoff report: discovery and (for event
 /// policies) the EVENTS ring drain best-effort into fresh consumers,
 /// counters read best-effort, and the `-o` JSON (or the stdout frame
@@ -211,28 +239,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
             }
         }
     }
-    let mut collection =
-        metrics::CaptureCollection::new(counter_inputs_for_capture(context.policy, context.engine));
-    let snapshot_opt = match collection.terminal(
-        context.session,
-        context.engine.plan(),
-        context.engine.pinned(),
-        profile,
-    ) {
-        Ok(snapshot) => Some(snapshot),
-        Err(error) => {
-            emit_capture_diagnostic(&format!(
-                "p11scope: terminal counter read failed; sealing the report from partial \
-                 state: {}",
-                crate::render::escape_controls(&format!("{error:#}")),
-            ));
-            handoff_gaps.push(render::SkippedOut {
-                name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
-                reason: HANDOFF_REASON_COUNTER.to_string(),
-            });
-            None
-        }
-    };
+    let snapshot_opt = read_counters(context, profile, &mut handoff_gaps);
     let read = metrics::PrearmRead::from_snapshot(snapshot_opt.as_ref());
     let kernel_evidence = read.kernel();
     let reports = snapshot_opt

@@ -775,7 +775,7 @@ fn terminal_without_any_legacy_snapshot_seals_a_degraded_report() {
             "a degraded snapshot carries no aggregate rows"
         );
         assert_eq!(degraded.snapshot_failure(), Some(name));
-        assert!(degraded.has_legacy_gap());
+        assert!(degraded.legacy_collection().is_some());
         let gaps = degraded
             .legacy_collection()
             .expect("the legacy gap object renders");

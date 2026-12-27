@@ -34,7 +34,8 @@ fn same_cpu_preemption_lane(selection: crate::attach::BackendSelection, label: &
     let ids = OwnedIds::detailed(&session)?;
     caller.go()?;
     caller.hammer_shared_calls(THREADS, PERCALLS, 0, true)?;
-    let reports = crate::metrics::read(&session, &plan)?;
+    let (reports, gaps) = crate::metrics::read(&session, &plan)?;
+    ensure!(gaps == Default::default(), "{gaps:?}");
     let kernel = crate::metrics::kernel_evidence(&session)?;
     let calls: u64 = reports.iter().map(|report| report.calls).sum();
     let in_flight: u64 = reports.iter().map(|report| report.in_flight).sum();
@@ -157,7 +158,8 @@ fn privileged_detailed_owner_poison_is_disclosed() -> Result<()> {
     let ids = OwnedIds::detailed(&session)?;
     caller.go()?;
     caller.calls(0, CALLS)?;
-    let reports = crate::metrics::read(&session, &plan)?;
+    let (reports, gaps) = crate::metrics::read(&session, &plan)?;
+    ensure!(gaps == Default::default(), "{gaps:?}");
     let kernel = crate::metrics::kernel_evidence(&session)?;
     let calls: u64 = reports.iter().map(|report| report.calls).sum();
     let mut evidence = crate::render::tests::evidence();

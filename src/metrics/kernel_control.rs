@@ -295,16 +295,10 @@ pub(super) fn identity_notice_line(control: &KernelControl) -> Option<String> {
 
 /// Kernel control state alone (OWNER_CTL/COOKIE_CTL/ROOT_CTL),
 /// without touching EVIDENCE: the long-run identity-health sync must
-/// survive unrelated evidence-cell failures that fail
-/// [`kernel_evidence`] and would otherwise discard a readable spent
-/// COOKIE_CTL. Missing control maps (Inventory flavors) still read as
-/// default, like the combined read.
+/// survive a missing EVIDENCE map. It is all or nothing. Missing control maps
+/// (Inventory flavors) still read as default, like the combined read.
 pub fn kernel_control(session: &Session) -> Result<KernelControl> {
-    let control = KernelControl::from_cells(
-        crate::bpf_maps::identity_controls::thread_owner::report_cell(&session.ebpf)?,
-        crate::bpf_maps::identity_controls::cookie::report_cell(&session.ebpf)?,
-        root_cell(session)?,
-    );
-    notice_kernel_control(&control);
+    let (control, unknown) = super::read_legacy_controls(session);
+    anyhow::ensure!(unknown == 0, "a kernel control cell was not read");
     Ok(control)
 }

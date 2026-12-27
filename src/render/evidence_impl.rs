@@ -53,7 +53,7 @@ pub struct VerdictFacts {
     /// The capture has ended, so an unproven drain forces `PARTIAL`.
     sealed: bool,
     counter_gap: bool,
-    legacy_gap: bool,
+    legacy_gaps: crate::metrics::LegacyReadGaps,
     /// The user's stop came while the programs were loaded.
     pub(crate) stopped_before_attach: bool,
 }
@@ -290,7 +290,7 @@ impl Evidence {
         }
         // The last read of the counters (`note_snapshot`).
         cause(o, "counter_collection", self.facts.counter_gap);
-        cause(o, "legacy_collection", self.facts.legacy_gap);
+        cause(o, "legacy_collection", !self.facts.legacy_gaps.is_clean());
         cause(o, "snapshot_failure", self.snapshot_failure.is_some());
         let mut attribution = Vec::new();
         let a = &mut attribution;
@@ -412,12 +412,18 @@ impl Evidence {
             stdout_data_sink: self.stdout_data_sink,
         }
     }
+    /// The cells the last read of the counters could not read.
+    pub(crate) fn legacy_gaps(&self) -> &crate::metrics::LegacyReadGaps {
+        &self.facts.legacy_gaps
+    }
     /// What the read of the counters behind this report left out. A legacy
     /// read never blanks a capture and a stale or failed one still seals:
     /// each is a named gap beside what is shown.
     pub(crate) fn note_snapshot(&mut self, snapshot: &crate::metrics::CaptureSnapshot) {
         self.facts.counter_gap |= snapshot.has_counter_gap();
-        self.facts.legacy_gap |= snapshot.has_legacy_gap();
+        if let Some(gaps) = snapshot.legacy_gaps().filter(|gaps| !gaps.is_clean()) {
+            self.facts.legacy_gaps = *gaps;
+        }
         self.snapshot_failure = self.snapshot_failure.or(snapshot.snapshot_failure());
         self.verdict();
     }

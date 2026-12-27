@@ -51,20 +51,26 @@ impl CaptureCollection {
         let legacy = || -> anyhow::Result<(Vec<SlotReport>, KernelEvidence, LegacyReadGaps)> {
             // Existing live/terminal read order; failures tagged per step.
             let (reports, slots, kernel) = if terminal {
-                let (reports, slots) = super::super::read_with_gaps(session, plan)
-                    .map_err(LegacyReadFailure::slots)?;
-                let kernel = super::super::kernel_evidence_with_gaps(session)
-                    .map_err(LegacyReadFailure::kernel)?;
+                let (reports, slots) =
+                    super::super::read(session, plan).map_err(LegacyReadFailure::slots)?;
+                let kernel =
+                    super::super::kernel_evidence(session).map_err(LegacyReadFailure::kernel)?;
                 (reports, slots, kernel)
             } else {
-                let kernel = super::super::kernel_evidence_with_gaps(session)
-                    .map_err(LegacyReadFailure::kernel)?;
-                let (reports, slots) = super::super::read_with_gaps(session, plan)
-                    .map_err(LegacyReadFailure::slots)?;
+                let kernel =
+                    super::super::kernel_evidence(session).map_err(LegacyReadFailure::kernel)?;
+                let (reports, slots) =
+                    super::super::read(session, plan).map_err(LegacyReadFailure::slots)?;
                 (reports, slots, kernel)
             };
             let gaps = legacy_read::gaps(slots, &kernel, plan.slots.len() as u64);
             Ok((reports, kernel, gaps))
+        };
+        // Counter reports have no name for one unread cell.
+        let whole_kernel = || {
+            let kernel = super::super::kernel_evidence(session)?;
+            anyhow::ensure!(kernel.unknown_cells == 0, "kernel evidence cell unread");
+            Ok(kernel)
         };
         if terminal {
             self.terminal_with(
@@ -75,7 +81,7 @@ impl CaptureCollection {
                 super::super::counter_reader::read_bound,
                 legacy,
                 session.counter_collection_generation(),
-                || super::super::kernel_evidence(session),
+                whole_kernel,
             )
         } else {
             self.fresh_with(
@@ -86,7 +92,7 @@ impl CaptureCollection {
                 super::super::counter_reader::read_bound,
                 legacy,
                 session.counter_collection_generation(),
-                || super::super::kernel_evidence(session),
+                whole_kernel,
             )
         }
     }

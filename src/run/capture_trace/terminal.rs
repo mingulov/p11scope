@@ -20,10 +20,10 @@ pub(super) fn seal_trace_terminal(
     uretprobe_override: &Option<render::UretprobeOverride>,
     poll_terminal_cancellation: &impl Fn(),
 ) -> Result<render::Evidence> {
-    let (mut evidence, reports, mut terminal_error) = before_publication(
+    let (mut evidence, snapshot, mut terminal_error) = before_publication(
         || -> (
             render::Evidence,
-            Vec<metrics::SlotReport>,
+            metrics::CaptureSnapshot,
             Option<anyhow::Error>,
         ) {
     poll_terminal_cancellation();
@@ -51,16 +51,18 @@ pub(super) fn seal_trace_terminal(
         }
     };
     let maps_start = crate::clock::now();
-    // A failed aggregate read seals with unknown counts
-    // (empty reports) and a named gap instead of suppressing
-    // the terminal EVIDENCE; the per-call lines the tracer
-    // already streamed stay exact.
-    let reports = metrics::read(context.1, context.0.plan()).inspect_err(|error| {
-                emit_capture_diagnostic(&format!(
-                    "p11scope: terminal reports read failed; sealing the trace report with unknown aggregate counts: {}",
-                    crate::render::escape_controls(&format!("{error:#}")),
-                ));
-            });
+    // Unread counters are named gaps beside what was read, never an end
+    // without the terminal EVIDENCE. The lines already printed stay exact.
+    let (snapshot, snapshot_error) = seal_terminal_snapshot(
+        None,
+        metrics::CaptureCollection::new(None).terminal(
+            context.1,
+            context.0.plan(),
+            context.0.pinned(),
+            true,
+        ),
+    );
+    let kernel = snapshot.kernel_evidence();
     consumers
         .scheduling
         .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
@@ -78,19 +80,6 @@ pub(super) fn seal_trace_terminal(
     } else {
         None
     };
-    // Terminal observation health is sampled beside the
-    // reports, before the watches close on it. This feeds
-    // watch health only; the publication sample stays after
-    // `settle_terminal_drain` (trace terminal-order contract).
-    let (watch_kernel, watch_error) = seal_trace_kernel(
-        prearm_terminal_kernel(context.1),
-        |error| {
-            emit_capture_diagnostic(&format!(
-                "p11scope: terminal watch-kernel read failed; sealing the trace report with unknown watch health: {}",
-                crate::render::escape_controls(&format!("{error:#}")),
-            ));
-        },
-    );
     let (prearm_hold, prearm_owned_run, prearm_release_ns) =
         owned_prearm_hold(context.2.as_deref());
     finish_prearm_terminal(
@@ -98,7 +87,7 @@ pub(super) fn seal_trace_terminal(
         &*context.1,
         context.1.attach_failures(),
         end,
-        metrics::PrearmRead::trace(&reports, watch_kernel),
+        metrics::PrearmRead::from_snapshot(Some(&snapshot)),
         *consumers.malformed_records,
         watch_stop_ns,
         prearm_hold,
@@ -114,25 +103,8 @@ pub(super) fn seal_trace_terminal(
         crate::attach::monotonic_ns(),
     );
     let trace_truncated = end == CaptureEnd::LimitReached || *context.3 == Some(0);
-    let maps_start = crate::clock::now();
-    let (reports, reports_error) = match reports {
-        Ok(rows) => (rows, None),
-        Err(error) => (Vec::new(), Some(error)),
-    };
-    let (terminal_kernel, kernel_error) = seal_trace_kernel(
-        metrics::kernel_evidence(context.1),
-        |error| {
-            emit_capture_diagnostic(&format!(
-                "p11scope: terminal kernel-evidence read failed; sealing the trace report with unknown kernel evidence: {}",
-                crate::render::escape_controls(&format!("{error:#}")),
-            ));
-        },
-    );
-    consumers
-        .scheduling
-        .add_phase(SchedulingPhase::Maps, crate::clock::elapsed(&maps_start));
     consumers.scheduling.note_terminal(
-        terminal_kernel.ring_loss,
+        kernel.ring_loss,
         context.0.capture_facts().discovery_losses()[0],
     );
     // Pre-publication detach work only: the terminal
@@ -185,8 +157,8 @@ pub(super) fn seal_trace_terminal(
             context.1.object_capture_evidence(),
             context.1.attach_failures(),
             context.1.kept_hooks(),
-            &reports,
-            terminal_kernel,
+            snapshot.reports(),
+            kernel,
             consumers.tracker.evidence(),
             *consumers.malformed_records,
             consumers.state,
@@ -214,20 +186,13 @@ pub(super) fn seal_trace_terminal(
                 }
             }),
             context.1.unpublished_mechanisms(),
-            // The counts were read after the stop; without them none is known.
-            watch_stop_ns.filter(|_| reports_error.is_none()),
+            counted_until(watch_stop_ns, snapshot.read_started_ns()),
         );
-    // An unsettled child, failed terminal reads (sealed with unknown
-    // counts/evidence above), a failed loss report, and failed pinned/watch
-    // reads each force PARTIAL via the `skipped` cause, like the profile
-    // terminal.
+    // An unsettled child and a failed loss report each force PARTIAL via the
+    // `skipped` cause, like the profile terminal. A failed identity
+    // revalidation is already filed by the latch through the engine gap.
     note_unsettled_child(&mut evidence, context.0, context.2.as_deref());
-    if reports_error.is_some() || kernel_error.is_some() {
-        push_discovery_unavailable(&mut evidence);
-    }
-    // A failed identity revalidation is already filed by the latch through
-    // the engine gap; the watch read and the loss report file here.
-    if watch_error.is_some() || loss_error.is_some() {
+    if snapshot_error.is_some() || loss_error.is_some() {
         push_discovery_unavailable(&mut evidence);
     }
     apply_terminal_ring_outcome(&mut evidence, ring_outcome);
@@ -240,35 +205,21 @@ pub(super) fn seal_trace_terminal(
     evidence.trace_truncated = trace_truncated;
     evidence.apply_stop_quiescence(consumers.stop_quiescence);
     evidence.settle_terminal();
+    evidence.note_snapshot(&snapshot);
     // Every seal failure is kept for the nonzero exit below;
     // the publication combines with it instead of dropping it.
-    let snapshot_error = match (reports_error, kernel_error) {
-        (None, None) => None,
-        (Some(error), None) | (None, Some(error)) => Some(error),
-        (Some(reports), Some(kernel)) => Some(also_failed(reports, kernel, "terminal snapshot")),
-    };
     let pinned_error = match (pinned_before_error, pinned_after_error) {
         (None, None) => None,
         (Some(error), None) | (None, Some(error)) => Some(error),
         (Some(before), Some(after)) => Some(also_failed(before, after, "terminal pinned check")),
     };
-    let snapshot_error = snapshot_error.map(|error| {
-        error.context("terminal snapshot failed; trace report sealed with unknown counts")
-    });
-    let watch_error = watch_error.map(|error| {
-        error.context(
-            "terminal watch-kernel read failed; trace report sealed with unknown watch health",
-        )
-    });
     let loss_error = loss_error.map(|error| {
         error.context(
             "terminal trace-loss report failed; trace report sealed with unknown loss accounting",
         )
     });
     let terminal_error = combine_terminal_errors([
-        snapshot_error,
-        pinned_error,
-        watch_error,
+        terminal_seal_errors(snapshot_error, &snapshot, pinned_error),
         loss_error,
         stdout_error,
     ]);
@@ -278,7 +229,7 @@ pub(super) fn seal_trace_terminal(
             *consumers.malformed_records
         ));
     }
-            (evidence, reports, terminal_error)
+            (evidence, snapshot, terminal_error)
         },
     );
     // The publication itself.
@@ -287,7 +238,7 @@ pub(super) fn seal_trace_terminal(
         policy,
         trace_limit,
         max_events.is_some(),
-        &reports,
+        snapshot.reports(),
         consumers.tracer.as_deref().expect("trace consumer"),
         consumers.scheduling,
         context.5,
@@ -300,7 +251,7 @@ pub(super) fn seal_trace_terminal(
     crate::attach::reexec_diagnostic::terminal!(context.1, |diag| {
         let gap = context.1.physical_gap_summary();
         diag.finish(
-            crate::attach::reexec_diagnostic::canary_counts(&reports),
+            crate::attach::reexec_diagnostic::canary_counts(snapshot.reports()),
             consumers
                 .tracer
                 .as_deref()

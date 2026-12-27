@@ -6,9 +6,9 @@
 //! INTERNAL-absence promotion.
 
 use super::{
-    KernelControl, KernelEvidence, LEGACY_UNKNOWN_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_UNTRACKED,
-    LegacyReadGaps, LegacySlotGaps, Result, derive_nest_untracked, evidence_from_cells,
-    evidence_with_gaps_from_cells, strict_internal_calls,
+    KernelControl, KernelEvidence, LEGACY_UNKNOWN_CELLS, LEGACY_UNKNOWN_NEST_SUPPRESSED,
+    LEGACY_UNKNOWN_OWNER, LegacyReadGaps, LegacySlotGaps, derive_nest_untracked,
+    evidence_from_cells,
 };
 use p11scope_ebpf_common::{
     EVIDENCE_ABI_REFUSALS, EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED,
@@ -110,34 +110,6 @@ fn absent_internal_map_gaps_only_when_suppressions_exist() {
     assert_eq!(unknown_gaps.slots.unread_internal, 4);
 }
 
-/// The strict INTERNAL resolution refuses, never zeros: an
-/// absent map and a failed slot get are typed errors, and a
-/// successful get stays exact. Reverting either refusal to a
-/// zero reddens this test.
-#[test]
-fn strict_internal_calls_refuses_absent_map_and_failed_get() {
-    let absent: Option<fn(u32) -> Result<u64>> = None;
-    let err = strict_internal_calls(absent, 0).unwrap_err();
-    assert!(
-        format!("{err:#}").contains("INTERNAL map absent"),
-        "{err:#}"
-    );
-    let failed = strict_internal_calls(
-        Some(|_index: u32| -> Result<u64> { anyhow::bail!("slot get failed") }),
-        3,
-    )
-    .unwrap_err();
-    assert!(
-        format!("{failed:#}").contains("INTERNAL slot"),
-        "{failed:#}"
-    );
-    assert_eq!(
-        strict_internal_calls(Some(|index: u32| Ok(u64::from(index) + 7)), 3).unwrap(),
-        10,
-        "a successful get stays exact"
-    );
-}
-
 /// Derivation keeps kernel bumps landing after failures were
 /// recorded (the old RMW window) and saturates.
 #[test]
@@ -183,31 +155,28 @@ fn every_evidence_field_reads_its_own_cell() {
         unknown_cells: 0,
     };
     assert_eq!(
-        evidence_from_cells(cell, 7, KernelControl::default()),
-        Ok(expected)
-    );
-    assert_eq!(
-        evidence_with_gaps_from_cells(cell, 7, KernelControl::default(), 0),
+        evidence_from_cells(cell, 7, KernelControl::default(), 0),
         expected
     );
 
-    let torn = |index: u32| {
-        if index == EVIDENCE_NEST_UNTRACKED {
-            Err(())
-        } else {
-            cell(index)
-        }
-    };
-    assert_eq!(
-        evidence_from_cells(torn, 7, KernelControl::default()),
-        Err(())
-    );
-    assert_eq!(
-        evidence_with_gaps_from_cells(torn, 7, KernelControl::default(), 0),
-        KernelEvidence {
-            nest_untracked: 7,
-            unknown_cells: LEGACY_UNKNOWN_NEST_UNTRACKED,
-            ..expected
-        }
-    );
+    for (name, bit, place) in LEGACY_UNKNOWN_CELLS {
+        let Some((unread, field)) = place else {
+            continue;
+        };
+        let torn = |index: u32| {
+            if index == *unread {
+                Err(())
+            } else {
+                cell(index)
+            }
+        };
+        let mut want = expected;
+        *field(&mut want) = if *name == "nest_untracked" { 7 } else { 0 };
+        want.unknown_cells = LEGACY_UNKNOWN_OWNER | bit;
+        assert_eq!(
+            evidence_from_cells(torn, 7, KernelControl::default(), LEGACY_UNKNOWN_OWNER),
+            want,
+            "{name}"
+        );
+    }
 }

@@ -755,23 +755,11 @@ fn legacy_rv_success_reports_exact_with_no_gap() {
 }
 
 #[test]
-fn legacy_evidence_cell_failure_reports_unknown_with_gap() {
-    // Every EVIDENCE and control cell reports 0 as unknown with its bit
-    // when its read fails, while readable cells stay exact.
-    for (cell, bit) in LEGACY_UNKNOWN_CELLS {
-        let (value, unknown) = read_legacy_evidence_cell(Err(()), *bit);
-        assert_eq!((value, unknown), (0, *bit), "{cell} must read unknown");
-        let (value, unknown) = read_legacy_evidence_cell(Ok(7), *bit);
-        assert_eq!((value, unknown), (7, 0), "{cell} readable stays exact");
-    }
-}
-
-#[test]
 fn ring_loss_projection_fails_only_on_an_unread_ring_cell() {
     // One row per cell: an unread unrelated cell leaves the exact ring
     // loss intact, while an unread ring cell fails with the typed bits
     // even when a stale value sits beside them.
-    for (cell, bit) in LEGACY_UNKNOWN_CELLS {
+    for (cell, bit, _) in LEGACY_UNKNOWN_CELLS {
         let evidence = KernelEvidence {
             ring_loss: 7,
             unknown_cells: *bit,

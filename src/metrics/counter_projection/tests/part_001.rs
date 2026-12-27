@@ -658,7 +658,7 @@ fn legacy_gaps_publish_partial_with_named_reasons() {
             || Ok(KernelEvidence::default()),
         )
         .unwrap();
-    assert!(snapshot.has_legacy_gap());
+    assert!(snapshot.legacy_collection().is_some());
     assert!(!snapshot.has_counter_gap());
     assert!(snapshot.counter_collection().is_none());
     let gaps = snapshot.legacy_collection().unwrap();
@@ -712,7 +712,7 @@ fn legacy_exact_omits_gaps_and_stays_complete() {
             || Ok(KernelEvidence::default()),
         )
         .unwrap();
-    assert!(!snapshot.has_legacy_gap());
+    assert!(snapshot.legacy_collection().is_none());
     assert!(snapshot.legacy_collection().is_none());
     let mut evidence = crate::render::tests::evidence();
     evidence.verdict();

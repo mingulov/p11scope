@@ -811,7 +811,7 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
             &session,
             &[],
             end,
-            metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
+            metrics::PrearmRead::scripted(Some(&reports), metrics::KernelEvidence::default()),
             0,
             Some(1000),
             None,

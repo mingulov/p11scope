@@ -566,7 +566,8 @@ fn privileged_detailed_multithread_owner_accounting_exact() -> Result<()> {
     let ids = OwnedIds::detailed(&session)?;
     caller.go()?;
     caller.hammer_calls(threads, PERCALLS)?;
-    let reports = crate::metrics::read(&session, &plan)?;
+    let (reports, gaps) = crate::metrics::read(&session, &plan)?;
+    ensure!(gaps == Default::default(), "{gaps:?}");
     let kernel = crate::metrics::kernel_evidence(&session)?;
     let calls: u64 = reports.iter().map(|report| report.calls).sum();
     let in_flight: u64 = reports.iter().map(|report| report.in_flight).sum();
@@ -674,7 +675,8 @@ fn privileged_detailed_multithread_same_slot_allowlisted_exact() -> Result<()> {
     let ids = OwnedIds::detailed(&session)?;
     caller.go()?;
     caller.hammer_shared_calls(threads, PERCALLS, SPIN, false)?;
-    let reports = crate::metrics::read(&session, &plan)?;
+    let (reports, gaps) = crate::metrics::read(&session, &plan)?;
+    ensure!(gaps == Default::default(), "{gaps:?}");
     let kernel = crate::metrics::kernel_evidence(&session)?;
     let calls: u64 = reports.iter().map(|report| report.calls).sum();
     let in_flight: u64 = reports.iter().map(|report| report.in_flight).sum();

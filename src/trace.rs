@@ -543,7 +543,13 @@ pub(crate) fn terminal_summary(
 ) -> Vec<String> {
     let notes = ev.discovery.unused_module_notes.iter();
     let mut lines: Vec<String> = notes.map(|(_, line)| line.clone()).collect();
-    lines.push(render::totals_line(sum.calls, sum.errors, sum.in_flight));
+    let totals = render::totals_line(sum.calls, sum.errors, sum.in_flight);
+    let unread = ev.legacy_gaps().slots.unread_stats > 0 || ev.snapshot_failure.is_some();
+    lines.push(if unread {
+        format!("At least {totals}")
+    } else {
+        totals
+    });
     lines.extend(sum.calls_sentence().map(str::to_string));
     lines.push(render::coverage_line(
         ev,
@@ -628,6 +634,9 @@ fn evidence_line_inner(
         "trace_truncated".into(),
         serde_json::Value::Bool(ev.trace_truncated),
     );
+    if let Some(collection) = ev.legacy_gaps().collection() {
+        object.insert("legacy_collection".into(), collection);
+    }
     if let Some(overflow) = caller_reasons_overflow {
         object.insert("caller_reasons_overflow".into(), overflow);
     }

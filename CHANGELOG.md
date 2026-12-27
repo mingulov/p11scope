@@ -70,6 +70,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- When one kernel counter could not be read at the end, a `trace`, and a `run`
+  whose startup failed, reported no totals at all and every loss as unknown.
+  They now keep what was read, say "at least" when calls are among the unread,
+  name the unread counters in the coverage line and in `legacy_collection` of
+  the `EVIDENCE` record, and are `PARTIAL`. The coverage line of `profile`
+  names them too, instead of "legacy collection incomplete".
 - A provider or manifest on which another program holds a write lease (a file
   served over SMB or NFS) is reported as unreadable at once, instead of holding
   p11scope until the lease is broken.

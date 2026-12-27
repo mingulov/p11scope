@@ -168,21 +168,6 @@ pub(super) fn before_publication<T>(gather: impl FnOnce() -> T) -> T {
     gather()
 }
 
-/// Both trace health samples and the owned handoff use strict reads.
-/// Keep the error for the gap and mark all cells unknown on failure.
-pub(super) fn seal_trace_kernel(
-    acquired: Result<metrics::KernelEvidence>,
-    diagnose: impl FnOnce(&anyhow::Error),
-) -> (metrics::KernelEvidence, Option<anyhow::Error>) {
-    match acquired {
-        Ok(kernel) => (kernel, None),
-        Err(error) => {
-            diagnose(&error);
-            (metrics::KernelEvidence::unknown(), Some(error))
-        }
-    }
-}
-
 /// Reports a failure deferred past publication (an unusable capture
 /// stdout the run degraded around): the sealed result stands, but the
 /// run still exits nonzero naming what was degraded.

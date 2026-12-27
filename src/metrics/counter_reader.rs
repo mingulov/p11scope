@@ -857,19 +857,18 @@ impl CounterSource for NativeSource<'_> {
         {
             return Err(ReadStage::KernelEvidence);
         }
-        let read = |index| -> Result<u64, ReadStage> {
-            let values = self
-                .evidence
-                .get(&index, 0)
-                .map_err(|_| ReadStage::KernelEvidence)?;
-            self.cpu_count(values.len(), ReadStage::KernelEvidence)?;
+        let read = |index| -> Result<u64, ()> {
+            let values = self.evidence.get(&index, 0).map_err(|_| ())?;
+            self.cpu_count(values.len(), ReadStage::KernelEvidence)
+                .map_err(|_| ())?;
             Ok(saturating_total(values.iter().copied()))
         };
-        super::evidence_from_cells(
-            read,
-            self.publication_failures,
-            KernelControl::from_cells(Some(owner), Some(cookie), Some(root)),
-        )
+        let control = KernelControl::from_cells(Some(owner), Some(cookie), Some(root));
+        let kernel = super::evidence_from_cells(read, self.publication_failures, control, 0);
+        if kernel.unknown_cells != 0 {
+            return Err(ReadStage::KernelEvidence);
+        }
+        Ok(kernel)
     }
     fn now(&self) -> Option<u64> {
         crate::attach::monotonic_ns()

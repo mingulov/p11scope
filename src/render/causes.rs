@@ -424,7 +424,7 @@ pub(super) fn cause_fragments(
             "provider_changed" => "provider file changed during capture".to_string(),
             "trace_truncated" => "trace truncated at its event cap".to_string(),
             "counter_collection" => "final counter read incomplete".to_string(),
-            "legacy_collection" => "legacy collection incomplete".to_string(),
+            "legacy_collection" => ev.legacy_gaps().unread_text(),
             "snapshot_failure" => format!(
                 "aggregate snapshot unavailable ({}): function counts unknown",
                 ev.snapshot_failure.unwrap_or("unavailable")

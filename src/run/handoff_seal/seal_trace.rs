@@ -249,32 +249,18 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     reason: HANDOFF_REASON_IDENTITY.to_string(),
                 });
             }
-            // No stop gate runs here: the counts go up to their reading.
-            let read_started_ns = crate::attach::monotonic_ns();
-            let reports =
-                metrics::read(context.session, context.engine.plan()).inspect_err(|error| {
-                    emit_capture_diagnostic(&format!(
-                        "p11scope: terminal counter read failed; sealing the handoff trace from \
-                 partial state: {}",
-                        crate::render::escape_controls(&format!("{error:#}")),
-                    ));
-                    handoff_gaps.push(render::SkippedOut {
-                        name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
-                        reason: HANDOFF_REASON_COUNTER.to_string(),
-                    });
+            let snapshot = super::read_counters(context, true, &mut handoff_gaps);
+            let read = metrics::PrearmRead::from_snapshot(snapshot.as_ref());
+            let kernel_evidence = read.kernel();
+            if kernel_evidence == metrics::KernelEvidence::unknown() {
+                handoff_gaps.push(render::SkippedOut {
+                    name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
+                    reason: HANDOFF_REASON_KERNEL.to_string(),
                 });
-            let (kernel_evidence, _) =
-                seal_trace_kernel(metrics::kernel_evidence(context.session), |error| {
-                    emit_capture_diagnostic(&format!(
-                        "p11scope: terminal kernel evidence read failed; sealing the handoff trace \
-                 from partial state: {}",
-                        crate::render::escape_controls(&format!("{error:#}")),
-                    ));
-                    handoff_gaps.push(render::SkippedOut {
-                        name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
-                        reason: HANDOFF_REASON_KERNEL.to_string(),
-                    });
-                });
+            }
+            let reports = snapshot
+                .as_ref()
+                .map_or(&[][..], metrics::CaptureSnapshot::reports);
             let (prearm_hold, prearm_owned_run, prearm_release_ns) =
                 owned_prearm_hold(Some(&*context.owned));
             finish_prearm_terminal(
@@ -282,15 +268,13 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 &*context.session,
                 context.session.attach_failures(),
                 CaptureEnd::Error,
-                metrics::PrearmRead::trace(&reports, kernel_evidence),
+                read,
                 malformed_records,
                 None,
                 prearm_hold,
                 prearm_owned_run,
                 prearm_release_ns,
             );
-            let counted_until_ns = read_started_ns.filter(|_| reports.is_ok());
-            let reports = reports.unwrap_or_default();
             context.engine.settle_terminal_drain();
             scheduling.note_terminal(
                 kernel_evidence.ring_loss,
@@ -311,7 +295,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 context.session.object_capture_evidence(),
                 context.session.attach_failures(),
                 context.session.kept_hooks(),
-                &reports,
+                reports,
                 kernel_evidence,
                 tracker.evidence(),
                 malformed_records,
@@ -326,7 +310,10 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 context.uretprobe_override.clone(),
                 context.owned.still_running.then_some(context.owned.pid),
                 context.session.unpublished_mechanisms(),
-                counted_until_ns,
+                // No stop gate ran: the counts go up to their reading.
+                snapshot
+                    .as_ref()
+                    .and_then(metrics::CaptureSnapshot::read_started_ns),
             );
             ev.stdout_data_sink = out_file.is_none();
             ev.trace_truncated = remaining == Some(0);
@@ -336,7 +323,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
             });
             ev.skipped.extend(handoff_gaps);
             apply_terminal_ring_outcome(&mut ev, ring_outcome);
-            super::seal_unproven(&mut ev, None);
+            super::seal_unproven(&mut ev, snapshot.as_ref());
             if malformed_records > 0 {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: {malformed_records} malformed ring-buffer records discarded this capture"
@@ -351,7 +338,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 context.policy,
                 trace_limit,
                 context.max_events.is_some(),
-                &reports,
+                reports,
                 &tracer,
                 &mut scheduling,
                 &mut stdout_sink,

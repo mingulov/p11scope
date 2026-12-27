@@ -129,15 +129,6 @@ pub(super) fn prearm_report_owners(
     owners
 }
 
-/// Terminal kernel health for pre-arm watch close (packet 6.13): sampled
-/// beside the reports, before the watches close on it. This feeds watch
-/// health only — the trace publication sample stays after
-/// `settle_terminal_drain` (trace terminal-order contract, round-4
-/// re-audit finding 2).
-pub(super) fn prearm_terminal_kernel(session: &Session) -> Result<metrics::KernelEvidence> {
-    metrics::kernel_evidence(session)
-}
-
 /// The pre-arm hold claim for the terminal proofs builder: whether this
 /// capture owns its child (the only scope whose pre-spawn start, barrier,
 /// and pause segment compose the from-start claim), plus the run's own

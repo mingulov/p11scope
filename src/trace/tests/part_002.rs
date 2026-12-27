@@ -76,6 +76,35 @@ fn terminal_summary_names_a_library_mapped_before_the_watch() {
     assert!(!quiet.iter().any(|told| told == line), "{quiet:?}");
 }
 
+/// One counter that cannot be read keeps the totals of the others, is named
+/// in the text and in the record, and makes the trace PARTIAL.
+#[test]
+fn an_unread_counter_is_named_beside_the_totals_of_the_others() {
+    use crate::metrics::PrearmFault::{Kernel, Stats};
+    for (fault, totals, named) in [
+        (Kernel, "3 completed calls", "nest_untracked"),
+        (Stats, "At least 3 completed calls", "function calls (1)"),
+    ] {
+        let snapshot = crate::metrics::ConsumerFixture::new().quiet_legacy(Some(fault));
+        let mut ev = complete_evidence();
+        ev.note_snapshot(&snapshot);
+        let quiet = crate::cli::TextVerbosity::Quiet;
+        let tail = terminal_summary(&one(3, 0, 0), &ev, quiet, &CallerReasons::default());
+        assert!(tail[0].starts_with(totals), "{tail:?}");
+        assert!(tail[1].starts_with("coverage: partial"), "{tail:?}");
+        assert!(tail[1].contains("counters not read, so unknown: "), "{tail:?}");
+        assert!(tail[1].contains(named), "{tail:?}");
+        let line = evidence_line(&ev, crate::attach::CapturePolicy::Allowlisted);
+        let record: serde_json::Value =
+            serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
+        assert_eq!(record["completeness"], "PARTIAL");
+        assert_eq!(
+            Some(&record["legacy_collection"]),
+            snapshot.legacy_collection().as_ref()
+        );
+    }
+}
+
 /// A withheld mechanism number must not look like "no mechanism".
 #[test]
 fn terminal_summary_counts_the_withheld_mechanism_numbers() {

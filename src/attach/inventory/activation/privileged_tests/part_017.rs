@@ -113,10 +113,9 @@ fn uprobe_runs(session: &crate::attach::Session) -> Result<u64> {
 
 /// Calls the session's slot reports count, summed.
 fn classic_calls(session: &crate::attach::Session, plan: &AttachPlan) -> Result<u64> {
-    Ok(crate::metrics::read(session, plan)?
-        .iter()
-        .map(|report| report.calls)
-        .sum())
+    let (reports, gaps) = crate::metrics::read(session, plan)?;
+    ensure!(gaps == Default::default(), "{gaps:?}");
+    Ok(reports.iter().map(|report| report.calls).sum())
 }
 
 /// Times `calls` calls of endpoint 0 in `caller`, in ns per call

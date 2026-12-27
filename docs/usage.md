@@ -1192,16 +1192,17 @@ captured, whether the stop was a signal, the command's own exit or
   still seals its report: the function table is empty,
   `evidence.snapshot_failure` names the failed read, coverage is never
   complete, and p11scope still exits nonzero.
-- In `trace` mode, failed aggregate reads seal the terminal EVIDENCE with
-  unknown aggregate counts (empty reports, defaulted kernel evidence) plus
-  a named gap, and EVIDENCE is written to the `-o` report when one is
-  requested, and to stdout under `-v` (or `-o -`); the per-call
-  lines already streamed stay exact. A failed terminal loss report degrades
-  the same way with unknown loss accounting. p11scope then exits nonzero
-  with the error on stderr.
-- A failed terminal pinned-object revalidation or watch-health read seals
-  the report the same way, with its own named gap, instead of discarding
-  it; p11scope then exits nonzero with the error on stderr.
+- In `trace` mode, a counter that cannot be read is named in
+  `evidence.legacy_collection` and the rest stays exact. When the counters
+  cannot be read at all, `evidence.snapshot_failure` names the failed read.
+  EVIDENCE is written to the `-o` report when one is requested, and to
+  stdout under `-v` (or `-o -`); the per-call lines already streamed stay
+  exact. A failed terminal loss report is a named gap with unknown loss
+  accounting. After either of the last two p11scope exits nonzero with the
+  error on stderr.
+- A failed terminal pinned-object revalidation seals the report the same
+  way, with its own named gap, instead of discarding it; p11scope then exits
+  nonzero with the error on stderr.
 
 The terminal gaps above use the existing generic `skipped` pair in JSON
 (`discovery subject` / `discovery unavailable`), except a run that never

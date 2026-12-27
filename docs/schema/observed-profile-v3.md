@@ -603,7 +603,8 @@ the return-value table read failed), `unread_internal` (how many slots'
 the unread evidence cells). All four keys are always present. Zeros in the rows are unknown, not exact,
 whenever this object is present. Like `counter_collection`, it adds
 `legacy_collection` to the observation gap causes and requires `PARTIAL`
-with `verdict_detail: "concrete_gap"`. 
+with `verdict_detail: "concrete_gap"`. The terminal trace `EVIDENCE` object
+carries it by the same rule.
 
 Every evidence object carries a required `ring_accounting` object with
 the per-ring cross-check accounts (`discovery`, `events`; a ring is

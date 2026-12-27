@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Terminal use and health evidence for a real, mapped pre-arm watch.
 
-use super::{CaptureEnd, finish_prearm_terminal, seal_terminal_snapshot, seal_trace_kernel};
+use super::{CaptureEnd, finish_prearm_terminal, seal_terminal_snapshot};
 use crate::discovery::engine::tests::{
     prearm_mapped_engine_with_declared_stamps, watched_prearm_record,
 };
@@ -84,10 +84,7 @@ fn scope_truncated() -> PrearmWatch {
 #[test]
 fn prearm_every_unread_kernel_cell_truncates() {
     assert_eq!(
-        close(PrearmRead::trace(
-            &Ok(Vec::new()),
-            KernelEvidence::default()
-        )),
+        close(PrearmRead::scripted(Some(&[]), KernelEvidence::default())),
         idle()
     );
     // Per-bit expected cause: an unread scope/identity cell (cgroup scope,
@@ -105,7 +102,7 @@ fn prearm_every_unread_kernel_cell_truncates() {
             truncated()
         };
         assert_eq!(
-            close(PrearmRead::trace(&Ok(Vec::new()), kernel)),
+            close(PrearmRead::scripted(Some(&[]), kernel)),
             want,
             "unread bit {bit}"
         );
@@ -137,7 +134,7 @@ fn prearm_terminal_identity_failure_reaches_the_watch() {
                 &session,
                 &[],
                 CaptureEnd::DurationExpired,
-                PrearmRead::trace(&Ok(Vec::new()), KernelEvidence::default()),
+                PrearmRead::scripted(Some(&[]), KernelEvidence::default()),
                 0,
                 Some(5000),
                 None,
@@ -216,7 +213,7 @@ fn prearm_exact_counts_survive_auxiliary_legacy_gaps() {
     for fault in [None, Some(PrearmFault::Rvs), Some(PrearmFault::Internal)] {
         let snapshot = fixture.quiet_legacy(fault);
         zero_row(&snapshot);
-        assert_eq!(snapshot.has_legacy_gap(), fault.is_some());
+        assert_eq!(snapshot.legacy_collection().is_some(), fault.is_some());
         assert_eq!(close_snapshot(&snapshot), idle());
     }
 }
@@ -313,51 +310,22 @@ fn prearm_events_only_seal_has_no_use_or_health_proof() {
 
 #[test]
 fn prearm_trace_failed_counts_truncate_with_clean_health() {
-    let reports = Err(anyhow::anyhow!("terminal STATS"));
-    let (kernel, error) =
-        seal_trace_kernel(Ok(KernelEvidence::default()), |_| panic!("unexpected gap"));
-    assert!(error.is_none());
-    let read = PrearmRead::trace(&reports, kernel);
-    assert!(read.reports().is_none());
+    let read = PrearmRead::scripted(None, KernelEvidence::default());
     assert_eq!(close(read), truncated());
-}
-
-#[test]
-fn prearm_trace_unread_watch_health_truncates() {
-    let mut diagnosed = false;
-    let (kernel, error) =
-        seal_trace_kernel(Err(anyhow::anyhow!("terminal watch")), |_| diagnosed = true);
-    assert!(diagnosed);
-    assert!(error.is_some());
-    assert_eq!(
-        close(PrearmRead::trace(&Ok(Vec::new()), kernel)),
-        scope_truncated()
-    );
-    assert_eq!(
-        kernel,
-        KernelEvidence {
-            unknown_cells: 0x3fff,
-            ..Default::default()
-        }
-    );
 }
 
 #[test]
 fn prearm_trace_preserves_known_kernel_and_observed_use() {
     let measured = KernelEvidence {
         nest_suppressed: 5,
-        nest_untracked: 2,
         ..Default::default()
     };
-    let (kernel, error) = seal_trace_kernel(Ok(measured), |_| panic!("unexpected gap"));
-    assert!(error.is_none());
-    assert_eq!(kernel, measured);
     let mut rows = ConsumerFixture::new().quiet_legacy(None).reports().to_vec();
     rows[0].in_flight = 1;
     rows[0].module = None;
     rows[0].target_object = None;
     assert_eq!(
-        close(PrearmRead::trace(&Ok(rows), kernel)),
+        close(PrearmRead::scripted(Some(&rows), measured)),
         interval(
             PrearmWatchState::Ended,
             PrearmWatchEnd::ScopeEnd,
@@ -391,24 +359,22 @@ fn prearm_owned_profile_missing_read_truncates_without_a_stop_stamp() {
 
 #[test]
 fn prearm_owned_trace_preserves_independent_read_failures() {
-    let (unknown, error) = seal_trace_kernel(Err(anyhow::anyhow!("handoff evidence")), |_| {});
-    assert!(error.is_some());
     for (reports, kernel, want) in [
-        (
-            Err(anyhow::anyhow!("handoff STATS")),
-            KernelEvidence::default(),
-            truncated(),
-        ),
-        (Ok(Vec::new()), unknown, scope_truncated()),
+        (None, KernelEvidence::default(), truncated()),
+        (Some(&[][..]), KernelEvidence::unknown(), scope_truncated()),
     ] {
         assert_eq!(
-            close_at(PrearmRead::trace(&reports, kernel), CaptureEnd::Error, None),
+            close_at(
+                PrearmRead::scripted(reports, kernel),
+                CaptureEnd::Error,
+                None
+            ),
             want
         );
     }
     assert_eq!(
         close_at(
-            PrearmRead::trace(&Ok(Vec::new()), KernelEvidence::default()),
+            PrearmRead::scripted(Some(&[]), KernelEvidence::default()),
             CaptureEnd::Error,
             None
         ),
@@ -452,8 +418,7 @@ fn prearm_missing_counts_preserve_scope_cause_and_frozen_stop() {
         unknown_cells: 1,
         ..Default::default()
     };
-    let reports = Err(anyhow::anyhow!("terminal STATS"));
-    let read = PrearmRead::trace(&reports, kernel);
+    let read = PrearmRead::scripted(None, kernel);
     assert_eq!(
         close_at(read, CaptureEnd::Signal, Some(1200)),
         interval(

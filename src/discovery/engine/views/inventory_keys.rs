@@ -43,7 +43,7 @@ pub(in crate::discovery::engine) fn manifest_inventory_surface_key(
             version: surface
                 .version
                 .map_or(SelectionVersionClass::Other, |version| {
-                    inventory_version_class((version.major, version.minor))
+                    SelectionVersionClass::of(version.major, version.minor)
                 }),
             flags,
             manifest_identity: Some((manifest, index)),

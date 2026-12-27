@@ -4,46 +4,9 @@
 
 use super::*;
 
-pub(super) fn selection_request(selector: u8, flags: u64) -> Option<SelectionRequest> {
-    let (name, version) = match selector {
-        0 => (SelectionNameClass::Null, SelectionVersionClass::Null),
-        1 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::Null,
-        ),
-        2 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::V3_0,
-        ),
-        3 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::V3_1,
-        ),
-        4 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::V3_2,
-        ),
-        _ => return None,
-    };
-    Some(SelectionRequest {
-        name,
-        version,
-        flags,
-    })
-}
-
-pub(super) fn selection_result_readable(result: &SelectionRequest) -> bool {
-    !matches!(
-        (result.name, result.version),
-        (SelectionNameClass::Null | SelectionNameClass::Unreadable, _)
-            | (
-                _,
-                SelectionVersionClass::Null | SelectionVersionClass::Unreadable
-            )
-    )
-}
-
-pub(super) fn selection_table_names(version: Version) -> Vec<&'static str> {
+/// The functions a selected table of `version` has, in table order; an
+/// unrecognized version keeps the common 2.40 ABI.
+pub fn selection_table_names(version: Version) -> Vec<&'static str> {
     let cryptoki_version = cryptoki_sys::CK_VERSION {
         major: version.major,
         minor: version.minor,
@@ -111,9 +74,10 @@ pub(super) fn selection_table_metadata(
     }
     if detail.starts_with("version metadata changed:")
         && references.iter().all(|query| {
-            query
-                .result
-                .is_some_and(|result| selection_version_matches(table.version, result.version))
+            query.result.is_some_and(|result| {
+                result.version
+                    == SelectionVersionClass::of(table.version.major, table.version.minor)
+            })
         })
     {
         return SelectionMetadata::Changed;
@@ -166,61 +130,6 @@ pub fn selection_table_name_authorized(manifest: &Manifest, table_id: u8) -> boo
                     && matches!(result.flags, 0 | 1)
             })
     })
-}
-
-pub(super) fn selection_version_matches(version: Version, class: SelectionVersionClass) -> bool {
-    let expected = match (version.major, version.minor) {
-        (2, 40) => SelectionVersionClass::V2_40,
-        (3, 0) => SelectionVersionClass::V3_0,
-        (3, 1) => SelectionVersionClass::V3_1,
-        (3, 2) => SelectionVersionClass::V3_2,
-        _ => SelectionVersionClass::Other,
-    };
-    class == expected
-}
-
-pub(super) fn selection_name_agrees(result: &SelectionResult, surface: &SurfaceRecord) -> bool {
-    let SurfaceSource::Interface {
-        raw_name_hex,
-        name_error,
-        ..
-    } = &surface.source
-    else {
-        return false;
-    };
-    let surface_name = if name_error.is_some() {
-        SelectionNameClass::Unreadable
-    } else if raw_name_hex.as_deref() == Some("504b4353203131") {
-        SelectionNameClass::ExactStandard
-    } else if raw_name_hex.is_some() {
-        SelectionNameClass::Other
-    } else {
-        SelectionNameClass::Null
-    };
-    !matches!(
-        result.name,
-        SelectionNameClass::Null | SelectionNameClass::Unreadable
-    ) && result.name == surface_name
-}
-
-pub(super) fn selection_version_agrees(result: &SelectionResult, surface: &SurfaceRecord) -> bool {
-    let surface_version = match surface.version {
-        Some(version) => match (version.major, version.minor) {
-            (2, 40) => SelectionVersionClass::V2_40,
-            (3, 0) => SelectionVersionClass::V3_0,
-            (3, 1) => SelectionVersionClass::V3_1,
-            (3, 2) => SelectionVersionClass::V3_2,
-            _ => SelectionVersionClass::Other,
-        },
-        None if matches!(surface.walk, WalkOutcome::Unreadable { .. }) => {
-            SelectionVersionClass::Unreadable
-        }
-        None => SelectionVersionClass::Null,
-    };
-    !matches!(
-        result.version,
-        SelectionVersionClass::Null | SelectionVersionClass::Unreadable
-    ) && result.version == surface_version
 }
 
 pub fn selection_surface_usable(surface: &SurfaceRecord) -> bool {
@@ -388,11 +297,13 @@ pub(super) fn validate_selection_evidence(
             ));
         }
         if query.request
-            != selection_request(query.selector, query.request.flags).unwrap_or(SelectionRequest {
-                name: SelectionNameClass::Unreadable,
-                version: SelectionVersionClass::Unreadable,
-                flags: query.request.flags,
-            })
+            != SelectionRequest::fixed(query.selector, query.request.flags).unwrap_or(
+                SelectionRequest {
+                    name: SelectionNameClass::Unreadable,
+                    version: SelectionVersionClass::Unreadable,
+                    flags: query.request.flags,
+                },
+            )
         {
             problems.push(format!(
                 "selection query {position} has an invalid selector"
@@ -427,12 +338,12 @@ pub(super) fn validate_selection_evidence(
             }
             previous_surface = Some(found.surface);
             if let Some(result) = query.result.as_ref() {
-                if found.name_agrees != selection_name_agrees(result, surface) {
+                if found.name_agrees != result.name_agrees(surface) {
                     problems.push(format!(
                         "selection query {position} has incorrect name agreement"
                     ));
                 }
-                if found.version_agrees != selection_version_agrees(result, surface) {
+                if found.version_agrees != result.version_agrees(surface) {
                     problems.push(format!(
                         "selection query {position} has incorrect version agreement"
                     ));
@@ -557,7 +468,8 @@ pub(super) fn validate_selection_evidence(
                             "selection query {position} has invalid selection-table authority"
                         ));
                     }
-                    if !(selection_version_matches(table.version, result.version)
+                    if !(result.version
+                        == SelectionVersionClass::of(table.version.major, table.version.minor)
                         || (selection_table_metadata(evidence, table)
                             == SelectionMetadata::Unavailable
                             && result.version == SelectionVersionClass::Unreadable))
@@ -576,14 +488,14 @@ pub(super) fn validate_selection_evidence(
                 } else if matches!(query.authority, SelectionAuthority::Inventory)
                     && (query.inventory_matches.is_empty()
                         || query.helper_failure.is_some()
-                        || !selection_result_readable(&result))
+                        || !result.is_readable())
                 {
                     problems.push(format!(
                         "selection query {position} has invalid inventory authority"
                     ));
                 } else if !query.inventory_matches.is_empty()
                     && query.helper_failure.is_none()
-                    && selection_result_readable(&result)
+                    && result.is_readable()
                     && !matches!(query.authority, SelectionAuthority::Inventory)
                 {
                     problems.push(format!(

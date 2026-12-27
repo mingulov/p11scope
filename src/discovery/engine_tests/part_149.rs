@@ -784,7 +784,7 @@ fn s1_two_retired_views_with_unreadable_names_stay_distinct() {
                 table_file_offset: row.tables[0].file_offset.unwrap(),
                 kind: InventorySurfaceKind::Interface,
                 name: private_selection_name(interface, row.view),
-                version: inventory_version_class(row.tables[0].version),
+                version: SelectionVersionClass::of(row.tables[0].version.0, row.tables[0].version.1),
                 flags: interface.flags,
                 manifest_identity: None,
             }

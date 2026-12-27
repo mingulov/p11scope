@@ -39,34 +39,6 @@ pub(super) struct RawSelectionQuery {
     pub(super) helper_failure: Option<SelectionFailure>,
 }
 
-pub(super) fn selection_request(selector: u8, flags: u64) -> SelectionRequest {
-    let (name, version) = match selector {
-        0 => (SelectionNameClass::Null, SelectionVersionClass::Null),
-        1 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::Null,
-        ),
-        2 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::V3_0,
-        ),
-        3 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::V3_1,
-        ),
-        4 => (
-            SelectionNameClass::ExactStandard,
-            SelectionVersionClass::V3_2,
-        ),
-        _ => unreachable!("fixed selection selector"),
-    };
-    SelectionRequest {
-        name,
-        version,
-        flags,
-    }
-}
-
 pub(super) fn selection_maps_unchanged(
     first: &[maps::MapEntry],
     second: &[maps::MapEntry],
@@ -116,18 +88,7 @@ pub(super) fn selection_inventory_indices(
 }
 
 pub(super) fn selection_table_incomplete(table: &SelectionTable, metadata_uncertain: bool) -> bool {
-    let expected = match inventory_tables(Surface::StandardInterface {
-        version: cryptoki_sys::CK_VERSION {
-            major: table.version.major,
-            minor: table.version.minor,
-        },
-    }) {
-        TableSet::Walk(spans) | TableSet::WalkKnownPrefix(spans) => {
-            spans.iter().map(|span| span.fields().len()).sum()
-        }
-        TableSet::Refuse => unreachable!("inventory always retains the common ABI"),
-    };
-    table.functions.len() != expected
+    table.functions.len() != selection_table_names(table.version).len()
         || (matches!(table.walk, WalkOutcome::Unreadable { .. }) && !metadata_uncertain)
         || table.functions.iter().any(|function| {
             !matches!(
@@ -202,7 +163,8 @@ pub(super) fn selection_acquisition(
     for selector in 0..5u8 {
         for flag in [0u8, 1] {
             let flags: cryptoki_sys::CK_FLAGS = flag.into();
-            let request = selection_request(selector, native_ulong_u64(flags));
+            let request = SelectionRequest::fixed(selector, native_ulong_u64(flags))
+                .expect("fixed selection selector");
             let mut version = match request.version {
                 SelectionVersionClass::V3_0 => cryptoki_sys::CK_VERSION { major: 3, minor: 0 },
                 SelectionVersionClass::V3_1 => cryptoki_sys::CK_VERSION { major: 3, minor: 1 },
@@ -437,62 +399,9 @@ pub(super) fn selection_version_class(
         SelectionVersionClass::Null
     } else {
         match version {
-            Ok(version) => match (version.major, version.minor) {
-                (2, 40) => SelectionVersionClass::V2_40,
-                (3, 0) => SelectionVersionClass::V3_0,
-                (3, 1) => SelectionVersionClass::V3_1,
-                (3, 2) => SelectionVersionClass::V3_2,
-                _ => SelectionVersionClass::Other,
-            },
+            Ok(version) => SelectionVersionClass::of(version.major, version.minor),
             Err(_) => SelectionVersionClass::Unreadable,
         }
-    }
-}
-
-pub(super) fn selection_result_readable(result: &SelectionRequest) -> bool {
-    !matches!(
-        (result.name, result.version),
-        (SelectionNameClass::Null | SelectionNameClass::Unreadable, _)
-            | (
-                _,
-                SelectionVersionClass::Null | SelectionVersionClass::Unreadable
-            )
-    )
-}
-
-pub(super) fn inventory_name_class(source: &SurfaceSource) -> SelectionNameClass {
-    let SurfaceSource::Interface {
-        raw_name_hex,
-        name_error,
-        ..
-    } = source
-    else {
-        return SelectionNameClass::Null;
-    };
-    if name_error.is_some() {
-        SelectionNameClass::Unreadable
-    } else if raw_name_hex.as_deref() == Some("504b4353203131") {
-        SelectionNameClass::ExactStandard
-    } else if raw_name_hex.is_some() {
-        SelectionNameClass::Other
-    } else {
-        SelectionNameClass::Null
-    }
-}
-
-pub(super) fn inventory_version_class(surface: &SurfaceRecord) -> SelectionVersionClass {
-    match surface.version {
-        Some(version) => match (version.major, version.minor) {
-            (2, 40) => SelectionVersionClass::V2_40,
-            (3, 0) => SelectionVersionClass::V3_0,
-            (3, 1) => SelectionVersionClass::V3_1,
-            (3, 2) => SelectionVersionClass::V3_2,
-            _ => SelectionVersionClass::Other,
-        },
-        None if matches!(surface.walk, WalkOutcome::Unreadable { .. }) => {
-            SelectionVersionClass::Unreadable
-        }
-        None => SelectionVersionClass::Null,
     }
 }
 
@@ -660,30 +569,10 @@ pub(super) fn selection_records(
             .inventory_matches
             .into_iter()
             .filter(|surface| *surface < surfaces.len())
-            .map(|surface| {
-                let surface_name = inventory_name_class(&surfaces[surface].source);
-                let surface_version = inventory_version_class(&surfaces[surface]);
-                SelectionInventoryMatch {
-                    surface,
-                    name_agrees: !matches!(
-                        (result.name, surface_name),
-                        (SelectionNameClass::Null | SelectionNameClass::Unreadable, _)
-                            | (_, SelectionNameClass::Null | SelectionNameClass::Unreadable)
-                    ) && matches!(
-                        surfaces[surface].source,
-                        SurfaceSource::Interface { .. }
-                    ) && result.name == surface_name,
-                    version_agrees: !matches!(
-                        (result.version, surface_version),
-                        (
-                            SelectionVersionClass::Null | SelectionVersionClass::Unreadable,
-                            _
-                        ) | (
-                            _,
-                            SelectionVersionClass::Null | SelectionVersionClass::Unreadable
-                        )
-                    ) && result.version == surface_version,
-                }
+            .map(|surface| SelectionInventoryMatch {
+                surface,
+                name_agrees: result.name_agrees(&surfaces[surface]),
+                version_agrees: result.version_agrees(&surfaces[surface]),
             })
             .collect::<Vec<_>>();
         if matches.len() > 16 {
@@ -723,8 +612,7 @@ pub(super) fn selection_records(
             selection_table = Some(table_id);
             authority = SelectionAuthority::SelectionCountOnly;
         }
-        if !matches.is_empty() && raw.helper_failure.is_none() && selection_result_readable(&result)
-        {
+        if !matches.is_empty() && raw.helper_failure.is_none() && result.is_readable() {
             authority = SelectionAuthority::Inventory;
         }
         queries.push(SelectionQuery {

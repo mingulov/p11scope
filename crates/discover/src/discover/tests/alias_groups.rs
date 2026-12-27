@@ -10,7 +10,7 @@ fn selector_zero_retains_a_selected_count_only_observation() {
             SelectionAcquisition::Queried,
             vec![RawSelectionQuery {
                 selector: 0,
-                request: selection_request(0, 0),
+                request: SelectionRequest::fixed(0, 0).unwrap(),
                 rv: 0,
                 result: Some(RawSelectionResult {
                     name: SelectionNameClass::ExactStandard,
@@ -58,7 +58,7 @@ fn selection_inventory_matches_are_bounded_at_sixteen() {
                 SelectionAcquisition::Queried,
                 vec![RawSelectionQuery {
                     selector: 0,
-                    request: selection_request(0, 0),
+                    request: SelectionRequest::fixed(0, 0).unwrap(),
                     rv: 0,
                     result: Some(RawSelectionResult {
                         name: SelectionNameClass::ExactStandard,

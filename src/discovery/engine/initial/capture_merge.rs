@@ -714,7 +714,7 @@ fn record_view_tables(
             table_file_offset,
             kind,
             name,
-            version: inventory_version_class(table.version),
+            version: SelectionVersionClass::of(table.version.0, table.version.1),
             flags,
             manifest_identity: None,
         };

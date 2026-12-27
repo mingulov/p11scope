@@ -107,18 +107,6 @@ pub(in crate::discovery::engine) fn selection_version_class(
     }
 }
 
-pub(in crate::discovery::engine) fn inventory_version_class(
-    version: (u8, u8),
-) -> SelectionVersionClass {
-    match version {
-        (2, 40) => SelectionVersionClass::V2_40,
-        (3, 0) => SelectionVersionClass::V3_0,
-        (3, 1) => SelectionVersionClass::V3_1,
-        (3, 2) => SelectionVersionClass::V3_2,
-        _ => SelectionVersionClass::Other,
-    }
-}
-
 pub(in crate::discovery::engine) fn private_selection_name(
     interface: &ScannedInterface,
     view: ProcessViewId,
@@ -132,20 +120,6 @@ pub(in crate::discovery::engine) fn private_selection_name(
         "null" => PrivateSelectionName::Null,
         _ => PrivateSelectionName::Unreadable(view, interface.index),
     }
-}
-
-pub(in crate::discovery::engine) fn readable_name(class: SelectionNameClass) -> bool {
-    !matches!(
-        class,
-        SelectionNameClass::Null | SelectionNameClass::Unreadable
-    )
-}
-
-pub(in crate::discovery::engine) fn readable_version(class: SelectionVersionClass) -> bool {
-    !matches!(
-        class,
-        SelectionVersionClass::Null | SelectionVersionClass::Unreadable
-    )
 }
 
 pub(in crate::discovery::engine) fn insert_selection_loss_for(

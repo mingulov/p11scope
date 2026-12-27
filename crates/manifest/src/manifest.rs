@@ -136,6 +136,111 @@ pub struct SelectionRequest {
 
 pub type SelectionResult = SelectionRequest;
 
+// What one selection query asks and what counts as agreement with the
+// inventory: the discovery helper writes it, the manifest check and the
+// capture read it.
+
+impl SelectionNameClass {
+    /// Whether a name was there to compare.
+    pub fn is_readable(self) -> bool {
+        !matches!(self, Self::Null | Self::Unreadable)
+    }
+
+    /// The class of an inventory surface's name.
+    pub fn of_source(source: &SurfaceSource) -> Self {
+        let SurfaceSource::Interface {
+            raw_name_hex,
+            name_error,
+            ..
+        } = source
+        else {
+            return Self::Null;
+        };
+        if name_error.is_some() {
+            Self::Unreadable
+        } else if raw_name_hex.as_deref() == Some("504b4353203131") {
+            Self::ExactStandard
+        } else if raw_name_hex.is_some() {
+            Self::Other
+        } else {
+            Self::Null
+        }
+    }
+}
+
+impl SelectionVersionClass {
+    /// The class of a version that was read.
+    pub fn of(major: u8, minor: u8) -> Self {
+        match (major, minor) {
+            (2, 40) => Self::V2_40,
+            (3, 0) => Self::V3_0,
+            (3, 1) => Self::V3_1,
+            (3, 2) => Self::V3_2,
+            _ => Self::Other,
+        }
+    }
+
+    /// Whether a version was there to compare.
+    pub fn is_readable(self) -> bool {
+        !matches!(self, Self::Null | Self::Unreadable)
+    }
+
+    /// The class of an inventory surface's version.
+    pub fn of_surface(surface: &SurfaceRecord) -> Self {
+        match surface.version {
+            Some(version) => Self::of(version.major, version.minor),
+            None if matches!(surface.walk, WalkOutcome::Unreadable { .. }) => Self::Unreadable,
+            None => Self::Null,
+        }
+    }
+}
+
+impl SelectionRequest {
+    /// The request of one of the fixed queries, `None` for no such selector.
+    pub fn fixed(selector: u8, flags: u64) -> Option<Self> {
+        let (name, version) = match selector {
+            0 => (SelectionNameClass::Null, SelectionVersionClass::Null),
+            1 => (
+                SelectionNameClass::ExactStandard,
+                SelectionVersionClass::Null,
+            ),
+            2 => (
+                SelectionNameClass::ExactStandard,
+                SelectionVersionClass::V3_0,
+            ),
+            3 => (
+                SelectionNameClass::ExactStandard,
+                SelectionVersionClass::V3_1,
+            ),
+            4 => (
+                SelectionNameClass::ExactStandard,
+                SelectionVersionClass::V3_2,
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            name,
+            version,
+            flags,
+        })
+    }
+
+    /// Whether a returned interface has both a name and a version.
+    pub fn is_readable(&self) -> bool {
+        self.name.is_readable() && self.version.is_readable()
+    }
+
+    pub fn name_agrees(&self, surface: &SurfaceRecord) -> bool {
+        matches!(surface.source, SurfaceSource::Interface { .. })
+            && self.name.is_readable()
+            && self.name == SelectionNameClass::of_source(&surface.source)
+    }
+
+    pub fn version_agrees(&self, surface: &SurfaceRecord) -> bool {
+        self.version.is_readable() && self.version == SelectionVersionClass::of_surface(surface)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SelectionQuery {

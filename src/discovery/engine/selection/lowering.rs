@@ -584,12 +584,12 @@ impl Engine {
                             LiveInventoryMatch {
                                 surface: surface.clone(),
                                 name_agrees: inventory_name.is_some_and(|name| {
-                                    readable_name(result_name)
-                                        && readable_name(name)
+                                    result_name.is_readable()
+                                        && name.is_readable()
                                         && result_name == name
                                 }),
-                                version_agrees: readable_version(result_version)
-                                    && readable_version(surface.base.version)
+                                version_agrees: result_version.is_readable()
+                                    && surface.base.version.is_readable()
                                     && result_version == surface.base.version,
                             }
                         })
@@ -709,9 +709,10 @@ impl Engine {
             authority: if !inventory_matches.is_empty()
                 && !read_loss
                 && !assessment_loss
-                && result.as_ref().is_some_and(|result| {
-                    readable_name(result.name) && readable_version(result.version)
-                }) {
+                && result
+                    .as_ref()
+                    .is_some_and(|result| result.name.is_readable() && result.version.is_readable())
+            {
                 SelectionAuthority::Inventory
             } else {
                 SelectionAuthority::None
@@ -744,7 +745,7 @@ impl Engine {
             && authority_shape
             && result.as_ref().is_some_and(|result| {
                 decoded_table.as_ref().is_some_and(|table| {
-                    table.walk == "full" && inventory_version_class(table.version) == result.version
+                    table.walk == "full" && SelectionVersionClass::of(table.version.0, table.version.1) == result.version
                 })
             })
             && let (Some(table), Some(result), Some(provider)) = (

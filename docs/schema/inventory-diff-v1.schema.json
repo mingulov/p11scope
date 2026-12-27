@@ -970,9 +970,6 @@
                           "null"
                         ]
                       },
-                      "in_flight": {
-                        "type": "boolean"
-                      },
                       "last_seen_ns": {
                         "type": [
                           "integer",
@@ -991,7 +988,6 @@
                       "cap",
                       "count",
                       "first_seen_ns",
-                      "in_flight",
                       "last_seen_ns",
                       "observation",
                       "saturated"
@@ -1158,9 +1154,6 @@
                               "counted": {
                                 "type": "integer"
                               },
-                              "in_flight": {
-                                "type": "integer"
-                              },
                               "logical": {
                                 "type": "integer"
                               },
@@ -1219,7 +1212,6 @@
                             "required": [
                               "count",
                               "counted",
-                              "in_flight",
                               "logical",
                               "lossy",
                               "observation",
@@ -2909,9 +2901,6 @@
                           "null"
                         ]
                       },
-                      "in_flight": {
-                        "type": "boolean"
-                      },
                       "last_seen_ns": {
                         "type": [
                           "integer",
@@ -2930,7 +2919,6 @@
                       "cap",
                       "count",
                       "first_seen_ns",
-                      "in_flight",
                       "last_seen_ns",
                       "observation",
                       "saturated"
@@ -3097,9 +3085,6 @@
                               "counted": {
                                 "type": "integer"
                               },
-                              "in_flight": {
-                                "type": "integer"
-                              },
                               "logical": {
                                 "type": "integer"
                               },
@@ -3158,7 +3143,6 @@
                             "required": [
                               "count",
                               "counted",
-                              "in_flight",
                               "logical",
                               "lossy",
                               "observation",

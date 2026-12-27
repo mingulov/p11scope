@@ -310,7 +310,6 @@
         "cap": 18446744073709551615,
         "first_seen_ns": 111,
         "last_seen_ns": 189,
-        "in_flight": false,
         "observation": "observed",
         "coverage": {
           "state": "counted",
@@ -475,7 +474,6 @@
         "cap": 18446744073709551615,
         "first_seen_ns": 121,
         "last_seen_ns": 194,
-        "in_flight": false,
         "observation": "observed",
         "coverage": {
           "state": "counted",

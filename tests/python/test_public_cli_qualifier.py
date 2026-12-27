@@ -118,7 +118,6 @@ def counted_edge(caller, module="m0", count=1507):
     return {"caller": caller, "module": module,
             "entries": {"count": count, "observation": "observed",
                         "saturated": False,
-                        "in_flight": False,
                         "coverage": {"state": "counted", "lossy": False}}}
 
 

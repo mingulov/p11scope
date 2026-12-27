@@ -695,8 +695,7 @@ EDGE = Record("edge", {
                                               "lossy": (Nullable(BOOL), "edge coverage lossy")},
                             closed=False), "edge coverage", N),
         "observation": (STR, "edge observation", N),
-        "saturated": (BOOL, "edge saturated", N),
-        "in_flight": (BOOL, "edge in_flight", N)}, closed=False), "edge entries", N)}, closed=False)
+        "saturated": (BOOL, "edge saturated", N)}, closed=False), "edge entries", N)}, closed=False)
 GAP = Record("gap", {
     "caller": (Nullable(STR), "gap caller"), "pid": (Nullable(PID), "gap pid"),
     "module": (Nullable(STR), "gap module"), "subject": (STR, "gap subject"),
@@ -796,7 +795,7 @@ PREP_REASONS = frozenset([
 ])
 TRANSITIONS = ("unresolved to refused", "unresolved to admitted", "refused to admitted")
 EXACT_ENTRIES = {"state": "counted", "lossy": False, "observation": "observed",
-                 "saturated": False, "in_flight": False}
+                 "saturated": False}
 
 
 def protocol_pid(text, tag, what):
@@ -918,8 +917,7 @@ def judge_cgroup_inventory(args):
                                          "state": e["entries"]["coverage"]["state"],
                                          "lossy": e["entries"]["coverage"]["lossy"],
                                          "observation": e["entries"]["observation"],
-                                         "saturated": e["entries"]["saturated"],
-                                         "in_flight": e["entries"]["in_flight"]})
+                                         "saturated": e["entries"]["saturated"]})
                           for e in edges if e["caller"] == c["id"]]} for c in report["callers"]]
     require(not [r for r in records if r["pid"] == outside_pid], CG_EXCLUDED,
             "outside workload leaked into cgroup inventory")

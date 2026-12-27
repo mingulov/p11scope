@@ -551,7 +551,6 @@ fn demotion_retirement_round5_folded_edge_semantics_stay_exact() {
         departed["entries"]["last_max_ns"],
         edge["entries"]["last_seen_ns"]
     );
-    assert_eq!(departed["entries"]["in_flight"], 0);
     assert_eq!(departed["entries"]["logical"], pre_entries);
     let observation = edge["entries"]["observation"]
         .as_str()

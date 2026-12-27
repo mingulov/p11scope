@@ -225,7 +225,7 @@ fn departed_fixture() -> serde_json::Value {
         "first_ns": 100, "callers": 2, "edges": 3,
         "entries": {
             "count": 144, "saturated": 1, "first_min_ns": 101, "last_max_ns": 202,
-            "in_flight": 0, "logical": 100,
+            "logical": 100,
             "observation": {"observed": 3},
             "coverage": {
                 "counted": 2, "witnessed": 1, "watched_no_use": 0,

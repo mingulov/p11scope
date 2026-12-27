@@ -154,7 +154,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -185,7 +184,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -216,7 +214,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -247,7 +244,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -278,7 +274,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -309,7 +304,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -396,7 +390,6 @@
             "entries": {
               "count": 51,
               "counted": 1,
-              "in_flight": 0,
               "logical": 51,
               "lossy": 0,
               "observation": {},
@@ -851,7 +844,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -882,7 +874,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -913,7 +904,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -944,7 +934,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -975,7 +964,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -1006,7 +994,6 @@
             "cap": 18446744073709551615,
             "count": 0,
             "first_seen_ns": 11,
-            "in_flight": false,
             "last_seen_ns": 12,
             "observation": "unknown (usage observation unavailable)",
             "saturated": false
@@ -1093,7 +1080,6 @@
             "entries": {
               "count": 51,
               "counted": 1,
-              "in_flight": 0,
               "logical": 51,
               "lossy": 0,
               "observation": {},

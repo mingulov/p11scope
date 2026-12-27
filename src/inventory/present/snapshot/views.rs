@@ -173,12 +173,11 @@ impl Activity {
     /// quiet (a fact) or uncovered.
     pub(crate) fn for_edge(
         mapping: MappingState,
-        in_flight: bool,
         active: bool,
         op_active: bool,
         coverage: &UseCoverage,
     ) -> Self {
-        if in_flight || op_active {
+        if op_active {
             return Self::InFlight;
         }
         if active {
@@ -377,7 +376,6 @@ pub(crate) struct EdgeView {
     pub entry_saturated: bool,
     pub entry_first_seen_ns: Option<u64>,
     pub entry_last_seen_ns: Option<u64>,
-    pub entry_in_flight: bool,
     pub entry_observation: &'static str,
     pub coverage: UseCoverage,
     /// What is known of its calls before the watch started.

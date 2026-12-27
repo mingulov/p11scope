@@ -229,13 +229,12 @@ Every line carries the same envelope plus its `kind`-specific `event`:
   - During the run a commit writes a record for an edge that is new or
     whose class changed since the record the stream last carried for
     it. The class is the edge's entries (the count's power-of-two
-    bucket — 0, 1, 2–3, 4–7, … — plus `saturated`, `in_flight` and
+    bucket — 0, 1, 2–3, 4–7, … — plus `saturated` and
     `observation`), its full `entries.coverage`, and `presence`,
     `capture` and `activity` (per-pass: `recently observed` when the
-    count rose since the previous pass — except an in-flight edge, or
-    one with active operations, which reads `operation initialized /
-    in flight` instead: in-flight and operation state take precedence
-    over a rise). A change to compact identity context also makes the edge
+    count rose since the previous pass — except an edge with active
+    operations, which reads `operation initialized / in flight`
+    instead: active operations take precedence over a rise). A change to compact identity context also makes the edge
     due, including a metadata-only change with an unchanged count/class.
     Both ordinary checks and changes that revert while queued compare this
     context; a reverted queued record is omitted only when its class, count

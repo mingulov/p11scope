@@ -437,16 +437,15 @@ fn collect_keys(value: &serde_json::Value, forbidden: &mut Vec<String>) {
 }
 
 #[test]
-fn d1_right_now_trichotomy_stays_three_distinct_facts() {
+fn d1_recent_call_and_initialized_operation_stay_distinct_facts() {
     // Edge m0: risen entries, no operation. Edge m1: an initialized
-    // operation, quiet entries. Edge m2: an API call in flight. Three
-    // distinct states, never merged (B3).
+    // operation, quiet entries. Two distinct states, never merged (B3).
     let mut harness = harness();
     let spec = ScaleSpec {
-        name: "s1-trichotomy",
+        name: "s1-right-now",
         callers: 1,
-        modules: 3,
-        edges_per_caller: 3,
+        modules: 2,
+        edges_per_caller: 2,
         endpoints_per_module: 1,
         first_pid: 9200,
     };
@@ -459,33 +458,22 @@ fn d1_right_now_trichotomy_stays_three_distinct_facts() {
         .registry_mut()
         .note_counted_use(None, caller, &scale_key(0), 2, now, now, 0);
     harness.observe_semantic(caller, &scale_key(1), init("C_SignInit", 7, RSA_PSS, 100));
-    harness
-        .coordinator_mut()
-        .registry_mut()
-        .force_in_flight(caller, &scale_key(2));
     harness.commit();
     let document = harness.render();
     let recent = edge_json(&document, "c0", "m0");
     let initialized = edge_json(&document, "c0", "m1");
-    let in_flight = edge_json(&document, "c0", "m2");
     // Risen call: a per-pass rise, no operation.
     assert_eq!(recent["entries"]["count"], 2);
     assert!(recent["operations"].is_null());
-    assert!(!recent["entries"]["in_flight"].as_bool().unwrap());
     // Operation initialized: live machine, quiet entries.
     assert_eq!(initialized["entries"]["count"], 0);
-    assert!(!initialized["entries"]["in_flight"].as_bool().unwrap());
     assert_eq!(
         initialized["operations"]["active"],
         serde_json::json!([{"category": "sign", "state": "initialized", "count": 1}])
     );
-    // API call in flight: the usage flag, nothing else.
-    assert!(in_flight["entries"]["in_flight"].as_bool().unwrap());
-    assert_eq!(in_flight["entries"]["count"], 0);
-    assert!(in_flight["operations"].is_null());
-    // The dashboard activity wires genuine operation state (B4):
-    // initialized-op and in-flight edges read in-flight; the risen
-    // edge reads recently observed.
+    // The dashboard activity wires genuine operation state (B4): the
+    // initialized edge reads in-flight; the risen edge reads recently
+    // observed.
     let presentation = presentation_for(&harness, &document);
     let activity = |module: &str| {
         presentation
@@ -498,7 +486,6 @@ fn d1_right_now_trichotomy_stays_three_distinct_facts() {
     use crate::inventory_present::Activity;
     assert_eq!(activity("m0"), Activity::RecentlyObserved);
     assert_eq!(activity("m1"), Activity::InFlight);
-    assert_eq!(activity("m2"), Activity::InFlight);
 }
 
 /// Re-capture the document's exact observation window (the

@@ -142,8 +142,8 @@ pub(super) fn entry_counts_saturate_with_an_explicit_flag_and_keep_recency() {
     assert_eq!(edge.entry_first_seen_ns, Some(110));
     assert_eq!(edge.entry_last_seen_ns, Some(120));
     assert_eq!(registry.entry_observation(edge), EntryObservation::Observed);
-    assert!(registry.entry_active_within(edge, 130, 20));
-    assert!(!registry.entry_active_within(edge, 200, 20));
+    assert!(registry.entry_recent_within(edge, 130, 20));
+    assert!(!registry.entry_recent_within(edge, 200, 20));
 }
 
 #[test]
@@ -165,7 +165,7 @@ pub(super) fn mapping_evidence_never_moves_entry_recency() {
         registry.entry_observation(edge),
         EntryObservation::UnknownUnavailable
     );
-    assert!(!registry.entry_active_within(edge, 500, 1_000_000));
+    assert!(!registry.entry_recent_within(edge, 500, 1_000_000));
 }
 
 #[test]

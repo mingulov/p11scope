@@ -1368,7 +1368,7 @@ def _s1_current_child(doc):
              "S1 physical mapping is retired or interrupted")
     entries = edge.get("entries")
     _require(type(entries) is dict and entries.get("observation") == "observed"
-             and entries.get("in_flight") is False and entries.get("saturated") is False,
+             and entries.get("saturated") is False,
              "S1 physical entries are not complete observed counts")
     _require(edge.get("semantics") == "unknown (per-edge summary withheld; see semantic children)"
              and "operations" in edge and edge["operations"] is None

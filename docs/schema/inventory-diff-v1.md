@@ -137,7 +137,7 @@ are excluded from the output; indexes are report-local value references.
 | Module `unbound_use` | `first_ns`, `rows`, `reasons` (reason-to-count object), `entries` (folded entry-count lower bound) |
 | Edge | Caller ref `caller`, module ref `module`, `mapping`, `entries`, `coverage`, `semantics` |
 | Edge `mapping` | `state`, `evidence`, nullable `reason`, `first_seen_ns`, `last_seen_ns`, `interruptions` |
-| Edge `entries` | `count`, `saturated`, `cap`, nullable `first_seen_ns`, nullable `last_seen_ns`, `in_flight`, `observation` |
+| Edge `entries` | `count`, `saturated`, `cap`, nullable `first_seen_ns`, nullable `last_seen_ns`, `observation` |
 | Edge `coverage` | `state`, nullable `since_ns`, nullable `until_ns`, nullable `first_ns`, nullable `lossy`, nullable `reason`, nullable `detail` |
 
 All labels serialize as strings, including unknown labels; no `known` boolean
@@ -236,7 +236,7 @@ corresponding limitation; `_ns` field names do not authorize conversion.
 No cross-file timestamp, entry-count, gap-repeat, or budget-counter delta
 is computed. Counts are lower-bound entries, including failing calls, not
 completed operations or throughput. Witnessed use without a count, watched
-no-use coverage, loss, saturation, and in-flight entries remain distinct.
+no-use coverage, loss and saturation remain distinct.
 
 Recorded executable paths group application observations for presentation;
 they do not establish equal executable bytes, host, process, or deployment.

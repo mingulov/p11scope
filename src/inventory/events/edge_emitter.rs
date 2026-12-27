@@ -43,7 +43,6 @@ pub(super) type EdgeKey = (CallerId, ModuleId);
 pub(super) struct EdgeClass {
     pub(super) entries_bucket: u32,
     pub(super) entries_saturated: bool,
-    pub(super) entries_in_flight: bool,
     pub(super) entries_observation: &'static str,
     pub(super) coverage: UseCoverage,
     pub(super) presence: Presence,
@@ -56,7 +55,6 @@ impl EdgeClass {
         Self {
             entries_bucket: edge.entry_count.checked_ilog2().map_or(0, |log| log + 1),
             entries_saturated: edge.entry_saturated,
-            entries_in_flight: edge.entry_in_flight,
             entries_observation: edge.entry_observation,
             coverage: edge.coverage.clone(),
             presence: edge.presence,

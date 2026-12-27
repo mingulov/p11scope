@@ -26,7 +26,7 @@ use crate::inventory_diagnostics::{
 use crate::inventory_diff::run_with_writer;
 use crate::inventory_event_identity::IdentityIndex;
 use crate::inventory_events::{EVENT_SCHEMA, EventWriter, edge_payload};
-use crate::inventory_present::{Activity, Presentation, render_snapshot_with_verbosity};
+use crate::inventory_present::{Presentation, render_snapshot_with_verbosity};
 use crate::key_operation_projection::OBSERVATIONS_VERSION;
 use crate::metrics::SlotReport;
 use crate::plan::AttachPlan;
@@ -353,41 +353,16 @@ fn render_missing_return_stays_partial_everywhere() {
     assert_eq!(clean.gap_classes.open_calls, 0);
 
     // Inventory lanes at one Presentation revision: JSON + JSONL +
-    // dashboard carry entries.in_flight with the RETAINED admission
-    // identity, never a current-occupant lookup (renderers do no I/O).
-    let mut view = lossless_presentation();
+    // dashboard carry the RETAINED admission identity, never a
+    // current-occupant lookup (renderers do no I/O).
+    let view = lossless_presentation();
     let retained_pid = view.callers[0].pid;
     let retained_exe = view.callers[0]
         .exe
         .as_ref()
         .and_then(|exe| exe.path.clone());
 
-    // Quiet baseline first: the lanes distinguish the in-flight edge
-    // from one that is not.
-    let quiet_json = render_json_from_presentation(&view);
-    assert_eq!(quiet_json["edges"][0]["entries"]["in_flight"], false);
-    let quiet_identities = IdentityIndex::new(&view);
-    let quiet_payload = edge_payload(&view.edges[0], &quiet_identities);
-    let quiet_activity = quiet_payload["activity"]
-        .as_str()
-        .expect("activity label")
-        .to_string();
-    assert_ne!(quiet_activity, Activity::InFlight.label());
-    let quiet_frame = frame_text_at(&view, 80, 24);
-    assert!(
-        quiet_frame.contains(format!("activity {quiet_activity}").as_str()),
-        "quiet dashboard frame: {quiet_frame}"
-    );
-    assert!(
-        !quiet_frame.contains("activity operation initialized / in flight"),
-        "quiet dashboard frame names no in-flight activity: {quiet_frame}"
-    );
-
-    view.edges[0].entry_in_flight = true;
-    view.edges[0].activity = Activity::InFlight;
-
     let document = render_json_from_presentation(&view);
-    assert_eq!(document["edges"][0]["entries"]["in_flight"], true);
     assert_eq!(document["edges"][0]["caller"], "c0");
     assert_eq!(document["callers"][0]["pid"], retained_pid);
     assert_eq!(
@@ -401,12 +376,13 @@ fn render_missing_return_stays_partial_everywhere() {
 
     let identities = IdentityIndex::new(&view);
     let payload = edge_payload(&view.edges[0], &identities);
-    assert_eq!(payload["activity"], Activity::InFlight.label());
-    assert_eq!(payload["entries"]["in_flight"], true);
+    let activity = payload["activity"]
+        .as_str()
+        .expect("activity label")
+        .to_string();
     let bytes = jsonl_bytes("edge_observed", payload, 7);
     let streamed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(streamed["event"]["activity"], Activity::InFlight.label());
-    assert_eq!(streamed["event"]["entries"]["in_flight"], true);
+    assert_eq!(streamed["event"]["activity"], activity.as_str());
     assert_eq!(streamed["event"]["identity_context"]["caller"]["id"], "c0");
     assert_eq!(
         streamed["event"]["identity_context"]["caller"]["pid"],
@@ -420,7 +396,7 @@ fn render_missing_return_stays_partial_everywhere() {
 
     let frame = frame_text_at(&view, 80, 24);
     assert!(
-        frame.contains("activity operation initialized / in flight"),
+        frame.contains(format!("activity {activity}").as_str()),
         "dashboard frame: {frame}"
     );
     assert!(frame.contains("[c0]"), "dashboard frame: {frame}");

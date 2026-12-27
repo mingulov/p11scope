@@ -119,7 +119,6 @@ fn assert_scan_only_entries(edge: &Value, name: &str) {
             "count",
             "coverage",
             "first_seen_ns",
-            "in_flight",
             "last_seen_ns",
             "observation",
             "saturated"
@@ -129,7 +128,6 @@ fn assert_scan_only_entries(edge: &Value, name: &str) {
     assert_eq!(entries["count"], 0, "{name}");
     assert!(entries["first_seen_ns"].is_null(), "{name}");
     assert!(entries["last_seen_ns"].is_null(), "{name}");
-    assert_eq!(entries["in_flight"], false, "{name}");
     assert_eq!(
         entries["observation"], "unknown (usage observation unavailable)",
         "{name}"

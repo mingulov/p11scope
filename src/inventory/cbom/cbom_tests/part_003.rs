@@ -310,7 +310,7 @@ fn departed_use(
         "first_ns": 100, "callers": callers, "edges": edges,
         "entries": {
             "count": 3, "saturated": 0, "first_min_ns": 101, "last_max_ns": 202,
-            "in_flight": 0, "logical": 3,
+            "logical": 3,
             "observation": {"observed": 1},
             "coverage": {
                 "counted": 1, "witnessed": 0, "watched_no_use": 0,

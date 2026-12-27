@@ -445,7 +445,6 @@ pub(crate) struct EdgeRecord {
     pub(super) called_first_ns: Option<u64>,
     pub entry_first_seen_ns: Option<u64>,
     pub entry_last_seen_ns: Option<u64>,
-    pub entry_in_flight: bool,
     /// The publication pass that last raised the entry count
     /// (Choice 3): the per-pass activity signal ("rose since
     /// previous pass"), read against the registry's pass clock.

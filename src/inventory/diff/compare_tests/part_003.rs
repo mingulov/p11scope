@@ -259,7 +259,7 @@ fn departed_totals_are_shown_but_do_not_mark_the_library() {
         "first_ns": 100, "callers": 1, "edges": 1,
         "entries": {
             "count": 9, "saturated": 0, "first_min_ns": 101, "last_max_ns": 102,
-            "in_flight": 0, "logical": 9,
+            "logical": 9,
             "observation": {"observed": 1},
             "coverage": {
                 "counted": 1, "witnessed": 0, "watched_no_use": 0,
@@ -308,7 +308,7 @@ fn departed_use_json(callers: u64, edges: u64, identities: Vec<Value>) -> Value 
         "first_ns": 100, "callers": callers, "edges": edges,
         "entries": {
             "count": 9, "saturated": 0, "first_min_ns": 101, "last_max_ns": 102,
-            "in_flight": 0, "logical": 9,
+            "logical": 9,
             "observation": {"observed": 1},
             "coverage": {
                 "counted": 1, "witnessed": 0, "watched_no_use": 0,

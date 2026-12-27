@@ -663,7 +663,6 @@ fn primary_facts_core_schedule(
             entries["count"] == expected
                 && entries["observation"] == "observed"
                 && entries["saturated"] == false
-                && entries["in_flight"] == false
                 && entries["cap"].as_u64().is_some()
         );
         // Snapshot edges carry mapping/module lifecycle, never the
@@ -706,7 +705,7 @@ fn primary_facts_core_schedule(
             "mapping_reason":mapping["reason"],"mapping_interruptions":mapping["interruptions"],
             "has_mapping_first":time_shape(mapping,"first_seen_ns")?,"has_mapping_last":time_shape(mapping,"last_seen_ns")?,
             "count":entries["count"],"observation":entries["observation"],"saturated":entries["saturated"],
-            "in_flight":entries["in_flight"],"cap":entries["cap"],
+            "cap":entries["cap"],
             "has_entry_first":time_shape(entries,"first_seen_ns")?,"has_entry_last":time_shape(entries,"last_seen_ns")?,
             "coverage":coverage_facts,"module_lifecycle":module["lifecycle"],
             "module_unloaded_observed":module["unloaded_observed"]});

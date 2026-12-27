@@ -279,7 +279,6 @@ pub(in crate::inventory) fn departed_use_json(
             "saturated": departed.entries_saturated,
             "first_min_ns": departed.entries_first_min_ns,
             "last_max_ns": departed.entries_last_max_ns,
-            "in_flight": departed.entries_in_flight,
             "logical": departed.entries,
             "observation": departed.entry_observation.iter().map(|(label, count)| (label.to_string(), serde_json::Value::from(*count))).collect::<serde_json::Map<_, _>>(),
             "coverage": {
@@ -392,7 +391,6 @@ pub(crate) fn edge_json(edge: &crate::inventory_present::EdgeView) -> serde_json
             "cap": crate::discovery::caller_registry::MAX_EDGE_ENTRY_COUNT,
             "first_seen_ns": edge.entry_first_seen_ns,
             "last_seen_ns": edge.entry_last_seen_ns,
-            "in_flight": edge.entry_in_flight,
             "observation": edge.entry_observation,
             "coverage": edge_coverage_json(edge),
         },

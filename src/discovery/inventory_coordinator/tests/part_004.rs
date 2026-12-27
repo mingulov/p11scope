@@ -680,13 +680,12 @@ fn scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json() {
         .expect("the hinted scan maps the fixture provider");
     let key = coordinator.registry().module(module).unwrap().key.clone();
 
-    // Scripted entries (+ in-flight) stage behind the batch boundary:
+    // Scripted entries stage behind the batch boundary:
     // the pre-commit render still shows the quiet edge.
     let t1 = started.saturating_add(10);
     coordinator
         .registry_mut()
         .note_counted_use(None, caller, &key, 7, t1, t1, 0);
-    coordinator.registry_mut().force_in_flight(caller, &key);
     let staged = crate::inventory::render_json(&coordinator, &scope, started, t1, 1);
     assert_eq!(
         rendered_edge(&staged, caller, module)["entries"]["count"],
@@ -698,7 +697,6 @@ fn scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json() {
     let edge = rendered_edge(&document, caller, module);
     assert_eq!(edge["entries"]["count"], 7);
     assert_eq!(edge["entries"]["observation"], "observed");
-    assert!(edge["entries"]["in_flight"].as_bool().unwrap());
     assert_eq!(edge["entries"]["saturated"], false);
     assert_eq!(edge["entries"]["last_seen_ns"], t1);
 
@@ -721,7 +719,6 @@ fn scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json() {
     assert_eq!(edge["entries"]["observation"], "observed");
     assert_eq!(edge["entries"]["last_seen_ns"], t3);
     assert_eq!(edge["entries"]["first_seen_ns"], t1);
-    assert!(edge["entries"]["in_flight"].as_bool().unwrap());
 }
 
 #[test]

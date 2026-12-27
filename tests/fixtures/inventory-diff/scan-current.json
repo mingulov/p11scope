@@ -239,7 +239,6 @@
         "cap": 18446744073709551615,
         "first_seen_ns": null,
         "last_seen_ns": null,
-        "in_flight": false,
         "observation": "unknown (usage observation unavailable)",
         "coverage": {
           "state": "unknown",

@@ -364,7 +364,6 @@
           "until_ns": null
         },
         "first_seen_ns": 11,
-        "in_flight": false,
         "last_seen_ns": 12,
         "observation": "unknown (usage observation unavailable)",
         "saturated": false
@@ -452,7 +451,6 @@
           "until_ns": 200
         },
         "first_seen_ns": 11,
-        "in_flight": false,
         "last_seen_ns": 12,
         "observation": "unknown (usage observation unavailable)",
         "saturated": false
@@ -487,7 +485,6 @@
           "until_ns": null
         },
         "first_seen_ns": 11,
-        "in_flight": false,
         "last_seen_ns": 12,
         "observation": "unknown (usage observation unavailable)",
         "saturated": false
@@ -522,7 +519,6 @@
           "until_ns": null
         },
         "first_seen_ns": 11,
-        "in_flight": false,
         "last_seen_ns": 12,
         "observation": "unknown (usage observation unavailable)",
         "saturated": false
@@ -557,7 +553,6 @@
           "until_ns": null
         },
         "first_seen_ns": 11,
-        "in_flight": false,
         "last_seen_ns": 12,
         "observation": "unknown (usage observation unavailable)",
         "saturated": false
@@ -592,7 +587,6 @@
           "until_ns": null
         },
         "first_seen_ns": 11,
-        "in_flight": false,
         "last_seen_ns": 12,
         "observation": "unknown (usage observation unavailable)",
         "saturated": false
@@ -779,7 +773,6 @@
             "witnessed": 0
           },
           "first_min_ns": 21,
-          "in_flight": 0,
           "last_max_ns": 22,
           "logical": 51,
           "observation": {},

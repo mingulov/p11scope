@@ -165,7 +165,7 @@ fn edge(caller: &str, module: &str, mechanisms: Option<Vec<Value>>) -> Value {
         },
         "entries": {
             "count": 1, "saturated": false, "cap": 18446744073709551615u64,
-            "first_seen_ns": 111, "last_seen_ns": 189, "in_flight": false,
+            "first_seen_ns": 111, "last_seen_ns": 189,
             "observation": "observed",
             "coverage": {
                 "state": "counted", "since_ns": 110, "until_ns": null,

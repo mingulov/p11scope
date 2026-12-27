@@ -1058,7 +1058,7 @@ def expected_activity_base(payload):
     only where a rise allows it."""
     entries = payload.get("entries") or {}
     cov = coverage(payload)
-    if entries.get("in_flight") or (payload.get("operations") or {}).get("active"):
+    if (payload.get("operations") or {}).get("active"):
         return ACTIVITY["inflight"]
     if cov.get("state") == "witnessed":
         return ACTIVITY["used"]
@@ -1082,13 +1082,13 @@ def per_pass_recent_allowed(payload, prev_count):
     as does a first record (emission-cap deferral may delay it past
     the rising pass) — even over lossy coverage (a fresh rise beats
     lossy). An unchanged count forbids it — that is the Choice 3 pin —
-    and so does in-flight (production reads in-flight over a rise).
+    and so does an active operation (production reads it over a rise).
     Non-counted payloads never allow it."""
     cov = coverage(payload)
     entries = payload.get("entries") or {}
     if cov.get("state") != "counted":
         return False
-    if entries.get("in_flight") or (payload.get("operations") or {}).get("active"):
+    if (payload.get("operations") or {}).get("active"):
         return False
     count = entries.get("count")
     if prev_count is None or not isinstance(count, int) or not isinstance(prev_count, int):
@@ -1120,13 +1120,13 @@ def count_bucket(count):
 
 def edge_class_key(record):
     """An edge_observed record's emit class (inventory-events-v1): the
-    count bucket plus saturated/in_flight/observation, the full coverage,
+    count bucket plus saturated/observation, the full coverage,
     and the three derived states. Choice 2 (controller-accepted): the
     bucket stays in the class, so a bucket jump is an immediate class
     change while other count drift waits out the 10 s channel."""
     entries = record.get("entries", {})
     cov = entries.get("coverage") or {}
-    return (count_bucket(entries.get("count", 0)), entries.get("saturated"), entries.get("in_flight"),
+    return (count_bucket(entries.get("count", 0)), entries.get("saturated"),
             entries.get("observation"), cov.get("state"), cov.get("since_ns"), cov.get("until_ns"),
             cov.get("first_ns"), cov.get("lossy"), cov.get("reason"), cov.get("detail"),
             record.get("presence"), record.get("capture"), record.get("activity"))
@@ -4590,7 +4590,7 @@ class Synth:
                 "mapping": {"state": "mapped" if alive else "ended", "reason": None,
                             "first_seen_ns": first, "last_seen_ns": end, "interruptions": 0},
                 "entries": {"count": 0, "saturated": False, "cap": 2**64 - 1, "first_seen_ns": None,
-                            "last_seen_ns": None, "in_flight": False,
+                            "last_seen_ns": None,
                             "observation": "unknown (usage observation unavailable)",
                             "coverage": {"state": "unknown", "since_ns": None, "until_ns": None, "first_ns": None, "lossy": None,
                                          "reason": "scan_only", "detail": None,
@@ -5778,7 +5778,7 @@ def self_test():
         # Uncounted derivations (C4: they fall out of the Unknown mapping).
         def _counted(last):
             return {"mapping": {"state": MAPPING_LIVE}, "operations": None,
-                    "entries": {"count": 5, "last_seen_ns": last, "in_flight": False, "observation": "observed",
+                    "entries": {"count": 5, "last_seen_ns": last, "observation": "observed",
                                 "coverage": {"state": "counted", "since_ns": T0, "until_ns": None, "first_ns": None,
                                              "lossy": False, "reason": None, "detail": None,
                                              **dict.fromkeys(EARLIER_CALLS_KEYS)}}}
@@ -6107,8 +6107,8 @@ def self_test():
         case("per-pass-count-decreases-fails", "EDGE-ACTIVITY", count_falls)
 
         # ACT precedence (fix round 1): production reads a fresh rise as
-        # recent even over lossy coverage (a rise beats lossy), while
-        # in-flight beats a rise (never recent over in_flight). The
+        # recent even over lossy coverage (a rise beats lossy), while an
+        # active operation beats a rise (never recent over it). The
         # oracle must match both directions.
         def make_lossy_p1(s, d):
             e = _edge(d, cid(s, "P1"), s.mid["A"])
@@ -6133,14 +6133,16 @@ def self_test():
         case("per-pass-lossy-unchanged-recent-fails", "EDGE-ACTIVITY", lossy_echo)
 
         def inflight_recent(s, d, dash):
-            _edge(d, cid(s, "P1"), s.mid["A"])["entries"]["in_flight"] = True
+            _edge(d, cid(s, "P1"), s.mid["A"])["operations"] = {"active": [
+                {"category": "sign", "state": "initialized", "count": 1}]}
             n = _edge(d, cid(s, "P1"), s.mid["A"])["entries"]["count"]
             return activity_stages(s, d, "P1", [(n - 1, T0 + 500, ACTIVITY["inflight"]),
                                                 (n, T0 + 600, ACTIVITY["recent"])])
         case("per-pass-inflight-recent-fails", "EDGE-ACTIVITY", inflight_recent)
 
         def inflight_over_rise(s, d, dash):
-            _edge(d, cid(s, "P1"), s.mid["A"])["entries"]["in_flight"] = True
+            _edge(d, cid(s, "P1"), s.mid["A"])["operations"] = {"active": [
+                {"category": "sign", "state": "initialized", "count": 1}]}
             n = _edge(d, cid(s, "P1"), s.mid["A"])["entries"]["count"]
             # Same bucket, same activity: the re-emission rides the 10 s
             # count channel, like production's within-bucket drift.

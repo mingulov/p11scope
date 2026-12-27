@@ -76,7 +76,7 @@ def ledger(pid, attempts):
 
 def entries():
     return {"count": DRIVEN, "coverage": {"state": "counted", "lossy": False},
-            "observation": "observed", "saturated": False, "in_flight": False}
+            "observation": "observed", "saturated": False}
 
 
 # Literal: the four refusing resources of the producer's coverage rule.

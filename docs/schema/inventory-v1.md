@@ -476,7 +476,7 @@ and never proves an app identity. See the app identity rows of
   fold into each, so per-module caller counts may name one caller
   twice; `budgets.callers` counts each caller once. `first_ns` is the
   earliest fold instant, `callers`/`edges` the folded rows,
-  `entries` the sums (`count`, `saturated` and `in_flight`
+  `entries` the sums (`count`, `saturated`
   rows, `first_min_ns`/`last_max_ns` bounds, `logical` entries, per-observation counts and the
   coverage distribution with its instant bounds: `since_min_ns`, and
   `until_min_ns` (additive within v1) and `until_max_ns`, the earliest
@@ -633,13 +633,13 @@ and never proves an app identity. See the app identity rows of
   applied pass to prove sameness against.
   `entries` is usage
   evidence from observed entries only: cumulative `count` plus
-  first/last seen, an in-flight flag, and `observation` —
+  first/last seen, and `observation` —
   `observed`, `unknown (not admitted)`, `unknown (usage observation
   unavailable)`, `unknown (count unavailable; use witnessed)`, or
   `unknown (usage observation lossy)`. A zero count with an `unknown`
   observation is not a fact about usage; a caller with zero observed
   entries is "mapped, quiet", never "active". Recency ("active now")
-  is last-seen plus in-flight state, never a sticky bit; last-seen
+  is last-seen, never a sticky bit; last-seen
   comes only from counted entries, at pass resolution: the instant of
   the witness read that observed the rise, never a BPF timestamp, and
   never per function, per thread, or per call time.
@@ -1011,10 +1011,9 @@ and never proves an app identity. See the app identity rows of
   `auth_state_ambiguities`, `semantic_capture_failures`,
   `async_duplicates`, `async_evictions`, `unmatched_closes`).
   API-call counts and operation counts are separate counters: a
-  retry loop is N calls, one operation. "Right now" stays three
-  distinct facts — recent call (`entries.last_seen_ns`), operation
-  initialized (`operations.active`), API call in flight
-  (`entries.in_flight`) — never merged. Raw session handles are
+  retry loop is N calls, one operation. "Right now" stays two
+  distinct facts — recent call (`entries.last_seen_ns`) and operation
+  initialized (`operations.active`) — never merged. Raw session handles are
   never serialized; only per-edge aggregates leave the reducer.
   Completions apply on the completing session only, so a
   cross-session async completion orphans rather than joining
@@ -1936,7 +1935,7 @@ converged — only its lasting `scan_in_progress` row is gone.
       "caller": "c0", "module": "m0",
       "mapping": {"state": "mapped", "reason": null, "first_seen_ns": 110, "last_seen_ns": 190, "interruptions": 0},
       "entries": {"count": 0, "saturated": false, "cap": 18446744073709551615,
-                 "first_seen_ns": null, "last_seen_ns": null, "in_flight": false,
+                 "first_seen_ns": null, "last_seen_ns": null,
                  "observation": "unknown (usage observation unavailable)",
                  "coverage": {"state": "unknown", "since_ns": null, "until_ns": null, "first_ns": null,
                               "lossy": null, "reason": "scan_only", "detail": null}},

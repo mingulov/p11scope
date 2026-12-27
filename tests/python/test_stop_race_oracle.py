@@ -115,7 +115,7 @@ def inventory_report(pid=123, count_per_edge=42):
                      "identity": {"device": {"major": 8, "minor": 1}, "inode": 71,
                                   "sha256": "a" * 64}}],
         "edges": [{"caller": "c0", "module": "m0",
-                   "entries": {"count": count_per_edge, "in_flight": False}}],
+                   "entries": {"count": count_per_edge}}],
         "gaps": [],
     }
 

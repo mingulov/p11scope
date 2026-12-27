@@ -198,7 +198,6 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
             entry_saturated: false,
             entry_first_seen_ns: Some(1100),
             entry_last_seen_ns: Some(1900),
-            entry_in_flight: false,
             entry_observation: "observed",
             earlier_calls: None,
             counted_until_ns: None,

@@ -329,7 +329,7 @@ def select_publication(records, want, phase, observed_ns):
         timed_coverage = (coverage.get('reason') is None and integer(coverage.get('since_ns'))
                           and coverage['since_ns'] > 0)
         if (entries.get('saturated') is not False
-                or entries.get('in_flight') is not False or not integer(entries.get('count'))
+                or not integer(entries.get('count'))
                 or coverage.get('until_ns') is not None or coverage.get('detail') is not None
                 or not (timed_coverage or inherited_zero)):
             continue

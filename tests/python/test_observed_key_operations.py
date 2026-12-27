@@ -1544,7 +1544,7 @@ def s1_edge(count=68, mechanisms=None, operations=None,
                         "interruptions": 0},
             "entries": {"count": count, "saturated": False,
                         "cap": 18446744073709551615, "first_seen_ns": 110,
-                        "last_seen_ns": 190, "in_flight": False,
+                        "last_seen_ns": 190,
                         "observation": "observed", "coverage": coverage},
             "semantics": semantics, "mechanisms": mechanisms,
             "operations": operations}
@@ -1873,7 +1873,7 @@ class CurrentS1ModeTests(unittest.TestCase):
 
     def test_exact_physical_and_semantic_denominators_are_separate(self):
         for key, field, value in (("entries", "count", 67), ("entries", "count", 65),
-                                  ("entries", "in_flight", True), ("entries", "saturated", True),
+                                  ("entries", "saturated", True),
                                   ("api_returns", "count", 68), ("api_returns", "count", 64),
                                   ("api_returns", "count", None), ("api_returns", "saturated", True),
                                   ("api_returns", "historical_only_returns", 1),

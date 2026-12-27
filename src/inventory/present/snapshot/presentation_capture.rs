@@ -233,17 +233,10 @@ impl Presentation {
                 entry_saturated: edge.entry_saturated,
                 entry_first_seen_ns: edge.entry_first_seen_ns,
                 entry_last_seen_ns: edge.entry_last_seen_ns,
-                entry_in_flight: edge.entry_in_flight,
                 entry_observation: registry.entry_observation_for(edge, &coverage).label(),
                 presence: Presence::for_edge(caller_record, module_record, edge.mapping),
                 capture: Capture::for_edge(caller_record, module_record, edge.mapping, &coverage),
-                activity: Activity::for_edge(
-                    edge.mapping,
-                    edge.entry_in_flight,
-                    active,
-                    op_active,
-                    &coverage,
-                ),
+                activity: Activity::for_edge(edge.mapping, active, op_active, &coverage),
                 earlier_calls: coordinator.earlier_calls(edge, &coverage, &mut probe_times),
                 counted_until_ns: registry
                     .counted_until_ns(edge)

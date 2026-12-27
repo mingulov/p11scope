@@ -128,7 +128,7 @@ def counted(count=DRIVEN):
             "coverage": {"detail": None, "first_ns": None, "lossy": False,
                          "reason": None, "since_ns": 1000, "state": "counted",
                          "until_ns": None},
-            "first_seen_ns": 1000, "in_flight": False, "last_seen_ns": 2000,
+            "first_seen_ns": 1000, "last_seen_ns": 2000,
             "observation": "observed", "saturated": False}
 
 
@@ -138,7 +138,7 @@ def witnessed_zero():
             "coverage": {"detail": None, "first_ns": 1000, "lossy": None,
                          "reason": None, "since_ns": None,
                          "state": "witnessed", "until_ns": None},
-            "first_seen_ns": None, "in_flight": False, "last_seen_ns": None,
+            "first_seen_ns": None, "last_seen_ns": None,
             "observation": "unknown (count unavailable; use witnessed)",
             "saturated": False}
 
@@ -1995,8 +1995,6 @@ class ExpectedTableTests(unittest.TestCase):
          "fork child calls not counted exactly"),
         ("saturated", _child_flag("saturated", True),
          "fork child calls not counted exactly"),
-        ("in-flight", _child_flag("in_flight", True),
-         "fork child calls not counted exactly"),
         ("not-observed", _child_flag("observation", "lower bound"),
          "fork child calls not counted exactly"),
         ("second-edge", _child_second_edge,
@@ -2230,8 +2228,6 @@ class CheckCoverageTests(unittest.TestCase):
          "edge observation has type NoneType"),
         ("edge-saturated-null", _set(["edges", 1, "entries", "saturated"], None),
          "edge saturated has type NoneType"),
-        ("edge-in-flight-missing", _set(["edges", 1, "entries", "in_flight"], _DELETE),
-         "edge in_flight has type NoneType"),
         ("gaps-not-a-list", _set(["gaps"], None), "gaps has type NoneType"),
         ("gap-not-an-object", lambda r: r["gaps"].append("gap"),
          "gap has type str"),

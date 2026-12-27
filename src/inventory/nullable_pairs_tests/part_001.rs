@@ -130,7 +130,6 @@ fn departed_nulls(
         entries_observed: 51,
         entries_first_min_ns: None,
         entries_last_max_ns: None,
-        entries_in_flight: 0,
         entry_observation: Default::default(),
         coverage_counted: 1,
         coverage_witnessed: 0,

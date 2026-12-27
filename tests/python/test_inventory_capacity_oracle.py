@@ -861,7 +861,7 @@ class C8GatePredicateTests(unittest.TestCase):
         return copy.deepcopy({"caller": self.context["id"], "module": "m0", "presence": "mapped",
             "capture": "counted" if counted else "armed", "mapping": {"state": "mapped"},
             "identity_context": {"version": 1, "caller": self.context, "module": self.module},
-            "entries": {"count": count, "saturated": False, "in_flight": False,
+            "entries": {"count": count, "saturated": False,
                 "first_seen_ns": 140 if counted else None, "last_seen_ns": 150 if counted else None,
                 "coverage": {"state": "counted" if counted else "watched_no_use",
                     "since_ns": 140 if counted else 115, "until_ns": None,
@@ -1021,7 +1021,7 @@ class C8GatePredicateTests(unittest.TestCase):
 
     def test_partial_excess_lossy_or_saturated_count_never_releases_exec(self):
         self.post()
-        for field, value in (("count", 17), ("count", 19), ("saturated", True), ("in_flight", True)):
+        for field, value in (("count", 17), ("count", 19), ("saturated", True)):
             with self.subTest(field=field, value=value):
                 rows = copy.deepcopy(self.rows)
                 self.rows[4]["event"]["entries"][field] = value
@@ -1258,7 +1258,7 @@ class C8GatePredicateTests(unittest.TestCase):
         self.gen2_quiet(inherited=True)
         baseline = copy.deepcopy(self.rows)
         for field, value in [('count', 0), ('count', 2), ('first_seen_ns', 270), ('last_seen_ns', 291),
-                             ('in_flight', True), ('saturated', True), ('reason', 'pending_first_use')]:
+                             ('saturated', True), ('reason', 'pending_first_use')]:
             with self.subTest(field=field):
                 self.rows = copy.deepcopy(baseline)
                 entries = next(r['event']['entries'] for r in reversed(self.rows) if r['kind'] == 'edge_observed')
@@ -1574,7 +1574,7 @@ class C8GateFixtureTests(unittest.TestCase):
                   'device_minor': mapped['dev'][1], 'inode': mapped['ino'], 'status': 'observed'}
         edge = {'caller': 'c0', 'module': 'm0', 'mapping': {'state': 'mapped'},
             'identity_context': {'version': 1, 'caller': context, 'module': module},
-            'entries': {'count': 0, 'saturated': False, 'in_flight': False,
+            'entries': {'count': 0, 'saturated': False,
                 'first_seen_ns': None, 'last_seen_ns': None,
                 'coverage': {'state': 'watched_no_use', 'since_ns': int(ready['t']),
                              'until_ns': None, 'reason': None, 'detail': None, 'lossy': None}}}

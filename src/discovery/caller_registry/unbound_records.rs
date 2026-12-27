@@ -351,7 +351,6 @@ pub(crate) struct DepartedUse {
     pub entries_observed: u64,
     pub entries_first_min_ns: Option<u64>,
     pub entries_last_max_ns: Option<u64>,
-    pub entries_in_flight: u64,
     pub entry_observation: BTreeMap<&'static str, u64>,
     pub coverage_counted: u64,
     pub coverage_witnessed: u64,

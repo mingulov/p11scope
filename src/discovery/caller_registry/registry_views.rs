@@ -150,14 +150,11 @@ impl CallerRegistry {
         if edge.entry_saturated {
             departed.entries_saturated = departed.entries_saturated.saturating_add(1);
         }
-        if edge.entry_count > 0 || edge.entry_in_flight {
+        if edge.entry_count > 0 {
             departed.entries_observed = departed.entries_observed.saturating_add(1);
         }
         min_opt(&mut departed.entries_first_min_ns, edge.entry_first_seen_ns);
         max_opt(&mut departed.entries_last_max_ns, edge.entry_last_seen_ns);
-        if edge.entry_in_flight {
-            departed.entries_in_flight = departed.entries_in_flight.saturating_add(1);
-        }
         bump_count(&mut departed.entry_observation, facts.observation.label());
         match facts.earlier_calls {
             Some(EarlierCalls::Missing { before_ns }) => {
@@ -662,15 +659,15 @@ impl CallerRegistry {
             .fold(live, usize::saturating_add)
     }
 
-    /// Counter budget census: edges with observed entries (count or
-    /// in-flight), and edges whose counter saturated at the cap.
+    /// Counter budget census: edges with observed entries, and edges whose
+    /// counter saturated at the cap.
     pub(crate) fn counter_census(&self) -> (usize, usize) {
         let mut observed = 0usize;
         let mut saturated = 0usize;
         #[cfg(test)]
         self.note_registry_visits(self.records.edge_count());
         for edge in self.records.edges() {
-            if edge.entry_count > 0 || edge.entry_in_flight {
+            if edge.entry_count > 0 {
                 observed = observed.saturating_add(1);
             }
             if edge.entry_saturated {

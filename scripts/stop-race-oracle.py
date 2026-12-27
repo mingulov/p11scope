@@ -263,21 +263,18 @@ def judge_sweep_inventory(report_text, workload_text, stderr_text, exit_code,
     callers = {row.get("id"): row.get("pid") for row in report.get("callers", [])}
     owned_callers = {key for key, pid in callers.items() if pid == workload_pid}
     require(owned_callers, "workload caller missing from inventory")
-    total, unsettled = 0, False
+    total = 0
     for edge in report.get("edges", []):
         if edge.get("module") not in owned_modules or edge.get("caller") not in owned_callers:
             continue
         entries = edge.get("entries", {})
         require(integer(entries.get("count")), "invalid inventory edge count")
-        require(entries.get("in_flight") in (True, False), "invalid inventory edge flight")
         total += entries["count"]
-        unsettled = unsettled or entries["in_flight"]
     attempts = sum(pair[0] for pair in expected.values())
     if ledger_complete:
         require(all(pair[0] == pair[1] for pair in expected.values()),
                 "workload had failed calls")
         require(total == attempts, "owned inventory entries differ from independent ledger")
-        require(not unsettled, "owned inventory edge still in flight")
         branch = "completeledger-equal"
     else:
         require(total <= attempts, "owned inventory entries exceed independent ledger")

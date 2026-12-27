@@ -278,7 +278,6 @@ impl RegistryRecords {
                 called_first_ns: None,
                 entry_first_seen_ns: None,
                 entry_last_seen_ns: None,
-                entry_in_flight: false,
                 entry_rose_pass: 0,
                 semantics: None,
                 double_loaded: false,

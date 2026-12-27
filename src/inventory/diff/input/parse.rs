@@ -262,7 +262,6 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
         entries: DepartedEntries {
             count: entries.uint("count")?,
             saturated: entries.uint("saturated")?,
-            in_flight: entries.uint("in_flight")?,
             logical: entries.uint("logical")?,
             observation: entries.u64_map("observation")?,
             counted: coverage.uint("counted")?,
@@ -357,7 +356,6 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
             cap: e.uint("cap")?,
             first_seen_ns: e.uint_null("first_seen_ns")?,
             last_seen_ns: e.uint_null("last_seen_ns")?,
-            in_flight: e.boolean("in_flight")?,
             observation: e.label(
                 "observation",
                 crate::discovery::caller_registry::EntryObservation::LABELS,

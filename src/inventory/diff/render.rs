@@ -730,12 +730,6 @@ impl Human<'_> {
                 ),
             )?;
         }
-        if edge.entries.in_flight {
-            self.line(
-                6,
-                "Entry in flight; completed operations are not established",
-            )?;
-        }
         self.line(6, &format!("Mapping: {}", edge.mapping.state.raw))?;
         if let Some(reason) = &edge.mapping.reason {
             self.line(6, &format!("Mapping reason: {reason}"))?;

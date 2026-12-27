@@ -661,12 +661,8 @@ fn a_witnessed_edge_is_never_idle_in_any_output_even_after_exit() {
     ] {
         let witnessed = UseCoverage::Witnessed { first_ns: 1 };
         assert_eq!(
-            Activity::for_edge(mapping, false, false, false, &witnessed),
+            Activity::for_edge(mapping, false, false, &witnessed),
             Activity::Used
-        );
-        assert_eq!(
-            Activity::for_edge(mapping, true, false, false, &witnessed),
-            Activity::InFlight
         );
     }
 }

@@ -25,7 +25,6 @@ pub(crate) fn scripted_promotion_view_for_test() -> std::sync::Arc<super::super:
         entry_saturated: false,
         entry_first_seen_ns: None,
         entry_last_seen_ns: None,
-        entry_in_flight: false,
         entry_observation: "",
         earlier_calls: None,
         counted_until_ns: None,

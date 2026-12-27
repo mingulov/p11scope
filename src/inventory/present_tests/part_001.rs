@@ -124,7 +124,7 @@ fn a_pending_first_use_renders_unknown_not_quiet_or_not_covered() {
     // and the use may already have happened, so quiet would lie.
     let pending = UseCoverage::Unknown(UnknownReason::PendingFirstUse);
     assert_eq!(
-        Activity::for_edge(MappingState::Mapped, false, false, false, &pending),
+        Activity::for_edge(MappingState::Mapped, false, false, &pending),
         Activity::Unknown
     );
     assert_eq!(
@@ -534,7 +534,7 @@ fn exited_exec_and_uncertain_states_map_as_specified() {
 }
 
 #[test]
-fn activity_splits_in_flight_from_recent_from_quiet() {
+fn activity_splits_recent_from_quiet() {
     let mut harness = harness();
     let spec = ScaleSpec {
         name: "present-activity",
@@ -549,9 +549,7 @@ fn activity_splits_in_flight_from_recent_from_quiet() {
     harness.advance(1_000);
     let now = harness.now_ns();
     let c0 = harness.coordinator().adapter().live_id(72_000).unwrap();
-    let c1 = harness.coordinator().adapter().live_id(72_001).unwrap();
-    // c0: entries observed now (recent). c1: in flight. c2: watched
-    // and silent.
+    // c0: entries observed now (recent). c2: watched and silent.
     let c2 = harness.coordinator().adapter().live_id(72_002).unwrap();
     harness.coordinator_mut().registry_mut().note_coverage(
         c2,
@@ -562,10 +560,6 @@ fn activity_splits_in_flight_from_recent_from_quiet() {
         .coordinator_mut()
         .registry_mut()
         .note_counted_use(None, c0, &scale_key(0), 5, now, now, 0);
-    harness
-        .coordinator_mut()
-        .registry_mut()
-        .force_in_flight(c1, &scale_key(1));
     harness.commit();
     let document = harness.render();
     assert_eq!(document["edges"][0]["entries"]["count"], 5);
@@ -579,7 +573,6 @@ fn activity_splits_in_flight_from_recent_from_quiet() {
             .activity
     };
     assert_eq!(activity(c0), Activity::RecentlyObserved);
-    assert_eq!(activity(c1), Activity::InFlight);
     assert_eq!(activity(c2), Activity::Quiet);
     // The dashboard display keeps its window: an old entry outside it
     // reads as quiet, not recent.

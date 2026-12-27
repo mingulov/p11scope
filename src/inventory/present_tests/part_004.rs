@@ -360,9 +360,8 @@ fn uncovered_edges_read_neither_idle_nor_armed() {
 }
 
 // F3-06 doc-accuracy pin (round-2 F2-07): `docs/schema/inventory-events-v1.md`
-// states the per-pass `recently observed` precedence exception (an in-flight
-// edge, or one with active operations, reads `operation initialized /
-// in flight` over a rise — production `Activity::for_edge`) and the
+// states the per-pass `recently observed` precedence exception (an edge with
+// active operations reads `operation initialized / in flight` over a rise — production `Activity::for_edge`) and the
 // `last_seen_ns` correction (records and the snapshot DO carry
 // `entries.last_seen_ns`, serialized by `edge_json` verbatim into
 // `edge_observed` payloads — only the dashboard's trailing 5 s window
@@ -376,12 +375,7 @@ fn event_doc_pins_activity_precedence_and_last_seen_presence() {
         pid_exit: false,
     };
     assert_eq!(
-        Activity::for_edge(MappingState::Mapped, true, true, false, &counted),
-        Activity::InFlight,
-        "in-flight takes precedence over a rise"
-    );
-    assert_eq!(
-        Activity::for_edge(MappingState::Mapped, false, true, true, &counted),
+        Activity::for_edge(MappingState::Mapped, true, true, &counted),
         Activity::InFlight,
         "active operations take precedence over a rise"
     );

@@ -73,28 +73,10 @@ impl CallerRegistry {
         }
     }
 
-    /// Recency answers "observed recently" from entry last-seen, not
-    /// from any sticky bit: true when an entry was observed within
-    /// `window_ns` of `now_ns`, or an entry is in flight. The dashboard
-    /// display's predicate (the recorded signal is per-pass instead).
-    /// Test-gated: unit tests pin the combined predicate; production
-    /// splits it through [`Self::entry_recent_within`] plus the
-    /// in-flight flag.
-    #[cfg(test)]
-    pub(crate) fn entry_active_within(
-        &self,
-        edge: &EdgeRecord,
-        now_ns: u64,
-        window_ns: u64,
-    ) -> bool {
-        edge.entry_in_flight || self.entry_recent_within(edge, now_ns, window_ns)
-    }
-
-    /// The last-seen half of [`Self::entry_active_within`]: true when an
-    /// entry was observed within `window_ns` of `now_ns`, regardless of
-    /// in-flight state. The presentation layer splits in-flight from
-    /// recent for the dashboard activity column; both share this
-    /// predicate, never two window implementations.
+    /// Recency answers "observed recently" from entry last-seen, not from
+    /// any sticky bit: true when an entry was observed within `window_ns` of
+    /// `now_ns`. The dashboard display's predicate (the recorded signal is
+    /// per-pass instead).
     pub(crate) fn entry_recent_within(
         &self,
         edge: &EdgeRecord,

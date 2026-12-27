@@ -1287,9 +1287,6 @@
                   "null"
                 ]
               },
-              "in_flight": {
-                "type": "boolean"
-              },
               "last_seen_ns": {
                 "type": [
                   "integer",
@@ -1309,7 +1306,6 @@
               "count",
               "coverage",
               "first_seen_ns",
-              "in_flight",
               "last_seen_ns",
               "observation",
               "saturated"
@@ -2012,9 +2008,6 @@
                         ],
                         "minimum": 0
                       },
-                      "in_flight": {
-                        "type": "integer"
-                      },
                       "last_max_ns": {
                         "type": [
                           "integer",
@@ -2043,7 +2036,6 @@
                       "count",
                       "coverage",
                       "first_min_ns",
-                      "in_flight",
                       "last_max_ns",
                       "logical",
                       "observation",

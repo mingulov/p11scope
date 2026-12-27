@@ -219,7 +219,6 @@ pub(in crate::inventory_diff) struct UnboundExe {
 pub(in crate::inventory_diff) struct DepartedEntries {
     pub count: u64,
     pub saturated: u64,
-    pub in_flight: u64,
     pub logical: u64,
     pub observation: BTreeMap<String, u64>,
     pub counted: u64,
@@ -363,7 +362,6 @@ pub(in crate::inventory_diff) struct Entries {
     pub cap: u64,
     pub first_seen_ns: Option<u64>,
     pub last_seen_ns: Option<u64>,
-    pub in_flight: bool,
     pub observation: Label,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

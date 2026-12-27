@@ -21,6 +21,9 @@ versioned separately and are opaque, exact dispatch keys.
   its keys, so event files with key rows hold fewer rows. The option
   `--forwarding-module`, which did nothing, is now an unknown argument, and
   the removed options of earlier versions are no longer named in errors.
+- `inventory`, `inventory diff` and the event stream no longer have
+  `entries.in_flight`: it was never set, so it always said that no call was
+  running.
 
 ### Changed
 

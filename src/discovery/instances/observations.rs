@@ -342,6 +342,10 @@ impl Observations {
         true
     }
 
+    pub(super) fn is_absent(&self, key: &(ImageKey, u32)) -> bool {
+        self.absent.contains(key)
+    }
+
     /// The module is mapped again: whether it was proven absent since the
     /// key's last observation.
     pub(super) fn end_absence(&mut self, key: &(ImageKey, u32)) -> bool {

@@ -314,8 +314,14 @@ impl SemanticCapture {
             // for the refresh scan to prove: the take carries no
             // ranges and sees no recorded absence or storage break,
             // so only a re-observation that re-proves the same
-            // instance can validate.
-            return Err(Refusal::EpochDrift);
+            // instance can validate. Once a look found the library
+            // unmapped there is nothing left to re-prove.
+            let gone = (self.router).proven_absent(receipt.image, receipt.endpoint.file_slot);
+            return Err(if gone {
+                Refusal::WitnessStale
+            } else {
+                Refusal::EpochDrift
+            });
         }
         if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint)
             || !Arc::ptr_eq(

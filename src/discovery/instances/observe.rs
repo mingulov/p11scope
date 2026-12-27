@@ -339,6 +339,11 @@ impl InstanceRouter {
         }
     }
 
+    /// Whether the newest look at this process found the module unmapped.
+    pub(crate) fn proven_absent(&self, image: ImageIdentity, file: u32) -> bool {
+        (self.observations).is_absent(&(ImageKey::from(image), file))
+    }
+
     /// Records the scan pass's `INSTANCE_COUNT.storage_null` counter. The
     /// capture loop calls this once per pass; a global-only advance
     /// observed after the counter moved mints instead of continuing (fail

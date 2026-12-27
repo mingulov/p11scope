@@ -1,8 +1,7 @@
 
-/// A retained take refuses live ahead across a recorded absence:
-/// the tainted scan plus a proven unmapped window mints on
-/// re-observation, so the pre-scan take races and the old witness
-/// stays stale after the mint.
+/// A retained take ahead of a recorded absence is stale at once: the
+/// module was unmapped and its mappings moved, so the next observation
+/// mints. No refresh is asked for, and the witness stays stale after it.
 #[test]
 fn joint_retained_take_refuses_live_ahead_with_recorded_absence() {
     let (mut harness, witness, mut rows) = birth_sealed_witness();
@@ -14,6 +13,7 @@ fn joint_retained_take_refuses_live_ahead_with_recorded_absence() {
         receipt.endpoint.file_slot,
     );
     let (domain, image) = (receipt.domain, receipt.image);
+    let slot = receipt.attachment_slot;
     harness.io.global = 1;
     harness.push_create(2);
     let mut raw = harness.collect();
@@ -37,14 +37,20 @@ fn joint_retained_take_refuses_live_ahead_with_recorded_absence() {
             harness.fixture.attachment(),
             harness.fixture.binding(),
         )
-        .expect_err("live ahead across a recorded absence races");
-    assert_eq!(refusal, crate::attach::BirthObservationRefusal::EpochDrift);
+        .expect_err("live ahead across a recorded absence is stale");
+    assert_eq!(
+        refusal,
+        crate::attach::BirthObservationRefusal::WitnessStale
+    );
     assert!(
-        harness
+        !harness
             .capture
             .has_refresh_interest_for_test(cookie, exec, file),
-        "the raced take queues its refresh"
+        "no look can bring the load back"
     );
+    harness
+        .capture
+        .request_partition_refresh(image, file, slot, receipt.pin.pid());
     assert_eq!(harness.capture.take_drift_tolerated(), 0);
     let mut budget = 64;
     let deadline = harness.io.now() + Duration::from_secs(10);

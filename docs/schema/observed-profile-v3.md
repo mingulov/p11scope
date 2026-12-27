@@ -1428,6 +1428,10 @@ produced the lower candidates are never published. Verbose text marks the
 lower file's function rows `(file before copy-up)`; concise text shows
 the same counts unmarked.
 
+`run` can prove the copy at the moment a program loads it, also when no
+program with the file from before is left. The row of that copy has the merge
+path followed by ` (changed copy)`.
+
 ## Residual additions: terminal verdict, override, handoff, environment, PID namespace
 
 These fields are always present in every profile, metrics, and terminal

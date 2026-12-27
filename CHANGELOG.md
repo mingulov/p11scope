@@ -122,6 +122,11 @@ versioned separately and are opaque, exact dispatch keys.
 - A library that was first seen while the discovery allowance was used up is
   tried again when the allowance renews, instead of being left unwatched until
   the capture ends.
+- In a container, `run` lost the calls of a later program when the library file
+  had only got a new time, mode or owner since an earlier program used it. That
+  program is now stopped until the changed copy is hooked, for about a second at
+  most ([KI-59](docs/known-limitations.md#ki-59)). The copy has its own rows,
+  with `(changed copy)` after its path. 0.8.2 has this fault too.
 - A provider or manifest on which another program holds a write lease (a file
   served over SMB or NFS) is reported as unreadable at once, instead of holding
   p11scope until the lease is broken.

@@ -44,7 +44,8 @@ impl Refusal {
 /// Two threads may end and start the library together, and then the calls can
 /// return in the wrong order. But a library that stands still cannot be ended,
 /// so a start still open came before such an end; and one that runs is not
-/// started, so an end still open came before such a start.
+/// started, so an end still open came before such a start. One start proves one
+/// end and the other way round: further ones that are open belong to later runs.
 ///
 /// Whether the library runs is not known at the start of a capture and after a
 /// loss. It then counts as standing still. If that is wrong, one start is
@@ -59,10 +60,14 @@ pub(crate) struct LibraryRun {
     runs: bool,
     /// A successful start that began before this preceded an end already seen.
     late_starts: u64,
+    /// How many of these have not returned yet.
+    starts_owed: u32,
     /// A successful end that began before this preceded a start already seen,
     late_ends: u64,
     /// and this is where that start began.
     restart_began: u64,
+    /// How many of these have not returned yet.
+    ends_owed: u32,
 }
 
 impl LibraryRun {
@@ -70,6 +75,7 @@ impl LibraryRun {
     pub(crate) fn ended(&mut self, end: u64) {
         if !self.runs {
             self.late_starts = end;
+            self.starts_owed = self.starts_owed.saturating_add(1);
         }
         self.from = self.from.max(end);
         self.runs = false;
@@ -82,6 +88,7 @@ impl LibraryRun {
     pub(crate) fn started(&mut self, begin: u64, end: u64) {
         if self.runs {
             self.late_ends = end;
+            self.ends_owed = self.ends_owed.saturating_add(1);
             self.restart_began = begin;
         } else {
             self.from = self.from.max(begin);
@@ -100,6 +107,8 @@ impl LibraryRun {
     /// Something was lost: whether the library runs is not known any more.
     pub(crate) fn lose_track(&mut self) {
         self.runs = false;
+        self.starts_owed = 0;
+        self.ends_owed = 0;
     }
 
     /// The last thing seen is a successful start.
@@ -111,6 +120,7 @@ impl LibraryRun {
     /// after it did begin a new run: what began before that start is over.
     pub(crate) fn late_end_returned(&mut self) {
         self.from = self.reach_of_late_end();
+        self.ends_owed = self.ends_owed.saturating_sub(1);
     }
 
     /// Where the start began that a late end preceded.
@@ -154,12 +164,28 @@ impl LibraryRun {
     /// Whether a successful `C_Finalize` that began at `begin` ended the run
     /// before this one, although it returns only now.
     pub(crate) fn end_is_late(&self, begin: u64) -> bool {
-        begin < self.late_ends
+        self.ends_owed > 0 && begin < self.late_ends
+    }
+
+    /// Whether one of `open` successful `C_Finalize` calls that have not
+    /// returned is none of those that came before the last start.
+    pub(crate) fn an_end_runs(&self, open: usize) -> bool {
+        open > self.ends_owed as usize
+    }
+
+    /// The same for successful `C_Initialize` calls and the last end.
+    pub(crate) fn a_start_runs(&self, open: usize) -> bool {
+        open > self.starts_owed as usize
     }
 
     /// Whether a successful `C_Initialize` that began at `begin` started a run
     /// that has ended already, although it returns only now.
     pub(crate) fn start_is_late(&self, begin: u64) -> bool {
-        begin < self.late_starts
+        self.starts_owed > 0 && begin < self.late_starts
+    }
+
+    /// The start for which [`Self::start_is_late`] holds has returned.
+    pub(crate) fn late_start_returned(&mut self) {
+        self.starts_owed = self.starts_owed.saturating_sub(1);
     }
 }

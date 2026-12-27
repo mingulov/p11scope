@@ -70,6 +70,10 @@ impl EdgeSemantics {
             self.end_earlier_run(call, origin, sink);
             return;
         }
+        if descriptor.lifecycle == lifecycle::CRYPTOKI_INITIALIZE {
+            self.run.late_start_returned();
+            return;
+        }
         let is_async = matches!(
             descriptor.lifecycle,
             lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN

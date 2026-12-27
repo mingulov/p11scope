@@ -322,11 +322,14 @@ fn random_courses_with_restarts_give_no_wrong_key() {
             run_course(seed, kind, &mut tally);
         }
         println!("{kind:?} {tally:?}");
-        assert_eq!(tally.wrong, 0, "{kind:?} {}", tally.first.unwrap_or_default());
+        assert_eq!(
+            tally.wrong,
+            0,
+            "{kind:?} {}",
+            tally.first.unwrap_or_default()
+        );
         assert!(tally.named > 0, "{kind:?}");
-        // Two ends that overlap one start cannot be told apart by their returns:
-        // with three threads a false reason stays possible, a wrong key not.
-        if kind.2 == Hidden::Nothing && kind.0 < 3 {
+        if kind.2 == Hidden::Nothing {
             assert_eq!(tally.false_unseen, 0, "{kind:?}");
         }
     }
@@ -467,4 +470,44 @@ fn a_start_returns_before_the_end_that_preceded_it() {
     let effects = h.settle(18);
     two_runs_two_objects(&h, &effects, x, y);
     assert_eq!(created(&effects, creator, 0), None, "a key of the old run");
+}
+
+/// One end, one start: a worker is told "not initialized" while the start is
+/// still open, after another worker could already open a session.
+#[test]
+fn a_worker_is_told_while_the_start_is_still_open() {
+    let mut h = Hist::qualified();
+    h.run(1, init_call(), 2, ok());
+    h.run(3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
+    let x = h.run(5, create(SA), 6, ok().result(0, H1));
+    h.run(7, call("C_Finalize"), 8, ok());
+    let start = h.begin(9, init_call());
+    let told = h.begin(10, get_size(SA, H1));
+    h.run(11, open_in(slot(SLOT1)), 12, ok().session_out(SA));
+    h.done(told, 13, rv(CkRv::CRYPTOKI_NOT_INITIALIZED));
+    h.done(start, 14, ok());
+    h.run(15, open_in(slot(SLOT1)), 16, ok().session_out(SB));
+    let y = h.run(17, create(SB), 18, ok().result(0, H1));
+    let effects = h.settle(18);
+    two_runs_two_objects(&h, &effects, x, y);
+}
+
+/// Two ends are open when a start returns: only one of them came before it.
+#[test]
+fn two_ends_are_open_when_the_start_returns() {
+    let mut h = Hist::qualified();
+    h.run(1, init_call(), 2, ok());
+    h.run(3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
+    let x = h.run(5, create(SA), 6, ok().result(0, H1));
+    let first = h.begin(7, call("C_Finalize"));
+    let start = h.begin(8, init_call());
+    let second = h.begin(9, call("C_Finalize"));
+    h.done(start, 10, ok());
+    h.done(first, 11, ok());
+    h.done(second, 12, ok());
+    h.run(13, init_call(), 14, ok());
+    h.run(15, open_in(slot(SLOT1)), 16, ok().session_out(SA));
+    let y = h.run(17, create(SA), 18, ok().result(0, H1));
+    let effects = h.settle(18);
+    two_runs_two_objects(&h, &effects, x, y);
 }

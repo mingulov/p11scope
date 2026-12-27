@@ -65,8 +65,8 @@ const _: () = {
     assert!(std::mem::size_of::<String>() == 24);
     // The base charge below still dominates the struct plus empty
     // roots. Test builds add one `Cell<usize>` budgeted-read counter
-    // (+8); the production layout stays 408.
-    assert!(std::mem::size_of::<super::EdgeSemantics>() == if cfg!(test) { 416 } else { 408 });
+    // (+8); the production layout stays 416.
+    assert!(std::mem::size_of::<super::EdgeSemantics>() == if cfg!(test) { 424 } else { 416 });
     assert!(OPEN_NODE + 32 <= OPEN_BINDING_CHARGE);
     assert!(ACTIVE_NODE + 32 <= ACTIVE_MACHINE_CHARGE);
     assert!(MECHANISM_NODE + 32 <= MECHANISM_CHARGE);

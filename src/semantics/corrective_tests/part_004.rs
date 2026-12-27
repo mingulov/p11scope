@@ -88,6 +88,9 @@
         let s = state.sessions();
         assert_eq!((s.opened, s.closed), (4, 3));
         assert_eq!(state.state_keys, state.retained_dynamic_keys());
+        // The second end is one of the new run.
+        state.observe(&at(call("C_Finalize"), 45, 90));
+        assert!(state.open.is_empty());
     }
 
     /// The start returns before the end that came first. A call of the old run

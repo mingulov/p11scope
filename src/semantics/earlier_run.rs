@@ -80,6 +80,10 @@ impl State {
             self.end_earlier_run(process, meta.module);
             return;
         }
+        if meta.semantics.lifecycle == lifecycle::CRYPTOKI_INITIALIZE {
+            self.note_run(process, meta.module, LibraryRun::late_start_returned);
+            return;
+        }
         let is_async = matches!(
             meta.semantics.lifecycle,
             lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN

@@ -60,14 +60,31 @@ impl ModelState {
             // Another thread's call was open while the library ended or
             // started. Its answer, also "not initialized", says nothing about
             // the objects of this run.
+            if call.outcome() == Some(Outcome::Ok) {
+                let run = &mut self.domains.get_mut(&call.domain).expect("domain").run;
+                if call.is_finalize() {
+                    run.late_end_returned();
+                } else if call.kind == CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE) {
+                    run.late_start_returned();
+                }
+            }
             return;
         }
         // The module was finalized by a call this capture never saw. Like
         // the removal escalations below, this only retires, ends or
         // contradicts, so it applies even to an unqualified end.
         if call.told_not_initialized() {
-            if self.domains[&call.domain].stopped || self.an_end_is_running(&call) {
-                // The `C_Finalize` was seen: this is the answer to expect.
+            let state = &self.domains[&call.domain];
+            if state.stopped
+                || state
+                    .run
+                    .an_end_runs(self.open_at_end_of(&call, lifecycle::FINALIZE))
+                || state
+                    .run
+                    .a_start_runs(self.open_at_end_of(&call, lifecycle::CRYPTOKI_INITIALIZE))
+            {
+                // The `C_Finalize` was seen, or the library stood still until a
+                // start that is still open: this is the answer to expect.
                 return;
             }
             self.contradict(
@@ -137,21 +154,21 @@ impl ModelState {
         }
     }
 
-    /// Whether a `C_Finalize` of another thread that succeeds has begun but not
-    /// returned when this call ends: the library may be gone already. The
-    /// replay waits for open calls, so its outcome is known here.
-    fn an_end_is_running(&self, call: &PendingCall) -> bool {
+    /// How many calls of this kind that succeed have begun but not returned when
+    /// this call ends: the library may be ended or started already. The replay
+    /// waits for open calls, so their outcome is known here.
+    fn open_at_end_of(&self, call: &PendingCall, kind: u8) -> usize {
         let Some(at) = call.end_cut() else {
-            return false;
+            return 0;
         };
-        self.domain_calls(call.domain).into_iter().any(|token| {
-            let other = &self.pending[&token];
-            other.is_finalize()
+        let open = self.domain_calls(call.domain).into_iter().filter(|token| {
+            let other = &self.pending[token];
+            other.kind == CallKind::Lifecycle(kind)
                 && other.begin < at
                 && other.end_cut().is_some_and(|end| end > at)
                 && other.outcome() == Some(Outcome::Ok)
-                && !self.belongs_to_earlier_run(other)
-        })
+        });
+        open.count()
     }
 
     /// An answer that only a running library gives, whether or not the call is
@@ -271,7 +288,8 @@ impl ModelState {
         effects: &mut ObjectEffects,
         ledger: &mut super::super::journal::StagingLedger,
     ) {
-        let ended = self.domains[&call.domain].run.runs() && self.an_end_is_running(call);
+        let run = &self.domains[&call.domain].run;
+        let ended = run.runs() && run.an_end_runs(self.open_at_end_of(call, lifecycle::FINALIZE));
         if ended {
             self.end_run(call.domain, cut, effects, ledger);
         }

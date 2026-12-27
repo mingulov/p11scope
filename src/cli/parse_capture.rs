@@ -26,15 +26,11 @@ pub(super) fn parse_inspect(
             "-v" | "--verbose" => verbose = true,
             "--quiet" => quiet = true,
             "--pid" => {
-                if pid.is_some() {
-                    return Err(usage_err("--pid given twice"));
-                }
+                once(pid.is_some(), "--pid")?;
                 pid = Some(require_pid(&mut args)?);
             }
             "--system" => {
-                if system {
-                    return Err(usage_err("--system given twice"));
-                }
+                once(system, "--system")?;
                 system = true;
             }
             "--module" => modules.push(require_path(&mut args, "--module")?),
@@ -49,17 +45,8 @@ pub(super) fn parse_inspect(
             "--hook-symbol" => add_hook(&mut hooks, &mut args)?,
             "--json" => json = true,
             "--max-scan-pids" => {
-                if max_scan_pids.is_some() {
-                    return Err(usage_err("--max-scan-pids given twice"));
-                }
-                let v = require_value(&mut args, "--max-scan-pids")?;
-                let value = v
-                    .parse::<usize>()
-                    .map_err(|_| usage_err(format!("--max-scan-pids: invalid number {v:?}")))?;
-                if value == 0 {
-                    return Err(usage_err("--max-scan-pids must be greater than zero"));
-                }
-                max_scan_pids = Some(value);
+                once(max_scan_pids.is_some(), "--max-scan-pids")?;
+                max_scan_pids = Some(require_positive(&mut args, "--max-scan-pids")?);
             }
             other => return Err(unknown_arg(other)),
         }
@@ -98,15 +85,11 @@ pub(super) fn parse_doctor(
         match word(&a).as_ref() {
             "--help" | "-h" => return Err(CliError::Help(HelpTopic::Doctor)),
             "--pid" => {
-                if doctor.pid.is_some() {
-                    return Err(usage_err("--pid given twice"));
-                }
+                once(doctor.pid.is_some(), "--pid")?;
                 doctor.pid = Some(require_pid(&mut args)?);
             }
             "--cgroup" => {
-                if doctor.cgroup.is_some() {
-                    return Err(usage_err("--cgroup given twice"));
-                }
+                once(doctor.cgroup.is_some(), "--cgroup")?;
                 doctor.cgroup = Some(require_path(&mut args, "--cgroup")?);
             }
             "--extra-strict" => doctor.extra_strict = true,
@@ -157,21 +140,15 @@ pub fn parse_capture(
         match arg.as_ref() {
             "--help" | "-h" => return Err(CliError::Help(kind.help_topic())),
             "--pid" => {
-                if pid.is_some() {
-                    return Err(usage_err("--pid given twice"));
-                }
+                once(pid.is_some(), "--pid")?;
                 pid = Some(require_pid(&mut args)?);
             }
             "--cgroup" => {
-                if cgroup.is_some() {
-                    return Err(usage_err("--cgroup given twice"));
-                }
+                once(cgroup.is_some(), "--cgroup")?;
                 cgroup = Some(require_path(&mut args, "--cgroup")?);
             }
             "--system" => {
-                if system {
-                    return Err(usage_err("--system given twice"));
-                }
+                once(system, "--system")?;
                 system = true;
             }
             "--json" => {
@@ -213,11 +190,7 @@ pub fn parse_capture(
 
     let metrics = common.metrics_for(kind, "trace")?;
     let (out, out_is_stdout) = resolve_dash_out(kind, "profile", common.out)?;
-    if common.output_owner.is_some() && out.is_none() {
-        return Err(usage_err(
-            "--output-owner needs -o <file> (it trusts the report's directories and hands the report over)",
-        ));
-    }
+    owner_needs_out(common.output_owner, out.as_deref())?;
     Ok(CaptureArgs {
         kind,
         modules: common.modules,
@@ -269,9 +242,7 @@ pub(super) fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<RunA
             "--help" | "-h" => return Err(CliError::Help(HelpTopic::Run)),
             "--trace" => trace = true,
             "--user" => {
-                if user.is_some() {
-                    return Err(usage_err("--user given twice"));
-                }
+                once(user.is_some(), "--user")?;
                 let value = require_os_value(&mut args, "--user")?;
                 if value.is_empty() {
                     return Err(usage_err("--user requires a non-empty value"));
@@ -279,9 +250,7 @@ pub(super) fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<RunA
                 user = Some(value);
             }
             "--pause" => {
-                if pause_seen {
-                    return Err(usage_err("--pause given twice"));
-                }
+                once(pause_seen, "--pause")?;
                 let v = require_value(&mut args, "--pause")?;
                 pause_seen = true;
                 pause = match v.as_str() {
@@ -347,11 +316,7 @@ pub(super) fn parse_run(mut args: impl Iterator<Item = OsString>) -> Result<RunA
     TextVerbosity::resolve(common.verbose, common.quiet)?;
     let metrics = common.metrics_for(kind, "run --trace")?;
     let (out, out_is_stdout) = resolve_dash_out(kind, "run without --trace", common.out)?;
-    if common.output_owner.is_some() && out.is_none() {
-        return Err(usage_err(
-            "--output-owner needs -o <file> (it trusts the report's directories and hands the report over)",
-        ));
-    }
+    owner_needs_out(common.output_owner, out.as_deref())?;
     Ok(RunArgs {
         kind,
         modules: common.modules,

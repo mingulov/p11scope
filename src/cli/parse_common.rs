@@ -93,9 +93,7 @@ pub(super) fn capture_option(
             .push(require_path(args, "--module-only")?),
         "--hook-symbol" => add_hook(&mut common.hooks, args)?,
         "--mode" => {
-            if common.metrics.is_some() {
-                return Err(usage_err("--mode given twice"));
-            }
+            once(common.metrics.is_some(), "--mode")?;
             let v = require_value(args, "--mode")?;
             common.metrics = Some(match v.as_str() {
                 "profile" => false,
@@ -114,9 +112,7 @@ pub(super) fn capture_option(
             });
         }
         "--counter-mode" => {
-            if common.counter_mode.is_some() {
-                return Err(usage_err("--counter-mode given twice"));
-            }
+            once(common.counter_mode.is_some(), "--counter-mode")?;
             let value = require_value(args, "--counter-mode")?;
             common.counter_mode = Some(CounterMode::parse(&value).ok_or_else(|| {
                 usage_err(format!(
@@ -125,9 +121,7 @@ pub(super) fn capture_option(
             })?);
         }
         "--select-endpoint" => {
-            if common.select_endpoint.is_some() {
-                return Err(usage_err("--select-endpoint given twice"));
-            }
+            once(common.select_endpoint.is_some(), "--select-endpoint")?;
             let value = require_value(args, "--select-endpoint")?;
             if value.is_empty() {
                 return Err(usage_err(
@@ -137,47 +131,19 @@ pub(super) fn capture_option(
             common.select_endpoint = Some(value);
         }
         "--duration" => {
-            if common.duration.is_some() {
-                return Err(usage_err("--duration given twice"));
-            }
-            let v = require_value(args, "--duration")?;
-            let duration = parse_duration(&v)
-                .map_err(|e| usage_err(format!("--duration: invalid value {v:?}: {e}")))?;
-            if duration.is_zero() {
-                return Err(usage_err("--duration must be greater than zero"));
-            }
-            common.duration = Some(duration);
+            once(common.duration.is_some(), "--duration")?;
+            common.duration = Some(require_duration(args, "--duration")?);
         }
         "--max-events" => {
-            if common.max_events.is_some() {
-                return Err(usage_err("--max-events given twice"));
-            }
-            let v = require_value(args, "--max-events")?;
-            let value = v
-                .parse::<u64>()
-                .map_err(|_| usage_err(format!("--max-events: invalid number {v:?}")))?;
-            if value == 0 {
-                return Err(usage_err("--max-events must be greater than zero"));
-            }
-            common.max_events = Some(value);
+            once(common.max_events.is_some(), "--max-events")?;
+            common.max_events = Some(require_positive(args, "--max-events")?);
         }
         "--max-scan-pids" => {
-            if common.max_scan_pids.is_some() {
-                return Err(usage_err("--max-scan-pids given twice"));
-            }
-            let v = require_value(args, "--max-scan-pids")?;
-            let value = v
-                .parse::<usize>()
-                .map_err(|_| usage_err(format!("--max-scan-pids: invalid number {v:?}")))?;
-            if value == 0 {
-                return Err(usage_err("--max-scan-pids must be greater than zero"));
-            }
-            common.max_scan_pids = Some(value);
+            once(common.max_scan_pids.is_some(), "--max-scan-pids")?;
+            common.max_scan_pids = Some(require_positive(args, "--max-scan-pids")?);
         }
         "--ring-bytes" => {
-            if common.ring_bytes.is_some() {
-                return Err(usage_err("--ring-bytes given twice"));
-            }
+            once(common.ring_bytes.is_some(), "--ring-bytes")?;
             let v = require_value(args, "--ring-bytes")?;
             common.ring_bytes = Some(
                 parse_ring_bytes(&v)
@@ -185,9 +151,7 @@ pub(super) fn capture_option(
             );
         }
         "--drain-interval-ms" => {
-            if common.drain_interval.is_some() {
-                return Err(usage_err("--drain-interval-ms given twice"));
-            }
+            once(common.drain_interval.is_some(), "--drain-interval-ms")?;
             let v = require_value(args, "--drain-interval-ms")?;
             let ms = v
                 .parse::<u64>()
@@ -198,26 +162,19 @@ pub(super) fn capture_option(
             common.drain_interval = Some(Duration::from_millis(ms));
         }
         "--attach-backend" => {
-            if common.attach_backend_seen {
-                return Err(usage_err("--attach-backend given twice"));
-            }
+            once(common.attach_backend_seen, "--attach-backend")?;
             let v = require_value(args, "--attach-backend")?;
             common.attach_backend =
                 BackendSelection::from_cli(&v).map_err(|e| usage_err(format!("{e:#}")))?;
             common.attach_backend_seen = true;
         }
         "-o" => {
-            if common.out.is_some() {
-                return Err(usage_err("-o given twice"));
-            }
+            once(common.out.is_some(), "-o")?;
             common.out = Some(require_output_path(args, "-o")?);
         }
         "--output-owner" => {
-            if common.output_owner.is_some() {
-                return Err(usage_err("--output-owner given twice"));
-            }
-            let v = require_value(args, "--output-owner")?;
-            common.output_owner = Some(crate::output::parse_output_owner(&v).map_err(usage_err)?);
+            once(common.output_owner.is_some(), "--output-owner")?;
+            common.output_owner = Some(require_output_owner(args)?);
         }
         "--unsafe-unvalidated-metadata" => common.unsafe_requested = true,
         "--allow-uretprobe-on-confined-target" => common.allow_confined_uretprobe = true,

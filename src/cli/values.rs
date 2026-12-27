@@ -109,15 +109,65 @@ pub(super) fn word(arg: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {
     arg.to_string_lossy()
 }
 
-pub(super) fn require_pid(args: &mut impl Iterator<Item = OsString>) -> Result<u32, CliError> {
-    let v = require_value(args, "--pid")?;
-    let pid: u32 = v
-        .parse()
-        .map_err(|_| usage_err(format!("--pid: invalid number {v:?}")))?;
-    if pid == 0 {
-        return Err(usage_err("--pid must be greater than zero"));
+/// Refuses the second use of an option that may stand once.
+pub(super) fn once(seen: bool, flag: &str) -> Result<(), CliError> {
+    if seen {
+        return Err(usage_err(format!("{flag} given twice")));
     }
-    Ok(pid)
+    Ok(())
+}
+
+/// A whole number above zero.
+pub(super) fn require_positive<T: std::str::FromStr + Default + PartialEq>(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<T, CliError> {
+    let v = require_value(args, flag)?;
+    let value: T = v
+        .parse()
+        .map_err(|_| usage_err(format!("{flag}: invalid number {v:?}")))?;
+    if value == T::default() {
+        return Err(usage_err(format!("{flag} must be greater than zero")));
+    }
+    Ok(value)
+}
+
+/// A duration ([`parse_duration`]) above zero.
+pub(super) fn require_duration(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<Duration, CliError> {
+    let v = require_value(args, flag)?;
+    let duration =
+        parse_duration(&v).map_err(|e| usage_err(format!("{flag}: invalid value {v:?}: {e}")))?;
+    if duration.is_zero() {
+        return Err(usage_err(format!("{flag} must be greater than zero")));
+    }
+    Ok(duration)
+}
+
+pub(super) fn require_pid(args: &mut impl Iterator<Item = OsString>) -> Result<u32, CliError> {
+    require_positive(args, "--pid")
+}
+
+pub(super) fn require_output_owner(
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<(u32, u32), CliError> {
+    let v = require_value(args, "--output-owner")?;
+    crate::output::parse_output_owner(&v).map_err(usage_err)
+}
+
+/// `--output-owner` hands over a report file, so it needs one.
+pub(super) fn owner_needs_out(
+    output_owner: Option<(u32, u32)>,
+    out: Option<&std::path::Path>,
+) -> Result<(), CliError> {
+    if output_owner.is_some() && out.is_none() {
+        return Err(usage_err(
+            "--output-owner needs -o <file> (it trusts the report's directories and hands the report over)",
+        ));
+    }
+    Ok(())
 }
 
 /// `--hook-symbol NAME[:abi]`, validated by the registry itself so the CLI has

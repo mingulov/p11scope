@@ -42,10 +42,8 @@ pub fn parse_duration(s: &str) -> Result<Duration, String> {
     Ok(Duration::from_secs(secs))
 }
 
-/// Parses a ring-buffer size given as plain bytes or with a single trailing
-/// `K`/`M` suffix — `"262144"`, `"256K"`, `"1M"`. Must be a power of two
-/// between one page (4096) and 64 MiB; the kernel ringbuf requires both.
-pub fn parse_ring_bytes(s: &str) -> Result<u32, String> {
+/// Plain bytes, or bytes with a single trailing `K`/`M` suffix.
+fn parse_size(s: &str) -> Result<u64, String> {
     if s.is_empty() {
         return Err("empty size".to_string());
     }
@@ -58,9 +56,16 @@ pub fn parse_ring_bytes(s: &str) -> Result<u32, String> {
         return Err(format!("invalid size {s:?}"));
     }
     let bytes: u64 = digits.parse().map_err(|_| format!("invalid size {s:?}"))?;
-    let bytes = bytes
+    bytes
         .checked_mul(mult)
-        .ok_or_else(|| format!("size {s:?} overflows"))?;
+        .ok_or_else(|| format!("size {s:?} overflows"))
+}
+
+/// Parses a ring-buffer size given as plain bytes or with a single trailing
+/// `K`/`M` suffix — `"262144"`, `"256K"`, `"1M"`. Must be a power of two
+/// between one page (4096) and 64 MiB; the kernel ringbuf requires both.
+pub fn parse_ring_bytes(s: &str) -> Result<u32, String> {
+    let bytes = parse_size(s)?;
     if !(4096..=67108864).contains(&bytes) {
         return Err(format!("size {s:?} outside 4K..64M"));
     }
@@ -74,21 +79,7 @@ pub fn parse_ring_bytes(s: &str) -> Result<u32, String> {
 /// single trailing `K`/`M` suffix — `"4096"`, `"256K"`, `"1M"`. Any
 /// positive value fits (rotation needs no power-of-two alignment).
 pub fn parse_event_bytes(s: &str) -> Result<u64, String> {
-    if s.is_empty() {
-        return Err("empty size".to_string());
-    }
-    let (digits, mult) = match s.as_bytes()[s.len() - 1] {
-        b'K' | b'k' => (&s[..s.len() - 1], 1024u64),
-        b'M' | b'm' => (&s[..s.len() - 1], 1024u64 * 1024),
-        _ => (s, 1u64),
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!("invalid size {s:?}"));
-    }
-    let bytes: u64 = digits.parse().map_err(|_| format!("invalid size {s:?}"))?;
-    let bytes = bytes
-        .checked_mul(mult)
-        .ok_or_else(|| format!("size {s:?} overflows"))?;
+    let bytes = parse_size(s)?;
     if bytes == 0 {
         return Err(format!("size {s:?} must be greater than zero"));
     }

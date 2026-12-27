@@ -8,6 +8,8 @@ pub(super) use quiesce_combine::combine_quiesce_failure;
 
 mod seal_trace;
 pub(in crate::run) use seal_trace::seal_owned_handoff_trace;
+mod tail;
+use tail::{HandoffRead, check_provider_files, handoff_evidence, settle_handoff_root_tail};
 
 /// Seals the handoff partial report for the context's kind, from whatever
 /// the failure left behind. Drain and read failures become named gaps,
@@ -35,34 +37,6 @@ pub(super) fn seal_unproven(
     if let Some(snapshot) = snapshot {
         ev.note_snapshot(snapshot);
     }
-}
-
-/// The last read of the counters, for both kinds of report; a failed one is
-/// a named gap.
-fn read_counters(
-    context: &HandoffReportContext,
-    profile: bool,
-    handoff_gaps: &mut Vec<render::SkippedOut>,
-) -> Option<metrics::CaptureSnapshot> {
-    metrics::CaptureCollection::new(counter_inputs_for_capture(context.policy, context.engine))
-        .terminal(
-            context.session,
-            context.engine.plan(),
-            context.engine.pinned(),
-            profile,
-        )
-        .inspect_err(|error| {
-            emit_capture_diagnostic(&format!(
-                "p11scope: terminal counter read failed; sealing the report from partial \
-                 state: {}",
-                crate::render::escape_controls(&format!("{error:#}")),
-            ));
-            handoff_gaps.push(render::SkippedOut {
-                name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
-                reason: HANDOFF_REASON_COUNTER.to_string(),
-            });
-        })
-        .ok()
 }
 
 /// Seals a profile-kind handoff report: discovery and (for event
@@ -130,20 +104,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         }
         Scope::Cgroup { .. } | Scope::System => None,
     };
-    // A held-fd fstat failure is a provider-changed gap (fail closed on
-    // identity), never an aborted seal; a changed provider is already an
-    // `Ok(false)` the evidence reports through its latch.
-    let files_until = crate::clock::now() + crate::discovery::identity::LAST_READING_TIME;
-    if let Err(error) = context.engine.check_files_at_end(files_until) {
-        emit_capture_diagnostic(&format!(
-            "p11scope: provider identity recheck failed; sealing the report from partial state: {}",
-            crate::render::escape_controls(&error),
-        ));
-        handoff_gaps.push(render::SkippedOut {
-            name: HANDOFF_GAP_PROVIDER_IDENTITY.to_string(),
-            reason: HANDOFF_REASON_IDENTITY.to_string(),
-        });
-    }
+    check_provider_files(context, "report", &mut handoff_gaps);
     if profile {
         let root = drain_original_root_events(
             &mut *context.session,
@@ -153,53 +114,14 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 reduce_profile_event(domain, &mut tracker, &mut state, context.scope, event)
             },
         );
-        handoff_gaps.extend(root_tail_gap(&root));
-        match root {
-            Ok(OriginalRootDrain::Absent) => {}
-            Ok(OriginalRootDrain::Completed { malformed, tail }) => {
-                malformed_records = malformed_records.saturating_add(malformed);
-                if let Err(error) = apply_original_root_retirement(&mut tracker, &mut state, *tail)
-                {
-                    emit_capture_diagnostic(&format!(
-                        "p11scope: original-root retirement failed; sealing the report from \
-                         partial state: {}",
-                        crate::render::escape_controls(&format!("{error:#}")),
-                    ));
-                    handoff_gaps.push(render::SkippedOut {
-                        name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                        reason: HANDOFF_REASON_TAIL_RETIRE.to_string(),
-                    });
-                }
-            }
-            Ok(OriginalRootDrain::Cancelled {
-                malformed,
-                remaining,
-            }) => {
-                malformed_records = malformed_records.saturating_add(malformed);
-                let _ = crate::sink::try_stderr_line(&format!(
-                    "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
-                ));
-            }
-            // The root-tail deadline abandons the tail: the remaining records
-            // go to the ordinary terminal drain, and the unretired tail files
-            // its own deadline reason (never relabeled as a cancellation).
-            Ok(OriginalRootDrain::DeadlineAbandoned {
-                malformed,
-                remaining,
-            }) => {
-                malformed_records = malformed_records.saturating_add(malformed);
-                let _ = crate::sink::try_stderr_line(&format!(
-                    "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
-                ));
-            }
-            Err(error) => {
-                emit_capture_diagnostic(&format!(
-                    "p11scope: original-root drain failed; sealing the report from partial \
-                     state: {}",
-                    crate::render::escape_controls(&format!("{error:#}")),
-                ));
-            }
-        }
+        settle_handoff_root_tail(
+            root,
+            &mut tracker,
+            &mut state,
+            &mut malformed_records,
+            &mut handoff_gaps,
+            "report",
+        );
         match context.session.event_drain() {
             Ok(drain) => {
                 match drain_profile_events(
@@ -239,77 +161,20 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
             }
         }
     }
-    let snapshot_opt = read_counters(context, profile, &mut handoff_gaps);
-    let read = metrics::PrearmRead::from_snapshot(snapshot_opt.as_ref());
-    let kernel_evidence = read.kernel();
+    let (snapshot_opt, ev) = handoff_evidence(
+        context,
+        HandoffRead {
+            state: &state,
+            tracker: &tracker,
+            malformed_records,
+            scheduling: &mut scheduling,
+            gaps: handoff_gaps,
+        },
+        |_| {},
+    );
     let reports = snapshot_opt
         .as_ref()
         .map_or(&[][..], metrics::CaptureSnapshot::reports);
-    let (prearm_hold, prearm_owned_run, prearm_release_ns) =
-        owned_prearm_hold(Some(&*context.owned));
-    finish_prearm_terminal(
-        &mut *context.engine,
-        &*context.session,
-        context.session.attach_failures(),
-        CaptureEnd::Error,
-        read,
-        malformed_records,
-        None,
-        prearm_hold,
-        prearm_owned_run,
-        prearm_release_ns,
-    );
-    context.engine.settle_terminal_drain();
-    scheduling.note_terminal(
-        kernel_evidence.ring_loss,
-        context.engine.capture_facts().discovery_losses()[0],
-    );
-    scheduling.sync_discovery_deferrals(context.engine);
-    scheduling.sync_engine_stages(context.engine);
-    scheduling.sync_newcomer_stats(context.engine, crate::attach::monotonic_ns());
-    scheduling.sync_tail_stats(context.engine);
-    let ring_outcome = note_terminal_ring_reading(&mut *context.engine, &*context.session);
-    let mut ev = evidence_for(
-        context.engine,
-        context.engine.capture_facts(),
-        context.session.attached_probes(),
-        context.session.dynamic_per_offset_attached(),
-        context.session.static_multi_attached() || context.session.dynamic_multi_attached(),
-        context.session.attach_backend_evidence(),
-        context.session.object_capture_evidence(),
-        context.session.attach_failures(),
-        context.session.kept_hooks(),
-        reports,
-        kernel_evidence,
-        tracker.evidence(),
-        malformed_records,
-        &state,
-        context.engine.pinned().provider_changed(),
-        profile,
-        context.owned.coordinator.counters(),
-        context.owned.coordinator.engine_incomplete_retirements(),
-        context.owned.coordinator.refusal(),
-        Some(context.owned.still_running),
-        scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
-        context.uretprobe_override.clone(),
-        context.owned.still_running.then_some(context.owned.pid),
-        context.session.unpublished_mechanisms(),
-        // No stop gate ran: the counts go up to their reading.
-        snapshot_opt
-            .as_ref()
-            .and_then(metrics::CaptureSnapshot::read_started_ns),
-    );
-    ev.facts.stopped_before_attach = context.session.stopped_before_attach();
-    // The failed step, named in the finite vocabulary; the stderr error
-    // carries the step's details. Every drain and read failure above
-    // rides beside it, so the verdict stays a concrete gap.
-    ev.skipped.push(render::SkippedOut {
-        name: context.step.to_string(),
-        reason: HANDOFF_REASON_STEP_PROFILE.to_string(),
-    });
-    ev.skipped.extend(handoff_gaps);
-    apply_terminal_ring_outcome(&mut ev, ring_outcome);
-    seal_unproven(&mut ev, snapshot_opt.as_ref());
     // The end-of-capture exe re-read, mirroring the capture loop's
     // terminal: a mid-capture exec keeps the attach-time name (calls the
     // first program made are never relabeled) and discloses the
@@ -375,24 +240,14 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     let taken = std::mem::replace(context.out, OutputSink::None);
     if let OutputSink::Profile(boxed) = taken {
         let out_file: AtomicFile = *boxed;
-        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let started = fmt_rfc3339(context.wall_start);
-        let ended = fmt_rfc3339(crate::clock::system_now());
-        let capture = render::CaptureMeta {
-            started: &started,
-            ended: &ended,
-            kernel: &kernel,
-            policy: context.policy,
-            scope: context.scope.kind(),
-            caller: terminal_caller,
-            // The loader's own resolver: an owned run takes no journal, so the
-            // disclosure is the ring that was loaded (4 MiB for metrics).
-            ring_bytes: resolve_capture_ring_bytes(context.policy, false, context.ring_bytes),
-            drain_interval_ms: context.drain.as_millis() as u64,
-        };
+        let stamp = CaptureStamp::now(context.wall_start);
+        let capture = stamp.meta(
+            context.policy,
+            context.scope,
+            terminal_caller,
+            context.ring_bytes,
+            context.drain,
+        );
         // B2: stream sections; only the evidence envelope is
         // materialized, moved (never cloned) into the single envelope
         // builder. The early site applies the two snapshot transforms
@@ -557,6 +412,18 @@ pub(super) fn root_tail_gap(outcome: &Result<OriginalRootDrain>) -> Option<rende
 }
 
 impl OriginalRootDrain {
+    /// The stderr line of a tail that was not read to its end.
+    pub(super) fn incomplete_line(&self) -> Option<String> {
+        let (why, remaining) = match self {
+            Self::Absent | Self::Completed { .. } => return None,
+            Self::Cancelled { remaining, .. } => ("cancelled", remaining),
+            Self::DeadlineAbandoned { remaining, .. } => ("deadline", remaining),
+        };
+        Some(format!(
+            "p11scope: root_tail_incomplete: {why}; remaining={remaining}"
+        ))
+    }
+
     pub(super) fn abandoned(
         reason: crate::events::RootTailAbandon,
         malformed: u64,
@@ -655,33 +522,18 @@ pub(super) fn terminal_after_root<T>(
     diagnostics: &mut dyn Write,
     finalize: impl FnOnce((u64, Option<crate::events::ConsumedOriginalRootTail>)) -> Result<T>,
 ) -> Result<T> {
-    let (malformed, completed, diagnostic) = match root? {
-        OriginalRootDrain::Absent => (0, None, Ok(())),
-        OriginalRootDrain::Completed { malformed, tail } => (malformed, Some(*tail), Ok(())),
-        OriginalRootDrain::Cancelled {
-            malformed,
-            remaining,
-        } => (
-            malformed,
-            None,
-            writeln!(
-                diagnostics,
-                "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
-            )
-            .context("writing incomplete root-tail diagnostic"),
-        ),
-        OriginalRootDrain::DeadlineAbandoned {
-            malformed,
-            remaining,
-        } => (
-            malformed,
-            None,
-            writeln!(
-                diagnostics,
-                "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
-            )
-            .context("writing incomplete root-tail diagnostic"),
-        ),
+    let drained = root?;
+    let diagnostic = match drained.incomplete_line() {
+        Some(line) => {
+            writeln!(diagnostics, "{line}").context("writing incomplete root-tail diagnostic")
+        }
+        None => Ok(()),
+    };
+    let (malformed, completed) = match drained {
+        OriginalRootDrain::Absent => (0, None),
+        OriginalRootDrain::Completed { malformed, tail } => (malformed, Some(*tail)),
+        OriginalRootDrain::Cancelled { malformed, .. }
+        | OriginalRootDrain::DeadlineAbandoned { malformed, .. } => (malformed, None),
     };
     // Even a diagnostic write failure must not hide a concurrent genuine
     // finalization/output error. The existing finalizer owns both output paths.

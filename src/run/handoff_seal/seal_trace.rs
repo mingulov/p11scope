@@ -142,54 +142,14 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     )
                 },
             );
-            handoff_gaps.extend(root_tail_gap(&root));
-            match root {
-                Ok(OriginalRootDrain::Absent) => {}
-                Ok(OriginalRootDrain::Completed { malformed, tail }) => {
-                    malformed_records = malformed_records.saturating_add(malformed);
-                    if let Err(error) =
-                        apply_original_root_retirement(&mut tracker, &mut state, *tail)
-                    {
-                        emit_capture_diagnostic(&format!(
-                            "p11scope: original-root retirement failed; sealing the handoff trace from \
-                     partial state: {}",
-                            crate::render::escape_controls(&format!("{error:#}")),
-                        ));
-                        handoff_gaps.push(render::SkippedOut {
-                            name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                            reason: HANDOFF_REASON_TAIL_RETIRE.to_string(),
-                        });
-                    }
-                }
-                Ok(OriginalRootDrain::Cancelled {
-                    malformed,
-                    remaining,
-                }) => {
-                    malformed_records = malformed_records.saturating_add(malformed);
-                    let _ = crate::sink::try_stderr_line(&format!(
-                        "p11scope: root_tail_incomplete: cancelled; remaining={remaining}"
-                    ));
-                }
-                // The root-tail deadline abandons the tail: the remaining records
-                // go to the ordinary terminal drain, and the unretired tail files
-                // its own deadline reason (never relabeled as a cancellation).
-                Ok(OriginalRootDrain::DeadlineAbandoned {
-                    malformed,
-                    remaining,
-                }) => {
-                    malformed_records = malformed_records.saturating_add(malformed);
-                    let _ = crate::sink::try_stderr_line(&format!(
-                        "p11scope: root_tail_incomplete: deadline; remaining={remaining}"
-                    ));
-                }
-                Err(error) => {
-                    emit_capture_diagnostic(&format!(
-                        "p11scope: original-root drain failed; sealing the handoff trace from partial \
-                 state: {}",
-                        crate::render::escape_controls(&format!("{error:#}")),
-                    ));
-                }
-            }
+            settle_handoff_root_tail(
+                root,
+                &mut tracker,
+                &mut state,
+                &mut malformed_records,
+                &mut handoff_gaps,
+                "handoff trace",
+            );
             if let Some(error) = root_write_error {
                 emit_capture_diagnostic(&format!(
                     "p11scope: original-root tail lines could not be emitted; sealing the handoff \
@@ -237,93 +197,25 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 &mut None,
                 crate::clock::now(),
             );
-            let files_until = crate::clock::now() + crate::discovery::identity::LAST_READING_TIME;
-            if let Err(error) = context.engine.check_files_at_end(files_until) {
-                emit_capture_diagnostic(&format!(
-                    "p11scope: provider identity recheck failed; sealing the handoff trace from \
-             partial state: {}",
-                    crate::render::escape_controls(&error),
-                ));
-                handoff_gaps.push(render::SkippedOut {
-                    name: HANDOFF_GAP_PROVIDER_IDENTITY.to_string(),
-                    reason: HANDOFF_REASON_IDENTITY.to_string(),
-                });
-            }
-            let snapshot = super::read_counters(context, true, &mut handoff_gaps);
-            let read = metrics::PrearmRead::from_snapshot(snapshot.as_ref());
-            let kernel_evidence = read.kernel();
-            if kernel_evidence == metrics::KernelEvidence::unknown() {
-                handoff_gaps.push(render::SkippedOut {
-                    name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
-                    reason: HANDOFF_REASON_KERNEL.to_string(),
-                });
-            }
+            check_provider_files(context, "handoff trace", &mut handoff_gaps);
+            let stdout_data_sink = out_file.is_none();
+            let (snapshot, mut ev) = handoff_evidence(
+                context,
+                HandoffRead {
+                    state: &state,
+                    tracker: &tracker,
+                    malformed_records,
+                    scheduling: &mut scheduling,
+                    gaps: handoff_gaps,
+                },
+                |ev| {
+                    ev.stdout_data_sink = stdout_data_sink;
+                    ev.trace_truncated = remaining == Some(0);
+                },
+            );
             let reports = snapshot
                 .as_ref()
                 .map_or(&[][..], metrics::CaptureSnapshot::reports);
-            let (prearm_hold, prearm_owned_run, prearm_release_ns) =
-                owned_prearm_hold(Some(&*context.owned));
-            finish_prearm_terminal(
-                &mut *context.engine,
-                &*context.session,
-                context.session.attach_failures(),
-                CaptureEnd::Error,
-                read,
-                malformed_records,
-                None,
-                prearm_hold,
-                prearm_owned_run,
-                prearm_release_ns,
-            );
-            context.engine.settle_terminal_drain();
-            scheduling.note_terminal(
-                kernel_evidence.ring_loss,
-                context.engine.capture_facts().discovery_losses()[0],
-            );
-            scheduling.sync_discovery_deferrals(context.engine);
-            scheduling.sync_engine_stages(context.engine);
-            scheduling.sync_newcomer_stats(context.engine, crate::attach::monotonic_ns());
-            scheduling.sync_tail_stats(context.engine);
-            let ring_outcome = note_terminal_ring_reading(&mut *context.engine, &*context.session);
-            let mut ev = evidence_for(
-                context.engine,
-                context.engine.capture_facts(),
-                context.session.attached_probes(),
-                context.session.dynamic_per_offset_attached(),
-                context.session.static_multi_attached() || context.session.dynamic_multi_attached(),
-                context.session.attach_backend_evidence(),
-                context.session.object_capture_evidence(),
-                context.session.attach_failures(),
-                context.session.kept_hooks(),
-                reports,
-                kernel_evidence,
-                tracker.evidence(),
-                malformed_records,
-                &state,
-                context.engine.pinned().provider_changed(),
-                true,
-                context.owned.coordinator.counters(),
-                context.owned.coordinator.engine_incomplete_retirements(),
-                context.owned.coordinator.refusal(),
-                Some(context.owned.still_running),
-                scheduling.snapshot(crate::events::TERMINAL_DRAIN_BOUND as u64),
-                context.uretprobe_override.clone(),
-                context.owned.still_running.then_some(context.owned.pid),
-                context.session.unpublished_mechanisms(),
-                // No stop gate ran: the counts go up to their reading.
-                snapshot
-                    .as_ref()
-                    .and_then(metrics::CaptureSnapshot::read_started_ns),
-            );
-            ev.stdout_data_sink = out_file.is_none();
-            ev.trace_truncated = remaining == Some(0);
-            ev.skipped.push(render::SkippedOut {
-                name: context.step.to_string(),
-                reason: HANDOFF_REASON_STEP_TRACE.to_string(),
-            });
-            ev.skipped.extend(handoff_gaps);
-            apply_terminal_ring_outcome(&mut ev, ring_outcome);
-            super::seal_unproven(&mut ev, snapshot.as_ref());
             if malformed_records > 0 {
                 let _ = crate::sink::try_stderr_line(&format!(
                     "p11scope: {malformed_records} malformed ring-buffer records discarded this capture"

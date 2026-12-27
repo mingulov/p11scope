@@ -83,6 +83,8 @@ versioned separately and are opaque, exact dispatch keys.
   that the process ended, or that it could not be told whether it had.
 - `inspect --system` says how often a gap came, as `(N times)` in the text
   and `repeats` in the JSON, instead of dropping the repeats.
+- A report sealed after `run` failed to start its command now names unread
+  kernel evidence in `skipped` in a profile too, as a trace already did.
 - `inventory --provider-info`: the counts of lost or unmatched provider
   information stop at the largest number. A sum over the processors that did not
   fit wrapped around to a small one.

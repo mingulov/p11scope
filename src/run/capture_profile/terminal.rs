@@ -325,24 +325,8 @@ pub(super) fn run_terminal(
 
     poll_terminal_cancellation();
     if let Some(out_file) = context.5.take() {
-        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let started = fmt_rfc3339(wall_start);
-        let ended = fmt_rfc3339(crate::clock::system_now());
-        let capture = render::CaptureMeta {
-            started: &started,
-            ended: &ended,
-            kernel: &kernel,
-            policy,
-            scope: scope.kind(),
-            caller: terminal_caller,
-            // The loader's own resolver; `capture_profile` never takes a
-            // journal, so the disclosure is the ring that was loaded.
-            ring_bytes: resolve_capture_ring_bytes(policy, false, ring_bytes),
-            drain_interval_ms: drain.as_millis() as u64,
-        };
+        let stamp = CaptureStamp::now(wall_start);
+        let capture = stamp.meta(policy, scope, terminal_caller, ring_bytes, drain);
         // B2: stream sections; only the evidence envelope is
         // materialized, moved (never cloned) into the single envelope
         // builder. The main site applies the two snapshot transforms

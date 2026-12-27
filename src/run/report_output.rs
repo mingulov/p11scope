@@ -167,6 +167,50 @@ pub(super) fn commit_streamed_report(out_file: crate::output::AtomicFile) -> Res
     }
 }
 
+/// The host and time facts of a report's `capture` section, read when the
+/// report is written.
+pub(super) struct CaptureStamp {
+    kernel: String,
+    started: String,
+    ended: String,
+}
+
+impl CaptureStamp {
+    pub(super) fn now(wall_start: SystemTime) -> Self {
+        Self {
+            kernel: std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+            started: fmt_rfc3339(wall_start),
+            ended: fmt_rfc3339(crate::clock::system_now()),
+        }
+    }
+
+    /// `ring_bytes` is the command line's choice. The disclosure is the
+    /// loader's own resolver (4 MiB for metrics): neither a profile run nor
+    /// a handoff takes a journal.
+    pub(super) fn meta(
+        &self,
+        policy: CapturePolicy,
+        scope: &Scope,
+        caller: Option<render::CaptureCaller>,
+        ring_bytes: Option<u32>,
+        drain: Duration,
+    ) -> render::CaptureMeta<'_> {
+        render::CaptureMeta {
+            started: &self.started,
+            ended: &self.ended,
+            kernel: &self.kernel,
+            policy,
+            scope: scope.kind(),
+            caller,
+            ring_bytes: resolve_capture_ring_bytes(policy, false, ring_bytes),
+            drain_interval_ms: drain.as_millis() as u64,
+        }
+    }
+}
+
 /// Writes one streamed `-o` report, recovering through the shared
 /// saver when the temp write itself fails. THE write-or-recover choke
 /// point for the streamed sites (terminal profile/metrics, handoff
@@ -311,5 +355,27 @@ where
                 Err(error)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod capture_stamp_tests {
+    use super::*;
+
+    /// A metrics capture loads a smaller ring than the plain default, and
+    /// the report says the size that was loaded.
+    #[test]
+    fn the_report_discloses_the_ring_size_the_loader_chose() {
+        let stamp = CaptureStamp::now(SystemTime::UNIX_EPOCH);
+        let meta = stamp.meta(
+            CapturePolicy::AggregateOnly,
+            &Scope::System,
+            None,
+            None,
+            Duration::from_secs(1),
+        );
+        assert_eq!(meta.ring_bytes, 4 << 20);
+        assert_eq!(meta.scope, "system");
+        assert_eq!(meta.started, "1970-01-01T00:00:00Z");
     }
 }

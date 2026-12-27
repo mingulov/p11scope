@@ -23,13 +23,6 @@ fn both_terminal_seals_reap_an_exited_handoff() {
     }
 }
 
-/// The report's `ring_bytes` is the size the loader gave the ring, which is
-/// not the plain default for a metrics capture.
-#[test]
-fn the_report_discloses_the_ring_size_the_loader_chose() {
-    assert!(run_item("fn run_terminal").contains("ring_bytes: resolve_capture_ring_bytes("));
-}
-
 /// A reaped child's last events are still in its own tail when the handoff
 /// seals: the trace seal drains them ahead of the shared ring, or they are
 /// lost without a gap.

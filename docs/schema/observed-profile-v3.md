@@ -2180,7 +2180,7 @@ own subject, with `reason` exactly the paired sentence:
 - `{name: "ring loss report", reason: "the ring-loss line could not be
   emitted; loss is unproven"}` (trace only)
 - `{name: "kernel evidence", reason: "the terminal kernel evidence read
-  failed; loss is unproven"}` (trace only)
+  failed; loss is unproven"}`
 
 Counts are array lengths; no path, PID, or error chain leaves diagnostics.
 

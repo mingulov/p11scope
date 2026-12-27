@@ -206,11 +206,7 @@ pub(super) fn collect_checked_events<S: crate::events::BoundedRecordSource>(
             },
         ),
         None => crate::events::poll_records_to_position(drain, stop, Some(limit), |record| {
-            records.push(DecodedEventRecord {
-                joint_resource: None,
-                base: record,
-                object: None,
-            });
+            records.push(without_object(record));
             ControlFlow::Continue(())
         }),
     };
@@ -218,25 +214,18 @@ pub(super) fn collect_checked_events<S: crate::events::BoundedRecordSource>(
         Ok((past, cut)) => (cut || past && skipped, true),
         Err(error) => (false, error.is::<crate::events::BoundedDrainError>()),
     };
-    let status = if !readable {
-        CollectionStatus::ReadError
-    } else if drain.malformed() != malformed {
-        CollectionStatus::Malformed
-    } else {
-        CollectionStatus::Complete
-    };
-    Collection {
-        records,
-        status,
-        quantum_exhausted: more,
-        ring: Some(
-            crate::semantics_objects::journal::joint_driver::RingPassage {
-                begun_at: start.consumer,
-                produced_at_start: start.producer,
-                consumed: crate::events::event_drain_positions(drain).consumer,
-            },
-        ),
+    let mut collection = collected(records, malformed, drain.malformed(), more);
+    if !readable {
+        collection.status = CollectionStatus::ReadError;
     }
+    collection.ring = Some(
+        crate::semantics_objects::journal::joint_driver::RingPassage {
+            begun_at: start.consumer,
+            produced_at_start: start.producer,
+            consumed: crate::events::event_drain_positions(drain).consumer,
+        },
+    );
+    collection
 }
 
 pub(super) fn collect_event_prefix<S: crate::events::RecordSource>(
@@ -261,15 +250,29 @@ pub(super) fn collect_event_prefix<S: crate::events::RecordSource>(
             ControlFlow::Continue(())
         }),
         None => drain.poll_records(Some(limit), |record| {
-            records.push(DecodedEventRecord {
-                joint_resource: None,
-                base: record,
-                object: None,
-            });
+            records.push(without_object(record));
             ControlFlow::Continue(())
         }),
     };
-    let status = if drain.malformed() != malformed {
+    collected(records, malformed, drain.malformed(), quantum_exhausted)
+}
+
+fn without_object(base: p11scope_ebpf_common::EventRecord) -> DecodedEventRecord {
+    DecodedEventRecord {
+        joint_resource: None,
+        base,
+        object: None,
+    }
+}
+
+/// One read of the ring: it is complete unless a record was malformed.
+fn collected(
+    records: Vec<DecodedEventRecord>,
+    malformed_before: u64,
+    malformed_after: u64,
+    quantum_exhausted: bool,
+) -> Collection {
+    let status = if malformed_after != malformed_before {
         CollectionStatus::Malformed
     } else {
         CollectionStatus::Complete

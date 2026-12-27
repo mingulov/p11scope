@@ -89,6 +89,7 @@ impl<'a> ModelLeaves<'a> {
         state.bootstrap = None;
         state.initialized = false;
         state.stopped = false;
+        state.run.lose_track();
         true
     }
 

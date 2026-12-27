@@ -103,6 +103,7 @@ pub(crate) mod inventory_semantics;
 pub(crate) mod key_operation_projection;
 pub(crate) mod keymeta;
 pub mod kinds;
+pub(crate) mod library_run;
 pub mod longrun;
 pub mod manifest_input;
 pub mod mechanism_names;

@@ -245,16 +245,28 @@ impl ModelState {
             self.end_domain(call.domain, reason, effects, ledger);
             return;
         }
-        // The program may start the library again. The record of its calls has
-        // no gap here, so it goes on: only the sessions and objects end, and
-        // their handle numbers mean something else afterwards.
-        self.end_views_and_sessions(call.domain, Lifetime::AccessEnded(reason), reason, effects);
         let cut = call.end_cut().expect("a finished call");
+        self.end_run(call.domain, cut, effects, ledger);
         let state = self.domains.get_mut(&call.domain).expect("domain");
+        state.run.ended(cut);
+        state.stopped = true;
+    }
+
+    /// The library ended. The program may start it again, and the record of
+    /// its calls has no gap here, so it goes on: only the sessions and objects
+    /// end, and their handle numbers mean something else afterwards.
+    pub(super) fn end_run(
+        &mut self,
+        domain: ObjectDomain,
+        cut: u64,
+        effects: &mut ObjectEffects,
+        ledger: &mut super::super::journal::StagingLedger,
+    ) {
+        let reason = ObjectGap::Finalize;
+        self.end_views_and_sessions(domain, Lifetime::AccessEnded(reason), reason, effects);
+        let state = self.domains.get_mut(&domain).expect("domain");
         state.bootstrap = Some(cut);
         state.initialized = false;
-        state.run_changed = Some(cut);
-        state.stopped = true;
         self.flush_deferred_releases(ledger);
     }
 }

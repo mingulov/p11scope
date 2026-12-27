@@ -5,9 +5,12 @@
 
 use super::*;
 
+#[path = "restarted_by_threads.rs"]
+mod restarted_by_threads;
+
 impl SigningScene {
     /// Like `settled`, with the calls that end and start a library hooked too.
-    fn settled_for_restarts(modules: u32) -> Self {
+    pub(in super::super) fn settled_for_restarts(modules: u32) -> Self {
         let files: Vec<u32> = (0..modules).collect();
         let functions = [
             "C_CreateObject",
@@ -26,13 +29,13 @@ impl SigningScene {
         Self::with_machine(machine, modules).settle()
     }
 
-    fn one_call(&mut self, pid: u32, library: u32, function: &str) {
+    pub(in super::super) fn one_call(&mut self, pid: u32, library: u32, function: &str) {
         self.sequence += 1;
         let sequence = self.sequence;
         self.machine.scene.push(pid, library, function, sequence);
     }
 
-    fn restart(&mut self, pid: u32, library: u32) {
+    pub(in super::super) fn restart(&mut self, pid: u32, library: u32) {
         self.one_call(pid, library, "C_Finalize");
         self.one_call(pid, library, "C_Initialize");
     }

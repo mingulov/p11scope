@@ -18,7 +18,7 @@ impl SigningScene {
     }
 
     /// Signatures under each key of one process, for each of its libraries.
-    fn keys_by_library(&self, pid: u32) -> Vec<Vec<u64>> {
+    pub(super) fn keys_by_library(&self, pid: u32) -> Vec<Vec<u64>> {
         let real = &self.machine.scene.real;
         let coordinator = &real.scene.coordinator;
         let caller = coordinator.adapter().live_id(pid);

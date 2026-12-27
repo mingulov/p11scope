@@ -109,6 +109,7 @@ impl ModelState {
         state.bootstrap = None;
         state.initialized = false;
         state.stopped = false;
+        state.run.lose_track();
         state.fence_floor = max_opt(
             max_opt(state.fence_floor, state.covered),
             max_opt(state.applied, max_cut),

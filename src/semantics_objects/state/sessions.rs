@@ -185,7 +185,7 @@ impl ModelState {
             }
             let y = &self.pending[&token_y];
             if y.fenced
-                || (self.belongs_to_earlier_run(y) && !y.is_finalize())
+                || self.belongs_to_earlier_run(y)
                 || y.begin >= x_end
                 || y.end_cut().is_some_and(|end| end <= x.begin)
             {

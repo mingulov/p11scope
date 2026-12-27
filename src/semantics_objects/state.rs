@@ -365,6 +365,13 @@ impl PendingCall {
         self.kind == CallKind::Lifecycle(lifecycle::FINALIZE)
     }
 
+    /// The library answered that it does not run.
+    fn told_not_initialized(&self) -> bool {
+        self.completion
+            .as_ref()
+            .is_some_and(|c| !c.malformed && CkRv(c.rv) == CkRv::CRYPTOKI_NOT_INITIALIZED)
+    }
+
     fn end_cut(&self) -> Option<u64> {
         self.completion.as_ref().map(|c| c.cut)
     }
@@ -636,9 +643,8 @@ struct DomainState {
     /// A new bootstrap must lie strictly above this cut.
     fence_floor: Option<u64>,
     ended: Option<ObjectGap>,
-    /// Where the last `C_Finalize` or `C_Initialize` that took effect returned.
-    /// A call that began before it belongs to the run of the library before.
-    run_changed: Option<u64>,
+    /// Tells a call of this run of the library from one of a run before.
+    run: crate::library_run::LibraryRun,
     /// The library is known to stand still: that `C_Finalize` was seen, and
     /// since then came neither a sign that the library runs nor a hole in the record.
     stopped: bool,

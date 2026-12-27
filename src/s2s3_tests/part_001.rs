@@ -11,7 +11,7 @@ use p11scope_ebpf_common::LinuxLayout;
 use p11scope_ebpf_common::capture;
 use p11scope_ebpf_common::object_policy::{SafeAttributeKind, SafeCurve};
 use pkcs11_types::CkRv;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------------------
 // Reference vocabulary

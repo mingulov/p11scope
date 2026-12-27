@@ -55,7 +55,7 @@ impl ModelState {
         let outcome = return_class(call.function, completion.rv, completion.malformed);
         let rv = CkRv(completion.rv);
 
-        if self.belongs_to_earlier_run(&call) && !(call.is_finalize() && outcome.may_affect()) {
+        if self.belongs_to_earlier_run(&call) {
             // Another thread's call was open while the library ended or
             // started. Its answer, also "not initialized", says nothing about
             // the objects of this run.
@@ -64,8 +64,8 @@ impl ModelState {
         // The module was finalized by a call this capture never saw. Like
         // the removal escalations below, this only retires, ends or
         // contradicts, so it applies even to an unqualified end.
-        if !completion.malformed && rv == CkRv::CRYPTOKI_NOT_INITIALIZED {
-            if self.domains[&call.domain].stopped {
+        if call.told_not_initialized() {
+            if self.domains[&call.domain].stopped || self.an_end_is_running(&call) {
                 // The `C_Finalize` was seen: this is the answer to expect.
                 return;
             }
@@ -121,13 +121,36 @@ impl ModelState {
         self.flush_deferred_releases(ledger);
     }
 
-    /// Whether the call began before the library last ended or started. A
-    /// `C_Finalize` or `C_Initialize` is judged by its return instead.
+    /// Whether the call says nothing about the present run of the library
+    /// ([`LibraryRun`](crate::library_run::LibraryRun)). A `C_Initialize` is
+    /// judged by its return, and so is a `C_Finalize` that may have ended it.
     pub(super) fn belongs_to_earlier_run(&self, call: &PendingCall) -> bool {
-        call.kind != CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE)
-            && self.domains[&call.domain]
-                .run_changed
-                .is_some_and(|at| call.begin < at)
+        let run = &self.domains[&call.domain].run;
+        let told = call.told_not_initialized();
+        if call.kind == CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE) {
+            call.outcome() == Some(Outcome::Ok) && run.start_is_late(call.begin)
+        } else if call.is_finalize() && !told {
+            run.end_is_late(call.begin)
+        } else {
+            run.is_over_for(call.begin, told)
+        }
+    }
+
+    /// Whether a `C_Finalize` of another thread that succeeds has begun but not
+    /// returned when this call ends: the library may be gone already. The
+    /// replay waits for open calls, so its outcome is known here.
+    fn an_end_is_running(&self, call: &PendingCall) -> bool {
+        let Some(at) = call.end_cut() else {
+            return false;
+        };
+        self.domain_calls(call.domain).into_iter().any(|token| {
+            let other = &self.pending[&token];
+            other.is_finalize()
+                && other.begin < at
+                && other.end_cut().is_some_and(|end| end > at)
+                && other.outcome() == Some(Outcome::Ok)
+                && !self.belongs_to_earlier_run(other)
+        })
     }
 
     /// An answer that only a running library gives, whether or not the call is
@@ -135,16 +158,11 @@ impl ModelState {
     /// "already initialized" before it too; its OK can only come after it.
     fn note_running(&mut self, call: &PendingCall, completion: &Completion, outcome: Outcome) {
         let state = self.domains.get_mut(&call.domain).expect("domain");
-        let initialize = call.kind == CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE);
         let already = !completion.malformed
             && CkRv(completion.rv) == CkRv::CRYPTOKI_ALREADY_INITIALIZED
-            && state.run_changed.is_none_or(|at| call.begin > at);
-        if !state.stopped || !(already || outcome.success_like() || outcome == Outcome::Pending) {
-            return;
-        }
-        state.stopped = false;
-        if initialize && outcome == Outcome::Ok {
-            state.run_changed = Some(completion.cut);
+            && !state.run.is_over_for(call.begin, false);
+        if already || outcome.success_like() || outcome == Outcome::Pending {
+            state.stopped = false;
         }
     }
 
@@ -196,6 +214,8 @@ impl ModelState {
         if state.ended.is_some() {
             return;
         }
+        self.note_start(call, completion.cut, effects, ledger);
+        let state = &self.domains[&domain];
         if state.generation != 0 {
             // Proof voided after activity (loss, ambiguity or
             // contradiction): M4 mints nothing on loss or ambiguity.
@@ -238,7 +258,30 @@ impl ModelState {
         let state = self.domains.get_mut(&domain).expect("domain");
         state.bootstrap = Some(cut);
         state.initialized = true;
-        state.run_changed = Some(cut);
+    }
+
+    /// The library was started, whatever that proves. When it ran before and a
+    /// `C_Finalize` is still open, that one has ended the run before: a running
+    /// library is not started. Its own return changes nothing any more.
+    fn note_start(
+        &mut self,
+        call: &PendingCall,
+        cut: u64,
+        effects: &mut ObjectEffects,
+        ledger: &mut super::super::journal::StagingLedger,
+    ) {
+        let ended = self.domains[&call.domain].run.runs() && self.an_end_is_running(call);
+        if ended {
+            self.end_run(call.domain, cut, effects, ledger);
+        }
+        let state = self.domains.get_mut(&call.domain).expect("domain");
+        if ended {
+            state.run.restarted(cut);
+        } else {
+            // Only a call that begins after the return is proven to be of
+            // this run, so the model does not use the beginning.
+            state.run.started(cut, cut);
+        }
     }
 
     /// Joins and actions of a qualified end. Returns false when the call

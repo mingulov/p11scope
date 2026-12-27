@@ -20,3 +20,4 @@ include!("s2s3_tests/part_006.rs");
 include!("s2s3_tests/part_007.rs");
 include!("s2s3_tests/part_008.rs");
 include!("s2s3_tests/part_009.rs");
+include!("s2s3_tests/part_010.rs");

@@ -8,18 +8,15 @@
 use super::{evidence_for, semantics, terminal_identity_or_gap};
 
 #[test]
-fn prearm_nesting_uncertainty_preserves_the_observed_use_decision() {
+fn prearm_nesting_uncertainty_ends_the_wait_as_a_loss() {
     use crate::discovery::engine::tests::{
         prearm_mapped_engine_with_declared_stamps, watched_prearm_record,
     };
     use crate::render::{PrearmWatchEnd, PrearmWatchState};
 
-    // Publication failure alone cannot prove use. Untracked entries
-    // still count as use and prevent an idle claim for their own module.
-    for (observed, expected) in [
-        (false, PrearmWatchState::ArmedIdle),
-        (true, PrearmWatchState::Ended),
-    ] {
+    // Untracked entries are a loss: the wait ends early, with or without a
+    // use that was seen.
+    for observed in [false, true] {
         let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
         let module = watched_prearm_record(&engine).id;
         let used = observed.then_some(module).into_iter().collect();
@@ -40,9 +37,10 @@ fn prearm_nesting_uncertainty_preserves_the_observed_use_decision() {
             None,
         );
         let watch = watched_prearm_record(&engine).watch.unwrap();
-        assert_eq!(watch.state, expected);
-        assert_eq!(watch.ended_by, Some(PrearmWatchEnd::ScopeEnd));
-        assert_eq!((watch.since_ns, watch.until_ns), (Some(900), Some(5000)));
+        assert_eq!(watch.state, PrearmWatchState::Ended);
+        assert_eq!(watch.ended_by, Some(PrearmWatchEnd::HealthLoss));
+        assert_eq!(watch.since_ns, Some(900));
+        assert!(watch.until_ns < Some(5000));
     }
 }
 

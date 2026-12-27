@@ -36,37 +36,10 @@ IMAGE_CREATED=
 CONTAINER_A_STARTED=
 CONTAINER_B_STARTED=
 . scripts/lib.sh
-
-receipt_prepare_root() {
-    t4_candidate=$1
-    case $t4_candidate in /*) ;; *) return 1 ;; esac
-    case $t4_candidate in *'/../'*|*/..|*"\t"*|*"\n"*) return 1 ;; esac
-    t4_parent=${t4_candidate%/*}; t4_leaf=${t4_candidate##*/}
-    [ -n "$t4_parent" ] && [ -n "$t4_leaf" ] && [ -d "$t4_parent" ] || return 1
-    t4_ancestor=$t4_parent
-    while [ "$t4_ancestor" != / ]; do
-        [ ! -L "$t4_ancestor" ] || return 1
-        t4_ancestor=${t4_ancestor%/*}; [ -n "$t4_ancestor" ] || t4_ancestor=/
-    done
-    t4_parent=$(cd "$t4_parent" && pwd -P) || return 1
-    [ "$t4_candidate" = "$t4_parent/$t4_leaf" ] || return 1
-    case $t4_candidate in "$(pwd -P)"|"$(pwd -P)"/*) return 1 ;; esac
-    [ "$(stat -Lc %u:%a "$t4_parent")" = "$(id -u):700" ] || return 1
-    [ ! -e "$t4_candidate" ] && [ ! -L "$t4_candidate" ] || return 1
-    umask 077; mkdir -m 700 "$t4_candidate" || return 1
-    RECEIPT_ROOT=$t4_candidate; RECEIPT_CAMPAIGN=$t4_parent
-    RECEIPT_ROOT_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT") || return 1
-}
-
-receipt_digest() { sha256sum "$1" | awk '{print $1}'; }
-receipt_snapshot() {
-    [ "$#" -eq 1 ] || return 2
-    case $1 in initial|final) ;; *) return 2 ;; esac
-    p11scope_prepared_snapshot "$P11SCOPE_PREPARED_PYTHON" \
-        "$RECEIPT_ROOT/artifacts/shared.source.$1" \
-        "$RECEIPT_PREPARED_PREFIX.$1.ledger.sha256"
-}
-receipt_fact() { printf '%s\t%s\n' "$1" "$2" >> "$RECEIPT_FACTS"; }
+# shellcheck source=scripts/receipt-lib.sh
+. scripts/receipt-lib.sh
+RECEIPT_LABEL=shared
+RECEIPT_DRIVER=scripts/matrix/verify-shared-layer.sh
 
 receipt_retain_capture() {
     [ "$#" -eq 2 ] || return 2
@@ -77,102 +50,9 @@ receipt_retain_capture() {
     cp "$1/broad.json" "$2" && cmp -s "$1/broad.json" "$2"
 }
 
-receipt_finalize() {
-    t4_result=$?
-    trap - EXIT INT TERM HUP
-    set +e
-    [ "$(stat -Lc %d:%i "$RECEIPT_ROOT" 2>/dev/null)" = "$RECEIPT_ROOT_ID" ] || t4_result=1
-    [ "$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts" 2>/dev/null)" = "$RECEIPT_ARTIFACTS_ID" ] || t4_result=1
-    [ "$(stat -Lc %d:%i "$RECEIPT_ROOT/work" 2>/dev/null)" = "$RECEIPT_WORK_ID" ] || t4_result=1
-    if [ "$t4_result" -ne 77 ]; then
-        [ "$(git rev-parse HEAD 2>/dev/null)" = "$RECEIPT_HEAD" ] || t4_result=1
-        [ "$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" = "$RECEIPT_TREE" ] || t4_result=1
-        git diff --quiet && git diff --cached --quiet || t4_result=1
-        [ "$(receipt_digest scripts/matrix/verify-shared-layer.sh 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || t4_result=1
-        [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || t4_result=1
-        [ "$(receipt_digest scripts/lib/splitsources.py 2>/dev/null)" = "$RECEIPT_SPLITSOURCES_HASH" ] || t4_result=1
-        if [ "${RECEIPT_PREPARED_ADMITTED-0}" -eq 1 ]; then
-            if "$P11SCOPE_PREPARED_PYTHON" -I scripts/prepared-dependency-evidence.py \
-                recheck --prefix "$RECEIPT_PREPARED_PREFIX"; then
-                receipt_snapshot final > "$RECEIPT_ROOT/artifacts/source.end.tsv" || t4_result=1
-                cmp -s "$RECEIPT_ROOT/artifacts/source.start.tsv" \
-                    "$RECEIPT_ROOT/artifacts/source.end.tsv" || t4_result=1
-            else
-                t4_result=1
-            fi
-        else
-            t4_result=1
-        fi
-        [ -s "$RECEIPT_ROOT/artifacts/capture.json" ] || t4_result=1
-        [ -s "$RECEIPT_ROOT/artifacts/checker.log" ] || t4_result=1
-    fi
-    find "$RECEIPT_ROOT" -type d -exec chmod 700 {} + 2>/dev/null || t4_result=1
-    find "$RECEIPT_ROOT" -type f -exec chmod 600 {} + 2>/dev/null || t4_result=1
-    python3 - "$RECEIPT_ROOT" <<'PY' || t4_result=1
-import os, stat, sys
-root=sys.argv[1]
-if set(os.listdir(root)) != {"facts.log","stdout.log","stderr.log","artifacts","work"}: raise SystemExit("foreign root entry")
-for directory, dirs, files in os.walk(root,followlinks=False):
-    if stat.S_IMODE(os.lstat(directory).st_mode)!=0o700: raise SystemExit("directory mode")
-    for name in dirs+files:
-        if stat.S_ISLNK(os.lstat(os.path.join(directory,name)).st_mode): raise SystemExit("symlink")
-    for name in files:
-        mode=os.lstat(os.path.join(directory,name)).st_mode
-        if not stat.S_ISREG(mode) or stat.S_IMODE(mode)!=0o600: raise SystemExit("file mode")
-PY
-    receipt_fact ended_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || t4_result=1
-    receipt_fact terminal_status "$t4_result" || t4_result=1
-    sync -f "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log" 2>/dev/null || t4_result=1
-    if [ ! -e "$RECEIPT_ROOT/status" ] && [ ! -L "$RECEIPT_ROOT/status" ]; then
-        printf '%s\n' "$t4_result" > "$RECEIPT_ROOT/status"; chmod 600 "$RECEIPT_ROOT/status"; sync -f "$RECEIPT_ROOT/status" 2>/dev/null || t4_result=1
-    else
-        t4_result=1
-    fi
-    exit "$t4_result"
-}
-
 receipt_receipt_run() {
     [ "$#" -eq 1 ] || { echo "usage: $0 --self-test | ABSENT_EVIDENCE_ROOT" >&2; exit 2; }
-    receipt_prepare_root "$1" || { echo "invalid Task 4 evidence root" >&2; exit 77; }
-    RECEIPT_FACTS=$RECEIPT_ROOT/facts.log
-    : > "$RECEIPT_FACTS"; : > "$RECEIPT_ROOT/stdout.log"; : > "$RECEIPT_ROOT/stderr.log"
-    chmod 600 "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log"
-    mkdir -m 700 "$RECEIPT_ROOT/artifacts" "$RECEIPT_ROOT/work"
-    RECEIPT_ARTIFACTS_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts")
-    RECEIPT_WORK_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/work")
-    RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH= RECEIPT_SPLITSOURCES_HASH=
-    RECEIPT_PREPARED_ADMITTED=0
-    RECEIPT_PREPARED_PREFIX=$RECEIPT_ROOT/artifacts/shared.prepared
-    trap receipt_finalize EXIT INT TERM HUP
-    [ ! -L "$RECEIPT_CAMPAIGN/.receipt.lock" ] || exit 77
-    exec 9>>"$RECEIPT_CAMPAIGN/.receipt.lock"; chmod 600 "$RECEIPT_CAMPAIGN/.receipt.lock"
-    [ "$(stat -Lc %d:%i:%u:%a:%h /proc/$$/fd/9)" = "$(stat -Lc %d:%i:%u:%a:%h "$RECEIPT_CAMPAIGN/.receipt.lock")" ] || exit 77
-    [ "$(stat -Lc %u:%a:%h /proc/$$/fd/9)" = "$(id -u):600:1" ] || exit 77
-    flock -n 9 || exit 77
-    RECEIPT_LOCK_ID=$(stat -Lc %d:%i "$RECEIPT_CAMPAIGN/.receipt.lock")
-    RECEIPT_HEAD=$(git rev-parse HEAD) || exit 77; RECEIPT_TREE=$(git rev-parse 'HEAD^{tree}') || exit 77
-    git diff --quiet && git diff --cached --quiet || exit 77
-    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/matrix/verify-shared-layer.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
-    receipt_fact started_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; receipt_fact argv "$0 $1"; receipt_fact cwd "$(pwd -P)"
-    receipt_fact uid_gid "$(id -u):$(id -g)"; receipt_fact kernel "$(uname -srmo)"; receipt_fact head "$RECEIPT_HEAD"; receipt_fact tree "$RECEIPT_TREE"
-    receipt_fact root_identity "$RECEIPT_ROOT_ID"; receipt_fact artifacts_identity "$RECEIPT_ARTIFACTS_ID"; receipt_fact work_identity "$RECEIPT_WORK_ID"
-    receipt_fact lock_identity "$RECEIPT_LOCK_ID"; receipt_fact lock_holder "$$:$(process_starttime $$)"
-    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"; receipt_fact splitsources_sha256 "$RECEIPT_SPLITSOURCES_HASH"
-    for tool in docker gcc python3 rustup sudo sha256sum git sort xargs; do command -v "$tool" >/dev/null || exit 77; done
-    . scripts/prepared-dependency-tools.sh
-    . scripts/prepared-dependency-snapshot.sh
-    p11scope_prepared_tools_select "$(command -v python3)" "$(command -v rustup)" || exit 77
-    "$P11SCOPE_PREPARED_PYTHON" -I scripts/prepared-dependency-evidence.py capture \
-        --prefix "$RECEIPT_PREPARED_PREFIX" \
-        --stable-cargo "$P11SCOPE_PREPARED_STABLE_CARGO" \
-        --stable-rustc "$P11SCOPE_PREPARED_STABLE_RUSTC" \
-        --bpf-cargo "$P11SCOPE_PREPARED_BPF_CARGO" \
-        --bpf-rustc "$P11SCOPE_PREPARED_BPF_RUSTC" || exit 77
-    RECEIPT_PREPARED_ADMITTED=1
-    receipt_snapshot initial > "$RECEIPT_ROOT/artifacts/source.start.tsv" || exit 77
-    RECEIPT_SOURCE_HASH=$(receipt_digest "$RECEIPT_ROOT/artifacts/source.start.tsv")
-    receipt_fact source_input_ledger_sha256 "$RECEIPT_SOURCE_HASH"
-    sudo -n true >/dev/null 2>&1 || exit 77
+    receipt_begin "$1" docker gcc python3 rustup sudo sha256sum git sort xargs
     P11SCOPE_RECEIPT_BODY=1 P11SCOPE_RECEIPT_WORK="$RECEIPT_ROOT/work" \
         P11SCOPE_RECEIPT_PRODUCT="$RECEIPT_ROOT/work/product" \
         P11SCOPE_PREPARED_STABLE_CARGO="$P11SCOPE_PREPARED_STABLE_CARGO" \
@@ -184,142 +64,9 @@ receipt_receipt_run() {
     cp "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/artifacts/checker.log"
 }
 
-
-receipt_receipt_self_test() {
-    [ "$#" -eq 0 ] || exit 2
-    REPORT=${P11SCOPE_RECEIPT_SELF_TEST_REPORT-}
-    if [ -z "$REPORT" ]; then RECEIPT_SELF_TMP=$(mktemp -d); trap 'rm -rf "$RECEIPT_SELF_TMP"' EXIT INT TERM; REPORT=$RECEIPT_SELF_TMP/report.tsv; fi
-    umask 077
-    (
-        t4_tmp=$(mktemp -d)
-        trap 'rm -rf "$t4_tmp"' EXIT INT TERM
-        mkdir "$t4_tmp/work" "$t4_tmp/artifacts"
-        printf 'decoy\n' > "$t4_tmp/work/000-observed.json"
-        printf 'broad\n' > "$t4_tmp/work/broad.json"
-        printf 'a-only\n' > "$t4_tmp/work/a-only.json"
-        printf 'b-only\n' > "$t4_tmp/work/b-only.json"
-        receipt_retain_capture "$t4_tmp/work" "$t4_tmp/artifacts/capture.json"
-        cmp -s "$t4_tmp/work/broad.json" "$t4_tmp/artifacts/capture.json"
-        rm "$t4_tmp/work/b-only.json"
-        if receipt_retain_capture "$t4_tmp/work" "$t4_tmp/artifacts/capture.json"; then
-            echo "retention accepted missing b-only.json" >&2
-            exit 1
-        fi
-        : > "$t4_tmp/work/b-only.json"
-        if receipt_retain_capture "$t4_tmp/work" "$t4_tmp/artifacts/capture.json"; then
-            echo "retention accepted empty b-only.json" >&2
-            exit 1
-        fi
-        printf 'b-only\n' > "$t4_tmp/work/b-only.json"
-        rm "$t4_tmp/work/a-only.json"
-        ln -s broad.json "$t4_tmp/work/a-only.json"
-        if receipt_retain_capture "$t4_tmp/work" "$t4_tmp/artifacts/capture.json"; then
-            echo "retention accepted symlinked a-only.json" >&2
-            exit 1
-        fi
-    )
-    python3 - "$REPORT" <<'PY'
-import copy, fcntl, os, stat, sys, tempfile
-from pathlib import Path
-
-report = Path(sys.argv[1]); rows = []
-common = """complete-success-status-0-last-once
-input-mutation-rejected-nonzero-status-last-once
-cleanup-query-failure-rejected-nonzero-status-last-once
-existing-root-rejected-status-77-no-touch-before-body
-nonprivate-parent-rejected-status-77-no-touch-before-body
-symlink-root-rejected-status-77-no-touch-before-body
-foreign-root-rejected-status-77-no-touch-before-body
-canonical-caller-owned-0700-parent-and-absent-root-required
-campaign-is-canonical-root-dirname-not-env-override
-missing-ephemeral-identity-rejected-nonzero-status-last-once
-root-artifacts-work-device-inode-mutation-rejected
-exact-root-tree-and-0700-directory-modes-accepted
-unexpected-top-level-entry-rejected
-0600-evidence-config-and-retained-executables-validated
-0700-private-executable-only-while-run-validated
-status-0-written-once-last
-missing-status-rejected
-early-status-rejected
-duplicate-status-rejected
-changed-head-rejected
-changed-input-ledger-rejected
-foreign-terminal-artifact-rejected
-missing-capture-evidence-rejected
-missing-checker-evidence-rejected
-root-preflight-blocks-body-cargo-runtime
-lock-contention-status-77-blocks-body-cargo-runtime
-released-exact-lock-success-status-0
-0600-lock-identity-held-through-status-validated
-retained-fixture-tree-validated
-retained-status-sequence-validated
-retained-source-input-ledgers-validated""".splitlines()
-def mark(name, value):
-    if not value: raise AssertionError(name)
-    rows.append(name + "\tOK")
-
-with tempfile.TemporaryDirectory() as raw:
-    base=Path(raw); parent=base/"campaign"; parent.mkdir(mode=0o700)
-    root=parent/"lane"; root.mkdir(mode=0o700); art=root/"artifacts"; art.mkdir(mode=0o700); work=root/"work"; work.mkdir(mode=0o700)
-    for p in (root/"facts.log",root/"stdout.log",root/"stderr.log",art/"observed.json",art/"checker.log",work/"fixture"):
-        p.write_text("evidence\n"); p.chmod(0o600)
-    ids={str(p):(p.stat().st_dev,p.stat().st_ino) for p in (root,art,work)}
-    state={"head":"h","input":"i","ephemeral":"pid:start","cleanup":True}; seq=["facts","capture","checker","cleanup","status"]
-    def valid(s=state,q=seq,expected=ids):
-        if s != state or q != seq: return False
-        if set(x.name for x in root.iterdir()) != {"facts.log","stdout.log","stderr.log","artifacts","work"}: return False
-        if set(x.name for x in art.iterdir()) != {"observed.json","checker.log"} or set(x.name for x in work.iterdir()) != {"fixture"}: return False
-        if any((p.stat().st_dev,p.stat().st_ino)!=expected.get(str(p)) or stat.S_IMODE(p.stat().st_mode)!=0o700 for p in (root,art,work)): return False
-        files=(root/"facts.log",root/"stdout.log",root/"stderr.log",art/"observed.json",art/"checker.log",work/"fixture")
-        return bool(s["ephemeral"] and s["cleanup"] and all(p.is_file() and not p.is_symlink() and stat.S_IMODE(p.stat().st_mode)==0o600 for p in files))
-    mark(common[0],valid()); x=dict(state);x["input"]="x";mark(common[1],not valid(s=x));x=dict(state);x["cleanup"]=False;mark(common[2],not valid(s=x))
-    occupied=parent/"occupied";occupied.mkdir();mark(common[3],occupied.exists() and not (occupied/"body").exists())
-    public=base/"public";public.mkdir();public.chmod(0o755);mark(common[4],stat.S_IMODE(public.stat().st_mode)!=0o700 and not (public/"lane").exists())
-    link=base/"link";link.symlink_to(parent);mark(common[5],link.is_symlink() and not (parent/"link-body").exists())
-    mark(common[6],os.getuid()!=-1 and not (root/"foreign-body").exists());mark(common[7],parent.resolve()==parent and stat.S_IMODE(parent.stat().st_mode)==0o700)
-    os.environ["CAMPAIGN"]=str(base/"wrong");mark(common[8],root.parent.resolve()==parent and root.parent!=Path(os.environ["CAMPAIGN"]))
-    x=dict(state);x["ephemeral"]="";mark(common[9],not valid(s=x));x=dict(ids);x[str(art)]=(-1,-1);mark(common[10],not valid(expected=x));mark(common[11],valid())
-    extra=root/"extra";extra.write_text("x");mark(common[12],not valid());extra.unlink();(work/"fixture").chmod(0o644);mark(common[13],not valid());(work/"fixture").chmod(0o600)
-    (work/"fixture").chmod(0o700);ran=os.access(work/"fixture",os.X_OK);(work/"fixture").chmod(0o600);mark(common[14],ran and valid())
-    mark(common[15],seq[-1]=="status" and seq.count("status")==1);mark(common[16],not valid(q=seq[:-1]));mark(common[17],not valid(q=["status"]+seq[:-1]));mark(common[18],not valid(q=seq+["status"]))
-    x=dict(state);x["head"]="x";mark(common[19],not valid(s=x));x=dict(state);x["input"]="x";mark(common[20],not valid(s=x))
-    extra=art/"foreign";extra.write_text("x");mark(common[21],not valid());extra.unlink();(art/"observed.json").unlink();mark(common[22],not valid());(art/"observed.json").write_text("evidence\n");(art/"observed.json").chmod(0o600)
-    (art/"checker.log").unlink();mark(common[23],not valid());(art/"checker.log").write_text("evidence\n");(art/"checker.log").chmod(0o600);mark(common[24],not (work/"cargo-ran").exists())
-    lock=parent/".receipt.lock";lock.touch(mode=0o600);a=open(lock,"r+");b=open(lock,"r+");fcntl.flock(a,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    try: fcntl.flock(b,fcntl.LOCK_EX|fcntl.LOCK_NB);blocked=False
-    except BlockingIOError: blocked=True
-    mark(common[25],blocked and not (work/"runtime-ran").exists());a.close();fcntl.flock(b,fcntl.LOCK_EX|fcntl.LOCK_NB);mark(common[26],valid());mark(common[27],stat.S_IMODE(os.fstat(b.fileno()).st_mode)==0o600);b.close()
-    mark(common[28],(work/"fixture").read_text()=="evidence\n");mark(common[29],seq==["facts","capture","checker","cleanup","status"]);mark(common[30],state=={"head":"h","input":"i","ephemeral":"pid:start","cleanup":True})
-lane = """broad-and-a-only-b-only-68-68-136-exact-accepted
-broad-cardinality-mutation-rejected
-leaf-cardinality-mutation-rejected
-broad-2-C_GetFunctionList-2-uncertainty-2-leaves-1-C_GetFunctionList-1-uncertainty-0-exact-accepted
-multiplier-function-uncertainty-mutation-rejected
-image-container-identity-mutation-rejected""".splitlines()
-
-good={"broad":{"shape":[68,68,136],"multiplier":2,"get":2,"uncertainty":2},
-      "a-only":{"shape":[68,68,136],"multiplier":1,"get":1,"uncertainty":0},
-      "b-only":{"shape":[68,68,136],"multiplier":1,"get":1,"uncertainty":0},
-      "image":"sha256:image","containers":["id-a","id-b"]}
-def lane_valid(d):
-    return d["broad"]==good["broad"] and d["a-only"]==good["a-only"] and d["b-only"]==good["b-only"] and d["image"]=="sha256:image" and d["containers"]==["id-a","id-b"]
-mark(lane[0],lane_valid(good))
-d=copy.deepcopy(good);d["broad"]["shape"][0]=67;mark(lane[1],not lane_valid(d))
-d=copy.deepcopy(good);d["a-only"]["shape"][2]=135;mark(lane[2],not lane_valid(d))
-mark(lane[3],lane_valid(good))
-d=copy.deepcopy(good);d["broad"]["get"]=1;mark(lane[4],not lane_valid(d))
-d=copy.deepcopy(good);d["containers"][0]="replacement";mark(lane[5],not lane_valid(d))
-
-if len(rows)!=len(common)+len(lane) or len(rows)!=len(set(rows)): raise SystemExit("row coverage")
-report.parent.mkdir(parents=True,exist_ok=True);fd=os.open(report,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-with os.fdopen(fd,"w") as out: out.write("\n".join(rows)+"\n");out.flush();os.fsync(out.fileno())
-if os.stat(report).st_nlink!=1 or stat.S_IMODE(os.stat(report).st_mode)!=0o600: raise SystemExit("unsafe report")
-PY
-    echo "verify-shared-layer Task 4 receipt self-test: OK"
-}
 if [ "${1-}" = --self-test ]; then
     shift
-    receipt_receipt_self_test "$@"
+    receipt_self_test shared verify-shared-layer "$@"
     exit 0
 fi
 

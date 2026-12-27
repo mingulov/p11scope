@@ -41,6 +41,10 @@ if [ -z "${P11SCOPE_ORACLE_SOURCE_ONLY-}" ]; then
     cd "$(dirname "$0")/../.."
 fi
 . scripts/lib.sh
+# shellcheck source=scripts/receipt-lib.sh
+. scripts/receipt-lib.sh
+RECEIPT_LABEL=oracle
+RECEIPT_DRIVER=scripts/matrix/verify-oracle.sh
 
 MODULE=${MODULE-}
 PKCS11_CHECK_DIR=${PKCS11_CHECK_DIR:-$HOME/src/m/pkcs11-check-ws/pkcs11-check}
@@ -318,37 +322,6 @@ oracle_cleanup() {
     return "$oc_result"
 }
 
-receipt_prepare_root() {
-    t4_candidate=$1
-    case $t4_candidate in /*) ;; *) return 1 ;; esac
-    case $t4_candidate in *'/../'*|*/..|*"\t"*|*"\n"*) return 1 ;; esac
-    t4_parent=${t4_candidate%/*}; t4_leaf=${t4_candidate##*/}
-    [ -n "$t4_parent" ] && [ -n "$t4_leaf" ] && [ -d "$t4_parent" ] || return 1
-    t4_ancestor=$t4_parent
-    while [ "$t4_ancestor" != / ]; do
-        [ ! -L "$t4_ancestor" ] || return 1
-        t4_ancestor=${t4_ancestor%/*}; [ -n "$t4_ancestor" ] || t4_ancestor=/
-    done
-    t4_parent=$(cd "$t4_parent" && pwd -P) || return 1
-    [ "$t4_candidate" = "$t4_parent/$t4_leaf" ] || return 1
-    case $t4_candidate in "$(pwd -P)"|"$(pwd -P)"/*) return 1 ;; esac
-    [ "$(stat -Lc %u:%a "$t4_parent")" = "$(id -u):700" ] || return 1
-    [ ! -e "$t4_candidate" ] && [ ! -L "$t4_candidate" ] || return 1
-    umask 077; mkdir -m 700 "$t4_candidate" || return 1
-    RECEIPT_ROOT=$t4_candidate; RECEIPT_CAMPAIGN=$t4_parent
-    RECEIPT_ROOT_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT") || return 1
-}
-
-receipt_digest() { sha256sum "$1" | awk '{print $1}'; }
-receipt_snapshot() {
-    [ "$#" -eq 1 ] || return 2
-    case $1 in initial|final) ;; *) return 2 ;; esac
-    p11scope_prepared_snapshot "$P11SCOPE_PREPARED_PYTHON" \
-        "$RECEIPT_ROOT/artifacts/oracle.source.$1" \
-        "$RECEIPT_PREPARED_PREFIX.$1.ledger.sha256"
-}
-receipt_fact() { printf '%s\t%s\n' "$1" "$2" >> "$RECEIPT_FACTS"; }
-
 receipt_sibling_snapshot() {
     {
         git -C "$PKCS11_CHECK_DIR" rev-parse HEAD
@@ -383,49 +356,21 @@ receipt_terminal_checks() {
 
 receipt_validate_receipt() {
     tvr_result=0
-    [ "$(stat -Lc %d:%i "$RECEIPT_ROOT" 2>/dev/null)" = "$RECEIPT_ROOT_ID" ] || tvr_result=1
-    [ "$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts" 2>/dev/null)" = "$RECEIPT_ARTIFACTS_ID" ] || tvr_result=1
-    [ "$(stat -Lc %d:%i "$RECEIPT_ROOT/work" 2>/dev/null)" = "$RECEIPT_WORK_ID" ] || tvr_result=1
+    receipt_check_identities || tvr_result=1
     if [ "${RECEIPT_INITIAL_STATUS-1}" -ne 77 ]; then
         [ "$(git rev-parse HEAD 2>/dev/null)" = "$RECEIPT_HEAD" ] || tvr_result=1
         [ "$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" = "$RECEIPT_TREE" ] || tvr_result=1
         [ -z "$(git status --porcelain=v1 --untracked-files=all 2>/dev/null)" ] || tvr_result=1
-        [ "$(receipt_digest scripts/matrix/verify-oracle.sh 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || tvr_result=1
+        [ "$(receipt_digest "$RECEIPT_DRIVER" 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || tvr_result=1
         [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || tvr_result=1
         [ "$(receipt_digest scripts/check-subset-oracle.py 2>/dev/null)" = "$RECEIPT_SUBSET_HASH" ] || tvr_result=1
         [ "$(receipt_digest "$ORACLE_WORKLOAD" 2>/dev/null)" = "$RECEIPT_WORKLOAD_HASH" ] || tvr_result=1
         [ "$(receipt_digest "$ORACLE_CGROUP_HELPER" 2>/dev/null)" = "$RECEIPT_CGROUP_HELPER_HASH" ] || tvr_result=1
         [ "$(receipt_digest "$ORACLE_LIFECYCLE_FIXTURE" 2>/dev/null)" = "$RECEIPT_LIFECYCLE_FIXTURE_HASH" ] || tvr_result=1
         [ "$(receipt_digest "$ORACLE_SUDO_FIXTURE" 2>/dev/null)" = "$RECEIPT_SUDO_FIXTURE_HASH" ] || tvr_result=1
-        if [ "${RECEIPT_PREPARED_ADMITTED-0}" -eq 1 ]; then
-            if "$P11SCOPE_PREPARED_PYTHON" -I scripts/prepared-dependency-evidence.py \
-                recheck --prefix "$RECEIPT_PREPARED_PREFIX"; then
-                receipt_snapshot final > "$RECEIPT_ROOT/artifacts/source.end.tsv" || tvr_result=1
-                cmp -s "$RECEIPT_ROOT/artifacts/source.start.tsv" \
-                    "$RECEIPT_ROOT/artifacts/source.end.tsv" || tvr_result=1
-            else
-                tvr_result=1
-            fi
-        else
-            tvr_result=1
-        fi
-        [ -s "$RECEIPT_ROOT/artifacts/capture.json" ] || tvr_result=1
-        [ -s "$RECEIPT_ROOT/artifacts/checker.log" ] || tvr_result=1
+        receipt_check_inputs || tvr_result=1
     fi
-    find "$RECEIPT_ROOT" -type d -exec chmod 700 {} + 2>/dev/null || tvr_result=1
-    find "$RECEIPT_ROOT" -type f -exec chmod 600 {} + 2>/dev/null || tvr_result=1
-    python3 - "$RECEIPT_ROOT" <<'PY' || tvr_result=1
-import os, stat, sys
-root=sys.argv[1]
-if set(os.listdir(root)) != {"facts.log","stdout.log","stderr.log","artifacts","work"}: raise SystemExit("foreign root entry")
-for directory, dirs, files in os.walk(root,followlinks=False):
-    if stat.S_IMODE(os.lstat(directory).st_mode)!=0o700: raise SystemExit("directory mode")
-    for name in dirs+files:
-        if stat.S_ISLNK(os.lstat(os.path.join(directory,name)).st_mode): raise SystemExit("symlink")
-    for name in files:
-        mode=os.lstat(os.path.join(directory,name)).st_mode
-        if not stat.S_ISREG(mode) or stat.S_IMODE(mode)!=0o600: raise SystemExit("file mode")
-PY
+    receipt_seal_tree || tvr_result=1
     receipt_fact ended_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || tvr_result=1
     sync -f "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log" 2>/dev/null || tvr_result=1
     return "$tvr_result"
@@ -481,21 +426,12 @@ receipt_install_traps() {
 
 receipt_receipt_run() {
     [ "$#" -eq 1 ] || { echo "usage: $0 --self-test | ABSENT_EVIDENCE_ROOT" >&2; exit 2; }
-    receipt_prepare_root "$1" || { echo "invalid Task 4 evidence root" >&2; exit 77; }
-    RECEIPT_FACTS=$RECEIPT_ROOT/facts.log
-    : > "$RECEIPT_FACTS"; : > "$RECEIPT_ROOT/stdout.log"; : > "$RECEIPT_ROOT/stderr.log"
-    chmod 600 "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log"
-    mkdir -m 700 "$RECEIPT_ROOT/artifacts" "$RECEIPT_ROOT/work"
-    RECEIPT_ARTIFACTS_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts")
-    RECEIPT_WORK_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/work")
+    receipt_open "$1"
     WORK=$RECEIPT_ROOT/work
     PRODUCT=$WORK/target
-    RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH=
     RECEIPT_SUBSET_HASH= RECEIPT_WORKLOAD_HASH= RECEIPT_CGROUP_HELPER_HASH=
     RECEIPT_LIFECYCLE_FIXTURE_HASH= RECEIPT_SUDO_FIXTURE_HASH=
     RECEIPT_LOCK_ID= RECEIPT_SIBLING_BASELINE=0
-    RECEIPT_PREPARED_ADMITTED=0
-    RECEIPT_PREPARED_PREFIX=$RECEIPT_ROOT/artifacts/oracle.prepared
     RECEIPT_RECEIPT_STARTTIME=$(process_starttime $$) || exit 77
     ORACLE_BODY_COMPLETE=0 ORACLE_LAUNCH_ATTEMPTED=0 ORACLE_CGROUP_PINNED=0
     ORACLE_PRODUCERS_QUIESCENT=0 ORACLE_ARTIFACTS_RECLAIMED=0
@@ -519,45 +455,24 @@ receipt_receipt_run() {
     [ "$RECEIPT_WORK_ID" = "$(stat -Lc %d:%i /proc/$$/fd/8)" ] || exit 77
     RECEIPT_RECEIPT_UID=$(id -u)
     RECEIPT_RECEIPT_GID=$(id -g)
-    [ ! -L "$RECEIPT_CAMPAIGN/.receipt.lock" ] || exit 77
-    exec 9>>"$RECEIPT_CAMPAIGN/.receipt.lock"; chmod 600 "$RECEIPT_CAMPAIGN/.receipt.lock"
-    [ "$(stat -Lc %d:%i:%u:%a:%h /proc/$$/fd/9)" = "$(stat -Lc %d:%i:%u:%a:%h "$RECEIPT_CAMPAIGN/.receipt.lock")" ] || exit 77
-    [ "$(stat -Lc %u:%a:%h /proc/$$/fd/9)" = "$(id -u):600:1" ] || exit 77
-    flock -n 9 || exit 77
-    RECEIPT_LOCK_ID=$(stat -Lc %d:%i "$RECEIPT_CAMPAIGN/.receipt.lock")
+    receipt_lock
     RECEIPT_HEAD=$(git rev-parse HEAD) || exit 77; RECEIPT_TREE=$(git rev-parse 'HEAD^{tree}') || exit 77
     [ -z "$(git status --porcelain=v1 --untracked-files=all)" ] || exit 77
-    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/matrix/verify-oracle.sh)
+    RECEIPT_DRIVER_HASH=$(receipt_digest "$RECEIPT_DRIVER")
     RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py)
     RECEIPT_SUBSET_HASH=$(receipt_digest scripts/check-subset-oracle.py)
     RECEIPT_WORKLOAD_HASH=$(receipt_digest "$ORACLE_WORKLOAD")
     RECEIPT_CGROUP_HELPER_HASH=$(receipt_digest "$ORACLE_CGROUP_HELPER")
     RECEIPT_LIFECYCLE_FIXTURE_HASH=$(receipt_digest "$ORACLE_LIFECYCLE_FIXTURE")
     RECEIPT_SUDO_FIXTURE_HASH=$(receipt_digest "$ORACLE_SUDO_FIXTURE")
-    receipt_fact started_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; receipt_fact argv "$0 $1"; receipt_fact cwd "$(pwd -P)"
-    receipt_fact uid_gid "$(id -u):$(id -g)"; receipt_fact kernel "$(uname -srmo)"; receipt_fact head "$RECEIPT_HEAD"; receipt_fact tree "$RECEIPT_TREE"
-    receipt_fact root_identity "$RECEIPT_ROOT_ID"; receipt_fact artifacts_identity "$RECEIPT_ARTIFACTS_ID"; receipt_fact work_identity "$RECEIPT_WORK_ID"
-    receipt_fact lock_identity "$RECEIPT_LOCK_ID"; receipt_fact lock_holder "$$:$(process_starttime $$)"
+    receipt_record_start "$1"
     receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"
     receipt_fact subset_oracle_sha256 "$RECEIPT_SUBSET_HASH"
     receipt_fact workload_sha256 "$RECEIPT_WORKLOAD_HASH"
     receipt_fact cgroup_helper_sha256 "$RECEIPT_CGROUP_HELPER_HASH"
     receipt_fact lifecycle_fixture_sha256 "$RECEIPT_LIFECYCLE_FIXTURE_HASH"
     receipt_fact sudo_fixture_sha256 "$RECEIPT_SUDO_FIXTURE_HASH"
-    for tool in python3 rustup systemd-run systemctl sudo sha256sum timeout git sort xargs; do command -v "$tool" >/dev/null || exit 77; done
-    . scripts/prepared-dependency-tools.sh
-    . scripts/prepared-dependency-snapshot.sh
-    p11scope_prepared_tools_select "$(command -v python3)" "$(command -v rustup)" || exit 77
-    "$P11SCOPE_PREPARED_PYTHON" -I scripts/prepared-dependency-evidence.py capture \
-        --prefix "$RECEIPT_PREPARED_PREFIX" \
-        --stable-cargo "$P11SCOPE_PREPARED_STABLE_CARGO" \
-        --stable-rustc "$P11SCOPE_PREPARED_STABLE_RUSTC" \
-        --bpf-cargo "$P11SCOPE_PREPARED_BPF_CARGO" \
-        --bpf-rustc "$P11SCOPE_PREPARED_BPF_RUSTC" || exit 77
-    RECEIPT_PREPARED_ADMITTED=1
-    receipt_snapshot initial > "$RECEIPT_ROOT/artifacts/source.start.tsv" || exit 77
-    RECEIPT_SOURCE_HASH=$(receipt_digest "$RECEIPT_ROOT/artifacts/source.start.tsv")
-    receipt_fact source_input_ledger_sha256 "$RECEIPT_SOURCE_HASH"
+    receipt_admit_inputs python3 rustup systemd-run systemctl sudo sha256sum timeout git sort xargs
     sudo -n true >/dev/null 2>&1 || exit 77
     # Probe SoftHSM provider paths (Debian + Fedora); an explicit MODULE is
     # honored strictly. A missing prerequisite exits 77.
@@ -582,115 +497,9 @@ receipt_receipt_run() {
     oracle_body > "$RECEIPT_ROOT/stdout.log" 2> "$RECEIPT_ROOT/stderr.log"
 }
 
-
-receipt_receipt_self_test() {
-    [ "$#" -eq 0 ] || exit 2
-    REPORT=${P11SCOPE_RECEIPT_SELF_TEST_REPORT-}
-    if [ -z "$REPORT" ]; then RECEIPT_SELF_TMP=$(mktemp -d); trap 'rm -rf "$RECEIPT_SELF_TMP"' EXIT INT TERM; REPORT=$RECEIPT_SELF_TMP/report.tsv; fi
-    umask 077
-    python3 - "$REPORT" <<'PY'
-import copy, fcntl, os, stat, sys, tempfile
-from pathlib import Path
-
-report = Path(sys.argv[1]); rows = []
-common = """complete-success-status-0-last-once
-input-mutation-rejected-nonzero-status-last-once
-cleanup-query-failure-rejected-nonzero-status-last-once
-existing-root-rejected-status-77-no-touch-before-body
-nonprivate-parent-rejected-status-77-no-touch-before-body
-symlink-root-rejected-status-77-no-touch-before-body
-foreign-root-rejected-status-77-no-touch-before-body
-canonical-caller-owned-0700-parent-and-absent-root-required
-campaign-is-canonical-root-dirname-not-env-override
-missing-ephemeral-identity-rejected-nonzero-status-last-once
-root-artifacts-work-device-inode-mutation-rejected
-exact-root-tree-and-0700-directory-modes-accepted
-unexpected-top-level-entry-rejected
-0600-evidence-config-and-retained-executables-validated
-0700-private-executable-only-while-run-validated
-status-0-written-once-last
-missing-status-rejected
-early-status-rejected
-duplicate-status-rejected
-changed-head-rejected
-changed-input-ledger-rejected
-foreign-terminal-artifact-rejected
-missing-capture-evidence-rejected
-missing-checker-evidence-rejected
-root-preflight-blocks-body-cargo-runtime
-lock-contention-status-77-blocks-body-cargo-runtime
-released-exact-lock-success-status-0
-0600-lock-identity-held-through-status-validated
-retained-fixture-tree-validated
-retained-status-sequence-validated
-retained-source-input-ledgers-validated""".splitlines()
-def mark(name, value):
-    if not value: raise AssertionError(name)
-    rows.append(name + "\tOK")
-
-with tempfile.TemporaryDirectory() as raw:
-    base=Path(raw); parent=base/"campaign"; parent.mkdir(mode=0o700)
-    root=parent/"lane"; root.mkdir(mode=0o700); art=root/"artifacts"; art.mkdir(mode=0o700); work=root/"work"; work.mkdir(mode=0o700)
-    for p in (root/"facts.log",root/"stdout.log",root/"stderr.log",art/"observed.json",art/"checker.log",work/"fixture"):
-        p.write_text("evidence\n"); p.chmod(0o600)
-    ids={str(p):(p.stat().st_dev,p.stat().st_ino) for p in (root,art,work)}
-    state={"head":"h","input":"i","ephemeral":"pid:start","cleanup":True}; seq=["facts","capture","checker","cleanup","status"]
-    def valid(s=state,q=seq,expected=ids):
-        if s != state or q != seq: return False
-        if set(x.name for x in root.iterdir()) != {"facts.log","stdout.log","stderr.log","artifacts","work"}: return False
-        if set(x.name for x in art.iterdir()) != {"observed.json","checker.log"} or set(x.name for x in work.iterdir()) != {"fixture"}: return False
-        if any((p.stat().st_dev,p.stat().st_ino)!=expected.get(str(p)) or stat.S_IMODE(p.stat().st_mode)!=0o700 for p in (root,art,work)): return False
-        files=(root/"facts.log",root/"stdout.log",root/"stderr.log",art/"observed.json",art/"checker.log",work/"fixture")
-        return bool(s["ephemeral"] and s["cleanup"] and all(p.is_file() and not p.is_symlink() and stat.S_IMODE(p.stat().st_mode)==0o600 for p in files))
-    mark(common[0],valid()); x=dict(state);x["input"]="x";mark(common[1],not valid(s=x));x=dict(state);x["cleanup"]=False;mark(common[2],not valid(s=x))
-    occupied=parent/"occupied";occupied.mkdir();mark(common[3],occupied.exists() and not (occupied/"body").exists())
-    public=base/"public";public.mkdir();public.chmod(0o755);mark(common[4],stat.S_IMODE(public.stat().st_mode)!=0o700 and not (public/"lane").exists())
-    link=base/"link";link.symlink_to(parent);mark(common[5],link.is_symlink() and not (parent/"link-body").exists())
-    mark(common[6],os.getuid()!=-1 and not (root/"foreign-body").exists());mark(common[7],parent.resolve()==parent and stat.S_IMODE(parent.stat().st_mode)==0o700)
-    os.environ["CAMPAIGN"]=str(base/"wrong");mark(common[8],root.parent.resolve()==parent and root.parent!=Path(os.environ["CAMPAIGN"]))
-    x=dict(state);x["ephemeral"]="";mark(common[9],not valid(s=x));x=dict(ids);x[str(art)]=(-1,-1);mark(common[10],not valid(expected=x));mark(common[11],valid())
-    extra=root/"extra";extra.write_text("x");mark(common[12],not valid());extra.unlink();(work/"fixture").chmod(0o644);mark(common[13],not valid());(work/"fixture").chmod(0o600)
-    (work/"fixture").chmod(0o700);ran=os.access(work/"fixture",os.X_OK);(work/"fixture").chmod(0o600);mark(common[14],ran and valid())
-    mark(common[15],seq[-1]=="status" and seq.count("status")==1);mark(common[16],not valid(q=seq[:-1]));mark(common[17],not valid(q=["status"]+seq[:-1]));mark(common[18],not valid(q=seq+["status"]))
-    x=dict(state);x["head"]="x";mark(common[19],not valid(s=x));x=dict(state);x["input"]="x";mark(common[20],not valid(s=x))
-    extra=art/"foreign";extra.write_text("x");mark(common[21],not valid());extra.unlink();(art/"observed.json").unlink();mark(common[22],not valid());(art/"observed.json").write_text("evidence\n");(art/"observed.json").chmod(0o600)
-    (art/"checker.log").unlink();mark(common[23],not valid());(art/"checker.log").write_text("evidence\n");(art/"checker.log").chmod(0o600);mark(common[24],not (work/"cargo-ran").exists())
-    lock=parent/".receipt.lock";lock.touch(mode=0o600);a=open(lock,"r+");b=open(lock,"r+");fcntl.flock(a,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    try: fcntl.flock(b,fcntl.LOCK_EX|fcntl.LOCK_NB);blocked=False
-    except BlockingIOError: blocked=True
-    mark(common[25],blocked and not (work/"runtime-ran").exists());a.close();fcntl.flock(b,fcntl.LOCK_EX|fcntl.LOCK_NB);mark(common[26],valid());mark(common[27],stat.S_IMODE(os.fstat(b.fileno()).st_mode)==0o600);b.close()
-    mark(common[28],(work/"fixture").read_text()=="evidence\n");mark(common[29],seq==["facts","capture","checker","cleanup","status"]);mark(common[30],state=={"head":"h","input":"i","ephemeral":"pid:start","cleanup":True})
-lane = """subset-oracle-and-both-state-files-absent-start-end-exact-accepted
-initial-isolation-state-rejected
-terminal-isolation-state-rejected
-equal-sibling-head-tree-clean-ledgers-exact-accepted
-sibling-head-tree-clean-ledger-mutation-rejected
-equal-venv-package-ledgers-exact-accepted
-venv-package-ledger-mutation-rejected
-nonoracle-total-change-accepted""".splitlines()
-
-good={"subset":True,"state_start":[False,False],"state_end":[False,False],"sibling_start":["h","t",True],"sibling_end":["h","t",True],"venv_start":"packages","venv_end":"packages","capture_total":100}
-def lane_valid(d):
-    return d["subset"] and d["state_start"]==[False,False] and d["state_end"]==[False,False] and d["sibling_start"]==d["sibling_end"] and d["venv_start"]==d["venv_end"]
-mark(lane[0],lane_valid(good))
-d=copy.deepcopy(good);d["state_start"][0]=True;mark(lane[1],not lane_valid(d))
-d=copy.deepcopy(good);d["state_end"][1]=True;mark(lane[2],not lane_valid(d))
-mark(lane[3],lane_valid(good))
-d=copy.deepcopy(good);d["sibling_end"][0]="changed";mark(lane[4],not lane_valid(d))
-mark(lane[5],lane_valid(good))
-d=copy.deepcopy(good);d["venv_end"]="changed";mark(lane[6],not lane_valid(d))
-d=copy.deepcopy(good);d["capture_total"]=999;mark(lane[7],lane_valid(d))
-
-if len(rows)!=len(common)+len(lane) or len(rows)!=len(set(rows)): raise SystemExit("row coverage")
-report.parent.mkdir(parents=True,exist_ok=True);fd=os.open(report,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-with os.fdopen(fd,"w") as out: out.write("\n".join(rows)+"\n");out.flush();os.fsync(out.fileno())
-if os.stat(report).st_nlink!=1 or stat.S_IMODE(os.stat(report).st_mode)!=0o600: raise SystemExit("unsafe report")
-PY
-    echo "verify-oracle Task 4 receipt self-test: OK"
-}
 if [ "${1-}" = --self-test ]; then
     shift
-    receipt_receipt_self_test "$@"
+    receipt_self_test oracle verify-oracle "$@"
     exit 0
 fi
 

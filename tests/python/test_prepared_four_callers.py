@@ -48,13 +48,6 @@ def logical_commands(path: Path) -> list[str]:
     return commands
 
 
-def source_section(path: Path, start: str, end: str) -> str:
-    source = path.read_text(encoding="utf-8")
-    begin = source.index(start)
-    finish = source.index(end, begin)
-    return source[begin:finish]
-
-
 class FinalizerFixture:
     def __init__(self, temporary: Path, caller: Path):
         self.base = temporary
@@ -68,6 +61,7 @@ class FinalizerFixture:
             "scripts/lib.sh", "scripts/prepared-dependency-evidence.py",
             "scripts/prepared-dependency-snapshot.sh", "scripts/merge-checksum-ledgers.py",
             "scripts/check-capture-evidence.py", "scripts/lib/splitsources.py",
+            "scripts/receipt-lib.sh",
             relative_caller.as_posix(),
         ]
         if self.oracle:
@@ -77,9 +71,6 @@ class FinalizerFixture:
                 "tests/fixtures/oracle-lifecycle/scenarios.sh",
                 "tests/fixtures/oracle-lifecycle/sudo",
             ]
-        if caller == CALLERS[0]:
-            # The sourced receipt_finalize section shells out to this oracle.
-            inputs += ["scripts/lane-induced-gaps-oracle-5.py"]
         for relative in inputs:
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -142,13 +133,7 @@ class FinalizerFixture:
         if snapshot.returncode:
             raise AssertionError(snapshot.stderr.decode())
         (self.artifacts / "source.start.tsv").write_bytes(snapshot.stdout)
-        self.functions = temporary / "actual-finalizer-functions.sh"
-        if not self.oracle:
-            self.functions.write_text(
-                source_section(caller, "receipt_snapshot() {", "receipt_fact()")
-                + source_section(caller, "receipt_finalize() {", "receipt_receipt_run()"),
-                encoding="utf-8",
-            )
+        self.label = labels[caller]
 
     def write_config(self):
         self.config_path.write_text(__import__("json").dumps(self.config), encoding="utf-8")
@@ -223,7 +208,8 @@ class FinalizerFixture:
             "RECEIPT_SPLITSOURCES_HASH": hashlib.sha256((self.root / "scripts/lib/splitsources.py").read_bytes()).hexdigest(),
             "RECEIPT_PREPARED_ADMITTED": str(admitted), "RECEIPT_PREPARED_PREFIX": str(self.prefix),
             "P11SCOPE_PREPARED_PYTHON": str(self.python),
-            "P11SCOPE_FINALIZER_FUNCTIONS": str(self.functions),
+            "P11SCOPE_FINALIZER_FUNCTIONS": str(self.root / "scripts/receipt-lib.sh"),
+            "RECEIPT_LABEL": self.label, "RECEIPT_DRIVER": caller_relative.as_posix(),
             "P11SCOPE_FINALIZER_SOURCE": str(self.root / caller_relative),
             "P11SCOPE_FINALIZER_ORACLE": "1" if self.oracle else "0",
             "P11SCOPE_FINALIZER_INITIAL_STATUS": str(initial_status),
@@ -350,13 +336,10 @@ class PreparedFourCallersTests(unittest.TestCase):
                     "scripts/lib.sh", "scripts/prepared-dependency-tools.sh",
                     "scripts/prepared-dependency-snapshot.sh",
                     "scripts/merge-checksum-ledgers.py",
-                    "scripts/check-capture-evidence.py",
+                    "scripts/check-capture-evidence.py", "scripts/receipt-lib.sh",
                 )
                 relative_caller = caller.relative_to(REPOSITORY).as_posix()
                 extra = ()
-                if caller == CALLERS[0]:
-                    # The sourced receipt_finalize section shells out to this oracle.
-                    extra = ("scripts/lane-induced-gaps-oracle-5.py",)
                 if caller == CALLERS[1]:
                     extra = (
                         "scripts/check-subset-oracle.py", "scripts/matrix/oracle-workload.sh",
@@ -488,7 +471,7 @@ class PreparedFourCallersTests(unittest.TestCase):
                 "scripts/prepared-dependency-snapshot.sh",
                 "scripts/merge-checksum-ledgers.py",
                 "scripts/matrix/matrix-lib.sh",
-                "scripts/matrix/verify-shared-layer.sh",
+                "scripts/matrix/verify-shared-layer.sh", "scripts/receipt-lib.sh",
             ):
                 destination = root / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)

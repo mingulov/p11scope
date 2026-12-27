@@ -904,15 +904,18 @@ fn member_gap_truncates_transaction(reason: &str) -> bool {
 
 /// Whether all that is wrong with the scan of a member is that the program
 /// mapped or unmapped a file meanwhile, as one that starts does with its
-/// libraries.
+/// libraries. The loader may not have finished one of them then. Without such
+/// a change that can last for good, so it alone is not enough.
 fn still_loading(member: &MemberResult, original: &MemberTransaction) -> bool {
-    let mut cuts = (member.gaps.iter())
-        .filter(|gap| member_gap_truncates_transaction(&gap.reason))
-        .peekable();
+    use crate::discovery::scan::{MAPPING_CHANGED_REASON, unfinished_tables_reason};
     matches!(member.status, MemberStatus::Scanned)
         && member.generation.as_ref() == Some(&original.generation)
-        && cuts.peek().is_some()
-        && cuts.all(|gap| gap.reason == crate::discovery::scan::MAPPING_CHANGED_REASON)
+        && (member.gaps.iter()).any(|gap| gap.reason == MAPPING_CHANGED_REASON)
+        && (member.gaps.iter())
+            .filter(|gap| member_gap_truncates_transaction(&gap.reason))
+            .all(|gap| {
+                gap.reason == MAPPING_CHANGED_REASON || gap.reason == unfinished_tables_reason()
+            })
 }
 
 /// Append one scripted gap per reason to a scanned member (test

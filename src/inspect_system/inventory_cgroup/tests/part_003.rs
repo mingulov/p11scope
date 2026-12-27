@@ -383,10 +383,15 @@ fn a_member_pinned_in_the_middle_of_its_exec_is_replaced_by_the_new_program() {
 /// the next pass with what it had. Any other gap of it still fails the pass.
 #[test]
 fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
-    use crate::discovery::scan::{IO_CEILING_REASON, MAPPING_CHANGED_REASON};
+    use crate::discovery::scan::{
+        IO_CEILING_REASON, MAPPING_CHANGED_REASON, unfinished_tables_reason,
+    };
+    let unfinished = unfinished_tables_reason();
     use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
     for (gaps, waits) in [
         (vec![MAPPING_CHANGED_REASON], true),
+        (vec![MAPPING_CHANGED_REASON, &unfinished], true),
+        (vec![&unfinished], false),
         (vec![MAPPING_CHANGED_REASON, IO_CEILING_REASON], false),
     ] {
         let (stays, other) = (OwnedStoppedChild::new(), Changes::into("sleep 300"));
@@ -414,7 +419,9 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
             let original = &collection.originals[&other_pid];
             let mut members = collection.collection.take().unwrap().members;
             let member = members.iter_mut().find(|member| member.pid == other_pid).unwrap();
-            member.gaps.retain(|gap| gap.reason == MAPPING_CHANGED_REASON);
+            for gap in &mut member.gaps {
+                gap.reason = MAPPING_CHANGED_REASON.into();
+            }
             assert!(still_loading(member, original));
             let generation = member.generation.take();
             assert!(!still_loading(member, original));

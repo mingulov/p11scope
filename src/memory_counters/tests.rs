@@ -697,10 +697,11 @@ fn self_rss_reads_current_process() {
 #[test]
 fn self_private_dirty_reads_current_process() {
     let private = self_private_dirty_kb().expect("test host has /proc/self/smaps_rollup");
-    let (rss, _) = self_rss_hwm_kb().expect("test host has /proc/self/status");
+    // Against the peak: other tests allocate and free between the two reads.
+    let (_, hwm) = self_rss_hwm_kb().expect("test host has /proc/self/status");
     assert!(
-        private > 0 && private <= rss,
-        "private={private} rss={rss}: Private_Dirty is a positive part of RSS"
+        private > 0 && private <= hwm,
+        "private={private} hwm={hwm}: Private_Dirty is a positive part of RSS"
     );
 }
 

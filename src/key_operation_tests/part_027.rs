@@ -1,4 +1,3 @@
-
 /// Ruled contract: a folded Joint feed (proved rows and objects
 /// retained, the live feed gone from the census) commits partial
 /// with the named live_joint_feed_absent reason, never unavailable
@@ -7,27 +6,15 @@
 #[test]
 fn producer_commit_folded_joint_rows_report_partial_live_feed_absent() {
     use crate::key_operation_projection::producer::commit_with_journal_linked;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     for call in [
         ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
         ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
         ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
     ] {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut edge,
-            &mut keyuse,
-            &mut sink,
-            &call,
-        );
+        run.drive(&call);
     }
-    assert!(!keyuse.aggregates().is_empty(), "the seal proved rows");
+    assert!(!run.keyuse.aggregates().is_empty(), "the seal proved rows");
     // The Joint feed folds out of the census (short-lived process
     // exit): only a clean S1Only feed remains beside the retained
     // reducer and model evidence. No fold record is latched (the
@@ -37,8 +24,8 @@ fn producer_commit_folded_joint_rows_report_partial_live_feed_absent() {
     let folded = commit_with_journal_linked(
         2,
         &[&s1only],
-        &scene.model.project(),
-        &keyuse,
+        &run.scene.model.project(),
+        &run.keyuse,
         &crate::discovery::caller_registry::instance_input::FoldedJointEvidence::default(),
         true,
     );
@@ -483,43 +470,25 @@ fn key_operation_async_stale_completion_orphans() {
 fn key_operation_joint_async_pending_mints_deferred_origin() {
     use crate::semantics_objects::{KeyLabel, ObjectEffect};
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Create + label a key so the PENDING Init freezes a settled input.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            input0: Some((CREATED_KEY, 1)),
-            getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        input0: Some((CREATED_KEY, 1)),
+        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
     assert!(
-        !scene.model.project().objects.is_empty(),
+        !run.scene.model.project().objects.is_empty(),
         "the key exists before the PENDING origin"
     );
-    let (_, _) = prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_SignInit", CkRv::PENDING.0, RSA_PKCS, init_capture()),
-    );
-    let success = scene.seal().expect("pending quantum seals");
+    let (_, _) = run.prepare(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::PENDING.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let success = run.scene.seal().expect("pending quantum seals");
     assert_eq!(success.prefix.settled().len(), 1);
     let ticket = success
         .effects
@@ -530,8 +499,9 @@ fn key_operation_joint_async_pending_mints_deferred_origin() {
             _ => None,
         })
         .expect("origin PENDING END mints a deferred origin");
-    assert_eq!(scene.model.project().usage.deferred_origins, 1);
-    let redeemed = scene
+    assert_eq!(run.scene.model.project().usage.deferred_origins, 1);
+    let redeemed = run
+        .scene
         .model
         .redeem_deferred(ticket)
         .expect("live record redeems once");
@@ -559,9 +529,9 @@ fn key_operation_joint_async_pending_mints_deferred_origin() {
     assert_eq!(refs[0].2, Some(0));
     assert_eq!(refs[0].3, Some(KeyLabel::Rsa { modulus_bits: 2048 }));
     assert!(refs[0].4);
-    assert_eq!(scene.model.project().usage.deferred_origins, 0);
+    assert_eq!(run.scene.model.project().usage.deferred_origins, 0);
     assert!(
-        scene.model.redeem_deferred(ticket).is_none(),
+        run.scene.model.redeem_deferred(ticket).is_none(),
         "removal is the once-token"
     );
 }
@@ -764,66 +734,26 @@ fn key_operation_joint_async_pending_mint_then_unbound_completion() {
 #[test]
 fn key_operation_lifecycle_initialize_ok_contradicts_live_era() {
     use crate::semantics_objects::{Attribution, Lifetime, ObjectGap, SessionState};
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0));
     assert_eq!(
-        scene.model.project().gap(ObjectGap::UnseenFinalize),
+        run.scene.model.project().gap(ObjectGap::UnseenFinalize),
         0,
         "the first success mints"
     );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     assert!(
-        joint.has_live_operations(),
+        run.joint.has_live_operations(),
         "the use is live before duplicate"
     );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0),
-    );
-    let projection = scene.model.project();
+    run.drive(&ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0));
+    let projection = run.scene.model.project();
     assert_eq!(projection.objects.len(), 1);
     let view = &projection.objects[0];
     assert_eq!(
@@ -847,7 +777,7 @@ fn key_operation_lifecycle_initialize_ok_contradicts_live_era() {
         projection.gap(ObjectGap::UnseenFinalize) >= 1,
         "the contradiction is counted"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(committed.status, ObsStatus::Populated);
     assert_eq!(committed.reason, "none");
     let row = committed

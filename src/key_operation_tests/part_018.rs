@@ -1,4 +1,3 @@
-
 /// Item 7 (adapter link): adapter-generated KEM verdicts reach the
 /// original wire and commit. The production entry/return adapters
 /// run under scripted registers; their exact input/result verdicts
@@ -501,20 +500,8 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
     // Identity flow: two adapter-shaped mints with distinct words
     // publish two live objects; both uses join the same input.
     // Ignored words would rebind one handle instead.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let mut created_ids = Vec::new();
     let mut referenced = Vec::new();
     for word in [0x7721u64, 0x7722u64] {
@@ -540,11 +527,11 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
         assert!(entry_ok && return_ok);
         assert_eq!(result, (word, 1));
         let (_, _, success) = drive_kem_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
+            &mut run.scene,
+            &mut run.staging,
+            &mut run.joint,
+            &mut run.keyuse,
+            &mut run.sink,
             &ShapedS1 {
                 input0: Some((CREATED_KEY, 1)),
                 input1: Some((0, 0)),
@@ -576,7 +563,7 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
         !created_ids.contains(&referenced[0].0),
         "input is not an output"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         committed
             .objects
@@ -606,7 +593,13 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
         &call("C_EncapsulateKey", 9, CkRv::OK.0, 100),
     );
     for effect in &s1only_sink {
-        s1only_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+        s1only_keyuse.observe_effect_from_stage(
+            instance,
+            effect,
+            Some(&mut assoc_ledger),
+            None,
+            None,
+        );
     }
     let empty = JointScene::new();
     let s1only_staging = JointStaging::select_s1_only();

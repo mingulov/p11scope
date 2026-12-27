@@ -1,65 +1,36 @@
-
 /// P4-M4 through the link: ALREADY_INITIALIZED is a benign no-op —
 /// no mint, no end, no void, no contradiction — and P4-M2 argument 0
 /// is never a session: two session words behave identically.
 #[test]
 fn key_operation_lifecycle_initialize_already_is_benign_noop() {
     use crate::semantics_objects::{Lifetime, ObjectGap, SessionState};
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut direct = EdgeSemantics::default();
     let mut direct_sink = Vec::new();
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     observe_direct(&mut direct, &mut direct_sink, &facts);
     let get = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    let (facts, _) = run.drive(&get);
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    let sessions_before = scene.model.project().sessions.len();
+    let sessions_before = run.scene.model.project().sessions.len();
     for word in [7u64, 8u64] {
         let mut already =
             ShapedS1::shaped("C_Initialize", CkRv::CRYPTOKI_ALREADY_INITIALIZED.0, 0, 0);
         already.session = Some(word);
-        let (facts, _) = drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &already,
-        );
+        let (facts, _) = run.drive(&already);
         observe_direct(&mut direct, &mut direct_sink, &facts);
     }
-    let projection = scene.model.project();
+    let projection = run.scene.model.project();
     assert_eq!(
         projection.sessions.len(),
         sessions_before,
@@ -80,8 +51,8 @@ fn key_operation_lifecycle_initialize_already_is_benign_noop() {
         "ALREADY closes nothing"
     );
     assert_eq!(projection.gap(ObjectGap::UnseenFinalize), 0);
-    assert_s1_equal(&joint, &direct);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    assert_s1_equal(&run.joint, &direct);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(committed.status, ObsStatus::Populated);
     assert_eq!(committed.reason, "none");
     let row = committed
@@ -102,83 +73,41 @@ fn key_operation_lifecycle_initialize_already_is_benign_noop() {
 #[test]
 fn key_operation_lifecycle_copy_find_unknown_output_invents_nothing() {
     use crate::semantics_objects::ObjectGap;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let get = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    run.drive(&get);
     let mut copy = ShapedS1::shaped("C_CopyObject", CkRv::OK.0, 0, 0);
     copy.input0 = Some((CREATED_KEY, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &copy,
-    );
+    run.drive(&copy);
     assert_eq!(
-        scene.model.project().objects.len(),
+        run.scene.model.project().objects.len(),
         1,
         "an unreadable copy output mints no view"
     );
     assert!(
-        scene.model.project().gap(ObjectGap::OutputUnreadable) >= 1,
+        run.scene.model.project().gap(ObjectGap::OutputUnreadable) >= 1,
         "the missing output is counted, never guessed"
     );
     for name in ["C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal"] {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &ShapedS1::shaped(name, CkRv::OK.0, 0, 0),
-        );
+        run.drive(&ShapedS1::shaped(name, CkRv::OK.0, 0, 0));
     }
     assert_eq!(
-        scene.model.project().objects.len(),
+        run.scene.model.project().objects.len(),
         1,
         "an absent find tail invents no views"
     );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(committed.status, ObsStatus::Populated);
     let row = committed
         .key_operations
@@ -207,47 +136,26 @@ fn key_operation_lifecycle_copy_find_unknown_output_invents_nothing() {
 fn key_operation_lifecycle_close_all_finalize_commit_link() {
     use crate::key_operation_projection::producer::commit_with_journal_linked;
     use crate::semantics_objects::{Lifetime, ObjectGap, SessionState};
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut direct = EdgeSemantics::default();
     let mut direct_sink = Vec::new();
     // Stage 1: a healthy use populates proved rows.
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     observe_direct(&mut direct, &mut direct_sink, &facts);
     let get = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    let (facts, _) = run.drive(&get);
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (committed.status, committed.reason),
         (ObsStatus::Populated, "none")
@@ -262,17 +170,10 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
     assert_eq!(committed.objects.len(), 1);
     assert_eq!(committed.objects[0].lifetime, "live");
     // Stage 2: close-all over unknown seal scopes retires uncertain.
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CloseAllSessions", CkRv::OK.0, 0, 0),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped("C_CloseAllSessions", CkRv::OK.0, 0, 0));
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    assert_s1_equal(&joint, &direct);
-    let projection = scene.model.project();
+    assert_s1_equal(&run.joint, &direct);
+    let projection = run.scene.model.project();
     assert!(
         projection.objects.iter().all(|view| matches!(
             view.lifetime,
@@ -286,7 +187,7 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
             .iter()
             .all(|s| matches!(s.state, SessionState::Ended(ObjectGap::CloseAllUncertain)))
     );
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (committed.status, committed.reason),
         (ObsStatus::Populated, "none")
@@ -306,56 +207,28 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
     // seal (fresh scene: finalize retires live views, and stage 2
     // already retired this scene's). The commit shows the ended era
     // honestly; nothing joins across the split.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut direct = EdgeSemantics::default();
     let mut direct_sink = Vec::new();
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     observe_direct(&mut direct, &mut direct_sink, &facts);
     let get = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    let (facts, _) = run.drive(&get);
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    let (facts, _) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Finalize", CkRv::OK.0, 0, 0),
-    );
+    let (facts, _) = run.drive(&ShapedS1::shaped("C_Finalize", CkRv::OK.0, 0, 0));
     observe_direct(&mut direct, &mut direct_sink, &facts);
-    assert_s1_equal(&joint, &direct);
-    let projection = scene.model.project();
+    assert_s1_equal(&run.joint, &direct);
+    let projection = run.scene.model.project();
     assert!(
         projection
             .objects
@@ -370,7 +243,7 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
             .all(|s| !matches!(s.state, SessionState::Live)),
         "finalize ends every session"
     );
-    let committed = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (committed.status, committed.reason),
         (ObsStatus::Populated, "none"),
@@ -389,65 +262,33 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
         "the live binding closes to key_join_lost exactly once"
     );
     // The library may be used again: a new object stands beside the old one.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let after = scene.model.project().objects;
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let after = run.scene.model.project().objects;
     assert_eq!(after.len(), 2);
     let ended = after
         .iter()
         .filter(|view| matches!(view.lifetime, Lifetime::AccessEnded(ObjectGap::Finalize)));
     assert_eq!(ended.count(), 1, "the old object stays ended");
     // Stage 4: a failed finalize keeps state (twin scene).
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped(
+        "C_Finalize",
+        CkRv::FUNCTION_FAILED.0,
+        0,
+        0,
+    ));
+    assert!(
+        run.joint.has_live_operations(),
+        "failed finalize keeps S1 live"
     );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Finalize", CkRv::FUNCTION_FAILED.0, 0, 0),
-    );
-    assert!(joint.has_live_operations(), "failed finalize keeps S1 live");
-    let committed = commit(4, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(4, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (committed.status, committed.reason),
         (ObsStatus::Populated, "none")
@@ -468,8 +309,8 @@ fn key_operation_lifecycle_close_all_finalize_commit_link() {
     let unlinked = commit_with_journal_linked(
         5,
         &[&s1only],
-        &scene.model.project(),
-        &keyuse,
+        &run.scene.model.project(),
+        &run.keyuse,
         &crate::discovery::caller_registry::instance_input::FoldedJointEvidence::default(),
         false,
     );
@@ -487,44 +328,18 @@ fn key_operation_lifecycle_handle_reuse_and_inaccessible_attributes() {
     use crate::semantics_objects::{FieldState, Lifetime, ObjectGap, QueryStatus, field_index};
     use p11scope_ebpf_common::object_policy::SafeAttributeKind;
     const H1: u64 = 0xA1A1_0001;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.result = Some(H1);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
+    run.drive(&create);
     let mut reuse = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     reuse.result = Some(H1);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &reuse,
-    );
+    run.drive(&reuse);
     let mut get = ShapedS1::shaped("C_GetAttributeValue", CkRv::ATTRIBUTE_SENSITIVE.0, 0, 0);
     get.input0 = Some((H1, 1));
     get.getattr_cells = vec![(1u8, 3u8, 0u16), (2u8, 3u8, 0u16)];
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    let projection = scene.model.project();
+    run.drive(&get);
+    let projection = run.scene.model.project();
     assert_eq!(projection.objects.len(), 2);
     assert!(
         projection
@@ -553,15 +368,8 @@ fn key_operation_lifecycle_handle_reuse_and_inaccessible_attributes() {
     assert_eq!(live.label, None, "no label without values");
     let mut destroy = ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0);
     destroy.input0 = Some((H1, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &destroy,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&destroy);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (committed.status, committed.reason),
         (ObsStatus::Populated, "none")

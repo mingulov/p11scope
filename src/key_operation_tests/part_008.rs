@@ -1,40 +1,18 @@
-
 /// G11/H9-§3: later-learned key metadata never rewrites S1 rows: the
 /// completed row is byte-identical before and after the GET that
 /// establishes values the row predates.
 #[test]
 fn key_operation_later_metadata_never_rewrites_rows() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let before = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let before = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     // The proved, label-less key rows under `unknown` metadata.
     assert_eq!(before.key_operations.len(), 1);
     assert_eq!(before.key_operations[0].metadata_at_use, "unknown");
@@ -44,24 +22,18 @@ fn key_operation_later_metadata_never_rewrites_rows() {
         getattr_cells: vec![(1u8, 1u8, 3u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    run.drive(&get);
     // The model's view learned the value (non-vacuous: the GET
     // landed), but completed history is untouched.
-    let key = scene.model.project().objects[0].id;
-    let flags = scene
+    let key = run.scene.model.project().objects[0].id;
+    let flags = run
+        .scene
         .model
         .key_metadata_flags(key)
         .expect("key view exists");
     assert_eq!(flags.established_count(), 1, "the GET established Class");
     assert!(flags.is_established(0), "field 0 is Class");
-    let after = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let after = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(after.key_operations, before.key_operations);
     assert_eq!(
         after.unknown_key_operations, before.unknown_key_operations,
@@ -77,37 +49,16 @@ fn key_operation_later_metadata_never_rewrites_rows() {
 fn key_operation_conflicting_metadata_keeps_earlier_value() {
     use crate::semantics_objects::METADATA_FIELDS;
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let before = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let before = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     // The proved, label-less key rows under `unknown` metadata.
     assert_eq!(before.key_operations.len(), 1);
     assert_eq!(before.key_operations[0].metadata_at_use, "unknown");
@@ -118,17 +69,11 @@ fn key_operation_conflicting_metadata_keeps_earlier_value() {
             getattr_cells: vec![(1u8, 1u8, value)],
             ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
         };
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &get,
-        );
+        run.drive(&get);
     }
-    let key = scene.model.project().objects[0].id;
-    let flags = scene
+    let key = run.scene.model.project().objects[0].id;
+    let flags = run
+        .scene
         .model
         .key_metadata_flags(key)
         .expect("key view exists");
@@ -153,7 +98,7 @@ fn key_operation_conflicting_metadata_keeps_earlier_value() {
         !flags.is_conflicted(METADATA_FIELDS),
         "out of range stays clear"
     );
-    let after = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let after = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(after.key_operations, before.key_operations);
     assert_eq!(
         after.unknown_key_operations, before.unknown_key_operations,
@@ -304,50 +249,25 @@ fn key_operation_refused_terminals_preserve_outcomes() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::semantics_edge::OperationOutcome;
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut probe = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let start = sink
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let start = run
+        .sink
         .iter()
         .find(|effect| matches!(effect, OperationEffect::Started { .. }))
         .cloned()
         .expect("proved start");
     let mut end_sink = Vec::new();
     drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
         &mut KeyUseReducer::new(),
         &mut end_sink,
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
@@ -461,7 +381,7 @@ fn key_operation_refused_terminals_preserve_outcomes() {
     assert!(keyuse.refused_opens().is_empty());
     assert_eq!(keyuse.aggregates().len(), 1, "no positive row for refusals");
     assert_eq!(keyuse.evidence().refused_terminals, 4);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &keyuse);
     let summary = committed
         .unknown_key_operations
         .iter()
@@ -861,16 +781,15 @@ fn key_operation_cross_instance_operation_identity() {
     let mut sink = Vec::new();
     let c = init("C_SignInit", 7, RSA_PKCS, 100);
     let origin = EffectOrigin::from(&c);
-    edge
-        .observe_joint_with_resources(
-            &c,
-            &origin,
-            &[],
-            &crate::keymeta::CompletionEvidence::NONE,
-            false,
-            &mut sink,
-        )
-        .expect("joint replay");
+    edge.observe_joint_with_resources(
+        &c,
+        &origin,
+        &[],
+        &crate::keymeta::CompletionEvidence::NONE,
+        false,
+        &mut sink,
+    )
+    .expect("joint replay");
     let start = sink.last().cloned().unwrap();
     keyuse.observe_effect_from_stage(a, &start, Some(&mut assoc_ledger), None, None);
     keyuse.observe_effect_from_stage(a, &start, Some(&mut assoc_ledger), None, None);

@@ -1,4 +1,3 @@
-
 /// Clearing twin: an abandoned KEM call disposes its staged entry
 /// without proof. No reference binds, no output mints, no receipt
 /// flows; the S1 observation still replays its definite payload.
@@ -6,27 +5,15 @@
 fn key_operation_kem_abandoned_call_clears_without_proof() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let call = ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture());
-    let (facts, _) = attest_and_stage(&mut scene, &mut staging, &call);
-    scene.sequence += 1;
+    let (facts, _) = attest_and_stage(&mut run.scene, &mut run.staging, &call);
+    run.scene.sequence += 1;
     let fid = crate::kinds::function_id(call.name).unwrap();
     let begin = begin_bytes_shaped(
-        scene.thread,
-        scene.sequence,
+        run.scene.thread,
+        run.scene.sequence,
         fid,
         0,
         (COOKIE, EXEC),
@@ -37,38 +24,38 @@ fn key_operation_kem_abandoned_call_clears_without_proof() {
         call.input1,
         call.flags,
     );
-    assert_eq!(scene.ingest(&begin), JournalDisposition::BeginAdmitted);
+    assert_eq!(run.scene.ingest(&begin), JournalDisposition::BeginAdmitted);
     assert_eq!(
-        scene.ingest_ordinary(ordinary_for(&begin, CkRv::OK.0)),
+        run.scene.ingest_ordinary(ordinary_for(&begin, CkRv::OK.0)),
         JournalDisposition::ReturnObserved
     );
     assert_eq!(
-        scene.ingest(&abandon_bytes(
-            scene.thread,
-            scene.sequence,
+        run.scene.ingest(&abandon_bytes(
+            run.scene.thread,
+            run.scene.sequence,
             JOURNAL_REASON_SYNC_RETURN_RESULT_LOST,
             (COOKIE, EXEC)
         )),
         JournalDisposition::AbandonStaged
     );
-    let success = scene.seal().expect("abandoned quantum seals");
+    let success = run.scene.seal().expect("abandoned quantum seals");
     assert_eq!(success.prefix.settled().len(), 1);
     assert!(success.prefix.settled()[0].abandoned);
     assert!(referenced_effects(&success).is_empty());
-    let (outcome, refused) = staging.apply_seal(
+    let (outcome, refused) = run.staging.apply_seal(
         &success,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
     assert_eq!(refused, 0);
-    assert!(direct_receipts(&sink).is_empty());
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    assert!(direct_receipts(&run.sink).is_empty());
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         !committed
             .objects
@@ -85,46 +72,25 @@ fn key_operation_kem_abandoned_call_clears_without_proof() {
 /// tallies carry the KEM categories.
 #[test]
 fn key_operation_h9_kem_content_renders() {
-    use crate::key_operation_projection::{
-        OBSERVATIONS_VERSION, object_observations_json,
-    };
+    use crate::key_operation_projection::{OBSERVATIONS_VERSION, object_observations_json};
     assert_eq!(OBSERVATIONS_VERSION, 9);
     // A KEM-bearing commit renders the KEM labels.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let aes = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1Fu16), (4u8, 1u8, 32u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &aes,
-    );
+    run.drive(&aes);
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture()),
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     let rendered = serde_json::to_string(&section).unwrap();
@@ -153,49 +119,21 @@ fn key_operation_h9_kem_content_renders() {
         .expect("decapsulate tally");
     assert_eq!((decap.completed, decap.failed, decap.active), (1, 0, 0));
     // KEM-free content renders proved rows with no KEM vocabulary.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let aes = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1Fu16), (4u8, 1u8, 32u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &aes,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, AES_GCM, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&aes);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        AES_GCM,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(!committed.key_operations.is_empty(), "a proved row");
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
@@ -214,7 +152,7 @@ fn key_operation_h9_kem_content_renders() {
 fn key_operation_kem_jsonl_version_binds() {
     use crate::discovery::engine::inventory_coordinator::PassReport;
     use crate::inventory_events::{KeyOperationEmitter, pass_payload};
-    use crate::key_operation_projection::{object_observations_json};
+    use crate::key_operation_projection::object_observations_json;
     fn row_versions(lines: &[serde_json::Value]) -> Vec<u64> {
         lines
             .iter()
@@ -272,49 +210,21 @@ fn key_operation_kem_jsonl_version_binds() {
             .unwrap_or(u64::MAX)
     }
     // Revision 1: KEM-free content.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let aes = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1Fu16), (4u8, 1u8, 32u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &aes,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, AES_GCM, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let r1 = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&aes);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        AES_GCM,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let r1 = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(!r1.key_operations.is_empty(), "a proved row");
     let section = object_observations_json(&r1);
     assert_eq!(section["version"], 9);
@@ -340,43 +250,29 @@ fn key_operation_kem_jsonl_version_binds() {
     // Revision 2: creation-only KEM on a fresh input whose metadata
     // conflicts (the r1 input carries AES, which would prove a row;
     // an unconflicted label-less input would row under `unknown`).
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            result: Some(0xF00D_F00D_F00D_F00D),
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
+    run.drive(&ShapedS1 {
+        result: Some(0xF00D_F00D_F00D_F00D),
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
     for value in [3u16, 4u16] {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &ShapedS1 {
-                input0: Some((0xF00D_F00D_F00D_F00D, 1)),
-                getattr_cells: vec![(1u8, 1u8, value)],
-                ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-            },
-        );
+        run.drive(&ShapedS1 {
+            input0: Some((0xF00D_F00D_F00D_F00D, 1)),
+            getattr_cells: vec![(1u8, 1u8, value)],
+            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+        });
     }
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             input0: Some((0xF00D_F00D_F00D_F00D, 1)),
             ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
         },
     );
-    let r2 = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let r2 = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         r2.objects
             .iter()
@@ -420,17 +316,17 @@ fn key_operation_kem_jsonl_version_binds() {
     // output takes a distinct handle: no rebind churn, so the only
     // re-emission is the reused input's counter bump.
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             kem_result: Some((0xC0DE_C0DE_C0DE_C0DE, 1)),
             ..ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture())
         },
     );
-    let r3 = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    let r3 = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&r3);
     assert_eq!(section["version"], 9);
     let r3path = dir.path().join("r3delta.jsonl");
@@ -488,44 +384,25 @@ fn key_operation_kem_jsonl_version_binds() {
     assert_eq!((decap.completed, decap.failed, decap.active), (1, 0, 0));
     // Role-only KEM: a proved KEM role with no KEM creation
     // anywhere still renders and streams.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let aes = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1Fu16), (4u8, 1u8, 32u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &aes,
-    );
+    run.drive(&aes);
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             kem_result: Some((0, 2)),
             ..ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture())
         },
     );
-    let rr = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let rr = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         rr.objects
             .iter()

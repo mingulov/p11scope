@@ -12,7 +12,7 @@ fn key_operation_schema_contract() {
     use crate::semantics_key_use::{
         UNKNOWN_BUCKETS, UNKNOWN_CATEGORIES, UNKNOWN_REASONS as REDUCER_REASONS,
     };
-    use crate::semantics_objects::{KeyLabel};
+    use crate::semantics_objects::KeyLabel;
 
     // ---- Frozen tables mirror the schema file key-for-key. ----
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -102,10 +102,7 @@ fn key_operation_schema_contract() {
     );
     assert_eq!(enums("/$defs/unit/enum"), table(&UNIT_LABELS));
     assert_eq!(enums("/$defs/metadata_label/enum"), table(&METADATA_LABELS));
-    assert_eq!(
-        enums("/$defs/unknown_reason/enum"),
-        table(&UNKNOWN_REASONS)
-    );
+    assert_eq!(enums("/$defs/unknown_reason/enum"), table(&UNKNOWN_REASONS));
     // The key-use producer names three gaps of its own beside the
     // model table.
     let mut gaps = table(&GAP_REASONS);
@@ -211,32 +208,8 @@ fn key_operation_schema_contract() {
     // ---- Rendered output carries exactly the frozen keys/enums. ----
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
     for call in [
         ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
         ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
@@ -244,16 +217,9 @@ fn key_operation_schema_contract() {
         ShapedS1::shaped("C_Verify", CkRv::SIGNATURE_INVALID.0, 0, op_capture()),
         ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0),
     ] {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &call,
-        );
+        run.drive(&call);
     }
-    let r1 = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let r1 = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(r1.status, ObsStatus::Populated);
     let section = object_observations_json(&r1);
     assert_eq!(
@@ -426,7 +392,13 @@ fn key_operation_schema_contract() {
             .expect("joint replay");
         assert_eq!(start_sink.len(), 1);
         for effect in &start_sink {
-            shape_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+            shape_keyuse.observe_effect_from_stage(
+                instance,
+                effect,
+                Some(&mut assoc_ledger),
+                None,
+                None,
+            );
         }
         let mut end_sink = Vec::new();
         let c = op("C_Sign", 7, 800_005 + n as u64 * 10);
@@ -434,7 +406,13 @@ fn key_operation_schema_contract() {
         shape_edge.observe_with_effects(&c, &origin, &mut end_sink);
         assert_eq!(end_sink.len(), 1);
         for effect in &end_sink {
-            shape_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+            shape_keyuse.observe_effect_from_stage(
+                instance,
+                effect,
+                Some(&mut assoc_ledger),
+                None,
+                None,
+            );
         }
     }
     let shaped_commit = commit(9, &[&tiny_staging], &tiny.model.project(), &shape_keyuse);

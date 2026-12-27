@@ -1,4 +1,3 @@
-
 /// The health window opens after exactly three clean passes: two
 /// still refuse (the lethal live reseed landed ~2 s after its
 /// abandon), the third re-arms. Three passes cover one full 6 s
@@ -8,35 +7,12 @@
 #[test]
 fn key_operation_reseed_health_window_opens_after_three_clean_passes() {
     fn voided_scene() -> (GuardedScene, InstanceKey, RegistryInstanceId) {
-        let mut guarded = GuardedScene::new();
-        let bootstrap = guarded.scene.bootstrap();
-        let joint_key = guarded.key(1);
-        assert!(
-            guarded
-                .registry
-                .install_joint_receipt(joint_key.clone(), bootstrap)
+        let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+        guarded.stage_call(
+            &joint_key,
+            &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
         );
-        let (_, joint_id) = guarded.register(1);
-        let (facts, position) =
-            guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-        guarded.observe(&joint_key, position, facts);
-        guarded
-            .registry
-            .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-        let mut failure = guarded.scene.adapter.scripted_failure(
-            JournalGap::H3Loss,
-            &bootstrap,
-            crate::semantics_objects::ObjectEffects::default(),
-        );
-        failure.fence = Some(1);
-        let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-        let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-            joint_id,
-            &failure,
-            &mut h3,
-            &guarded.scene.model,
-            guarded.scene.adapter.ledger_mut(),
-        );
+        let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
         assert!(matches!(
             outcome,
             crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
@@ -45,22 +21,13 @@ fn key_operation_reseed_health_window_opens_after_three_clean_passes() {
     }
     fn attempt_reseed(guarded: &mut GuardedScene, joint_key: &InstanceKey) {
         let bootstrap = guarded.scene.bootstrap();
-        let fresh = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            1,
-            bootstrap.closure_generation(),
-        );
+        let fresh = reattached_receipt(&bootstrap, 1);
         assert!(
             guarded
                 .registry
                 .install_joint_receipt(joint_key.clone(), fresh)
         );
-        guarded.registry.note_instance(AdmittedInstance::scripted(
-            joint_key.clone(),
-            guarded.caller,
-        ));
-        guarded.registry.publish();
+        guarded.readmit(joint_key);
     }
     // Two clean passes after the abandon: still unhealthy.
     let (mut guarded, joint_key, joint_id) = voided_scene();
@@ -111,35 +78,12 @@ fn key_operation_reseed_health_window_opens_after_three_clean_passes() {
 /// wedges new tracking, only re-entry into unauditable sessions.
 #[test]
 fn key_operation_health_gate_bars_only_reseeds_pristine_arms_still_arm() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
@@ -157,22 +101,13 @@ fn key_operation_health_gate_bars_only_reseeds_pristine_arms_still_arm() {
         .registry
         .discard_quantum_touched_staged(guarded.scene.adapter.ledger_mut());
     // The voided feed's reseed refuses in the window.
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let fresh = reattached_receipt(&bootstrap, 1);
     assert!(
         guarded
             .registry
             .install_joint_receipt(joint_key.clone(), fresh)
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::S1Only),
@@ -192,11 +127,7 @@ fn key_operation_health_gate_bars_only_reseeds_pristine_arms_still_arm() {
             .registry
             .install_joint_receipt(pristine_key.clone(), bootstrap)
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        pristine_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&pristine_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(pristine_id),
         Some(FeedMode::Joint),
@@ -212,51 +143,19 @@ fn key_operation_health_gate_bars_only_reseeds_pristine_arms_still_arm() {
 #[test]
 fn key_operation_stuck_bar_lifts_on_served_cooldown_in_a_healthy_session() {
     for healthy in [true, false] {
-        let mut guarded = GuardedScene::new();
-        let bootstrap = guarded.scene.bootstrap();
-        let joint_key = guarded.key(1);
-        assert!(
-            guarded
-                .registry
-                .install_joint_receipt(joint_key.clone(), bootstrap)
+        let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+        guarded.stage_call(
+            &joint_key,
+            &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
         );
-        let (_, joint_id) = guarded.register(1);
-        let (facts, position) =
-            guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-        guarded.observe(&joint_key, position, facts);
-        guarded
-            .registry
-            .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-        let mut failure = guarded.scene.adapter.scripted_failure(
-            JournalGap::H3Loss,
-            &bootstrap,
-            crate::semantics_objects::ObjectEffects::default(),
-        );
-        failure.fence = Some(1);
-        let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-        let _ = guarded.registry.deliver_joint_algorithm_failure_for_test(
-            joint_id,
-            &failure,
-            &mut h3,
-            &guarded.scene.model,
-            guarded.scene.adapter.ledger_mut(),
-        );
-        let fresh = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            1,
-            bootstrap.closure_generation(),
-        );
+        let _ = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
+        let fresh = reattached_receipt(&bootstrap, 1);
         assert!(
             guarded
                 .registry
                 .install_joint_receipt(joint_key.clone(), fresh)
         );
-        guarded.registry.note_instance(AdmittedInstance::scripted(
-            joint_key.clone(),
-            guarded.caller,
-        ));
-        guarded.registry.publish();
+        guarded.readmit(&joint_key);
         assert_eq!(
             guarded.registry.feed_mode_for_test(joint_id),
             Some(FeedMode::Joint),
@@ -305,35 +204,12 @@ fn key_operation_stuck_bar_lifts_on_served_cooldown_in_a_healthy_session() {
 /// gap. Both re-arm discard seams feed the one gate.
 #[test]
 fn key_operation_reseed_refuses_after_proven_stuck_abandon() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
@@ -345,22 +221,13 @@ fn key_operation_reseed_refuses_after_proven_stuck_abandon() {
         stuck.is_empty() && calls == 0 && feeds == 0,
         "the voided feed holds nothing to discard"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let fresh = reattached_receipt(&bootstrap, 1);
     assert!(
         guarded
             .registry
             .install_joint_receipt(joint_key.clone(), fresh)
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::S1Only),
@@ -386,35 +253,14 @@ fn key_operation_reseed_refuses_after_proven_stuck_abandon() {
 fn key_operation_early_reseed_probes_gate_by_state() {
     use crate::discovery::caller_registry::instance_input::AdmittedInstanceCall;
 
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
     let (facts, position) =
         guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     guarded.observe(&joint_key, position, facts.clone());
     guarded
         .registry
         .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
@@ -459,20 +305,8 @@ fn key_operation_early_reseed_probes_gate_by_state() {
 /// back.
 #[test]
 fn joint_failed_take_retries_with_staging_intact() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) = guarded.admit_shape(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(&joint_key, &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, 0));
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::Joint)
@@ -511,20 +345,8 @@ fn joint_failed_take_retries_with_staging_intact() {
 /// retrying through the watchdog delay.
 #[test]
 fn joint_failed_take_falls_back_stale_witness() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) = guarded.admit_shape(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(&joint_key, &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, 0));
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::Joint)
@@ -567,15 +389,7 @@ fn joint_failed_take_falls_back_stale_witness() {
 /// the feed.
 #[test]
 fn joint_exit_fold_keeps_joint_rows() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
     for call in sign_flow().into_iter().take(3) {
         let (facts, position) = guarded.admit_shape(&call);
         guarded.observe(&joint_key, position, facts);
@@ -622,54 +436,36 @@ fn joint_exit_fold_keeps_joint_rows() {
 /// fallback window stays disclosed as a counted gap with its reason.
 #[test]
 fn key_operation_clean_resume_clears_fallback_latch() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     for call in sign_flow()[0..3].iter() {
-        prepare_call(&mut scene, &mut staging, call);
+        run.prepare(call);
     }
-    let failure = scene.adapter.scripted_failure(
+    let failure = run.scene.adapter.scripted_failure(
         JournalGap::ResourceUnavailable,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::FellBack { replayed: 3 }
     ));
-    assert!(staging.fell_back(), "the fallback latches");
-    let fell = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    assert!(run.staging.fell_back(), "the fallback latches");
+    let fell = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (fell.status, fell.reason),
         (ObsStatus::Partial, "proof_refused_fallback"),
         "the fallback latches before any resume"
     );
     assert!(
-        staging.resume_joint(),
+        run.staging.resume_joint(),
         "a resumable fallback resumes at a clean point"
     );
     assert!(
-        !staging.fell_back(),
+        !run.staging.fell_back(),
         "the clean resume clears the fallback latch"
     );
-    let resumed = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    let resumed = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (resumed.status, resumed.reason),
         (ObsStatus::Populated, "none"),
@@ -693,26 +489,16 @@ fn key_operation_clean_resume_clears_fallback_latch() {
 #[test]
 fn key_operation_resume_baselines_disposed_history() {
     use crate::semantics_key_use::FeedMode;
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     assert_eq!(
-        staging.dispose_below_barrier(None, Some(scene.adapter.ledger_mut())),
+        run.staging
+            .dispose_below_barrier(None, Some(run.scene.adapter.ledger_mut())),
         1
     );
-    assert_eq!(staging.mode(), FeedMode::Joint);
-    assert_eq!(staging.history_disposed(), 1);
-    let disposed = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.history_disposed(), 1);
+    let disposed = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (disposed.status, disposed.reason),
         (ObsStatus::Partial, "authority_lost"),
@@ -720,35 +506,20 @@ fn key_operation_resume_baselines_disposed_history() {
     );
     // Close the segment with real loss, then resume: the latch
     // clears while both disposals stay counted.
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let failure = scene.adapter.scripted_failure(
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.scene.adapter.scripted_failure(
         JournalGap::H3Loss,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
     ));
-    assert_eq!(staging.history_disposed(), 2);
-    assert!(staging.resume_joint());
-    let resumed = commit(4, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(run.staging.history_disposed(), 2);
+    assert!(run.staging.resume_joint());
+    let resumed = commit(4, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (resumed.status, resumed.reason),
         (ObsStatus::Populated, "none"),
@@ -765,17 +536,14 @@ fn key_operation_resume_baselines_disposed_history() {
     );
     // Disposing again latches again: the resume baselined, it did
     // not blind future loss.
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     assert_eq!(
-        staging.dispose_below_barrier(None, Some(scene.adapter.ledger_mut())),
+        run.staging
+            .dispose_below_barrier(None, Some(run.scene.adapter.ledger_mut())),
         1
     );
-    assert_eq!(staging.history_disposed(), 3);
-    let relost = commit(5, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(run.staging.history_disposed(), 3);
+    let relost = commit(5, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (relost.status, relost.reason),
         (ObsStatus::Partial, "authority_lost"),

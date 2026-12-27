@@ -1,40 +1,12 @@
-
 /// Scattered stuck passes (beyond the streak gap) never degrade a
 /// reseeded segment, and the twenty-pass cooldown ticks back to
 /// eligible exactly when served.
 #[test]
 fn key_operation_reseeded_segment_scattered_stuck_never_degrades() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -42,13 +14,8 @@ fn key_operation_reseeded_segment_scattered_stuck_never_degrades() {
         ),
         "H3 loss ends the segment: {outcome:?}"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
-    assert!(staging.reselect_joint(&fresh), "the loss reseeds");
+    let fresh = reattached_receipt(&run.bootstrap, 1);
+    assert!(run.staging.reselect_joint(&fresh), "the loss reseeds");
     // Minute-scattered transients (20 s apart, past the 15 s window)
     // never chain: healthy hosts keep Joint through rare interruptions.
     // Trip-paced stuck (6 s apart) DOES chain now (see the trip-paced
@@ -62,33 +29,37 @@ fn key_operation_reseeded_segment_scattered_stuck_never_degrades() {
         80_000_000_000,
     ] {
         assert!(
-            !staging.note_reseeded_stuck_pass(ns),
+            !run.staging.note_reseeded_stuck_pass(ns),
             "scattered stuck never degrades"
         );
     }
-    assert_eq!(staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
     for i in 0..3u64 {
         assert!(
-            !staging.note_reseeded_stuck_pass(100_000_000_000 + i * 1_000_000_000),
+            !run.staging
+                .note_reseeded_stuck_pass(100_000_000_000 + i * 1_000_000_000),
             "fresh streak {} keeps Joint",
             i + 1
         );
     }
     assert!(
-        staging.note_reseeded_stuck_pass(103_000_000_000),
+        run.staging.note_reseeded_stuck_pass(103_000_000_000),
         "the fourth consecutive stuck pass degrades"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert!(!staging.reseed_eligible());
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert!(!run.staging.reseed_eligible());
     for _ in 0..19 {
-        staging.tick_reseed_cooldown();
+        run.staging.tick_reseed_cooldown();
     }
     assert!(
-        !staging.reseed_eligible(),
+        !run.staging.reseed_eligible(),
         "nineteen ticks do not serve the cooldown"
     );
-    staging.tick_reseed_cooldown();
-    assert!(staging.reseed_eligible(), "the cooldown resumes next pass");
+    run.staging.tick_reseed_cooldown();
+    assert!(
+        run.staging.reseed_eligible(),
+        "the cooldown resumes next pass"
+    );
 }
 
 /// Trip-paced stuck degrades: audit no-progress trips fire every 6 s
@@ -100,37 +71,10 @@ fn key_operation_reseeded_segment_scattered_stuck_never_degrades() {
 /// minute-scattered transients (see the scattered pin).
 #[test]
 fn key_operation_reseeded_segment_trip_paced_stuck_degrades() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -138,29 +82,24 @@ fn key_operation_reseeded_segment_trip_paced_stuck_degrades() {
         ),
         "H3 loss ends the segment: {outcome:?}"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
-    assert!(staging.reselect_joint(&fresh), "the loss reseeds");
+    let fresh = reattached_receipt(&run.bootstrap, 1);
+    assert!(run.staging.reselect_joint(&fresh), "the loss reseeds");
     for (i, ns) in [0u64, 6_000_000_000, 12_000_000_000]
         .into_iter()
         .enumerate()
     {
         assert!(
-            !staging.note_reseeded_stuck_pass(ns),
+            !run.staging.note_reseeded_stuck_pass(ns),
             "trip-paced streak {} keeps Joint",
             i + 1
         );
-        assert_eq!(staging.mode(), FeedMode::Joint);
+        assert_eq!(run.staging.mode(), FeedMode::Joint);
     }
     assert!(
-        staging.note_reseeded_stuck_pass(18_000_000_000),
+        run.staging.note_reseeded_stuck_pass(18_000_000_000),
         "the fourth trip-paced stuck pass degrades"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
 }
 
 /// A pristine Joint feed (never reseeded) never degrades through the
@@ -185,37 +124,10 @@ fn key_operation_pristine_segment_stuck_never_degrades() {
 /// reductions still count under it.
 #[test]
 fn key_operation_reseeded_segment_watchdog_trip_unmarks() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -223,26 +135,21 @@ fn key_operation_reseeded_segment_watchdog_trip_unmarks() {
         ),
         "H3 loss ends the segment: {outcome:?}"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
-    assert!(staging.reselect_joint(&fresh), "the loss reseeds");
-    assert!(staging.note_watchdog_trip());
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert!(staging.watchdog_tripped());
+    let fresh = reattached_receipt(&run.bootstrap, 1);
+    assert!(run.staging.reselect_joint(&fresh), "the loss reseeds");
+    assert!(run.staging.note_watchdog_trip());
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert!(run.staging.watchdog_tripped());
     for i in 0..5u64 {
         assert!(
-            !staging.note_reseeded_stuck_pass(i * 1_000_000_000),
+            !run.staging.note_reseeded_stuck_pass(i * 1_000_000_000),
             "a watchdog-tripped feed never degrades here"
         );
     }
-    let unsealed = staging.watchdog_unsealed();
-    staging.note_direct_reduction("C_Sign");
+    let unsealed = run.staging.watchdog_unsealed();
+    run.staging.note_direct_reduction("C_Sign");
     assert_eq!(
-        staging.watchdog_unsealed(),
+        run.staging.watchdog_unsealed(),
         unsealed + 1,
         "the watchdog window survives stuck passes"
     );
@@ -267,12 +174,7 @@ fn key_operation_doomed_awaiting_reseed_disposes_staged_first() {
         );
     }
     assert_eq!(staging.staged_len(), 3, "three calls staged");
-    let old = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let old = reattached_receipt(&bootstrap, 1);
     staging.pose_fallback_segment_for_test(false, old);
     assert!(
         !staging.reseed_eligible(),
@@ -359,12 +261,7 @@ fn key_operation_barred_staged_feed_names_its_bar_on_superseding() {
             &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
         );
     }
-    let old = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let old = reattached_receipt(&bootstrap, 1);
     staging.pose_fallback_segment_for_test(false, old);
     staging.pose_stuck_bar_for_test();
     assert!(
@@ -394,41 +291,14 @@ fn key_operation_barred_staged_feed_names_its_bar_on_superseding() {
 /// one). Same-proof F6 behavior is untouched (see the pin below).
 #[test]
 fn key_operation_reseed_fresh_barred_after_stuck_degrade_until_void() {
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use p11scope_ebpf_common::object_journal::{
         JOURNAL_REASON_EXEC_EXIT, JOURNAL_REASON_SCOPE_LOST,
     };
 
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -438,45 +308,56 @@ fn key_operation_reseed_fresh_barred_after_stuck_degrade_until_void() {
     );
     // K0 exit-doomed by a void; K1 mints and reseeds fresh.
     let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
-    let admitted = scene
+    let admitted = run
+        .scene
         .fixture
         .admit_session_function(SESSION, "C_GetAttributeValue");
-    scene.adapter.attest_key(&admitted).expect("call attests");
+    run.scene
+        .adapter
+        .attest_key(&admitted)
+        .expect("call attests");
     let outer = begin_bytes(9, 1, getattr, 0);
-    scene.ingest(&outer);
-    scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&outer);
+    run.scene
+        .ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
     let abandon = abandon_bytes(9, 1, JOURNAL_REASON_EXEC_EXIT, (COOKIE, EXEC));
-    scene.ingest(&abandon);
-    let failure = scene
+    run.scene.ingest(&abandon);
+    let failure = run
+        .scene
         .seal_with_fault_before(6, 7, 8)
         .expect_err("the moved cell voids");
     assert_eq!(failure.gap, JournalGap::FaultChanged);
     let fence = failure.fence.expect("a void fences");
-    let admitted = scene.fixture.admit_function("C_CreateObject");
-    let k1 = scene
+    let admitted = run.scene.fixture.admit_function("C_CreateObject");
+    let k1 = run
+        .scene
         .adapter
         .attest_key(&admitted)
         .expect("a dead fenced binding rebinds");
-    assert_ne!(k1, scene.proof, "K1 mints past the exit doom");
+    assert_ne!(k1, run.scene.proof, "K1 mints past the exit doom");
     let grant = SessionBirthGrant::scripted(
         k1,
         BirthKind::AbsenceAppearance,
         fence,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let receipt1 = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence absence attests");
-    assert!(staging.reselect_joint(&receipt1), "the fresh birth reseeds");
+    let receipt1 =
+        BootstrapReceipt::attest(&run.scene.adapter, &grant).expect("fence absence attests");
+    assert!(
+        run.staging.reselect_joint(&receipt1),
+        "the fresh birth reseeds"
+    );
     // Four chained stuck passes degrade it.
     for i in 0..4u64 {
         assert_eq!(
-            staging.note_reseeded_stuck_pass(i * 1_000_000_000),
+            run.staging.note_reseeded_stuck_pass(i * 1_000_000_000),
             i == 3,
             "pass {i} degrades only at four"
         );
     }
-    assert_eq!(staging.mode(), FeedMode::S1Only);
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
     for _ in 0..crate::semantics_key_use::RESEED_COOLDOWN_PASSES {
-        staging.tick_reseed_cooldown();
+        run.staging.tick_reseed_cooldown();
     }
     // K1 dooms capably at seal time, with no further void; new proof
     // mints K2 — whose reseed is barred (stuck, no new era).
@@ -485,48 +366,51 @@ fn key_operation_reseed_fresh_barred_after_stuck_degrade_until_void() {
     let mut doom_get = ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0);
     doom_get.session = Some(SESSION);
     doom_get.input0 = Some((0xBEEF_BEEF_BEEF_BEEF, 1));
-    let admitted = admit_call_input(&mut scene, &doom_get);
-    scene
+    let admitted = admit_call_input(&mut run.scene, &doom_get);
+    run.scene
         .adapter
         .attest_key(&admitted)
         .expect("doom admission attests");
-    let doom_begin = scene
+    let doom_begin = run
+        .scene
         .paired_begins
         .remove(&admitted.h0_ordinal())
         .expect("paired BEGIN");
-    scene.ingest(&doom_begin);
-    scene.ingest_ordinary(ordinary_for(&doom_begin, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&doom_begin);
+    run.scene
+        .ingest_ordinary(ordinary_for(&doom_begin, CkRv::SESSION_HANDLE_INVALID.0));
     let record =
-        decode_journal_record(&doom_begin, &scene.descriptors).expect("paired BEGIN decodes");
+        decode_journal_record(&doom_begin, &run.scene.descriptors).expect("paired BEGIN decodes");
     let p11scope_ebpf_common::object_journal::JournalRecord::Begin(native) = record else {
         panic!("BEGIN input")
     };
     let abandon = abandon_bytes(
-        scene.thread,
+        run.scene.thread,
         native.sequence(),
         JOURNAL_REASON_SCOPE_LOST,
         (COOKIE, EXEC),
     );
-    scene.ingest(&abandon);
-    scene.install_closure();
+    run.scene.ingest(&abandon);
+    run.scene.install_closure();
     let doom_audit = JournalAuditReceipt::scripted(
         8,
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.fixture.h0_allocated_below() - 1),
-        scene.fixture.attachment().generation(),
+        H3DispositionEvidence::scripted_clean(run.scene.fixture.h0_allocated_below() - 1),
+        run.scene.fixture.attachment().generation(),
     );
     let doom_evidence = SessionBirthEvidence::scripted_for_receipt(&receipt1);
     let mut doom_births = ScriptedBirthSource::once(doom_evidence);
     let doom_cell = SteadyFaultCell(8);
-    let doom = scene
+    let doom = run
+        .scene
         .adapter
         .seal(
-            &mut scene.model,
+            &mut run.scene.model,
             &doom_audit,
             &receipt1,
-            scene.adapter.consumed_frontier(),
+            run.scene.adapter.consumed_frontier(),
             &mut doom_births,
             &doom_cell,
         )
@@ -534,25 +418,26 @@ fn key_operation_reseed_fresh_barred_after_stuck_degrade_until_void() {
     assert_eq!(doom.gap, JournalGap::DomainTainted);
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(SESSION);
-    let (_, _, k2) = ingest_and_attest(&mut scene, &create);
+    let (_, _, k2) = ingest_and_attest(&mut run.scene, &create);
     assert_ne!(k2, k1, "new proof mints K2 past the capable doom");
     let grant2 = SessionBirthGrant::scripted(
         k2,
         BirthKind::AbsenceAppearance,
         fence + 1,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let receipt2 = BootstrapReceipt::attest(&scene.adapter, &grant2).expect("fence birth attests");
+    let receipt2 =
+        BootstrapReceipt::attest(&run.scene.adapter, &grant2).expect("fence birth attests");
     assert_eq!(
-        staging.try_reselect_joint(&receipt2),
+        run.staging.try_reselect_joint(&receipt2),
         Err(crate::semantics_key_use::ReselectRefusal::StuckBarred),
         "a fresh reseed onto stuck audits refuses, cooldown served or not"
     );
     assert!(
-        !staging.reselect_joint(&receipt2),
+        !run.staging.reselect_joint(&receipt2),
         "the bool mirror refuses too"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only, "S1 rides it out");
+    assert_eq!(run.staging.mode(), FeedMode::S1Only, "S1 rides it out");
 }
 
 /// A void opens a new era: the stuck bar lifts and the waiting fresh
@@ -560,41 +445,14 @@ fn key_operation_reseed_fresh_barred_after_stuck_degrade_until_void() {
 /// then a void delivers to the feed before K2's reseed.
 #[test]
 fn key_operation_reseed_fresh_allowed_after_void_clears_bar() {
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use p11scope_ebpf_common::object_journal::{
         JOURNAL_REASON_EXEC_EXIT, JOURNAL_REASON_SCOPE_LOST,
     };
 
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -603,22 +461,29 @@ fn key_operation_reseed_fresh_allowed_after_void_clears_bar() {
         "H3 loss ends the segment: {outcome:?}"
     );
     let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
-    let admitted = scene
+    let admitted = run
+        .scene
         .fixture
         .admit_session_function(SESSION, "C_GetAttributeValue");
-    scene.adapter.attest_key(&admitted).expect("call attests");
+    run.scene
+        .adapter
+        .attest_key(&admitted)
+        .expect("call attests");
     let outer = begin_bytes(9, 1, getattr, 0);
-    scene.ingest(&outer);
-    scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&outer);
+    run.scene
+        .ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
     let abandon = abandon_bytes(9, 1, JOURNAL_REASON_EXEC_EXIT, (COOKIE, EXEC));
-    scene.ingest(&abandon);
-    let failure = scene
+    run.scene.ingest(&abandon);
+    let failure = run
+        .scene
         .seal_with_fault_before(6, 7, 8)
         .expect_err("the moved cell voids");
     assert_eq!(failure.gap, JournalGap::FaultChanged);
     let fence = failure.fence.expect("a void fences");
-    let admitted = scene.fixture.admit_function("C_CreateObject");
-    let k1 = scene
+    let admitted = run.scene.fixture.admit_function("C_CreateObject");
+    let k1 = run
+        .scene
         .adapter
         .attest_key(&admitted)
         .expect("a dead fenced binding rebinds");
@@ -626,89 +491,96 @@ fn key_operation_reseed_fresh_allowed_after_void_clears_bar() {
         k1,
         BirthKind::AbsenceAppearance,
         fence,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let receipt1 = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence absence attests");
-    assert!(staging.reselect_joint(&receipt1), "the fresh birth reseeds");
+    let receipt1 =
+        BootstrapReceipt::attest(&run.scene.adapter, &grant).expect("fence absence attests");
+    assert!(
+        run.staging.reselect_joint(&receipt1),
+        "the fresh birth reseeds"
+    );
     for i in 0..4u64 {
         assert_eq!(
-            staging.note_reseeded_stuck_pass(i * 1_000_000_000),
+            run.staging.note_reseeded_stuck_pass(i * 1_000_000_000),
             i == 3,
             "pass {i} degrades only at four"
         );
     }
     for _ in 0..crate::semantics_key_use::RESEED_COOLDOWN_PASSES {
-        staging.tick_reseed_cooldown();
+        run.staging.tick_reseed_cooldown();
     }
     // Paired doom admission (the staged BEGIN matches it exactly,
     // so the seal dooms on it instead of waiting).
     let mut doom_get = ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0);
     doom_get.session = Some(SESSION);
     doom_get.input0 = Some((0xBEEF_BEEF_BEEF_BEEF, 1));
-    let admitted = admit_call_input(&mut scene, &doom_get);
-    scene
+    let admitted = admit_call_input(&mut run.scene, &doom_get);
+    run.scene
         .adapter
         .attest_key(&admitted)
         .expect("doom admission attests");
-    let doom_begin = scene
+    let doom_begin = run
+        .scene
         .paired_begins
         .remove(&admitted.h0_ordinal())
         .expect("paired BEGIN");
-    scene.ingest(&doom_begin);
-    scene.ingest_ordinary(ordinary_for(&doom_begin, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&doom_begin);
+    run.scene
+        .ingest_ordinary(ordinary_for(&doom_begin, CkRv::SESSION_HANDLE_INVALID.0));
     let record =
-        decode_journal_record(&doom_begin, &scene.descriptors).expect("paired BEGIN decodes");
+        decode_journal_record(&doom_begin, &run.scene.descriptors).expect("paired BEGIN decodes");
     let p11scope_ebpf_common::object_journal::JournalRecord::Begin(native) = record else {
         panic!("BEGIN input")
     };
     let abandon = abandon_bytes(
-        scene.thread,
+        run.scene.thread,
         native.sequence(),
         JOURNAL_REASON_SCOPE_LOST,
         (COOKIE, EXEC),
     );
-    scene.ingest(&abandon);
-    scene.install_closure();
+    run.scene.ingest(&abandon);
+    run.scene.install_closure();
     let doom_audit = JournalAuditReceipt::scripted(
         8,
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.fixture.h0_allocated_below() - 1),
-        scene.fixture.attachment().generation(),
+        H3DispositionEvidence::scripted_clean(run.scene.fixture.h0_allocated_below() - 1),
+        run.scene.fixture.attachment().generation(),
     );
     let doom_evidence = SessionBirthEvidence::scripted_for_receipt(&receipt1);
     let mut doom_births = ScriptedBirthSource::once(doom_evidence);
     let doom_cell = SteadyFaultCell(8);
-    scene
+    run.scene
         .adapter
         .seal(
-            &mut scene.model,
+            &mut run.scene.model,
             &doom_audit,
             &receipt1,
-            scene.adapter.consumed_frontier(),
+            run.scene.adapter.consumed_frontier(),
             &mut doom_births,
             &doom_cell,
         )
         .expect_err("seal-time doom refuses");
     // A new void delivers to the feed: the bar lifts.
-    staging.record_fence_for_test(Some(fence + 1));
+    run.staging.record_fence_for_test(Some(fence + 1));
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(SESSION);
-    let (_, _, k2) = ingest_and_attest(&mut scene, &create);
+    let (_, _, k2) = ingest_and_attest(&mut run.scene, &create);
     assert_ne!(k2, k1, "new proof mints K2 past the capable doom");
     let grant2 = SessionBirthGrant::scripted(
         k2,
         BirthKind::AbsenceAppearance,
         fence + 1,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let receipt2 = BootstrapReceipt::attest(&scene.adapter, &grant2).expect("fence birth attests");
+    let receipt2 =
+        BootstrapReceipt::attest(&run.scene.adapter, &grant2).expect("fence birth attests");
     assert!(
-        staging.reselect_joint(&receipt2),
+        run.staging.reselect_joint(&receipt2),
         "a void clears the bar: the fresh birth reseeds"
     );
-    assert_eq!(staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
 }
 
 /// Same-proof F6 behavior is untouched by the fresh-proof bar: after
@@ -716,37 +588,10 @@ fn key_operation_reseed_fresh_allowed_after_void_clears_bar() {
 /// exactly as before (pin — passes with and without the bar).
 #[test]
 fn key_operation_reseed_same_proof_allowed_after_cooldown_despite_degrade() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -754,32 +599,22 @@ fn key_operation_reseed_same_proof_allowed_after_cooldown_despite_degrade() {
         ),
         "H3 loss ends the segment: {outcome:?}"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
-    assert!(staging.reselect_joint(&fresh), "the loss reseeds");
+    let fresh = reattached_receipt(&run.bootstrap, 1);
+    assert!(run.staging.reselect_joint(&fresh), "the loss reseeds");
     for i in 0..4u64 {
         assert_eq!(
-            staging.note_reseeded_stuck_pass(i * 1_000_000_000),
+            run.staging.note_reseeded_stuck_pass(i * 1_000_000_000),
             i == 3,
             "pass {i} degrades only at four"
         );
     }
     for _ in 0..crate::semantics_key_use::RESEED_COOLDOWN_PASSES {
-        staging.tick_reseed_cooldown();
+        run.staging.tick_reseed_cooldown();
     }
-    let retry = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        2,
-        bootstrap.closure_generation(),
-    );
+    let retry = reattached_receipt(&run.bootstrap, 2);
     assert!(
-        staging.reselect_joint(&retry),
+        run.staging.reselect_joint(&retry),
         "same proof retries after cooldown, bar or no bar"
     );
-    assert_eq!(staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
 }

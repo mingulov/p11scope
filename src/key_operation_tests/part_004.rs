@@ -1,4 +1,3 @@
-
 /// G11/H9-§1: staging is bounded (N/N+1 backpressures), open
 /// terminals hold without replay, and correlation breaks refuse
 /// loudly with staging intact.
@@ -175,97 +174,74 @@ fn key_operation_joint_retry_and_degraded_inert() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
     // --- H3Pending retries: staging and reducer untouched. ---
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut sink = Vec::new();
-    let mut keyuse = KeyUseReducer::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    scene.install_closure();
-    let frontier = scene.adapter.consumed_frontier();
-    let consumed = scene.adapter.consumed_through_for_test();
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.scene.install_closure();
+    let frontier = run.scene.adapter.consumed_frontier();
+    let consumed = run.scene.adapter.consumed_through_for_test();
     let audit = JournalAuditReceipt::scripted_h0(
         7,
         7,
         None,
         0,
         H3DispositionEvidence::scripted_clean(consumed),
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
         consumed + 10,
     );
-    let fresh = SessionBirthEvidence::scripted_for_receipt(&bootstrap);
+    let fresh = SessionBirthEvidence::scripted_for_receipt(&run.bootstrap);
     let cell = SteadyFaultCell(7);
     let mut births = ScriptedBirthSource::once(fresh);
-    let failure = scene
+    let failure = run
+        .scene
         .adapter
         .seal(
-            &mut scene.model,
+            &mut run.scene.model,
             &audit,
-            &bootstrap,
+            &run.bootstrap,
             frontier,
             &mut births,
             &cell,
         )
         .expect_err("short H3 coverage pends");
     assert_eq!(failure.gap, JournalGap::H3Pending);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, refused) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, refused) = run.apply_failure(&failure);
     assert_eq!(outcome, FailureApplyOutcome::Retried);
     assert_eq!(refused, 0);
-    assert_eq!(staging.mode(), FeedMode::Joint);
-    assert_eq!(staging.staged_len(), 1);
-    assert_eq!(joint.calls(), 0);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.staged_len(), 1);
+    assert_eq!(run.joint.calls(), 0);
 
     // --- H3's own loss barrier degrades through the fallback gap. ---
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut sink = Vec::new();
-    let mut keyuse = KeyUseReducer::new();
+    let mut run = JointRun::new();
     for call in sign_flow().into_iter().take(2) {
-        prepare_call(&mut scene, &mut staging, &call);
+        run.prepare(&call);
     }
-    scene.install_closure();
+    run.scene.install_closure();
     // Own established domain, deliberately invalid birth cut: a proof
     // refusal scopes fallback here; a foreign request must remain inert.
     let refused_bootstrap = BootstrapReceipt::scripted(
-        scene.proof,
+        run.scene.proof,
         BirthKind::ExecMarker,
         u64::MAX,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let frontier = scene.adapter.consumed_frontier();
+    let frontier = run.scene.adapter.consumed_frontier();
     let audit = JournalAuditReceipt::scripted(
         7,
         7,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.adapter.consumed_through_for_test()),
-        scene.fixture.attachment().generation(),
+        H3DispositionEvidence::scripted_clean(run.scene.adapter.consumed_through_for_test()),
+        run.scene.fixture.attachment().generation(),
     );
     let fresh = SessionBirthEvidence::scripted_for_receipt(&refused_bootstrap);
     let cell = SteadyFaultCell(7);
     let mut births = ScriptedBirthSource::once(fresh);
-    let failure = scene
+    let failure = run
+        .scene
         .adapter
         .seal(
-            &mut scene.model,
+            &mut run.scene.model,
             &audit,
             &refused_bootstrap,
             frontier,
@@ -275,64 +251,67 @@ fn key_operation_joint_retry_and_degraded_inert() {
         .expect_err("own birth proof mismatches");
     assert_eq!(failure.gap, JournalGap::BootstrapMismatch);
     let mut loss_source = ScriptedH3Source::once(H3DispositionEvidence::scripted_loss(5));
-    let (outcome, refused) = staging.apply_algorithm_failure_for_test(
+    let (outcome, refused) = run.staging.apply_algorithm_failure_for_test(
         &failure,
         &mut loss_source,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, FailureApplyOutcome::Degraded { disposed: 2 });
     assert_eq!(refused, 0);
-    assert_eq!(staging.history_disposed(), 2);
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert_eq!(joint.calls(), 0, "loss disposes without reducing");
+    assert_eq!(run.staging.history_disposed(), 2);
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert_eq!(run.joint.calls(), 0, "loss disposes without reducing");
 
     // --- Post-degradation outcomes are inert, never touching S1Only. ---
-    let calls_before = joint.calls();
-    let (outcome, refused) = staging.apply_algorithm_failure_for_test(
+    let calls_before = run.joint.calls();
+    let (outcome, refused) = run.staging.apply_algorithm_failure_for_test(
         &failure,
         &mut loss_source,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, FailureApplyOutcome::Ignored);
     assert_eq!(refused, 0);
-    assert_eq!(joint.calls(), calls_before);
+    assert_eq!(run.joint.calls(), calls_before);
     // A stray seal settling a real call still holds via the mode
     // guard without counting a correlation refusal.
     attest_and_ingest(
-        &mut scene,
+        &mut run.scene,
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
     );
-    let stray = scene.seal().expect("H8 still seals; H9 no longer consumes");
+    let stray = run
+        .scene
+        .seal()
+        .expect("H8 still seals; H9 no longer consumes");
     assert!(
         !stray.prefix.settled().is_empty(),
         "stray seal settles real calls the degraded feed ignores"
     );
-    let (outcome, refused) = staging.apply_seal(
+    let (outcome, refused) = run.staging.apply_seal(
         &stray,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::Held);
     assert_eq!(refused, 0);
-    assert_eq!(staging.correlation_refusals(), 0);
-    assert_eq!(joint.calls(), calls_before);
+    assert_eq!(run.staging.correlation_refusals(), 0);
+    assert_eq!(run.joint.calls(), calls_before);
 }
 
 /// G11/H9-§1: a bounded-abandonment quantum replays its definite S1
@@ -412,51 +391,22 @@ fn key_operation_abandoned_quantum_replays_s1() {
 /// outcome routes once to the unknown-key summary.
 #[test]
 fn key_operation_fallback_invalidates_before_replay() {
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
-
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     // The terminal stages; then proof fails while the model retires
     // the key (loss): the fallback must invalidate first.
     let terminal = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
-    attest_and_stage(&mut scene, &mut staging, &terminal);
-    let effects = scene.model.invalidate(
+    attest_and_stage(&mut run.scene, &mut run.staging, &terminal);
+    let effects = run.scene.model.invalidate(
         crate::semantics_objects::AffectedScope::Capture,
         crate::semantics_objects::ObjectGap::Loss,
-        scene.adapter.ledger_mut(),
+        run.scene.adapter.ledger_mut(),
     );
     assert!(
         effects.effects.iter().any(|effect| matches!(
@@ -465,24 +415,14 @@ fn key_operation_fallback_invalidates_before_replay() {
         )),
         "non-vacuous: invalidation retires the key"
     );
-    let failure = scene
-        .adapter
-        .scripted_failure(JournalGap::ClosureStale, &bootstrap, effects);
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let failure =
+        run.scene
+            .adapter
+            .scripted_failure(JournalGap::ClosureStale, &run.bootstrap, effects);
+    let (outcome, _) = run.apply_failure(&failure);
     assert_eq!(outcome, FailureApplyOutcome::FellBack { replayed: 1 });
-    assert_eq!(joint.completed(), 1, "proof-only loss preserves S1");
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(run.joint.completed(), 1, "proof-only loss preserves S1");
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         committed
             .key_operations
@@ -516,43 +456,17 @@ fn key_operation_n3_held_multicall_applies_invalidations() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
 
     let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Ground the key with its label, then open one proved use.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let calls_before = joint.calls();
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let calls_before = run.joint.calls();
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -566,37 +480,33 @@ fn key_operation_n3_held_multicall_applies_invalidations() {
 
     // The terminal plus the destroy settle in one quantum: replay
     // holds, the invalidation must not.
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0),
-    );
-    let success = scene.seal().expect("two-call quantum seals");
+    run.prepare(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    run.prepare(&ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0));
+    let success = run.scene.seal().expect("two-call quantum seals");
     assert_eq!(success.prefix.settled().len(), 2);
-    let (outcome, refused) = staging.apply_seal(
+    let (outcome, refused) = run.staging.apply_seal(
         &success,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::Held);
     assert_eq!(refused, 0);
-    assert_eq!(staging.staged_len(), 2, "the held quantum keeps staging");
     assert_eq!(
-        joint.calls(),
+        run.staging.staged_len(),
+        2,
+        "the held quantum keeps staging"
+    );
+    assert_eq!(
+        run.joint.calls(),
         calls_before,
         "the held quantum replays nothing"
     );
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -609,25 +519,14 @@ fn key_operation_n3_held_multicall_applies_invalidations() {
     );
 
     // The eventual primary outcome still routes once (fallback).
-    let failure = scene.adapter.scripted_failure(
+    let failure = run.scene.adapter.scripted_failure(
         JournalGap::ClosureStale,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert_eq!(outcome, FailureApplyOutcome::FellBack { replayed: 2 });
-    let committed = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let proved = committed
         .key_operations
         .iter()
@@ -652,47 +551,21 @@ fn key_operation_n3_held_failure_paths_apply_invalidations() {
 
     let instance = RegistryInstanceId::from_raw(3);
     // --- HeldForCompleteness: proof-only gap, incomplete H3. ---
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     let terminal = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
-    attest_and_stage(&mut scene, &mut staging, &terminal);
-    let calls_before = joint.calls();
-    let effects = scene.model.invalidate(
+    attest_and_stage(&mut run.scene, &mut run.staging, &terminal);
+    let calls_before = run.joint.calls();
+    let effects = run.scene.model.invalidate(
         crate::semantics_objects::AffectedScope::Capture,
         crate::semantics_objects::ObjectGap::Loss,
-        scene.adapter.ledger_mut(),
+        run.scene.adapter.ledger_mut(),
     );
     assert!(
         effects.effects.iter().any(|effect| matches!(
@@ -701,33 +574,38 @@ fn key_operation_n3_held_failure_paths_apply_invalidations() {
         )),
         "non-vacuous: invalidation retires the key"
     );
-    let failure = scene
-        .adapter
-        .scripted_failure(JournalGap::ClosureStale, &bootstrap, effects);
+    let failure =
+        run.scene
+            .adapter
+            .scripted_failure(JournalGap::ClosureStale, &run.bootstrap, effects);
     let mut pending = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean_pending(
         u64::MAX,
         Some(1),
     ));
-    let (outcome, refused) = staging.apply_algorithm_failure_for_test(
+    let (outcome, refused) = run.staging.apply_algorithm_failure_for_test(
         &failure,
         &mut pending,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, FailureApplyOutcome::HeldForCompleteness);
     assert_eq!(refused, 0);
-    assert_eq!(staging.staged_len(), 1, "completeness holds keep staging");
     assert_eq!(
-        joint.calls(),
+        run.staging.staged_len(),
+        1,
+        "completeness holds keep staging"
+    );
+    assert_eq!(
+        run.joint.calls(),
         calls_before,
         "completeness holds reduce nothing"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -740,24 +618,24 @@ fn key_operation_n3_held_failure_paths_apply_invalidations() {
     );
     // The later fallback still routes the primary outcome once.
     let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let failure = scene.adapter.scripted_failure(
+    let failure = run.scene.adapter.scripted_failure(
         JournalGap::ClosureStale,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
+    let (outcome, _) = run.staging.apply_algorithm_failure_for_test(
         &failure,
         &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, FailureApplyOutcome::FellBack { replayed: 1 });
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let terminal = committed
         .unknown_key_operations
         .iter()
@@ -767,68 +645,32 @@ fn key_operation_n3_held_failure_paths_apply_invalidations() {
 
     // --- Retried: transient gaps wait, but never swallow the
     // refusal's own invalidations. ---
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     let terminal = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
-    attest_and_stage(&mut scene, &mut staging, &terminal);
-    let calls_before = joint.calls();
-    let effects = scene.model.invalidate(
+    attest_and_stage(&mut run.scene, &mut run.staging, &terminal);
+    let calls_before = run.joint.calls();
+    let effects = run.scene.model.invalidate(
         crate::semantics_objects::AffectedScope::Capture,
         crate::semantics_objects::ObjectGap::Loss,
-        scene.adapter.ledger_mut(),
+        run.scene.adapter.ledger_mut(),
     );
-    let failure = scene
-        .adapter
-        .scripted_failure(JournalGap::H3Pending, &bootstrap, effects);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, refused) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let failure =
+        run.scene
+            .adapter
+            .scripted_failure(JournalGap::H3Pending, &run.bootstrap, effects);
+    let (outcome, refused) = run.apply_failure(&failure);
     assert_eq!(outcome, FailureApplyOutcome::Retried);
     assert_eq!(refused, 0);
-    assert_eq!(staging.staged_len(), 1, "retries keep staging");
-    assert_eq!(joint.calls(), calls_before, "retries reduce nothing");
-    let committed = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(run.staging.staged_len(), 1, "retries keep staging");
+    assert_eq!(run.joint.calls(), calls_before, "retries reduce nothing");
+    let committed = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()

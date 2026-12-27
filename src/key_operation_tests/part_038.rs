@@ -1,4 +1,3 @@
-
 /// F16: the PQC constructor refuses everything outside the valid
 /// family/code pairs — wrong families, out-of-range codes and zero —
 /// while every valid pair builds.
@@ -53,49 +52,21 @@ fn key_operation_pqc_label_constructor_refuses_invalid_pairs() {
 /// rows under the honest `unknown` label; the scalar is not withheld.
 #[test]
 fn key_operation_pqc_wrong_family_pair_publishes_scalar_without_label() {
-    use crate::key_operation_projection::{object_observations_json};
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (7u8, 1u8, 2u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    use crate::key_operation_projection::object_observations_json;
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (7u8, 1u8, 2u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     let established = &section["objects"][0]["established"];
@@ -195,41 +166,19 @@ fn key_operation_kem_labelled_input_rows_proved() {
 /// with queries staying `not_queried` (no read-back happened).
 #[test]
 fn key_operation_newsite_promoted_field_carries_creation_source() {
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1f), (4u8, 1u8, 32u16)],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1f), (4u8, 1u8, 32u16)],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     let established = &section["objects"][0]["established"];
     for field in ["class", "key_type", "value_len"] {
@@ -257,33 +206,13 @@ fn key_operation_newsite_promoted_field_carries_creation_source() {
 /// query carries source `query`, distinct from promoted facts.
 #[test]
 fn key_operation_newsite_queried_field_carries_query_source() {
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x42u16), (4u8, 1u8, 48u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x42u16), (4u8, 1u8, 48u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert_eq!(section["objects"][0]["label"], "hkdf_384");
@@ -306,30 +235,17 @@ fn key_operation_newsite_queried_field_carries_query_source() {
 /// source — token persistence keeps its query-established bar.
 #[test]
 fn key_operation_newsite_token_request_never_promotes() {
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![
-                (1u8, 1u8, 4u16),
-                (2u8, 1u8, 0x1f),
-                (3u8, 1u8, 1u16),
-                (4u8, 1u8, 32u16),
-            ],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![
+            (1u8, 1u8, 4u16),
+            (2u8, 1u8, 0x1f),
+            (3u8, 1u8, 1u16),
+            (4u8, 1u8, 32u16),
+        ],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     let established = &section["objects"][0]["established"];
     for field in ["class", "key_type", "value_len"] {
@@ -428,12 +344,7 @@ fn key_operation_schema_pins_newsite_metadata_contract() {
     );
     assert_eq!(
         names("/$defs/metadata_field_curve/properties/value/enum"),
-        sorted(
-            CURVE_LABELS
-                .iter()
-                .map(|name| name.to_string())
-                .collect()
-        )
+        sorted(CURVE_LABELS.iter().map(|name| name.to_string()).collect())
     );
     // Keymeta §6/K5: every metadata field carries the per-field `source`
     // and `reason` keys beside status/value; the reason names why an

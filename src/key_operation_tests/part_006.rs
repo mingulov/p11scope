@@ -1,4 +1,3 @@
-
 /// Message units: updates, finals and cross-session calls with no
 /// live context orphan — even though a labelled key exists, nothing
 /// binds it, and neither proved nor unknown rows appear.
@@ -465,7 +464,13 @@ fn key_operation_message_unbound_context_rows_message_contexts() {
     let c = op("C_MessageSignFinal", 7, 300);
     feed(&mut s1only, &mut s1only_sink, &c);
     for effect in &s1only_sink {
-        s1only_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+        s1only_keyuse.observe_effect_from_stage(
+            instance,
+            effect,
+            Some(&mut assoc_ledger),
+            None,
+            None,
+        );
     }
     assert!(s1only_keyuse.aggregates().is_empty());
     let s1only_staging = JointStaging::select_s1_only();
@@ -651,6 +656,104 @@ fn drive_quantum(
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne, "{}", call.name);
     assert_eq!(refused, 0);
     (facts, position)
+}
+
+/// The GET answers that pin a created key to `rsa_2048`: class,
+/// key type and modulus bits.
+const RSA_2048_CELLS: [(u8, u8, u16); 3] =
+    [(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)];
+
+/// One scene with its one Joint feed: the arguments every quantum takes.
+struct JointRun {
+    scene: JointScene,
+    bootstrap: BootstrapReceipt,
+    staging: JointStaging,
+    joint: EdgeSemantics,
+    keyuse: KeyUseReducer,
+    sink: Vec<OperationEffect>,
+}
+
+impl JointRun {
+    fn new() -> Self {
+        let scene = JointScene::new();
+        let bootstrap = scene.bootstrap();
+        Self {
+            staging: JointStaging::select_joint(Some(&bootstrap)),
+            bootstrap,
+            scene,
+            joint: EdgeSemantics::default(),
+            keyuse: KeyUseReducer::new(),
+            sink: Vec::new(),
+        }
+    }
+
+    fn drive(&mut self, call: &ShapedS1) -> (SemanticCall, u64) {
+        drive_quantum(
+            &mut self.scene,
+            &mut self.staging,
+            &mut self.joint,
+            &mut self.keyuse,
+            &mut self.sink,
+            call,
+        )
+    }
+
+    /// Admit and stage a call without sealing it.
+    fn prepare(&mut self, call: &ShapedS1) -> (SemanticCall, u64) {
+        prepare_call(&mut self.scene, &mut self.staging, call)
+    }
+
+    /// The failure the adapter scripts for this receipt, with the void
+    /// fence recorded at one.
+    fn fenced_failure(&mut self, gap: JournalGap) -> SealFailure {
+        let mut failure = self.scene.adapter.scripted_failure(
+            gap,
+            &self.bootstrap,
+            crate::semantics_objects::ObjectEffects::default(),
+        );
+        failure.fence = Some(1);
+        failure
+    }
+
+    /// Hand a failure to the staging, which has a clean H3 answer to
+    /// ask for: the path that ends the Joint feed or falls it back.
+    fn apply_failure(
+        &mut self,
+        failure: &SealFailure,
+    ) -> (crate::semantics_key_use::FailureApplyOutcome, u64) {
+        let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
+        self.staging.apply_algorithm_failure_for_test(
+            failure,
+            &mut h3,
+            &self.scene.model,
+            self.scene.adapter.ledger_mut(),
+            &mut self.joint,
+            &mut self.keyuse,
+            crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3),
+            &mut self.sink,
+            None,
+        )
+    }
+
+    /// Create a key object and learn its metadata from one GET.
+    fn create_and_query(&mut self, cells: &[(u8, u8, u16)]) {
+        self.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+        self.drive(&ShapedS1 {
+            getattr_cells: cells.to_vec(),
+            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+        });
+    }
+}
+
+/// The receipt of a second birth of the same proof, observed at attach
+/// with its cut at `cut`.
+fn reattached_receipt(bootstrap: &BootstrapReceipt, cut: u64) -> BootstrapReceipt {
+    BootstrapReceipt::scripted(
+        bootstrap.proof(),
+        BirthKind::AttachObserved,
+        cut,
+        bootstrap.closure_generation(),
+    )
 }
 
 /// Feed one admitted call to the S1Only direct twin.

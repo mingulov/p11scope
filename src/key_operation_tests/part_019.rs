@@ -1,4 +1,3 @@
-
 /// Item 12 (async negative): a PENDING KEM encap drives a real
 /// GetID -> Join -> Complete attempt through the live S1 async
 /// machinery — the completion replays the KEM origin — yet the
@@ -13,32 +12,20 @@
 fn key_operation_kem_pending_getid_join_complete_is_negative() {
     // Object side: the live input, then a PENDING encap quantum
     // through the production seal.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let input_id = commit(1, &[&staging], &scene.model.project(), &keyuse)
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let input_id = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse)
         .objects
         .iter()
         .find(|row| row.creation == Some("create"))
         .expect("the create quantum publishes its input")
         .object;
     let (_, _, pending_success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             input0: Some((CREATED_KEY, 1)),
             input1: Some((0, 0)),
@@ -133,7 +120,8 @@ fn key_operation_kem_pending_getid_join_complete_is_negative() {
     // Object side: the live session holds the ticket, but KEM
     // freezes nothing — the redemption resolves neither the input
     // nor the output — and the retry is idempotent.
-    let redeemed = scene
+    let redeemed = run
+        .scene
         .model
         .redeem_deferred(ticket)
         .expect("the live session holds the PENDING ticket");
@@ -142,7 +130,7 @@ fn key_operation_kem_pending_getid_join_complete_is_negative() {
         "KEM freezes nothing: no input reference, no output"
     );
     assert!(
-        scene.model.redeem_deferred(ticket).is_none(),
+        run.scene.model.redeem_deferred(ticket).is_none(),
         "the retry redeems nothing: the record is consumed"
     );
     // Causal control: the same PENDING flow for a non-KEM direct
@@ -228,7 +216,7 @@ fn key_operation_kem_pending_getid_join_complete_is_negative() {
             other => panic!("expected the frozen input reference, got {other:?}"),
         }
     }
-    let pending_view = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let pending_view = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         pending_view
             .objects
@@ -239,11 +227,11 @@ fn key_operation_kem_pending_getid_join_complete_is_negative() {
     // The later OK quantum joins the live input (not a pending
     // artifact) and publishes exactly one output.
     let (_, _, ok_success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             input0: Some((CREATED_KEY, 1)),
             input1: Some((0, 0)),
@@ -264,7 +252,7 @@ fn key_operation_kem_pending_getid_join_complete_is_negative() {
         }
         other => panic!("expected a Referenced effect, got {other:?}"),
     }
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         committed
             .objects
@@ -297,10 +285,10 @@ fn key_operation_kem_pending_getid_join_complete_is_negative() {
         "repeat/stale completions count nothing"
     );
     assert!(
-        scene.model.redeem_deferred(ticket).is_none(),
+        run.scene.model.redeem_deferred(ticket).is_none(),
         "the consumed ticket still redeems nothing"
     );
-    let recommitted = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let recommitted = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         recommitted
             .objects
@@ -447,26 +435,14 @@ fn key_operation_kem_actual_row_and_publication_pressure() {
     );
     // KEM revisions ride the publication gate: one mint, then a
     // second mint in the same scene for a genuinely bigger revision.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             input0: Some((CREATED_KEY, 1)),
             input1: Some((0, 0)),
@@ -474,7 +450,7 @@ fn key_operation_kem_actual_row_and_publication_pressure() {
             ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
         },
     );
-    let r1 = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let r1 = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         r1.objects
             .iter()
@@ -484,11 +460,11 @@ fn key_operation_kem_actual_row_and_publication_pressure() {
         "r1 carries its KEM row"
     );
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1 {
             input0: Some((CREATED_KEY, 1)),
             input1: Some((0, 0)),
@@ -496,7 +472,7 @@ fn key_operation_kem_actual_row_and_publication_pressure() {
             ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
         },
     );
-    let r2 = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let r2 = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         r2.objects
             .iter()
@@ -644,7 +620,13 @@ fn key_operation_pqc_matrix_negative() {
         call.mechanism = mechanism;
         call.capture = capture::MECHANISM_VALUE | capture::OUTPUT_NON_NULL;
         for effect in feed(&mut edge, &mut sink, &call) {
-            keyuse.observe_effect_from_stage(instance, &effect, Some(&mut assoc_ledger), None, None);
+            keyuse.observe_effect_from_stage(
+                instance,
+                &effect,
+                Some(&mut assoc_ledger),
+                None,
+                None,
+            );
         }
     }
     assert_eq!(

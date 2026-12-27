@@ -1,4 +1,3 @@
-
 /// Reseed refusals: a fresh receipt naming another incarnation, a cut
 /// below the fence, a tripped watchdog, an already-Joint feed, a
 /// never-Joint feed, or staged remainder all refuse. The old receipt
@@ -69,12 +68,7 @@ fn key_operation_reseed_refuses_wrong_receipts_and_states() {
     // A cut below the fence would certify voided history.
     {
         let (_, bootstrap, mut staging) = degraded();
-        let below = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            0,
-            bootstrap.closure_generation(),
-        );
+        let below = reattached_receipt(&bootstrap, 0);
         assert!(
             !staging.reselect_joint(&below),
             "a below-fence cut never reseeds"
@@ -87,12 +81,7 @@ fn key_operation_reseed_refuses_wrong_receipts_and_states() {
     {
         let (_, bootstrap, mut staging) = degraded();
         staging.record_fence_for_test(Some(2));
-        let fenced = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            1,
-            bootstrap.closure_generation(),
-        );
+        let fenced = reattached_receipt(&bootstrap, 1);
         assert!(
             !staging.reselect_joint(&fenced),
             "a below-fence cut never reseeds"
@@ -103,12 +92,7 @@ fn key_operation_reseed_refuses_wrong_receipts_and_states() {
     {
         let (_, bootstrap, mut staging) = degraded();
         assert!(staging.note_watchdog_trip() || staging.watchdog_tripped());
-        let fresh = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            1,
-            bootstrap.closure_generation(),
-        );
+        let fresh = reattached_receipt(&bootstrap, 1);
         assert!(
             !staging.reselect_joint(&fresh),
             "a tripped feed never reseeds"
@@ -120,12 +104,7 @@ fn key_operation_reseed_refuses_wrong_receipts_and_states() {
         let scene = JointScene::new();
         let bootstrap = scene.bootstrap();
         let mut staging = JointStaging::select_joint(Some(&bootstrap));
-        let fresh = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            1,
-            bootstrap.closure_generation(),
-        );
+        let fresh = reattached_receipt(&bootstrap, 1);
         assert!(
             !staging.reselect_joint(&fresh),
             "an already-Joint feed never reseeds"
@@ -163,12 +142,7 @@ fn key_operation_reseed_refuses_wrong_receipts_and_states() {
         );
         staging.pose_mode_for_test(FeedMode::S1Only);
         assert_eq!(staging.staged_len(), 1);
-        let fresh = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            1,
-            bootstrap.closure_generation(),
-        );
+        let fresh = reattached_receipt(&bootstrap, 1);
         assert!(
             !staging.reselect_joint(&fresh),
             "staged remainder blocks a reseed"
@@ -184,39 +158,16 @@ fn key_operation_reseed_refuses_wrong_receipts_and_states() {
 /// reselects Joint with the closed loss still counted. Later calls track.
 #[test]
 fn key_operation_second_birth_after_fenced_void_reseeds_feed() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::Joint)
     );
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(
         matches!(
             outcome,
@@ -229,23 +180,14 @@ fn key_operation_second_birth_after_fenced_void_reseeds_feed() {
         Some(FeedMode::S1Only)
     );
     assert_eq!(guarded.registry.joint_feeds(), 0);
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let fresh = reattached_receipt(&bootstrap, 1);
     assert!(
         guarded
             .registry
             .install_joint_receipt(joint_key.clone(), fresh),
         "a second birth installs for the voided instance"
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::Joint),
@@ -259,39 +201,16 @@ fn key_operation_second_birth_after_fenced_void_reseeds_feed() {
 /// names the proof-destroyed segment instead of the receipt.
 #[test]
 fn key_operation_second_birth_after_tainted_fallback_names_unresumable() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::Joint)
     );
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::DomainTainted,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::DomainTainted);
     assert!(
         matches!(
             outcome,
@@ -303,23 +222,14 @@ fn key_operation_second_birth_after_tainted_fallback_names_unresumable() {
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::S1Only)
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let fresh = reattached_receipt(&bootstrap, 1);
     assert!(
         guarded
             .registry
             .install_joint_receipt(joint_key.clone(), fresh),
         "a second birth installs for the voided instance"
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::S1Only),
@@ -340,35 +250,12 @@ fn key_operation_second_birth_after_tainted_fallback_names_unresumable() {
 /// `joint_reentry_stuck_degraded` gap naming the caller.
 #[test]
 fn key_operation_reseeded_feed_stuck_four_passes_names_degraded() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(
         matches!(
             outcome,
@@ -376,23 +263,14 @@ fn key_operation_reseeded_feed_stuck_four_passes_names_degraded() {
         ),
         "the void ends the feed degraded: {outcome:?}"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let fresh = reattached_receipt(&bootstrap, 1);
     assert!(
         guarded
             .registry
             .install_joint_receipt(joint_key.clone(), fresh),
         "a second birth installs for the voided instance"
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::Joint),
@@ -432,35 +310,12 @@ fn key_operation_reseeded_feed_stuck_four_passes_names_degraded() {
 /// no wrong-key row can follow.
 #[test]
 fn key_operation_second_birth_with_wrong_incarnation_never_reseeds() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
@@ -481,11 +336,7 @@ fn key_operation_second_birth_with_wrong_incarnation_never_reseeds() {
             .registry
             .install_joint_receipt(joint_key.clone(), wrong)
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::S1Only),
@@ -500,21 +351,11 @@ fn key_operation_second_birth_with_wrong_incarnation_never_reseeds() {
 /// S1Only feed queues nothing more. Only endings re-arm.
 #[test]
 fn key_operation_fenced_void_ending_feed_queues_reseed_once() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
     let mut failure = guarded.scene.adapter.scripted_failure(
         JournalGap::H3Loss,
         &bootstrap,
@@ -561,21 +402,11 @@ fn key_operation_fenced_void_ending_feed_queues_reseed_once() {
     );
     // An unfenced fallback ending a Joint feed queues nothing: its
     // clean-point resume (no fence) still works without a new birth.
-    let mut fresh = GuardedScene::new();
-    let bootstrap = fresh.scene.bootstrap();
-    let joint_key = fresh.key(1);
-    assert!(
-        fresh
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut fresh, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    fresh.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = fresh.register(1);
-    let (facts, position) =
-        fresh.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    fresh.observe(&joint_key, position, facts);
-    fresh
-        .registry
-        .publish_with_ledger(fresh.scene.adapter.ledger_mut());
     let failure = fresh.scene.adapter.scripted_failure(
         JournalGap::ResourceUnavailable,
         &bootstrap,
@@ -605,21 +436,11 @@ fn key_operation_fenced_void_ending_feed_queues_reseed_once() {
 /// resumes), so only a fresh birth can attribute again.
 #[test]
 fn key_operation_take_failure_fallback_queues_bounded_reseed() {
-    let mut fresh = GuardedScene::new();
-    let bootstrap = fresh.scene.bootstrap();
-    let joint_key = fresh.key(1);
-    assert!(
-        fresh
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut fresh, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    fresh.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = fresh.register(1);
-    let (facts, position) =
-        fresh.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    fresh.observe(&joint_key, position, facts);
-    fresh
-        .registry
-        .publish_with_ledger(fresh.scene.adapter.ledger_mut());
     let mut failure = fresh.scene.adapter.scripted_failure(
         JournalGap::BootstrapMismatch,
         &bootstrap,
@@ -655,21 +476,11 @@ fn key_operation_take_failure_fallback_queues_bounded_reseed() {
 /// those), never spend the budget.
 #[test]
 fn key_operation_take_reseed_bound_per_image() {
-    let mut fresh = GuardedScene::new();
-    let bootstrap = fresh.scene.bootstrap();
-    let joint_key = fresh.key(1);
-    assert!(
-        fresh
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut fresh, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    fresh.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = fresh.register(1);
-    let (facts, position) =
-        fresh.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    fresh.observe(&joint_key, position, facts);
-    fresh
-        .registry
-        .publish_with_ledger(fresh.scene.adapter.ledger_mut());
     // End the feed once through the real delivery so eligibility
     // is honest, then exercise the bound directly.
     let mut failure = fresh.scene.adapter.scripted_failure(
@@ -743,35 +554,12 @@ fn key_operation_take_reseed_bound_per_image() {
 /// The next fresh proof retries once the session proves healthy.
 #[test]
 fn key_operation_reseed_into_unhealthy_session_stays_s1only_with_named_gap() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
+    guarded.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = guarded.register(1);
-    let (facts, position) =
-        guarded.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
-    let mut failure = guarded.scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
-        joint_id,
-        &failure,
-        &mut h3,
-        &guarded.scene.model,
-        guarded.scene.adapter.ledger_mut(),
-    );
+    let outcome = guarded.fail_feed(joint_id, &bootstrap, JournalGap::H3Loss);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
@@ -790,23 +578,14 @@ fn key_operation_reseed_into_unhealthy_session_stays_s1only_with_named_gap() {
         stuck.is_empty() && calls == 0 && feeds == 0,
         "the posed abandon discards nothing, like the live one"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    let fresh = reattached_receipt(&bootstrap, 1);
     assert!(
         guarded
             .registry
             .install_joint_receipt(joint_key.clone(), fresh),
         "the install stages; the reseed arm itself refuses"
     );
-    guarded.registry.note_instance(AdmittedInstance::scripted(
-        joint_key.clone(),
-        guarded.caller,
-    ));
-    guarded.registry.publish();
+    guarded.readmit(&joint_key);
     assert_eq!(
         guarded.registry.feed_mode_for_test(joint_id),
         Some(FeedMode::S1Only),

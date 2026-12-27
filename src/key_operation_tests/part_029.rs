@@ -1,4 +1,3 @@
-
 /// Valid copy/find outputs through seal (finding 3): a valid COPY
 /// result mints a distinct incarnation with source-reference (not
 /// key-use) accounting; valid FIND lists first-observe unseen keys
@@ -403,45 +402,17 @@ fn key_operation_lifecycle_copy_find_outputs_through_seal() {
 #[test]
 fn key_operation_lifecycle_reinitialize_starts_new_keys() {
     use crate::semantics_objects::{Lifetime, ObjectGap};
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Finalize", CkRv::OK.0, 0, 0),
-    );
-    let projection = scene.model.project();
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Finalize", CkRv::OK.0, 0, 0));
+    let projection = run.scene.model.project();
     assert!(
         projection
             .objects
@@ -450,7 +421,7 @@ fn key_operation_lifecycle_reinitialize_starts_new_keys() {
         "old era access-ended"
     );
     assert_eq!(projection.objects.len(), 1, "only the old row exists");
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (committed.status, committed.reason),
         (ObsStatus::Populated, "none")
@@ -464,18 +435,12 @@ fn key_operation_lifecycle_reinitialize_starts_new_keys() {
         ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
         ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
     ] {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &call,
-        );
+        run.drive(&call);
     }
-    let projection = scene.model.project();
+    let projection = run.scene.model.project();
     assert_eq!(projection.objects.len(), 2, "the new key beside the old");
-    let mut uses: Vec<_> = keyuse
+    let mut uses: Vec<_> = run
+        .keyuse
         .aggregates()
         .iter()
         .map(|(key, row)| (key.object == old.as_u64(), row.started, row.completed))
@@ -550,11 +515,7 @@ fn key_operation_joint_ordered_fallback_names_its_cause() {
     let mut guarded = GuardedScene::new();
     let (key, id) = queued_joint(&mut guarded, 1);
     guarded.scene.adapter.ledger_mut().set_byte_limit(0);
-    let (facts, position) = guarded.admit_shape(&sign);
-    guarded.observe(&key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&key, &sign);
     assert_eq!(
         guarded.registry.feed_mode_for_test(id),
         Some(FeedMode::S1Only)
@@ -607,15 +568,7 @@ fn key_operation_joint_ordered_fallback_names_its_cause() {
 /// settle through their seals, and no fallback ending is named.
 #[test]
 fn key_operation_info_call_before_seal_keeps_joint_feed() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
 
     // Stage the init; it stays queued (no seal yet).
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
@@ -717,23 +670,11 @@ fn key_operation_partial_publication_counts_unattributed() {
     let instance = RegistryInstanceId::from_raw(3);
 
     // Healthy twin: everything seals, nothing is unattributed.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     for call in sign_flow()[0..3].iter() {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut edge,
-            &mut keyuse,
-            &mut sink,
-            call,
-        );
+        run.drive(call);
     }
-    let healthy = commit(31, &[&staging], &scene.model.project(), &keyuse);
+    let healthy = commit(31, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(healthy.status, ObsStatus::Populated);
     assert_eq!(healthy.reason, "none");
     assert!(

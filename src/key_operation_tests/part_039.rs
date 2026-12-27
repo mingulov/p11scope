@@ -1,4 +1,3 @@
-
 /// R2 new-site: a scene whose HKDF key is created in-window
 /// (complete finite template, no query) publishes the HKDF label on
 /// its key row — the promotion path end to end. Keymeta §6/K5: an
@@ -6,8 +5,8 @@
 /// plus inference.
 #[test]
 fn key_operation_newsite_version_follows_content() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     fn commit_scene(
         request_cells: Vec<(u8, u8, u16)>,
@@ -81,48 +80,20 @@ fn key_operation_newsite_version_follows_content() {
     );
     // Control: a query-established AES scene (the sign infers)
     // carries four-key metadata fields.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1fu16), (4u8, 1u8, 32u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let control = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1fu16), (4u8, 1u8, 32u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let control = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&control);
     assert_eq!(section["version"], 9);
     assert_eq!(
@@ -165,43 +136,21 @@ fn key_operation_newsite_version_follows_content() {
 /// creation/query-only twin.
 #[test]
 fn key_operation_newsite_montgomery_labels_end_to_end() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x41), (6u8, 1u8, 4u16)],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x41), (6u8, 1u8, 4u16)],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert_eq!(
@@ -228,25 +177,12 @@ fn key_operation_newsite_montgomery_labels_end_to_end() {
 fn key_operation_newsite_requested_block_sources_stay_null() {
     use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1f), (4u8, 1u8, 32u16)],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1f), (4u8, 1u8, 32u16)],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     for field in [
@@ -270,35 +206,15 @@ fn key_operation_newsite_requested_block_sources_stay_null() {
 /// anywhere.
 #[test]
 fn key_operation_newsite_curve_name_publishes_without_label() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            getattr_cells: vec![(6u8, 1u8, 4u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        getattr_cells: vec![(6u8, 1u8, 4u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert!(
@@ -323,50 +239,28 @@ fn key_operation_newsite_curve_name_publishes_without_label() {
 /// id.
 #[test]
 fn key_operation_newsite_requested_conflict_without_source() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![
-                (1u8, 1u8, 4u16),
-                (1u8, 1u8, 3u16),
-                (2u8, 1u8, 0x1f),
-                (2u8, 1u8, 0x00),
-                (4u8, 1u8, 12u16),
-                (4u8, 1u8, 16u16),
-            ],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![
+            (1u8, 1u8, 4u16),
+            (1u8, 1u8, 3u16),
+            (2u8, 1u8, 0x1f),
+            (2u8, 1u8, 0x00),
+            (4u8, 1u8, 12u16),
+            (4u8, 1u8, 16u16),
+        ],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert_eq!(
@@ -404,38 +298,25 @@ fn key_operation_newsite_requested_conflict_without_source() {
 /// carries no reason: its unknown-ness has its own rule.
 #[test]
 fn key_operation_newsite_truncated_template_marks_unseen_size() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
     const TRUNCATED: &str = "template truncated (first 8 attributes captured)";
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![
-                (1u8, 1u8, 4u16),
-                (2u8, 1u8, 0x1f),
-                (3u8, 1u8, 1u16),
-                (5u8, 1u8, 2048u16),
-                (6u8, 1u8, 1u16),
-                (7u8, 1u8, 2u16),
-                (1u8, 1u8, 4u16),
-                (2u8, 1u8, 0x1f),
-            ],
-            request_truncated: true,
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![
+            (1u8, 1u8, 4u16),
+            (2u8, 1u8, 0x1f),
+            (3u8, 1u8, 1u16),
+            (5u8, 1u8, 2048u16),
+            (6u8, 1u8, 1u16),
+            (7u8, 1u8, 2u16),
+            (1u8, 1u8, 4u16),
+            (2u8, 1u8, 0x1f),
+        ],
+        request_truncated: true,
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     let established = &section["objects"][0]["established"];
@@ -491,38 +372,25 @@ fn key_operation_newsite_truncated_template_marks_unseen_size() {
 /// dropped.
 #[test]
 fn key_operation_newsite_truncation_alone_publishes() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
     const TRUNCATED: &str = "template truncated (first 8 attributes captured)";
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![
-                (1u8, 1u8, 4u16),
-                (1u8, 1u8, 3u16),
-                (2u8, 1u8, 0x1f),
-                (2u8, 1u8, 0x00),
-                (3u8, 1u8, 1u16),
-                (3u8, 1u8, 0u16),
-                (5u8, 1u8, 2048u16),
-                (5u8, 1u8, 1024u16),
-            ],
-            request_truncated: true,
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![
+            (1u8, 1u8, 4u16),
+            (1u8, 1u8, 3u16),
+            (2u8, 1u8, 0x1f),
+            (2u8, 1u8, 0x00),
+            (3u8, 1u8, 1u16),
+            (3u8, 1u8, 0u16),
+            (5u8, 1u8, 2048u16),
+            (5u8, 1u8, 1024u16),
+        ],
+        request_truncated: true,
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert!(
@@ -569,8 +437,8 @@ fn key_operation_newsite_truncation_alone_publishes() {
 /// still names the truncation.
 #[test]
 fn key_operation_newsite_truncated_template_marks_seen_unsupported_value() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const TRUNCATED: &str = "template truncated (first 8 attributes captured)";
     const UNSUPPORTED: &str = "template value outside approved finite set";
@@ -648,8 +516,8 @@ fn key_operation_newsite_truncated_template_marks_seen_unsupported_value() {
 /// stays unlabeled with no curve reason: the curve itself is usable.
 #[test]
 fn key_operation_newsite_edwards_montgomery_mismatch_carries_reason() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const CURVE_REASON: &str = "curve unusable for key type";
     for (key_type, curve_code, curve_name, case) in [
@@ -700,24 +568,12 @@ fn key_operation_newsite_edwards_montgomery_mismatch_carries_reason() {
     }
     // Negative control: a matching curve on an incompatible class stays
     // unlabeled for the class, not the curve — no curve reason.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x40), (6u8, 1u8, 6u16)],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x40), (6u8, 1u8, 6u16)],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert!(
         section["objects"][0]["label"].is_null(),
@@ -735,8 +591,8 @@ fn key_operation_newsite_edwards_montgomery_mismatch_carries_reason() {
 /// reason: the rule is Edwards/Montgomery only.
 #[test]
 fn key_operation_newsite_edwards_montgomery_unestablished_carries_reason() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     const CURVE_REASON: &str = "curve unusable for key type";
     for (key_type, case) in [
@@ -780,24 +636,12 @@ fn key_operation_newsite_edwards_montgomery_unestablished_carries_reason() {
     }
     // Negative control: a generic EC type with no curve is simply
     // absent — no Edwards/Montgomery curve reason.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x03)],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x03)],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert!(
         section["objects"][0]["label"].is_null(),

@@ -1,4 +1,3 @@
-
 #[test]
 fn key_operation_c2_foreign_namespace_failure_preserves_live_history() {
     let mut own = JointScene::new();
@@ -398,33 +397,28 @@ fn key_operation_c2_reordered_seal_refuses_then_recovers_in_order() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
 
     let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Two same-shaped Inits (same session): only invocation identity
     // distinguishes them.
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
-    let (_, first_pos) = prepare_call(&mut scene, &mut staging, &init);
-    let first = scene.seal().expect("first quantum seals");
+    let (_, first_pos) = run.prepare(&init);
+    let first = run.scene.seal().expect("first quantum seals");
     assert_eq!(first.prefix.settled().len(), 1);
-    let (_, second_pos) = prepare_call(&mut scene, &mut staging, &init);
-    let second = scene.seal().expect("second quantum seals");
+    let (_, second_pos) = run.prepare(&init);
+    let second = run.scene.seal().expect("second quantum seals");
     assert_eq!(second.prefix.settled().len(), 1);
     assert!(first_pos < second_pos, "non-vacuous order");
-    assert_eq!(staging.staged_len(), 2);
+    assert_eq!(run.staging.staged_len(), 2);
 
     // The second seal first: held — its invocation is not the head.
-    let (outcome, _) = staging.apply_seal(
+    let (outcome, _) = run.staging.apply_seal(
         &second,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(
@@ -432,34 +426,34 @@ fn key_operation_c2_reordered_seal_refuses_then_recovers_in_order() {
         SealApplyOutcome::Held,
         "a matching shape is not exact call identity"
     );
-    assert_eq!(staging.staged_len(), 2, "held seals keep staging");
-    assert_eq!(joint.calls(), 0, "held seals reduce nothing");
+    assert_eq!(run.staging.staged_len(), 2, "held seals keep staging");
+    assert_eq!(run.joint.calls(), 0, "held seals reduce nothing");
     // In-order delivery replays each exactly once.
-    let (outcome, _) = staging.apply_seal(
+    let (outcome, _) = run.staging.apply_seal(
         &first,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
-    let (outcome, _) = staging.apply_seal(
+    let (outcome, _) = run.staging.apply_seal(
         &second,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
-    assert_eq!(staging.staged_len(), 0);
-    assert_eq!(joint.calls(), 2, "each invocation replays exactly once");
-    assert_eq!(staging.reduced(), 2, "the held quantum never replayed");
+    assert_eq!(run.staging.staged_len(), 0);
+    assert_eq!(run.joint.calls(), 2, "each invocation replays exactly once");
+    assert_eq!(run.staging.reduced(), 2, "the held quantum never replayed");
 }
 
 /// C2 remainder (fix round 2): consumption is irreversible — no
@@ -474,26 +468,21 @@ fn key_operation_c2_consumption_survives_fifo_eviction() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
 
     let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let mut first_seal = None;
     for n in 0..=1024u64 {
-        let (_, position) = prepare_call(&mut scene, &mut staging, &init);
-        let seal = scene.seal().expect("quantum seals");
+        let (_, position) = run.prepare(&init);
+        let seal = run.scene.seal().expect("quantum seals");
         assert_eq!(seal.prefix.settled().len(), 1, "iteration {n}");
-        let (outcome, _) = staging.apply_seal(
+        let (outcome, _) = run.staging.apply_seal(
             &seal,
-            &scene.model,
-            scene.adapter.ledger_mut(),
-            &mut joint,
-            &mut keyuse,
+            &run.scene.model,
+            run.scene.adapter.ledger_mut(),
+            &mut run.joint,
+            &mut run.keyuse,
             instance,
-            &mut sink,
+            &mut run.sink,
             None,
         );
         assert_eq!(outcome, SealApplyOutcome::ReplayedOne, "iteration {n}");
@@ -502,18 +491,18 @@ fn key_operation_c2_consumption_survives_fifo_eviction() {
             first_seal = Some(seal);
         }
     }
-    assert_eq!(staging.reduced(), 1025);
+    assert_eq!(run.staging.reduced(), 1025);
     // One new head, then the first seal again: held forever.
-    let (_, _) = prepare_call(&mut scene, &mut staging, &init);
+    let (_, _) = run.prepare(&init);
     let first = first_seal.expect("kept the first seal");
-    let (outcome, _) = staging.apply_seal(
+    let (outcome, _) = run.staging.apply_seal(
         &first,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(
@@ -521,7 +510,7 @@ fn key_operation_c2_consumption_survives_fifo_eviction() {
         SealApplyOutcome::Held,
         "bounded dedup eviction cannot re-authorize an old seal"
     );
-    assert_eq!(staging.reduced(), 1025, "the old seal replays nothing");
+    assert_eq!(run.staging.reduced(), 1025, "the old seal replays nothing");
 }
 
 #[test]

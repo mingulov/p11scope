@@ -1,4 +1,3 @@
-
 /// Conservation across every staging-derived reason (round 3):
 /// sealed, fallback-replayed, degraded-window (both endings),
 /// history-disposed, pre-attach, unmodelled and watchdog counts
@@ -208,15 +207,7 @@ fn key_operation_unattributed_conservation_across_all_staging_reasons() {
 /// counted as not attributed; nothing is re-attributed by guess.
 #[test]
 fn key_operation_joint_resumes_at_next_clean_point() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
 
@@ -232,11 +223,7 @@ fn key_operation_joint_resumes_at_next_clean_point() {
 
     // An affecting unsealable completion behind a queued call
     // forces the ordered fallback: this segment ends.
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&joint_key, &init);
     assert_eq!(guarded.scene.adapter.ledger().staged(), 1);
     let mut complete = SemanticCall {
         function: "C_AsyncComplete".into(),
@@ -326,15 +313,7 @@ fn key_operation_joint_resumes_at_next_clean_point() {
 /// The clean point then resumes exact attribution.
 #[test]
 fn key_operation_degraded_window_calls_count_under_fallback_reason() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
 
@@ -350,11 +329,7 @@ fn key_operation_degraded_window_calls_count_under_fallback_reason() {
 
     // An affecting unsealable completion behind a queued call
     // forces the ordered fallback: this segment ends.
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&joint_key, &init);
     assert_eq!(guarded.scene.adapter.ledger().staged(), 1);
     let mut complete = SemanticCall {
         function: "C_AsyncComplete".into(),
@@ -444,15 +419,7 @@ fn key_operation_degraded_window_calls_count_under_fallback_reason() {
 /// staged call; info calls count nothing; the clean point resumes.
 #[test]
 fn key_operation_degraded_window_calls_count_under_loss_reason() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, bootstrap, joint_key, joint_id) = GuardedScene::joint();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     assert_eq!(
@@ -465,11 +432,7 @@ fn key_operation_degraded_window_calls_count_under_loss_reason() {
     );
 
     // Stage one more init, then real loss ends the segment.
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&joint_key, &init);
     assert_eq!(guarded.scene.adapter.ledger().staged(), 1);
     let failure = guarded.scene.adapter.scripted_failure(
         JournalGap::H3Loss,
@@ -568,15 +531,7 @@ fn key_operation_second_fallback_relatches_after_clean_resume() {
             .publish_with_ledger(guarded.scene.adapter.ledger_mut());
     }
 
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
 
@@ -592,11 +547,7 @@ fn key_operation_second_fallback_relatches_after_clean_resume() {
 
     // First ordered fallback: one staged init behind an affecting
     // unsealable completion ends the segment.
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&joint_key, &init);
     assert_eq!(guarded.scene.adapter.ledger().staged(), 1);
     force_ordered_fallback(&mut guarded, &joint_key);
     assert_eq!(
@@ -641,11 +592,7 @@ fn key_operation_second_fallback_relatches_after_clean_resume() {
 
     // Second ordered fallback on the resumed feed: the latch sets
     // again, and the second window is again a counted gap.
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&joint_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&joint_key, &init);
     assert_eq!(guarded.scene.adapter.ledger().staged(), 1);
     force_ordered_fallback(&mut guarded, &joint_key);
     assert_eq!(
@@ -769,15 +716,7 @@ fn key_operation_started_before_attach_excludes_proved_irrelevant_calls() {
 /// key operations and enter neither side.
 #[test]
 fn key_operation_conservation_attributed_plus_unattributed_equals_observed() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let (late_key, _) = guarded.register(2);
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());

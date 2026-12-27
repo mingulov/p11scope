@@ -1,4 +1,3 @@
-
 /// Absorb-twin for the reseed flow: an absorbable fault ends nothing,
 /// so no rebirth triggers. The live binding rebinds its same key
 /// (never a spurious fresh incarnation), the absorb is counted, and
@@ -85,21 +84,11 @@ fn key_operation_absorbable_fault_keeps_quarantine_typed() {
 fn key_operation_absorbable_fault_with_staged_doom_delivers_typed() {
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_EXEC_EXIT;
 
-    let mut fresh = GuardedScene::new();
-    let bootstrap = fresh.scene.bootstrap();
-    let joint_key = fresh.key(1);
-    assert!(
-        fresh
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
+    let (mut fresh, _, joint_key, joint_id) = GuardedScene::joint();
+    fresh.stage_call(
+        &joint_key,
+        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
     );
-    let (_, joint_id) = fresh.register(1);
-    let (facts, position) =
-        fresh.admit_shape(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
-    fresh.observe(&joint_key, position, facts);
-    fresh
-        .registry
-        .publish_with_ledger(fresh.scene.adapter.ledger_mut());
     let doom_get = ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0);
     let admitted = admit_call_input(&mut fresh.scene, &doom_get);
     fresh

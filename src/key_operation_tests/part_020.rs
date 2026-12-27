@@ -1,4 +1,3 @@
-
 /// Build, run (disposable token) and oracle-attest the current RSA
 /// ledger fixture from build/runtime truth: the C source and oracle
 /// are read from the tree, binaries/tokens/ledgers live in a private
@@ -449,50 +448,25 @@ fn key_operation_terminals_allocate_nothing() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::test_alloc::count_allocs_during;
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut probe = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let start = sink
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let start = run
+        .sink
         .iter()
         .find(|effect| matches!(effect, OperationEffect::Started { .. }))
         .cloned()
         .expect("proved start");
     let mut end_sink = Vec::new();
     drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
         &mut KeyUseReducer::new(),
         &mut end_sink,
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
@@ -590,9 +564,9 @@ fn key_operation_terminals_allocate_nothing() {
     };
     let mut wrap_sink = Vec::new();
     drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
         &mut KeyUseReducer::new(),
         &mut wrap_sink,
         &wrap,

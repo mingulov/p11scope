@@ -1,12 +1,9 @@
-
 /// The test consumer: replays `object_observed` /
 /// `key_operations_observed` lines into row maps by (bucket, row
 /// key), replacing by revision. Same-revision repeats must be
 /// identical (rotation re-emission); older revisions never replace.
 fn reconstruct(lines: &[serde_json::Value]) -> Reconstructed {
-    use crate::key_operation_projection::contract::{
-        CREATION_LABELS, ROLE_LABELS,
-    };
+    use crate::key_operation_projection::contract::{CREATION_LABELS, ROLE_LABELS};
     let mut objects = BTreeMap::new();
     let mut known = BTreeMap::new();
     let mut unknown = BTreeMap::new();
@@ -39,10 +36,7 @@ fn reconstruct(lines: &[serde_json::Value]) -> Reconstructed {
             "key_operations_observed" if event["bucket"] == "known" => {
                 let row = &event["row"];
                 let role = row["role"].as_str().unwrap_or("?");
-                assert!(
-                    roles.contains(&role),
-                    "key role {role} invalid for H9"
-                );
+                assert!(roles.contains(&role), "key role {role} invalid for H9");
                 (
                     &mut known,
                     format!(
@@ -224,37 +218,18 @@ fn key_operation_one_projection_three_consumers() {
     let s1_instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(4);
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
+    let mut run = JointRun::new();
     let s1_marker = JointStaging::select_s1_only();
-    let mut joint = EdgeSemantics::default();
     let mut s1_edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
 
     // The sign key exists, then its RSA-2048 label is established
     // before use.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let get = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    run.drive(&get);
     // Sign, verify, one failed verify.
     for call in [
         ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
@@ -264,14 +239,7 @@ fn key_operation_one_projection_three_consumers() {
         ShapedS1::shaped("C_VerifyInit", CkRv::OK.0, RSA_PKCS, init_capture()),
         ShapedS1::shaped("C_Verify", CkRv::SIGNATURE_INVALID.0, 0, op_capture()),
     ] {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &call,
-        );
+        run.drive(&call);
     }
     // Two-role wrap over two created keys, both RSA-labeled like
     // the sign key (the GET queries its input0 override).
@@ -280,52 +248,24 @@ fn key_operation_one_projection_three_consumers() {
             result: Some(result),
             ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
         };
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &create,
-        );
+        run.drive(&create);
         let label = ShapedS1 {
             input0: Some((result, 1)),
             getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
             ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
         };
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &label,
-        );
+        run.drive(&label);
     }
     let wrap = ShapedS1 {
         input0: Some((WRAP_KEY, 1)),
         input1: Some((DATA_KEY, 1)),
         ..ShapedS1::shaped("C_WrapKey", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &wrap,
-    );
+    run.drive(&wrap);
     // One proved association stays open at revision 1.
     let open_sign = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &open_sign,
-    );
-    assert_eq!(keyuse.open().len(), 1);
+    run.drive(&open_sign);
+    assert_eq!(run.keyuse.open().len(), 1);
 
     // The S1Only sibling instance (separate reducer, shared
     // capture-wide key-use): KEM + generation activity plus one open
@@ -337,7 +277,13 @@ fn key_operation_one_projection_three_consumers() {
         s1_edge.observe_with_effects(&c, &origin, &mut direct_sink);
         assert!(!direct_sink.is_empty(), "{name} emits its S1 effect");
         for effect in &direct_sink {
-            keyuse.observe_effect_from_stage(s1_instance, effect, Some(&mut assoc_ledger), None, None);
+            run.keyuse.observe_effect_from_stage(
+                s1_instance,
+                effect,
+                Some(&mut assoc_ledger),
+                None,
+                None,
+            );
         }
     }
     let mut direct_sink = Vec::new();
@@ -346,13 +292,24 @@ fn key_operation_one_projection_three_consumers() {
     s1_edge.observe_with_effects(&c, &origin, &mut direct_sink);
     assert!(!direct_sink.is_empty(), "the unbound start emits");
     for effect in &direct_sink {
-        keyuse.observe_effect_from_stage(s1_instance, effect, Some(&mut assoc_ledger), None, None);
+        run.keyuse.observe_effect_from_stage(
+            s1_instance,
+            effect,
+            Some(&mut assoc_ledger),
+            None,
+            None,
+        );
     }
-    assert_eq!(keyuse.open().len(), 2);
+    assert_eq!(run.keyuse.open().len(), 2);
 
     // Revision 1 commits populated: the Joint feed carries object
     // authority; the S1Only sibling contributes unknown-key S1 facts.
-    let r1 = commit(1, &[&staging, &s1_marker], &scene.model.project(), &keyuse);
+    let r1 = commit(
+        1,
+        &[&run.staging, &s1_marker],
+        &run.scene.model.project(),
+        &run.keyuse,
+    );
     assert_eq!(r1.status, ObsStatus::Populated);
     assert_eq!(r1.reason, "none");
     assert_eq!(r1.sessions.len(), 1);
@@ -480,29 +437,20 @@ fn key_operation_one_projection_three_consumers() {
     // its terminal; the terminal closes key_join_lost and lands
     // unknown-key, with no second start anywhere.
     let destroy = ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &destroy,
-    );
+    run.drive(&destroy);
     assert_eq!(
-        keyuse.evidence().join_lost,
+        run.keyuse.evidence().join_lost,
         1,
         "the open sign lost its join"
     );
     let close = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &close,
+    run.drive(&close);
+    let r2 = commit(
+        2,
+        &[&run.staging, &s1_marker],
+        &run.scene.model.project(),
+        &run.keyuse,
     );
-    let r2 = commit(2, &[&staging, &s1_marker], &scene.model.project(), &keyuse);
     assert_eq!(r2.status, ObsStatus::Populated);
     let sign_row = r2
         .key_operations
@@ -581,50 +529,25 @@ fn key_operation_refused_row_terminal_replaces_in_stream() {
     let mut assoc_ledger = StagingLedger::new();
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut probe = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut probe,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let start = sink
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let start = run
+        .sink
         .iter()
         .find(|effect| matches!(effect, OperationEffect::Started { .. }))
         .cloned()
         .expect("proved start");
     let mut end_sink = Vec::new();
     drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
         &mut KeyUseReducer::new(),
         &mut end_sink,
         &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
@@ -654,7 +577,7 @@ fn key_operation_refused_row_terminal_replaces_in_stream() {
     let path = dir.path().join("events.jsonl");
     let mut writer = EventWriter::create(&path, 1 << 20, 5).unwrap();
     let mut emitter = KeyOperationEmitter::new();
-    let r1 = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let r1 = commit(1, &[&run.staging], &run.scene.model.project(), &keyuse);
     emitter.emit(&mut writer, &r1, 1_000).unwrap();
     // The refused terminal lands under the same row key: the
     // zero-active terminal row replaces the active row.
@@ -665,7 +588,7 @@ fn key_operation_refused_row_terminal_replaces_in_stream() {
         None,
         None,
     );
-    let r2 = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let r2 = commit(2, &[&run.staging], &run.scene.model.project(), &keyuse);
     emitter.emit(&mut writer, &r2, 2_000).unwrap();
     drop(writer);
     let lines = read_stream(dir.path(), "events.jsonl");
@@ -693,46 +616,26 @@ fn key_operation_refused_row_terminal_replaces_in_stream() {
 /// consumer keeps stale activity the JSON section no longer shows.
 #[test]
 fn key_operation_n9_lost_unknown_metadata_keeps_zero_replacement() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Known object with conflicting metadata (two GETs disagree on
     // Class): the use has no row and aggregates metadata_conflicting.
     // (A valid unconflicted label-less key rows under `unknown`.)
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     for value in [3u16, 4u16] {
         let get = ShapedS1 {
             getattr_cells: vec![(1u8, 1u8, value)],
             ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
         };
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &get,
-        );
+        run.drive(&get);
     }
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let key = sink
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let key = run
+        .sink
         .iter()
         .find_map(|effect| match effect {
             OperationEffect::Started { key_receipt, .. } => *key_receipt,
@@ -740,7 +643,7 @@ fn key_operation_n9_lost_unknown_metadata_keeps_zero_replacement() {
         })
         .expect("init start carries its receipt")
         .key;
-    let before = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let before = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let live = before
         .unknown_key_operations
         .iter()
@@ -749,16 +652,9 @@ fn key_operation_n9_lost_unknown_metadata_keeps_zero_replacement() {
     assert_eq!(live.active, 1, "precondition: the use is live");
     // Lost join before the terminal, then the S1 terminal routes to
     // key_join_lost while the old summary drains to zeros.
-    keyuse.retire_object(key);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let after = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    run.keyuse.retire_object(key);
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let after = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let zero = after
         .unknown_key_operations
         .iter()

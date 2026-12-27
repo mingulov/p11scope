@@ -1,4 +1,3 @@
-
 /// HistoryLoss: a seal failure disposing a staged Init+terminal
 /// pair preserves the observed completion as an unknown-key row
 /// (the S1 stands without object proof) beside counted
@@ -99,11 +98,7 @@ fn key_operation_mid_fallback_refusal_preserves_remaining_pair_as_unknown() {
     // One seal replay's machine growth (N14 probe): the fallback
     // replay reserves the same.
     let growth = {
-        let mut probe = GuardedScene::new();
-        let bootstrap = probe.scene.bootstrap();
-        let key = probe.key(1);
-        assert!(probe.registry.install_joint_receipt(key.clone(), bootstrap));
-        let (_, id) = probe.register(1);
+        let (mut probe, _, key, id) = GuardedScene::joint();
         let shape = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
         let (facts, position) = probe.admit_shape(&shape);
         probe.observe(&key, position, facts);
@@ -145,11 +140,7 @@ fn key_operation_mid_fallback_refusal_preserves_remaining_pair_as_unknown() {
     let mut sign9 = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign9.session = Some(9);
     let stage = |guarded: &mut GuardedScene, shape: &ShapedS1| {
-        let (facts, position) = guarded.admit_shape(shape);
-        guarded.observe(&joint_key, position, facts);
-        guarded
-            .registry
-            .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+        guarded.stage_call(&joint_key, shape);
     };
     let before_staging = guarded.registry.semantic_resource_snapshot().charged_bytes;
     stage(&mut guarded, &init);

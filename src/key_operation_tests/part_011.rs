@@ -1,4 +1,3 @@
-
 #[test]
 fn key_operation_n1_genuine_birth_bootstrap() {
     // N1(a): H9 Joint bootstrap needs no scripted birth receipt. The
@@ -127,52 +126,19 @@ fn key_operation_n1_genuine_birth_bootstrap() {
 #[test]
 fn key_operation_g29_cross_session_destroy() {
     // --- Open use + cross-session destroy: the join is lost. ---
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let (started, completed) = (joint.started(), joint.completed());
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let (started, completed) = (run.joint.started(), run.joint.completed());
     let mut destroy = ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0);
     destroy.session = Some(8);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &destroy,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&destroy);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -183,7 +149,8 @@ fn key_operation_g29_cross_session_destroy() {
         (0, 1),
         "cross-session destroy loses the open join"
     );
-    let key = sink
+    let key = run
+        .sink
         .iter()
         .find_map(|effect| match effect {
             OperationEffect::Started { key_receipt, .. } => *key_receipt,
@@ -208,65 +175,25 @@ fn key_operation_g29_cross_session_destroy() {
         "the cross-session destroy takes effect"
     );
     assert_eq!(
-        (joint.started(), joint.completed()),
+        (run.joint.started(), run.joint.completed()),
         (started, completed),
         "S1 records the destroy without inventing an operation"
     );
 
     // --- Completed history + cross-session destroy: history stands. ---
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
     let mut destroy = ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0);
     destroy.session = Some(8);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &destroy,
-    );
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&destroy);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -277,7 +204,8 @@ fn key_operation_g29_cross_session_destroy() {
         (1, 1, 0, 0),
         "a later destroy never rewrites a completed use"
     );
-    let key = sink
+    let key = run
+        .sink
         .iter()
         .find_map(|effect| match effect {
             OperationEffect::Started { key_receipt, .. } => *key_receipt,
@@ -308,57 +236,30 @@ fn key_operation_g29_cross_session_destroy() {
 /// live (S1), its key use live (H9) and its object live.
 #[test]
 fn key_operation_g29_failed_close_changes_nothing() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    assert!(
+        run.joint.has_live_operations(),
+        "precondition: live machine"
     );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    assert!(joint.has_live_operations(), "precondition: live machine");
     let close = ShapedS1::shaped("C_CloseSession", CkRv::FUNCTION_FAILED.0, 0, 0);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &close,
+    run.drive(&close);
+    assert!(
+        run.joint.has_live_operations(),
+        "failed close ends no machine"
     );
-    assert!(joint.has_live_operations(), "failed close ends no machine");
     assert_eq!(
-        (joint.cancelled(), joint.completed()),
+        (run.joint.cancelled(), run.joint.completed()),
         (0, 0),
         "failed close routes no terminal"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -369,7 +270,8 @@ fn key_operation_g29_failed_close_changes_nothing() {
         (1, 0),
         "failed close retires no binding"
     );
-    let key = sink
+    let key = run
+        .sink
         .iter()
         .find_map(|effect| match effect {
             OperationEffect::Started { key_receipt, .. } => *key_receipt,
@@ -391,38 +293,33 @@ fn key_operation_g29_failed_close_changes_nothing() {
 /// equivalence, never invented S1.
 #[test]
 fn key_operation_g29_concurrent_overlap_matches_s1only_twin() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut twin = EdgeSemantics::default();
     let mut twin_sink = Vec::new();
     // Two overlapping Inits on one session, same key and mechanism.
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     for _ in 0..2 {
-        let (facts, position) = prepare_call(&mut scene, &mut staging, &init);
+        let (facts, position) = run.prepare(&init);
         let _ = position;
         let origin = EffectOrigin::from(&facts);
         twin.observe_with_effects(&facts, &origin, &mut twin_sink);
-        let seal = scene.seal().expect("quantum seals");
+        let seal = run.scene.seal().expect("quantum seals");
         assert_eq!(seal.prefix.settled().len(), 1);
         use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
-        let (outcome, _) = staging.apply_seal(
+        let (outcome, _) = run.staging.apply_seal(
             &seal,
-            &scene.model,
-            scene.adapter.ledger_mut(),
-            &mut joint,
-            &mut keyuse,
+            &run.scene.model,
+            run.scene.adapter.ledger_mut(),
+            &mut run.joint,
+            &mut run.keyuse,
             RegistryInstanceId::from_raw(3),
-            &mut sink,
+            &mut run.sink,
             None,
         );
         assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
     }
-    assert_s1_equal(&joint, &twin);
-    assert_eq!(joint.calls(), 2, "both overlapping calls reduce once");
+    assert_s1_equal(&run.joint, &twin);
+    assert_eq!(run.joint.calls(), 2, "both overlapping calls reduce once");
 }
 
 /// G29 (N1b): ambiguous destroy widens uncertainty without inventing
@@ -438,59 +335,19 @@ fn key_operation_g29_unknown_scope_widens_without_inventing() {
     // destroying it, while the completed sign history stands.
     use crate::semantics_objects::Lifetime;
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
     let mut destroy = ShapedS1::shaped("C_DestroyObject", CkRv::GENERAL_ERROR.0, 0, 0);
     destroy.session = Some(8);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &destroy,
-    );
-    let projection = scene.model.project();
+    run.drive(&destroy);
+    let projection = run.scene.model.project();
     assert!(!projection.sessions.is_empty(), "sessions observed");
     assert!(
         projection.sessions.iter().all(|view| !view.scope_known),
@@ -510,7 +367,7 @@ fn key_operation_g29_unknown_scope_widens_without_inventing() {
             .all(|view| !matches!(view.lifetime, Lifetime::Destroyed)),
         "never synthesize destruction from failure"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -631,60 +488,20 @@ fn key_operation_g29_ambiguous_close_sweeps_retire_without_destroying() {
 
 #[test]
 fn key_operation_g29_ambiguous_destroy_widens_without_destroying() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let (started, completed) = (joint.started(), joint.completed());
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let (started, completed) = (run.joint.started(), run.joint.completed());
     let mut destroy = ShapedS1::shaped("C_DestroyObject", CkRv::GENERAL_ERROR.0, 0, 0);
     destroy.session = Some(8);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &destroy,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&destroy);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -703,7 +520,7 @@ fn key_operation_g29_ambiguous_destroy_widens_without_destroying() {
         "never synthesize destruction from failure (S3)"
     );
     assert_eq!(
-        (joint.started(), joint.completed()),
+        (run.joint.started(), run.joint.completed()),
         (started, completed),
         "S1 records the call without inventing an operation"
     );
@@ -715,79 +532,39 @@ fn key_operation_g29_ambiguous_destroy_widens_without_destroying() {
 /// its views retire uncertain (never destroyed).
 #[test]
 fn key_operation_g29_creator_close_vs_accessor_view() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Open both sessions first (S3 close needs opened sessions).
     for session in [7u64, 8u64] {
         let mut open = ShapedS1::shaped("C_OpenSession", CkRv::OK.0, 0, 0);
         open.session = Some(session);
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &open,
-        );
+        run.drive(&open);
     }
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    run.create_and_query(&RSA_2048_CELLS);
     // Creator use on session 7, accessor use of the same key on 8.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
     let mut accessor = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     accessor.session = Some(8);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &accessor,
-    );
-    assert_eq!(joint.started(), 2, "precondition: both machines live");
+    run.drive(&accessor);
+    assert_eq!(run.joint.started(), 2, "precondition: both machines live");
     let close = ShapedS1::shaped("C_CloseSession", CkRv::OK.0, 0, 0);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &close,
-    );
+    run.drive(&close);
     // S1: the creator session's machine cancels; the accessor's stays
     // live.
-    assert_eq!(joint.cancelled(), 1, "creator close cancels its machine");
-    assert!(joint.has_live_operations(), "accessor machine stays live");
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(
+        run.joint.cancelled(),
+        1,
+        "creator close cancels its machine"
+    );
+    assert!(
+        run.joint.has_live_operations(),
+        "accessor machine stays live"
+    );
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     // H9: the creator's proved use loses its join (session retired)
     // and its cancelled terminal routes to key_join_lost; the
     // accessor's use stays live on its own live session.

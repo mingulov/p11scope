@@ -1,4 +1,3 @@
-
 /// G11/H9-§3: positional key receipts bind operation transitions
 /// from the qualified positional join: colliding lifetimes qualify
 /// distinct keys, and Wrap binds two distinct roles in input order.
@@ -9,12 +8,7 @@ fn key_operation_key_roles_bind_transitions() {
     const WRAP_KEY: u64 = 0xA1A1_A1A1_A1A1_A1A1;
     const DATA_KEY: u64 = 0xA2A2_A2A2_A2A2_A2A2;
 
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Receipt detail rides the typed effects; aggregate buckets
     // retain the proved associations.
     fn start_receipts(sink: &[OperationEffect]) -> Vec<crate::semantics_edge::KeyReceipt> {
@@ -32,84 +26,31 @@ fn key_operation_key_roles_bind_transitions() {
     };
 
     // Lifetime 1: create, label, use, destroy.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &rsa_get(CREATED_KEY),
-    );
-    let (_, pos_init1) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0),
-    );
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&rsa_get(CREATED_KEY));
+    let (_, pos_init1) = run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    run.drive(&ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0));
     // Lifetime 2: the same handle word, a new qualified key.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &rsa_get(CREATED_KEY),
-    );
-    let (_, pos_init2) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&rsa_get(CREATED_KEY));
+    let (_, pos_init2) = run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
 
     assert!(pos_init1 < pos_init2);
     // The Started effects carry the bound receipts: distinct keys,
     // roles and H0 positions per lifetime.
-    let starts = start_receipts(&sink);
+    let starts = start_receipts(&run.sink);
     assert_eq!(starts.len(), 2, "two completed sign operations");
     assert_ne!(
         starts[0].key, starts[1].key,
@@ -120,7 +61,7 @@ fn key_operation_key_roles_bind_transitions() {
     assert_eq!(starts[0].position, pos_init1);
     assert_eq!(starts[1].position, pos_init2);
     // The proved associations aggregate per lifetime key.
-    let buckets: Vec<_> = keyuse.aggregates().iter().collect();
+    let buckets: Vec<_> = run.keyuse.aggregates().iter().collect();
     assert_eq!(buckets.len(), 2);
     assert_ne!(buckets[0].0.object, buckets[1].0.object);
     for (bucket, counters) in &buckets {
@@ -134,69 +75,35 @@ fn key_operation_key_roles_bind_transitions() {
         );
     }
     // Cross-check against the model's own qualified observations.
-    let objects = &scene.model.project().objects;
+    let objects = &run.scene.model.project().objects;
     assert_eq!(objects.len(), 2);
     assert_eq!(objects[0].lifetime, Lifetime::Destroyed);
     assert_eq!(objects[1].lifetime, Lifetime::Live);
     assert_eq!(objects[0].id.as_u64(), buckets[0].0.object);
     assert_eq!(objects[1].id.as_u64(), buckets[1].0.object);
-    assert_eq!(keyuse.evidence().unknown_key_rows, 0);
+    assert_eq!(run.keyuse.evidence().unknown_key_rows, 0);
 
     // Wrap dual-reference: two keys, two distinct roles, input order.
     let create_wrap = ShapedS1 {
         result: Some(WRAP_KEY),
         ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create_wrap,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &rsa_get(WRAP_KEY),
-    );
+    run.drive(&create_wrap);
+    run.drive(&rsa_get(WRAP_KEY));
     let create_data = ShapedS1 {
         result: Some(DATA_KEY),
         ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create_data,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &rsa_get(DATA_KEY),
-    );
+    run.drive(&create_data);
+    run.drive(&rsa_get(DATA_KEY));
     let wrap = ShapedS1 {
         input0: Some((WRAP_KEY, 1)),
         input1: Some((DATA_KEY, 1)),
         ..ShapedS1::shaped("C_WrapKey", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    let (_, pos_wrap) = drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &wrap,
-    );
-    let direct = sink
+    let (_, pos_wrap) = run.drive(&wrap);
+    let direct = run
+        .sink
         .iter()
         .filter_map(|effect| match effect {
             OperationEffect::DirectCompleted { key_receipts, .. } => Some(key_receipts.clone()),
@@ -214,11 +121,11 @@ fn key_operation_key_roles_bind_transitions() {
     assert_eq!(direct[1].position, pos_wrap);
     // The receipts name the two created keys in input order: the
     // join minted both positions, and each role aggregates.
-    let objects = &scene.model.project().objects;
+    let objects = &run.scene.model.project().objects;
     assert_eq!(objects.len(), 4);
     assert_eq!(direct[0].key, objects[2].id);
     assert_eq!(direct[1].key, objects[3].id);
-    let buckets: Vec<_> = keyuse.aggregates().iter().collect();
+    let buckets: Vec<_> = run.keyuse.aggregates().iter().collect();
     assert_eq!(buckets.len(), 4, "two signs plus two wrap roles");
     let wrapping = buckets
         .iter()
@@ -244,62 +151,44 @@ fn key_operation_key_roles_bind_transitions() {
 fn key_operation_partial_wrap_preserves_input_position() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     // Establish an RSA label so the proved secondary is usable.
     let get = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    run.drive(&get);
     // Wrap with input 0 unreadable and input 1 the proved key.
     let wrap = ShapedS1 {
         input0: Some((0, 2)),
         input1: Some((CREATED_KEY, 1)),
         ..ShapedS1::shaped("C_WrapKey", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    let (_, position) = prepare_call(&mut scene, &mut staging, &wrap);
-    let seal = scene.seal().expect("partial wrap quantum seals");
+    let (_, position) = run.prepare(&wrap);
+    let seal = run.scene.seal().expect("partial wrap quantum seals");
     assert_eq!(seal.prefix.settled().len(), 1);
     let receipts =
-        keyuse.receipts_for_call(&seal, &seal.prefix.settled()[0], &scene.model, position);
+        run.keyuse
+            .receipts_for_call(&seal, &seal.prefix.settled()[0], &run.scene.model, position);
     assert_eq!(receipts.len(), 1, "only input 1 proved");
     assert_eq!(
         receipts[0].input, 1,
         "position is the joined input, not reference order"
     );
     assert_eq!(receipts[0].role, KeyRole::WrappedKey);
-    let (outcome, _) = staging.apply_seal(
+    let (outcome, _) = run.staging.apply_seal(
         &seal,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let secondary = committed
         .key_operations
         .iter()
@@ -322,29 +211,18 @@ fn key_operation_partial_wrap_preserves_input_position() {
     assert_eq!(missing_primary.completed, 1);
 
     // Equal handles: both positions prove with distinct roles.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let wrap = ShapedS1 {
         input0: Some((CREATED_KEY, 1)),
         input1: Some((CREATED_KEY, 1)),
         ..ShapedS1::shaped("C_WrapKey", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    let (_, position) = prepare_call(&mut scene, &mut staging, &wrap);
-    let seal = scene.seal().expect("equal-handle wrap quantum seals");
+    let (_, position) = run.prepare(&wrap);
+    let seal = run.scene.seal().expect("equal-handle wrap quantum seals");
     let receipts =
-        keyuse.receipts_for_call(&seal, &seal.prefix.settled()[0], &scene.model, position);
+        run.keyuse
+            .receipts_for_call(&seal, &seal.prefix.settled()[0], &run.scene.model, position);
     assert_eq!(receipts.len(), 2);
     assert_eq!(receipts[0].input, 0);
     assert_eq!(receipts[0].role, KeyRole::WrappingKey);
@@ -661,73 +539,19 @@ fn key_operation_generated_generic_secret_key_rows_with_generic_label() {
 fn key_operation_first_observed_key_rows_with_unknown_metadata() {
     const FIND_A: u64 = 0xC1C1_C1C1_C1C1_C1C1;
     const FIND_B: u64 = 0xC2C2_C2C2_C2C2_C2C2;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_FindObjectsInit", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_Initialize", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped("C_FindObjectsInit", CkRv::OK.0, 0, 0));
     let mut find = ShapedS1::shaped("C_FindObjects", CkRv::OK.0, 0, 0);
     find.find_handles = Some((vec![FIND_A, FIND_B], false));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &find,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_FindObjectsFinal", CkRv::OK.0, 0, 0),
-    );
+    run.drive(&find);
+    run.drive(&ShapedS1::shaped("C_FindObjectsFinal", CkRv::OK.0, 0, 0));
     // Sign with the never-queried found key (the late-attach key).
     let mut sign_init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     sign_init.input0 = Some((FIND_B, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &sign_init,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
+    run.drive(&sign_init);
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
     // The sibling's type is established by an observed attribute
     // call, then it signs with its exact label.
     let mut get = ShapedS1 {
@@ -735,34 +559,13 @@ fn key_operation_first_observed_key_rows_with_unknown_metadata() {
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
     get.input0 = Some((FIND_A, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
+    run.drive(&get);
     let mut sign_init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     sign_init.input0 = Some((FIND_A, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &sign_init,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    assert_eq!((joint.started(), joint.completed()), (2, 2));
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&sign_init);
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    assert_eq!((run.joint.started(), run.joint.completed()), (2, 2));
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let unknown_row = committed
         .key_operations
         .iter()
@@ -819,36 +622,25 @@ fn key_operation_first_observed_key_rows_with_unknown_metadata() {
 fn key_operation_delayed_receipt_does_not_backfill_metadata() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     // The Init settles with no metadata established.
-    let (_, pos_init) = prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let earlier = scene.seal().expect("init quantum seals");
+    let (_, pos_init) = run.prepare(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let earlier = run.scene.seal().expect("init quantum seals");
     assert_eq!(earlier.prefix.settled().len(), 1);
-    let (outcome, _) = staging.apply_seal(
+    let (outcome, _) = run.staging.apply_seal(
         &earlier,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
@@ -857,22 +649,15 @@ fn key_operation_delayed_receipt_does_not_backfill_metadata() {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    let objects = &scene.model.project().objects;
+    run.drive(&get);
+    let objects = &run.scene.model.project().objects;
     assert_eq!(objects.len(), 1);
     assert!(objects[0].label.is_some(), "non-vacuous: the GET landed");
     // The delayed receipt for the earlier Init carries no label.
-    let receipts = keyuse.receipts_for_call(
+    let receipts = run.keyuse.receipts_for_call(
         &earlier,
         &earlier.prefix.settled()[0],
-        &scene.model,
+        &run.scene.model,
         pos_init,
     );
     assert_eq!(receipts.len(), 1);

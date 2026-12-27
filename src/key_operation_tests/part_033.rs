@@ -1,4 +1,3 @@
-
 /// One capable doom, then a use of the doomed key (`C_SignInit`) that
 /// executed BEFORE the post-fence re-find (`C_FindObjects`) of the same
 /// key, which mints the successor and reseeds the feed. `retire` runs
@@ -18,100 +17,92 @@ fn quarantine_end_preproof_use(retire: bool) -> (u32, bool, Vec<String>) {
     const OLD_SESSION: u64 = 7;
 
     let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(OLD_SESSION);
     create.result = Some(OLD_KEY);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
+    run.drive(&create);
     // Capable doom groundwork, then the moved seal-time cell voids.
     let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
-    let admitted = scene
+    let admitted = run
+        .scene
         .fixture
         .admit_session_function(SESSION, "C_GetAttributeValue");
-    scene.adapter.attest_key(&admitted).expect("call attests");
+    run.scene
+        .adapter
+        .attest_key(&admitted)
+        .expect("call attests");
     let outer = begin_bytes(9, 1, getattr, 0);
-    assert_eq!(scene.ingest(&outer), JournalDisposition::BeginAdmitted);
+    assert_eq!(run.scene.ingest(&outer), JournalDisposition::BeginAdmitted);
     assert_eq!(
-        scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0)),
+        run.scene
+            .ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0)),
         JournalDisposition::ReturnObserved
     );
     let abandon = abandon_bytes(9, 1, JOURNAL_REASON_SCOPE_LOST, (COOKIE, EXEC));
-    assert_eq!(scene.ingest(&abandon), JournalDisposition::AbandonStaged);
-    let failure = scene
+    assert_eq!(
+        run.scene.ingest(&abandon),
+        JournalDisposition::AbandonStaged
+    );
+    let failure = run
+        .scene
         .seal_with_fault_before(6, 7, 8)
         .expect_err("the moved cell voids");
     let fence = failure.fence.expect("a void fences");
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let _ = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
+    let _ = run.apply_failure(&failure);
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
     // The use executes first: it binds the dead key.
     let mut early = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     early.session = Some(OLD_SESSION);
     early.input0 = Some((OLD_KEY, 1));
-    let (early_admitted, _, early_proof) = ingest_and_attest(&mut scene, &early);
+    let (early_admitted, _, early_proof) = ingest_and_attest(&mut run.scene, &early);
     // Then the re-find proves the key again and mints the successor.
     let mut find = ShapedS1::shaped("C_FindObjects", CkRv::OK.0, 0, query_capture());
     find.session = Some(OLD_SESSION);
     find.find_handles = Some((vec![OLD_KEY], false));
-    let (find_admitted, _, fresh_proof) = ingest_and_attest(&mut scene, &find);
-    assert_ne!(fresh_proof, scene.proof, "the re-find mints the successor");
+    let (find_admitted, _, fresh_proof) = ingest_and_attest(&mut run.scene, &find);
+    assert_ne!(
+        fresh_proof, run.scene.proof,
+        "the re-find mints the successor"
+    );
     let grant = SessionBirthGrant::scripted(
         fresh_proof,
         BirthKind::AbsenceAppearance,
         fence,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let fresh = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence birth attests");
-    assert!(staging.reselect_joint(&fresh), "the fresh birth reseeds");
-    let predecessor = scene.adapter.predecessor_claimed(&early_proof);
+    let fresh = BootstrapReceipt::attest(&run.scene.adapter, &grant).expect("fence birth attests");
+    assert!(
+        run.staging.reselect_joint(&fresh),
+        "the fresh birth reseeds"
+    );
+    let predecessor = run.scene.adapter.predecessor_claimed(&early_proof);
     if retire && predecessor {
         // The use reduces as plain S1; it never stages on the feed.
-        scene
+        run.scene
             .adapter
             .retire_predecessor_original(&early_admitted, &early_proof);
     } else {
         // Without the rule the use stages on the successor's feed.
-        stage_admitted(&mut scene, &mut staging, &early_admitted);
+        stage_admitted(&mut run.scene, &mut run.staging, &early_admitted);
     }
-    stage_admitted(&mut scene, &mut staging, &find_admitted);
-    scene.install_closure();
-    let frontier = scene.adapter.consumed_frontier();
+    stage_admitted(&mut run.scene, &mut run.staging, &find_admitted);
+    run.scene.install_closure();
+    let frontier = run.scene.adapter.consumed_frontier();
     let audit = JournalAuditReceipt::scripted(
         8,
         8,
         None,
         0,
-        H3DispositionEvidence::scripted_clean(scene.fixture.h0_allocated_below() - 1),
-        scene.fixture.attachment().generation(),
+        H3DispositionEvidence::scripted_clean(run.scene.fixture.h0_allocated_below() - 1),
+        run.scene.fixture.attachment().generation(),
     );
     let mut outcomes = Vec::new();
     for _ in 0..2 {
         let evidence = SessionBirthEvidence::scripted_for_receipt(&fresh);
         let mut births = ScriptedBirthSource::once(evidence);
-        match scene.adapter.seal(
-            &mut scene.model,
+        match run.scene.adapter.seal(
+            &mut run.scene.model,
             &audit,
             &fresh,
             frontier,
@@ -119,14 +110,14 @@ fn quarantine_end_preproof_use(retire: bool) -> (u32, bool, Vec<String>) {
             &SteadyFaultCell(8),
         ) {
             Ok(success) => {
-                let (outcome, refused) = staging.apply_seal(
+                let (outcome, refused) = run.staging.apply_seal(
                     &success,
-                    &scene.model,
-                    scene.adapter.ledger_mut(),
-                    &mut joint,
-                    &mut keyuse,
+                    &run.scene.model,
+                    run.scene.adapter.ledger_mut(),
+                    &mut run.joint,
+                    &mut run.keyuse,
                     instance,
-                    &mut sink,
+                    &mut run.sink,
                     None,
                 );
                 outcomes.push(format!("{outcome:?}/{refused}"));
@@ -170,54 +161,26 @@ fn key_operation_quarantine_end_preproof_use_stays_with_predecessor() {
 /// its pre-void count, never joined by handle number.
 #[test]
 fn key_operation_quarantine_end_handle_reuse_binds_fresh_row() {
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::key_operation_projection::producer::commit;
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
 
     const OLD_KEY: u64 = 0xA1A1_A1A1_A1A1_A1A1;
     const OLD_SESSION: u64 = 7;
 
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
 
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(OLD_SESSION);
     create.result = Some(OLD_KEY);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
+    run.drive(&create);
     let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     init.session = Some(OLD_SESSION);
     init.input0 = Some((OLD_KEY, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &init,
-    );
+    run.drive(&init);
     let mut sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign.session = Some(OLD_SESSION);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &sign,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&sign);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let old_object = committed
         .key_operations
         .iter()
@@ -226,32 +189,27 @@ fn key_operation_quarantine_end_handle_reuse_binds_fresh_row() {
         .object;
 
     let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
-    let admitted = scene
+    let admitted = run
+        .scene
         .fixture
         .admit_session_function(SESSION, "C_GetAttributeValue");
-    scene.adapter.attest_key(&admitted).expect("call attests");
+    run.scene
+        .adapter
+        .attest_key(&admitted)
+        .expect("call attests");
     let outer = begin_bytes(9, 1, getattr, 0);
-    scene.ingest(&outer);
-    scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&outer);
+    run.scene
+        .ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
     let abandon = abandon_bytes(9, 1, JOURNAL_REASON_SCOPE_LOST, (COOKIE, EXEC));
-    scene.ingest(&abandon);
-    let failure = scene
+    run.scene.ingest(&abandon);
+    let failure = run
+        .scene
         .seal_with_fault_before(6, 7, 8)
         .expect_err("the moved cell voids");
     assert_eq!(failure.gap, JournalGap::FaultChanged);
     let fence = failure.fence.expect("a void fences");
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -265,56 +223,59 @@ fn key_operation_quarantine_end_handle_reuse_binds_fresh_row() {
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(OLD_SESSION);
     create.result = Some(OLD_KEY);
-    let (create_admitted, _, fresh_proof) = ingest_and_attest(&mut scene, &create);
+    let (create_admitted, _, fresh_proof) = ingest_and_attest(&mut run.scene, &create);
     assert_ne!(
-        fresh_proof, scene.proof,
+        fresh_proof, run.scene.proof,
         "the re-creation mints a fresh incarnation"
     );
     let grant = SessionBirthGrant::scripted(
         fresh_proof,
         BirthKind::AbsenceAppearance,
         fence,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let fresh = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence birth attests");
-    assert!(staging.reselect_joint(&fresh), "the fresh birth reseeds");
-    stage_admitted(&mut scene, &mut staging, &create_admitted);
+    let fresh = BootstrapReceipt::attest(&run.scene.adapter, &grant).expect("fence birth attests");
+    assert!(
+        run.staging.reselect_joint(&fresh),
+        "the fresh birth reseeds"
+    );
+    stage_admitted(&mut run.scene, &mut run.staging, &create_admitted);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &create,
         &fresh,
     );
     let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     init.session = Some(OLD_SESSION);
     init.input0 = Some((OLD_KEY, 1));
-    prepare_call(&mut scene, &mut staging, &init);
+    run.prepare(&init);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &init,
         &fresh,
     );
     let mut sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign.session = Some(OLD_SESSION);
-    prepare_call(&mut scene, &mut staging, &sign);
+    run.prepare(&sign);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &sign,
         &fresh,
     );
 
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let sign_rows: Vec<_> = committed
         .key_operations
         .iter()
@@ -349,54 +310,26 @@ fn key_operation_quarantine_end_handle_reuse_binds_fresh_row() {
 /// the fence by handle number.
 #[test]
 fn key_operation_quarantine_end_session_reuse_binds_fresh_rows() {
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::key_operation_projection::producer::commit;
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
 
     const OLD_KEY: u64 = 0xA1A1_A1A1_A1A1_A1A1;
     const OLD_SESSION: u64 = 7;
 
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
 
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(OLD_SESSION);
     create.result = Some(OLD_KEY);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
+    run.drive(&create);
     let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     init.session = Some(OLD_SESSION);
     init.input0 = Some((OLD_KEY, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &init,
-    );
+    run.drive(&init);
     let mut sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign.session = Some(OLD_SESSION);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &sign,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&sign);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let old_object = committed
         .key_operations
         .iter()
@@ -405,32 +338,27 @@ fn key_operation_quarantine_end_session_reuse_binds_fresh_rows() {
         .object;
 
     let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
-    let admitted = scene
+    let admitted = run
+        .scene
         .fixture
         .admit_session_function(SESSION, "C_GetAttributeValue");
-    scene.adapter.attest_key(&admitted).expect("call attests");
+    run.scene
+        .adapter
+        .attest_key(&admitted)
+        .expect("call attests");
     let outer = begin_bytes(9, 1, getattr, 0);
-    scene.ingest(&outer);
-    scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&outer);
+    run.scene
+        .ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
     let abandon = abandon_bytes(9, 1, JOURNAL_REASON_SCOPE_LOST, (COOKIE, EXEC));
-    scene.ingest(&abandon);
-    let failure = scene
+    run.scene.ingest(&abandon);
+    let failure = run
+        .scene
         .seal_with_fault_before(6, 7, 8)
         .expect_err("the moved cell voids");
     assert_eq!(failure.gap, JournalGap::FaultChanged);
     let fence = failure.fence.expect("a void fences");
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -445,51 +373,54 @@ fn key_operation_quarantine_end_session_reuse_binds_fresh_rows() {
     let mut find = ShapedS1::shaped("C_FindObjects", CkRv::OK.0, 0, query_capture());
     find.session = Some(OLD_SESSION);
     find.find_handles = Some((vec![OLD_KEY], false));
-    let (find_admitted, _, fresh_proof) = ingest_and_attest(&mut scene, &find);
+    let (find_admitted, _, fresh_proof) = ingest_and_attest(&mut run.scene, &find);
     assert_ne!(
-        fresh_proof, scene.proof,
+        fresh_proof, run.scene.proof,
         "the re-find mints a fresh incarnation"
     );
     let grant = SessionBirthGrant::scripted(
         fresh_proof,
         BirthKind::AbsenceAppearance,
         fence,
-        scene.fixture.attachment().generation(),
+        run.scene.fixture.attachment().generation(),
     );
-    let fresh = BootstrapReceipt::attest(&scene.adapter, &grant).expect("fence birth attests");
-    assert!(staging.reselect_joint(&fresh), "the fresh birth reseeds");
-    stage_admitted(&mut scene, &mut staging, &find_admitted);
+    let fresh = BootstrapReceipt::attest(&run.scene.adapter, &grant).expect("fence birth attests");
+    assert!(
+        run.staging.reselect_joint(&fresh),
+        "the fresh birth reseeds"
+    );
+    stage_admitted(&mut run.scene, &mut run.staging, &find_admitted);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &find,
         &fresh,
     );
     let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     init.session = Some(OLD_SESSION);
     init.input0 = Some((OLD_KEY, 1));
-    prepare_call(&mut scene, &mut staging, &init);
+    run.prepare(&init);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &init,
         &fresh,
     );
     let mut sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign.session = Some(OLD_SESSION);
-    prepare_call(&mut scene, &mut staging, &sign);
+    run.prepare(&sign);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &sign,
         &fresh,
     );
@@ -498,56 +429,56 @@ fn key_operation_quarantine_end_session_reuse_binds_fresh_rows() {
     // it binds yet another fresh row.
     let mut logout = ShapedS1::shaped("C_Logout", CkRv::OK.0, 0, 0);
     logout.session = Some(OLD_SESSION);
-    prepare_call(&mut scene, &mut staging, &logout);
+    run.prepare(&logout);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &logout,
         &fresh,
     );
     let mut find = ShapedS1::shaped("C_FindObjects", CkRv::OK.0, 0, query_capture());
     find.session = Some(OLD_SESSION);
     find.find_handles = Some((vec![OLD_KEY], false));
-    prepare_call(&mut scene, &mut staging, &find);
+    run.prepare(&find);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &find,
         &fresh,
     );
     let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     init.session = Some(OLD_SESSION);
     init.input0 = Some((OLD_KEY, 1));
-    prepare_call(&mut scene, &mut staging, &init);
+    run.prepare(&init);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &init,
         &fresh,
     );
     let mut sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign.session = Some(OLD_SESSION);
-    prepare_call(&mut scene, &mut staging, &sign);
+    run.prepare(&sign);
     seal_reentered(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &sign,
         &fresh,
     );
 
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let sign_rows: Vec<_> = committed
         .key_operations
         .iter()
@@ -580,80 +511,47 @@ fn key_operation_quarantine_end_session_reuse_binds_fresh_rows() {
 /// unknown-key rows with the void gap named.
 #[test]
 fn key_operation_quarantine_end_without_refind_stays_unknown() {
-    use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
     use crate::key_operation_projection::producer::commit;
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
 
     const OLD_KEY: u64 = 0xA1A1_A1A1_A1A1_A1A1;
     const OLD_SESSION: u64 = 7;
 
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
 
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.session = Some(OLD_SESSION);
     create.result = Some(OLD_KEY);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
+    run.drive(&create);
     let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     init.session = Some(OLD_SESSION);
     init.input0 = Some((OLD_KEY, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &init,
-    );
+    run.drive(&init);
     let mut sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     sign.session = Some(OLD_SESSION);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &sign,
-    );
+    run.drive(&sign);
 
     let getattr = crate::kinds::function_id("C_GetAttributeValue").unwrap();
-    let admitted = scene
+    let admitted = run
+        .scene
         .fixture
         .admit_session_function(SESSION, "C_GetAttributeValue");
-    scene.adapter.attest_key(&admitted).expect("call attests");
+    run.scene
+        .adapter
+        .attest_key(&admitted)
+        .expect("call attests");
     let outer = begin_bytes(9, 1, getattr, 0);
-    scene.ingest(&outer);
-    scene.ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
+    run.scene.ingest(&outer);
+    run.scene
+        .ingest_ordinary(ordinary_for(&outer, CkRv::SESSION_HANDLE_INVALID.0));
     let abandon = abandon_bytes(9, 1, JOURNAL_REASON_SCOPE_LOST, (COOKIE, EXEC));
-    scene.ingest(&abandon);
-    let failure = scene
+    run.scene.ingest(&abandon);
+    let failure = run
+        .scene
         .seal_with_fault_before(6, 7, 8)
         .expect_err("the moved cell voids");
     assert_eq!(failure.gap, JournalGap::FaultChanged);
-    let mut clean = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut clean,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -662,19 +560,27 @@ fn key_operation_quarantine_end_without_refind_stays_unknown() {
         ),
         "the void ends the segment: {outcome:?}"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
 
     // Steady post-void Signs: no mint, no reseed.
     for _ in 0..2 {
         let mut init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
         init.session = Some(OLD_SESSION);
         init.input0 = Some((OLD_KEY, 1));
-        let admitted = admit_call_input(&mut scene, &init);
-        let bound = scene.adapter.attest_key(&admitted).expect("call attests");
-        assert_eq!(bound, scene.proof, "steady Signs rebind the dead key");
+        let admitted = admit_call_input(&mut run.scene, &init);
+        let bound = run
+            .scene
+            .adapter
+            .attest_key(&admitted)
+            .expect("call attests");
+        assert_eq!(bound, run.scene.proof, "steady Signs rebind the dead key");
     }
-    assert_eq!(staging.mode(), FeedMode::S1Only, "no reseed without proof");
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    assert_eq!(
+        run.staging.mode(),
+        FeedMode::S1Only,
+        "no reseed without proof"
+    );
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let sign_rows: Vec<_> = committed
         .key_operations
         .iter()
@@ -693,37 +599,10 @@ fn key_operation_quarantine_end_without_refind_stays_unknown() {
 /// at the fence starts a new Joint segment. Only a new birth recovers.
 #[test]
 fn key_operation_reseed_after_fenced_fault_change_succeeds() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::FaultChanged,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::FaultChanged);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -731,18 +610,16 @@ fn key_operation_reseed_after_fenced_fault_change_succeeds() {
         ),
         "fault change disposes: {outcome:?}"
     );
-    assert!(!staging.resume_joint(), "a faulted segment never resumes");
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
     assert!(
-        staging.reselect_joint(&fresh),
+        !run.staging.resume_joint(),
+        "a faulted segment never resumes"
+    );
+    let fresh = reattached_receipt(&run.bootstrap, 1);
+    assert!(
+        run.staging.reselect_joint(&fresh),
         "a fresh birth at the fence reseeds the faulted feed"
     );
-    assert_eq!(staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
 }
 
 /// A fenced fallback reseeds as well: the ingest-break void replays staged
@@ -750,37 +627,10 @@ fn key_operation_reseed_after_fenced_fault_change_succeeds() {
 /// fence resumes Joint with the replay still counted.
 #[test]
 fn key_operation_reseed_after_fenced_ingest_break_succeeds() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::IngestBreakLoss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::IngestBreakLoss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -788,17 +638,12 @@ fn key_operation_reseed_after_fenced_ingest_break_succeeds() {
         ),
         "the ingest break replays: {outcome:?}"
     );
-    assert!(!staging.resume_joint(), "below the fence never resumes");
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    assert!(!run.staging.resume_joint(), "below the fence never resumes");
+    let fresh = reattached_receipt(&run.bootstrap, 1);
     assert!(
-        staging.reselect_joint(&fresh),
+        run.staging.reselect_joint(&fresh),
         "a fresh receipt at the fence reseeds the fallen-back feed"
     );
-    assert_eq!(staging.mode(), FeedMode::Joint);
-    assert_eq!(staging.fallback_replayed(), 1);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.fallback_replayed(), 1);
 }

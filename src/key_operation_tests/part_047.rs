@@ -1,4 +1,3 @@
-
 /// A later same-family mechanism rechecks its qualifier: a Montgomery
 /// key used with ECDH1 then ECMQV conflicts on the second completion,
 /// in both orders, while a typeless key stays inferred.
@@ -74,53 +73,25 @@ fn keymeta_same_family_rechecks_later_mechanism() {
 /// rows unknown yet conflicts with an ECDSA completion.
 #[test]
 fn keymeta_type_only_checks_family() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let query = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &query,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, 0x1041, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
+    run.drive(&query);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        0x1041,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
     let committed = crate::key_operation_projection::producer::commit(
         1,
-        &[&staging],
-        &scene.model.project(),
-        &keyuse,
+        &[&run.staging],
+        &run.scene.model.project(),
+        &run.keyuse,
     );
     let object = committed.objects.first().expect("one created object");
     assert_eq!(object.established.class.status, "value");
@@ -598,16 +569,15 @@ fn keymeta_gap_keeps_blank_inferred_blocks_on_the_row() {
     let start = init("C_SignInit", 7, RSA_PKCS, 50);
     let origin = EffectOrigin::from(&start);
     let before = sink.len();
-    edge
-        .observe_joint_with_resources(
-            &start,
-            &origin,
-            &[receipt],
-            &crate::keymeta::CompletionEvidence::NONE,
-            false,
-            &mut sink,
-        )
-        .expect("joint replay");
+    edge.observe_joint_with_resources(
+        &start,
+        &origin,
+        &[receipt],
+        &crate::keymeta::CompletionEvidence::NONE,
+        false,
+        &mut sink,
+    )
+    .expect("joint replay");
     assert_eq!(sink.len(), before + 1, "the sign starts");
     for effect in &sink[before..] {
         keyuse.observe_effect_from_stage(instance, effect, Some(&mut ledger), None, None);
@@ -767,10 +737,7 @@ fn unknown_rows_keep_by_number_mechanism_counts() {
     );
     let section = crate::key_operation_projection::object_observations_json(&committed);
     assert_eq!(section["version"], 9);
-    let mut want: Vec<String> = UNKNOWN_ROW_KEYS
-        .iter()
-        .map(|key| key.to_string())
-        .collect();
+    let mut want: Vec<String> = UNKNOWN_ROW_KEYS.iter().map(|key| key.to_string()).collect();
     want.sort();
     let mut want_mech: Vec<String> = UNKNOWN_MECH_ROW_KEYS
         .iter()

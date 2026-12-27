@@ -1,29 +1,16 @@
-
 /// Item 4: decapsulation mints its output object with the
 /// decapsulate creation family (mirror of item 3).
 #[test]
 fn key_operation_kem_decapsulate_mints_output_object() {
     use crate::semantics_objects::ObjectEffect;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture()),
     );
     let created: Vec<_> = success
@@ -37,10 +24,10 @@ fn key_operation_kem_decapsulate_mints_output_object() {
         .collect();
     assert_eq!(created.len(), 1, "one output object minted");
     assert_eq!(created[0].0, 0, "slot 0 only; no pair sibling");
-    for receipt in direct_receipts(&sink) {
+    for receipt in direct_receipts(&run.sink) {
         assert_eq!(receipt.input, 0, "output carries no role");
     }
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let output_row = committed
         .objects
         .iter()
@@ -48,40 +35,28 @@ fn key_operation_kem_decapsulate_mints_output_object() {
         .expect("decapsulate creation family published");
     assert_eq!(output_row.origin, "created");
     // Collision refusal mirrors encapsulation.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let before = scene.model.project().objects.len();
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let before = run.scene.model.project().objects.len();
     let collision = ShapedS1 {
         kem_result: Some((CREATED_KEY, 1)),
         ..ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture())
     };
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &collision,
     );
     assert_eq!(referenced_effects(&success).len(), 1, "input use stands");
     assert_eq!(
-        scene.model.project().objects.len(),
+        run.scene.model.project().objects.len(),
         before,
         "collision creates no output object"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         committed
             .gaps
@@ -756,33 +731,21 @@ fn key_operation_kem_query_corner_refuses_use_and_output() {
         }
     }
     // Healthy twin: the non-null owned call uses and creates.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let s1_before = (joint.started(), joint.completed());
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let s1_before = (run.joint.started(), run.joint.completed());
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture()),
     );
     assert_eq!(referenced_effects(&success).len(), 1);
-    assert_eq!(scene.model.project().objects.len(), 2);
+    assert_eq!(run.scene.model.project().objects.len(), 2);
     assert_eq!(
-        (joint.started(), joint.completed()),
+        (run.joint.started(), run.joint.completed()),
         (s1_before.0 + 1, s1_before.1 + 1),
         "S1 completes the healthy call"
     );

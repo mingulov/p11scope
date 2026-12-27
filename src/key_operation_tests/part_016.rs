@@ -1,4 +1,3 @@
-
 /// Item 12 (model leg): hostile result cells mint nothing. Null,
 /// zero and unreadable cells (and a half-open tail) create no
 /// output while the proved input use stands.
@@ -102,20 +101,8 @@ fn key_operation_kem_t0_rejects_templated_begin() {
 /// return-spy test).
 #[test]
 fn key_operation_kem_single_result_is_never_a_pair() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     // Two sequential encapsulations with distinct outputs: each
     // mints; neither completion sees a pair sibling.
     const SECOND_KEY: u64 = 0xD0D0_D0D0_D0D0_D0D0;
@@ -125,15 +112,15 @@ fn key_operation_kem_single_result_is_never_a_pair() {
             ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
         };
         drive_kem_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
+            &mut run.scene,
+            &mut run.staging,
+            &mut run.joint,
+            &mut run.keyuse,
+            &mut run.sink,
             &kem,
         );
     }
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let minted = committed
         .objects
         .iter()
@@ -148,7 +135,7 @@ fn key_operation_kem_single_result_is_never_a_pair() {
         "no pair rule fires with slot 1 absent"
     );
     // One receipt per call, each bound to its own input.
-    assert_eq!(direct_receipts(&sink).len(), 2);
+    assert_eq!(direct_receipts(&run.sink).len(), 2);
 }
 
 /// Item 17: retirement. A KEM input retired between the call's
@@ -311,35 +298,16 @@ fn key_operation_kem_stale_input_is_never_replaced() {
 #[test]
 fn key_operation_kem_retired_input_stays_unavailable() {
     use crate::semantics_objects::ObjectEffect;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0),
-    );
-    let retired_id = scene.model.project().objects[0].id;
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1::shaped("C_DestroyObject", CkRv::OK.0, 0, 0));
+    let retired_id = run.scene.model.project().objects[0].id;
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture()),
     );
     // The join targets a fresh first-observed view, never the
@@ -360,7 +328,7 @@ fn key_operation_kem_retired_input_stays_unavailable() {
         }
         other => panic!("expected Referenced, got {other:?}"),
     }
-    let views = scene.model.project().objects;
+    let views = run.scene.model.project().objects;
     let retired = views
         .iter()
         .find(|view| view.id == retired_id)
@@ -374,9 +342,9 @@ fn key_operation_kem_retired_input_stays_unavailable() {
     );
     assert_eq!(retired.references, 0);
     assert_eq!(retired.key_uses, 0);
-    let receipts = direct_receipts(&sink);
+    let receipts = direct_receipts(&run.sink);
     assert_eq!(receipts.len(), 1);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     // DEMO-4: the fresh first-observed input rows per-key under the
     // `unknown` metadata label (never the retired object); nothing
     // lands in the capture-wide metadata_unknown bucket.
@@ -404,29 +372,17 @@ fn key_operation_kem_later_use_qualifies_forward_only() {
     // First use partitions unknown; a later GET establishes AES
     // metadata; the second use proves a row. The first summary is
     // never rewritten.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture()),
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(unknown_metadata_rows(&committed), vec![("encapsulate", 1)]);
     assert!(committed.unknown_key_operations.is_empty());
     // Establish AES metadata on the KEM *input* (the created key):
@@ -435,23 +391,16 @@ fn key_operation_kem_later_use_qualifies_forward_only() {
         getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1Fu16), (4u8, 1u8, 32u16)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &aes,
-    );
+    run.drive(&aes);
     drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture()),
     );
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     // The earlier unknown-metadata row stands untouched (no
     // backfill); the later qualified use proves its own labelled row.
     assert_eq!(unknown_metadata_rows(&committed), vec![("encapsulate", 1)]);

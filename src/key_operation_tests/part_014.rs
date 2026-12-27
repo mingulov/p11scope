@@ -1,4 +1,3 @@
-
 // ==================== 6.07c: KEM roles, creation, guards ====================
 //
 // Corrected-contract battery (§10 items 1-20 as replaced by the
@@ -115,30 +114,12 @@ fn unknown_metadata_rows(
 #[test]
 fn key_operation_kem_encapsulate_binds_input_role() {
     use crate::semantics_objects::ObjectEffect;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &kem_mlkem_get(CREATED_KEY),
-    );
-    let key = scene.model.project().objects[0].id;
-    let flags = scene
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&kem_mlkem_get(CREATED_KEY));
+    let key = run.scene.model.project().objects[0].id;
+    let flags = run
+        .scene
         .model
         .key_metadata_flags(key)
         .expect("key view exists");
@@ -154,11 +135,11 @@ fn key_operation_kem_encapsulate_binds_input_role() {
         "the GET established the PQC key type"
     );
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture()),
     );
     let referenced = referenced_effects(&success);
@@ -178,11 +159,11 @@ fn key_operation_kem_encapsulate_binds_input_role() {
         }
         other => panic!("expected Referenced, got {other:?}"),
     }
-    let receipts = direct_receipts(&sink);
+    let receipts = direct_receipts(&run.sink);
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].role, KeyRole::EncapsulationKey);
     assert_eq!(receipts[0].input, 0);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         unknown_metadata_rows(&committed),
         vec![("encapsulate", 1)],
@@ -310,47 +291,28 @@ fn key_operation_kem_encapsulate_unproved_twins() {
 fn key_operation_kem_conflict_and_attribution_twins() {
     // Conflicting Class across two GETs: the bound encapsulation
     // receipt partitions metadata_conflicting.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     for value in [3u16, 4u16] {
         let get = ShapedS1 {
             getattr_cells: vec![(1u8, 1u8, value)],
             ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
         };
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut joint,
-            &mut keyuse,
-            &mut sink,
-            &get,
-        );
+        run.drive(&get);
     }
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture()),
     );
     assert_eq!(referenced_effects(&success).len(), 1);
-    let receipts = direct_receipts(&sink);
+    let receipts = direct_receipts(&run.sink);
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].role, KeyRole::EncapsulationKey);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(committed.key_operations.is_empty());
     let unknown: Vec<_> = committed
         .unknown_key_operations
@@ -423,7 +385,13 @@ fn key_operation_kem_conflict_and_attribution_twins() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
     for effect in &rebuilt {
-        fresh_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+        fresh_keyuse.observe_effect_from_stage(
+            instance,
+            effect,
+            Some(&mut assoc_ledger),
+            None,
+            None,
+        );
     }
     let tiny_keyuse = fresh_keyuse;
     let committed = commit(2, &[&tiny_staging], &tiny.model.project(), &tiny_keyuse);
@@ -566,7 +534,13 @@ fn key_operation_kem_supported_label_attribution_twins() {
         let instance =
             crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
         for effect in &rebuilt {
-            fresh_keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+            fresh_keyuse.observe_effect_from_stage(
+                instance,
+                effect,
+                Some(&mut assoc_ledger),
+                None,
+                None,
+            );
         }
         let committed = commit(2, &[&staging], &scene.model.project(), &fresh_keyuse);
         assert!(
@@ -587,34 +561,15 @@ fn key_operation_kem_supported_label_attribution_twins() {
 #[test]
 fn key_operation_kem_decapsulate_binds_input_role() {
     use crate::semantics_objects::ObjectEffect;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &kem_mlkem_get(CREATED_KEY),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&kem_mlkem_get(CREATED_KEY));
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_DecapsulateKey", CkRv::OK.0, 0x17, kem_decap_capture()),
     );
     let referenced = referenced_effects(&success);
@@ -632,11 +587,11 @@ fn key_operation_kem_decapsulate_binds_input_role() {
         }
         other => panic!("expected Referenced, got {other:?}"),
     }
-    let receipts = direct_receipts(&sink);
+    let receipts = direct_receipts(&run.sink);
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].role, KeyRole::DecapsulationKey);
     assert_eq!(receipts[0].input, 0);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         unknown_metadata_rows(&committed),
         vec![("decapsulate", 1)],
@@ -664,26 +619,14 @@ fn key_operation_kem_decapsulate_binds_input_role() {
 #[test]
 fn key_operation_kem_encapsulate_mints_output_object() {
     use crate::semantics_objects::ObjectEffect;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture()),
     );
     let created: Vec<_> = success
@@ -698,10 +641,10 @@ fn key_operation_kem_encapsulate_mints_output_object() {
     assert_eq!(created.len(), 1, "one output object minted");
     assert_eq!(created[0].0, 0, "slot 0 only; no pair sibling");
     // No receipt names the output: receipts carry input ordinals only.
-    for receipt in direct_receipts(&sink) {
+    for receipt in direct_receipts(&run.sink) {
         assert_eq!(receipt.input, 0, "output carries no role");
     }
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let output_row = committed
         .objects
         .iter()
@@ -711,7 +654,8 @@ fn key_operation_kem_encapsulate_mints_output_object() {
     assert_eq!(output_row.successful_key_references, 0);
     // Exactly one terminal for the call: the input use and the
     // creation share one DirectCompleted, never two operations.
-    let directs = sink
+    let directs = run
+        .sink
         .iter()
         .filter(|effect| {
             matches!(
@@ -733,47 +677,28 @@ fn key_operation_kem_encapsulate_output_twins() {
     // with HandleReuse and the output mints fresh (ordinary reuse,
     // not the input==output collision).
     const OTHER_KEY: u64 = 0xC0C0_C0C0_C0C0_C0C0;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let other = ShapedS1 {
         result: Some(OTHER_KEY),
         ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &other,
-    );
-    assert_eq!(scene.model.project().objects.len(), 2);
+    run.drive(&other);
+    assert_eq!(run.scene.model.project().objects.len(), 2);
     let reuse = ShapedS1 {
         kem_result: Some((OTHER_KEY, 1)),
         ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
     };
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &reuse,
     );
     assert_eq!(referenced_effects(&success).len(), 1, "input use stands");
-    let views = scene.model.project().objects;
+    let views = run.scene.model.project().objects;
     assert_eq!(views.len(), 3, "retired view kept plus the fresh mint");
     let retired = views
         .iter()
@@ -787,7 +712,7 @@ fn key_operation_kem_encapsulate_output_twins() {
         })
         .count();
     assert_eq!(retired, 1, "the unrelated prior view retired by reuse");
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         committed
             .objects
@@ -797,40 +722,28 @@ fn key_operation_kem_encapsulate_output_twins() {
     );
     // Collision: result word equals this call's input word. No output
     // object is created, no identities merge, the input use stands.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let before = scene.model.project().objects.len();
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let before = run.scene.model.project().objects.len();
     let collision = ShapedS1 {
         kem_result: Some((CREATED_KEY, 1)),
         ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
     };
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &collision,
     );
     assert_eq!(referenced_effects(&success).len(), 1, "input use stands");
     assert_eq!(
-        scene.model.project().objects.len(),
+        run.scene.model.project().objects.len(),
         before,
         "collision creates no output object"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         !committed
             .objects
@@ -846,41 +759,29 @@ fn key_operation_kem_encapsulate_output_twins() {
         "the collision names its gap"
     );
     // The input binding still names its original view: no merge.
-    assert_eq!(scene.model.project().objects.len(), before);
+    assert_eq!(run.scene.model.project().objects.len(), before);
     // Unavailable output preserves the independently proved input:
     // the receipt binds and the unknown summary lands while the
     // output side reports unreadable.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let lost = ShapedS1 {
         kem_result: Some((0, 2)),
         ..ShapedS1::shaped("C_EncapsulateKey", CkRv::OK.0, 0x17, kem_encap_capture())
     };
     let (_, _, success) = drive_kem_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
+        &mut run.scene,
+        &mut run.staging,
+        &mut run.joint,
+        &mut run.keyuse,
+        &mut run.sink,
         &lost,
     );
     assert_eq!(referenced_effects(&success).len(), 1, "input use stands");
-    let receipts = direct_receipts(&sink);
+    let receipts = direct_receipts(&run.sink);
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].role, KeyRole::EncapsulationKey);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert!(
         !committed
             .objects

@@ -1,4 +1,3 @@
-
 /// End to end (keymeta Tasks 2+3): real SoftHSM RSA signature
 /// lengths flow from BPF-shaped 648-byte END wire records through
 /// the seal into size inference and JSON output. The (mechanism,
@@ -11,7 +10,9 @@
 /// the lane.
 #[test]
 fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
-    use crate::key_operation_projection::{KeyAggRow, ObjectObservations, ObsStatus, inferred_size_json, key_row_json};
+    use crate::key_operation_projection::{
+        KeyAggRow, ObjectObservations, ObsStatus, inferred_size_json, key_row_json,
+    };
     let missing = ledger_prerequisites();
     if !missing.is_empty() {
         eprintln!(
@@ -35,13 +36,8 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
     );
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    assert!(keyuse.key_sizes_enabled(), "sizes ride flag-on");
+    let mut run = JointRun::new();
+    assert!(run.keyuse.key_sizes_enabled(), "sizes ride flag-on");
     // One Init per terminal: each C_Sign completes its own machine,
     // so every observed length attributes (a bare repeat Sign would
     // orphan for lack of an open machine).
@@ -59,8 +55,8 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
         });
     }
     for call in &calls {
-        prepare_call(&mut scene, &mut staging, call);
-        let success = scene.seal().expect("quantum seals");
+        run.prepare(call);
+        let success = run.scene.seal().expect("quantum seals");
         assert_eq!(success.prefix.settled().len(), 1, "{}", call.name);
         match call.length_value {
             Some(value) => assert_eq!(
@@ -76,14 +72,14 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
                 call.name
             ),
         }
-        let (outcome, refused) = staging.apply_seal(
+        let (outcome, refused) = run.staging.apply_seal(
             &success,
-            &scene.model,
-            scene.adapter.ledger_mut(),
-            &mut joint,
-            &mut keyuse,
+            &run.scene.model,
+            run.scene.adapter.ledger_mut(),
+            &mut run.joint,
+            &mut run.keyuse,
             instance,
-            &mut sink,
+            &mut run.sink,
             None,
         );
         assert_eq!(
@@ -94,10 +90,10 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
         );
         assert_eq!(refused, 0, "no bound refusal in the quantum");
     }
-    let inferred = keyuse.inferred_map();
+    let inferred = run.keyuse.inferred_map();
     assert_eq!(inferred.len(), 1, "one sign bucket infers: {inferred:?}");
     let (bucket, keys) = inferred.iter().next().expect("one bucket");
-    let objects = scene.model.project().objects;
+    let objects = run.scene.model.project().objects;
     assert_eq!(objects.len(), 1, "one operation key: {objects:?}");
     assert_eq!(
         bucket.object,
@@ -140,7 +136,8 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
         }),
         "the section renders the inferred size"
     );
-    let counters = keyuse
+    let counters = run
+        .keyuse
         .aggregates()
         .get(bucket)
         .expect("the sign bucket aggregates");
@@ -182,7 +179,9 @@ fn keymeta_softhsm_sign_lengths_flow_from_wire_to_json() {
 /// constant.
 #[test]
 fn key_operation_schema_pins_inferred_keys() {
-    use crate::key_operation_projection::contract::{INFERRED_FAMILY_KEYS, INFERRED_SIZE_KEYS, KEY_ROW_KEYS};
+    use crate::key_operation_projection::contract::{
+        INFERRED_FAMILY_KEYS, INFERRED_SIZE_KEYS, KEY_ROW_KEYS,
+    };
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(

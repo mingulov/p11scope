@@ -1,5 +1,58 @@
-
 impl GuardedScene {
+    /// A scene with one instance on the Joint feed: the receipt is
+    /// installed before the instance registers.
+    fn joint() -> (Self, BootstrapReceipt, InstanceKey, RegistryInstanceId) {
+        let mut guarded = Self::new();
+        let bootstrap = guarded.scene.bootstrap();
+        let key = guarded.key(1);
+        assert!(
+            guarded
+                .registry
+                .install_joint_receipt(key.clone(), bootstrap),
+            "the scene's own receipt installs"
+        );
+        let (_, id) = guarded.register(1);
+        (guarded, bootstrap, key, id)
+    }
+
+    /// Admit, observe and publish one call of `key` without sealing it.
+    fn stage_call(&mut self, key: &InstanceKey, shape: &ShapedS1) {
+        let (facts, position) = self.admit_shape(shape);
+        self.observe(key, position, facts);
+        self.registry
+            .publish_with_ledger(self.scene.adapter.ledger_mut());
+    }
+
+    /// Deliver the failure the adapter scripts for this receipt, fenced
+    /// at one, with a clean H3 answer to ask for.
+    fn fail_feed(
+        &mut self,
+        id: RegistryInstanceId,
+        bootstrap: &BootstrapReceipt,
+        gap: JournalGap,
+    ) -> crate::semantics_key_use::FailureApplyOutcome {
+        let mut failure = self.scene.adapter.scripted_failure(
+            gap,
+            bootstrap,
+            crate::semantics_objects::ObjectEffects::default(),
+        );
+        failure.fence = Some(1);
+        let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
+        self.registry.deliver_joint_algorithm_failure_for_test(
+            id,
+            &failure,
+            &mut h3,
+            &self.scene.model,
+            self.scene.adapter.ledger_mut(),
+        )
+    }
+
+    /// The registry sees `key` again, as a later pass would.
+    fn readmit(&mut self, key: &InstanceKey) {
+        self.registry
+            .note_instance(AdmittedInstance::scripted(key.clone(), self.caller));
+        self.registry.publish();
+    }
     fn new() -> Self {
         let scene = JointScene::new();
         let mut registry =
@@ -301,11 +354,7 @@ fn key_operation_joint_staging_charges_shared_ledger() {
         .registry
         .install_joint_receipt(full_key.clone(), bootstrap);
     let (_, full_id) = guarded.register(3);
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&full_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&full_key, &init);
     assert_eq!(
         guarded.scene.adapter.ledger().staged(),
         1,
@@ -313,11 +362,7 @@ fn key_operation_joint_staging_charges_shared_ledger() {
     );
     guarded.scene.adapter.ledger_mut().set_byte_limit(0);
     let shape = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
-    let (facts, position) = guarded.admit_shape(&shape);
-    guarded.observe(&full_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&full_key, &shape);
     assert_eq!(guarded.registry.joint_direct_fallback(), 2);
     assert_eq!(
         guarded.registry.feed_mode_for_test(full_id),

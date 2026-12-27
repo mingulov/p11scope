@@ -1,19 +1,10 @@
-
 /// Registry level of the exit-hold watchdog note: calls a Joint
 /// feed staged but never saw sealed count once as
 /// `watchdog_no_progress` after the trip (noted twice: once), and
 /// nothing counts before the trip.
 #[test]
 fn key_operation_registry_watchdog_trip_counts_staged_joint_calls() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     assert_eq!(
@@ -26,11 +17,7 @@ fn key_operation_registry_watchdog_trip_counts_staged_joint_calls() {
     );
     // Two more calls stage; no seal ever arrives for them.
     for shape in [&init, &sign] {
-        let (facts, position) = guarded.admit_shape(shape);
-        guarded.observe(&joint_key, position, facts);
-        guarded
-            .registry
-            .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+        guarded.stage_call(&joint_key, shape);
     }
     let before = guarded.registry.joint_observations(80);
     assert!(
@@ -248,15 +235,7 @@ fn key_operation_late_attach_counts_and_joint_sibling_attributes() {
 /// the proven caller's Joint rows are untouched.
 #[test]
 fn key_operation_foreign_caller_counts_without_ending_joint() {
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
     assert_eq!(
@@ -315,15 +294,7 @@ fn key_operation_lost_record_counts_and_siblings_continue() {
     use crate::discovery::caller_registry::instance_input::{
         InstanceReason, Scope, loss, position,
     };
-    let mut guarded = GuardedScene::new();
-    let bootstrap = guarded.scene.bootstrap();
-    let joint_key = guarded.key(1);
-    assert!(
-        guarded
-            .registry
-            .install_joint_receipt(joint_key.clone(), bootstrap)
-    );
-    let (_, joint_id) = guarded.register(1);
+    let (mut guarded, _, joint_key, joint_id) = GuardedScene::joint();
     let (sibling_key, _) = guarded.register(2);
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     let sign = ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture());
@@ -564,50 +535,23 @@ fn pqc_parameter_set_partial_error_preserves_neighbors() {
     }
     // Error twin: a failed GET establishes nothing; the use rows under
     // the honest `unknown` label exactly once.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let failed = ShapedS1 {
         getattr_cells: vec![CLASS_PRIVATE, KEY_TYPE_ML_DSA, PARAM_SET_65],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::FUNCTION_FAILED.0, 0, 0)
     };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &failed,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, CKM_ML_DSA, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let key = scene.model.project().objects[0].id;
-    let flags = scene
+    run.drive(&failed);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        CKM_ML_DSA,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let key = run.scene.model.project().objects[0].id;
+    let flags = run
+        .scene
         .model
         .key_metadata_flags(key)
         .expect("key view exists");
@@ -615,7 +559,7 @@ fn pqc_parameter_set_partial_error_preserves_neighbors() {
         !flags.is_established(0) && !flags.is_established(1) && !flags.is_established(6),
         "a failed GET establishes nothing"
     );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         unknown_metadata_rows(&committed),
         vec![("sign", 1)],
@@ -631,9 +575,7 @@ fn pqc_parameter_set_partial_error_preserves_neighbors() {
 /// codes. Every `PqcCode` renders its label.
 #[test]
 fn key_operation_schema_pins_pqc_metadata_contract() {
-    use crate::key_operation_projection::contract::{
-        METADATA_KEYS, METADATA_LABELS, SECTION_KEYS,
-    };
+    use crate::key_operation_projection::contract::{METADATA_KEYS, METADATA_LABELS, SECTION_KEYS};
     use crate::semantics_key_use::metadata_label;
     use crate::semantics_objects::{KeyLabel, PqcCode};
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));

@@ -1,32 +1,18 @@
-
 /// Fix round 4 (t3 I1): a query-only Edwards key — first observed,
 /// its type established by a query, its curve never queried — stays
 /// unlabeled with null curve reasons: the curve reason needs a
 /// created object whose own template was seen.
 #[test]
 fn key_operation_newsite_query_only_edwards_carries_no_curve_reason() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
     const UNQUERIED_KEY: u64 = 0xD1D1_D1D1_D1D1_D1D1;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut query = ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, query_capture());
     query.input0 = Some((UNQUERIED_KEY, 1));
     query.getattr_cells = vec![(2u8, 1u8, 0x40)];
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &query,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&query);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9, "section version");
     let object = &committed.objects[0];
@@ -53,28 +39,15 @@ fn key_operation_newsite_query_only_edwards_carries_no_curve_reason() {
 fn key_operation_newsite_generate_pair_private_carries_no_curve_reason() {
     use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::semantics_key_use::KeyUseReducer;
     const PUBLIC_KEY: u64 = 0xD2D2_D2D2_D2D2_D2D2;
     const PRIVATE_KEY: u64 = 0xD3D3_D3D3_D3D3_D3D3;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut pair = ShapedS1::shaped("C_GenerateKeyPair", CkRv::OK.0, 0, 0);
     pair.request_cells = vec![(1u8, 1u8, 2u16), (2u8, 1u8, 0x41), (6u8, 1u8, 4u16)];
     pair.request_cells_1 = vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x41)];
     pair.pair_results = Some((PUBLIC_KEY, PRIVATE_KEY));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &pair,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&pair);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(committed.objects.len(), 2, "both halves project");
     let public = committed
         .objects
@@ -120,35 +93,15 @@ fn key_operation_newsite_generate_pair_private_carries_no_curve_reason() {
 fn key_operation_newsite_unwrap_carries_no_unestablished_curve_reason() {
     use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::semantics_key_use::KeyUseReducer;
     const UNWRAPPED_KEY: u64 = 0xD4D4_D4D4_D4D4_D4D4;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let mut unwrap = ShapedS1::shaped("C_UnwrapKey", CkRv::OK.0, 0, 0);
     unwrap.input0 = Some((CREATED_KEY, 1));
     unwrap.request_cells = vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x41)];
     unwrap.unwrap_result = Some(UNWRAPPED_KEY);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &unwrap,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&unwrap);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let unwrapped = committed
         .objects
         .iter()
@@ -184,48 +137,21 @@ fn key_operation_newsite_unwrap_carries_no_unestablished_curve_reason() {
 fn key_operation_newsite_copy_carries_no_unestablished_curve_reason() {
     use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::semantics_key_use::KeyUseReducer;
     const COPIED_KEY: u64 = 0xD5D5_D5D5_D5D5_D5D5;
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let mut copy = ShapedS1::shaped("C_CopyObject", CkRv::OK.0, 0, 0);
     copy.input0 = Some((CREATED_KEY, 1));
     copy.request_cells = vec![(3u8, 1u8, 0u16)];
     copy.copy_result = Some(COPIED_KEY);
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &copy,
-    );
+    run.drive(&copy);
     let mut query = ShapedS1 {
         getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x41)],
         ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
     };
     query.input0 = Some((COPIED_KEY, 1));
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &query,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&query);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let copied = committed
         .objects
         .iter()
@@ -257,31 +183,18 @@ fn key_operation_newsite_copy_carries_no_unestablished_curve_reason() {
 /// and never the curve reason (the template was not seen).
 #[test]
 fn key_operation_newsite_partly_read_template_names_its_reason() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
     const PARTLY_READ: &str = "template partly read";
     // A header failure beside observed cells: the observed facts
     // promote, the unseen Montgomery curve names the partly-read
     // reason in both blocks — not the curve reason.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.request_cells = vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0x41)];
     create.request_header_failure = true;
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&create);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(
         section["objects"][0]["established"]["key_type"]["value"], 0x41,
@@ -299,23 +212,11 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
     }
     // A bare invalid span: every field stays unknown with the
     // partly-read reason.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.request_invalid_span = true;
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&create);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     for block in ["requested", "established"] {
         for field in [
@@ -336,12 +237,7 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
     // Precedence: a truncated template with a header failure names
     // the partly-read reason on its unseen fields — the truncation
     // string would claim the first eight were captured.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut create = ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0);
     create.request_cells = vec![
         (1u8, 1u8, 2u16),
@@ -355,15 +251,8 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
     ];
     create.request_truncated = true;
     create.request_header_failure = true;
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &create,
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&create);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert!(
         !section["objects"][0]["label"].is_null(),
@@ -383,28 +272,15 @@ fn key_operation_newsite_partly_read_template_names_its_reason() {
 /// dropped.
 #[test]
 fn key_operation_newsite_unsupported_value_alone_publishes() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
-    use crate::semantics_key_use::KeyUseReducer;
     const UNSUPPORTED: &str = "template value outside approved finite set";
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            request_cells: vec![(4u8, 1u8, 100u16)],
-            ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
-        },
-    );
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1 {
+        request_cells: vec![(4u8, 1u8, 100u16)],
+        ..ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0)
+    });
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let section = object_observations_json(&committed);
     assert_eq!(section["version"], 9);
     assert!(
@@ -580,8 +456,13 @@ impl KeymetaCtx {
             .expect("joint replay");
         assert_eq!(self.sink.len(), before + 1, "{init_name} starts");
         for effect in &self.sink[before..] {
-            self.keyuse
-                .observe_effect_from_stage(self.instance, effect, Some(&mut self.ledger), None, None);
+            self.keyuse.observe_effect_from_stage(
+                self.instance,
+                effect,
+                Some(&mut self.ledger),
+                None,
+                None,
+            );
         }
         started(self.sink.last().expect("start emits")).0
     }
@@ -623,8 +504,13 @@ impl KeymetaCtx {
             },
             other => panic!("expected Ended, got {other:?}"),
         };
-        self.keyuse
-            .observe_effect_from_stage(self.instance, &rebuilt, Some(&mut self.ledger), None, None);
+        self.keyuse.observe_effect_from_stage(
+            self.instance,
+            &rebuilt,
+            Some(&mut self.ledger),
+            None,
+            None,
+        );
         rebuilt
     }
 
@@ -687,8 +573,13 @@ impl KeymetaCtx {
             },
             other => panic!("expected DirectCompleted, got {other:?}"),
         };
-        self.keyuse
-            .observe_effect_from_stage(self.instance, &rebuilt, Some(&mut self.ledger), None, None);
+        self.keyuse.observe_effect_from_stage(
+            self.instance,
+            &rebuilt,
+            Some(&mut self.ledger),
+            None,
+            None,
+        );
         Some(rebuilt)
     }
 

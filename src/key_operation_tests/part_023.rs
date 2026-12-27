@@ -1,4 +1,3 @@
-
 /// N14: Joint seal replay reserves H3 resources: the shared charge
 /// grows when the replay adds machine/mechanism/provenance state.
 #[test]
@@ -261,11 +260,7 @@ fn key_operation_n14_fallback_replay_reserves_and_disposes_on_refusal() {
         "registration retains only the calibrated grant table"
     );
     for shape in [&init7, &init8] {
-        let (facts, position) = guarded.admit_shape(shape);
-        guarded.observe(&joint_key, position, facts);
-        guarded
-            .registry
-            .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+        guarded.stage_call(&joint_key, shape);
     }
     let failure = guarded.scene.adapter.scripted_failure(
         JournalGap::ClosureStale,
@@ -648,11 +643,7 @@ fn key_operation_n15_post_fallback_terminals_still_accounted() {
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
     guarded.drive_s1only(&b_key, &init);
     // A's Init stages, then fallback replays it (open).
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&a_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&a_key, &init);
     let failure = guarded.scene.adapter.scripted_failure(
         JournalGap::ClosureStale,
         &bootstrap,
@@ -706,11 +697,7 @@ fn key_operation_n15_post_loss_s1_still_accounted() {
 
     // One staged call, then real loss disposes it.
     let init = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
-    let (facts, position) = guarded.admit_shape(&init);
-    guarded.observe(&a_key, position, facts);
-    guarded
-        .registry
-        .publish_with_ledger(guarded.scene.adapter.ledger_mut());
+    guarded.stage_call(&a_key, &init);
     let failure = guarded.scene.adapter.scripted_failure(
         JournalGap::FaultChanged,
         &bootstrap,

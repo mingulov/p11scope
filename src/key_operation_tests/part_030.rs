@@ -1,4 +1,3 @@
-
 /// A pending key lost to H3 with nothing staged still degrades to a
 /// named per-key gap instead of voiding the whole view. Twin for the
 /// stub-provider live repro (147/147 joined, void_audit=1 H3Loss,
@@ -6,33 +5,20 @@
 /// (refused calls never stage), one per-key model gap, no rows.
 #[test]
 fn key_operation_pending_key_h3_loss_degrades_view_per_key() {
-    let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     // Staged empty: the refused calls never staged, like the live
     // stub repro where slot refusals shed H3 before any Joint stage.
-    assert_eq!(staging.staged_len(), 0, "nothing staged before the loss");
-    let failure = scene.adapter.scripted_failure(
+    assert_eq!(
+        run.staging.staged_len(),
+        0,
+        "nothing staged before the loss"
+    );
+    let failure = run.scene.adapter.scripted_failure(
         JournalGap::H3Loss,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -40,7 +26,10 @@ fn key_operation_pending_key_h3_loss_degrades_view_per_key() {
         ),
         "empty staging degrades with zero disposed, not a retry"
     );
-    assert!(staging.degraded_loss(), "real loss latches degraded loss");
+    assert!(
+        run.staging.degraded_loss(),
+        "real loss latches degraded loss"
+    );
     // The seal's per-key gap for the pending key: one registered
     // domain voided as lost history, no sessions or objects.
     let mut gapped = crate::semantics_objects::ObjectSemantics::new();
@@ -63,7 +52,7 @@ fn key_operation_pending_key_h3_loss_degrades_view_per_key() {
         projected.sessions.is_empty() && projected.objects.is_empty(),
         "no sessions or objects, like the live r4 zeros"
     );
-    let degraded = commit(34, &[&staging], &projected, &keyuse);
+    let degraded = commit(34, &[&run.staging], &projected, &run.keyuse);
     assert_eq!(
         degraded.status,
         ObsStatus::Partial,
@@ -125,73 +114,70 @@ fn key_operation_watchdog_unsealed_staged_calls_count() {
 fn key_operation_watchdog_trip_conserves_across_later_loss_seal_and_stage() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let flow = sign_flow();
     // Three calls seal and attribute.
     for call in flow[0..3].iter() {
-        drive_quantum(
-            &mut scene,
-            &mut staging,
-            &mut edge,
-            &mut keyuse,
-            &mut sink,
-            call,
-        );
+        run.drive(call);
     }
-    assert_eq!(staging.reduced(), 3);
+    assert_eq!(run.staging.reduced(), 3);
     // Two calls stage; their seal has not been applied yet.
     for call in flow[3..5].iter() {
-        prepare_call(&mut scene, &mut staging, call);
+        run.prepare(call);
     }
-    assert_eq!(staging.staged_len(), 2);
-    staging.note_watchdog_trip();
-    staging.note_watchdog_trip();
-    assert_eq!(staging.watchdog_unsealed(), 2, "the trip counts both once");
-    assert_eq!(staging.staged_len(), 0, "the trip takes the staged calls");
+    assert_eq!(run.staging.staged_len(), 2);
+    run.staging.note_watchdog_trip();
+    run.staging.note_watchdog_trip();
+    assert_eq!(
+        run.staging.watchdog_unsealed(),
+        2,
+        "the trip counts both once"
+    );
+    assert_eq!(
+        run.staging.staged_len(),
+        0,
+        "the trip takes the staged calls"
+    );
     // A seal arriving after the trip attributes nothing.
-    if let Ok(success) = scene.seal() {
-        let _ = staging.apply_seal(
+    if let Ok(success) = run.scene.seal() {
+        let _ = run.staging.apply_seal(
             &success,
-            &scene.model,
-            scene.adapter.ledger_mut(),
-            &mut edge,
-            &mut keyuse,
+            &run.scene.model,
+            run.scene.adapter.ledger_mut(),
+            &mut run.joint,
+            &mut run.keyuse,
             instance,
-            &mut sink,
+            &mut run.sink,
             None,
         );
     }
-    assert_eq!(staging.reduced(), 3, "no post-trip seal replays");
+    assert_eq!(run.staging.reduced(), 3, "no post-trip seal replays");
     // A loss after the trip disposes nothing again.
     assert_eq!(
-        staging.dispose_below_barrier(None, Some(scene.adapter.ledger_mut())),
+        run.staging
+            .dispose_below_barrier(None, Some(run.scene.adapter.ledger_mut())),
         0
     );
     // A later call cannot stage; the driver reduces it direct and
     // it counts once under the watchdog reason.
-    let admitted = admit_call_input(&mut scene, &flow[5]);
+    let admitted = admit_call_input(&mut run.scene, &flow[5]);
     let facts = admitted.s1_facts().clone();
     let origin = EffectOrigin::from(&facts);
     assert!(
-        staging
+        run.staging
             .stage(
                 facts.clone(),
                 origin,
                 admitted.h0_ordinal(),
-                scene.adapter.ledger_mut()
+                run.scene.adapter.ledger_mut()
             )
             .is_err(),
         "no stage after the trip"
     );
-    staging.note_direct_reduction(&facts.function);
-    assert!(!staging.resume_joint(), "a tripped feed never resumes");
+    run.staging.note_direct_reduction(&facts.function);
+    assert!(!run.staging.resume_joint(), "a tripped feed never resumes");
 
-    let observations = commit(72, &[&staging], &scene.model.project(), &keyuse);
+    let observations = commit(72, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let unattributed: u64 = observations.unattributed.iter().map(|row| row.count).sum();
     assert_eq!(
         observations.unattributed,
@@ -204,7 +190,7 @@ fn key_operation_watchdog_trip_conserves_across_later_loss_seal_and_stage() {
     );
     let observed = 6u64;
     assert_eq!(
-        staging.reduced() + unattributed,
+        run.staging.reduced() + unattributed,
         observed,
         "conservation: attributed + unattributed = observed"
     );
@@ -223,56 +209,34 @@ fn key_operation_watchdog_trip_conserves_across_later_loss_seal_and_stage() {
 /// latch over complete rows.
 #[test]
 fn key_operation_clean_resume_clears_loss_latch() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let failure = scene.adapter.scripted_failure(
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.scene.adapter.scripted_failure(
         JournalGap::H3Loss,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::Degraded { disposed: 1 }
     ));
-    assert!(staging.degraded_loss(), "real loss latches");
-    let lost = commit(3, &[&staging], &scene.model.project(), &keyuse);
+    assert!(run.staging.degraded_loss(), "real loss latches");
+    let lost = commit(3, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (lost.status, lost.reason),
         (ObsStatus::Partial, "authority_lost"),
         "real loss latches before any resume"
     );
     assert!(
-        staging.resume_joint(),
+        run.staging.resume_joint(),
         "a resumable loss resumes at a clean point"
     );
     assert!(
-        !staging.degraded_loss(),
+        !run.staging.degraded_loss(),
         "the clean resume clears the loss latch"
     );
-    let resumed = commit(4, &[&staging], &scene.model.project(), &keyuse);
+    let resumed = commit(4, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(
         (resumed.status, resumed.reason),
         (ObsStatus::Populated, "none"),
@@ -361,51 +325,27 @@ fn joint_void_gaps_keep_their_own_resumability() {
 /// resumes Joint — re-selection (Task 3) is the only way back.
 #[test]
 fn key_operation_below_fence_receipt_never_resumes() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
+    let mut run = JointRun::new();
     assert_eq!(
-        bootstrap.birth_cut(),
+        run.bootstrap.birth_cut(),
         0,
         "the scripted receipt cuts at zero"
     );
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::IngestBreakLoss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::IngestBreakLoss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::FellBack { replayed: 1 }
     ));
     assert!(
-        !staging.resume_joint(),
+        !run.staging.resume_joint(),
         "a receipt cut below the recorded fence never resumes"
     );
-    assert_eq!(staging.mode(), crate::semantics_key_use::FeedMode::S1Only);
+    assert_eq!(
+        run.staging.mode(),
+        crate::semantics_key_use::FeedMode::S1Only
+    );
 }
 
 /// Scope-round fence twin: a later local ending (ordered fallback)
@@ -416,49 +356,33 @@ fn key_operation_below_fence_receipt_never_resumes() {
 fn key_operation_ordered_fallback_keeps_recorded_void_fence() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::IngestBreakLoss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::IngestBreakLoss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::FellBack { replayed: 1 }
     ));
-    let (replayed, _) =
-        staging.ordered_fallback(&mut edge, &mut keyuse, instance, &mut sink, None, None);
+    let (replayed, _) = run.staging.ordered_fallback(
+        &mut run.joint,
+        &mut run.keyuse,
+        instance,
+        &mut run.sink,
+        None,
+        None,
+    );
     assert_eq!(replayed, 0, "staging already drained by the replay");
     assert!(
-        !staging.resume_joint(),
+        !run.staging.resume_joint(),
         "the void fence survives the local ending"
     );
-    assert_eq!(staging.mode(), crate::semantics_key_use::FeedMode::S1Only);
     assert_eq!(
-        staging.segment_fence_for_test(),
+        run.staging.mode(),
+        crate::semantics_key_use::FeedMode::S1Only
+    );
+    assert_eq!(
+        run.staging.segment_fence_for_test(),
         Some(1),
         "the local ending keeps the recorded fence value"
     );
@@ -470,73 +394,46 @@ fn key_operation_ordered_fallback_keeps_recorded_void_fence() {
 /// re-arms, and a healthy feed offers nothing.
 #[test]
 fn key_operation_below_fence_deferral_takes_once_per_fence() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::IngestBreakLoss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::IngestBreakLoss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::FellBack { replayed: 1 }
     ));
     assert!(
-        !staging.resume_joint(),
+        !run.staging.resume_joint(),
         "the cut-zero receipt sits below the fence"
     );
     assert!(
-        staging.take_below_fence_deferral(),
+        run.staging.take_below_fence_deferral(),
         "the first refusal discloses its deferral"
     );
     assert!(
-        !staging.take_below_fence_deferral(),
+        !run.staging.take_below_fence_deferral(),
         "later refusals stay silent on the same fence"
     );
     // Re-arm leg: a later void raising the fence discloses again.
     // The feed seam ignores failures once S1Only (frame delivery
     // records the running maximum there — pinned by the S1 twin),
     // so the test drives the recorded fence directly.
-    staging.record_fence_for_test(Some(2));
+    run.staging.record_fence_for_test(Some(2));
     assert_eq!(
-        staging.segment_fence_for_test(),
+        run.staging.segment_fence_for_test(),
         Some(2),
         "the later void raises the recorded fence"
     );
     assert!(
-        staging.take_below_fence_deferral(),
+        run.staging.take_below_fence_deferral(),
         "the raised fence re-arms disclosure"
     );
     assert!(
-        !staging.take_below_fence_deferral(),
+        !run.staging.take_below_fence_deferral(),
         "the new fence latches again"
     );
     // A healthy feed (no recorded fence) offers no deferral.
-    let mut fresh = JointStaging::select_joint(Some(&bootstrap));
+    let mut fresh = JointStaging::select_joint(Some(&run.bootstrap));
     assert!(
         !fresh.take_below_fence_deferral(),
         "nothing below no fence defers"
@@ -548,43 +445,21 @@ fn key_operation_below_fence_deferral_takes_once_per_fence() {
 /// checks.
 #[test]
 fn key_operation_at_fence_receipt_resumes() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let mut failure = run.scene.adapter.scripted_failure(
         JournalGap::IngestBreakLoss,
-        &bootstrap,
+        &run.bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
     failure.fence = Some(0);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(matches!(
         outcome,
         crate::semantics_key_use::FailureApplyOutcome::FellBack { replayed: 1 }
     ));
     assert!(
-        staging.resume_joint(),
+        run.staging.resume_joint(),
         "a receipt cut at the recorded fence resumes"
     );
 }
@@ -643,12 +518,7 @@ fn key_operation_reseed_after_fenced_h3_loss_succeeds() {
             !staging.resume_joint(),
             "the old cut-zero receipt below the fence never resumes"
         );
-        let fresh = BootstrapReceipt::scripted(
-            bootstrap.proof(),
-            BirthKind::AttachObserved,
-            fresh_cut,
-            bootstrap.closure_generation(),
-        );
+        let fresh = reattached_receipt(&bootstrap, fresh_cut);
         assert!(
             staging.reselect_joint(&fresh),
             "a fresh receipt at/above the fence reseeds (cut {fresh_cut})"
@@ -676,37 +546,10 @@ fn key_operation_reseed_after_fenced_h3_loss_succeeds() {
 /// proof) may reseed.
 #[test]
 fn key_operation_reseed_after_tainted_fallback_refuses_same_proof() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::DomainTainted,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::DomainTainted);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -714,20 +557,15 @@ fn key_operation_reseed_after_tainted_fallback_refuses_same_proof() {
         ),
         "a tainted seal falls back: {outcome:?}"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert!(staging.fell_back());
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert!(run.staging.fell_back());
+    let fresh = reattached_receipt(&run.bootstrap, 1);
     assert!(
-        !staging.reselect_joint(&fresh),
+        !run.staging.reselect_joint(&fresh),
         "a tainted segment never reseeds onto the same proof"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert!(staging.fell_back(), "the fallback stays counted");
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert!(run.staging.fell_back(), "the fallback stays counted");
 }
 
 /// An ordered capacity fallback (transient, base-resumable) still
@@ -736,39 +574,25 @@ fn key_operation_reseed_after_tainted_fallback_refuses_same_proof() {
 fn key_operation_reseed_after_ordered_fallback_allows_same_proof() {
     let instance =
         crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let (replayed, _) = staging.ordered_fallback(
-        &mut edge,
-        &mut keyuse,
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let (replayed, _) = run.staging.ordered_fallback(
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
-        Some(scene.adapter.ledger_mut()),
+        &mut run.sink,
+        Some(run.scene.adapter.ledger_mut()),
         None,
     );
     assert_eq!(replayed, 1, "the staged call replays S1-direct");
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert!(staging.fell_back());
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert!(run.staging.fell_back());
+    let fresh = reattached_receipt(&run.bootstrap, 1);
     assert!(
-        staging.reselect_joint(&fresh),
+        run.staging.reselect_joint(&fresh),
         "a transient fallback reseeds onto the same proof"
     );
-    assert_eq!(staging.mode(), FeedMode::Joint);
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
 }
 
 /// A reseeded segment that stages into stuck audits degrades back to
@@ -777,37 +601,10 @@ fn key_operation_reseed_after_ordered_fallback_allows_same_proof() {
 /// commit lane never spends its re-arm bound on one reseed.
 #[test]
 fn key_operation_reseeded_segment_stuck_four_passes_degrades() {
-    let instance =
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut edge = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    prepare_call(
-        &mut scene,
-        &mut staging,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let mut failure = scene.adapter.scripted_failure(
-        JournalGap::H3Loss,
-        &bootstrap,
-        crate::semantics_objects::ObjectEffects::default(),
-    );
-    failure.fence = Some(1);
-    let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
-    let (outcome, _) = staging.apply_algorithm_failure_for_test(
-        &failure,
-        &mut h3,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut edge,
-        &mut keyuse,
-        instance,
-        &mut sink,
-        None,
-    );
+    let mut run = JointRun::new();
+    run.prepare(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    let failure = run.fenced_failure(JournalGap::H3Loss);
+    let (outcome, _) = run.apply_failure(&failure);
     assert!(
         matches!(
             outcome,
@@ -815,27 +612,25 @@ fn key_operation_reseeded_segment_stuck_four_passes_degrades() {
         ),
         "H3 loss ends the segment: {outcome:?}"
     );
-    let fresh = BootstrapReceipt::scripted(
-        bootstrap.proof(),
-        BirthKind::AttachObserved,
-        1,
-        bootstrap.closure_generation(),
-    );
-    assert!(staging.reselect_joint(&fresh), "the loss reseeds");
-    assert_eq!(staging.mode(), FeedMode::Joint);
+    let fresh = reattached_receipt(&run.bootstrap, 1);
+    assert!(run.staging.reselect_joint(&fresh), "the loss reseeds");
+    assert_eq!(run.staging.mode(), FeedMode::Joint);
     for (i, ns) in [0u64, 1_000_000_000, 2_000_000_000].into_iter().enumerate() {
         assert!(
-            !staging.note_reseeded_stuck_pass(ns),
+            !run.staging.note_reseeded_stuck_pass(ns),
             "streak {} keeps Joint",
             i + 1
         );
-        assert_eq!(staging.mode(), FeedMode::Joint);
+        assert_eq!(run.staging.mode(), FeedMode::Joint);
     }
     assert!(
-        staging.note_reseeded_stuck_pass(3_000_000_000),
+        run.staging.note_reseeded_stuck_pass(3_000_000_000),
         "the fourth consecutive stuck pass degrades"
     );
-    assert_eq!(staging.mode(), FeedMode::S1Only);
-    assert!(staging.degraded_loss());
-    assert!(!staging.reseed_eligible(), "cooling feeds queue nothing");
+    assert_eq!(run.staging.mode(), FeedMode::S1Only);
+    assert!(run.staging.degraded_loss());
+    assert!(
+        !run.staging.reseed_eligible(),
+        "cooling feeds queue nothing"
+    );
 }

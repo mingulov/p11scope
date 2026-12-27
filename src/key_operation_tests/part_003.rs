@@ -1,4 +1,3 @@
-
 /// The nested quantum replays through the shared staging tee into
 /// the reducer, not past it: the 3-call nested scene (outer keygen
 /// with an inner sign-init plus its bare sign, all on one thread)
@@ -13,8 +12,8 @@
 /// and the frame's per-step spans agree.
 #[test]
 fn key_operation_same_thread_nested_tee_routes() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_key_use::KeyUseReducer;
     use crate::semantics_objects::ObjectGap;
     const PUBLIC: u64 = 0xD2D2_D2D2_D2D2_D2D2;
@@ -238,83 +237,56 @@ fn assert_valid_section(rendered: &serde_json::Value) {
 #[test]
 fn key_operation_unknown_row_keeps_blank_inferred_keys() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::keymeta::CompletionEvidence;
     use crate::semantics_edge::EffectOrigin;
     let mechanism_free = capture::MECHANISM_NONE | capture::OUTPUT_NON_NULL;
     let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut assoc_ledger = StagingLedger::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1fu16), (4u8, 1u8, 32u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, 0, mechanism_free),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1fu16), (4u8, 1u8, 32u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        0,
+        mechanism_free,
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
     // Internal unknown terminal on another session: it adds no
     // proved row.
-    let before = sink.len();
+    let before = run.sink.len();
     let c = init("C_SignInit", 7, RSA_PKCS, 100);
-    joint
+    run.joint
         .observe_joint_with_resources(
             &c,
             &EffectOrigin::from(&c),
             &[],
             &CompletionEvidence::NONE,
             true,
-            &mut sink,
+            &mut run.sink,
         )
         .expect("internal init replays");
     let c = op("C_Sign", 7, 200);
-    joint
+    run.joint
         .observe_joint_with_resources(
             &c,
             &EffectOrigin::from(&c),
             &[],
             &CompletionEvidence::NONE,
             true,
-            &mut sink,
+            &mut run.sink,
         )
         .expect("internal op replays");
-    for effect in &sink[before..] {
-        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+    for effect in &run.sink[before..] {
+        run.keyuse
+            .observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(committed.key_operations.len(), 1, "one proved row");
     let inferred = &committed.key_operations[0].inferred;
     assert_eq!(
@@ -339,8 +311,8 @@ fn key_operation_unknown_row_keeps_blank_inferred_keys() {
 /// inference).
 #[test]
 fn key_operation_model_gap_keeps_blank_inferred_keys() {
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::semantics_objects::{ObjectEffect, ObjectGap};
     const PUBLIC: u64 = 0xD2D2_D2D2_D2D2_D2D2;
     const PRIVATE: u64 = 0xD3D3_D3D3_D3D3_D3D3;
@@ -455,80 +427,53 @@ fn key_operation_model_gap_keeps_blank_inferred_keys() {
 #[test]
 fn key_operation_valued_inferred_validates() {
     use crate::discovery::caller_registry::instance_input::RegistryInstanceId;
+    use crate::key_operation_projection::object_observations_json;
     use crate::key_operation_projection::producer::commit;
-    use crate::key_operation_projection::{object_observations_json};
     use crate::keymeta::CompletionEvidence;
     use crate::semantics_edge::EffectOrigin;
     let instance = RegistryInstanceId::from_raw(3);
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
+    let mut run = JointRun::new();
     let mut assoc_ledger = StagingLedger::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1 {
-            getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1fu16), (4u8, 1u8, 32u16)],
-            ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-        },
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, AES_GCM, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let before = sink.len();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
+    run.drive(&ShapedS1 {
+        getattr_cells: vec![(1u8, 1u8, 4u16), (2u8, 1u8, 0x1fu16), (4u8, 1u8, 32u16)],
+        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
+    });
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        AES_GCM,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let before = run.sink.len();
     let c = init("C_SignInit", 7, RSA_PKCS, 100);
-    joint
+    run.joint
         .observe_joint_with_resources(
             &c,
             &EffectOrigin::from(&c),
             &[],
             &CompletionEvidence::NONE,
             true,
-            &mut sink,
+            &mut run.sink,
         )
         .expect("nested init replays");
     let c = op("C_Sign", 7, 200);
-    joint
+    run.joint
         .observe_joint_with_resources(
             &c,
             &EffectOrigin::from(&c),
             &[],
             &CompletionEvidence::NONE,
             true,
-            &mut sink,
+            &mut run.sink,
         )
         .expect("nested op replays");
-    for effect in &sink[before..] {
-        keyuse.observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
+    for effect in &run.sink[before..] {
+        run.keyuse
+            .observe_effect_from_stage(instance, effect, Some(&mut assoc_ledger), None, None);
     }
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     assert_eq!(committed.key_operations.len(), 1, "one proved row");
     assert_eq!(
         committed.key_operations[0].inferred.family.status,

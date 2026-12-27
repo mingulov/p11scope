@@ -1,4 +1,3 @@
-
 /// N3: object retirement closes the live association at invalidation
 /// time: the committed row shows no active association and one lost
 /// join immediately — never a still-active row awaiting its S1
@@ -6,41 +5,16 @@
 /// without double-closing.
 #[test]
 fn key_operation_retirement_closes_association_before_terminal() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    let key = sink
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    let key = run
+        .sink
         .iter()
         .find_map(|effect| match effect {
             OperationEffect::Started { key_receipt, .. } => *key_receipt,
@@ -48,8 +22,8 @@ fn key_operation_retirement_closes_association_before_terminal() {
         })
         .expect("init start carries its receipt")
         .key;
-    keyuse.retire_object(key);
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    run.keyuse.retire_object(key);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -62,15 +36,8 @@ fn key_operation_retirement_closes_association_before_terminal() {
     );
     // The eventual S1 terminal routes once to unknown-key; the
     // proved bucket never double-closes.
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()),
-    );
-    let committed = commit(2, &[&staging], &scene.model.project(), &keyuse);
+    run.drive(&ShapedS1::shaped("C_Sign", CkRv::OK.0, 0, op_capture()));
+    let committed = commit(2, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -91,51 +58,22 @@ fn key_operation_retirement_closes_association_before_terminal() {
 /// the same seal just unproved.
 #[test]
 fn key_operation_success_path_retires_before_replay() {
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
+    let mut run = JointRun::new();
+    run.create_and_query(&RSA_2048_CELLS);
+    run.drive(&ShapedS1::shaped(
+        "C_SignInit",
+        CkRv::OK.0,
+        RSA_PKCS,
+        init_capture(),
+    ));
+    run.drive(&ShapedS1::shaped("C_CloseSession", CkRv::OK.0, 0, 0));
+    assert_eq!(run.joint.started(), 1);
+    assert_eq!(
+        run.joint.cancelled(),
+        1,
+        "the close cancels the live machine"
     );
-    let get = ShapedS1 {
-        getattr_cells: vec![(1u8, 1u8, 3u16), (2u8, 1u8, 0u16), (5u8, 1u8, 2048u16)],
-        ..ShapedS1::shaped("C_GetAttributeValue", CkRv::OK.0, 0, 0)
-    };
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &get,
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture()),
-    );
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CloseSession", CkRv::OK.0, 0, 0),
-    );
-    assert_eq!(joint.started(), 1);
-    assert_eq!(joint.cancelled(), 1, "the close cancels the live machine");
-    let committed = commit(1, &[&staging], &scene.model.project(), &keyuse);
+    let committed = commit(1, &[&run.staging], &run.scene.model.project(), &run.keyuse);
     let row = committed
         .key_operations
         .iter()
@@ -167,44 +105,32 @@ fn key_operation_seal_binds_exact_call_once() {
     let instance = RegistryInstanceId::from_raw(3);
     // Repeated seal: the same seal applied to a second same-function
     // staged call refuses — the first replay consumed the claim.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let shaped = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
-    prepare_call(&mut scene, &mut staging, &shaped);
-    let seal = scene.seal().expect("init quantum seals");
-    let (outcome, _) = staging.apply_seal(
+    run.prepare(&shaped);
+    let seal = run.scene.seal().expect("init quantum seals");
+    let (outcome, _) = run.staging.apply_seal(
         &seal,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::ReplayedOne);
-    let staged_before = joint.started();
-    prepare_call(&mut scene, &mut staging, &shaped);
-    let (outcome, _) = staging.apply_seal(
+    let staged_before = run.joint.started();
+    run.prepare(&shaped);
+    let (outcome, _) = run.staging.apply_seal(
         &seal,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(
@@ -212,44 +138,36 @@ fn key_operation_seal_binds_exact_call_once() {
         SealApplyOutcome::Held,
         "a consumed seal never replays"
     );
-    assert_eq!(joint.started(), staged_before, "nothing replays on refusal");
-    assert_eq!(staging.correlation_refusals(), 1);
+    assert_eq!(
+        run.joint.started(),
+        staged_before,
+        "nothing replays on refusal"
+    );
+    assert_eq!(run.staging.correlation_refusals(), 1);
 
     // Foreign session: the staged head and the sealed call name
     // different sessions — refusal leaves staging intact.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let foreign_staged = ShapedS1 {
         session: Some(SESSION + 100),
         ..ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    attest_and_stage(&mut scene, &mut staging, &foreign_staged);
+    attest_and_stage(&mut run.scene, &mut run.staging, &foreign_staged);
     let foreign_sealed = ShapedS1 {
         session: Some(SESSION + 200),
         ..ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    attest_and_ingest(&mut scene, &foreign_sealed);
-    let seal = scene.seal().expect("foreign quantum seals");
-    let (outcome, _) = staging.apply_seal(
+    attest_and_ingest(&mut run.scene, &foreign_sealed);
+    let seal = run.scene.seal().expect("foreign quantum seals");
+    let (outcome, _) = run.staging.apply_seal(
         &seal,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(
@@ -257,41 +175,29 @@ fn key_operation_seal_binds_exact_call_once() {
         SealApplyOutcome::Held,
         "foreign seals never replay"
     );
-    assert_eq!(staging.staged_len(), 1, "the head stays staged");
-    assert_eq!(joint.started(), 0);
+    assert_eq!(run.staging.staged_len(), 1, "the head stays staged");
+    assert_eq!(run.joint.started(), 0);
 
     // Differently-shaped mechanism: VALUE staged, NULL sealed.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let shaped_value = ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture());
-    attest_and_stage(&mut scene, &mut staging, &shaped_value);
+    attest_and_stage(&mut run.scene, &mut run.staging, &shaped_value);
     let shaped_null = ShapedS1 {
         mechanism: 0,
         capture: capture::MECHANISM_NULL | capture::OUTPUT_NON_NULL,
         ..ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    attest_and_ingest(&mut scene, &shaped_null);
-    let seal = scene.seal().expect("reshaped quantum seals");
-    let (outcome, _) = staging.apply_seal(
+    attest_and_ingest(&mut run.scene, &shaped_null);
+    let seal = run.scene.seal().expect("reshaped quantum seals");
+    let (outcome, _) = run.staging.apply_seal(
         &seal,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(
@@ -299,24 +205,12 @@ fn key_operation_seal_binds_exact_call_once() {
         SealApplyOutcome::Held,
         "reshaped seals never replay"
     );
-    assert_eq!(staging.staged_len(), 1);
+    assert_eq!(run.staging.staged_len(), 1);
 
     // Delayed/reordered: the seal names the second staged call while
     // the head is a different call — refusal, no skip-ahead.
-    let mut scene = JointScene::new();
-    let bootstrap = scene.bootstrap();
-    let mut staging = JointStaging::select_joint(Some(&bootstrap));
-    let mut joint = EdgeSemantics::default();
-    let mut keyuse = KeyUseReducer::new();
-    let mut sink = Vec::new();
-    drive_quantum(
-        &mut scene,
-        &mut staging,
-        &mut joint,
-        &mut keyuse,
-        &mut sink,
-        &ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0),
-    );
+    let mut run = JointRun::new();
+    run.drive(&ShapedS1::shaped("C_CreateObject", CkRv::OK.0, 0, 0));
     let first = ShapedS1 {
         session: Some(SESSION + 300),
         ..ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture())
@@ -325,22 +219,22 @@ fn key_operation_seal_binds_exact_call_once() {
         session: Some(SESSION + 400),
         ..ShapedS1::shaped("C_SignInit", CkRv::OK.0, RSA_PKCS, init_capture())
     };
-    attest_and_stage(&mut scene, &mut staging, &first);
-    attest_and_stage(&mut scene, &mut staging, &second);
-    attest_and_ingest(&mut scene, &second);
-    let seal = scene.seal().expect("reordered quantum seals");
-    let (outcome, _) = staging.apply_seal(
+    attest_and_stage(&mut run.scene, &mut run.staging, &first);
+    attest_and_stage(&mut run.scene, &mut run.staging, &second);
+    attest_and_ingest(&mut run.scene, &second);
+    let seal = run.scene.seal().expect("reordered quantum seals");
+    let (outcome, _) = run.staging.apply_seal(
         &seal,
-        &scene.model,
-        scene.adapter.ledger_mut(),
-        &mut joint,
-        &mut keyuse,
+        &run.scene.model,
+        run.scene.adapter.ledger_mut(),
+        &mut run.joint,
+        &mut run.keyuse,
         instance,
-        &mut sink,
+        &mut run.sink,
         None,
     );
     assert_eq!(outcome, SealApplyOutcome::Held, "seals never skip the head");
-    assert_eq!(staging.staged_len(), 2);
+    assert_eq!(run.staging.staged_len(), 2);
 }
 
 /// identically through S1Only-direct and Joint replay; S2/S3

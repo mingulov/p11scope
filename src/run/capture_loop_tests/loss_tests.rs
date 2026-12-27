@@ -74,3 +74,27 @@ fn a_handoff_report_names_a_counter_read_that_failed() {
         evidence.gap_classes.observation.causes
     );
 }
+
+/// The same when only one kernel counter could not be read: the handoff
+/// report keeps the rest and names that one.
+#[test]
+fn a_handoff_report_names_a_counter_it_could_not_read() {
+    let partly =
+        metrics::ConsumerFixture::new().quiet_legacy(Some(crate::metrics::PrearmFault::Kernel));
+    let mut evidence = crate::render::tests::evidence();
+    crate::run::handoff_seal::seal_unproven(&mut evidence, Some(&partly));
+    assert_eq!(evidence.completeness, "PARTIAL");
+    assert_eq!(
+        evidence.legacy_gaps().unread_text(),
+        "counters not read, so unknown: nest_untracked"
+    );
+    assert!(
+        evidence
+            .gap_classes
+            .observation
+            .causes
+            .contains(&"legacy_collection"),
+        "{:?}",
+        evidence.gap_classes.observation.causes
+    );
+}

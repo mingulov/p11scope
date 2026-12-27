@@ -562,13 +562,10 @@ fn a_receipt_outlives_its_process_but_not_its_partition() {
     );
 }
 
-/// How many calls the key rows miss: known only when every cell was read and
-/// the kernel still counts what it refuses.
-#[test]
-fn an_unread_or_halted_counter_makes_the_lost_calls_unknown() {
-    use super::super::capture_io::calls_lost;
+/// Seven calls missed, by cells that were all read.
+fn seven_lost_calls() -> crate::metrics::KernelEvidence {
     use crate::metrics::{KernelControl, KernelEvidence};
-    let counted = KernelEvidence {
+    KernelEvidence {
         ring_loss: 1,
         start_insert_failures: 2,
         semantic_capture_failures: 4,
@@ -579,14 +576,28 @@ fn an_unread_or_halted_counter_makes_the_lost_calls_unknown() {
             ..Default::default()
         },
         ..Default::default()
-    };
+    }
+}
+
+/// How many calls the key rows miss: known only when every cell was read and
+/// the kernel still counts what it refuses.
+#[test]
+fn an_unread_counter_makes_the_lost_calls_unknown() {
+    use super::super::capture_io::calls_lost;
+    let counted = seven_lost_calls();
     assert_eq!(calls_lost(&counted), Some(7));
-    let unread = KernelEvidence {
+    let unread = crate::metrics::KernelEvidence {
         unknown_cells: 1,
         ..counted
     };
     assert_eq!(calls_lost(&unread), None);
-    let mut halted = counted;
+}
+
+/// A halted owner refuses each call and counts none of them.
+#[test]
+fn a_halted_kernel_owner_makes_the_lost_calls_unknown() {
+    use super::super::capture_io::calls_lost;
+    let mut halted = seven_lost_calls();
     halted.control.owner_poison = 1;
     assert_eq!(calls_lost(&halted), None);
 }

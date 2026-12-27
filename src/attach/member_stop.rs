@@ -362,17 +362,31 @@ impl MemberStopIo for MemberStopHooks {
             .map_err(|error| format!("clearing a member file: {error}"))
     }
 
-    fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
+    fn withdraw(&mut self, tgid: u32) -> Result<Option<MemberStop>, String> {
         let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
             self.ebpf
                 .map_mut(map_key!("MS_STOPS"))
                 .ok_or_else(|| "MS_STOPS map missing".to_string())?,
         )
         .map_err(|error| format!("MS_STOPS map: {error}"))?;
+        let stop = stops.get(&tgid, 0).ok();
         match stops.remove(&tgid) {
-            Ok(()) | Err(MapError::KeyNotFound) => Ok(()),
+            Ok(()) | Err(MapError::KeyNotFound) => Ok(stop),
             Err(error) => Err(format!("withdrawing a member stop: {error}")),
         }
+    }
+
+    fn put_back(&mut self, tgid: u32, stop: MemberStop) -> Result<(), String> {
+        let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
+            self.ebpf
+                .map_mut(map_key!("MS_STOPS"))
+                .ok_or_else(|| "MS_STOPS map missing".to_string())?,
+        )
+        .map_err(|error| format!("MS_STOPS map: {error}"))?;
+        // BPF_NOEXIST: the row of a new stop is the one that counts.
+        stops
+            .insert(tgid, stop, 1)
+            .map_err(|error| format!("filing a member stop again: {error}"))
     }
 
     fn counters(&mut self) -> Result<[u64; 4], String> {

@@ -16,19 +16,15 @@ impl Engine {
         }
     }
 
-    /// Resumes the member through its pidfd, then withdraws its row (so
-    /// its next new file stops it again). The signal goes first: a send
-    /// that fails while the member lives keeps the row, so a later pass,
-    /// the bound, the final release and the watchdog still resume it. The
-    /// hook refuses a second row for a tgid, so a file the member maps in
-    /// the instant between the resume and the withdraw does not stop it.
-    /// The owned-tree watch still learns such a file, and its staging
-    /// files the first-use row, except when another member's stop already
-    /// staged the same file (`stop_staged`): that narrow case (a second
-    /// first mapper inside this microsecond window while the first is
-    /// held) can miss the row. A pin without a pidfd is re-pinned and accepted only for the
-    /// same start time. Returns false, with the row kept, when no resume
-    /// was sent.
+    /// Withdraws the member's row, then resumes it through its pidfd. The
+    /// row goes first: the hook makes no second row for a tgid, so a file
+    /// that a member maps while its old row is still there does not stop
+    /// it, and its first calls are lost without a word. A send that fails
+    /// while the member lives puts the row back, so a later pass, the bound
+    /// and the final release still resume it; the watchdog goes by the run
+    /// tree and needs no row. A pin without a pidfd is re-pinned and
+    /// accepted only for the same start time. Returns false, with the row
+    /// kept, when no resume was sent.
     pub(super) fn resume_member(io: &mut dyn MemberStopIo, pin: &crate::process::PidPin) -> bool {
         Self::resume_member_with(io, pin, &mut |pin| pin.send_signal(libc::SIGCONT))
     }
@@ -55,11 +51,27 @@ impl Engine {
             }
         };
         // A failed send of an exited member leaves nothing stopped.
-        if send(pin).is_err() && !matches!(pin.original_exited(), Ok(true)) {
-            return false;
+        !matches!(
+            Self::withdraw_and_send(io, pin.pid(), || {
+                send(pin).map_err(|error| (matches!(pin.original_exited(), Ok(true)), error))
+            }),
+            Err((false, _))
+        )
+    }
+
+    /// The order of every resume. An error says whether the member is gone;
+    /// one that lives has its row back.
+    fn withdraw_and_send(
+        io: &mut dyn MemberStopIo,
+        tgid: u32,
+        send: impl FnOnce() -> Result<(), (bool, String)>,
+    ) -> Result<(), (bool, String)> {
+        let row = io.withdraw(tgid).ok().flatten();
+        let sent = send();
+        if let (Err((false, _)), Some(row)) = (&sent, row) {
+            let _ = io.put_back(tgid, row);
         }
-        let _ = io.withdraw(pin.pid());
-        true
+        sent
     }
 
     /// [`Self::resume_member`], keeping the row for a retry on failure
@@ -163,28 +175,27 @@ impl Engine {
                 self.member_stops.stats.not_members.saturating_add(1);
             return;
         }
-        if let Some(pin) = &pin {
-            if let Err(error) = pin.send_signal(libc::SIGCONT) {
-                if matches!(pin.original_exited(), Ok(true)) {
-                    let _ = io.withdraw(tgid);
-                    self.member_stops.stats.departed =
-                        self.member_stops.stats.departed.saturating_add(1);
-                } else {
-                    self.keep_for_retry(tgid, stop_ns, &format!("forced resume refused: {error}"));
-                }
-                return;
-            }
-        } else if let Err(error) = signal_by_number(tgid) {
-            if error.raw_os_error() == Some(libc::ESRCH) {
-                let _ = io.withdraw(tgid);
+        let sent = Self::withdraw_and_send(io, tgid, || match &pin {
+            Some(pin) => pin
+                .send_signal(libc::SIGCONT)
+                .map_err(|error| (matches!(pin.original_exited(), Ok(true)), error)),
+            None => signal_by_number(tgid).map_err(|error| {
+                let gone = error.raw_os_error() == Some(libc::ESRCH);
+                (gone, error.to_string())
+            }),
+        });
+        match sent {
+            Ok(()) => {}
+            Err((true, _)) => {
                 self.member_stops.stats.departed =
                     self.member_stops.stats.departed.saturating_add(1);
-            } else {
-                self.keep_for_retry(tgid, stop_ns, &format!("forced resume refused: {error}"));
+                return;
             }
-            return;
+            Err((false, error)) => {
+                self.keep_for_retry(tgid, stop_ns, &format!("forced resume refused: {error}"));
+                return;
+            }
         }
-        let _ = io.withdraw(tgid);
         self.member_stops.stats.forced_resumes =
             self.member_stops.stats.forced_resumes.saturating_add(1);
         self.mark_partial(

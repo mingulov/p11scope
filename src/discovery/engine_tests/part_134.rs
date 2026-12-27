@@ -429,10 +429,10 @@ fn member_stop_bound_never_signals_a_process_born_after_the_stop() {
     assert_eq!(stats.not_members, 1);
 }
 
-/// The resume signal goes first; the row is withdrawn only after it was
-/// sent.
+/// The row is gone before the member runs again: the hook makes no second
+/// row for a program, so a library that it maps at once would not stop it.
 #[test]
-fn member_stop_resume_signals_before_it_withdraws_the_row() {
+fn a_program_that_goes_on_can_be_stopped_again_at_once() {
     let mut io = ScriptedMemberStops::default();
     let (_child, pid, _) = stopped_member_with_row(&mut io);
     let pin = crate::process::PidPin::open(pid).unwrap();
@@ -444,7 +444,7 @@ fn member_stop_resume_signals_before_it_withdraws_the_row() {
     assert!(Engine::resume_member_with_for_test(
         &mut io, &pin, &mut send
     ));
-    assert_eq!(*io.events.borrow(), vec!["signal", "withdraw"]);
+    assert_eq!(*io.events.borrow(), vec!["withdraw", "signal"]);
     assert!(member_resumed_for_test(pid));
 }
 
@@ -461,8 +461,8 @@ fn member_stop_failed_resume_signal_keeps_the_row() {
         &pin,
         &mut refuse
     ));
-    assert!(io.rows.contains_key(&pid), "the row stays");
-    assert!(io.withdrawn.is_empty());
+    assert!(io.rows.contains_key(&pid), "the row is back");
+    assert_eq!(*io.events.borrow(), vec!["withdraw", "put back"]);
     assert!(member_still_stopped_for_test(pid));
 }
 

@@ -130,6 +130,10 @@ versioned separately and are opaque, exact dispatch keys.
   ([KI-59](docs/known-limitations.md#ki-59)). The copy has its own rows, with
   `(changed copy)` after its path in the text and `"layer": "changed_copy"` in
   the JSON. 0.8.2 has this fault too.
+- `run` sometimes lost all calls of a short program without a word, when the
+  program loaded its library in the moment after p11scope had let it go on from
+  an earlier stop. It is now stopped again for the library. 0.8.2 has this fault
+  too.
 - A provider or manifest on which another program holds a write lease (a file
   served over SMB or NFS) is reported as unreadable at once, instead of holding
   p11scope until the lease is broken.

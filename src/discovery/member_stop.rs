@@ -40,8 +40,10 @@ pub(crate) trait MemberStopIo {
     fn pending(&mut self) -> Result<Vec<(u32, MemberStop)>, String>;
     /// Marks a file cleared: later mappers of it never stop.
     fn clear(&mut self, file: MemberFileKey) -> Result<(), String>;
-    /// Deletes one pending row (before the member resumes).
-    fn withdraw(&mut self, tgid: u32) -> Result<(), String>;
+    /// Deletes one pending row and gives it back, if there was one.
+    fn withdraw(&mut self, tgid: u32) -> Result<Option<MemberStop>, String>;
+    /// Files a withdrawn row again, unless a new stop has one there.
+    fn put_back(&mut self, tgid: u32, stop: MemberStop) -> Result<(), String>;
     /// Requested, table-full, signal-refused, identity-unread totals.
     fn counters(&mut self) -> Result<[u64; 4], String>;
     /// Stops every new stop and detaches the hook; pending rows stay for

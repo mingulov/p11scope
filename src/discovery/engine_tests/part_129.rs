@@ -607,10 +607,21 @@ impl MemberStopIo for ScriptedMemberStops {
         self.cleared.insert(file);
         Ok(())
     }
-    fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
-        self.rows.remove(&tgid);
+    fn withdraw(
+        &mut self,
+        tgid: u32,
+    ) -> Result<Option<p11scope_ebpf_common::MemberStop>, String> {
         self.withdrawn.push(tgid);
         self.events.borrow_mut().push("withdraw");
+        Ok(self.rows.remove(&tgid))
+    }
+    fn put_back(
+        &mut self,
+        tgid: u32,
+        stop: p11scope_ebpf_common::MemberStop,
+    ) -> Result<(), String> {
+        self.events.borrow_mut().push("put back");
+        self.rows.entry(tgid).or_insert(stop);
         Ok(())
     }
     fn counters(&mut self) -> Result<[u64; 4], String> {

@@ -877,3 +877,39 @@ fn collected_graph_install_rebind_refusal_swaps_nothing() {
     assert_eq!(case.engine.publish.modules, modules);
     assert_eq!(case.engine.publish.plan.slots, slots);
 }
+
+/// One credit of a leaf step frees one stride and no more, and the step
+/// moves on only when its collection is empty.
+#[test]
+fn collected_graph_reclaim_drops_one_stride_of_leaves_per_credit() {
+    const STRIDE: usize = crate::discovery::engine::GRAPH_STRIDE;
+    let (child, mut engine, _) = engine_with_one_accepted_provider();
+    let _accepted = SystemScopeChildGuard::new(child.into_inner());
+    engine.inputs.scope = Scope::System;
+    let view = engine.view_table.views[0].id();
+    let mut session = ScriptedSession::default();
+    let (_entered, _returned) = attach_nonblocking_native_carrier(&engine, &mut session);
+    assert!(
+        engine
+            .retire
+            .retirement_intents
+            .insert(view, RetirementCause::ExpectedRemoval)
+            .is_none()
+    );
+    assert!(engine.retire.ready_expected_removals.insert(view));
+    drive_engine_graph_to_phase(&mut engine, &mut session, GraphPhase::Reclaim);
+    let graph = engine.graph.collected_graph.as_mut().expect("a graph");
+    graph.reclaim_step = 7;
+    graph.old_corroboration = (0..STRIDE + 1)
+        .map(|_| (std::collections::BTreeSet::new(), "leaf"))
+        .collect();
+    let mut left = Vec::new();
+    for _ in 0..2 {
+        engine
+            .service_collected_finish_records(&mut session, Vec::new(), 0, 1)
+            .unwrap();
+        let graph = engine.graph.collected_graph.as_ref().expect("a graph");
+        left.push((graph.old_corroboration.len(), graph.reclaim_step));
+    }
+    assert_eq!(left, [(1, 7), (0, 8)]);
+}

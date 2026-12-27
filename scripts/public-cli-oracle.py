@@ -1399,7 +1399,9 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     expected, physical, errinfo, workload_children = fixture(ledger_text, receipt, cell)
     if cell in SMOKE_CELLS:
         trace_judge(report_text, expected, cell=cell, workload_children=workload_children)
-        raise Nonqualifying("trace delivery/count checked with loss identity; text lacks attributable physical targets")
+        raise Nonqualifying(
+            "trace: the calls and the counted losses match the workload, but the text does not "
+            "say which provider file each call went to, so the files are not checked")
     report = parse(report_text)
     schema = "p11scope/observed-profile/v3-metrics" if cell in METRICS_CELLS else "p11scope/observed-profile/v3"
     require(report.get("schema") == schema, "unsupported or wrong cell profile schema")

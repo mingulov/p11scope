@@ -151,6 +151,30 @@ pub fn pin_of(file: &std::fs::File) -> Result<Pin, String> {
     Ok(pin_from_metadata(&md))
 }
 
+/// Readings of a file that keeps changing before [`read_steady`] gives up.
+const READINGS: usize = 3;
+
+/// The refusal of [`read_steady`].
+pub const CHANGED_AT_EVERY_READ: &str = "the file changed every time it was read";
+
+/// Gives what `read` makes of `file` and the pin those bytes stood under: a
+/// reading during which the file changed may hold a mixture, or bytes that are
+/// gone, so it is done again a few times. `read` gets the pin from before it.
+pub fn read_steady<T>(
+    file: &std::fs::File,
+    mut read: impl FnMut(Pin) -> Result<T, String>,
+) -> Result<(T, Pin), String> {
+    for _ in 0..READINGS {
+        let before = pin_of(file)?;
+        let result = read(before);
+        // An error of a disturbed reading says nothing about the file either.
+        if pin_of(file)? == before {
+            return Ok((result?, before));
+        }
+    }
+    Err(CHANGED_AT_EVERY_READ.into())
+}
+
 /// `pin_of` for a borrowed descriptor: the same `(ino, size, ctime)`
 /// from the same fstat domain.
 pub fn pin_of_fd(fd: std::os::fd::BorrowedFd<'_>) -> Result<Pin, String> {
@@ -252,5 +276,32 @@ mod tests {
         assert_ne!(pin, Pin::from_parts(10, 1024, (100, 0)));
         assert_ne!(pin, Pin::from_parts(9, 1025, (100, 0)));
         assert_eq!(pin, Pin::from_parts(9, 1024, (100, 0)));
+    }
+
+    #[test]
+    fn a_reading_that_was_disturbed_is_done_again() {
+        let path = std::env::temp_dir().join(format!("read-steady-{}", std::process::id()));
+        let file = std::fs::File::create_new(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let read_with = |changes: usize| {
+            let mut readings = 0;
+            let result = read_steady(&file, |_| {
+                readings += 1;
+                if readings > changes {
+                    return Ok(readings);
+                }
+                file.set_len(file.metadata().unwrap().len() + 1).unwrap();
+                Err("half a file".into())
+            });
+            (
+                result.map(|(reading, pin)| (reading, pin == pin_of(&file).unwrap())),
+                readings,
+            )
+        };
+        assert_eq!(read_with(0), (Ok((1, true)), 1));
+        assert_eq!(read_with(2), (Ok((3, true)), 3));
+        assert_eq!(read_with(9), (Err(CHANGED_AT_EVERY_READ.into()), READINGS));
+        let steady: Result<((), _), _> = read_steady(&file, |_| Err("no ELF".into()));
+        assert_eq!(steady.unwrap_err(), "no ELF");
     }
 }

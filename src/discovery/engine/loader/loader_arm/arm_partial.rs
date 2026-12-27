@@ -140,6 +140,9 @@ impl Engine {
                 if crate::discovery::scan::names_pass_allowance(&reason) {
                     self.owe_cut_scan(position);
                     self.stamp_deferred_rearm(view_id);
+                } else if reason == CHANGED_AT_EVERY_READ {
+                    self.read_again_next_pass(view_id);
+                    self.stamp_deferred_rearm(view_id);
                 }
                 Ok(false)
             }

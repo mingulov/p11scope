@@ -575,6 +575,24 @@
         );
     }
 
+    /// A manifest names its file for the whole capture, so one new mode or one
+    /// write of the same bytes while it is read must not leave it out.
+    #[test]
+    fn a_manifest_file_touched_while_it_is_read_is_read_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_dir, path, manifest, _) = count_manifest_file();
+        let _hook = BeforeHashHookGuard::install(move |_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        });
+        let mut budget = CaptureWorkBudget::default();
+        let result =
+            pin_count_manifest_objects_in_views_with_prior(&manifest, &[], &mut budget, 0, 0)
+                .unwrap();
+        assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+        assert_eq!(result.pins.pinned().count(), 1);
+    }
+
     #[test]
     fn manifest_pinning_with_prior_enforces_combined_object_cap() {
         // Packet 6.13 round-3 (re-audit finding 3, N+1): one real retained

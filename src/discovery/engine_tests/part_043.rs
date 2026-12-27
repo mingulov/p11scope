@@ -872,3 +872,111 @@ fn static_seed_attach_failure_detaches_and_deactivates_seed_slot() {
     assert_eq!(engine.publish.plan.entries_seen, 0);
     assert!(engine.publish.plan.surfaces.is_empty());
 }
+
+/// The bytes of the library, and the same ones with `C_GetFunctionList` at the
+/// address of `C_GetInterfaceList`.
+fn library_with_moved_symbol(path: &str) -> (Vec<u8>, Vec<u8>) {
+    use object::{Object as _, ObjectSymbol as _};
+    let right = std::fs::read(path).unwrap();
+    let address = |name: &str| {
+        let library = object::File::parse(&*right).unwrap();
+        let symbol = library.dynamic_symbols().find(|symbol| symbol.name() == Ok(name));
+        symbol.unwrap().address().to_le_bytes()
+    };
+    let (from, to) = (address("C_GetFunctionList"), address("C_GetInterfaceList"));
+    let mut moved = right.clone();
+    let words = moved.as_chunks_mut::<8>().0.iter_mut();
+    words.filter(|word| **word == from).for_each(|word| *word = to);
+    assert_ne!(right, moved);
+    (right, moved)
+}
+
+/// Writes into the file as it is, so that its programs and p11scope still have
+/// the same one open.
+fn overwrite_in_place(path: &str, bytes: &[u8]) {
+    use std::os::unix::fs::FileExt as _;
+    // A change in the same tick of the kernel's clock would not show.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.write_all_at(bytes, 0).unwrap();
+}
+
+/// Other bytes that stood in the library only while its symbols were read must
+/// not place a hook: the check before the attachment finds the right ones again.
+#[test]
+fn a_library_overwritten_while_its_symbols_are_read_gets_no_wrong_hook() {
+    use crate::discovery::scan::{ReadMoment, hook_elf_reads_for_test};
+    let (_fixture, _view, module, pins) = loaded_seed_provider();
+    let mut engine = Engine::empty();
+    let candidate = engine
+        .live_candidate(pins, vec![module.clone()], Vec::new())
+        .unwrap();
+    let (right, moved) = library_with_moved_symbol(&module.path);
+    let offset = ElfSnapshot::read(&std::fs::File::open(&module.path).unwrap())
+        .unwrap()
+        .defined_symbol("C_GetFunctionList")
+        .unwrap()
+        .unwrap()
+        .file_offset;
+    let path = module.path.clone();
+    let mut reads = 0;
+    hook_elf_reads_for_test(Some(Box::new(move |moment| {
+        reads += 1;
+        match (reads, moment) {
+            (1, ReadMoment::Before) => overwrite_in_place(&path, &moved),
+            (2, ReadMoment::After) => overwrite_in_place(&path, &right),
+            _ => {}
+        }
+    })));
+    let collected = engine.collect_dynamic_export_work(
+        LoaderContextId::from_case_id(0),
+        std::slice::from_ref(&module),
+        &candidate.pinned,
+        &ScriptedSession::default(),
+        false,
+        &[],
+    );
+    hook_elf_reads_for_test(None);
+
+    assert_eq!(candidate.pinned.check_unchanged_soon(), Ok(true));
+    assert_eq!(collected.dynamic[0].file_offset, offset);
+    assert_eq!(collected.count_only_seeds[0].file_offset, offset);
+}
+
+/// A library that never holds still is named and read again in the next pass.
+#[test]
+fn a_library_that_changes_at_every_read_is_named_and_asked_for_again() {
+    use crate::discovery::scan::{ReadMoment, hook_elf_reads_for_test};
+    let (_fixture, view, module, pins) = loaded_seed_provider();
+    let pid = view.pid();
+    let mut engine = Engine::empty();
+    let candidate = engine
+        .live_candidate(pins, vec![module.clone()], Vec::new())
+        .unwrap();
+    engine.view_table.views.push(view);
+    let (right, moved) = library_with_moved_symbol(&module.path);
+    let path = module.path.clone();
+    hook_elf_reads_for_test(Some(Box::new(move |moment| {
+        let bytes = match moment {
+            ReadMoment::Before => &moved,
+            ReadMoment::After => &right,
+        };
+        overwrite_in_place(&path, bytes);
+    })));
+    let collected = engine.collect_dynamic_export_work(
+        LoaderContextId::from_case_id(0),
+        std::slice::from_ref(&module),
+        &candidate.pinned,
+        &ScriptedSession::default(),
+        false,
+        &[],
+    );
+    hook_elf_reads_for_test(None);
+
+    assert!(collected.dynamic.is_empty() && collected.count_only_seeds.is_empty());
+    assert!(!collected.required_seed_complete);
+    let rows = &engine.publish.counters.object_skips;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].reason, "the file changed every time it was read");
+    assert!(engine.refresh_queue.get(&pid).is_some());
+}

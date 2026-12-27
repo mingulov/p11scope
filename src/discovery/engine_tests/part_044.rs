@@ -897,3 +897,64 @@ impl HeldChild {
         }
     }
 }
+
+/// Changes the times of the file at every read of an ELF file.
+fn touch_at_every_elf_read(path: std::path::PathBuf) {
+    use crate::discovery::scan::{ReadMoment, hook_elf_reads_for_test};
+    use std::os::unix::fs::PermissionsExt as _;
+    hook_elf_reads_for_test(Some(Box::new(move |moment| {
+        if moment == ReadMoment::After {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&path, mode).unwrap();
+        }
+    })));
+}
+
+/// The capture goes on, says why there is no loader hook, and tries again.
+#[test]
+fn a_loader_that_changes_at_every_read_is_a_gap_and_asked_for_again() {
+    let (fixture, view, _module, _pins) = loaded_seed_provider_with_owned_loader(true);
+    let pid = view.pid();
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::Pid(pid);
+    engine.view_table.views.push(view);
+    touch_at_every_elf_read(fixture._dir.path().join("seed-loader.so"));
+    let armed = engine.arm_loader_or_partial(
+        0,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    crate::discovery::scan::hook_elf_reads_for_test(None);
+    assert!(!armed.unwrap());
+    let rows = &engine.publish.counters.object_skips;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].reason, "the file changed every time it was read");
+    assert!(engine.refresh_queue.get(&pid).is_some());
+}
+
+/// Other bytes that were there when the symbols were read, but not when the
+/// library was found, place no hook, also when the right ones come back.
+#[test]
+fn a_library_with_other_bytes_than_when_it_was_found_gets_no_hook() {
+    let (_fixture, _view, module, pins) = loaded_seed_provider();
+    let mut engine = Engine::empty();
+    let candidate = engine
+        .live_candidate(pins, vec![module.clone()], Vec::new())
+        .unwrap();
+    let (right, moved) = library_with_moved_symbol(&module.path);
+    overwrite_in_place(&module.path, &moved);
+    let collected = engine.collect_dynamic_export_work(
+        LoaderContextId::from_case_id(0),
+        std::slice::from_ref(&module),
+        &candidate.pinned,
+        &ScriptedSession::default(),
+        false,
+        &[],
+    );
+    overwrite_in_place(&module.path, &right);
+    assert!(collected.dynamic.is_empty() && collected.count_only_seeds.is_empty());
+    let rows = &engine.publish.counters.object_skips;
+    assert_eq!(rows[0].reason, "the library changed after it was found");
+}

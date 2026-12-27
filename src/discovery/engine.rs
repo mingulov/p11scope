@@ -26,10 +26,11 @@ use crate::discovery::identity::{
     InstalledModulesBacking, InstalledPinsBacking, ManifestPinError, ManifestPinning,
     ManifestStaleReason, NoteRepresentation, PinnedConservativeCursor, PinnedObjectId,
     PinnedObjects, PinnedTimingKey, PrearmPinnedInput, ReconciledModule, RetainedScannedInputs,
-    RetiredFileHandoff, ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject, WaitCause,
-    bind_scanned_modules, bind_scanned_modules_strict, bind_scanned_modules_strict_gated,
-    fold_same_kernel_files, open_view_executable_cached, open_view_rooted_object_cached,
-    opened_file_matches_maps, pin_manifest_objects_deferred_in_views_with_budget_and_filing,
+    RetiredFileHandoff, SOON, ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject,
+    WaitCause, answers_by, bind_scanned_modules, bind_scanned_modules_strict,
+    bind_scanned_modules_strict_gated, fold_same_kernel_files, open_view_executable_cached,
+    open_view_rooted_object_cached, opened_file_matches_maps,
+    pin_manifest_objects_deferred_in_views_with_budget_and_filing,
     pin_manifest_objects_deferred_in_views_with_prior_and_filing,
     pin_prearm_objects_in_views_with_budget_and_filing, pin_scanned_view_objects_with_filing,
     pin_scanned_view_objects_with_table, preexec_object_key, repeated_scans,
@@ -92,7 +93,7 @@ use p11scope_manifest::manifest::{
 };
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};
-use scopekit_identity::file::change::pin_of;
+use scopekit_identity::file::change::{CHANGED_AT_EVERY_READ, pin_of, read_steady};
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };

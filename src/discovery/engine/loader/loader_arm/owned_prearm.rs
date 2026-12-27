@@ -100,13 +100,20 @@ impl Engine {
             );
             return Ok(OwnedLoaderPrearmOutcome::Unavailable);
         };
-        let loader_snapshot = read_elf_snapshot(
-            &loader_pins
-                .file_for(local_loader)
-                .expect("the just-pinned pre-exec loader has its retained file"),
-            &mut self.budget,
-        )
-        .map_err(anyhow::Error::msg)?;
+        let loader_file = loader_pins
+            .file_for(local_loader)
+            .expect("the just-pinned pre-exec loader has its retained file");
+        let read = read_steady(&loader_file, |_| {
+            read_elf_snapshot(&loader_file, &mut self.budget)
+        });
+        let (loader_snapshot, _) = match read {
+            // The program can still run and be found like any other.
+            Err(reason) if reason == CHANGED_AT_EVERY_READ => {
+                self.mark_partial("owned initial-set discovery", &reason);
+                return Ok(OwnedLoaderPrearmOutcome::Unavailable);
+            }
+            read => read.map_err(anyhow::Error::msg)?,
+        };
         if loader_snapshot.abi() != prepared_executable.abi() {
             bail!("the owned executable and PT_INTERP have different target ABIs");
         }

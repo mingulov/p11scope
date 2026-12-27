@@ -312,6 +312,17 @@ int main(int argc, char **argv) {
         !provider.tables_scan_finished,
         "the added/refused tail reports unfinished"
     );
+    // A library that never holds still while it is read is named.
+    touch_at_every_elf_read(library);
+    let mut counters = DiscoveryCounters::default();
+    broad_fixed_pool_pass(&view, &mut modules, &mut budget, &mut counters);
+    crate::discovery::scan::hook_elf_reads_for_test(None);
+    let rows = &counters.object_skips;
+    assert!(
+        rows.iter()
+            .any(|row| row.reason.contains("the file changed every time it was read")),
+        "{rows:?}"
+    );
 }
 
 #[test]

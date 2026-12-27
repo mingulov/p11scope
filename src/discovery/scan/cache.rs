@@ -32,8 +32,60 @@ pub(crate) fn read_elf_snapshot(
         file,
         budget,
         CaptureWorkBudget::check_deadline_now,
-        |file, bytes, offset| file.read_at(bytes, offset),
+        |file, bytes, offset| {
+            #[cfg(test)]
+            let _around = AroundElfRead::begin();
+            file.read_at(bytes, offset)
+        },
     )
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadMoment {
+    Before,
+    After,
+}
+
+#[cfg(test)]
+type ElfReadHook = Box<dyn FnMut(ReadMoment)>;
+
+#[cfg(test)]
+thread_local! {
+    static AROUND_ELF_READ: std::cell::RefCell<Option<ElfReadHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `hook` around every read of [`read_elf_snapshot`] on this thread.
+#[cfg(test)]
+pub(crate) fn hook_elf_reads_for_test(hook: Option<ElfReadHook>) {
+    AROUND_ELF_READ.with(|slot| *slot.borrow_mut() = hook);
+}
+
+#[cfg(test)]
+struct AroundElfRead;
+
+#[cfg(test)]
+impl AroundElfRead {
+    fn begin() -> Self {
+        Self::run_hook(ReadMoment::Before);
+        Self
+    }
+
+    fn run_hook(moment: ReadMoment) {
+        AROUND_ELF_READ.with(|slot| {
+            if let Some(hook) = slot.borrow_mut().as_mut() {
+                hook(moment);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+impl Drop for AroundElfRead {
+    fn drop(&mut self) {
+        Self::run_hook(ReadMoment::After);
+    }
 }
 
 pub(super) fn read_elf_snapshot_with(

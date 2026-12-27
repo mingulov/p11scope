@@ -6,9 +6,9 @@ use super::*;
 
 /// One dynamic loader file's arming facts: reused from an earlier completed
 /// arm when the opened file still has the same stamp, otherwise
-/// read from the file under the capture budget exactly as before. Returns the
-/// key alongside freshly read facts whose pin held across the read, so the
-/// caller can retain them once its arm commits; a reuse returns `None`.
+/// read from the file under the capture budget. Returns the key alongside
+/// freshly read facts, so the caller can retain them once its arm commits; a
+/// reuse returns `None`.
 pub(in crate::discovery::engine) fn loader_elf_facts(
     file: &std::fs::File,
     budget: &mut CaptureWorkBudget,
@@ -26,7 +26,7 @@ pub(in crate::discovery::engine) fn loader_elf_facts(
     {
         return Ok((facts, None));
     }
-    let snapshot = read_elf_snapshot(file, budget)?;
+    let (snapshot, pin) = read_steady(file, |_| read_elf_snapshot(file, budget))?;
     let facts = LoaderElfFacts {
         abi: snapshot.abi(),
         hook: snapshot
@@ -34,8 +34,7 @@ pub(in crate::discovery::engine) fn loader_elf_facts(
             .map(|hook| hook.filter(|hook| snapshot.is_executable_offset(hook.file_offset))),
         state_address: loader_state_address(&snapshot),
     };
-    let stable = pin_of(file).is_ok_and(|after| after == key.pin());
-    Ok((facts, stable.then_some(key)))
+    Ok((facts, Some(LoaderFactsKey::joined(device, pin))))
 }
 
 pub(in crate::discovery::engine) const NO_EXECUTABLE_MAPPING_REASON: &str =

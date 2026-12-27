@@ -245,12 +245,20 @@ impl Engine {
             };
             let timing_key = pinned.owned_timing_key(object);
             let snapshot = match pinned.file_for(object) {
-                Some(file) => match read_elf_snapshot(&file, &mut self.budget) {
+                Some(file) => match read_pinned_elf(pinned, object, &file, &mut self.budget) {
                     Ok(snapshot) => Some(snapshot),
                     Err(reason) => {
                         collected.required_seed_complete = false;
                         self.mark_partial("live export hook", &reason);
-                        None
+                        if reason == CHANGED_AT_EVERY_READ {
+                            self.read_again_next_pass(module.view);
+                        }
+                        // Which exports it has is not known, so none is
+                        // reported as missing.
+                        if let Some(timing_key) = &timing_key {
+                            self.timings.lose(timing_key);
+                        }
+                        continue;
                     }
                 },
                 None => None,
@@ -320,6 +328,15 @@ impl Engine {
             }
         }
         collected
+    }
+
+    /// A file of this program did not hold still: the next pass scans the
+    /// program again, unless that happened too often.
+    pub(in crate::discovery::engine) fn read_again_next_pass(&mut self, view: ProcessViewId) {
+        let pid = self.view_table.view(view).map(ProcessView::pid);
+        if let Some(pid) = pid.filter(|pid| self.tick.retry_cut_scan(*pid)) {
+            self.request_again(pid);
+        }
     }
 
     /// Queues one export site's attach work under `context`: its cookie
@@ -697,4 +714,26 @@ impl Engine {
                 loader.spec.view == view && !self.loader_registry.is_tombstoned(context)
             })
     }
+}
+
+/// The symbols of a pinned file. The check before a hook is set only compares
+/// the file of that moment with the pinned bytes. A file that had other bytes
+/// for a while passes it, so those must not be what was read here.
+fn read_pinned_elf(
+    pinned: &PinnedObjects,
+    object: PinnedObjectId,
+    file: &std::fs::File,
+    budget: &mut CaptureWorkBudget,
+) -> std::result::Result<ElfSnapshot, String> {
+    let (snapshot, _) = read_steady(file, |_| {
+        let soon = crate::clock::now() + SOON;
+        let answer = answers_by([object], soon, |object, _| pinned.object_answer(object));
+        match answer.into_values().next() {
+            Some(Ok(FileAnswer::Proven)) => read_elf_snapshot(file, budget),
+            Some(Err(error)) => Err(error),
+            Some(Ok(FileAnswer::Reading)) => Err(CHANGED_AT_EVERY_READ.into()),
+            _ => Err("the library changed after it was found".into()),
+        }
+    })?;
+    Ok(snapshot)
 }

@@ -3,6 +3,7 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
+use scopekit_identity::file::change::read_steady;
 
 /// v0.8.0: the manifest/pre-arm batch byte allowance as an
 /// incremental progress budget. `spent` seeds with already-retained
@@ -270,22 +271,12 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 Some(table)
             }
         };
-        let pin = match pin_of(&file) {
-            Ok(pin) => pin,
-            Err(error) => {
-                skipped.push(Skipped {
-                    subject: object.path.clone(),
-                    reason: format!("manifest object unavailable: {error}"),
-                });
-                continue;
-            }
-        };
-        pinned.push((object, file, pin, mountinfo));
+        pinned.push((object, file, mountinfo));
     }
 
     let mut opened = BTreeMap::new();
     let mut batch_spent = prior_bytes;
-    for (object, file, pin, mountinfo) in pinned {
+    for (object, file, mountinfo) in pinned {
         let count_mapping = if meter_identity {
             match identity_of_manifest(&file, mountinfo.as_deref(), budget) {
                 Ok(mapping) => Some(mapping),
@@ -300,22 +291,34 @@ pub(super) fn pin_manifest_objects_with_read_policy(
         } else {
             None
         };
-        let inspected = match if let Some(mapping) = count_mapping {
-            inspect_count_manifest_file(&file, pin, mapping, budget, &mut batch_spent)
-        } else {
-            inspect_file_with_reader_exporting(
-                &file,
-                |file, bytes, offset| {
-                    let allowed = batch_byte_allowance(batch_spent, bytes.len())
-                        .map_err(std::io::Error::other)?;
-                    let read = file.read_at(&mut bytes[..allowed], offset)?;
-                    batch_spent = batch_spent.saturating_add(read as u64);
-                    Ok(read)
-                },
-                &standard_function_names(),
-            )
-        } {
-            Ok(inspected) => inspected,
+        // A write that lands during the hash must not become the baseline the
+        // capture trusts, so only a reading that nothing disturbed counts. The
+        // clock read precedes the check it timestamps, so the pin-time
+        // `last_ok_ns` can only understate the proven-ok instant.
+        let spent_before = batch_spent;
+        let read = read_steady(&file, |pin| {
+            #[cfg(test)]
+            tests::run_before_hash_test_hook(budget);
+            batch_spent = spent_before;
+            let inspected = if let Some(mapping) = count_mapping {
+                inspect_count_manifest_file(&file, pin, mapping, budget, &mut batch_spent)
+            } else {
+                inspect_file_with_reader_exporting(
+                    &file,
+                    |file, bytes, offset| {
+                        let allowed = batch_byte_allowance(batch_spent, bytes.len())
+                            .map_err(std::io::Error::other)?;
+                        let read = file.read_at(&mut bytes[..allowed], offset)?;
+                        batch_spent = batch_spent.saturating_add(read as u64);
+                        Ok(read)
+                    },
+                    &standard_function_names(),
+                )
+            }?;
+            Ok((inspected, crate::attach::monotonic_ns()))
+        });
+        let ((inspected, verified_ns), pin) = match read {
+            Ok(read) => read,
             Err(error) => {
                 skipped.push(Skipped {
                     subject: object.path.clone(),
@@ -326,28 +329,6 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 continue;
             }
         };
-        // The pin was taken before the bytes were hashed; a write that lands
-        // during the hash must not become the baseline the capture trusts.
-        // The clock read precedes the verification it timestamps, so the
-        // pin-time `last_ok_ns` can only understate the proven-ok instant.
-        let verified_ns = crate::attach::monotonic_ns();
-        match pin_of(&file) {
-            Ok(after) if after == pin => {}
-            Ok(_) => {
-                skipped.push(Skipped {
-                    subject: object.path.clone(),
-                    reason: "manifest object unavailable: file changed while it was being identified - retry".into(),
-                });
-                continue;
-            }
-            Err(error) => {
-                skipped.push(Skipped {
-                    subject: object.path.clone(),
-                    reason: format!("manifest object unavailable: {error}"),
-                });
-                continue;
-            }
-        }
         // One gap per object, not per function: count the bad offsets and
         // name the first, so a 67-function manifest with all offsets bad
         // records one skip, not 67.

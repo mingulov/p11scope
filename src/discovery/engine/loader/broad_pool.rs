@@ -117,9 +117,16 @@ pub(in crate::discovery::engine) fn broad_fixed_pool_module(
         );
         return;
     }
-    let snapshot = match read_elf_snapshot(&file, budget) {
-        Ok(snapshot) => snapshot,
-        Err(_) => return,
+    let snapshot = match read_steady(&file, |_| read_elf_snapshot(&file, budget)) {
+        Ok((snapshot, _)) => snapshot,
+        Err(reason) => {
+            broad_note(
+                counters,
+                &module.path,
+                &format!("broad fixed-family: {reason}; no fixed-family tables were added"),
+            );
+            return;
+        }
     };
     let pool_vaddr =
         match snapshot.defined_symbol_virtual_address(BROAD_POOL_SYMBOL, BROAD_POOL_BYTES) {

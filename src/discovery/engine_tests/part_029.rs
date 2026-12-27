@@ -897,3 +897,26 @@ fn owned_prearmed_seed_route(
     }
     (fixture, child, engine, context, exec, session)
 }
+
+/// The program is released without the early hook, and the reason is named.
+#[test]
+fn an_owned_loader_that_changes_at_every_read_does_not_stop_the_run() {
+    let (fixture, _, _, _) = loaded_seed_provider_with_owned_loader(true);
+    let runner = fixture._dir.path().join("seed-runner").into_os_string();
+    let child = OwnedChild::spawn(runner, Vec::new()).unwrap();
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::Pid(child.pid());
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.pid()).unwrap();
+    engine.view_table.views.push(view);
+    touch_at_every_elf_read(fixture._dir.path().join("seed-loader.so"));
+    let armed = engine.arm_owned_loader_before_release(
+        &child,
+        &mut ScriptedSession::default(),
+        &mut true,
+        &mut PendingViewRetirements::new(),
+    );
+    crate::discovery::scan::hook_elf_reads_for_test(None);
+    assert!(matches!(armed, Ok(OwnedLoaderPrearmOutcome::Unavailable)));
+    let rows = &engine.publish.counters.object_skips;
+    assert_eq!(rows[0].reason, "the file changed every time it was read");
+}

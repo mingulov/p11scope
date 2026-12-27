@@ -92,7 +92,7 @@ pub(crate) fn application_label(presentation: &Presentation, caller: CallerId) -
         retained_caller(presentation, caller)
             .and_then(|caller| caller.exe.as_ref())
             .and_then(|exe| exe.path.as_deref()),
-        "Unknown executable",
+        UNKNOWN_EXECUTABLE,
     );
     let hint = retained_caller(presentation, caller).and_then(|caller| caller.app_hint.as_ref());
     match hint {

@@ -541,7 +541,7 @@ fn replaced_notices_deduplicate_same_program_and_file() {
     );
 }
 
-/// F2: a replaced gap without caller or pid names an unknown program,
+/// F2: a replaced gap without caller or pid names an unknown executable,
 /// while a caller without a pid keeps its retained pid.
 #[test]
 fn replaced_notices_name_unknown_program_and_retained_pid() {
@@ -575,8 +575,8 @@ fn replaced_notices_name_unknown_program_and_retained_pid() {
         "the absence line counts both programs: {out}"
     );
     assert!(
-        out.contains("not counted: an unknown program runs /prov/ghost.so (deleted)"),
-        "the caller-less pid-less gap names an unknown program: {out}"
+        out.contains("not counted: Unknown executable runs /prov/ghost.so (deleted)"),
+        "the caller-less pid-less gap names an unknown executable: {out}"
     );
     assert!(
         out.contains("not counted: driver (PID 70000) runs /prov/retained.so (deleted)"),

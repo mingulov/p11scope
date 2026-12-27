@@ -72,27 +72,26 @@ pub(in crate::inventory_present) fn render_verbose_edge(
 pub(in crate::inventory_present) fn unknown_exe_label(
     exe: &crate::discovery::caller_registry::UnboundExe,
 ) -> String {
-    match exe.resolution {
+    let why = match exe.resolution {
         ExeResolution::PathUnknown => {
             let device = exe.id.device();
             format!(
-                "unknown executable (dev {}:{}, ino {})",
+                "dev {}:{}, ino {}",
                 device.major,
                 device.minor,
                 exe.id.ino()
             )
         }
-        ExeResolution::ExecRecordLost => "executable unknown (exec record lost)".to_string(),
-        ExeResolution::NoExecRecord => "executable unknown (no exec record)".to_string(),
-        ExeResolution::ExeUnavailable => {
-            "executable unknown (exe identity unavailable)".to_string()
-        }
+        ExeResolution::ExecRecordLost => "exec record lost".to_string(),
+        ExeResolution::NoExecRecord => "no exec record".to_string(),
+        ExeResolution::ExeUnavailable => "exe identity unavailable".to_string(),
         // Unreachable: a resolved image carries a path. Read unknown
         // rather than panic: the path is absent, whatever the label.
         ExeResolution::ProcAlive | ExeResolution::ScanLearned | ExeResolution::SystemIndex => {
-            "executable unknown (unresolved)".to_string()
+            "unresolved".to_string()
         }
-    }
+    };
+    format!("{UNKNOWN_EXECUTABLE} ({why})")
 }
 
 /// Where one unidentified executable came from (verbose detail).

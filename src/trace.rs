@@ -180,8 +180,9 @@ pub(crate) fn format_line_with_executable(
         )
     } else {
         format!(
-            "{} Unknown executable (PID {pid}, TID {tid})",
-            fmt_wall_time(wall_ns)
+            "{} {} (PID {pid}, TID {tid})",
+            fmt_wall_time(wall_ns),
+            render::UNKNOWN_EXECUTABLE
         )
     };
     push_line_tail(&mut line, ev, function, session);
@@ -400,7 +401,7 @@ fn caller_cell(pid: u32, path: Option<&str>) -> String {
                 quote_executable(path)
             )
         }
-        None => format!("Unknown executable (PID {pid})"),
+        None => format!("{} (PID {pid})", render::UNKNOWN_EXECUTABLE),
     }
 }
 

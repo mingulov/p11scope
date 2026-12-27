@@ -18,6 +18,9 @@ use p11scope_manifest::manifest::{SelectionAuthority, SelectionRequest};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+/// How every view calls a program whose executable is not known.
+pub(crate) const UNKNOWN_EXECUTABLE: &str = "Unknown executable";
 mod causes;
 mod counted;
 mod discovery;

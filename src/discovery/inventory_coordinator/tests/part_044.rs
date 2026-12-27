@@ -444,7 +444,7 @@ fn verbose_ambiguous_executable_lists_every_candidate() {
 }
 
 /// Concise unknown groups: lost EXEC records read
-/// `executable unknown (exec record lost)` with their count;
+/// `Unknown executable (exec record lost)` with their count;
 /// unjoined images without loss read `no exec record`.
 #[test]
 fn concise_counts_executables_unknown_with_reasons() {
@@ -458,7 +458,7 @@ fn concise_counts_executables_unknown_with_reasons() {
     lost.failure = Some("scripted lifecycle loss".into());
     native.stage(NativeBatch::Lifecycle(lost));
     let (text, _) = slice_one_views(&native);
-    let line = "unidentified executables: executable unknown (exec record lost) (2 calls, host pids 9, 10)";
+    let line = "unidentified executables: Unknown executable (exec record lost) (2 calls, host pids 9, 10)";
     assert!(
         text.lines().any(|candidate| candidate == line),
         "concise counts the lost executables:\n{text}"
@@ -467,7 +467,7 @@ fn concise_counts_executables_unknown_with_reasons() {
     native.scene.coordinator.set_exe_index_dirs(Vec::new());
     native.witness(vec![native.row(41, 1, 9, 210, 0)]);
     let (text, _) = slice_one_views(&native);
-    let line = "unidentified executables: executable unknown (no exec record) (1 call, host pid 9)";
+    let line = "unidentified executables: Unknown executable (no exec record) (1 call, host pid 9)";
     assert!(
         text.lines().any(|candidate| candidate == line),
         "unjoined images without loss name their reason:\n{text}"
@@ -634,7 +634,7 @@ fn verbose_unidentified_use_lists_executable_detail() {
         "verbose names the resolved executable:\n{text}"
     );
     assert!(
-        text.contains("executable unknown (exec record lost) host pid 10 (first call 1.8us ago; dev 0:0 ino 0; lifecycle evidence lost)"),
+        text.contains("Unknown executable (exec record lost) host pid 10 (first call 1.8us ago; dev 0:0 ino 0; lifecycle evidence lost)"),
         "verbose names the lost executable with its reason:\n{text}"
     );
 }

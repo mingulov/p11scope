@@ -179,7 +179,7 @@ pub(crate) fn application_label(result: &InspectApplicationResult, pid: u32) -> 
             .unwrap_or(path);
         return format!("{} (PID {pid})", crate::render::escape_controls(basename));
     }
-    format!("Unknown executable (PID {pid})")
+    format!("{} (PID {pid})", crate::render::UNKNOWN_EXECUTABLE)
 }
 
 /// Pure detail for the same receipt as the label; no process or file lookup.

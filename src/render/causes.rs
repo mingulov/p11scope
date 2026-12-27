@@ -764,7 +764,7 @@ pub(super) fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
                 |name| name.to_string_lossy().into_owned(),
             )
         })
-        .unwrap_or_else(|| "Unknown executable".to_string());
+        .unwrap_or_else(|| UNKNOWN_EXECUTABLE.to_string());
     let calls = entry.calls.map_or_else(
         || "captured calls unknown".to_string(),
         |calls| format!("{calls} captured call{}", if calls == 1 { "" } else { "s" }),

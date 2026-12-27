@@ -383,7 +383,7 @@ pub(in crate::inventory_present) fn render_verbose_departed(
             .map(|identity| {
                 retained_path_label(
                     identity.exe.as_ref().and_then(|exe| exe.path.as_deref()),
-                    "Unknown executable",
+                    UNKNOWN_EXECUTABLE,
                 )
             })
             .collect();
@@ -392,7 +392,7 @@ pub(in crate::inventory_present) fn render_verbose_departed(
             shown.push("...".to_string());
         }
         if shown.is_empty() {
-            shown.push("Unknown executable".to_string());
+            shown.push(UNKNOWN_EXECUTABLE.to_string());
         }
         let dropped = departed.identities_dropped;
         // With no name kept for the entries, the count is all folded callers.
@@ -472,7 +472,7 @@ pub(in crate::inventory_present) fn render_concise_departed(
         for identity in departed.identities.values() {
             names.insert(retained_path_label(
                 identity.exe.as_ref().and_then(|exe| exe.path.as_deref()),
-                "Unknown executable",
+                UNKNOWN_EXECUTABLE,
             ));
         }
         let all_names: Vec<String> = names.into_iter().collect();

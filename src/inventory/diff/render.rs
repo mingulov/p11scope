@@ -6,6 +6,7 @@ use super::model::{
     CallerEvidence, CallerRef, DiffReport, EdgeEvidence, EdgeRef, ModuleEvidence, ModuleRef,
     Presence, Side, SnapshotSummary,
 };
+use crate::render::UNKNOWN_EXECUTABLE;
 use crate::render::escape_controls;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -628,7 +629,7 @@ impl Human<'_> {
                 2,
                 &format!("Recorded application caller PID {}", caller.pid),
             )?,
-            None => self.line(2, &format!("Unknown executable (PID {})", caller.pid))?,
+            None => self.line(2, &format!("{UNKNOWN_EXECUTABLE} (PID {})", caller.pid))?,
         }
         Ok(())
     }
@@ -876,7 +877,7 @@ impl Human<'_> {
         for (path, callers) in applications {
             match path {
                 Some(path) => self.identity(2, "Recorded application", path)?,
-                None => self.line(2, "Unknown executable observations")?,
+                None => self.line(2, &format!("{UNKNOWN_EXECUTABLE} observations"))?,
             }
             for (reference, count) in callers {
                 self.caller_details(&side.evidence.callers[reference.0], count)?;

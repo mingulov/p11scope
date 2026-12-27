@@ -26,7 +26,7 @@ fn churn_scale_unidentified_lines_keep_exact_counts() {
         "concise names the oldest pids with the exact more-count:\n{text}"
     );
     let exes = format!(
-        "unidentified executables: executable unknown (no exec record) ({entries} calls, host pids 1000, 1001, 1002, 1003, 1004 (+595 more))"
+        "unidentified executables: Unknown executable (no exec record) ({entries} calls, host pids 1000, 1001, 1002, 1003, 1004 (+595 more))"
     );
     assert!(
         text.lines().any(|candidate| candidate == exes),

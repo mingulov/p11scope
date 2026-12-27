@@ -99,7 +99,7 @@ impl FinishedDiagnostics {
                 record
                     .caller
                     .and_then(|id| view.application(id))
-                    .unwrap_or("Unknown executable"),
+                    .unwrap_or(crate::render::UNKNOWN_EXECUTABLE),
             );
             let module = Label::new(
                 record

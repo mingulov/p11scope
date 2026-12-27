@@ -98,7 +98,7 @@ pub(in crate::inventory_present) const REPLACED_NOTICES_SHOWN: usize = 20;
 
 /// One distinct replaced-file program and the file it runs: the
 /// caller label with its pid when the gap names a caller, else the
-/// pid, else an unknown program. Sorted and deduplicated.
+/// pid, else [`UNKNOWN_EXECUTABLE`]. Sorted and deduplicated.
 pub(in crate::inventory_present) fn replaced_file_notices(
     presentation: &Presentation,
 ) -> Vec<(String, String)> {
@@ -117,7 +117,7 @@ pub(in crate::inventory_present) fn replaced_file_notices(
                 }
             }
             (None, Some(pid)) => format!("PID {pid}"),
-            (None, None) => "an unknown program".to_string(),
+            (None, None) => UNKNOWN_EXECUTABLE.to_string(),
         };
         seen.insert((program, gap.subject.clone()));
     }

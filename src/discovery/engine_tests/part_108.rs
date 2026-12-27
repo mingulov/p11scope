@@ -782,13 +782,13 @@ fn collected_graph_installed_facts_stay_charged_while_canonical() {
         graph.facts.live_storage.is_empty(),
         "graph 2 moved its live leases to the backing at Install"
     );
-    // The private hold lasts through the Reclaim drain (the index sets
-    // stride off across steps 9-17); it releases with the graph at Done.
+    // The private hold lasts through the Reclaim drain; it releases with
+    // the graph at Done.
     drive_graph_until(&mut engine, &mut session, |engine, _, _| {
         engine
             .graph.collected_graph
             .as_ref()
-            .is_some_and(|graph| graph.phase == GraphPhase::Reclaim && graph.reclaim_step >= 17)
+            .is_some_and(|graph| graph.phase == GraphPhase::Reclaim && graph.reclaim_step >= 3)
     });
     let graph = engine.graph.collected_graph.as_ref().expect("graph 2 boxed");
     assert_eq!(

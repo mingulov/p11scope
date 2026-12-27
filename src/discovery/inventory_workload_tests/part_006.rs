@@ -339,6 +339,7 @@ mod c1b {
                  shared objects no deep scan examined and may use undiscovered providers"
                 .into(),
             generic: false,
+            repeats: 1,
         }];
         for pid in REP..REP + CALLERS {
             pass.skipped.push(PidGap {
@@ -348,6 +349,7 @@ mod c1b {
                      undiscovered provider"
                     .into(),
                 generic: false,
+                repeats: 1,
             });
         }
         pass
@@ -852,6 +854,7 @@ mod c1b {
             subject: "maps attribution".into(),
             reason: "maps 1 shared object no deep scan examined this pass".into(),
             generic: false,
+            repeats: 1,
         });
         harness.apply_catalog(pass);
         let document = harness.render();

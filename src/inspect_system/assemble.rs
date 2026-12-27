@@ -907,6 +907,7 @@ pub(super) fn assemble(
                 coverage_prefix(total, deep, collection.cap, matched_count)
             ),
             generic: false,
+            repeats: 1,
         });
     }
 

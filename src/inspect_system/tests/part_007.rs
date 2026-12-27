@@ -126,6 +126,34 @@ fn gaps_split_on_the_scan_vocabulary_and_dedup_generics() {
     );
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(notes[0].pid, Some(9));
+    assert_eq!(notes[0].repeats, 2, "the folded repeat is counted");
+
+    // The text says how often, for one program and for several.
+    let refused = |pid| {
+        PidGap::member(
+            pid,
+            Skipped {
+                subject: "C_Sign".into(),
+                reason: "entry was not attached".into(),
+            },
+        )
+    };
+    let (lone, _) = split_gaps(vec![], vec![refused(3), refused(3)]);
+    let (folded, _) = split_gaps(vec![], vec![refused(3), refused(3), refused(4)]);
+    for verbose in [false, true] {
+        let mut text = String::new();
+        crate::inspect_system::render::render_gaps(&mut text, "skipped", &lone, verbose);
+        assert_eq!(
+            text,
+            "skipped: pid 3 C_Sign - entry was not attached (2 times)\n"
+        );
+    }
+    let mut text = String::new();
+    crate::inspect_system::render::render_gaps(&mut text, "skipped", &folded, false);
+    assert_eq!(
+        text,
+        "skipped (3 gaps in 2 processes): entry was not attached (--json lists each)\n"
+    );
 }
 
 #[test]

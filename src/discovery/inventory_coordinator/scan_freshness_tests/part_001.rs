@@ -301,6 +301,7 @@ fn applied_pass_keeps_cut_short_members_fresh_for_retry() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     catalog.processes.push(ProcessRecord {
         pid: 12,
@@ -346,6 +347,7 @@ fn applied_pass_demotes_budget_stopped_member_behind_newcomers() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for streak in 1..BUDGET_STOP_DEMOTE_AFTER {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -414,6 +416,7 @@ fn demoted_member_files_one_bounded_gap_until_it_completes() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -497,6 +500,7 @@ fn demotion_row_is_a_note_that_clears_on_completion() {
             subject: "libcopy.so".into(),
             reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
             generic: false,
+            repeats: 1,
         }];
     };
     let mut catalog = super::tests::capture_catalog(
@@ -577,6 +581,7 @@ fn budget_stop_streak_restarts_on_pid_reuse() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     coordinator.note_applied_scan_tasks(&catalog);
     assert_eq!(
@@ -610,12 +615,14 @@ fn demotion_streak_counts_only_budget_stops() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::REPLACED_PROVIDER_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     catalog.skipped.push(crate::inspect_system::PidGap {
         pid: Some(11),
         subject: "libcopy.so".into(),
         reason: "module has no comparable pinned identity; it was not attached".into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER + 2 {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -672,6 +679,7 @@ fn budget_stop_without_full_allowance_never_accrues() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER + 2 {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -728,6 +736,7 @@ fn view_preparation_stop_never_accrues() {
         subject: "capture discovery".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER + 2 {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -805,6 +814,7 @@ fn degraded_scan_with_full_allowance_stop_accrues() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER + 2 {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -856,6 +866,7 @@ fn hog_with_large_own_spend_accrues_without_full_allowance() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER {
         coordinator.note_applied_scan_tasks(&catalog);

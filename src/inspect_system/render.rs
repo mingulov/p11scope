@@ -96,6 +96,7 @@ pub(super) fn render_json(catalog: &Catalog) -> serde_json::Value {
             "pid": gap.pid,
             "subject": gap.subject,
             "reason": gap.reason,
+            "repeats": gap.repeats,
         })
     };
     let losses: serde_json::Map<String, serde_json::Value> = AttributionLoss::ALL
@@ -630,24 +631,8 @@ pub(crate) fn is_unexamined_maps_reason(reason: &str) -> bool {
 pub(super) fn render_gaps(out: &mut String, title: &str, gaps: &[PidGap], verbose: bool) {
     if verbose {
         for gap in gaps {
-            match gap.pid {
-                Some(pid) => {
-                    let _ = writeln!(
-                        out,
-                        "{title}: pid {pid} {} - {}",
-                        crate::render::escape_controls(&gap.subject),
-                        crate::render::escape_controls(&gap.reason)
-                    );
-                }
-                None => {
-                    let _ = writeln!(
-                        out,
-                        "{title}: {} - {}",
-                        crate::render::escape_controls(&gap.subject),
-                        crate::render::escape_controls(&gap.reason)
-                    );
-                }
-            }
+            let member = gap.pid.map_or(String::new(), |pid| format!("pid {pid} "));
+            let _ = writeln!(out, "{title}: {member}{}", gap_words(gap));
         }
         return;
     }
@@ -681,34 +666,37 @@ pub(super) fn render_gaps(out: &mut String, title: &str, gaps: &[PidGap], verbos
     for (reason, group) in &by_reason {
         if group.len() == 1 {
             let gap = group[0];
-            let _ = writeln!(
-                out,
-                "{title}: pid {} {} - {}",
-                gap.pid.expect("member gap carries its pid"),
-                crate::render::escape_controls(&gap.subject),
-                crate::render::escape_controls(&gap.reason),
-            );
+            let pid = gap.pid.expect("member gap carries its pid");
+            let _ = writeln!(out, "{title}: pid {pid} {}", gap_words(gap));
             continue;
         }
         let processes: BTreeSet<u32> = group.iter().filter_map(|gap| gap.pid).collect();
+        let times = (group.iter()).fold(0_u64, |sum, gap| sum.saturating_add(gap.repeats));
         let _ = writeln!(
             out,
-            "{title} ({} gap{} in {} process{}): {} (--json lists each)",
-            group.len(),
-            if group.len() == 1 { "" } else { "s" },
+            "{title} ({times} gap{} in {} process{}): {} (--json lists each)",
+            if times == 1 { "" } else { "s" },
             processes.len(),
             if processes.len() == 1 { "" } else { "es" },
             crate::render::escape_controls(reason),
         );
     }
     for gap in gaps.iter().filter(|gap| gap.pid.is_none()) {
-        let _ = writeln!(
-            out,
-            "{title}: {} - {}",
-            crate::render::escape_controls(&gap.subject),
-            crate::render::escape_controls(&gap.reason)
-        );
+        let _ = writeln!(out, "{title}: {}", gap_words(gap));
     }
+}
+
+/// What a gap says, with how often it came when that is more than once.
+fn gap_words(gap: &PidGap) -> String {
+    let times = match gap.repeats {
+        0 | 1 => String::new(),
+        times => format!(" ({times} times)"),
+    };
+    format!(
+        "{} - {}{times}",
+        crate::render::escape_controls(&gap.subject),
+        crate::render::escape_controls(&gap.reason)
+    )
 }
 
 /// Files skipped by `--exclude-module`, never silent: each with its path,

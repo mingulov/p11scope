@@ -859,6 +859,7 @@ fn with_scripted_gaps(mut member: MemberResult, reasons: &[String]) -> MemberRes
             subject: "scripted member gap".into(),
             reason: reason.clone(),
             generic: false,
+            repeats: 1,
         });
     }
     member

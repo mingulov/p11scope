@@ -676,6 +676,7 @@ fn only_processes_owed_nothing_enter_the_skip_priors() {
         subject: "/proc/12/maps".into(),
         reason: "the capture budget stopped the scan".into(),
         generic: false,
+        repeats: 1,
     });
     record(&mut catalog, 13).status = MemberStatus::Unreadable {
         reason: "denied".into(),

@@ -414,24 +414,28 @@ fn member_continuation_filter_drops_pin_mount_table_stops() {
                     subject: "/usr/lib/libprovider.so".into(),
                     reason: own.clone(),
                     generic: false,
+                    repeats: 1,
                 },
                 PidGap {
                     pid: Some(2000),
                     subject: "/usr/lib/libother.so".into(),
                     reason: foreign.clone(),
                     generic: false,
+                    repeats: 1,
                 },
                 PidGap {
                     pid: Some(2000),
                     subject: tricky_path.clone(),
                     reason: tricky_reason.clone(),
                     generic: false,
+                    repeats: 1,
                 },
                 PidGap {
                     pid: Some(2000),
                     subject: "unrelated-a".into(),
                     reason: "unrelated reason a".into(),
                     generic: false,
+                    repeats: 1,
                 },
             ]
         };
@@ -585,24 +589,28 @@ fn member_continuation_filter_keeps_no_table_diagnosis() {
                 subject: "capture discovery".into(),
                 reason: WORK_CEILING_REASON.into(),
                 generic: false,
+                repeats: 1,
             },
             PidGap {
                 pid: Some(2000),
                 subject: "capture discovery".into(),
                 reason: wrapped_collection.clone(),
                 generic: false,
+                repeats: 1,
             },
             PidGap {
                 pid: Some(2000),
                 subject: tricky_path.clone(),
                 reason: tricky_reason.clone(),
                 generic: false,
+                repeats: 1,
             },
             PidGap {
                 pid: Some(2000),
                 subject: "unrelated-a".into(),
                 reason: "unrelated reason a".into(),
                 generic: false,
+                repeats: 1,
             },
         ]
     };

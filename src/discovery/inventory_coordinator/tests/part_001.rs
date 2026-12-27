@@ -20,6 +20,7 @@ fn hint_miss_note(pid: u32, subject: &str) -> crate::inspect_system::PidGap {
         subject: subject.into(),
         reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
         generic: false,
+        repeats: 1,
     }
 }
 
@@ -45,6 +46,7 @@ fn hint_misses_for_matched_hints_collapse_to_no_gap() {
         subject: "/providers/provider-000.so".into(),
         reason: "matched a --module hint; no function table was found".into(),
         generic: false,
+        repeats: 1,
     });
     let collapsed = collapse_hint_misses(&examining, &object_paths, &notes);
     assert_eq!(collapsed.len(), 1, "only the non-hint note survives");

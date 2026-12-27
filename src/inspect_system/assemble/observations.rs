@@ -33,49 +33,48 @@ pub(in crate::inspect_system) fn matched_observation(
 }
 
 /// Split gaps into real losses (`skipped`) and verified absence (`notes`)
-/// on the scan's own truncating vocabulary, after deduping exact repeats
-/// and collapsing the generic unreadable-member record to one pid-less
-/// entry. Bind gaps are always losses — they name refused entries, never
-/// verified absence — so they bypass the vocabulary check entirely and a
-/// pathname containing the absence marker cannot reclassify them. Pure,
-/// so the split is unit-testable.
+/// on the scan's own truncating vocabulary, after folding exact repeats
+/// into one record that counts them and collapsing the generic
+/// unreadable-member record to one pid-less entry. Bind gaps are always
+/// losses — they name refused entries, never verified absence — so they
+/// bypass the vocabulary check entirely and a pathname containing the
+/// absence marker cannot reclassify them. Pure, so the split is
+/// unit-testable.
 pub(in crate::inspect_system) fn split_gaps(
     gaps: Vec<PidGap>,
     bind_gaps: Vec<PidGap>,
 ) -> (Vec<PidGap>, Vec<PidGap>) {
-    let mut seen = BTreeSet::new();
+    // The record and whether it is a loss, by what makes it the same gap.
+    let mut kept: BTreeMap<(Option<u32>, String, String), (PidGap, bool)> = BTreeMap::new();
     let mut generic_seen = false;
-    let mut skipped = Vec::new();
-    let mut notes = Vec::new();
-    for mut gap in gaps {
+    let gaps = gaps.into_iter().map(|gap| (gap, false));
+    let bind_gaps = bind_gaps.into_iter().map(|gap| (gap, true));
+    for (mut gap, bind) in gaps.chain(bind_gaps) {
+        if gap.generic {
+            gap.pid = None;
+        }
+        let key = (gap.pid, gap.subject.clone(), gap.reason.clone());
+        if let Some((first, _)) = kept.get_mut(&key) {
+            first.repeats = first.repeats.saturating_add(gap.repeats);
+            continue;
+        }
         if gap.generic {
             if generic_seen {
                 continue;
             }
             generic_seen = true;
-            gap.pid = None;
         }
-        if !seen.insert((gap.pid, gap.subject.clone(), gap.reason.clone())) {
-            continue;
-        }
-        if scan_skip_truncates(&gap.reason) {
+        let loss = bind || scan_skip_truncates(&gap.reason);
+        kept.insert(key, (gap, loss));
+    }
+    let mut skipped = Vec::new();
+    let mut notes = Vec::new();
+    for (gap, loss) in kept.into_values() {
+        if loss {
             skipped.push(gap);
         } else {
             notes.push(gap);
         }
-    }
-    for mut gap in bind_gaps {
-        if gap.generic {
-            if generic_seen {
-                continue;
-            }
-            generic_seen = true;
-            gap.pid = None;
-        }
-        if !seen.insert((gap.pid, gap.subject.clone(), gap.reason.clone())) {
-            continue;
-        }
-        skipped.push(gap);
     }
     let by_gap = |left: &PidGap, right: &PidGap| {
         (left.pid.is_none(), left.pid, &left.subject, &left.reason).cmp(&(

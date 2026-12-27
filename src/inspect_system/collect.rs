@@ -147,6 +147,8 @@ pub(crate) struct PidGap {
     /// record however many members were unreadable (the engine's
     /// convention), with per-pid reasons in the process table instead.
     pub generic: bool,
+    /// How often exactly this gap came; `split_gaps` keeps one record of it.
+    pub repeats: u64,
 }
 
 impl PidGap {
@@ -156,6 +158,7 @@ impl PidGap {
             subject: skipped.subject,
             reason: skipped.reason,
             generic: false,
+            repeats: 1,
         }
     }
 
@@ -165,6 +168,7 @@ impl PidGap {
             subject: skipped.subject,
             reason: skipped.reason,
             generic: false,
+            repeats: 1,
         }
     }
 
@@ -174,6 +178,7 @@ impl PidGap {
             subject: skipped.subject,
             reason: skipped.reason,
             generic: true,
+            repeats: 1,
         }
     }
 }

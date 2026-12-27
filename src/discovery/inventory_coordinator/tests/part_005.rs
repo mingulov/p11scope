@@ -456,6 +456,7 @@ fn gapped_rescan_keeps_edge_uncertain_without_absence_authority() {
         subject: "/opt/a.so (deleted)".into(),
         reason: crate::discovery::scan::REPLACED_PROVIDER_REASON.into(),
         generic: false,
+        repeats: 1,
     };
     // A member cut short by its own truncating gap proves nothing,
     // even where the rest of its scan re-observed a provider.
@@ -670,6 +671,7 @@ fn refused_rematch_never_doubles_a_sweep_filed_gap() {
         reason: "maps 1 shared object no deep scan examined this pass; it may be an undiscovered provider"
             .into(),
         generic: false,
+        repeats: 1,
     });
     coordinator.project_catalog(&second, &verdicts, 65);
     coordinator.registry.publish();
@@ -726,6 +728,7 @@ fn capped_loss_supersedes_an_earlier_complete_row() {
         subject: "discovery capped".into(),
         reason: "attribution complete: 502 processes in scope; 4 deep-scanned".into(),
         generic: false,
+        repeats: 1,
     });
     coordinator.project_catalog(&first, &verdicts, 60);
     coordinator.registry.publish();
@@ -737,6 +740,7 @@ fn capped_loss_supersedes_an_earlier_complete_row() {
             "502 processes in scope; 1 processes were not attributed (1 overlay_kernel_unavailable)"
                 .into(),
         generic: false,
+        repeats: 1,
     });
     coordinator.project_catalog(&second, &verdicts, 65);
     coordinator.registry.publish();
@@ -808,6 +812,7 @@ fn clean_passes_keep_their_complete_rows() {
             subject: "discovery capped".into(),
             reason: format!("attribution complete: {deep} deep-scanned"),
             generic: false,
+            repeats: 1,
         });
         coordinator.project_catalog(&catalog, &verdicts, pass);
         coordinator.registry.publish();

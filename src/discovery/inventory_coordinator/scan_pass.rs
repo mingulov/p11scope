@@ -187,6 +187,7 @@ pub(super) fn collapse_hint_misses(
                 subject: subject.into(),
                 reason: crate::discovery::scan::HINT_NOT_MAPPED_REASON.into(),
                 generic: false,
+                repeats: 1,
             });
         }
     }

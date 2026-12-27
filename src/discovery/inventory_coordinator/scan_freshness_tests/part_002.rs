@@ -21,6 +21,7 @@ fn unknown_generation_stop_never_accrues_and_known_completion_examines() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -84,6 +85,7 @@ fn recycled_pid_after_unknown_stops_keeps_newcomer_priority() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -146,6 +148,7 @@ fn absent_pid_drops_proven_streak_before_reuse() {
         subject: "libcopy.so".into(),
         reason: crate::discovery::scan::WORK_CEILING_REASON.into(),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER {
         coordinator.note_applied_scan_tasks(&catalog);
@@ -214,6 +217,7 @@ fn pin_wait_pathname_with_budget_phrase_never_accrues() {
             crate::discovery::identity::PIN_RESERVE_STOP_DETAIL
         ),
         generic: false,
+        repeats: 1,
     });
     for _ in 0..BUDGET_STOP_DEMOTE_AFTER + 2 {
         coordinator.note_applied_scan_tasks(&catalog);

@@ -1,7 +1,7 @@
 use crate::semantics_objects::{
     AffectedScope, AttrObservation, AttributeList, Attribution, Birth, CallKey, CallToken,
     CompleteInputPrefix, CompletedFact, CreationFamily, FieldSource, FieldState, FieldValue,
-    FindResult, HandleInput, KeyLabel, Lifetime, LostOutcome, MAX_ACCESS_RELATIONS,
+    FindResult, HandleInput, KeyLabel, Lifetime, LostOutcome,
     MechanismEvidence, ObjectDomain, ObjectEffect, ObjectEffects, ObjectGap, ObjectHandle,
     ObjectId, ObjectLimits, ObjectProjection, ObjectSemantics, ObjectView, OriginFact,
     OutputEvidence, PqcCode, QueryStatus, RefCut, ResultSlot, SessionEnd, SessionHandle,

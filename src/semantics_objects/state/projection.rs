@@ -11,6 +11,7 @@ impl ModelState {
     /// `None` when the view is gone (a reference implies a live view
     /// at settle, so callers treat absence as unavailable metadata,
     /// never as proof of no metadata).
+    #[cfg(test)]
     pub(in crate::semantics_objects) fn key_metadata_flags(
         &self,
         key: ObjectId,
@@ -341,54 +342,6 @@ impl ModelState {
             pruned_sessions: self.pruned_sessions,
             refunded_tombstones: self.refunded_tombstones,
             pruned_domains: self.pruned_domains,
-        }
-    }
-
-    pub(in crate::semantics_objects) fn estimate(&self) -> StateEstimate {
-        let usage = self.usage();
-        let object_records = usage.object_records * size_of::<(ObjectId, ViewRecord)>();
-        let session_records = usage.session_records
-            * size_of::<(SessionIncarnation, SessionRecord)>()
-            + usage.live_sessions * size_of::<(SessionHandle, SessionIncarnation)>();
-        let live_bindings = (usage.live_bindings + usage.tombstones)
-            * size_of::<((SessionIncarnation, ObjectHandle), Binding)>();
-        let pending_calls = usage.pending_calls
-            * (size_of::<(CallToken, PendingCall)>()
-                + size_of::<(CallKey, CallToken)>()
-                + 2 * size_of::<u64>());
-        let deferred_origins = self.deferred_pending.len()
-            * size_of::<((SessionIncarnation, u32), DeferredOrigin)>()
-            + self.deferred_detached.len()
-                * size_of::<(
-                    (ObjectDomain, KnownScope, u32, AsyncValue),
-                    DetachedDeferred,
-                )>();
-        let prune_lists: usize = self
-            .domains
-            .values()
-            .map(|d| {
-                d.retired_views.len() * size_of::<(ObjectId, u64)>()
-                    + d.ended_sessions.len() * size_of::<(SessionIncarnation, u64)>()
-                    + d.cleared_tombstones.len() * size_of::<u64>()
-            })
-            .sum();
-        let fixed = prune_lists
-            + self.recently_pruned.len() * 2 * size_of::<ObjectDomain>()
-            + usage.domains * size_of::<(ObjectDomain, DomainState)>()
-            + usage.instances * size_of::<(InstanceKey, InstanceUsage)>()
-            + self.gaps.len() * size_of::<(ObjectGap, u64)>();
-        StateEstimate {
-            occupied_bytes: object_records
-                + session_records
-                + live_bindings
-                + pending_calls
-                + deferred_origins
-                + fixed,
-            object_records,
-            session_records,
-            live_bindings,
-            pending_calls,
-            deferred_origins,
         }
     }
 }

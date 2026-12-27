@@ -48,6 +48,7 @@ impl IngestedJointQuantum {
         self.finish_frame_inner(ports)
     }
 
+    #[cfg(test)]
     #[allow(clippy::result_large_err)] // Refusal preserves the same frame and original custody.
     pub(crate) fn finish_pending_h3(
         self,

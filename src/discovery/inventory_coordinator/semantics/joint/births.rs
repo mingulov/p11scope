@@ -10,6 +10,8 @@ use super::*;
 /// original registration, though an instance registered untouched by
 /// its sighting may still select Joint on its first call's birth.
 pub(crate) struct PreparedBirthDisposition {
+    // Read by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) installed: usize,
     pub(crate) reoffers: Vec<BirthReoffer>,
     /// Births of this batch still wait for their check: the next pass

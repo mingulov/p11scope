@@ -72,6 +72,7 @@ impl RawJointQuantum {
         self.continue_collect_inner(drain, descriptors, work, fault, producers, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn continue_collect_with_adapter<S: RecordSource>(
         &mut self,
         drain: &mut EventDrain<S>,
@@ -104,6 +105,7 @@ impl RawJointQuantum {
         )
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // Existing cursor plus its one retained resource owner.
     pub(super) fn continue_collect_inner<S: RecordSource>(
         &mut self,

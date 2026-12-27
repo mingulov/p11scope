@@ -555,6 +555,7 @@ impl JointStaging {
     /// drain-doom integration test dooms a feed directly (driving a
     /// real seal-failure doom needs machine choreography). Replicates
     /// a fallback close: S1Only with the ended receipt kept.
+    #[cfg(test)]
     pub(crate) fn pose_fallback_segment_for_test(
         &mut self,
         resumable: bool,

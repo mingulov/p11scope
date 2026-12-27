@@ -1,7 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! One original semantic handoff, before any Joint feed is activated.
-#![cfg_attr(not(test), allow(dead_code))]
 
 #[path = "joint/birth_origin.rs"]
 mod birth_origin;

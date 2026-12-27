@@ -3,8 +3,6 @@
 //! Private collect/audit/route/scan orchestration. This does not activate a
 //! semantic reducer or alter physical counts (the later activation tasks).
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::attach::Session;
 use crate::attach::capture::{NativeDomainId, ReadWindow};
 use crate::attach::image_query::{CompleteEpochs, ImageQueryRefusal, ImageScanProof};

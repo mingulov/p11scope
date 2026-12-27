@@ -26,7 +26,11 @@ pub(crate) struct InstanceSemanticLoss {
 }
 
 pub(super) enum RetirementScope {
+    // Only the tests' reference feed retires a whole domain or image.
+    #[cfg_attr(not(test), allow(dead_code))]
     Domain(NativeDomainId),
+    // As above.
+    #[cfg_attr(not(test), allow(dead_code))]
     Image(NativeDomainId, ImageIdentity),
     Exact(InstanceKey),
     Task(NativeDomainId, u64),

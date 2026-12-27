@@ -551,6 +551,7 @@ impl JournalAdapter {
     /// sticks) and the refusal already published at enqueue, so
     /// yielding and resuming never double-applies and seals refuse
     /// throughout the drain. Returns true when nothing is owed.
+    #[cfg(test)]
     pub(crate) fn drain_taint_overflow_slice(&mut self, budget: &mut usize) -> bool {
         #[allow(clippy::disallowed_methods)]
         let mut credit = Credit::slice(SCOPED_RECOVERY_SLICE, budget);

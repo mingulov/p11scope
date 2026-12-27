@@ -9,6 +9,7 @@ impl ModelState {
     // begin / complete
     // -----------------------------------------------------------------------
 
+    #[cfg(test)]
     pub(in crate::semantics_objects) fn begin(
         &mut self,
         origin: OriginFact,
@@ -23,6 +24,7 @@ impl ModelState {
     /// invalidations ride alongside the token, so the production
     /// conversion path publishes them before further publication
     /// instead of dropping them in a local.
+    #[cfg(test)]
     pub(in crate::semantics_objects) fn begin_with_effects(
         &mut self,
         origin: OriginFact,

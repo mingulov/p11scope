@@ -346,6 +346,7 @@ impl<S: RecordSource> EventDrain<S> {
     /// and tracked forms sent to `journal`. No second cursor and no
     /// decoded-count inference: consumption order is reservation order for
     /// every form.
+    #[cfg(test)]
     pub(crate) fn poll_dispatched_records(
         &mut self,
         quantum: Option<usize>,

@@ -103,6 +103,7 @@ impl JointCaptureOwner {
     /// Returns whether the lane was voided; the caller then records
     /// the void's own gap ([`INGEST_BREAK_VOID_GAP`]) and takes the
     /// void's scope for the follow-up disposal.
+    #[cfg(test)]
     pub(crate) fn void_ingest_break(&mut self) -> Result<bool, RawQuantumRefusal> {
         let started = self.start_void_ingest_break()?;
         if started {

@@ -69,6 +69,7 @@ impl JournalAdapter {
     /// (every discarded journal reservation raises the checked fault
     /// before discard; native contract, activation-gated) stays as
     /// defense in depth behind it.
+    #[cfg(test)]
     pub(crate) fn collect_from_drain<S: crate::events::RecordSource>(
         &mut self,
         drain: &mut crate::events::EventDrain<S>,
@@ -189,6 +190,7 @@ impl JournalAdapter {
     /// The terminal stop runs the same resumable stop cursor an
     /// H3-exhausted audit defers, to completion (any earlier deferred
     /// rejection finishes first, in decision order).
+    #[cfg(test)]
     pub(crate) fn stop(&mut self, model: &mut ObjectSemantics) -> ObjectEffects {
         self.stream.stop();
         let ticket = self.issue_rejection(RecoveryMode::Stop, false, None);

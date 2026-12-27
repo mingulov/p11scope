@@ -655,7 +655,6 @@ fn s2s3_bounded_state_and_redaction_policy_limits() {
     assert_eq!(l.session_records, 16_384);
     assert_eq!(l.object_records, 65_536);
     assert_eq!(l.pending_calls, 4_096);
-    assert_eq!(MAX_ACCESS_RELATIONS, 32, "v3 relation ceiling preserved");
 }
 
 #[test]
@@ -677,7 +676,6 @@ fn s2s3_bounded_state_and_redaction_one_session_relation_invariant() {
             v.accessing_sessions, expected,
             "relations are counted from live bindings: one proven session, none once ended"
         );
-        assert!(v.accessing_sessions <= MAX_ACCESS_RELATIONS);
     }
     assert!(p.objects.iter().any(|v| v.accessing_sessions == 0));
 }

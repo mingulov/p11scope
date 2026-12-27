@@ -444,6 +444,7 @@ impl ScanSlices {
 /// both (the lane's per-row charge model).
 pub(crate) enum SealPools<'a> {
     /// One pool for both.
+    #[cfg(test)]
     Shared(&'a mut usize),
     Split {
         scan: &'a mut ScanSlices,
@@ -452,6 +453,7 @@ pub(crate) enum SealPools<'a> {
 }
 
 impl<'a> SealPools<'a> {
+    #[cfg(test)]
     pub(crate) fn shared(pool: &'a mut usize) -> Self {
         Self::Shared(pool)
     }
@@ -462,6 +464,7 @@ impl<'a> SealPools<'a> {
 
     pub(crate) fn scan(&mut self) -> &mut usize {
         match self {
+            #[cfg(test)]
             Self::Shared(pool) => pool,
             Self::Split { scan, .. } => &mut scan.units,
         }
@@ -469,6 +472,7 @@ impl<'a> SealPools<'a> {
 
     pub(crate) fn steps(&mut self) -> &mut usize {
         match self {
+            #[cfg(test)]
             Self::Shared(pool) => pool,
             Self::Split { steps, .. } => steps,
         }
@@ -477,6 +481,7 @@ impl<'a> SealPools<'a> {
     /// Whether an unfinished look may go on at once with a fresh slice.
     pub(crate) fn next_slice(&mut self) -> bool {
         match self {
+            #[cfg(test)]
             Self::Shared(_) => false,
             Self::Split { scan, .. } => scan.take_next(),
         }

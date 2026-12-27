@@ -146,6 +146,7 @@ impl JointFeedTarget {
 
 impl RegistryInstanceId {
     /// The raw registry instance number (H9 key-row attribution).
+    #[cfg(test)]
     pub(crate) const fn from_raw(raw: u32) -> Self {
         Self(raw)
     }

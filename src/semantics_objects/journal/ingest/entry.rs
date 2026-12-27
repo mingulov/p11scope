@@ -16,6 +16,7 @@ impl JournalAdapter {
     /// record. Ordinary records count toward completeness and may
     /// corroborate an open key's synchronous return; journal records match
     /// terminally against retained wire truth.
+    #[cfg(test)]
     pub(crate) fn ingest_any(&mut self, item: JournalIngestItem) -> JournalDisposition {
         // Direct fixtures/legacy consumers have no cursor-to-ordinal proof.
         // Never permit a later real cut to backfill that missing prefix.

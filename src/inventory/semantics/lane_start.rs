@@ -6,6 +6,7 @@ use super::*;
 use crate::attach::JudgedFiles;
 
 impl AttestedSemanticLane {
+    #[cfg(test)]
     pub(crate) fn with_pending_h3_continuation<R>(
         &self,
         inspect: impl FnOnce(PendingH3Continuation<'_>) -> R,

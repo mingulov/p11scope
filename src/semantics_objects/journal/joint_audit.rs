@@ -1,7 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! One original ingested collection, immutable audit and bounded all-domain delivery.
-#![cfg_attr(not(test), allow(dead_code))] // Ordinary Joint activation remains gated.
 
 use super::joint_driver::{
     IngestedRaw, JointCaptureOwner, RawDisposeReason, RawDisposition, RawProvenance,

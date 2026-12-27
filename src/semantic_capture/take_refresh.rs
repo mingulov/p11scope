@@ -116,6 +116,7 @@ impl SemanticCapture {
     /// Take-refresh keys re-scanned by cadence sweeps
     /// (diagnostic only): the stop disclosure reads this beside
     /// the seal-bootstrap arms.
+    #[cfg(test)]
     pub(crate) fn take_refresh_scans(&self) -> u64 {
         self.cadence.scans()
     }

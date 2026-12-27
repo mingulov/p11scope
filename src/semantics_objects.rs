@@ -26,7 +26,6 @@
 //! Privacy: raw session/object handles, domain words, slot/epoch words, cuts
 //! and call keys live in private newtypes whose `Debug` is redacted. Effects,
 //! errors and the projection carry capture-local public IDs and finite facts.
-#![cfg_attr(not(test), allow(dead_code))]
 
 mod credit;
 pub(crate) mod journal;
@@ -36,17 +35,14 @@ mod state;
 #[cfg(test)]
 pub(crate) use state::trace_settlement_for_test;
 
+#[cfg(test)]
 use p11scope_ebpf_common::LinuxLayout;
+use p11scope_ebpf_common::object_policy::{SafeAttributeKind, SafeCurve};
+#[cfg(test)]
 use p11scope_ebpf_common::object_policy::{
-    SafeAttributeKind, SafeCurve, classify_attribute_scalar, classify_ec_params,
-    safe_attribute_kind, valid_safe_attribute_length,
+    classify_attribute_scalar, classify_ec_params, safe_attribute_kind, valid_safe_attribute_length,
 };
 use std::fmt;
-
-/// The v3 ceiling of accessing-session relations per object. Current
-/// accepted authority proves at most one (the view's own session); no
-/// cross-session identity input exists, so storage does not reserve 32.
-pub(crate) const MAX_ACCESS_RELATIONS: usize = 32;
 
 /// Accepted inputs per call (descriptor input/result/find/template bounds).
 pub(crate) const MAX_INPUT_HANDLES: usize = 2;
@@ -246,6 +242,8 @@ impl CallKey {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SlotScope {
     Unknown,
+    // No input names a slot yet; only the tests pose one.
+    #[cfg_attr(not(test), allow(dead_code))]
     Known(KnownScope),
 }
 
@@ -323,22 +321,27 @@ pub(crate) struct KeyMetadataFlags {
 }
 
 impl KeyMetadataFlags {
+    #[cfg(test)]
     pub(crate) fn requested_count(self) -> u32 {
         self.requested.count_ones()
     }
 
+    #[cfg(test)]
     pub(crate) fn established_count(self) -> u32 {
         self.established.count_ones()
     }
 
+    #[cfg(test)]
     pub(crate) fn is_requested(self, field: usize) -> bool {
         field < METADATA_FIELDS && self.requested & (1 << field) != 0
     }
 
+    #[cfg(test)]
     pub(crate) fn is_established(self, field: usize) -> bool {
         field < METADATA_FIELDS && self.established & (1 << field) != 0
     }
 
+    #[cfg(test)]
     pub(crate) fn is_conflicted(self, field: usize) -> bool {
         field < METADATA_FIELDS && self.conflicted & (1 << field) != 0
     }
@@ -439,9 +442,14 @@ pub(crate) enum ObjectGap {
     SessionContradiction,
     HandleReuse,
     Finalize,
+    // Words of the report vocabulary that only the tests raise.
+    #[cfg_attr(not(test), allow(dead_code))]
     TokenReset,
+    #[cfg_attr(not(test), allow(dead_code))]
     Exec,
+    #[cfg_attr(not(test), allow(dead_code))]
     Fork,
+    #[cfg_attr(not(test), allow(dead_code))]
     Unload,
     Loss,
     // Bounds.
@@ -597,6 +605,7 @@ impl ObjectSemantics {
     /// (`DuplicateCall`); a new key at or below the covered frontier
     /// (`ClosedFrontier`) or at an occupied cut (`MalformedFact`) is
     /// unrepresentable history and contradicts the domain's proof.
+    #[cfg(test)]
     pub(crate) fn begin(
         &mut self,
         origin: OriginFact,
@@ -632,6 +641,7 @@ impl ObjectSemantics {
     }
 
     /// Apply the history covered by a complete reference prefix.
+    #[cfg(test)]
     pub(crate) fn settle(
         &mut self,
         prefix: CompleteInputPrefix,
@@ -654,6 +664,7 @@ impl ObjectSemantics {
     }
 
     /// Apply an explicit reference boundary to the affected scope.
+    #[cfg(test)]
     pub(crate) fn invalidate(
         &mut self,
         scope: AffectedScope,
@@ -715,6 +726,7 @@ impl ObjectSemantics {
 
     /// H9 metadata-at-use snapshot: presence bitmaps only. Values
     /// never cross to H9 (only discriminants are matched).
+    #[cfg(test)]
     pub(crate) fn key_metadata_flags(&self, key: ObjectId) -> Option<KeyMetadataFlags> {
         self.state.key_metadata_flags(key)
     }
@@ -734,10 +746,6 @@ impl ObjectSemantics {
     #[cfg_attr(not(test), allow(dead_code))] // First Q2 seal-path caller lands with journal P1.
     pub(crate) fn redeem_deferred(&mut self, ticket: CallToken) -> Option<ObjectEffects> {
         self.state.redeem_deferred(ticket)
-    }
-
-    pub(crate) fn state_estimate(&self) -> StateEstimate {
-        self.state.estimate()
     }
 
     /// O(1) cardinalities for prepaying one retained audit-loss result.

@@ -98,6 +98,7 @@ impl Role {
         self as usize
     }
 
+    #[cfg(test)]
     const ALL: [Role; ROLES] = [
         Role::Raw,
         Role::H8Open,
@@ -106,6 +107,7 @@ impl Role {
         Role::Association,
     ];
 
+    #[cfg(test)]
     fn at(lane: usize) -> Role {
         Self::ALL[lane]
     }

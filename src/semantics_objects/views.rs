@@ -227,19 +227,6 @@ pub(crate) struct StateUsage {
     pub(crate) pruned_domains: u64,
 }
 
-/// ESTIMATE: entries times `size_of` per structure. Not heap evidence.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct StateEstimate {
-    pub(crate) occupied_bytes: usize,
-    pub(crate) object_records: usize,
-    pub(crate) session_records: usize,
-    pub(crate) live_bindings: usize,
-    pub(crate) pending_calls: usize,
-    /// Live deferred async origins (6.07b): pending plus detached
-    /// map entries, in bytes like the other components.
-    pub(crate) deferred_origins: usize,
-}
-
 /// The sanitized, pointer-free projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObjectProjection {
@@ -250,10 +237,12 @@ pub(crate) struct ObjectProjection {
 }
 
 impl ObjectProjection {
+    #[cfg(test)]
     pub(crate) fn object(&self, id: ObjectId) -> Option<&ObjectView> {
         self.objects.iter().find(|view| view.id == id)
     }
 
+    #[cfg(test)]
     pub(crate) fn session(&self, id: SessionIncarnation) -> Option<&SessionView> {
         self.sessions.iter().find(|view| view.id == id)
     }

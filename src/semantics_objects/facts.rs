@@ -91,6 +91,7 @@ pub(crate) struct AttrObservation {
 impl AttrObservation {
     /// A scalar (or one-byte token) result, validated by exact selector,
     /// target-width length and full-width value membership.
+    #[cfg(test)]
     pub(crate) fn scalar(selector: u64, len: u64, value: u64, layout: LinuxLayout) -> Self {
         let Some(kind) = safe_attribute_kind(selector) else {
             return Self::excluded();
@@ -109,6 +110,7 @@ impl AttrObservation {
     }
 
     /// A complete EC parameter encoding, by exact byte equality only.
+    #[cfg(test)]
     pub(crate) fn curve(selector: u64, bytes: &[u8], layout: LinuxLayout) -> Self {
         let Some(kind) = safe_attribute_kind(selector) else {
             return Self::excluded();
@@ -129,6 +131,7 @@ impl AttrObservation {
     }
 
     /// `CK_UNAVAILABLE_INFORMATION` or otherwise unreadable value.
+    #[cfg(test)]
     pub(crate) fn unavailable(selector: u64) -> Self {
         match safe_attribute_kind(selector) {
             Some(kind) => Self::with_status(kind, QueryStatus::Unavailable),
@@ -137,6 +140,7 @@ impl AttrObservation {
     }
 
     /// A null value pointer: size only, never a value.
+    #[cfg(test)]
     pub(crate) fn size_only(selector: u64) -> Self {
         match safe_attribute_kind(selector) {
             Some(kind) => Self::with_status(kind, QueryStatus::SizeOnly),
@@ -164,6 +168,7 @@ impl AttrObservation {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn status(&self) -> QueryStatus {
         self.status
     }
@@ -176,6 +181,7 @@ impl AttrObservation {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn with_status(kind: SafeAttributeKind, status: QueryStatus) -> Self {
         Self {
             kind: Some(kind),
@@ -375,6 +381,7 @@ impl CompleteInputPrefix {
 }
 
 /// The scope an explicit reference boundary affects.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AffectedScope {
     /// Unlocalizable: every domain.

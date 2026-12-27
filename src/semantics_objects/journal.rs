@@ -81,6 +81,7 @@ use std::mem::size_of;
 use super::credit::{Credit, Paid};
 
 use p11scope_ebpf_common::ImageIdentity;
+#[cfg(test)]
 use p11scope_ebpf_common::MAX_DESCRIPTORS;
 use p11scope_ebpf_common::capture;
 use p11scope_ebpf_common::object_journal::{

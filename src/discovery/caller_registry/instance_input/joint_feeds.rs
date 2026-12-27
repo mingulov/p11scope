@@ -463,6 +463,7 @@ impl CallerRegistry {
             .unwrap_or(0)
     }
 
+    #[cfg(test)]
     pub(crate) fn joint_feed_targets(&self) -> impl Iterator<Item = JointFeedTarget> + '_ {
         // Lazy: bumps the full length at construction (an upper
         // bound when the caller stops early).
@@ -739,6 +740,7 @@ impl CallerRegistry {
     /// `by_key` (D3): buckets compare order-insensitively (both
     /// sides sort; insertion order never affects the gate, which
     /// only ever uses a single match).
+    #[cfg(test)]
     pub(super) fn key_index_matches_rebuild_for_test(&self) -> bool {
         let mut rebuilt: HashMap<
             (u64, u64, crate::discovery::instances::InstanceId),

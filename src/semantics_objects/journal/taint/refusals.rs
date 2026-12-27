@@ -152,6 +152,7 @@ impl JournalAdapter {
         self.taint.taint_evidence.get(&image).copied()
     }
 
+    #[cfg(test)]
     pub(crate) fn taint_lifts_at_fence_for_test(&self, image: (u64, u64)) -> bool {
         !self.image_taint_blocks(image, self.stream.voided_through())
     }

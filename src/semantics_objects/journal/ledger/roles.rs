@@ -439,6 +439,7 @@ impl StagingLedger {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn mint_keyassoc(&mut self, bytes: u64) -> Result<u64, LedgerRefusal> {
         self.mint_keyassoc_from_stage(bytes, None)
     }

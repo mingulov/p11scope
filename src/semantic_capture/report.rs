@@ -191,6 +191,8 @@ pub(crate) enum InvalidationScope {
 }
 
 pub(crate) struct Invalidation {
+    // Read by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) domain: NativeDomainId,
     pub(super) scope: InvalidationScope,
     pub(super) position: Option<u64>,
@@ -200,6 +202,7 @@ impl Invalidation {
     pub(crate) fn position(&self) -> Option<u64> {
         self.position
     }
+    #[cfg(test)]
     pub(crate) fn domain(&self) -> NativeDomainId {
         self.domain
     }
@@ -268,15 +271,20 @@ impl fmt::Debug for Invalidation {
 }
 
 pub(crate) struct OtherRecord {
+    // Read by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) domain: NativeDomainId,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) record: EventRecord,
     pub(super) position: Option<u64>,
 }
 
 impl OtherRecord {
+    #[cfg(test)]
     pub(crate) fn domain(&self) -> NativeDomainId {
         self.domain
     }
+    #[cfg(test)]
     pub(crate) fn record(&self) -> &EventRecord {
         &self.record
     }

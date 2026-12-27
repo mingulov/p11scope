@@ -72,6 +72,7 @@ impl VoidWork {
     }
 
     /// The recovery in progress, if one stands.
+    #[cfg(test)]
     pub(super) fn recovery(&self) -> Option<&ScopedRecovery> {
         self.scoped_recovery.as_ref()
     }
@@ -96,6 +97,7 @@ impl VoidWork {
     }
 
     /// Borrow the standing recovery's storage lease for a resize.
+    #[cfg(test)]
     pub(super) fn take_recovery_lease(
         &mut self,
     ) -> Option<crate::semantics_edge::resources::ResourceLease> {
@@ -105,6 +107,7 @@ impl VoidWork {
     }
 
     /// Hand a borrowed lease back to the recovery that stands.
+    #[cfg(test)]
     pub(super) fn return_recovery_lease(
         &mut self,
         lease: Option<crate::semantics_edge::resources::ResourceLease>,

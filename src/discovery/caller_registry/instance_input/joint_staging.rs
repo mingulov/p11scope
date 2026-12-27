@@ -84,6 +84,7 @@ impl CallerRegistry {
     }
 
     /// Tests-only fallback segment pose for one applied key's feed.
+    #[cfg(test)]
     pub(crate) fn pose_fallback_segment_for_test(
         &mut self,
         key: &InstanceKey,

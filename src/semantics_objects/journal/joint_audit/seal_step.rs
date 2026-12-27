@@ -5,6 +5,7 @@
 use super::*;
 
 impl IngestedJointQuantum {
+    #[cfg(test)]
     pub(crate) fn seal_next_bounded(
         &mut self,
         ports: &mut JointPublicationPorts<'_>,

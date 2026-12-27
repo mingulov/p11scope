@@ -14,14 +14,16 @@
 //! explicit. Pending calls are pruned only after their completion is applied
 //! and no unapplied call can overlap them.
 
+#[cfg(test)]
+use super::AffectedScope;
 use super::{
-    AffectedScope, AsyncValue, AttributeList, Attribution, Birth, CallKey, CallToken,
-    CompleteInputPrefix, CompletedFact, CreationFamily, FieldSource, FieldState, FieldValue,
-    FindResult, HandleInput, KeyLabel, KnownScope, Lifetime, LostOutcome, METADATA_FIELDS,
-    MechanismEvidence, MetadataView, ObjectDomain, ObjectEffect, ObjectEffects, ObjectGap,
-    ObjectHandle, ObjectId, ObjectLimits, ObjectProjection, ObjectView, OriginFact, OutputEvidence,
-    QueryStatus, RefCut, ResultSlot, SessionEnd, SessionHandle, SessionIncarnation, SessionOrigin,
-    SessionState, SessionView, SlotScope, StateEstimate, StateUsage, ViewOrigin, field_index,
+    AsyncValue, AttributeList, Attribution, Birth, CallKey, CallToken, CompleteInputPrefix,
+    CompletedFact, CreationFamily, FieldSource, FieldState, FieldValue, FindResult, HandleInput,
+    KeyLabel, KnownScope, Lifetime, LostOutcome, METADATA_FIELDS, MechanismEvidence, MetadataView,
+    ObjectDomain, ObjectEffect, ObjectEffects, ObjectGap, ObjectHandle, ObjectId, ObjectLimits,
+    ObjectProjection, ObjectView, OriginFact, OutputEvidence, QueryStatus, RefCut, ResultSlot,
+    SessionEnd, SessionHandle, SessionIncarnation, SessionOrigin, SessionState, SessionView,
+    SlotScope, StateUsage, ViewOrigin, field_index,
 };
 use crate::semantics::{KNOWN_CANCEL_FLAGS, cancel_operation_mask, direct_cancel_flag};
 use p11scope_ebpf_common::object_policy::{
@@ -218,6 +220,7 @@ impl DomainRetirement {
     }
 
     /// Whether the retirement completed.
+    #[cfg(test)]
     pub(crate) fn done(&self) -> bool {
         self.stage == RetireStage::Done
     }

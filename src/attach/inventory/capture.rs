@@ -74,7 +74,6 @@
 //! re-reads witnessed rows within the same window (one batch step where
 //! the kernel has it, else a per-key walk); a cookie query is one
 //! syscall plus two pidfd polls.
-#![cfg_attr(not(test), allow(dead_code))]
 
 pub(crate) use super::activation::InfoTeardown;
 use super::activation::{

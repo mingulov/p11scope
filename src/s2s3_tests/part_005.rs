@@ -108,19 +108,11 @@ fn s2s3_bounded_state_and_redaction_policy_scale_n_and_n_plus_one() {
         Err(ObjectGap::PendingCapacity)
     );
     let rss_after = crate::discovery::inventory_workload::rss_bytes();
-    let estimate = model.state_estimate();
     eprintln!(
         "s2s3 policy-scale state: measured RSS delta {} bytes after 65,536 records \
-         ({} bytes after +4,096 pending); estimated occupied {} bytes \
-         (object records {}, session records {}, bindings {}, pending {}); \
-         the estimate is size_of*len, not allocator evidence",
+         ({} bytes after +4,096 pending)",
         rss_full.saturating_sub(rss_before),
         rss_after.saturating_sub(rss_before),
-        estimate.occupied_bytes,
-        estimate.object_records,
-        estimate.session_records,
-        estimate.live_bindings,
-        estimate.pending_calls,
     );
 }
 

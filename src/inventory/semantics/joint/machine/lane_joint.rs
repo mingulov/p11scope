@@ -360,6 +360,7 @@ impl AttestedSemanticLane {
         result
     }
 
+    #[cfg(test)]
     pub(crate) fn service_joint(
         &mut self,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,

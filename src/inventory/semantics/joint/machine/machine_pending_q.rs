@@ -266,6 +266,7 @@ impl LiveJointMachine {
         (Phase::Preparing(original), Ok(Step::Continue))
     }
 
+    #[cfg(test)]
     pub(crate) fn poll_commit_with_io<I: JointMachineIo>(
         &mut self,
         lane: &mut AttestedSemanticLane,
@@ -302,6 +303,7 @@ impl LiveJointMachine {
         Ok(self.demand.take_published())
     }
 
+    #[cfg(test)]
     pub(crate) fn service_with_io<I: JointMachineIo>(
         &mut self,
         lane: &mut AttestedSemanticLane,

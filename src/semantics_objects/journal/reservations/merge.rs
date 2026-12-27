@@ -283,6 +283,7 @@ impl<C> ReservationTable<C> {
 
     /// Resource bookkeeping only. The enclosing journal must already own
     /// actual same-wire provenance before it may call this method.
+    #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn merge(
         &mut self,
         left: ReservationId,
@@ -413,6 +414,7 @@ impl<C> ReservationTable<C> {
 
     /// Atomically transfer a role. The old physical charge is returned rather
     /// than dropped: the caller releases it only after its old storage drops.
+    #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn transfer(
         &mut self,
         from: Role,

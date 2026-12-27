@@ -172,6 +172,7 @@ impl JointGrantTableAllocation {
     /// Full simultaneous old/new-table storage and retained copied key text.
     /// String::clone requests the source length, not its spare capacity; every
     /// nonempty clone and each table allocation keeps its own padding charge.
+    #[cfg(test)]
     pub(super) fn resize_peak_charge(
         self,
         next: Self,

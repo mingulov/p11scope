@@ -78,6 +78,7 @@ impl LiveJointMachine {
     }
 
     /// Whether a Finish began and still owns its control.
+    #[cfg(test)]
     pub(crate) fn finish_begun(&self) -> bool {
         self.finish.begun()
     }

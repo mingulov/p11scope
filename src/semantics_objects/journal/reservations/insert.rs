@@ -44,6 +44,7 @@ impl<C> ReservationTable<C> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn insert(
         &mut self,
         role: Role,

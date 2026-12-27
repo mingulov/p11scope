@@ -31,6 +31,7 @@ impl RawJointQuantum {
         )
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // One retained cursor, pool and resource owner, no second handle.
     pub(crate) fn collect_with_adapter<S: RecordSource>(
         drain: &mut EventDrain<S>,

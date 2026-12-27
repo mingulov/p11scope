@@ -46,18 +46,21 @@ impl SealReplayStep {
         self.cut.map(ConsumptionOrdinal::cut)
     }
 
+    #[cfg(test)]
     pub(crate) fn effect_range(&self) -> Range<usize> {
         self.effects.clone()
     }
 }
 
 impl SealedObjectPrefix {
+    #[cfg(test)]
     pub(crate) fn replay_steps(&self) -> &[SealReplayStep] {
         &self.replay_steps
     }
 
     /// Includes retained earlier conversions omitted from the legacy delta.
     /// Table membership alone grants no permission to replay a staged head.
+    #[cfg(test)]
     pub(crate) fn replay_calls(&self) -> &[SealedCall] {
         &self.settled
     }

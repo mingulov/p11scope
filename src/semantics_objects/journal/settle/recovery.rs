@@ -13,6 +13,7 @@ impl JournalAdapter {
     /// [`Self::fence_void`] before this runs) makes the voided interval
     /// explicitly lost, so later proof resumes at or above the fence
     /// instead of silently skipping it.
+    #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn void_staged(&mut self) {
         self.void_staged_start();
         while !self.void_staged_poll(64).0 {}
@@ -131,6 +132,7 @@ impl JournalAdapter {
     /// invalidates the stream with the global cut. The break flag
     /// stays set until the re-sync clears it; resumption keys off
     /// the standing recovery.
+    #[cfg(test)]
     pub(in crate::semantics_objects::journal) fn begin_stream_recovery(
         &mut self,
         upper: u64,

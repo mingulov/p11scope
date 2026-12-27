@@ -185,6 +185,7 @@ impl PreparedSemanticBatch {
         self.storage.is_some()
     }
 
+    #[cfg(test)]
     pub(crate) fn admissions(&self) -> impl Iterator<Item = &AdmittedInstanceCall> {
         self.entries
             .iter()
@@ -224,6 +225,7 @@ impl PreparedSemanticBatch {
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn claims(
         &self,
     ) -> impl Iterator<Item = (u64, &Result<JournalDomainProof, AttestationRefusal>)> {
@@ -232,6 +234,7 @@ impl PreparedSemanticBatch {
             .filter_map(|entry| Some((entry.token, entry.claim.as_ref()?)))
     }
 
+    #[cfg(test)]
     pub(crate) fn next_admission(&self) -> Option<&AdmittedInstanceCall> {
         self.entries[self.stage_cursor..]
             .iter()

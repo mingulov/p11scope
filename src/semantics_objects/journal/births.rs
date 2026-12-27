@@ -83,6 +83,7 @@ pub(super) struct JournalDeathMarks {
 /// successor birth cuts at or above), the length of the unproductive
 /// successor chain it ends, and the passes left before a successor
 /// may mint.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FallbackFence {
     pub(crate) fence: u64,

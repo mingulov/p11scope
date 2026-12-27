@@ -23,6 +23,7 @@ impl RawJointQuantum {
     }
 
     /// The production cursor-bound collector.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn collect_bounded_with_adapter<S: BoundedRecordSource>(
         drain: &mut EventDrain<S>,

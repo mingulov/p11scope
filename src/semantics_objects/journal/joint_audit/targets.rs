@@ -313,6 +313,7 @@ impl IngestedJointQuantum {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn defer_pending_h3(
         &mut self,
         ports: &mut JointPublicationPorts<'_>,

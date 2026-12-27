@@ -166,6 +166,7 @@ impl ModelState {
         state.fence_floor = max_opt(state.fence_floor, cut);
     }
 
+    #[cfg(test)]
     pub(in crate::semantics_objects) fn invalidate(
         &mut self,
         scope: AffectedScope,
@@ -235,6 +236,7 @@ impl ModelState {
         effects
     }
 
+    #[cfg(test)]
     pub(super) fn fence_and_void(
         &mut self,
         domain: ObjectDomain,
@@ -257,6 +259,7 @@ impl ModelState {
         self.void_bootstrap(domain, reason, effects, ledger);
     }
 
+    #[cfg(test)]
     pub(super) fn invalidate_domain(
         &mut self,
         domain: ObjectDomain,

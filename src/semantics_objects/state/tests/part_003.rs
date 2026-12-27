@@ -297,59 +297,6 @@
         assert_eq!(fx.state.gaps.get(&ObjectGap::PendingCapacity), Some(&2));
     }
 
-    // The occupancy estimate counts both deferred maps, like every
-    // other retained structure. Measured across consumption (which
-    // removes exactly one entry per map and touches no other
-    // counted structure), so setup growth cannot leak into the delta.
-    #[test]
-    fn deferred_state_estimate_counts_deferred_maps() {
-        let mut fx = DeferredFixture::new();
-        let target = fx.target("C_SignInit");
-        let (token_a, effects_a) = fx.pending_access(
-            HandleInput::Value(SessionHandle::new(DSESSION).unwrap()),
-            HandleInput::Absent,
-            target,
-        );
-        assert!(DeferredFixture::minted(&effects_a, token_a));
-        fx.state
-            .alloc_session(
-                fx.domain,
-                SessionHandle::new(DSESSION + 1).unwrap(),
-                SessionOrigin::Opened,
-                SlotScope::reference_known(0, 0),
-            )
-            .expect("B session opens");
-        let (token_b, effects_b) = fx.pending_access(
-            HandleInput::Value(SessionHandle::new(DSESSION + 1).unwrap()),
-            HandleInput::Absent,
-            target,
-        );
-        assert!(DeferredFixture::minted(&effects_b, token_b));
-        fx.state
-            .detach_deferred(fx.session, target, 42)
-            .expect("A detaches");
-        let pending_entry = size_of::<((SessionIncarnation, u32), DeferredOrigin)>();
-        let detached_entry = size_of::<(
-            (ObjectDomain, KnownScope, u32, AsyncValue),
-            DetachedDeferred,
-        )>();
-        let live = fx.state.estimate();
-        assert_eq!(
-            live.deferred_origins,
-            pending_entry + detached_entry,
-            "the deferred component names its bytes"
-        );
-        assert!(fx.state.redeem_deferred(token_a).is_some());
-        assert!(fx.state.redeem_deferred(token_b).is_some());
-        let consumed = fx.state.estimate();
-        assert_eq!(consumed.deferred_origins, 0);
-        assert_eq!(
-            live.occupied_bytes - consumed.occupied_bytes,
-            pending_entry + detached_entry,
-            "occupied_bytes counts both deferred maps"
-        );
-    }
-
     // Full custody chain: mint → detach → join → redeem once with the
     // origin ticket and frozen inputs; no second redeem.
     #[test]

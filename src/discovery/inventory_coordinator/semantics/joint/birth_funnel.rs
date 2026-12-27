@@ -83,6 +83,7 @@ impl JointBirthFunnel {
     /// Silent drops: every bucket whose offers carry no per-birth
     /// gap. The reservation arms and re-offer outcomes ride beside
     /// their gaps and stay out of the equation.
+    #[cfg(test)]
     pub(crate) fn total_silent_drops(&self) -> u64 {
         self.unlinked
             .saturating_add(self.prepare_owner)

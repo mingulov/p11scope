@@ -8,6 +8,7 @@ impl IngestedJointQuantum {
     /// One shared service budget covers original effects, empty phases,
     /// completed-fallback preflight and exact head disposition. Yielding
     /// retains the same result, both negative originals and all held roles.
+    #[cfg(test)]
     pub(crate) fn deliver_next_bounded(
         &mut self,
         ports: &mut JointPublicationPorts<'_>,

@@ -1,7 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Scope-bound borrows of one live Joint lane; no additional retained owner.
-#![cfg_attr(not(test), allow(dead_code))] // The following machine slice supplies these borrows.
 
 use super::{
     AttachmentSite, AttestedSemanticLane, LiveLane, PendingH3Continuation, RefreshReceiptStash,
@@ -55,6 +54,8 @@ enum RetainedBirth {
 
 pub(crate) struct RetainedJointBirth {
     birth: RetainedBirth,
+    // Read by the tests' storage check.
+    #[cfg_attr(not(test), allow(dead_code))]
     nested_bytes: usize,
     _storage: ResourceLease,
 }
@@ -366,10 +367,12 @@ impl<'a> JointCommitIo<'a> {
         self.attachment
     }
 
+    #[cfg(test)]
     pub(crate) fn continuation(&self) -> &JointContinuationView<'a> {
         &self.continuation
     }
 
+    #[cfg(test)]
     pub(crate) fn native_checks(&mut self) -> (&mut dyn JointBirthEvidenceSource, &dyn FaultEpoch) {
         (&mut *self.births, self.fault)
     }
@@ -568,6 +571,7 @@ impl AttestedSemanticLane {
 
     /// Compatibility consumers borrow a view only for their pending check,
     /// never while an old test birth source borrows its substituted owner.
+    #[cfg(test)]
     pub(crate) fn with_joint_continuation<R>(
         &self,
         inspect: impl FnOnce(&JointContinuationView<'_>) -> R,

@@ -75,6 +75,7 @@ impl CadenceCursor {
         self.take_refresh_counts.restarts = self.take_refresh_counts.restarts.saturating_add(1);
     }
 
+    #[cfg(test)]
     pub(super) fn scans(&self) -> u64 {
         self.take_refresh_scans
     }

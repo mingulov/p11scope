@@ -9,6 +9,7 @@ impl ModelState {
     // settle
     // -----------------------------------------------------------------------
 
+    #[cfg(test)]
     pub(in crate::semantics_objects) fn settle(
         &mut self,
         prefix: CompleteInputPrefix,
@@ -17,6 +18,7 @@ impl ModelState {
         self.settle_recorded(prefix, ledger, &mut |_, _| {})
     }
 
+    #[cfg(test)]
     pub(in crate::semantics_objects) fn settle_recorded(
         &mut self,
         prefix: CompleteInputPrefix,

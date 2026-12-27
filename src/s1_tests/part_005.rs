@@ -231,7 +231,7 @@ fn instance_s1_does_not_change_physical_totals() {
     let (mut h, c, m) = single_edge();
     h.coordinator_mut()
         .registry_mut()
-        .observe_entries(c, &m, 12, 90);
+        .note_counted_use(None, c, &m, 12, 90, 90, 0);
     h.commit();
     let before = crate::inventory::render_json_from_presentation(&Presentation::capture(
         h.coordinator(),

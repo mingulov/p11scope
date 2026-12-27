@@ -258,8 +258,14 @@ pub(super) fn a_shared_endpoint_witnesses_only_an_unambiguous_edge_and_counts_re
     registry.note_bound_witness(CallerId(1), shared.clone(), 210);
     // Caller 2 maps neither: ambiguous, never module-level.
     registry.note_bound_witness(CallerId(2), shared.clone(), 220);
-    registry.note_unbound_witness(shared, 230, UnboundReason::NoLiveCaller, 0);
-    registry.note_unbound_witness(vec![ka.clone()], 240, UnboundReason::NoLiveCaller, 0);
+    registry.note_unbound_witness_with_image(shared, 230, UnboundReason::NoLiveCaller, 0, None);
+    registry.note_unbound_witness_with_image(
+        vec![ka.clone()],
+        240,
+        UnboundReason::NoLiveCaller,
+        0,
+        None,
+    );
     registry.note_unresolved_witness();
     registry.publish();
 
@@ -299,11 +305,12 @@ pub(super) fn a_shared_unbound_row_folds_no_entries_into_any_module() {
     registry.note_mapping(CallerId(0), 50, a, 100);
     registry.note_mapping(CallerId(0), 50, b, 100);
     registry.publish();
-    registry.note_unbound_witness(
+    registry.note_unbound_witness_with_image(
         vec![ka.clone(), kb.clone()],
         230,
         UnboundReason::NoLiveCaller,
         744,
+        None,
     );
     registry.publish();
     assert_eq!(registry.witness_placement().ambiguous, 1);
@@ -446,9 +453,21 @@ pub(super) fn a_no_mapping_edge_row_names_its_caller_and_no_gap_carries_a_tgid()
         "the caller is identified: {gaps:?}"
     );
 
-    registry.note_unbound_witness(vec![ka.clone()], 210, UnboundReason::NoLiveCaller, 0);
+    registry.note_unbound_witness_with_image(
+        vec![ka.clone()],
+        210,
+        UnboundReason::NoLiveCaller,
+        0,
+        None,
+    );
     let ghost = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
-    registry.note_unbound_witness(vec![ghost], 220, UnboundReason::NoLiveCaller, 0);
+    registry.note_unbound_witness_with_image(
+        vec![ghost],
+        220,
+        UnboundReason::NoLiveCaller,
+        0,
+        None,
+    );
     registry.publish();
     assert!(
         registry
@@ -689,7 +708,7 @@ pub(super) fn zero_counted_use_stages_nothing() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.note_witness(CallerId(0), &keys[0], 100);
+    registry.note_bound_witness(CallerId(0), vec![keys[0].clone()], 100);
     registry.note_counted_use(None, CallerId(0), &keys[0], 0, 100, 200, 0);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
@@ -758,7 +777,7 @@ pub(super) fn pairs_uncounted_demotes_watches_and_keeps_positives() {
         &keys[1],
         CoverageNote::Watched { since_ns: 100 },
     );
-    registry.note_witness(CallerId(0), &keys[2], 110);
+    registry.note_bound_witness(CallerId(0), vec![keys[2].clone()], 110);
     registry.note_counted_use(None, CallerId(0), &keys[3], 5, 100, 140, 0);
     registry.publish();
     let evidence: std::sync::Arc<str> = "CALLER_EVIDENCE[2] PairInsertFailure rose 0->1".into();

@@ -27,13 +27,13 @@ pub(super) fn a_health_regression_demotes_every_watched_interval_and_keeps_posit
         &keys[1],
         CoverageNote::Watched { since_ns: 130 },
     );
-    registry.note_witness(CallerId(0), &keys[2], 140);
+    registry.note_bound_witness(CallerId(0), vec![keys[2].clone()], 140);
     registry.note_coverage(
         CallerId(0),
         &keys[3],
         CoverageNote::Counted { since_ns: 110 },
     );
-    registry.observe_entries(CallerId(0), &keys[3], 3, 145);
+    registry.note_counted_use(None, CallerId(0), &keys[3], 3, 145, 145, 0);
     registry.publish();
     assert_eq!(
         registry.coverage(edge_of(&registry, CallerId(0), &keys[1])),
@@ -117,9 +117,9 @@ pub(super) fn a_witnessed_edge_reads_used_count_unavailable_never_quiet_or_recen
         &keys[0],
         CoverageNote::Watched { since_ns: 100 },
     );
-    registry.note_witness(CallerId(0), &keys[0], 140);
+    registry.note_bound_witness(CallerId(0), vec![keys[0].clone()], 140);
     // A later, larger first-seen never moves the first witness.
-    registry.note_witness(CallerId(0), &keys[0], 900);
+    registry.note_bound_witness(CallerId(0), vec![keys[0].clone()], 900);
     registry.publish();
     let edge = edge_of(&registry, CallerId(0), &keys[0]);
     let coverage = registry.coverage(edge);
@@ -146,7 +146,7 @@ pub(super) fn retirement_loss_and_unload_never_erase_witnessed_use() {
             ("/lib/b.so", 12, AdmissionState::Admitted),
         ],
     );
-    registry.note_witness(CallerId(0), &keys[0], 140);
+    registry.note_bound_witness(CallerId(0), vec![keys[0].clone()], 140);
     registry.publish();
     let b = registry.module_id_for(&keys[1]).unwrap();
     registry.note_module_absent(CallerId(0), b, true, 150);
@@ -155,7 +155,7 @@ pub(super) fn retirement_loss_and_unload_never_erase_witnessed_use() {
     registry.retire_caller(CallerId(0), "process exited".into(), 160);
     // A row read after exit is still use: a late witness for the
     // retired caller lands, and moves first-seen earlier only.
-    registry.note_witness(CallerId(0), &keys[1], 155);
+    registry.note_bound_witness(CallerId(0), vec![keys[1].clone()], 155);
     registry.publish();
     let a = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(a.mapping, MappingState::Ended);
@@ -201,7 +201,7 @@ pub(super) fn a_lossy_counting_feed_never_reads_a_zero_as_observed() {
     for key in &keys {
         registry.note_coverage(CallerId(0), key, CoverageNote::Counted { since_ns: 110 });
     }
-    registry.observe_entries(CallerId(0), &keys[1], 2, 120);
+    registry.note_counted_use(None, CallerId(0), &keys[1], 2, 120, 120, 0);
     registry.publish();
     let a = edge_of(&registry, CallerId(0), &keys[0]);
     assert_eq!(registry.entry_observation(a), EntryObservation::Observed);
@@ -327,7 +327,7 @@ pub(super) fn use_before_admission_is_a_sticky_downgrade_of_the_watch_only() {
     for key in &keys {
         registry.note_coverage(CallerId(0), key, CoverageNote::Watched { since_ns: 120 });
     }
-    registry.note_witness(CallerId(0), &keys[2], 140);
+    registry.note_bound_witness(CallerId(0), vec![keys[2].clone()], 140);
     registry.publish();
     // a: an ongoing watch is replaced, and no later note restarts one.
     registry.note_use_before_admission(CallerId(0), Some(keys[0].clone()));
@@ -369,7 +369,7 @@ pub(super) fn an_explicit_unknown_note_never_overrides_positive_history() {
             ("/lib/b.so", 12, AdmissionState::Admitted),
         ],
     );
-    registry.note_witness(CallerId(0), &keys[0], 140);
+    registry.note_bound_witness(CallerId(0), vec![keys[0].clone()], 140);
     registry.note_coverage(
         CallerId(0),
         &keys[0],
@@ -415,7 +415,7 @@ pub(super) fn an_explicit_unknown_note_never_overrides_positive_history() {
 pub(super) fn coverage_notes_never_invent_edges() {
     let mut registry = registry();
     let key = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
-    registry.note_witness(CallerId(0), &key, 100);
+    registry.note_bound_witness(CallerId(0), vec![key.clone()], 100);
     registry.note_coverage(CallerId(0), &key, CoverageNote::Watched { since_ns: 100 });
     registry.publish();
     assert!(registry.module_id_for(&key).is_none());
@@ -687,10 +687,9 @@ pub(super) fn coverage_gaps_are_remembered_once_per_caller_and_module() {
     let ghost = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
     let other = ModuleKey::physical(8, 1, 78, Some("sha0078".into()), "/lib/other.so");
     for _ in 0..5 {
-        registry.note_witness(CallerId(0), &ghost, 100);
         registry.note_coverage(CallerId(0), &ghost, CoverageNote::Watched { since_ns: 100 });
-        registry.note_witness(CallerId(1), &ghost, 100);
-        registry.note_witness(CallerId(0), &other, 100);
+        registry.note_coverage(CallerId(1), &ghost, CoverageNote::Watched { since_ns: 100 });
+        registry.note_coverage(CallerId(0), &other, CoverageNote::Watched { since_ns: 100 });
         registry.publish();
     }
     let gaps = registry
@@ -710,7 +709,7 @@ pub(super) fn a_witness_before_a_complete_absence_unload_survives_it() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.note_witness(CallerId(0), &keys[0], 140);
+    registry.note_bound_witness(CallerId(0), vec![keys[0].clone()], 140);
     registry.publish();
     let id = registry.module_id_for(&keys[0]).unwrap();
     registry.note_module_absent(CallerId(0), id, true, 150);
@@ -871,7 +870,7 @@ pub(super) fn late_registration_after_drained_physical_use_discloses_the_gap() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.observe_entries(CallerId(0), &keys[0], 3, 100);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 3, 100, 100, 0);
     registry.publish();
     assert!(registry.gaps().is_empty(), "no registration yet, so no gap");
     let domain = NativeDomainId::try_mint().expect("fresh domain");
@@ -905,7 +904,7 @@ pub(super) fn entry_rose_marks_expire_at_the_next_publication() {
         CallerId(0),
         &[("/lib/a.so", 11, AdmissionState::Admitted)],
     );
-    registry.observe_entries(CallerId(0), &keys[0], 3, 145);
+    registry.note_counted_use(None, CallerId(0), &keys[0], 3, 145, 145, 0);
     registry.publish();
     assert!(
         registry.entry_rose_this_pass(edge_of(&registry, CallerId(0), &keys[0])),

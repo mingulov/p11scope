@@ -202,17 +202,6 @@ impl CallerRegistry {
         );
     }
 
-    /// Whether the run-wide image set holds `cookie`: the O(1)
-    /// retained index. A cookie the saturated run-wide set dropped
-    /// but a module set kept misses the retained backfill and keeps
-    /// its provisional verdict (an honest unknown, disclosed through
-    /// the saturation accounting) — the price of never scanning
-    /// every module per EXEC.
-    #[cfg_attr(not(test), allow(dead_code))] // Retention twins pin the index; production gates on the ring window.
-    pub(crate) fn has_unbound_image(&self, cookie: DomainCookie) -> bool {
-        self.unidentified.unidentified_images.contains_key(&cookie)
-    }
-
     /// Whether a late EXEC for `cookie` is worth resolving: the
     /// cookie is retained, or folded inside the re-witness ring
     /// (whose per-module images still resolve even though the
@@ -554,28 +543,6 @@ impl CallerRegistry {
     /// The run-wide image set hit its bound. Sticky.
     pub(crate) fn unidentified_images_saturated(&self) -> bool {
         self.unidentified.unidentified_images_saturated
-    }
-
-    /// Retained run-wide images, oldest first call first (Part C):
-    /// the bounded recent sample (at most [`UNBOUND_RETAINED_MAX`]),
-    /// never deduplicated. Complete while nothing folded and
-    /// [`Self::unidentified_pids_dropped`] is zero; past the
-    /// retention bound the oldest images live in the exact
-    /// aggregates ([`Self::unidentified_exe_summary`]).
-    /// Test-facing (retention twins pin it); production renders the
-    /// merged summary.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn unidentified_pids(&self) -> Vec<UnboundPid> {
-        #[cfg(test)]
-        self.note_registry_visits(self.unidentified.unidentified_images.len());
-        let mut pids: Vec<UnboundPid> = self
-            .unidentified
-            .unidentified_images
-            .values()
-            .cloned()
-            .collect();
-        pids.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
-        pids
     }
 
     /// Bounded merged run-wide exe summary for the presentation:

@@ -683,12 +683,7 @@ fn d5_matched_runs_report_identical_totals_with_measured_overhead() {
             let pid = spec.first_pid + *caller_index as u32;
             let caller = caller_of(&harness, pid);
             let key = scale_key(*module_index);
-            harness.coordinator_mut().registry_mut().observe_entries(
-                caller,
-                &key,
-                (index % 5 + 1) as u64,
-                now,
-            );
+            harness.coordinator_mut().registry_mut().note_counted_use(None, caller, &key, (index % 5 + 1) as u64, now, now, 0);
             if semantic {
                 fed += feed_semantic_script(&mut harness, caller, &key, index);
             }

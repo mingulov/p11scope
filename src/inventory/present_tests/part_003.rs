@@ -593,7 +593,7 @@ fn a_witnessed_edge_is_never_idle_in_any_output_even_after_exit() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .note_witness(caller, &scale_key(0), now);
+        .note_bound_witness(caller, vec![scale_key(0).clone()], now);
     harness.commit();
     let document = harness.render();
     let presentation = capture_for(&harness, &document);

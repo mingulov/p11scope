@@ -560,7 +560,7 @@ fn batch_publishes_registry_edges_synchronously_with_the_return() {
     );
     coordinator
         .registry_mut()
-        .observe_entries(CallerId(0), &key, 3, 110);
+        .note_counted_use(None, CallerId(0), &key, 3, 110, 110, 0);
     // Invisible before the batch returns.
     assert!(coordinator.registry().module_id_for(&key).is_none());
     let tails_before = coordinator.engine.publish.tail_publishes;
@@ -685,8 +685,8 @@ fn scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json() {
     let t1 = started.saturating_add(10);
     coordinator
         .registry_mut()
-        .observe_entries(caller, &key, 7, t1);
-    coordinator.registry_mut().set_in_flight(caller, &key, true);
+        .note_counted_use(None, caller, &key, 7, t1, t1, 0);
+    coordinator.registry_mut().force_in_flight(caller, &key);
     let staged = crate::inventory::render_json(&coordinator, &scope, started, t1, 1);
     assert_eq!(
         rendered_edge(&staged, caller, module)["entries"]["count"],
@@ -702,16 +702,16 @@ fn scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json() {
     assert_eq!(edge["entries"]["saturated"], false);
     assert_eq!(edge["entries"]["last_seen_ns"], t1);
 
-    // Fill to MAX - 1, then +5 overflows: the count stops at the cap
+    // A read of MAX - 1, then one of MAX: the count stops at the cap
     // with the saturation flag set while recency keeps advancing.
     let t2 = t1 + 10;
     let t3 = t2 + 10;
     coordinator
         .registry_mut()
-        .observe_entries(caller, &key, MAX_EDGE_ENTRY_COUNT - 1 - 7, t2);
+        .note_counted_use(None, caller, &key, MAX_EDGE_ENTRY_COUNT - 1, t2, t2, 0);
     coordinator
         .registry_mut()
-        .observe_entries(caller, &key, 5, t3);
+        .note_counted_use(None, caller, &key, MAX_EDGE_ENTRY_COUNT, t3, t3, 0);
     let receipt = coordinator.commit_batch(false).unwrap();
     assert_eq!(receipt.registry_facts, receipt.registry_published);
     let document = crate::inventory::render_json(&coordinator, &scope, started, t3, 1);

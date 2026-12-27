@@ -60,7 +60,7 @@ pub(super) fn forgotten_retired_caller_still_refuses_late_mapping_evidence() {
     let caller = CallerId(5);
     registry.retire_caller(caller, "caller retired".into(), 10);
     registry.publish();
-    registry.compact_retired_caller(caller);
+    registry.compact_folded_caller(caller);
     assert_eq!(registry.memory_lens().callers.len, 0);
     let info = module_info("/opt/late.so", 60, AdmissionState::Admitted);
     registry.note_mapping(caller, 42, info, 20);
@@ -381,28 +381,20 @@ pub(super) fn exec_retires_the_old_image_and_admits_the_new() {
 }
 
 #[test]
-pub(super) fn a_native_exec_transition_retires_a_live_caller_and_ignores_a_retired_one() {
+pub(super) fn an_exec_handoff_retires_a_live_caller_and_ignores_a_retired_one() {
     let (source, mut adapter) = adapter();
     source.spawn(7, 500);
     let first = adapter.admit(7, AUTHORITY, 10).unwrap();
-    let events = adapter.exec_transition(first, &mut |_| AUTHORITY, 20);
-    let [CallerEvent::ExecRetired { old, new }] = events.as_slice() else {
-        panic!("{events:?}");
-    };
-    assert_eq!(*old, first);
+    let new = adapter.hand_off_exec(first, 20).unwrap().unwrap();
     let retired = adapter.record(first).unwrap();
     assert_eq!(retired.lifecycle, CallerLifecycle::ExecRetired);
     assert!(retired.retired);
-    let successor = adapter.record(*new).unwrap();
+    let successor = adapter.record(new).unwrap();
     assert_eq!(successor.first_seen_ns, 20);
-    assert_eq!(adapter.live_id(7), Some(*new));
+    assert_eq!(adapter.live_id(7), Some(new));
     // A second proof for the retired incarnation changes nothing.
-    assert!(
-        adapter
-            .exec_transition(first, &mut |_| AUTHORITY, 30)
-            .is_empty()
-    );
-    assert_eq!(adapter.live_id(7), Some(*new));
+    assert!(adapter.hand_off_exec(first, 30).is_none());
+    assert_eq!(adapter.live_id(7), Some(new));
     assert_eq!(adapter.len(), 2);
 }
 

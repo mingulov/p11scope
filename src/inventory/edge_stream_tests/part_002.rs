@@ -86,7 +86,7 @@ fn a_dashboard_pass_streams_the_classic_view_when_the_display_window_expires() {
     {
         let registry = harness.coordinator_mut().registry_mut();
         registry.note_coverage(c0, &key(0), CoverageNote::Counted { since_ns: at });
-        registry.observe_entries(c0, &key(0), 3, at);
+        registry.note_counted_use(None, c0, &key(0), 3, at, at, 0);
     }
     harness.commit();
     let dir = private_tempdir();

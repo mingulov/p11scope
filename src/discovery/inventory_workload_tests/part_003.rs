@@ -720,7 +720,7 @@ fn counter_saturation_renders_nonzero_in_budgets_census() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &key, u64::MAX, now);
+        .note_counted_use(None, caller, &key, u64::MAX, now, now, 0);
     harness.commit();
     let document = harness.render();
     assert_ledger(&document, &spec.expected_ledger());
@@ -760,7 +760,7 @@ fn refusal_preserves_previously_observed_entry_counts() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &key, 5, now);
+        .note_counted_use(None, caller, &key, 5, now, now, 0);
     harness.commit();
     // Overflow the caller budget: the second pid refuses at admission
     // while the first stays live (both observed, so no exit).

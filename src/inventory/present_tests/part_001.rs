@@ -561,11 +561,11 @@ fn activity_splits_in_flight_from_recent_from_quiet() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(c0, &scale_key(0), 5, now);
+        .note_counted_use(None, c0, &scale_key(0), 5, now, now, 0);
     harness
         .coordinator_mut()
         .registry_mut()
-        .set_in_flight(c1, &scale_key(1), true);
+        .force_in_flight(c1, &scale_key(1));
     harness.commit();
     let document = harness.render();
     assert_eq!(document["edges"][0]["entries"]["count"], 5);

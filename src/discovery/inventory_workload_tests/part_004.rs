@@ -509,7 +509,7 @@ fn inject_discovery_loss() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &ghost, 5, now);
+        .note_counted_use(None, caller, &ghost, 5, now, now, 0);
     harness.commit();
     // Discovery loss: a pass with no observation behind it. Live
     // callers stay live; their edges turn uncertain — neither
@@ -547,7 +547,7 @@ fn inject_discovery_loss() {
     assert_eq!(
         subjects,
         [
-            "entry without mapping evidence",
+            "usage coverage without mapping evidence",
             "scan pass produced no observation"
         ]
     );

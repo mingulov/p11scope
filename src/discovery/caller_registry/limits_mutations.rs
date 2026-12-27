@@ -109,18 +109,6 @@ impl RegistryLimits {
     }
 }
 
-/// Outcome of feeding one observed entry batch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EntryOutcome {
-    /// Recorded (count, recency, or saturation flag advanced).
-    Recorded,
-    /// The caller retired: counts are frozen, the batch was dropped.
-    FrozenRetired,
-    /// No mapping edge exists for the pair: entries never invent
-    /// mappings, so the batch was dropped and a gap staged.
-    UnknownEdge,
-}
-
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)] // H7 slice D: the semantic observation carries the 240 B validated object tail inline to its drop point; mutations stay allocation-free.
 pub(super) enum Mutation {
@@ -133,19 +121,6 @@ pub(super) enum Mutation {
         info: ModuleInfo,
         evidence: MappingEvidence,
         at_ns: u64,
-    },
-    #[allow(dead_code)] // Privileged BPF usage-feed seam.
-    ObserveEntries {
-        caller: CallerId,
-        module: ModuleKey,
-        delta: u64,
-        at_ns: u64,
-    },
-    #[allow(dead_code)] // Privileged BPF usage-feed seam.
-    SetInFlight {
-        caller: CallerId,
-        module: ModuleKey,
-        in_flight: bool,
     },
     ObserveSemantic {
         caller: CallerId,
@@ -180,11 +155,6 @@ pub(super) enum Mutation {
         caller: CallerId,
         module: ModuleKey,
         latest_ns: u64,
-    },
-    NoteWitness {
-        caller: CallerId,
-        module: ModuleKey,
-        first_ns: u64,
     },
     NoteBoundWitness {
         caller: CallerId,

@@ -85,18 +85,6 @@ impl CallerRegistry {
                 .any(|row| row.caller == caller)
     }
 
-    /// Drop a retired caller from the registry's caller set once it has
-    /// no rendered rows left. Its `retired` refusal entry stays: late
-    /// mapping evidence for the incarnation must still be refused, not
-    /// admitted under a dead caller ID.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn compact_retired_caller(&mut self, caller: CallerId) {
-        if self.retired.contains(caller) && !self.caller_has_rendered_state(caller) {
-            self.records.drop_caller(caller);
-            self.capture_start.forget(caller);
-        }
-    }
-
     /// Drop a departed-folded caller from the registry's caller set.
     /// The fold removes every edge, instance and instance-semantic row
     /// of the caller (instance records and semantics are created and

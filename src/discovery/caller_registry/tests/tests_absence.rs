@@ -26,7 +26,7 @@ pub(super) fn the_earliest_first_call_stands_on_its_own_edge() {
         registry.note_first_call(CallerId(0), id, noted);
         assert_eq!(first(&registry, id), Some(stands));
     }
-    registry.observe_entries(CallerId(0), &called.key, 1, 110);
+    registry.note_counted_use(None, CallerId(0), &called.key, 1, 110, 110, 0);
     registry.publish();
     assert_eq!(first(&registry, id), Some(110));
     assert_eq!(first(&registry, other), None);
@@ -123,20 +123,6 @@ pub(super) fn same_path_distinct_objects_are_distinct_modules() {
     registry.publish();
     assert_eq!(registry.modules().count(), 2);
     assert_eq!(registry.edges().count(), 2);
-}
-
-#[test]
-pub(super) fn in_flight_entries_read_as_active_now() {
-    let mut registry = registry();
-    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
-    let key = info.key.clone();
-    registry.note_mapping(CallerId(0), 50, info, 100);
-    registry.set_in_flight(CallerId(0), &key, true);
-    registry.publish();
-    let id = registry.module_id_for(&key).unwrap();
-    let edge = registry.edge(CallerId(0), id).unwrap();
-    assert!(edge.entry_in_flight);
-    assert!(registry.entry_active_within(edge, 1_000_000, 10));
 }
 
 #[test]

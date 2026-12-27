@@ -122,27 +122,19 @@ fn automatic_exec_successor_keeps_original_custody() {
         dead.scene.source.poison_reopen();
         dead.scene.source.kill(7);
         let opens_before = dead.scene.source.reopen_attempts();
-        let events = dead.scene.coordinator.adapter.exec_transition(
-            caller,
-            &mut |_| ImageAuthority::ScanPinned,
-            2_000,
-        );
-        let [
-            CallerEvent::AdmitFailed {
-                pid,
-                reason,
-                budget,
-            },
-        ] = events.as_slice()
-        else {
-            panic!("a dead pin must refuse the successor: {events:?}");
-        };
-        assert_eq!(*pid, 7);
+        let failure = dead
+            .scene
+            .coordinator
+            .adapter
+            .hand_off_exec(caller, 2_000)
+            .unwrap()
+            .unwrap_err();
+        let (reason, budget) = failure;
         assert!(
             reason.contains("custody lost"),
             "the refusal names custody, not a pin failure: {reason}"
         );
-        assert_eq!(*budget, None);
+        assert_eq!(budget, None);
         assert_eq!(
             dead.scene.source.reopen_attempts(),
             opens_before,
@@ -165,16 +157,15 @@ fn automatic_exec_successor_keeps_original_custody() {
             .adapter
             .admit(8, ImageAuthority::ScanPinned, 60)
             .unwrap();
-        let events = full.scene.coordinator.adapter.exec_transition(
-            caller,
-            &mut |_| ImageAuthority::ScanPinned,
-            2_000,
-        );
-        let [CallerEvent::AdmitFailed { budget, .. }] = events.as_slice() else {
-            panic!("a full budget must refuse the successor: {events:?}");
-        };
+        let failure = full
+            .scene
+            .coordinator
+            .adapter
+            .hand_off_exec(caller, 2_000)
+            .unwrap()
+            .unwrap_err();
         assert_eq!(
-            budget.unwrap(),
+            failure.1.unwrap(),
             BudgetRefusal {
                 resource: "callers",
                 limit: 2,
@@ -195,15 +186,13 @@ fn automatic_exec_successor_keeps_original_custody() {
             .adapter
             .admit(8, ImageAuthority::ScanPinned, 60)
             .unwrap();
-        let events = roomy.scene.coordinator.adapter.exec_transition(
-            caller,
-            &mut |_| ImageAuthority::ScanPinned,
-            2_000,
-        );
-        assert!(
-            matches!(events.as_slice(), [CallerEvent::ExecRetired { .. }]),
-            "{events:?}"
-        );
+        roomy
+            .scene
+            .coordinator
+            .adapter
+            .hand_off_exec(caller, 2_000)
+            .unwrap()
+            .unwrap();
         assert_eq!(roomy.scene.coordinator.adapter.len(), 3);
     }
 

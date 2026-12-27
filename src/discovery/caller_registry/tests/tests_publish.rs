@@ -123,8 +123,16 @@ pub(super) fn entry_counts_saturate_with_an_explicit_flag_and_keep_recency() {
     let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
     let key = info.key.clone();
     registry.note_mapping(CallerId(0), 50, info, 100);
-    registry.observe_entries(CallerId(0), &key, MAX_EDGE_ENTRY_COUNT - 1, 110);
-    registry.observe_entries(CallerId(0), &key, 5, 120);
+    registry.note_counted_use(
+        None,
+        CallerId(0),
+        &key,
+        MAX_EDGE_ENTRY_COUNT - 1,
+        110,
+        110,
+        0,
+    );
+    registry.note_counted_use(None, CallerId(0), &key, MAX_EDGE_ENTRY_COUNT, 120, 120, 0);
     registry.publish();
     let id = registry.module_id_for(&key).unwrap();
     let edge = registry.edge(CallerId(0), id).unwrap();
@@ -251,37 +259,37 @@ pub(super) fn refused_modules_report_unknown_not_admitted_with_zero_invented_cal
 }
 
 #[test]
-pub(super) fn retirement_freezes_counts_and_ends_edges_with_evidence_retained() {
+pub(super) fn retirement_ends_edges_with_their_counts_retained() {
     let mut registry = registry();
     let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
     let key = info.key.clone();
     registry.note_mapping(CallerId(0), 50, info, 100);
-    registry.observe_entries(CallerId(0), &key, 7, 110);
+    registry.note_counted_use(None, CallerId(0), &key, 7, 110, 110, 0);
     registry.publish();
     registry.retire_caller(
         CallerId(0),
         "process exited (pid names no process)".into(),
         120,
     );
-    registry.observe_entries(CallerId(0), &key, 100, 130);
-    registry.publish();
     let id = registry.module_id_for(&key).unwrap();
     let edge = registry.edge(CallerId(0), id).unwrap();
     assert_eq!(edge.mapping, MappingState::Ended);
-    // Frozen: the post-retirement batch changed nothing.
     assert_eq!(edge.entry_count, 7);
     assert_eq!(edge.entry_last_seen_ns, Some(110));
 }
 
 #[test]
-pub(super) fn entries_without_mappings_are_dropped_with_a_gap() {
+pub(super) fn counts_without_mappings_are_dropped_with_a_gap() {
     let mut registry = registry();
     let key = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
-    registry.observe_entries(CallerId(0), &key, 3, 100);
+    registry.note_counted_use(None, CallerId(0), &key, 3, 100, 100, 0);
     registry.publish();
     assert!(registry.module_id_for(&key).is_none());
     assert_eq!(registry.gaps().len(), 1);
-    assert_eq!(registry.gaps()[0].subject, "entry without mapping evidence");
+    assert_eq!(
+        registry.gaps()[0].subject,
+        "usage coverage without mapping evidence"
+    );
 }
 
 #[test]

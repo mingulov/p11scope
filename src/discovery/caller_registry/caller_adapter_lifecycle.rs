@@ -129,85 +129,24 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         }
     }
 
-    /// A natively proven exec transition (Task 6 C4): the live incarnation
-    /// `id`'s image ended while its pin held. It retires exec-retired with
-    /// its evidence and the pid is admitted again as its successor. A
-    /// retired or unknown `id` changes nothing.
-    #[cfg_attr(not(test), allow(dead_code))] // Reached only by tests today.
-    pub(crate) fn exec_transition(
-        &mut self,
-        id: CallerId,
-        authority_for: &mut dyn FnMut(u32) -> ImageAuthority,
-        now_ns: u64,
-    ) -> Vec<CallerEvent> {
-        self.exec_transition_inner(id, authority_for, now_ns, SuccessorAdmission::Unrestricted)
-    }
-
     /// A scope-independent EXEC proof retires the old image. Membership of
     /// its successor is a separate transaction, never inherited from its PID.
+    /// A retired or unknown `id` changes nothing.
     pub(crate) fn exec_transition_scoped(&mut self, id: CallerId, now_ns: u64) -> Vec<CallerEvent> {
-        self.exec_transition_inner(
-            id,
-            &mut |_| ImageAuthority::ScanPinned,
-            now_ns,
-            SuccessorAdmission::ScopedDenied,
-        )
-    }
-
-    pub(super) fn exec_transition_inner(
-        &mut self,
-        id: CallerId,
-        authority_for: &mut dyn FnMut(u32) -> ImageAuthority,
-        now_ns: u64,
-        admission: SuccessorAdmission,
-    ) -> Vec<CallerEvent> {
-        let Some(pid) = self
+        let live = self
             .callers
             .get(&id)
-            .filter(|tracked| !tracked.record.retired)
-            .map(|tracked| tracked.record.pid)
-        else {
+            .is_some_and(|tracked| !tracked.record.retired);
+        if !live {
             return Vec::new();
-        };
-        if matches!(admission, SuccessorAdmission::ScopedDenied) {
-            self.retire(
-                id,
-                CallerLifecycle::ExecRetired,
-                NATIVE_EXEC_REASON.into(),
-                now_ns,
-            );
-            return vec![self.retired_event(id)];
         }
-        // H6 slice 2: the original held pin moves to the successor first,
-        // then the old incarnation retires. The successor is never reopened
-        // by scalar PID. This rides the same two primitives as the
-        // coordinator's pending handoff.
-        let authority = authority_for(pid);
-        let handoff = self.retire_for_exec_handoff(id, now_ns);
-        let commit = match handoff {
-            Some((pid, pin)) => self.admit_retained_successor(
-                pid,
-                pin,
-                authority,
-                now_ns,
-                &mut crate::attach::monotonic_ns,
-            ),
-            None => self.commit_retained_successor(
-                pid,
-                None,
-                authority,
-                now_ns,
-                &mut crate::attach::monotonic_ns,
-            ),
-        };
-        vec![match commit {
-            Ok(new) => CallerEvent::ExecRetired { old: id, new },
-            Err(failure) => CallerEvent::AdmitFailed {
-                pid,
-                reason: format!("post-exec re-admission failed: {}", failure.reason),
-                budget: failure.budget,
-            },
-        }]
+        self.retire(
+            id,
+            CallerLifecycle::ExecRetired,
+            NATIVE_EXEC_REASON.into(),
+            now_ns,
+        );
+        vec![self.retired_event(id)]
     }
 
     /// Retire `id` for a coordinator exec handoff (H6 slice 2): the
@@ -253,10 +192,9 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.commit_retained_successor(pid, Some(pin), authority, now_ns, detected)
     }
 
-    /// The one retained-custody commit behind every exec handoff: the native
-    /// transition path, the scan-proven path, and the coordinator's pending
-    /// successor commit share these checks, in this order. `detected`
-    /// samples the admission detection time per incarnation, after the
+    /// The one retained-custody commit behind every exec handoff: the
+    /// scan-proven path and the coordinator's pending successor commit share
+    /// these checks, in this order. `detected` samples the admission detection time per incarnation, after the
     /// custody/liveness validation above; on clock-read failure the
     /// stamp is zero with the failure flag set.
     pub(super) fn commit_retained_successor(

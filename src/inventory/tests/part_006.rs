@@ -275,12 +275,7 @@ fn json_document_carries_the_exact_schema_id_and_clock_basis() {
     assert!(document["budgets"]["native_preadmission"].is_null());
     // An unbound witness renders as module-level use with its reason,
     // and the census renders the unbound ratio's inputs.
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key],
-        110,
-        crate::discovery::native_binding::UnboundReason::BeforeAdmission,
-        0,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key], 110, crate::discovery::native_binding::UnboundReason::BeforeAdmission, 0, None);
     let mut census = crate::discovery::native_binding::BindingCensus {
         rows: 3,
         bound: 1,
@@ -346,12 +341,7 @@ fn json_unbound_use_carries_folded_entry_counts() {
     );
     // A short-lived image used the module 744 times and exited before
     // any poll could bind it; the row stays unbound (no_live_caller).
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key],
-        110,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        744,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 744, None);
     coordinator.commit_batch(false).unwrap();
     let document = render_json(&coordinator, "pid:7", 90, 130, 2);
     assert_eq!(
@@ -387,12 +377,7 @@ fn text_module_detail_states_unbound_entry_lower_bound() {
         100,
     );
     // Same short-lived unbound row as the JSON twin above.
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key],
-        110,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        744,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 744, None);
     coordinator.commit_batch(false).unwrap();
     // The module-detail statement lives in verbose Details; the concise
     // summary states the same bound as unattributed-use calls (pinned by
@@ -508,12 +493,7 @@ fn text_module_detail_omits_unidentified_use_for_a_zero_entry_bound() {
     );
     // An unbound row that held no entries at drop: the record exists
     // but its lower bound carries no information.
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key],
-        110,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        0,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 0, None);
     coordinator.commit_batch(false).unwrap();
     let document = render_json(&coordinator, "pid:7", 90, 130, 2);
     assert_eq!(
@@ -561,24 +541,9 @@ fn text_summary_states_unattributed_use_totals() {
     }
     let key_a = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
     let key_b = ModuleKey::physical(8, 1, 12, Some("sha0012".into()), "/lib/b.so");
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key_a],
-        110,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        744,
-    );
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key_b.clone()],
-        111,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        100,
-    );
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key_b],
-        112,
-        crate::discovery::native_binding::UnboundReason::BeforeAdmission,
-        56,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key_a], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 744, None);
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key_b.clone()], 111, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 100, None);
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key_b], 112, crate::discovery::native_binding::UnboundReason::BeforeAdmission, 56, None);
     coordinator.commit_batch(false).unwrap();
     let text = render_text_with_verbosity(
         &coordinator,
@@ -636,12 +601,7 @@ fn text_summary_states_a_single_unattributed_row_in_singular() {
         },
         100,
     );
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key],
-        110,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        744,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 744, None);
     coordinator.commit_batch(false).unwrap();
     let text = render_text(&coordinator, "pid:7", 90, 130, 2);
     assert!(
@@ -675,12 +635,7 @@ fn text_summary_omits_unattributed_use_for_a_zero_entry_bound() {
         },
         100,
     );
-    coordinator.registry_mut().note_unbound_witness(
-        vec![key],
-        110,
-        crate::discovery::native_binding::UnboundReason::NoLiveCaller,
-        0,
-    );
+    coordinator.registry_mut().note_unbound_witness_with_image(vec![key], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 0, None);
     coordinator.commit_batch(false).unwrap();
     let document = render_json(&coordinator, "pid:7", 90, 130, 2);
     assert_eq!(

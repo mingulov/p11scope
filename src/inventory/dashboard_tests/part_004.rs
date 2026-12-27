@@ -380,8 +380,8 @@ fn mixed_coverage_renders_identically_in_json_jsonl_and_dashboard() {
     {
         let registry = harness.coordinator_mut().registry_mut();
         registry.note_coverage(caller, &key(0), CoverageNote::Counted { since_ns: at });
-        registry.observe_entries(caller, &key(0), 4, at);
-        registry.note_witness(caller, &key(1), at);
+        registry.note_counted_use(None, caller, &key(0), 4, at, at, 0);
+        registry.note_bound_witness(caller, vec![key(1)], at);
         registry.note_coverage(caller, &key(2), CoverageNote::Watched { since_ns: at });
         registry.note_coverage(caller, &key(3), CoverageNote::Watched { since_ns: at });
     }

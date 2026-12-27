@@ -225,7 +225,7 @@ pub(super) fn fold_updates_observe_floor_for_coverage() {
     let mut scene = UnlinkedScene::new();
     scene
         .registry
-        .observe_entries(scene.caller, &scene.module, 3, 300);
+        .note_counted_use(None, scene.caller, &scene.module, 3, 300, 300, 0);
     scene.registry.publish();
     let (_, early) = scene.register_at(0, 100);
     let (_, late) = scene.register_at(1, 500);

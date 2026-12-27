@@ -545,7 +545,7 @@ fn d3_replay_scale_workload_with_four_way_semantic_agreement() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(c0, &scale_key(1), 5, now);
+        .note_counted_use(None, c0, &scale_key(1), 5, now, now, 0);
     let document = render(&mut harness);
     assert_eq!(document["callers"].as_array().unwrap().len(), 4);
     assert_eq!(document["modules"].as_array().unwrap().len(), 2);
@@ -622,7 +622,7 @@ fn divergent_harness() -> Harness {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &scale_key(0), 3, now);
+        .note_counted_use(None, caller, &scale_key(0), 3, now, now, 0);
     // m1: a live decrypt, ended unknown by the pass-wide loss below.
     harness.observe_semantic(caller, &scale_key(1), init("C_DecryptInit", 7, ECDSA, 200));
     harness.observe_semantic(caller, &scale_key(1), op("C_DecryptUpdate", 7, 210));
@@ -677,7 +677,7 @@ fn divergent_harness() -> Harness {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &scale_key(99), 5, now);
+        .note_counted_use(None, caller, &scale_key(99), 5, now, now, 0);
     harness
 }
 

@@ -316,7 +316,7 @@ fn a_dashboard_run_streams_what_a_classic_run_streams() {
     {
         let registry = harness.coordinator_mut().registry_mut();
         registry.note_coverage(caller, &key, CoverageNote::Counted { since_ns: at });
-        registry.observe_entries(caller, &key, 3, at);
+        registry.note_counted_use(None, caller, &key, 3, at, at, 0);
     }
     harness.commit();
     harness.advance(10_000_000_000);

@@ -497,11 +497,11 @@ fn an_owner_whose_caller_already_retired_gets_no_exec_proof() {
     // caller retires before the row's horizon arrives.
     let later = WitnessRow::scripted(domain, 41, 2, object, EndpointId(1), pid, now + 2);
     coordinator.stage_native(read(vec![later]), &mut identity, now + 10);
-    coordinator.adapter_mut().exec_transition(
-        caller,
-        &mut |_| ImageAuthority::ScanPinned,
-        now + 11,
-    );
+    coordinator
+        .adapter_mut()
+        .hand_off_exec(caller, now + 11)
+        .unwrap()
+        .unwrap();
     let mut events = Vec::new();
     for batch in [drain(), read(Vec::new())] {
         events.extend(

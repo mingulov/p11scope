@@ -205,8 +205,6 @@ impl CallerRegistry {
             Mutation::InstanceSemanticLoss(_)
             | Mutation::RetireInstance(_)
             | Mutation::NoteMapping { .. }
-            | Mutation::ObserveEntries { .. }
-            | Mutation::SetInFlight { .. }
             | Mutation::ObserveSemantic { .. }
             | Mutation::NoteSemanticLoss { .. }
             | Mutation::NoteRefreshLoss { .. }
@@ -214,7 +212,6 @@ impl CallerRegistry {
             | Mutation::NoteCountedPidExit
             | Mutation::NoteCountedUntil { .. }
             | Mutation::NoteProbesAtSight { .. }
-            | Mutation::NoteWitness { .. }
             | Mutation::NoteBoundWitness { .. }
             | Mutation::NoteUnboundWitness { .. }
             | Mutation::NoteLaterUnidentifiedCalls { .. }

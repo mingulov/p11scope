@@ -166,34 +166,6 @@ impl CallerRegistry {
         self.note_admitted(admitted, info, MappingEvidence::MapsMatch, at_ns);
     }
 
-    /// Stage one observed entry batch. Counts come from observed entries
-    /// only: BPF usage events or owned-harness scripted events. Fed by
-    /// the privileged BPF lane; the scan lane stages no entries.
-    #[allow(dead_code)] // Privileged BPF usage-feed seam; unit tests pin the semantics.
-    pub(crate) fn observe_entries(
-        &mut self,
-        caller: CallerId,
-        module: &ModuleKey,
-        delta: u64,
-        at_ns: u64,
-    ) {
-        self.intake.staged.push(Mutation::ObserveEntries {
-            caller,
-            module: module.clone(),
-            delta,
-            at_ns,
-        });
-    }
-
-    #[allow(dead_code)] // Privileged BPF usage-feed seam; unit tests pin the semantics.
-    pub(crate) fn set_in_flight(&mut self, caller: CallerId, module: &ModuleKey, in_flight: bool) {
-        self.intake.staged.push(Mutation::SetInFlight {
-            caller,
-            module: module.clone(),
-            in_flight,
-        });
-    }
-
     /// Stage one observed semantic call for an edge. The call's facts
     /// come from the existing trusted-slot mechanism path; the feed
     /// boundary copies them, never invents. Fed by the privileged
@@ -220,19 +192,6 @@ impl CallerRegistry {
         });
     }
 
-    /// Stage one witnessed use of an edge (a native `CALLER_USE` row bound
-    /// to this caller): positive, monotonic history with no count or
-    /// recency. Accepted for retired callers — a row read after exit is
-    /// still use — but never invents an edge.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C4 binder.
-    pub(crate) fn note_witness(&mut self, caller: CallerId, module: &ModuleKey, first_ns: u64) {
-        self.intake.staged.push(Mutation::NoteWitness {
-            caller,
-            module: module.clone(),
-            first_ns,
-        });
-    }
-
     /// Stage one witness row the native binder bound to `caller`.
     /// `modules` are the admitted modules whose endpoint set holds the
     /// row's witness endpoint. The row witnesses `caller`'s edge only when
@@ -251,25 +210,6 @@ impl CallerRegistry {
             modules,
             first_ns,
         });
-    }
-
-    /// Stage one witness row the native binder could not bind: positive
-    /// module-level use, with the reason and a named gap, when `modules` is
-    /// a single module; an `ambiguous shared endpoint` gap and no use when
-    /// several modules share the endpoint. No tgid is recorded: the row's
-    /// process is exactly what could not be identified. `entries` is the
-    /// row's held entry count at drop; it folds into the single module's
-    /// lower bound and is ignored for shared or unresolved rows.
-    /// Test-direct staging (production always knows the image).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn note_unbound_witness(
-        &mut self,
-        modules: Vec<ModuleKey>,
-        first_ns: u64,
-        reason: UnboundReason,
-        entries: u64,
-    ) {
-        self.note_unbound_witness_with_image(modules, first_ns, reason, entries, None);
     }
 
     /// Stage one unbound row with its unidentified image (slice 1):

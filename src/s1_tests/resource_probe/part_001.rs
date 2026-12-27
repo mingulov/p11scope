@@ -149,7 +149,7 @@ fn native_semantic_resource_projection_agrees_and_freezes() {
     );
     h.coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &module, 17, 130);
+        .note_counted_use(None, caller, &module, 17, 130, 130, 0);
     h.commit();
     let registry = h.coordinator().registry();
     assert_eq!(
@@ -378,7 +378,7 @@ fn native_semantic_resource_legacy_and_instance_share_one_pool() {
     instance_feed(&mut h, &key, caller, domain, 2, unknown);
     h.coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &module, 17, 100);
+        .note_counted_use(None, caller, &module, 17, 100, 100, 0);
     h.commit();
     let registry = h.coordinator().registry();
     assert_eq!(

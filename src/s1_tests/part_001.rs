@@ -457,12 +457,12 @@ fn d1_right_now_trichotomy_stays_three_distinct_facts() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .observe_entries(caller, &scale_key(0), 2, now);
+        .note_counted_use(None, caller, &scale_key(0), 2, now, now, 0);
     harness.observe_semantic(caller, &scale_key(1), init("C_SignInit", 7, RSA_PSS, 100));
     harness
         .coordinator_mut()
         .registry_mut()
-        .set_in_flight(caller, &scale_key(2), true);
+        .force_in_flight(caller, &scale_key(2));
     harness.commit();
     let document = harness.render();
     let recent = edge_json(&document, "c0", "m0");

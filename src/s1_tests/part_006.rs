@@ -356,7 +356,7 @@ fn instance_s1_negative_scope_n_and_n_plus_one() {
     instance_feed(&mut h, &k, c, d, 4, init("C_SignInit", 7, RSA_PSS, 100));
     h.coordinator_mut()
         .registry_mut()
-        .observe_entries(c, &m, 17, 100);
+        .note_counted_use(None, c, &m, 17, 100, 100, 0);
     h.commit();
     assert_eq!(h.coordinator().registry().instances().count(), 1);
     let physical = h.coordinator().registry().edges().next().unwrap();
@@ -627,7 +627,7 @@ fn instance_s1_projection_agrees_across_consumers() {
     }
     h.coordinator_mut()
         .registry_mut()
-        .observe_entries(c, &m, 100, 100);
+        .note_counted_use(None, c, &m, 100, 100, 100, 0);
     instance_feed(
         &mut h,
         &keys[0],
@@ -806,7 +806,7 @@ fn instance_s1_unscanned_member_invalidates_current_operations() {
     instance_feed(&mut h, &k, c, d, 1, init("C_SignInit", 7, RSA_PSS, 100));
     h.coordinator_mut()
         .registry_mut()
-        .observe_entries(c, &m, 12, 100);
+        .note_counted_use(None, c, &m, 12, 100, 100, 0);
     h.commit();
     h.coordinator_mut().registry_mut().note_member_unscanned(c);
     h.commit();

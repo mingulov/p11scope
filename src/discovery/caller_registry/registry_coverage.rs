@@ -370,64 +370,6 @@ impl CallerRegistry {
         });
     }
 
-    pub(super) fn apply_entries(
-        &mut self,
-        caller: CallerId,
-        module: &ModuleKey,
-        delta: u64,
-        at_ns: u64,
-    ) -> EntryOutcome {
-        if self.retired.contains(caller) {
-            return EntryOutcome::FrozenRetired;
-        }
-        let Some(id) = self.records.module_id(module) else {
-            self.push_gap(RegistryGap {
-                caller: Some(caller),
-                module: None,
-                pid: None,
-                subject: "entry without mapping evidence".into(),
-                reason: "observed entries never invent mappings; the batch was dropped".into(),
-                budget: None,
-                units: None,
-            });
-            return EntryOutcome::UnknownEdge;
-        };
-        self.coverage.dirty_observe_pairs.insert((caller, id));
-        let counted_loss = self.coverage.counted_loss;
-        let counted_clean_exit = self.coverage.counted_clean_exit;
-        let Some(edge) = self.records.edge_mut(caller, id) else {
-            self.push_gap(RegistryGap {
-                caller: Some(caller),
-                module: Some(id),
-                pid: None,
-                subject: "entry without mapping evidence".into(),
-                reason: "observed entries never invent mappings; the batch was dropped".into(),
-                budget: None,
-                units: None,
-            });
-            return EntryOutcome::UnknownEdge;
-        };
-        if counted_loss {
-            edge.coverage.counted_after_loss(counted_clean_exit);
-        }
-        let (count, overflowed) = edge.entry_count.overflowing_add(delta);
-        if count > edge.entry_count {
-            edge.entry_rose_pass = self.publication.entry_pass();
-        }
-        if count == MAX_EDGE_ENTRY_COUNT || overflowed {
-            edge.entry_count = MAX_EDGE_ENTRY_COUNT;
-            edge.entry_saturated = true;
-        } else {
-            edge.entry_count = count;
-        }
-        if edge.entry_first_seen_ns.is_none() {
-            edge.entry_first_seen_ns = Some(at_ns);
-        }
-        // Recency survives saturation: the count stops, last-seen does not.
-        edge.entry_last_seen_ns = Some(at_ns);
-        EntryOutcome::Recorded
-    }
-
     /// Feed one semantic call to its edge's reducer. Retired callers
     /// are frozen (the call is dropped, like late entries); calls
     /// without mapping evidence never invent edges (a named gap);

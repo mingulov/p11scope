@@ -59,3 +59,52 @@ pub(super) fn edge_of<'a>(
     let id = registry.module_id_for(key).expect("module retained");
     registry.edge(caller, id).expect("edge retained")
 }
+
+/// Views and states that only tests ask for.
+impl CallerRegistry {
+    /// No producer in the product tells of a call in progress, so tests of
+    /// how one is shown set it on the published edge.
+    pub(crate) fn force_in_flight(&mut self, caller: CallerId, module: &ModuleKey) {
+        let id = self.records.module_id(module).expect("a known module");
+        let edge = self.records.edge_mut(caller, id).expect("a published edge");
+        edge.entry_in_flight = true;
+    }
+
+    /// Whether the run-wide image set still holds `cookie`, apart from the
+    /// fold ring that [`Self::unbound_backfill_admits`] also asks.
+    pub(crate) fn has_unbound_image(&self, cookie: DomainCookie) -> bool {
+        self.unidentified.unidentified_images.contains_key(&cookie)
+    }
+
+    /// The images that the run-wide set retains, oldest first call first.
+    pub(crate) fn unidentified_pids(&self) -> Vec<UnboundPid> {
+        let mut pids: Vec<UnboundPid> = self
+            .unidentified
+            .unidentified_images
+            .values()
+            .cloned()
+            .collect();
+        pids.sort_by_key(|pid| (pid.first_call_ns, pid.pid_host));
+        pids
+    }
+}
+
+impl<Source: ProcessSource> CallerAdapter<Source> {
+    /// The coordinator's exec handoff in one step: the held pin moves to the
+    /// successor and the old image retires. `None` for a retired caller.
+    pub(crate) fn hand_off_exec(
+        &mut self,
+        id: CallerId,
+        now_ns: u64,
+    ) -> Option<Result<CallerId, (String, Option<BudgetRefusal>)>> {
+        let (pid, pin) = self.retire_for_exec_handoff(id, now_ns)?;
+        let successor = self.admit_retained_successor(
+            pid,
+            pin,
+            ImageAuthority::ScanPinned,
+            now_ns,
+            &mut crate::attach::monotonic_ns,
+        );
+        Some(successor.map_err(|failure| (failure.reason, failure.budget)))
+    }
+}

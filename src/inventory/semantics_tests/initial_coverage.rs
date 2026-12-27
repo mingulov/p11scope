@@ -139,7 +139,7 @@ fn native_semantic_initial_coverage_requires_strictly_earlier_positive_use() {
                 400,
                 0,
             ),
-            "witnessed" => registry.note_witness(conv.caller, &module, first_ns),
+            "witnessed" => registry.note_bound_witness(conv.caller, vec![module.clone()], first_ns),
             "watch" => registry.note_coverage(
                 conv.caller,
                 &module,
@@ -368,10 +368,11 @@ fn assert_mixed_witness_disclosure(delayed_physical: bool) {
     }
     // Both physical facts join the first publication that can disclose this
     // interval. A prior witness-only gap cannot hide count-precedence bugs.
-    conv.scene
-        .coordinator
-        .registry_mut()
-        .note_witness(conv.caller, &module, 100);
+    conv.scene.coordinator.registry_mut().note_bound_witness(
+        conv.caller,
+        vec![module.clone()],
+        100,
+    );
     conv.scene.coordinator.registry_mut().note_counted_use(
         None,
         conv.caller,

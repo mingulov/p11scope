@@ -270,7 +270,7 @@ fn uncovered_edges_read_neither_idle_nor_armed() {
             &scale_key(4),
             CoverageNote::Unknown(UnknownReason::AttachFailed),
         );
-        registry.note_witness(caller, &scale_key(5), 30);
+        registry.note_bound_witness(caller, vec![scale_key(5).clone()], 30);
     }
     harness.commit();
     harness
@@ -286,7 +286,7 @@ fn uncovered_edges_read_neither_idle_nor_armed() {
             &scale_key(2),
             CoverageNote::Counted { since_ns: 10 },
         );
-        registry.observe_entries(caller, &scale_key(2), 2, 20);
+        registry.note_counted_use(None, caller, &scale_key(2), 2, 20, 20, 0);
     }
     harness.commit();
     // One more pass without counts: per-pass activity clears the rise,

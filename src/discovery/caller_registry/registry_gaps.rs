@@ -426,8 +426,6 @@ impl CallerRegistry {
                     | Mutation::NoteModuleAbsent { .. }
                     | Mutation::NoteMemberUnscanned { .. } => true,
                     Mutation::NoteMapping { .. }
-                    | Mutation::ObserveEntries { .. }
-                    | Mutation::SetInFlight { .. }
                     | Mutation::ObserveSemantic { .. }
                     | Mutation::NoteSemanticLoss { .. }
                     | Mutation::NoteRefreshLoss { .. }
@@ -435,7 +433,6 @@ impl CallerRegistry {
                     | Mutation::NoteCountedPidExit
                     | Mutation::NoteCountedUntil { .. }
                     | Mutation::NoteProbesAtSight { .. }
-                    | Mutation::NoteWitness { .. }
                     | Mutation::NoteBoundWitness { .. }
                     | Mutation::NoteUnboundWitness { .. }
                     | Mutation::NoteLaterUnidentifiedCalls { .. }

@@ -29,25 +29,6 @@ impl CallerRegistry {
                 evidence,
                 at_ns,
             } => self.apply_mapping(admitted, info, evidence, at_ns),
-            Mutation::ObserveEntries {
-                caller,
-                module,
-                delta,
-                at_ns,
-            } => {
-                let _ = self.apply_entries(caller, &module, delta, at_ns);
-            }
-            Mutation::SetInFlight {
-                caller,
-                module,
-                in_flight,
-            } => {
-                if let Some(id) = self.records.module_id(&module)
-                    && let Some(edge) = self.records.edge_mut(caller, id)
-                {
-                    edge.entry_in_flight = in_flight;
-                }
-            }
             Mutation::ObserveSemantic {
                 caller,
                 module,
@@ -137,22 +118,6 @@ impl CallerRegistry {
                     if edge.coverage.counted_since_ns.is_some() || edge.entry_count > 0 {
                         edge.coverage.loss_by_clean_exit();
                     }
-                }
-            }
-            Mutation::NoteWitness {
-                caller,
-                module,
-                first_ns,
-            } => {
-                if let Some(edge) = self.coverage_edge(caller, &module) {
-                    let first = edge
-                        .coverage
-                        .witnessed_first_ns
-                        .map_or(first_ns, |was| was.min(first_ns));
-                    edge.coverage.witnessed_first_ns = Some(first);
-                }
-                if let Some(id) = self.records.module_id(&module) {
-                    self.coverage.pair_changed(caller, id);
                 }
             }
             Mutation::NoteBoundWitness {

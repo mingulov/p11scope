@@ -623,6 +623,11 @@ fn judge_mt_key_observations(
 /// The part of the judgement about the counts: each signature of the ledger
 /// stands in a key row or is named as one whose key is not known.
 fn judge_mt_key_counts(observations: &serde_json::Value, ledger_signs: u64) -> Result<String> {
+    // A signature whose return no hook saw is told with an unknown outcome.
+    let told = |row: &serde_json::Value| {
+        let count = |field| row.get(field).and_then(serde_json::Value::as_u64);
+        count("completed").unwrap_or(0) + count("unknown").unwrap_or(0)
+    };
     let rows = observations
         .get("key_operations")
         .and_then(serde_json::Value::as_array)
@@ -630,11 +635,7 @@ fn judge_mt_key_counts(observations: &serde_json::Value, ledger_signs: u64) -> R
     let rows_done: u64 = rows
         .iter()
         .filter(|row| row.get("category").and_then(serde_json::Value::as_str) == Some("sign"))
-        .map(|row| {
-            row.get("completed")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0)
-        })
+        .map(told)
         .sum();
     let unknown = observations
         .get("unknown_key_operations")
@@ -653,10 +654,7 @@ fn judge_mt_key_counts(observations: &serde_json::Value, ledger_signs: u64) -> R
             reason == "key_join_lost" || reason == "unbound",
             "unknown sign bucket {reason} is not a known MT race bucket"
         );
-        unknown_done += bucket
-            .get("completed")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0);
+        unknown_done += told(bucket);
     }
     ensure!(
         rows_done + unknown_done == ledger_signs,

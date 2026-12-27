@@ -3881,6 +3881,28 @@ if shim_log:
  with open(shim_log,'a') as f: f.write('OBSERVER_EXIT' + chr(10))
 '''
 
+SETTLING_FIXTURE = '''#!/usr/bin/python3
+import json, os, pathlib, signal, sys, time
+''' + FAKE_MAPPING + '''
+module, iters, pace, gate = sys.argv[1:]
+root = pathlib.Path(gate).parent
+(root / 'fixture.pid').write_text(str(os.getpid()))
+dev, ino = mapped_identity(module)
+names = ['C_GenerateRandom','C_DigestInit','C_Digest','C_FindObjectsInit','C_FindObjects','C_FindObjectsFinal']
+for i, name in enumerate(names):
+ print('TARGET '+json.dumps({'name':name,'dev':dev,'ino':ino,'file_offset':4096+i*16}), flush=True)
+print('READY pid=%d' % os.getpid(), flush=True)
+while not pathlib.Path(gate).exists(): time.sleep(.02)
+print('LEDGER '+json.dumps({'schema':'p11scope/public-cli-ledger/v1','pid':os.getpid(),'complete':True,
+ 'functions':[{'name':n,'attempts':int(iters),'successful':int(iters)} for n in names]}), flush=True)
+log = os.environ['TERM_LOG']
+def on_term(a, b):
+ with open(log, 'a') as f: print(time.time_ns(), file=f, flush=True)
+ sys.exit(0)
+signal.signal(signal.SIGTERM, on_term)
+while True: time.sleep(.02)
+'''
+
 FAKE_SIGNAL_PARENT = '''#!/usr/bin/python3
 import json,os,pathlib,signal,subprocess,sys,time
 out=pathlib.Path(sys.argv[sys.argv.index('-o')+1]);root=pathlib.Path(os.environ.get('CONTROL_OUT',str(out.parent)))
@@ -5117,33 +5139,43 @@ class CensusTests(unittest.TestCase):
                              "the census poll loop must never fork inside a system capture")
 
     def test_system_census_settled_is_written_before_the_workload_stops(self):
-        # The capture window closes when the observer settles, before
-        # the harness tail (terminate sleeps) forks: past the observer
-        # settle, every workload stop in gated() must land after the
-        # settled write, and the census must bind the harness root the
-        # oracle never joins. (Pre-capture failure exits stop the
-        # workload with no window at all and stay out of scope.)
-        text = SHELL.read_text(encoding="utf-8")
-        start = text.index("gated() {")
-        following = text.index("counter_build_supported() {", start)
-        gated = text[start:following]
-        settled_region = gated[gated.index('then terminate "$pp"; observer_rc=$LAST_EXIT; fi'):]
-        settled = '>> "$cell.census.settled"'
-        self.assertEqual(settled_region.count(settled), 1,
-                         "gated() must write the settled marker exactly once past the settle")
-        mark = settled_region.index(settled)
-        stops = []
-        for needle in ('finish "$wl"', 'terminate "$wl"'):
-            at = settled_region.find(needle)
-            while at != -1:
-                stops.append(at)
-                at = settled_region.find(needle, at + 1)
-        self.assertTrue(stops, "gated() must stop its workload")
-        for stop in stops:
-            self.assertLess(mark, stop,
-                            "the settled marker must precede every workload stop")
-        self.assertIn('"type": "harness"',
-                      gated, "gated() must bind the harness root pid for the census")
+        # A late settled write would leave the harness tail (terminate
+        # sleeps) inside the capture window, counting foreign processes
+        # as our own: run the real gated() on a system cell whose
+        # workload logs its SIGTERM receipt, and require the settled
+        # file to predate it. (The harness line the old text check
+        # pinned is covered by
+        # test_system_census_lifecycle_binds_window_and_trees.)
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            fixture, observer, module = [tmp / p for p in ("fixture", "observer", "module")]
+            fixture.write_text(SETTLING_FIXTURE); observer.write_text(FAKE_OBSERVER)
+            fixture.chmod(0o700); observer.chmod(0o700); module.write_text("independent provider")
+            out = tmp / "out"; out.mkdir()
+            template = tmp / "report-template.json"
+            template.write_text(json.dumps(inputs(system=True)[0]))
+            term_log = tmp / "term.log"
+            env = dict(os.environ, CONTROL_MODE="healthy", CONTROL_CELL="system",
+                       MODULE=str(module), ITERS="500", CONTROL_REPORT=str(template),
+                       CONTROL_OUT=str(out), TERM_LOG=str(term_log))
+            env.pop("P11SCOPE_LOCAL_OUTPUT_ROOT", None)
+            proc = subprocess.run(["bash", str(SHELL), "--control-gated", str(observer),
+                                   str(out), str(fixture), "system"],
+                                  env=env, text=True, capture_output=True, timeout=60)
+            try:
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                settled = out / "system.census.settled"
+                self.assertTrue(settled.exists(), "gated() must write the settled marker")
+                self.assertTrue(term_log.exists(), "the workload must log its stop")
+                term_ns = int(term_log.read_text().strip().split()[0])
+                self.assertLess(settled.stat().st_mtime_ns, term_ns,
+                                "the settled marker must predate the workload stop")
+            finally:
+                for name in ("fixture.pid", "observer.pid"):
+                    path = out / name
+                    if path.exists():
+                        try: os.kill(int(path.read_text()), 9)
+                        except ProcessLookupError: pass
 
     def test_census_records_births_exits_and_window_markers(self):
         children = 3

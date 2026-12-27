@@ -625,7 +625,9 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
     }
     let ended_at = ended_at.expect("ended reached the healthy event file");
     // The pipe stays unread: the move stalls with zero bytes accepted.
-    stop_twice(&mut stalled);
+    stop_twice(&mut stalled, &mut || {
+        std::thread::sleep(Duration::from_millis(5))
+    });
     let signalled_at = Instant::now();
     assert!(
         signalled_at - ended_at < Duration::from_secs(1),
@@ -655,7 +657,10 @@ fn event_log_dash_stderr_move_cancelled_by_later_signal() {
 
 /// The first stop leaves the output alone: the run is ending anyway. The
 /// second one, later than the 100 ms in which two count as one, cuts it.
-fn stop_twice(child: &mut std::process::Child) {
+/// A busy machine can be slow to deliver the first: a second one sent before
+/// that merges with it and cuts nothing. So the second waits until the first
+/// is delivered, then past the 100 ms. `wait` runs in each step of that wait.
+fn stop_twice(child: &mut std::process::Child, wait: &mut dyn FnMut()) {
     for stop in 0..2 {
         assert!(
             child.try_wait().unwrap().is_none(),
@@ -669,9 +674,24 @@ fn stop_twice(child: &mut std::process::Child) {
             0
         );
         if stop == 0 {
-            std::thread::sleep(Duration::from_millis(300));
+            while stop_signal_waits(child.id()) {
+                wait();
+            }
+            let delivered = Instant::now();
+            while delivered.elapsed() < Duration::from_millis(150) {
+                wait();
+            }
         }
     }
+}
+
+/// Whether a SIGINT sent to the process is still waiting to be delivered.
+fn stop_signal_waits(pid: u32) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    status
+        .lines()
+        .filter_map(|line| line.strip_prefix("ShdPnd:"))
+        .any(|mask| u64::from_str_radix(mask.trim(), 16).unwrap() & (1 << (libc::SIGINT - 1)) != 0)
 }
 
 /// A second SIGINT cancels the stderr summary move even while a slow reader
@@ -781,29 +801,32 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
         },
         4096
     );
-    let (arrived, marker_arrived) = std::sync::mpsc::channel();
-    let awaited = marker.clone().into_bytes();
-    let drainer = std::thread::spawn(move || {
-        let mut unseen = Some(arrived);
-        let mut read = stderr_read;
-        let mut collected = Vec::new();
-        let mut chunk = [0u8; 2048];
-        loop {
-            match read.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    collected.extend_from_slice(&chunk[..n]);
-                    if unseen.is_some() && collected.windows(awaited.len()).any(|w| w == awaited) {
-                        // The test waits for this; it is gone only if it failed.
-                        let _ = unseen.take().expect("checked above").send(());
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                Err(_) => break,
-            }
+    // SAFETY: the fd is an open pipe end owned by the test.
+    let flags = unsafe { libc::fcntl(stderr_read.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    // SAFETY: the same owned fd; the write end keeps its own flags.
+    assert_eq!(
+        unsafe {
+            libc::fcntl(
+                stderr_read.as_raw_fd(),
+                libc::F_SETFL,
+                flags | libc::O_NONBLOCK,
+            )
+        },
+        0
+    );
+    // The test itself is the slow reader: the move gets no further than the
+    // steps below read, however slow or fast the machine is.
+    let mut stderr_read = stderr_read;
+    let mut drained = Vec::new();
+    let mut read_a_little = move |drained: &mut Vec<u8>| {
+        let mut chunk = [0u8; 512];
+        match stderr_read.read(&mut chunk) {
+            Ok(n) => drained.extend_from_slice(&chunk[..n]),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
         }
-        collected
-    });
+        std::thread::sleep(Duration::from_millis(25));
+    };
     let stream_path = dir.join("trickle.jsonl");
     let mut stalled = Command::new(env!("CARGO_BIN_EXE_p11scope"))
         .args([
@@ -825,7 +848,7 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
         .spawn()
         .unwrap();
     // The `ended` record proves the duration stop settled; the paced move
-    // starts here and runs for seconds.
+    // starts here.
     let mut ended = false;
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
@@ -838,18 +861,35 @@ fn event_log_dash_stderr_move_cancelled_under_slow_reader() {
             stalled.try_wait().unwrap().is_none(),
             "the paced run must still be moving its summary"
         );
-        std::thread::sleep(Duration::from_millis(25));
+        read_a_little(&mut drained);
     }
     assert!(ended, "ended reached the healthy event file");
     // Mid-move: signal once the summary's first line has reached the reader.
-    // The drainer paces the rest, so the move is still running then.
-    marker_arrived
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the move started delivering");
-    stop_twice(&mut stalled);
-    let status = stalled.wait().unwrap();
+    let delivered = |drained: &[u8]| drained.windows(marker.len()).any(|w| w == marker.as_bytes());
+    while !delivered(&drained) {
+        assert!(
+            stalled.try_wait().unwrap().is_none(),
+            "the move ended before its first line"
+        );
+        read_a_little(&mut drained);
+    }
+    stop_twice(&mut stalled, &mut || read_a_little(&mut drained));
+    // Read on at the same pace: a move that was not cancelled completes.
+    let status = loop {
+        if let Some(status) = stalled.try_wait().unwrap() {
+            break status;
+        }
+        read_a_little(&mut drained);
+    };
     assert_eq!(status.code(), Some(1), "a cancelled move exits 1");
-    let drained = drainer.join().unwrap();
+    // What the pipe still holds.
+    loop {
+        let before = drained.len();
+        read_a_little(&mut drained);
+        if drained.len() == before {
+            break;
+        }
+    }
     // The cancel cut the move short: far fewer bytes than the twin's full
     // stderr arrived (a completed move delivers all of it). Steady progress
     // rules out the no-progress path, so the cut is the second signal.

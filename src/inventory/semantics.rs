@@ -122,12 +122,9 @@ use commit_cadence::CommitCadence;
 #[path = "semantics/lane/call_shed.rs"]
 mod call_shed;
 use call_shed::CallShed;
-#[path = "semantics/lane/ring_loss.rs"]
-mod ring_loss;
-use ring_loss::RingLoss;
-#[path = "semantics/lane/length_loss.rs"]
-mod length_loss;
-use length_loss::LengthLoss;
+#[path = "semantics/lane/loss_counter.rs"]
+mod loss_counter;
+use loss_counter::{LengthLoss, RingLoss};
 #[path = "semantics/lane/live_gate.rs"]
 mod live_gate;
 use live_gate::LiveGate;

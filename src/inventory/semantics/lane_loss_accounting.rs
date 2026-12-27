@@ -222,7 +222,7 @@ impl AttestedSemanticLane {
     /// while the ring was full. Feeds the report's event-loss
     /// account beside the stop drain's unrouted returns.
     pub(crate) fn note_events_ring_loss(&mut self, shed: u64) {
-        self.ring_loss.note_disclosed(shed);
+        self.ring_loss.count().note_disclosed(shed);
     }
 
     /// Poll the EVENTS ring-loss kernel counter; `Some(delta)` when it
@@ -258,20 +258,20 @@ impl AttestedSemanticLane {
     /// events_lost may undercount until a later good read restores
     /// the exact total. Latched, never cleared.
     pub(super) fn note_events_loss_unknown(&mut self) {
-        self.ring_loss.note_unknown();
+        self.ring_loss.read().note_unknown();
     }
 
     /// Take the unknown-loss disclosure, once per lane: true the
     /// first time a latched failure is collected for its gap, false
     /// before any failure and after the gap is recorded.
     pub(crate) fn take_events_loss_unknown(&mut self) -> bool {
-        self.ring_loss.take_unknown()
+        self.ring_loss.read().take_unknown()
     }
 
     /// Fold one cumulative counter read into the lane: `Some(delta)`
     /// on a rise above the highest value read, the next baseline.
     pub(super) fn note_ring_loss_total(&mut self, total: u64) -> Option<u64> {
-        self.ring_loss.note_total(total)
+        self.ring_loss.count().note_total(total)
     }
 
     /// Note disclosed length-stash losses (insert failures plus
@@ -289,7 +289,7 @@ impl AttestedSemanticLane {
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
             if test.length_stash_loss_fails() {
-                self.length_loss.note_unknown();
+                self.length_loss.read().note_unknown();
                 return (None, None);
             }
             let Some((insert, mismatch)) = test.length_stash_loss() else {
@@ -303,7 +303,7 @@ impl AttestedSemanticLane {
         match live.session.length_stash_loss() {
             Ok((insert, mismatch)) => self.note_length_stash_totals(insert, mismatch),
             Err(_) => {
-                self.length_loss.note_unknown();
+                self.length_loss.read().note_unknown();
                 (None, None)
             }
         }
@@ -319,7 +319,7 @@ impl AttestedSemanticLane {
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
             if test.length_stash_insert_loss_fails() {
-                self.length_loss.note_unknown();
+                self.length_loss.read().note_unknown();
                 return None;
             }
             let insert = test.length_stash_insert_loss()?;
@@ -329,7 +329,7 @@ impl AttestedSemanticLane {
         match live.session.length_stash_insert_failures() {
             Ok(insert) => self.note_length_insert_total(insert),
             Err(_) => {
-                self.length_loss.note_unknown();
+                self.length_loss.read().note_unknown();
                 None
             }
         }
@@ -342,7 +342,7 @@ impl AttestedSemanticLane {
         #[cfg(test)]
         if let Some(test) = self.sub.test_io.as_mut() {
             if test.length_stash_mismatch_loss_fails() {
-                self.length_loss.note_unknown();
+                self.length_loss.read().note_unknown();
                 return None;
             }
             let mismatch = test.length_stash_mismatch_loss()?;
@@ -352,7 +352,7 @@ impl AttestedSemanticLane {
         match live.session.length_stash_mismatches() {
             Ok(mismatch) => self.note_length_mismatch_total(mismatch),
             Err(_) => {
-                self.length_loss.note_unknown();
+                self.length_loss.read().note_unknown();
                 None
             }
         }
@@ -361,7 +361,7 @@ impl AttestedSemanticLane {
     /// Take the unknown-loss disclosure, once per lane (mirrors
     /// [`Self::take_events_loss_unknown`]).
     pub(crate) fn take_length_loss_unknown(&mut self) -> bool {
-        self.length_loss.take_unknown()
+        self.length_loss.read().take_unknown()
     }
 
     /// Fold one cumulative counter read into the lane: per-counter
@@ -377,7 +377,7 @@ impl AttestedSemanticLane {
     /// Fold one insert-counter read into the lane: `Some(delta)` on
     /// a rise. Updates only the insert half of the shared baseline;
     /// the kernel counter only grows. A rise also waits in
-    /// [`Self::pending_stash_insert_delta`] for its mismatch half:
+    /// [`Self::take_pending_stash_insert_delta`] for its mismatch half:
     /// normal resume and the terminal hold take it exactly once, so
     /// an interrupted slice never strands it.
     pub(super) fn note_length_insert_total(&mut self, insert: u64) -> Option<u64> {

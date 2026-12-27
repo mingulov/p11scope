@@ -39,21 +39,21 @@ impl ConservativePlanCursor {
     }
 
     // consumed by T4: drops derived leaves one per credit after install or refusal.
-    pub(crate) fn reclaim(&mut self, work: usize) -> Result<GraphStep, GraphRefusal> {
+    pub(crate) fn reclaim(&mut self, work: usize) -> GraphStep {
         if work == 0 {
-            return Ok(GraphStep::Yielded);
+            return GraphStep::Yielded;
         }
         if self.phase == ConservativePlanPhase::Reclaimed {
-            return Ok(GraphStep::Ready);
+            return GraphStep::Ready;
         }
         self.phase = ConservativePlanPhase::Reclaim;
         for _ in 0..work {
             if self.reclaim_one() {
                 self.phase = ConservativePlanPhase::Reclaimed;
-                return Ok(GraphStep::Ready);
+                return GraphStep::Ready;
             }
         }
-        Ok(GraphStep::Advanced)
+        GraphStep::Advanced
     }
 
     // consumed by T4: abandons the derivation; drops nothing.

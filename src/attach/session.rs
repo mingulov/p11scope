@@ -178,11 +178,6 @@ impl Session {
         Ok(())
     }
 
-    /// The bound the next `EVENTS` poll gets — see `events::poll_quantum`.
-    pub fn live_poll_quantum(&self) -> Option<usize> {
-        events::poll_quantum(self.detach.producers_detached())
-    }
-
     /// Whether every producer detached: live drains re-poll within the
     /// tick budget, the terminal drain takes one explicitly bounded poll.
     pub(crate) fn producers_detached(&self) -> bool {

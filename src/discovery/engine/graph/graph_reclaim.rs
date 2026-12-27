@@ -18,16 +18,12 @@ impl Engine {
         loop {
             match graph.reclaim_step {
                 0 => match graph.plan.reclaim(GRAPH_STRIDE) {
-                    Ok(GraphStep::Ready) => {
+                    GraphStep::Ready => {
                         graph.reclaim_step = 1;
                         return Self::graph_idle(true);
                     }
-                    Ok(GraphStep::Advanced) => return Self::graph_idle(true),
-                    Ok(GraphStep::Yielded) => return Self::graph_idle(false),
-                    Err(error) => {
-                        self.forget_graph_reclaim(graph, format!("{error:?}"));
-                        return Self::graph_idle(true);
-                    }
+                    GraphStep::Advanced => return Self::graph_idle(true),
+                    GraphStep::Yielded => return Self::graph_idle(false),
                 },
                 1 => {
                     let handoff = match graph.handoff.as_mut() {

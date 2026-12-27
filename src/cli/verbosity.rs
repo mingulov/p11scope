@@ -66,8 +66,3 @@ pub fn text_verbosity() -> TextVerbosity {
 pub fn text_is_verbose() -> bool {
     text_verbosity() == TextVerbosity::Verbose
 }
-
-/// True only under `--quiet`: summary head only, for scripts.
-pub fn text_is_quiet() -> bool {
-    text_verbosity() == TextVerbosity::Quiet
-}

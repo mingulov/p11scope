@@ -22,12 +22,11 @@ pub(crate) use probe::{
 };
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn collect_identity(
+pub(super) fn collect_userspace(
     hints: &[PathBuf],
     hooks: &HookRegistry,
     max_scan_pids: Option<usize>,
     policy: AdmissionPolicy,
-    identity: bool,
     budget: CaptureWorkBudget,
     tiers: &crate::discovery::scan_pass::MemberTiers,
     manifests: &[PathBuf],
@@ -35,7 +34,7 @@ pub(super) fn collect_identity(
     prior_bytes: u64,
     priors: &ScanPriors,
     one_shot: bool,
-) -> Result<(Catalog, Option<ExaminedCustody>)> {
+) -> Result<Catalog> {
     // The shield launch instant: read at the funnel mouth, before any
     // scan read, so a call observed later in the pass cannot prove an
     // absence against this catalog.
@@ -48,36 +47,17 @@ pub(super) fn collect_identity(
     // can take them: without the reservation a full table would
     // starve the Trusted manifest pins.
     reserve_count_manifest_rows(&mut handles, manifests, &budget);
-    let (mut collection, mut custody) = if identity {
-        collect_members_identity(
-            hints,
-            hooks,
-            max_scan_pids,
-            &mut timings,
-            true,
-            budget,
-            true,
-            tiers,
-            priors,
-            &mut handles,
-            one_shot,
-        )
-    } else {
-        (
-            collect_members(
-                hints,
-                hooks,
-                max_scan_pids,
-                &mut timings,
-                budget,
-                tiers,
-                priors,
-                &mut handles,
-                one_shot,
-            ),
-            None,
-        )
-    };
+    let mut collection = collect_members(
+        hints,
+        hooks,
+        max_scan_pids,
+        &mut timings,
+        budget,
+        tiers,
+        priors,
+        &mut handles,
+        one_shot,
+    );
     let stats = OutcomeStats {
         enumerated: collection.enumerated.len(),
         proc_list_failed: collection.proc_list_failed,
@@ -103,29 +83,8 @@ pub(super) fn collect_identity(
     // for this confirmation stage only (DR-C1b-3); the shards never nest
     // that pool.
     let shards = shard_count(collection.sweep.len(), shard_threads());
-    let (segment_policy, reservations) = if let Some(held) = &mut custody {
-        let ready = !held.failed()
-            && collection.budget.check_deadline_now().is_none()
-            && collection.budget.poll_collection(0);
-        let census = if ready {
-            let census = SegmentPolicy::try_snapshot(shard_threads(), collection.sweep.len());
-            if collection.budget.check_deadline_now().is_some()
-                || !collection.budget.poll_collection(0)
-            {
-                Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into())
-            } else {
-                census
-            }
-        } else {
-            Err(crate::discovery::sweep_attribution::FD_CENSUS_REASON.into())
-        };
-        let segment_policy =
-            identity_confirmation_policy(held, census).map_err(anyhow::Error::msg)?;
-        (segment_policy, held.owner.clone())
-    } else {
-        let policy = SegmentPolicy::snapshot(shard_threads(), collection.sweep.len());
-        (policy, ReservationOwner::new(policy))
-    };
+    let segment_policy = SegmentPolicy::snapshot(shard_threads(), collection.sweep.len());
+    let reservations = ReservationOwner::new(segment_policy);
     let attribute = |pools: ProofPools<'_>| {
         // Single-shot sweeps run no kernel run at all: refused overlay
         // keys prove through the private witness session under the
@@ -187,7 +146,7 @@ pub(super) fn collect_identity(
     // absence behavior. Never a silent zero stamp.
     catalog.collection_start_ns = collection_start_ns;
     progress!("p11scope: collector {}", handles.diagnostic_line());
-    Ok((catalog, custody))
+    Ok(catalog)
 }
 
 /// The exact post-bind integration branch. A strict refusal closes custody
@@ -628,7 +587,7 @@ pub(crate) fn collect_system_with_identity(
     prior_bytes: u64,
     priors: &ScanPriors,
 ) -> Result<Catalog> {
-    // The shield launch instant (see collect_identity).
+    // The shield launch instant (see collect_userspace).
     let collection_start_ns = monotonic_ns();
     if !matches!(policy, AdmissionPolicy::Inventory(_)) {
         return Err(anyhow::anyhow!(

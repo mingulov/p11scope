@@ -672,12 +672,11 @@ pub(crate) fn collect_with_count_manifests(
     priors: &ScanPriors,
     one_shot: bool,
 ) -> Result<Catalog> {
-    collect_identity(
+    collect_userspace(
         hints,
         hooks,
         max_scan_pids,
         policy,
-        false,
         budget,
         tiers,
         manifests,
@@ -686,38 +685,6 @@ pub(crate) fn collect_with_count_manifests(
         priors,
         one_shot,
     )
-    .map(|(catalog, _)| catalog)
-}
-
-/// Dormant opt-in collection seam for the inventory identity backend. The
-/// catalog and its admitted pins own no references into the custody sidecar.
-#[allow(dead_code)]
-pub(crate) fn collect_inventory_identity(
-    hints: &[PathBuf],
-    hooks: &HookRegistry,
-    max_scan_pids: Option<usize>,
-    policy: AdmissionPolicy,
-) -> Result<(Catalog, ExaminedCustody)> {
-    if !matches!(policy, AdmissionPolicy::Inventory(_)) {
-        return Err(anyhow::anyhow!(
-            "physical identity collection requires inventory policy"
-        ));
-    }
-    let (catalog, custody) = collect_identity(
-        hints,
-        hooks,
-        max_scan_pids,
-        policy,
-        true,
-        CaptureWorkBudget::default(),
-        &crate::discovery::scan_pass::MemberTiers::default(),
-        &[],
-        0,
-        0,
-        &ScanPriors::empty(),
-        false,
-    )?;
-    Ok((catalog, custody.expect("opt-in collection owns custody")))
 }
 
 /// Pid collection with explicit count manifests. `prior_objects` /
@@ -734,7 +701,7 @@ pub(crate) fn collect_pid_with_count_manifests(
     prior_objects: usize,
     prior_bytes: u64,
 ) -> Result<Catalog> {
-    // The shield launch instant (see collect_identity).
+    // The shield launch instant (see collect_userspace).
     let collection_start_ns = monotonic_ns();
     progress!("p11scope: deep-scanning pid {pid}...");
     let mut noise = DiscoveryNoiseAggregator::default();

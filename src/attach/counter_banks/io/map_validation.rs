@@ -88,13 +88,6 @@ pub(in crate::attach::counter_banks) fn validate_maps(
     })
 }
 
-#[cfg(test)]
-pub(in crate::attach::counter_banks) fn validate_maps_with(
-    metadata: impl FnMut(&str) -> Result<crate::attach::ExactMapMetadata, BankRefusal>,
-) -> Result<(), BankRefusal> {
-    validate_maps_for(BankGeometry::legacy(), metadata)
-}
-
 pub(in crate::attach::counter_banks) fn profile_maps(
     geometry: BankGeometry,
 ) -> &'static [(&'static str, crate::attach::ExactMapMetadata)] {

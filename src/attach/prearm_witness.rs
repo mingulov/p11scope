@@ -125,6 +125,15 @@ pub(crate) fn witness_load_names(
     names
 }
 
+/// The kernel function of each program that is a plain fentry hook.
+const FENTRY_TARGETS: [(&str, &str); 5] = [
+    (PROGRAM_UNMAP, "uprobe_munmap"),
+    (PROGRAM_MIGRATE, "cgroup_migrate"),
+    (PROGRAM_DEPART_EXIT, "exit_mm_release"),
+    (PROGRAM_DEPART_EXEC, "exec_mm_release"),
+    (PROGRAM_DEPART, "mm_exit_exec_release"),
+];
+
 /// Strict load: maps plus the named programs, with CO-RE relocated against
 /// readable `btf`. Every named program must verify; a missing target fails
 /// here (no silent skip).
@@ -165,7 +174,11 @@ pub(crate) fn load_witness_programs(
                         .load("exit_mmap", btf)
                         .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
                 }
-                PROGRAM_UNMAP => {
+                _ => {
+                    let target = FENTRY_TARGETS
+                        .iter()
+                        .find_map(|&(entry, target)| (entry == name).then_some(target))
+                        .ok_or(LoadError::MissingProgram(name))?;
                     let program: &mut aya::programs::FEntry =
                         program
                             .try_into()
@@ -173,54 +186,9 @@ pub(crate) fn load_witness_programs(
                                 LoadError::Aya(format!("{error:#}"))
                             })?;
                     program
-                        .load("uprobe_munmap", btf)
+                        .load(target, btf)
                         .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
                 }
-                PROGRAM_MIGRATE => {
-                    let program: &mut aya::programs::FEntry =
-                        program
-                            .try_into()
-                            .map_err(|error: aya::programs::ProgramError| {
-                                LoadError::Aya(format!("{error:#}"))
-                            })?;
-                    program
-                        .load("cgroup_migrate", btf)
-                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-                }
-                PROGRAM_DEPART_EXIT => {
-                    let program: &mut aya::programs::FEntry =
-                        program
-                            .try_into()
-                            .map_err(|error: aya::programs::ProgramError| {
-                                LoadError::Aya(format!("{error:#}"))
-                            })?;
-                    program
-                        .load("exit_mm_release", btf)
-                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-                }
-                PROGRAM_DEPART_EXEC => {
-                    let program: &mut aya::programs::FEntry =
-                        program
-                            .try_into()
-                            .map_err(|error: aya::programs::ProgramError| {
-                                LoadError::Aya(format!("{error:#}"))
-                            })?;
-                    program
-                        .load("exec_mm_release", btf)
-                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-                }
-                PROGRAM_DEPART => {
-                    let program: &mut aya::programs::FEntry =
-                        program
-                            .try_into()
-                            .map_err(|error: aya::programs::ProgramError| {
-                                LoadError::Aya(format!("{error:#}"))
-                            })?;
-                    program
-                        .load("mm_exit_exec_release", btf)
-                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-                }
-                _ => return Err(LoadError::MissingProgram(name)),
             }
             Ok(())
         })?;

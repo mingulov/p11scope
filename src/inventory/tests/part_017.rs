@@ -627,3 +627,20 @@ fn classic_output_keeps_free_identity_state() {
 fn dashboard_output_keeps_free_identity_state() {
     assert_identity_output_keeps_free_identity_state(true);
 }
+
+#[test]
+fn a_failed_insert_read_latches_the_unknown_length_loss() {
+    let mut lane = joint_lane(WindDownIo::completing(), false);
+    lane.install_test_io(Box::new(HoldStashStub {
+        insert: std::collections::VecDeque::from([3]),
+        insert_fail: std::collections::VecDeque::from([true]),
+        ..Default::default()
+    }));
+    assert_eq!(lane.poll_length_stash_insert_loss(), None);
+    assert!(lane.take_length_loss_unknown(), "the failure is kept");
+    assert_eq!(
+        lane.poll_length_stash_insert_loss(),
+        Some(3),
+        "the next good read tells the whole rise"
+    );
+}

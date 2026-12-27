@@ -76,6 +76,11 @@ versioned separately and are opaque, exact dispatch keys.
   name the unread counters in the coverage line and in `legacy_collection` of
   the `EVIDENCE` record, and are `PARTIAL`. The coverage line of `profile`
   names them too, instead of "legacy collection incomplete".
+- When one library of a provider was replaced while programs went on using it,
+  their later calls could be missing without a word. A gap now names them.
+- The rows of key operations could say that no call was missing when a kernel
+  counter could not be read or the kernel had stopped capturing. The number is
+  now unknown.
 - A provider or manifest on which another program holds a write lease (a file
   served over SMB or NFS) is reported as unreadable at once, instead of holding
   p11scope until the lease is broken.

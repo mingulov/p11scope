@@ -5,7 +5,7 @@
 use super::*;
 use crate::discovery::identity::kernel_key::KernelFile;
 use scopekit_identity::KernelDev;
-use scopekit_procfs::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey, parse_maps_line};
 
 /// One executable file row of a member's maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,70 +105,29 @@ pub(super) fn stop_since(stop: &MemberStop, first_seen: Option<u64>, now_ns: u64
 
 /// Executable file rows of one maps snapshot: `x` permission, a nonzero
 /// inode, a path. Malformed rows are skipped (the kernel never emits
-/// them; a skip only means no clearance for that row).
+/// them; a skip only means no clearance for that row), so the lines are
+/// parsed one by one and not as one snapshot.
 pub(super) fn exec_rows(maps: &[u8]) -> Vec<ExecRow> {
-    let mut rows = Vec::new();
-    for line in maps.split(|byte| *byte == b'\n') {
-        let mut fields = line.splitn(6, |byte| *byte == b' ');
-        let (Some(range), Some(perms), Some(_offset), Some(dev), Some(inode)) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            continue;
-        };
-        let path = fields
-            .next()
-            .map(|rest| rest.trim_ascii_start())
-            .unwrap_or_default();
-        if perms.get(2) != Some(&b'x') || !path.starts_with(b"/") {
-            continue;
-        }
-        let parse_hex = |text: &[u8]| {
-            std::str::from_utf8(text)
-                .ok()
-                .and_then(|text| u64::from_str_radix(text, 16).ok())
-        };
-        let Some((start, end)) = std::str::from_utf8(range)
-            .ok()
-            .and_then(|range| range.split_once('-'))
-            .and_then(|(start, end)| {
-                Some((
-                    u64::from_str_radix(start, 16).ok()?,
-                    u64::from_str_radix(end, 16).ok()?,
-                ))
+    maps.split(|byte| *byte == b'\n')
+        .filter_map(|line| parse_maps_line(line).ok())
+        .filter(|entry| entry.permissions[2] == b'x' && entry.inode != 0)
+        .filter_map(|entry| {
+            let path = entry.raw_path.filter(|path| path.starts_with(b"/"))?;
+            let dev = KernelDev::of_pair(entry.device).word();
+            Some(ExecRow {
+                start: entry.start,
+                end: entry.end,
+                key: MemberFileKey {
+                    dev,
+                    ino: entry.inode,
+                },
+                maps_ino: entry.inode,
+                maps_dev: dev,
+                stopping: false,
+                path,
             })
-        else {
-            continue;
-        };
-        let Some(colon) = dev.iter().position(|byte| *byte == b':') else {
-            continue;
-        };
-        let (Some(major), Some(minor)) = (parse_hex(&dev[..colon]), parse_hex(&dev[colon + 1..]))
-        else {
-            continue;
-        };
-        let Some(ino) = std::str::from_utf8(inode)
-            .ok()
-            .and_then(|inode| inode.parse::<u64>().ok())
-            .filter(|ino| *ino != 0)
-        else {
-            continue;
-        };
-        let dev = KernelDev::of_pair(Device { major, minor }).word();
-        rows.push(ExecRow {
-            start,
-            end,
-            key: MemberFileKey { dev, ino },
-            maps_ino: ino,
-            maps_dev: dev,
-            stopping: false,
-            path: path.to_vec(),
-        });
-    }
-    rows
+        })
+        .collect()
 }
 
 /// Puts the stopping file first under its kernel key. `maps` prints the

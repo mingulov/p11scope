@@ -600,6 +600,55 @@ d000-e000 r-xp 00000000 103:05 77  /opt/with space.so\n";
     assert_eq!(rows[1].path, b"/opt/with space.so");
 }
 
+/// The inode numbers and names of the rows that `exec_rows` keeps.
+fn kept(maps: &[u8]) -> Vec<(u64, Vec<u8>)> {
+    let rows = exec_rows(maps).into_iter();
+    rows.map(|row| (row.maps_ino, row.path)).collect()
+}
+
+#[test]
+fn exec_rows_leave_out_a_row_that_is_not_executable() {
+    let maps = b"1000-2000 r--p 00000000 fd:01 5 /a\n\
+2000-3000 rw-s 00000000 fd:01 6 /b\n\
+3000-4000 --xp 00000000 fd:01 7 /c\n";
+    assert_eq!(kept(maps), [(7, b"/c".to_vec())]);
+}
+
+#[test]
+fn exec_rows_leave_out_a_row_without_a_file() {
+    let maps = b"1000-2000 r-xp 00000000 00:00 0 /dev/zero-like\n\
+2000-3000 r-xp 00000000 00:00 0 \n\
+3000-4000 r-xp 00000000 fd:01 8\n\
+4000-5000 r-xp 00000000 fd:01 9 [vdso]\n";
+    assert_eq!(kept(maps), []);
+}
+
+#[test]
+fn exec_rows_keep_a_name_that_is_not_utf8() {
+    let maps = b"1000-2000 r-xp 00000000 fd:01 5    /lib/\xff\xfe.so\n";
+    assert_eq!(kept(maps), [(5, b"/lib/\xff\xfe.so".to_vec())]);
+}
+
+#[test]
+fn exec_rows_keep_the_mark_of_a_deleted_name() {
+    let maps = b"1000-2000 r-xp 00000000 fd:01 5    /lib/gone.so (deleted)\n";
+    assert_eq!(kept(maps), [(5, b"/lib/gone.so (deleted)".to_vec())]);
+}
+
+#[test]
+fn exec_rows_skip_a_broken_line_and_keep_the_others() {
+    let maps = b"1000-2000 r-xp 00000000 fd:01 5 /a\n\
+not a maps line\n\
+2000-3000 r-xp\n\
+zz-3000 r-xp 00000000 fd:01 6 /bad-address\n\
+3000-4000 r-xp 00000000 fd 6 /bad-device\n\
+3000-4000 r-xp 00000000 fd:01 x /bad-inode\n\
+\xff\n\
+\n\
+4000-5000 r-xp 00000000 fd:01 7 /b\n";
+    assert_eq!(kept(maps), [(5, b"/a".to_vec()), (7, b"/b".to_vec())]);
+}
+
 fn on_disk(key: MemberFileKey) -> KernelFile {
     KernelFile::new(key, 0xef53)
 }

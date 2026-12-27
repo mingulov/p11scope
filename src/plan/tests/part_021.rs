@@ -12,6 +12,7 @@ fn conservative_reclaim_drops_everything_and_returns_the_reservation() {
     let mut stable = |object: PinnedObjectId| Some(ModuleId(object.0));
     let pool = SemanticResourcePool::default();
     let reserve = pool.reserver();
+    let baseline = pool.snapshot().charged_bytes;
     let mut cursor = ConservativePlanCursor::new();
     let sources = ConservativePlanSources::new(&surviving, &[], &pins, false);
     assert_eq!(
@@ -20,12 +21,12 @@ fn conservative_reclaim_drops_everything_and_returns_the_reservation() {
         GraphStep::Ready
     );
     assert!(cursor.plan().is_some());
-    assert!(pool.snapshot().charged_bytes > 0);
+    assert!(pool.snapshot().charged_bytes > baseline);
 
     cursor.reclaim();
     assert!(cursor.plan().is_none());
     assert!(cursor.delta().is_none());
-    assert_eq!(pool.snapshot().charged_bytes, 0);
+    assert_eq!(pool.snapshot().charged_bytes, baseline);
 }
 
 /// Every merge record carries its typed kind: awaiting-publication,

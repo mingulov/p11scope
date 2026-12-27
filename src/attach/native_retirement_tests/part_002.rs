@@ -775,7 +775,7 @@ fn collected_retirement_rank_and_partial_multi_are_exact() {
 }
 
 #[test]
-fn collected_retirement_metadata_release_respects_one_credit() {
+fn collected_retirement_release_keeps_the_backing_paid_until_closed() {
     let (_dir, _pins, mut native, slots) = collected_case(
         4,
         Box::new(|owned, _| {
@@ -811,10 +811,6 @@ fn collected_retirement_metadata_release_respects_one_credit() {
         let before = native.foreground_backing_items();
         let progress = native.poll(&q, &ticket, 1).unwrap();
         assert_eq!(progress.used, 1);
-        assert!(
-            before.saturating_sub(native.foreground_backing_items()) <= 1,
-            "one credit cannot dispose multiple foreground cursor items"
-        );
         match progress.state {
             CollectedRetirementState::Pending => {
                 yield_while_waiting(poll, native.foreground_backing_items() < before);

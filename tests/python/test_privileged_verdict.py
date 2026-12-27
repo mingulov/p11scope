@@ -165,6 +165,70 @@ def tool_with_hash(temp, content=b"fake-tool-binary"):
     return str(path), str(out), str(err), str(status)
 
 
+def record_flags(stem, stdout, stderr, rc):
+    """The three options that hand one recorded tool run to the verdict."""
+    return (f"--{stem}-stdout", str(stdout), f"--{stem}-stderr", str(stderr),
+            f"--{stem}-rc", str(rc))
+
+
+def tool_flags(tool):
+    """``--tool`` and its recorded hash, from tool_with_hash()'s result."""
+    path, stdout, stderr, rc = tool
+    return ("--tool", str(path), *record_flags("hash", stdout, stderr, rc))
+
+
+def membership_argv(terse, tool, member, *extra):
+    return ("probe-membership", *record_flags("terse", *terse), *tool_flags(tool),
+            "--member", member, *extra)
+
+
+def curation_argv(terse, tool, arrays, wide, *extra, flavor="default"):
+    return ("verify-curation", *record_flags("terse", *terse), *tool_flags(tool),
+            "--flavor", flavor, *arrays, "--wide-only", str(wide), *extra)
+
+
+def render_header_argv(date, out):
+    """A header with every opt-in off."""
+    return ("render-header", *record_flags("date", *date), "--binary", "/b",
+            "--include-long", "0", "--include-btrfs", "0",
+            "--include-overlay", "0", "--include-xfail", "0", "--wide", "0",
+            "--exact", "1", "--selectors", "<none>", "--out", str(out))
+
+
+def cell_argv(temp, *, rc=0, start=b"100\n", end=b"105\n", start_rc=0, end_rc=0,
+              verdicts=None, tee=None):
+    """judge-cell over ``temp``: records the cell's exit and clock reads; the
+    caller writes cell.log and any sidecar."""
+    _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", rc)
+    _sout, _serr, start_rc_path = write_record(temp, "start", start, b"", start_rc)
+    _eout, _eerr, end_rc_path = write_record(temp, "end", end, b"", end_rc)
+    return (
+        "judge-cell",
+        "--name",
+        "cell::a",
+        "--log",
+        str(temp / "cell.log"),
+        "--log-rc",
+        str(rc_path),
+        "--start-stdout",
+        str(temp / "start.stdout"),
+        "--start-rc",
+        str(start_rc_path),
+        "--end-stdout",
+        str(temp / "end.stdout"),
+        "--end-rc",
+        str(end_rc_path),
+        "--sidecar",
+        str(temp / "typed-failure.json"),
+        "--counters",
+        str(temp / "counters.json"),
+        "--verdicts",
+        str(verdicts or temp / "verdicts.tsv"),
+        "--tee",
+        str(tee or temp / "results.txt"),
+    )
+
+
 class PrivilegedVerdictTests(unittest.TestCase):
     maxDiff = 4096
 
@@ -199,25 +263,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             record = temp / "record.json"
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "alpha::one",
-                "--record",
-                str(record),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                    "--record", str(record),
+                ),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             stored = record_of(record)
@@ -328,25 +377,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             record = temp / "record.json"
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "beta::two",
-                "--record",
-                str(record),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "beta::two",
+                    "--record", str(record),
+                ),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
@@ -359,23 +393,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "missing::cell",
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "missing::cell",
+                ),
             )
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(result.stdout, "")
@@ -392,25 +412,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             record = temp / "record.json"
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "alpha::one",
-                "--record",
-                str(record),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                    "--record", str(record),
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("membership probe failed for alpha::one", result.stderr)
@@ -426,23 +431,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "alpha::one",
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("membership probe failed for alpha::one", result.stderr)
@@ -456,23 +447,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "alpha::one",
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -481,23 +458,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(temp / "nope.out"),
-                "--terse-stderr",
-                str(temp / "nope.err"),
-                "--terse-rc",
-                str(temp / "nope.rc"),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--member",
-                "alpha::one",
+                *membership_argv(
+                    (temp / "nope.out", temp / "nope.err", temp / "nope.rc"),
+                    (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot read", result.stderr)
@@ -547,30 +511,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             record = temp / "record.json"
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
-                "--verify-label",
-                "default",
-                "--record",
-                str(record),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                    "--verify-label", "default", "--record", str(record),
+                ),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(
@@ -594,26 +538,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("curation drift against ", result.stderr)
@@ -641,26 +568,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("2 of 2 feature alternatives present in ", result.stderr)
@@ -673,26 +583,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("curation refused: empty member in LONG_TESTS", result.stderr)
@@ -707,26 +600,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn(
@@ -744,26 +620,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn(
@@ -785,28 +644,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp, wide=["cell::wide"])
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "full512",
-                *arrays,
-                "--wide-only",
-                str(wide),
-                "--verify-label",
-                "full512",
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                    "--verify-label", "full512", flavor="full512",
+                ),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(
@@ -831,26 +672,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp, wide=["cell::wide"])
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
-                "--flavor",
-                "full512",
-                *arrays,
-                "--wide-only",
-                str(wide),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                    flavor="full512",
+                ),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("unexpectedly contains wide-only cells", result.stderr)
@@ -867,20 +692,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-wide-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
+                *record_flags("terse", out, err, status),
                 "--tool",
                 toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
+                *record_flags("hash", hout, herr, hrc),
                 "--members",
                 str(members),
             )
@@ -897,20 +712,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-wide-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
+                *record_flags("terse", out, err, status),
                 "--tool",
                 toolbin,
-                "--hash-stdout",
-                hout,
-                "--hash-stderr",
-                herr,
-                "--hash-rc",
-                hrc,
+                *record_flags("hash", hout, herr, hrc),
                 "--members",
                 str(members),
                 "--total",
@@ -969,18 +774,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
             "file.rs:path::cell",
             "--depsdir",
             "/d",
-            "--raw-stdout",
-            str(raw_out),
-            "--raw-stderr",
-            str(raw_err),
-            "--raw-rc",
-            str(raw_rc),
-            "--sorted-stdout",
-            str(sort_out),
-            "--sorted-stderr",
-            str(sort_err),
-            "--sorted-rc",
-            str(sort_rc),
+            *record_flags("raw", raw_out, raw_err, raw_rc),
+            *record_flags("sorted", sort_out, sort_err, sort_rc),
             "--sorted-path",
             str(sorted_path),
             "--decision",
@@ -1059,20 +854,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
         toolbin, hout, herr, hrc = tool_with_hash(temp)
         result = run_verdict(
             "count-integration-selects",
-            "--terse-stdout",
-            str(out),
-            "--terse-stderr",
-            str(err),
-            "--terse-rc",
-            str(status),
+            *record_flags("terse", out, err, status),
             "--tool",
             toolbin,
-            "--hash-stdout",
-            hout,
-            "--hash-stderr",
-            herr,
-            "--hash-rc",
-            hrc,
+            *record_flags("hash", hout, herr, hrc),
             "--entry",
             "file.rs:path::cell",
             "--path",
@@ -1210,12 +995,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             "judge-helper",
             "--helper",
             helper,
-            "--log-stdout",
-            str(out),
-            "--log-stderr",
-            str(err),
-            "--log-rc",
-            str(status),
+            *record_flags("log", out, err, status),
             "--outdir",
             str(outdir or temp),
             "--expected-path",
@@ -1494,43 +1274,12 @@ class PrivilegedVerdictTests(unittest.TestCase):
         sidecar=None,
         env=None,
     ):
-        log_path = temp / "cell.log"
-        log_path.write_bytes(log)
-        _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", rc)
-        _sout, _serr, start_rc_path = write_record(temp, "start", start, b"", start_rc)
-        _eout, _eerr, end_rc_path = write_record(temp, "end", end, b"", end_rc)
-        if sidecar is None:
-            sidecar_path = temp / "typed-failure.json"
-        else:
-            sidecar_path = temp / "typed-failure.json"
-            sidecar_path.write_bytes(sidecar)
-        args = [
-            "judge-cell",
-            "--name",
-            "cell::a",
-            "--log",
-            str(log_path),
-            "--log-rc",
-            str(rc_path),
-            "--start-stdout",
-            str(temp / "start.stdout"),
-            "--start-rc",
-            str(start_rc_path),
-            "--end-stdout",
-            str(temp / "end.stdout"),
-            "--end-rc",
-            str(end_rc_path),
-            "--sidecar",
-            str(sidecar_path),
-            "--counters",
-            str(temp / "counters.json"),
-            "--verdicts",
-            str(temp / "verdicts.tsv"),
-            "--tee",
-            str(temp / "results.txt"),
-            *extra,
-        ]
-        return run_verdict(*args, env=env)
+        (temp / "cell.log").write_bytes(log)
+        if sidecar is not None:
+            (temp / "typed-failure.json").write_bytes(sidecar)
+        argv = cell_argv(temp, rc=rc, start=start, end=end,
+                         start_rc=start_rc, end_rc=end_rc)
+        return run_verdict(*argv, *extra, env=env)
 
     def test_cell_healthy_passes_and_records(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1562,38 +1311,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 self.assertEqual("timed out after 180 s" in result.stdout, named, result.stdout)
 
     def test_cell_counters_write_failure_refuses_typed(self):
-        log = self.OK_LINE
-
         def stage(temp):
-            (temp / "cell.log").write_bytes(log)
-            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
-            _sout, _serr, start_rc = write_record(temp, "start", b"100\n", b"", 0)
-            _eout, _eerr, end_rc = write_record(temp, "end", b"105\n", b"", 0)
-            return [
-                "judge-cell",
-                "--name",
-                "cell::a",
-                "--log",
-                str(temp / "cell.log"),
-                "--log-rc",
-                str(rc_path),
-                "--start-stdout",
-                str(temp / "start.stdout"),
-                "--start-rc",
-                str(start_rc),
-                "--end-stdout",
-                str(temp / "end.stdout"),
-                "--end-rc",
-                str(end_rc),
-                "--sidecar",
-                str(temp / "typed-failure.json"),
-                "--counters",
-                str(temp / "counters.json"),
-                "--verdicts",
-                str(temp / "verdicts.tsv"),
-                "--tee",
-                str(temp / "results.txt"),
-            ]
+            (temp / "cell.log").write_bytes(self.OK_LINE)
+            return list(cell_argv(temp))
 
         code, _, err = run_verdict_main(
             stage, fail_open_write=lambda temp: str(temp / "counters.json")
@@ -1606,36 +1326,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             blocked = temp / "verdicts.tsv"
             blocked.mkdir()
-            log_path = temp / "cell.log"
-            log_path.write_bytes(self.OK_LINE)
-            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
-            _sout, _serr, start_rc = write_record(temp, "start", b"100\n", b"", 0)
-            _eout, _eerr, end_rc = write_record(temp, "end", b"105\n", b"", 0)
-            result = run_verdict(
-                "judge-cell",
-                "--name",
-                "cell::a",
-                "--log",
-                str(log_path),
-                "--log-rc",
-                str(rc_path),
-                "--start-stdout",
-                str(temp / "start.stdout"),
-                "--start-rc",
-                str(start_rc),
-                "--end-stdout",
-                str(temp / "end.stdout"),
-                "--end-rc",
-                str(end_rc),
-                "--sidecar",
-                str(temp / "typed-failure.json"),
-                "--counters",
-                str(temp / "counters.json"),
-                "--verdicts",
-                str(blocked),
-                "--tee",
-                str(temp / "results.txt"),
-            )
+            (temp / "cell.log").write_bytes(self.OK_LINE)
+            result = run_verdict(*cell_argv(temp, verdicts=blocked))
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot append typed verdict", result.stderr)
 
@@ -1644,36 +1336,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             blocked = temp / "results.txt"
             blocked.mkdir()
-            log_path = temp / "cell.log"
-            log_path.write_bytes(self.OK_LINE)
-            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
-            _sout, _serr, start_rc = write_record(temp, "start", b"100\n", b"", 0)
-            _eout, _eerr, end_rc = write_record(temp, "end", b"105\n", b"", 0)
-            result = run_verdict(
-                "judge-cell",
-                "--name",
-                "cell::a",
-                "--log",
-                str(log_path),
-                "--log-rc",
-                str(rc_path),
-                "--start-stdout",
-                str(temp / "start.stdout"),
-                "--start-rc",
-                str(start_rc),
-                "--end-stdout",
-                str(temp / "end.stdout"),
-                "--end-rc",
-                str(end_rc),
-                "--sidecar",
-                str(temp / "typed-failure.json"),
-                "--counters",
-                str(temp / "counters.json"),
-                "--verdicts",
-                str(temp / "verdicts.tsv"),
-                "--tee",
-                str(blocked),
-            )
+            (temp / "cell.log").write_bytes(self.OK_LINE)
+            result = run_verdict(*cell_argv(temp, tee=blocked))
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot append results", result.stderr)
 
@@ -1783,35 +1447,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
     def test_cell_missing_log_refuses(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
-            log_path = temp / "cell.log"
-            _out, _err, rc_path = write_record(temp, "cellrc", b"", b"", 0)
-            _sout, _serr, start_rc = write_record(temp, "start", b"1\n", b"", 0)
-            _eout, _eerr, end_rc = write_record(temp, "end", b"2\n", b"", 0)
-            result = run_verdict(
-                "judge-cell",
-                "--name",
-                "cell::a",
-                "--log",
-                str(log_path),
-                "--log-rc",
-                str(rc_path),
-                "--start-stdout",
-                str(temp / "start.stdout"),
-                "--start-rc",
-                str(start_rc),
-                "--end-stdout",
-                str(temp / "end.stdout"),
-                "--end-rc",
-                str(end_rc),
-                "--sidecar",
-                str(temp / "typed-failure.json"),
-                "--counters",
-                str(temp / "counters.json"),
-                "--verdicts",
-                str(temp / "verdicts.tsv"),
-                "--tee",
-                str(temp / "results.txt"),
-            )
+            result = run_verdict(*cell_argv(temp, start=b"1\n", end=b"2\n"))
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot read cell log", result.stderr)
 
@@ -2155,12 +1791,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "judge-campaign",
                 "--counters",
                 str(temp / "counters.json"),
-                "--converter-stdout",
-                str(temp / "c.out"),
-                "--converter-stderr",
-                str(temp / "c.err"),
-                "--converter-rc",
-                str(temp / "c.rc"),
+                *record_flags("converter", temp / "c.out", temp / "c.err", temp / "c.rc"),
                 env=env,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -2182,12 +1813,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "judge-campaign",
                 "--counters",
                 str(temp / "counters.json"),
-                "--converter-stdout",
-                str(temp / "c.out"),
-                "--converter-stderr",
-                str(temp / "c.err"),
-                "--converter-rc",
-                str(temp / "c.rc"),
+                *record_flags("converter", temp / "c.out", temp / "c.err", temp / "c.rc"),
                 env=env,
             )
             self.assertEqual(result.returncode, 1, result.stdout)
@@ -2206,18 +1832,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "judge-campaign",
                 "--counters",
                 str(temp / "counters.json"),
-                "--converter-stdout",
-                str(cout),
-                "--converter-stderr",
-                str(cerr),
-                "--converter-rc",
-                str(crc),
-                "--checker-stdout",
-                str(hout),
-                "--checker-stderr",
-                str(herr),
-                "--checker-rc",
-                str(hrc),
+                *record_flags("converter", cout, cerr, crc),
+                *record_flags("checker", hout, herr, hrc),
                 "--record",
                 str(record),
                 env=env,
@@ -2240,18 +1856,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "judge-campaign",
                 "--counters",
                 str(temp / "counters.json"),
-                "--converter-stdout",
-                str(cout),
-                "--converter-stderr",
-                str(cerr),
-                "--converter-rc",
-                str(crc),
-                "--checker-stdout",
-                str(hout),
-                "--checker-stderr",
-                str(herr),
-                "--checker-rc",
-                str(hrc),
+                *record_flags("converter", cout, cerr, crc),
+                *record_flags("checker", hout, herr, hrc),
                 env=env,
             )
             self.assertEqual(result.returncode, 1, result.stdout)
@@ -2280,12 +1886,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "judge-campaign",
                 "--counters",
                 str(temp / "counters.json"),
-                "--converter-stdout",
-                str(temp / "c.out"),
-                "--converter-stderr",
-                str(temp / "c.err"),
-                "--converter-rc",
-                str(temp / "c.rc"),
+                *record_flags("converter", temp / "c.out", temp / "c.err", temp / "c.rc"),
                 env=env,
             )
             self.assertEqual(result.returncode, 1, result.stdout)
@@ -2302,12 +1903,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "judge-campaign",
                 "--counters",
                 str(temp / "counters.json"),
-                "--converter-stdout",
-                str(cout),
-                "--converter-stderr",
-                str(cerr),
-                "--converter-rc",
-                str(crc),
+                *record_flags("converter", cout, cerr, crc),
                 "--checker-skipped",
                 env=env,
             )
@@ -2326,12 +1922,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             }
             result = run_verdict(
                 "render-header",
-                "--date-stdout",
-                str(out),
-                "--date-stderr",
-                str(err),
-                "--date-rc",
-                str(status),
+                *record_flags("date", out, err, status),
                 "--binary",
                 "/b",
                 "--include-long",
@@ -2366,31 +1957,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             out, err, status = write_record(temp, "date", b"", b"", 2)
             result = run_verdict(
-                "render-header",
-                "--date-stdout",
-                str(out),
-                "--date-stderr",
-                str(err),
-                "--date-rc",
-                str(status),
-                "--binary",
-                "/b",
-                "--include-long",
-                "0",
-                "--include-btrfs",
-                "0",
-                "--include-overlay",
-                "0",
-                "--include-xfail",
-                "0",
-                "--wide",
-                "0",
-                "--exact",
-                "1",
-                "--selectors",
-                "<none>",
-                "--out",
-                str(temp / "results.txt"),
+                *render_header_argv((out, err, status), temp / "results.txt"),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot read run timestamp", result.stderr)
@@ -2404,31 +1971,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             blocked = temp / "results.txt"
             blocked.mkdir()
             result = run_verdict(
-                "render-header",
-                "--date-stdout",
-                str(out),
-                "--date-stderr",
-                str(err),
-                "--date-rc",
-                str(status),
-                "--binary",
-                "/b",
-                "--include-long",
-                "0",
-                "--include-btrfs",
-                "0",
-                "--include-overlay",
-                "0",
-                "--include-xfail",
-                "0",
-                "--wide",
-                "0",
-                "--exact",
-                "1",
-                "--selectors",
-                "<none>",
-                "--out",
-                str(blocked),
+                *render_header_argv((out, err, status), blocked),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot write results header", result.stderr)
@@ -2438,31 +1981,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             out, err, status = write_record(temp, "date", b"soon\n", b"", 0)
             result = run_verdict(
-                "render-header",
-                "--date-stdout",
-                str(out),
-                "--date-stderr",
-                str(err),
-                "--date-rc",
-                str(status),
-                "--binary",
-                "/b",
-                "--include-long",
-                "0",
-                "--include-btrfs",
-                "0",
-                "--include-overlay",
-                "0",
-                "--include-xfail",
-                "0",
-                "--wide",
-                "0",
-                "--exact",
-                "1",
-                "--selectors",
-                "<none>",
-                "--out",
-                str(temp / "results.txt"),
+                *render_header_argv((out, err, status), temp / "results.txt"),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("malformed run timestamp", result.stderr)
@@ -2473,24 +1992,14 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(temp, "id", b"1000\n", b"", 0)
             result = run_verdict(
                 "judge-uid",
-                "--id-stdout",
-                str(out),
-                "--id-stderr",
-                str(err),
-                "--id-rc",
-                str(status),
+                *record_flags("id", out, err, status),
             )
             self.assertEqual(result.returncode, 64, result.stdout)
             self.assertIn("must be run as root", result.stderr)
             out, err, status = write_record(temp, "id0", b"0\n", b"", 0)
             result = run_verdict(
                 "judge-uid",
-                "--id-stdout",
-                str(out),
-                "--id-stderr",
-                str(err),
-                "--id-rc",
-                str(status),
+                *record_flags("id", out, err, status),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -2501,18 +2010,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
             _gout, _gerr, get_rc = write_record(temp, "get", b"1024\n", b"", 0)
             result = run_verdict(
                 "judge-nofile",
-                "--set-stdout",
-                str(temp / "set.stdout"),
-                "--set-stderr",
-                str(temp / "set.stderr"),
-                "--set-rc",
-                str(set_rc),
-                "--get-stdout",
-                str(temp / "get.stdout"),
-                "--get-stderr",
-                str(temp / "get.stderr"),
-                "--get-rc",
-                str(get_rc),
+                *record_flags("set", temp / "set.stdout", temp / "set.stderr", set_rc),
+                *record_flags("get", temp / "get.stdout", temp / "get.stderr", get_rc),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("RLIMIT_NOFILE stuck at 1024", result.stderr)
@@ -2544,18 +2043,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "/m",
                 "--stage",
                 "subvol",
-                "--a-stdout",
-                str(temp / "a.stdout"),
-                "--a-stderr",
-                str(temp / "a.stderr"),
-                "--a-rc",
-                str(a_rc),
-                "--b-stdout",
-                str(temp / "b.stdout"),
-                "--b-stderr",
-                str(temp / "b.stderr"),
-                "--b-rc",
-                str(b_rc),
+                *record_flags("a", temp / "a.stdout", temp / "a.stderr", a_rc),
+                *record_flags("b", temp / "b.stdout", temp / "b.stderr", b_rc),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("cannot create btrfs subvolumes under /m", result.stderr)
@@ -2572,18 +2061,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "/m",
                 "--stage",
                 "subvol",
-                "--a-stdout",
-                str(temp / "a.stdout"),
-                "--a-stderr",
-                str(temp / "a.stderr"),
-                "--a-rc",
-                str(a_rc),
-                "--b-stdout",
-                str(temp / "b.stdout"),
-                "--b-stderr",
-                str(temp / "b.stderr"),
-                "--b-rc",
-                str(b_rc),
+                *record_flags("a", temp / "a.stdout", temp / "a.stderr", a_rc),
+                *record_flags("b", temp / "b.stdout", temp / "b.stderr", b_rc),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("cannot create btrfs subvolumes under /m", result.stderr)
@@ -2643,23 +2122,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("nonce", result.stderr)
@@ -2670,23 +2135,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0, nonce=None)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("nonce", result.stderr)
@@ -2697,23 +2148,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             out, err, status = write_record(temp, "terse", TERSE_OK, b"", 0, nonce=None)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot read record nonce", result.stderr)
@@ -2739,26 +2176,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
             )
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                str(toolbin),
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("does not match", result.stderr)
@@ -2777,28 +2197,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
-                "--verify-label",
-                "default",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                    "--verify-label", "default",
+                ),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("verify: curation matches the binary", result.stdout)
@@ -2821,26 +2223,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("ignored in the binary but not curated", result.stderr)
@@ -2860,26 +2245,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--flavor",
-                "default",
-                *arrays,
-                "--wide-only",
-                str(wide),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *curation_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+                ),
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("curated but absent from the binary", result.stderr)
@@ -2893,23 +2261,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             toolbin, _hout, _herr, _hrc = tool_with_hash(temp)
             hout, herr, hrc = write_record(temp, "toolhash", b"", b"no hash", 1)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot hash", result.stderr)
@@ -2921,23 +2275,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             os.unlink(toolbin)
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot re-read", result.stderr)
@@ -2951,22 +2291,12 @@ class PrivilegedVerdictTests(unittest.TestCase):
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-wide-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
+                *record_flags("terse", out, err, status),
                 "--tool",
                 toolbin,
                 "--members",
                 str(members),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *record_flags("hash", hout, herr, hrc),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot list ignored tests", result.stderr)
@@ -2979,23 +2309,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
         toolbin.write_bytes(b"tool-binary-bytes")
         hout, herr, hrc = write_record(temp, "toolhash", hash_bytes, b"", 0)
         return run_verdict(
-            "probe-membership",
-            "--terse-stdout",
-            str(out),
-            "--terse-stderr",
-            str(err),
-            "--terse-rc",
-            str(status),
-            "--tool",
-            str(toolbin),
-            "--member",
-            member,
-            "--hash-stdout",
-            str(hout),
-            "--hash-stderr",
-            str(herr),
-            "--hash-rc",
-            str(hrc),
+            *membership_argv((out, err, status), (toolbin, hout, herr, hrc), member),
         )
 
     def test_hash_wrong_recorded_path_refuses(self):
@@ -3019,23 +2333,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, "toolhash", f"{stale}  {toolbin}\n".encode(), b"", 0
             )
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                str(toolbin),
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("does not match", result.stderr)
@@ -3095,22 +2395,12 @@ class PrivilegedVerdictTests(unittest.TestCase):
                     "-I",
                     str(VERDICT),
                     "probe-membership",
-                    "--terse-stdout",
-                    str(out),
-                    "--terse-stderr",
-                    str(err),
-                    "--terse-rc",
-                    str(status),
+                    *record_flags("terse", out, err, status),
                     "--tool",
                     toolbin,
                     "--member",
                     "alpha::one",
-                    "--hash-stdout",
-                    str(hout),
-                    "--hash-stderr",
-                    str(herr),
-                    "--hash-rc",
-                    str(hrc),
+                    *record_flags("hash", hout, herr, hrc),
                 ],
                 capture_output=True,
                 text=True,
@@ -3133,23 +2423,9 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, "toolhash", f"{digest}  {other}\n".encode(), b"", 0
             )
             result = run_verdict(
-                "probe-membership",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                str(toolbin),
-                "--member",
-                "alpha::one",
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *membership_argv(
+                    (out, err, status), (toolbin, hout, herr, hrc), "alpha::one",
+                ),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("does not match", result.stderr)
@@ -3170,22 +2446,12 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             result = run_verdict(
                 "verify-wide-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
+                *record_flags("terse", out, err, status),
                 "--tool",
                 str(toolbin),
                 "--members",
                 str(members),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *record_flags("hash", hout, herr, hrc),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("does not match", result.stderr)
@@ -3208,12 +2474,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             reason = temp / "reason"
             result = run_verdict(
                 "count-integration-selects",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
+                *record_flags("terse", out, err, status),
                 "--tool",
                 str(toolbin),
                 "--entry",
@@ -3224,12 +2485,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 str(decision),
                 "--reason-file",
                 str(reason),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
+                *record_flags("hash", hout, herr, hrc),
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("does not match", result.stderr)

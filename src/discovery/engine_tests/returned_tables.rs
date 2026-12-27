@@ -82,6 +82,8 @@ fn is_returned(table: &ScannedTable) -> bool {
 
 /// Loaded twice, then once: the table stays, and the file no longer counts as
 /// loaded twice, or its calls could not be given to one instance any more.
+// glibc-only: musl has no `dlmopen`.
+#[cfg(target_env = "gnu")]
 #[test]
 fn a_scan_keeps_the_returned_table_and_counts_the_loads_anew() {
     const TEST: &str = "discovery::engine::tests::returned_tables::a_scan_keeps_the_returned_table_and_counts_the_loads_anew";
@@ -103,6 +105,8 @@ fn a_scan_keeps_the_returned_table_and_counts_the_loads_anew() {
 /// The thin wrapper: its table points into a helper file that exports no
 /// getter. A scan that was not given the file's name leaves it out without a
 /// row, which does not say that it was unloaded.
+// glibc-only: musl has no `dlmopen`.
+#[cfg(target_env = "gnu")]
 #[test]
 fn a_returned_table_of_a_helper_file_ends_with_the_file() {
     const TEST: &str = "discovery::engine::tests::returned_tables::a_returned_table_of_a_helper_file_ends_with_the_file";

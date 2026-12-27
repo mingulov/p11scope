@@ -23,6 +23,7 @@
 #   privileged_run_tree_non_member_provider_is_never_staged
 #   privileged_run_tree_pause_never_stops_no_child_or_grandchild
 #   privileged_run_tree_children_show_mechanisms_and_sessions
+#   privileged_run_tree_library_touched_in_a_container_is_counted_on
 #
 # Declared intermittent failures (EXPECTED_FAILURES below) fail only
 # with one of their known signatures: such a row is qualification
@@ -71,6 +72,7 @@ privileged_run_tree_arming_exhaustion_still_stages_and_counts
 privileged_run_tree_non_member_provider_is_never_staged
 privileged_run_tree_pause_never_stops_no_child_or_grandchild
 privileged_run_tree_children_show_mechanisms_and_sessions
+privileged_run_tree_library_touched_in_a_container_is_counted_on
 )
 
 # Declared intermittent failures: one entry per (cell, known failure
@@ -270,7 +272,7 @@ run_self_test() {
     POSITIVE='test one ... ok
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
     # Every curated cell passes on the healthy shape (this also pins the
-    # twelve names: a dropped or renamed cell fails here, not silently). A
+    # thirteen names: a dropped or renamed cell fails here, not silently). A
     # declared intermittent cell's pass is an ordinary qualified pass.
     for cell in "${CELLS[@]}"; do
         LOG_BODY=$POSITIVE

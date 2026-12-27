@@ -73,10 +73,11 @@ case "$mode" in
                  unprearmed_shortlived_parallel_never_pause_covers_waves \
                  arming_exhaustion_still_stages_and_counts non_member_provider_is_never_staged \
                  pause_never_stops_no_child_or_grandchild \
-                 children_show_mechanisms_and_sessions; do
+                 children_show_mechanisms_and_sessions \
+                 library_touched_in_a_container_is_counted_on; do
             echo '{"cell":"privileged_run_tree_'$c'","pass":true,"qualification":"qualified","detail":"stub"}'
         done > "$out/cells/results.jsonl"
-        echo "SUMMARY pass=12 fail=0" > "$out/cells/summary.txt"
+        echo "SUMMARY pass=13 fail=0" > "$out/cells/summary.txt"
         # The guest proof is test-supplied bytes (none when unset).
         if [ -n "${FAKE_RT_PROOF+x}" ]; then printf '%s' "$FAKE_RT_PROOF" > "$out/guest-stage-local.proof"; fi
         echo "cells-done runtree_exit=0"

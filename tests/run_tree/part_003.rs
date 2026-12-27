@@ -837,3 +837,59 @@ fn privileged_run_tree_children_show_mechanisms_and_sessions() {
         );
     }
 }
+
+/// A container changes a library that a program in it used before: the owner,
+/// the mode or a time is enough. Its overlay then gives the next program a copy
+/// with the same number and the same bytes, which is another file for the
+/// kernel. Both short programs are counted, call for call.
+#[test]
+#[ignore = "privileged: run-tree touched-library cell (root BPF capture, overlay mount, runtime SoftHSM workload + token)"]
+fn privileged_run_tree_library_touched_in_a_container_is_counted_on() {
+    let dir = tempfile::tempdir().expect("cell dir");
+    let path = |name: &str| dir.path().join(name);
+    for name in ["lower", "upper", "work", "merged"] {
+        std::fs::create_dir(path(name)).expect("overlay dir");
+    }
+    std::fs::copy(softhsm_path(), path("lower/libsofthsm2.so")).expect("copy the library");
+    let module = path("merged/libsofthsm2.so");
+    let conf = init_token(dir.path());
+    let workload = build_c(dir.path(), "rt-workload", WORKLOAD_C);
+    open_cell_dir(dir.path());
+    let ledgers = [path("l1"), path("l2")];
+    let (_outdir, out) = out_dir();
+    let [first, second] = ledgers.each_ref().map(|ledger| {
+        let (workload, module) = (workload.display(), module.display());
+        format!("{workload} {module} {} 3", ledger.display())
+    });
+    let script = format!(
+        "{first} && sleep 1 && touch {} && {second} && exec sleep 2",
+        module.display()
+    );
+    // The mount is gone with the capture, whatever becomes of the cell.
+    let mount = format!(
+        "mount -t overlay overlay -o lowerdir={0}/lower,upperdir={0}/upper,workdir={0}/work \
+         {0}/merged && exec \"$@\"",
+        dir.path().display()
+    );
+    let child = Command::new("unshare")
+        .args(["-m", "--propagation", "private", "sh", "-c", &mount, "sh"])
+        .arg(bin())
+        .args(["run", "-o", out.to_str().expect("utf8 out"), "--"])
+        .args(["sh", "-c", &script])
+        .env("SOFTHSM2_CONF", &conf)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn run in a mount namespace");
+    let status = GuardedChild { child }.wait_expect("run");
+    assert!(status.success(), "run exits with the shell's status");
+    assert!(path("upper/libsofthsm2.so").is_file(), "the library was copied");
+    let profile = read_profile(&out);
+    let sha = record_sha256(&profile, &module);
+    let want = sum_ledgers(&ledgers);
+    assert_exact_counts(&function_calls(&profile, &sha), &want);
+    let skipped = profile.pointer("/evidence/skipped").expect("skipped rows");
+    let skipped = skipped.to_string();
+    assert!(!skipped.contains("after its first use"), "{skipped}");
+}

@@ -2310,7 +2310,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "COUNTER_BANK_PROOF_TESTS=0",
             "COUNTER_ARTIFACTS_TESTS=2",
             "DISCOVER_BTRFS_SUBVOL_TESTS=1",
-            "INTEGRATION_TESTS=42",
+            "INTEGRATION_TESTS=43",
         ):
             with self.subTest(pin=pin):
                 self.assertIn(pin, result.stdout)
@@ -2488,7 +2488,8 @@ class IgnoredTestsTests(unittest.TestCase):
                  "privileged_run_tree_arming_exhaustion_still_stages_and_counts",
                  "privileged_run_tree_non_member_provider_is_never_staged",
                  "privileged_run_tree_pause_never_stops_no_child_or_grandchild",
-                 "privileged_run_tree_children_show_mechanisms_and_sessions"])
+                 "privileged_run_tree_children_show_mechanisms_and_sessions",
+                 "privileged_run_tree_library_touched_in_a_container_is_counted_on"])
             write_fake_integration_binary(
                 deps, "trace_pid_target",
                 ["privileged_trace_pid_names_target_on_stderr"])
@@ -2500,11 +2501,11 @@ class IgnoredTestsTests(unittest.TestCase):
             result = run_runner("--list-integration", str(deps))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        self.assertIn("integration (42)", result.stdout)
+        self.assertIn("integration (43)", result.stdout)
         for entry in INTEGRATION_EXPECTED:
             self.assertIn(entry, result.stdout)
         self.assertIn("verify: integration curation selects exactly one "
-                      "test per entry (42 entries)", result.stdout)
+                      "test per entry (43 entries)", result.stdout)
 
     def test_integration_list_mode_refuses_zero_selection(self):
         # The inventory_identity binary below is missing one of its two

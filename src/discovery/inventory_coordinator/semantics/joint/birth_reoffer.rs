@@ -588,18 +588,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // and an unevictable row lands final exhausted.
             // Counted above (all attempts share one streak per key).
             let count = retry_count;
-            let evictable = self
+            let eviction = self
                 .registry
-                .joint_image_router_evict_safe(reoffer.image, &routers)
-                .is_some();
+                .joint_image_router_eviction(reoffer.image, &routers);
+            let evictable = eviction.is_ok();
             // Name the failed evict gate (diagnostics only): the
             // decline cap is spent and structural safety refuses
             // the eviction that would re-open births.
-            if count >= MAX_BIRTH_DECLINES_PER_KEY && !evictable {
-                let gate = self
-                    .registry
-                    .joint_image_router_evict_unsafe_reason(reoffer.image, &routers)
-                    .unwrap_or("unknown");
+            if count >= MAX_BIRTH_DECLINES_PER_KEY
+                && let Err(gate) = eviction
+            {
                 self.note_reoffer_no_evict(reoffer.caller, gate);
             }
             if count >= MAX_BIRTH_DECLINES_PER_KEY

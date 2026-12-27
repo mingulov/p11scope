@@ -173,6 +173,13 @@ pub(super) fn evict_unsafe_ignores_stale_bucket_id() {
         Some("no_matching_row"),
         "a stale bucket id reads as no matching row"
     );
+    assert!(
+        scene
+            .registry
+            .joint_image_router_evict_safe(key.image, &[key.router])
+            .is_none(),
+        "the decision refuses the row its reason refuses"
+    );
 }
 
 /// A safe eviction reads safe on both sides, and no-evict rows

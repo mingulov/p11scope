@@ -788,90 +788,38 @@ impl CallerRegistry {
     /// more rows keep the observation (a missing key size there
     /// stays a disclosed gap). Fail closed: any refusal — or an
     /// inconsistent row — keeps the observation.
+    /// The row [`Self::joint_image_router_eviction`] allows to retire.
+    pub(crate) fn joint_image_router_evict_safe(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> Option<InstanceKey> {
+        self.joint_image_router_eviction(image, routers).ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn joint_image_router_evict_unsafe_reason(
+        &self,
+        image: p11scope_ebpf_common::ImageIdentity,
+        routers: &[crate::discovery::instances::InstanceId],
+    ) -> Option<&'static str> {
+        self.joint_image_router_eviction(image, routers).err()
+    }
+
     /// Structural eviction safety for one observed image plus its
     /// routers, shared by birth-stranded rows and decline-capped
     /// rows: no mid-flight grant, exactly one matching applied row,
     /// and lattice viability for the fresh replacement. Row-state
     /// protections (receipt, exhaustion, upgrade eligibility) stay
     /// with the stranded predicate: a decline-capped row evicts
-    /// despite them, bounded by the decline cap. Returns the single
-    /// matching key when safe.
-    pub(crate) fn joint_image_router_evict_safe(
+    /// despite them, bounded by the decline cap. Gives the single
+    /// matching key when safe, else the name of the first gate that
+    /// refuses (for diagnostics), so the two cannot disagree.
+    pub(crate) fn joint_image_router_eviction(
         &self,
         image: p11scope_ebpf_common::ImageIdentity,
         routers: &[crate::discovery::instances::InstanceId],
-    ) -> Option<InstanceKey> {
-        // A staged unapplied grant for a matching key is a birth
-        // mid-flight there; evicting would orphan it. One probe
-        // per router over the grant triple counts (D3).
-        let blocked = routers.iter().any(|router| {
-            self.grants
-                .grant_by_image_router
-                .get(&(image.task_cookie, image.exec_id, *router))
-                .is_some_and(|count| *count > 0)
-        });
-        if blocked {
-            return None;
-        }
-        // Displaced-row count: the atomic eviction retires every
-        // matching row but viability proves one replacement, so
-        // only a single-row observation may evict. One probe per
-        // router over the key triple buckets (D3); buckets mirror
-        // `by_key` exactly, so the count matches the scan.
-        let mut matching = None;
-        for router in routers {
-            let Some(bucket) = self.instance_state.key_by_image_router.get(&(
-                image.task_cookie,
-                image.exec_id,
-                *router,
-            )) else {
-                continue;
-            };
-            for id in bucket {
-                if matching.is_some() {
-                    return None;
-                }
-                matching = Some(*id);
-            }
-        }
-        let id = matching?;
-        // A record miss refuses eviction gracefully (never a
-        // panic): the no-matching-row arm below covers it, and
-        // `evict_unsafe_names_no_matching_row` pins the miss.
-        let key = self.instance_state.records.get(&id)?.key.clone();
-        let record = self.instance_state.by_key.get(&key).and_then(|id| {
-            self.instance_state.semantics.get(id)?;
-            self.instance_state.records.get(id)
-        })?;
-        // Shared drain lattice for the hypothetical fresh key:
-        // evict only if its registration would be accepted.
-        if !matches!(
-            self.registration_decision(
-                RegistrationKey::Fresh {
-                    domain: key.domain,
-                    image: key.image,
-                },
-                &key.module,
-                record.caller,
-                None,
-                None,
-            ),
-            RegistrationOutcome::Accept { .. }
-        ) {
-            return None;
-        }
-        Some(key)
-    }
-
-    /// Mirror of [`Self::joint_image_router_evict_safe`]: the
-    /// first gate that fails, same gates in the same order
-    /// (`None` exactly when eviction is safe). Change both
-    /// together. Diagnostics only, never authority.
-    pub(crate) fn joint_image_router_evict_unsafe_reason(
-        &self,
-        image: p11scope_ebpf_common::ImageIdentity,
-        routers: &[crate::discovery::instances::InstanceId],
-    ) -> Option<&'static str> {
+    ) -> Result<InstanceKey, &'static str> {
         // Triple-index probes (D3): a mid-flight grant shares
         // the image-router triple exactly, so one probe per router
         // replaces the grant-map sweep.
@@ -882,14 +830,14 @@ impl CallerRegistry {
                 *router,
             ))
         }) {
-            return Some("mid_flight_grant");
+            return Err("mid_flight_grant");
         }
         // Bucket walk over the applied-key triple index: each
         // consulted bucket holds only rows sharing the triple, and
         // the round-trip through by_key admits exactly the rows the
         // whole-map sweep would find. Only the single-match key is
-        // ever used, so bucket order is immaterial. Like the safe
-        // predicate, a second bucket row of any kind refuses at once
+        // ever used, so bucket order is immaterial. A
+        // second bucket row of any kind refuses at once
         // (`multi_row`): the walk examines at most two rows per
         // re-offer, inside the re-offer's own unit.
         let mut matching = None;
@@ -906,7 +854,7 @@ impl CallerRegistry {
                 #[cfg(test)]
                 self.note_instance_visits(1);
                 if examined > 0 {
-                    return Some("multi_row");
+                    return Err("multi_row");
                 }
                 examined += 1;
                 let Some(key) = self
@@ -926,20 +874,17 @@ impl CallerRegistry {
                 if self.instance_state.by_key.get(key) != Some(id) {
                     continue;
                 }
-                if matching.is_some() {
-                    return Some("multi_row");
-                }
                 matching = Some(key.clone());
             }
         }
         let Some(key) = matching else {
-            return Some("no_matching_row");
+            return Err("no_matching_row");
         };
         let Some(record) = self.instance_state.by_key.get(&key).and_then(|id| {
             self.instance_state.semantics.get(id)?;
             self.instance_state.records.get(id)
         }) else {
-            return Some("no_matching_row");
+            return Err("no_matching_row");
         };
         if !matches!(
             self.registration_decision(
@@ -954,9 +899,9 @@ impl CallerRegistry {
             ),
             RegistrationOutcome::Accept { .. }
         ) {
-            return Some("fresh_viability_refused");
+            return Err("fresh_viability_refused");
         }
-        None
+        Ok(key)
     }
 
     /// Record one no-evict reason if never rowed (distinct-value

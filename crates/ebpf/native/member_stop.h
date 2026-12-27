@@ -71,8 +71,9 @@ _Static_assert(sizeof(struct ms_file) == 16, "file key ABI");
 struct ms_answer {
     struct ms_file file;
     u64 vm_start;
+    u64 fs_magic;
 };
-_Static_assert(sizeof(struct ms_answer) == 24, "answer ABI");
+_Static_assert(sizeof(struct ms_answer) == 32, "answer ABI");
 
 /* MS_STOPS value: the file whose mapping requested the stop, the
  * monotonic time of the request and the new mapping's exact range. */

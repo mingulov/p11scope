@@ -53,8 +53,7 @@ fn report(engine: &mut Engine, all: &[&HalfLoadable]) {
             file,
             stamp,
             display_path: files.provider.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: None,
             loader_unknown_reason: None,
             run_learned: false,
@@ -907,8 +906,7 @@ fn a_library_that_a_scan_hooked_is_not_late() {
         file,
         stamp,
         display_path: files.provider.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: None,
         loader_unknown_reason: None,
         run_learned: true,
@@ -975,7 +973,7 @@ fn a_library_that_the_watch_queued_first_is_not_late() {
     let mut session = attaching_session();
     let file = std::fs::File::open(&files.provider).unwrap();
     let path = files.provider.to_string_lossy();
-    engine.stage_learned_file(&file, &path, None, None, None, false, None);
+    engine.stage_learned_file(&file, None, &path, None, None, None, false);
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(engine.member_stops_held());
     for _ in 0..40 {

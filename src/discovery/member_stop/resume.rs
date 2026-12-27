@@ -5,6 +5,17 @@
 use super::*;
 
 impl Engine {
+    /// A program goes on with its hooks in place. The clock is read anew: the
+    /// pass itself can have taken most of the time.
+    fn note_attached_resume(&mut self, since_ns: u64) {
+        let stats = &mut self.member_stops.stats;
+        stats.attached_resumes = stats.attached_resumes.saturating_add(1);
+        let stood = crate::attach::monotonic_ns().map(|now| now.saturating_sub(since_ns));
+        if stood.is_some_and(|stood| stood > MEMBER_STOP_HOLD_NS) {
+            stats.attached_late = stats.attached_late.saturating_add(1);
+        }
+    }
+
     /// Resumes the member through its pidfd, then withdraws its row (so
     /// its next new file stops it again). The signal goes first: a send
     /// that fails while the member lives keeps the row, so a later pass,
@@ -176,7 +187,6 @@ impl Engine {
         let _ = io.withdraw(tgid);
         self.member_stops.stats.forced_resumes =
             self.member_stops.stats.forced_resumes.saturating_add(1);
-        self.member_stops.copy_users.ran_early();
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_FIRST_RUN_REASON,
@@ -222,8 +232,8 @@ impl Engine {
         // really live the hold ends attached instead of ending refused
         // forever over a timestamp rotation.
         let hard_refused = held.providers.iter().any(|identity| {
-            self.member_stops.refused.contains(identity)
-                || self.stop_staged_key_rejected(identity.numbers())
+            self.member_stops.refused.contains(&as_refused(identity))
+                || self.stop_staged_key_rejected(&identity.id())
         });
         // Attached means real session attach stamps, never scheduling
         // flags: a deferred, refused or no-link apply can clear those
@@ -231,9 +241,9 @@ impl Engine {
         // already settled the hold.
         let attached_now = !hard_refused
             && held.providers.iter().all(|identity| {
-                !self.learn.is_queued(identity.numbers())
-                    && !self.table_of_file_is_awaited(identity.numbers(), ends)
-                    && self.provider_object_attached(identity.numbers(), session)
+                !self.learn.is_queued(&identity.id())
+                    && !self.table_of_file_is_awaited(&identity.id(), ends)
+                    && self.provider_object_attached(&identity.id(), session)
             });
         // Per identity: a superseded provider refuses only while that
         // provider itself has no live probe. Another provider still
@@ -241,8 +251,8 @@ impl Engine {
         // attached superseded provider into a refusal.
         let refused = hard_refused
             || held.providers.iter().any(|identity| {
-                self.stop_staged_key_superseded(identity.numbers())
-                    && !self.provider_object_attached(identity.numbers(), session)
+                self.stop_staged_key_superseded(&identity.id())
+                    && !self.provider_object_attached(&identity.id(), session)
             });
         let attached = !refused && attached_now;
         HoldState {
@@ -257,8 +267,8 @@ impl Engine {
     /// before that, and a program can use the library without any of them.
     /// Where every function is exported, a search that is not done when the
     /// hold `ends` has cost nothing yet.
-    fn table_of_file_is_awaited(&self, identity: (u64, u64), ends: bool) -> bool {
-        let key = self.member_stops.staged_keys.get(&identity);
+    fn table_of_file_is_awaited(&self, identity: &FileId, ends: bool) -> bool {
+        let key = self.member_stops.staged_keys.get(identity);
         key.is_some_and(|key| {
             (self.learn.is_searched(*key) && !(ends && self.exports_every_function(*key)))
                 || (self.learn.has_unapplied() && !self.table_of_file_is_planned(*key))
@@ -266,12 +276,12 @@ impl Engine {
     }
 
     /// The program goes on although not every one of these has its hooks.
-    fn note_early_use(&mut self, providers: &[Stamp], session: &dyn EngineSession) {
+    fn note_early_use(&mut self, providers: &[OpenedAs], session: &dyn EngineSession) {
         for stamp in providers {
-            let numbers = stamp.numbers();
-            if (self.table_of_file_is_awaited(numbers, true)
-                || !self.provider_object_attached(numbers, session))
-                && let Some(key) = self.member_stops.staged_keys.get(&numbers)
+            let id = stamp.id();
+            if (self.table_of_file_is_awaited(&id, true)
+                || !self.provider_object_attached(&id, session))
+                && let Some(key) = self.member_stops.staged_keys.get(&id)
             {
                 self.learn.note_used_early(*key);
             }
@@ -282,7 +292,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn a_stopped_program_waits_for(&self, key: ObjectKey) -> bool {
         let stops = &self.member_stops;
         let mut waited_for = stops.held.values().flat_map(|held| &held.providers);
-        waited_for.any(|stamp| stops.staged_keys.get(&stamp.numbers()) == Some(&key))
+        waited_for.any(|stamp| stops.staged_keys.get(&stamp.id()) == Some(&key))
     }
 
     /// The program goes on. Its getter can hand out another table than the one
@@ -290,9 +300,9 @@ impl Engine {
     /// until a program is seen receiving it, and the report names what that
     /// can have cost. Where every function is exported it costs nothing,
     /// unless the search finds a table that leads to others.
-    fn owe_unread_tables(&mut self, tgid: u32, providers: &[Stamp]) {
+    fn owe_unread_tables(&mut self, tgid: u32, providers: &[OpenedAs]) {
         for stamp in providers {
-            let Some(key) = self.member_stops.staged_keys.get(&stamp.numbers()) else {
+            let Some(key) = self.member_stops.staged_keys.get(&stamp.id()) else {
                 continue;
             };
             let key = *key;
@@ -301,7 +311,7 @@ impl Engine {
             } else if self.learn.is_searched(key) {
                 self.name_unread_table(key);
             } else {
-                self.owe_table(key, stamp.numbers(), &BTreeSet::from([tgid]));
+                self.owe_table(key, stamp.stamp.numbers(), &BTreeSet::from([tgid]));
             }
         }
     }
@@ -315,10 +325,10 @@ impl Engine {
     /// impossible. Trial builds restore the pending set, so a
     /// trial-only rejection never refuses. Unrecorded identities
     /// (never staged, or past the cap) keep the bound backstop.
-    pub(super) fn stop_staged_key_rejected(&self, identity: (u64, u64)) -> bool {
+    pub(super) fn stop_staged_key_rejected(&self, identity: &FileId) -> bool {
         self.member_stops
             .staged_keys
-            .get(&identity)
+            .get(identity)
             .is_some_and(|key| {
                 self.publish.pinned().rejects(*key) || self.retire.rejected_keys().contains(key)
             })
@@ -333,24 +343,24 @@ impl Engine {
     /// committed markers plus the bind-harvested pending set, so
     /// supersedes that never commit (a stalled candidate pipeline)
     /// still refuse. Unrecorded identities keep the bound backstop.
-    pub(super) fn stop_staged_key_superseded(&self, identity: (u64, u64)) -> bool {
+    pub(super) fn stop_staged_key_superseded(&self, identity: &FileId) -> bool {
         self.member_stops
             .staged_keys
-            .get(&identity)
+            .get(identity)
             .is_some_and(|key| {
                 self.publish.pinned().supersedes(*key)
                     || self.retire.superseded_keys().contains(key)
             })
     }
 
-    /// Whether the provider file `identity` (its `(st_dev, st_ino)`) is
+    /// Whether the provider file `identity` is
     /// attached: the plan holds at least one active slot on a pinned object
     /// of that file, and every such slot carries a real attach-complete
     /// stamp from the session (current, or its attach key's first) and is
     /// covered by a live session link (a stamp outlives a detach).
     pub(super) fn provider_object_attached(
         &self,
-        identity: (u64, u64),
+        identity: &FileId,
         session: &dyn EngineSession,
     ) -> bool {
         let mut objects: BTreeMap<crate::discovery::identity::PinnedObjectId, bool> =
@@ -365,7 +375,7 @@ impl Engine {
         {
             let of_file = *objects
                 .entry(slot.object)
-                .or_insert_with(|| self.publish.pinned().is_shown_as(slot.object, identity));
+                .or_insert_with(|| self.publish.pinned().is_file(slot.object, identity));
             if !of_file {
                 continue;
             }
@@ -429,9 +439,7 @@ impl Engine {
                 continue;
             }
             if attached {
-                self.note_kept_until_hooked(&member.pin, &member.providers);
-                self.member_stops.stats.attached_resumes =
-                    self.member_stops.stats.attached_resumes.saturating_add(1);
+                self.note_attached_resume(member.since_ns);
             } else if refused {
                 self.member_stops.stats.refused_resumes =
                     self.member_stops.stats.refused_resumes.saturating_add(1);
@@ -466,8 +474,8 @@ impl Engine {
         !staged.is_empty()
             && (self.learn.has_unapplied()
                 || staged.iter().any(|identity| {
-                    self.learn.is_queued(*identity)
-                        || !self.provider_object_attached(*identity, session)
+                    self.learn.is_queued(identity)
+                        || !self.provider_object_attached(identity, session)
                 }))
     }
 
@@ -593,15 +601,12 @@ impl Engine {
                 self.note_early_use(&held.providers, session);
             }
             if attached {
-                self.note_kept_until_hooked(&held.pin, &held.providers);
-                self.member_stops.stats.attached_resumes =
-                    self.member_stops.stats.attached_resumes.saturating_add(1);
+                self.note_attached_resume(held.since_ns);
             } else if refused {
                 // The refusal row names the provider; the first-use row
                 // says its calls (from this member on) may be missed.
                 self.member_stops.stats.refused_resumes =
                     self.member_stops.stats.refused_resumes.saturating_add(1);
-                self.member_stops.copy_users.ran_early();
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     crate::render::LEARNED_FIRST_RUN_REASON,
@@ -613,7 +618,6 @@ impl Engine {
                 self.note_unattached_resume(tgid);
             }
         }
-        self.settle_copy_row();
     }
 
     /// Stops the kernel refused (table full, signal refused, identity
@@ -700,7 +704,7 @@ impl Engine {
             let kernel = io.counters().unwrap_or_default();
             eprintln!(
                 "p11scope: run member stops: {} stopped, {} files cleared, {} provider holds, \
-                 {} resumed attached, {} resumed at bound, {} resumed refused, \
+                 {} resumed attached ({} after the limit), {} resumed at bound, {} resumed refused, \
                  {} unreadable, {} departed, \
                  {} not members, {} kept for a retry, {} resumed unverified at bound, \
                  {} moved out and resumed, {} resumed unproven, \
@@ -712,6 +716,7 @@ impl Engine {
                 stats.cleared_files,
                 stats.provider_holds,
                 stats.attached_resumes,
+                stats.attached_late,
                 stats.timed_out,
                 stats.refused_resumes,
                 stats.unreadable,

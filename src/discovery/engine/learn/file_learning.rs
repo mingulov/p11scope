@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine/learn.rs
 
 use super::*;
+use crate::discovery::identity::kernel_key::ask;
 
 impl Engine {
     /// Arms kernel file-open learning for system scope: the fanotify
@@ -495,8 +496,9 @@ impl Engine {
                     };
                     self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, cause);
                 }
-                crate::fanotify::LearnMsg::Candidate(candidate) => {
-                    if self.learned_is_settled(candidate.stamp) {
+                crate::fanotify::LearnMsg::Candidate(mut candidate) => {
+                    candidate.kernel = candidate.kernel.or_else(|| ask(&candidate.file));
+                    if self.learned_is_settled(candidate.opened_as()) {
                         continue;
                     }
                     // Asked before any limit, so that a file the operator does
@@ -506,7 +508,7 @@ impl Engine {
                         self.learn
                             .learned_load_tally
                             .remove(&candidate.stamp.numbers());
-                        self.note_learned_settled(candidate.stamp);
+                        self.note_learned_settled(candidate.opened_as());
                         continue;
                     }
                     // No spelling pre-check here: a file the witness or

@@ -274,6 +274,7 @@ pub(super) fn cause_fragments(
                     LEARNED_TABLE_TOO_MANY_REASON,
                     LEARNED_UNAVAILABLE_REASON,
                     LEARNED_REPLACED_DELETED_REASON,
+                    LEARNED_UNNAMED_FILE_REASON,
                     LEARNED_DISABLED_REASON,
                     LEARNED_MOUNT_NAMESPACE_REASON,
                     LEARNED_UNMARKED_REASON,

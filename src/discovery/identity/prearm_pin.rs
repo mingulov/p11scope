@@ -98,8 +98,6 @@ pub(crate) struct PrearmPinnedInput {
     /// the root of that process. None for a file that a program loaded.
     pub(crate) opened_at: Option<PathBuf>,
     pub(crate) led_elsewhere: LedElsewhere,
-    /// See [`PrearmPinRequest::changed_copy`].
-    pub(crate) changed_copy: bool,
     pub(crate) key: ObjectKey,
     /// Standard-name `.dynsym` definitions proved executable in held bytes.
     pub(crate) proved: Vec<(String, u64)>,
@@ -165,7 +163,6 @@ pub(crate) struct PrearmPinRequest {
     /// fallback is drain-only by scope).
     pub(super) loader_pid: Option<LoaderPid>,
     pub(super) named_by_operator: bool,
-    pub(super) changed_copy: bool,
 }
 
 impl PrearmPinRequest {
@@ -176,7 +173,6 @@ impl PrearmPinRequest {
             open: path,
             loader_pid: None,
             named_by_operator: true,
-            changed_copy: false,
         }
     }
 
@@ -194,15 +190,13 @@ impl PrearmPinRequest {
             display,
             loader_pid,
             named_by_operator: false,
-            changed_copy: false,
         }
     }
 
-    /// The kernel said at a stop whether this is a copy that a container made of
-    /// a file known by the same numbers and path. Then the text that is shown
-    /// tells the two apart; nothing is decided by that text.
+    /// Whether this is a copy that a container made of a file known by the same
+    /// numbers and path. Then the text that is shown tells the two apart; nothing
+    /// is decided by that text.
     pub(crate) fn changed_copy(mut self, is_copy: bool) -> Self {
-        self.changed_copy = is_copy;
         if is_copy {
             self.display.push_str(" (changed copy)");
         }
@@ -280,7 +274,6 @@ pub(super) fn prove_prearm_requests_in_views(
         let spelling = request.open.to_string_lossy().into_owned();
         let display = request.display.clone();
         let loader_pid = request.loader_pid;
-        let changed_copy = request.changed_copy;
         if normalize_target_path(&spelling).is_none() {
             skipped.push(Skipped {
                 subject: display.clone(),
@@ -400,21 +393,13 @@ pub(super) fn prove_prearm_requests_in_views(
                 continue;
             }
         };
-        opened.push((
-            display,
-            opened_at,
-            file,
-            pin,
-            mountinfo,
-            loader_pid,
-            changed_copy,
-        ));
+        opened.push((display, opened_at, file, pin, mountinfo, loader_pid));
     }
 
     // Phase 2: identify, hash, bracket and prove every opened object.
     let mut proved_objects = Vec::new();
     let mut batch_spent = prior_bytes;
-    for (spelling, opened_at, file, pin, mountinfo, loader_pid, changed_copy) in opened {
+    for (spelling, opened_at, file, pin, mountinfo, loader_pid) in opened {
         let inspected = match inspect_file_with_reader_exporting(
             &file,
             |file, bytes, offset| {
@@ -564,7 +549,6 @@ pub(super) fn prove_prearm_requests_in_views(
                 path: input_path,
                 opened_at,
                 led_elsewhere: LedElsewhere::No,
-                changed_copy,
                 key,
                 proved: proved_exports,
                 non_executable,
@@ -605,9 +589,6 @@ pub(super) fn file_prearm_proved_objects(
             }
         };
         let mut insert_skipped = Vec::new();
-        if object.input.changed_copy {
-            pins.proven_copies.insert(entry.raw.clone());
-        }
         if pins.insert_entry(entry, &mut insert_skipped).is_none() {
             skipped.extend(insert_skipped.into_iter().map(|skip| Skipped {
                 subject: spelling.clone(),

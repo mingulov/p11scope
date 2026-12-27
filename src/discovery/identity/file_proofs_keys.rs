@@ -81,6 +81,7 @@ impl Entry {
             mapping: meta.mapping,
             fd_dev: meta.fd_dev,
             file: held.handle,
+            kernel: meta.kernel,
             pin: meta.pin,
             proof: FileProof::new(meta.pin),
             last_ok_ns: std::cell::Cell::new(meta.verified_ns),

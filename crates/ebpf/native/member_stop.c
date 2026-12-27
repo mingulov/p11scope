@@ -19,6 +19,7 @@
 /* Minimal CO-RE shapes with the ___p11ms flavor (see instance_epoch.c). */
 struct super_block___p11ms {
     u32 s_dev;
+    unsigned long s_magic;
 } MS_BTF;
 struct inode___p11ms {
     unsigned long i_ino;
@@ -100,8 +101,10 @@ static MS_INLINE void ms_count(u32 index)
         __sync_fetch_and_add(cell, 1);
 }
 
-/* Reads the mapped file's identity; 0 when every read succeeded. */
-static MS_INLINE int ms_file_identity(struct vm_area_struct___p11ms *vma, struct ms_file *out)
+/* Reads the mapped file's identity and superblock; 0 when every read
+ * succeeded. */
+static MS_INLINE int ms_file_identity(struct vm_area_struct___p11ms *vma, struct ms_file *out,
+                                      struct super_block___p11ms **on)
 {
     struct file___p11ms *file = (void *)0;
     struct inode___p11ms *inode = (void *)0;
@@ -121,6 +124,7 @@ static MS_INLINE int ms_file_identity(struct vm_area_struct___p11ms *vma, struct
         return 1;
     out->dev = dev;
     out->ino = ino;
+    *on = sb;
     return 0;
 }
 
@@ -129,14 +133,17 @@ static MS_INLINE int ms_file_identity(struct vm_area_struct___p11ms *vma, struct
 static MS_INLINE void ms_answer_observer(struct vm_area_struct___p11ms *vma)
 {
     struct ms_file file = {};
-    unsigned long start = 0;
+    struct super_block___p11ms *sb = (void *)0;
+    unsigned long start = 0, magic = 0;
     u32 zero = 0;
     struct ms_answer *answer = ms_map_lookup(&MS_ANSWER, &zero);
 
-    if (!answer || ms_file_identity(vma, &file) || MS_READ(start, vma->vm_start))
+    if (!answer || ms_file_identity(vma, &file, &sb) || MS_READ(start, vma->vm_start) ||
+        MS_READ(magic, sb->s_magic))
         return;
     answer->file.dev = file.dev;
     answer->file.ino = file.ino;
+    answer->fs_magic = magic;
     answer->vm_start = start;
 }
 
@@ -146,6 +153,7 @@ int p11_member_map_stop(u64 *ctx)
     struct vm_area_struct___p11ms *vma = (void *)ctx[0];
     struct ms_stop stop = {};
     struct ms_cfg *cfg;
+    struct super_block___p11ms *sb = (void *)0;
     unsigned long flags = 0;
     void *file = (void *)0;
     u32 zero = 0;
@@ -168,7 +176,7 @@ int p11_member_map_stop(u64 *ctx)
     tgid = (u32)(ms_pid_tgid() >> 32);
     if (tgid == 0 || tgid == cfg->exempt_tgid)
         return 0;
-    if (ms_file_identity(vma, &stop.file)) {
+    if (ms_file_identity(vma, &stop.file, &sb)) {
         ms_count(MS_COUNT_IDENTITY_UNREAD);
         return 0;
     }

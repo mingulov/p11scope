@@ -99,6 +99,47 @@ impl DieWithParent for Command {
 /// show it; unmounted when dropped.
 pub(crate) struct TwoViews(tempfile::TempDir);
 
+/// A container's view that can be changed, over a folder of its image; unmounted
+/// when dropped.
+pub(crate) struct WritableView(tempfile::TempDir);
+
+impl WritableView {
+    /// `file` is in the image as `name`.
+    pub(crate) fn of(file: &std::path::Path, name: &str) -> Self {
+        let view = Self(tempfile::tempdir().unwrap());
+        let folder = |name: &str| view.0.path().join(name);
+        for name in ["image", "own", "work", "merged"] {
+            std::fs::create_dir(folder(name)).unwrap();
+        }
+        std::fs::copy(file, folder("image").join(name)).unwrap();
+        let layers = format!(
+            "lowerdir={},upperdir={},workdir={}",
+            folder("image").display(),
+            folder("own").display(),
+            folder("work").display()
+        );
+        let status = std::process::Command::new("mount")
+            .args(["-t", "overlay", "overlay", "-o", &layers])
+            .arg(folder("merged"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "overlay mount: {status}");
+        view
+    }
+
+    pub(crate) fn at(&self, name: &str) -> std::path::PathBuf {
+        self.0.path().join("merged").join(name)
+    }
+}
+
+impl Drop for WritableView {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("umount")
+            .arg(self.0.path().join("merged"))
+            .status();
+    }
+}
+
 impl TwoViews {
     /// `file` goes in as `name`. The mounts are `one.so` and `two.so`: only a
     /// path with ".so" in it counts as a library.

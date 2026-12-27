@@ -13,6 +13,7 @@
 //! opens files read-only like the owned watch scan; no payload is read.
 
 use super::{Engine, EngineSession};
+use crate::discovery::identity::kernel_key::{FileId, OpenedAs, ask};
 use crate::process::{At, There, Unsure, there_at};
 use p11scope_ebpf_common::{MemberFileKey, MemberStop};
 use scopekit_identity::Stamp;
@@ -22,8 +23,6 @@ use std::os::unix::fs::MetadataExt as _;
 
 use self::row_opening::*;
 
-#[path = "member_stop/copy_users.rs"]
-mod copy_users;
 #[path = "member_stop/resume.rs"]
 mod resume;
 #[path = "member_stop/row_opening.rs"]
@@ -41,10 +40,6 @@ pub(crate) trait MemberStopIo {
     fn pending(&mut self) -> Result<Vec<(u32, MemberStop)>, String>;
     /// Marks a file cleared: later mappers of it never stop.
     fn clear(&mut self, file: MemberFileKey) -> Result<(), String>;
-    /// The key a stop on this file would carry: the hook reads it from a page of
-    /// the file that this process maps for the question. None when the hook gave
-    /// no answer.
-    fn kernel_file(&mut self, file: &std::fs::File) -> Option<MemberFileKey>;
     /// Deletes one pending row (before the member resumes).
     fn withdraw(&mut self, tgid: u32) -> Result<(), String>;
     /// Requested, table-full, signal-refused, identity-unread totals.
@@ -78,9 +73,6 @@ pub(crate) trait MemberStopIo {
 /// (never-stop). It is checked once per pass, so a busy observer can hold
 /// a member longer.
 pub(crate) const MEMBER_STOP_HOLD_NS: u64 = 1_000_000_000;
-/// How many known files with the numbers of the stopped one the hook is asked
-/// about: the file before the copy, as the pin sets of the capture hold it.
-const KNOWN_FILES_PER_STOP: usize = 8;
 /// How long an unsettled release yields before its rescan, so a hook
 /// call preempted on the observer's CPU can run.
 pub(crate) const MEMBER_STOP_RESCAN_DELAY: std::time::Duration =
@@ -105,6 +97,14 @@ const MEMBER_STOP_RETRY_CAP: usize = 1024;
 /// Bounded local clearance memory (kernel LRU is authority; saves repeat proofs).
 const MEMBER_STOP_LOCAL_CLEARED_CAP: usize = 16_384;
 
+/// A refused file. The numbers alone can go to another file later, so without the
+/// kernel's word the stamp belongs to it.
+type RefusedFile = (FileId, Option<Stamp>);
+
+fn as_refused(file: &OpenedAs) -> RefusedFile {
+    (file.id(), file.kernel.is_none().then_some(file.stamp))
+}
+
 /// Where a held member's hold stands (see `Engine::hold_state`).
 struct HoldState {
     departed: bool,
@@ -116,9 +116,9 @@ pub(crate) struct HeldMember {
     pin: crate::process::PidPin,
     /// Kernel identities to clear when the hold ends.
     files: Vec<MemberFileKey>,
-    /// Stamps of the providers staged
-    /// for this member: the hold ends when all of them are attached.
-    providers: Vec<Stamp>,
+    /// The providers staged for this member: the hold ends when all of them are
+    /// attached.
+    providers: Vec<OpenedAs>,
     since_ns: u64,
 }
 owned_state! {
@@ -126,12 +126,11 @@ owned_state! {
     #[derive(Default)]
     pub(crate) struct MemberStopState {
         held: BTreeMap<u32, HeldMember>,
-        copy_users: copy_users::CopyUsers,
         /// Kernel identities already cleared this capture.
         cleared: BTreeSet<MemberFileKey>,
         /// Pinned identities staged by a stop: their staging owes no
         /// first-use row while the stopped mapper still waits.
-        stop_staged: BTreeSet<(u64, u64)>,
+        stop_staged: BTreeSet<FileId>,
         /// The maps key each staged identity pinned under, so a later key
         /// rejection refuses the holds on it: no slot ever builds under a
         /// rejected key, so the hold's attach is impossible (never at the
@@ -139,7 +138,7 @@ owned_state! {
         /// identities are ever consulted); bounded like the staged set, past
         /// the cap an identity goes unrecorded and its hold keeps the bound
         /// backstop.
-        staged_keys: BTreeMap<(u64, u64), ObjectKey>,
+        staged_keys: BTreeMap<FileId, ObjectKey>,
         /// Rows left in place for a retry (counted once as stopped), with
         /// the stop instant their bound runs from.
         retrying: BTreeMap<u32, u64>,
@@ -148,7 +147,7 @@ owned_state! {
         disabled: bool,
         /// Pinned identities whose staging was refused (cap, replaced file,
         /// pin budget, nothing pinnable): settled, but never attached.
-        refused: BTreeSet<Stamp>,
+        refused: BTreeSet<RefusedFile>,
         /// The release's grace-period wait was not proven: each member's maps
         /// are read before its resume, and the capture-end table is scanned
         /// again.
@@ -185,7 +184,7 @@ impl MemberStopState {
     }
 
     /// A stop staged this pinned identity.
-    pub(crate) fn staged_by_stop(&self, identity: &(u64, u64)) -> bool {
+    pub(crate) fn staged_by_stop(&self, identity: &FileId) -> bool {
         self.stop_staged.contains(identity)
     }
 
@@ -193,7 +192,7 @@ impl MemberStopState {
     /// cap an identity is not retained and the overflow counts. Its
     /// staging then files the first-use row (one redundant row at worst,
     /// the safe direction).
-    pub(crate) fn note_stop_staged(&mut self, identity: (u64, u64)) {
+    pub(crate) fn note_stop_staged(&mut self, identity: FileId) {
         if self.stop_staged.len() < MEMBER_STOP_STAGED_CAP || self.stop_staged.contains(&identity) {
             self.stop_staged.insert(identity);
         } else {
@@ -204,7 +203,8 @@ impl MemberStopState {
     /// cap a refused identity is not retained and counted, and its hold
     /// ends at the bound instead). Re-recording a retained identity is
     /// free at any size.
-    pub(crate) fn note_refused(&mut self, identity: Stamp) {
+    pub(crate) fn note_refused(&mut self, file: impl Into<OpenedAs>) {
+        let identity = as_refused(&file.into());
         if self.refused.contains(&identity) || self.refused.len() < MEMBER_STOP_REFUSED_CAP {
             self.refused.insert(identity);
         } else {
@@ -218,7 +218,7 @@ impl MemberStopState {
     /// set: past the cap the key goes unrecorded, counted with the staged
     /// overflow, and the hold keeps the bound backstop. Re-recording a
     /// retained identity overwrites in place at any size.
-    pub(crate) fn note_staged_key(&mut self, identity: (u64, u64), key: ObjectKey) {
+    pub(crate) fn note_staged_key(&mut self, identity: FileId, key: ObjectKey) {
         if self.staged_keys.len() < MEMBER_STOP_STAGED_CAP
             || self.staged_keys.contains_key(&identity)
         {
@@ -235,6 +235,9 @@ pub(crate) struct MemberStopStats {
     pub(crate) cleared_files: u64,
     pub(crate) provider_holds: u64,
     pub(crate) attached_resumes: u64,
+    /// Of those, the ones that stood still for longer than the limit, because a
+    /// pass took that long.
+    pub(crate) attached_late: u64,
     pub(crate) timed_out: u64,
     /// Provider mappers resumed because their staging was refused.
     pub(crate) refused_resumes: u64,
@@ -288,6 +291,7 @@ pub(crate) fn member_stop_coverage(stats: &MemberStopStats) -> (u64, u64) {
         cleared_files: _,
         provider_holds: _,
         attached_resumes,
+        attached_late: _,
         timed_out,
         refused_resumes,
         unreadable,
@@ -346,14 +350,17 @@ fn open_exec_row(
     pid: u32,
     row: &ExecRow,
     deadline: std::time::Instant,
-    io: &mut dyn MemberStopIo,
-) -> Result<(std::fs::File, std::fs::Metadata), String> {
+) -> Result<RowFile, String> {
     use std::os::unix::ffi::OsStrExt as _;
     #[cfg(test)]
     if let Some(injected) = super::tests::member_stop_charge::injected_open(row.key) {
-        return injected;
+        return injected.map(|(file, meta)| RowFile {
+            file,
+            meta,
+            kernel: None,
+        });
     }
-    let ask = &mut |file: &std::fs::File| kernel_file_within(io, file, deadline);
+    let ask = &mut |file: &std::fs::File| kernel_file_within(file, deadline);
     if let Ok(file) = proc.open_mapped_file(row.start, row.end, deadline) {
         return opened_row_file(file, row, true, ask);
     }
@@ -401,7 +408,7 @@ impl Engine {
         self.member_stops
             .held
             .get_mut(&tgid)
-            .map(|held| held.providers.push(identity))
+            .map(|held| held.providers.push(identity.into()))
             .is_some()
     }
 
@@ -409,7 +416,9 @@ impl Engine {
     /// refusal record each staging-refusal site owes its holds).
     #[cfg(test)]
     pub(crate) fn hold_refused_for_test(&self, identity: Stamp) -> bool {
-        self.member_stops.refused.contains(&identity)
+        self.member_stops
+            .refused
+            .contains(&as_refused(&identity.into()))
     }
 
     /// Whether `identity`'s provider file is attached (test probe for
@@ -421,7 +430,7 @@ impl Engine {
         identity: (u64, u64),
         session: &dyn EngineSession,
     ) -> bool {
-        self.provider_object_attached(identity, session)
+        self.provider_object_attached(&identity.into(), session)
     }
 
     #[cfg(test)]
@@ -482,10 +491,13 @@ impl Engine {
             HeldMember {
                 pin,
                 files: Vec::new(),
-                providers: vec![Stamp::joined(
-                    u64::MAX,
-                    scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)),
-                )],
+                providers: vec![
+                    Stamp::joined(
+                        u64::MAX,
+                        scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)),
+                    )
+                    .into(),
+                ],
                 since_ns,
             },
         );
@@ -688,7 +700,7 @@ impl Engine {
                     .into_iter()
                     .partition(|row| fuse.contains(&row.maps_dev) || fuse.contains(&row.key.dev));
                 (
-                    self.prove_member_rows(&pin, &proc, rows, deadline, io),
+                    self.prove_member_rows(&pin, &proc, rows, deadline),
                     fuse_rows,
                 )
             });
@@ -745,19 +757,18 @@ impl Engine {
         let mut identities = Vec::new();
         for (key, candidate) in providers {
             files.push(key);
-            let identity = candidate.stamp;
-            identities.push(identity);
-            let is_copy = candidate.changed_copy;
+            let file = candidate.opened_as();
+            identities.push(file);
             // The watch of the run tree can have queued it before: the program
             // is stopped all the same, so nothing of it is missed yet.
-            let queued = self.learn.is_queued(identity.numbers());
-            if !queued && !is_copy && self.learned_is_settled(identity) {
+            let queued = self.learn.is_queued(&file.id());
+            if !queued && self.learned_is_settled(file) {
                 continue;
             }
             if !too_late {
-                self.member_stops.note_stop_staged(identity.numbers());
+                self.member_stops.note_stop_staged(file.id());
             }
-            if queued && !is_copy {
+            if queued {
                 continue;
             }
             if let Some(refused) = self.learn.queue_candidate(candidate) {
@@ -786,30 +797,6 @@ impl Engine {
         true
     }
 
-    /// Whether the file of the stop is a copy that its container made since the
-    /// file before became known. It shows the numbers of that one, whose hooks
-    /// do not see it. Where the hook gives no answer it is not said to be one:
-    /// then the program waits for hooks that do not come, and the report has
-    /// that.
-    fn is_a_changed_copy(
-        &self,
-        io: &mut dyn MemberStopIo,
-        stopped: MemberFileKey,
-        file: &std::fs::File,
-        numbers: (u64, u64),
-        deadline: std::time::Instant,
-    ) -> bool {
-        if !scopekit_identity::file::probe::fd_is_on_overlayfs(file) {
-            return false;
-        }
-        let known = self.known_files(numbers);
-        !known.is_empty()
-            && known.len() <= KNOWN_FILES_PER_STOP
-            && known.iter().all(|file| {
-                kernel_file_within(io, file, deadline).is_some_and(|key| key != stopped)
-            })
-    }
-
     /// A provider mapper resumed before its probes attached: counted, and
     /// the named first-use row is filed (its first calls may be missed).
     fn note_unattached_resume(&mut self, tgid: u32) {
@@ -821,7 +808,6 @@ impl Engine {
     /// probe of a file it may use was attached (one deduped row per
     /// capture; over-reporting is the safe direction).
     fn note_first_use_gap(&mut self, tgid: u32, why: &str) {
-        self.member_stops.copy_users.ran_early();
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_FIRST_RUN_REASON,
@@ -840,7 +826,6 @@ impl Engine {
         proc: &crate::process::ProcPin<'_>,
         rows: Vec<ExecRow>,
         deadline: std::time::Instant,
-        io: &mut dyn MemberStopIo,
     ) -> (Vec<MemberFileKey>, ProviderRows, bool) {
         let mut seen = BTreeSet::new();
         let mut cleared = Vec::new();
@@ -855,13 +840,10 @@ impl Engine {
                 break;
             }
             seen.insert(row.key);
-            let Ok((file, meta)) = open_exec_row(proc, pin.pid(), &row, deadline, io) else {
+            let Ok(opened) = open_exec_row(proc, pin.pid(), &row, deadline) else {
                 continue;
             };
-            let stamp = Stamp::of(&meta);
-            // Asked before the file is read, which can take the rest of the time.
-            let is_copy = row.stopping
-                && self.is_a_changed_copy(io, row.key, &file, stamp.numbers(), deadline);
+            let RowFile { file, meta, kernel } = opened;
             let naming = || match pin.pidfd() {
                 Ok(fd) => crate::fanotify::loader_exe_for_pidfd(fd),
                 Err(_) => (None, Some(crate::fanotify::LOADER_EXE_UNREADABLE_REASON)),
@@ -889,11 +871,10 @@ impl Engine {
                     providers.push((
                         row.key,
                         crate::fanotify::LearnedCandidate {
+                            kernel: kernel.or_else(|| ask(&file)),
                             file,
-                            stamp,
+                            stamp: Stamp::of(&meta),
                             display_path,
-                            changed_copy: is_copy,
-                            brought_by: pin.start_time().map(|start| (pin.pid(), start)),
                             loader_exe,
                             loader_unknown_reason,
                             loader_pid: None,

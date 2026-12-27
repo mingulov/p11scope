@@ -180,9 +180,6 @@ pub struct PinnedObjects {
     /// entry diffs distinguish a superseded state from a merged one).
     /// The engine-side pending set covers candidates that never commit.
     pub(super) superseded_keys: BTreeSet<ObjectKey>,
-    /// Files that a stopped program was proven to have as a changed copy: each
-    /// gets an object beside the file from before.
-    pub(super) proven_copies: BTreeSet<RawObjectInstance>,
     /// Transient pin-failure marks per viewing process: refused
     /// observations never reject by themselves, but two views refusing
     /// one key publish ambiguity, and a view filing a key it previously
@@ -240,7 +237,6 @@ impl Clone for PinnedObjects {
             raw_to_id: self.raw_to_id.clone(),
             rejected_keys: self.rejected_keys.clone(),
             superseded_keys: self.superseded_keys.clone(),
-            proven_copies: self.proven_copies.clone(),
             refused_keys: self.refused_keys.clone(),
             proven_collision_keys: self.proven_collision_keys.clone(),
             rewritten: self.rewritten.clone(),

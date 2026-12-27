@@ -3,52 +3,99 @@
 //! split-from: src/discovery/engine/learn.rs
 
 use super::*;
+use crate::discovery::identity::PrearmPinnedInput;
+use crate::discovery::identity::kernel_key::{FileId, OpenedAs, are_apart, ask, can_ask};
 use scopekit_identity::Stamp;
+use scopekit_identity::file::probe::fd_is_on_overlayfs;
 
 impl Engine {
-    /// Whether the file of `stamp` was staged or refused already.
+    /// Whether this file was staged or refused already.
     ///
     /// The stamp tells a file from a successor under its numbers: once nothing
     /// holds a file, another can get them. A file that a pin holds keeps them,
     /// so it is the same file whatever changed about it, and it must not be
     /// staged again: the pin table takes a second staging of a held file under
-    /// another change time for a contradiction and drops the library.
-    pub(in crate::discovery) fn learned_is_settled(&mut self, stamp: Stamp) -> bool {
-        match self.learn.learned_settled.get(&stamp.numbers()) {
-            None => false,
-            Some(settled) if *settled == stamp => true,
-            Some(_) => {
-                let held = self
-                    .inputs
-                    .pin_sets()
-                    .chain([self.publish.pinned()])
-                    .any(|pins| holds_file(pins, stamp.numbers()));
-                if held {
-                    self.learn.learned_settled.insert(stamp.numbers(), stamp);
-                }
-                held
-            }
+    /// another change time for a contradiction and drops the library. The copy
+    /// that a container made has the numbers too, but the kernel names it apart.
+    pub(in crate::discovery) fn learned_is_settled(&mut self, file: impl Into<OpenedAs>) -> bool {
+        let file: OpenedAs = file.into();
+        let id = file.id();
+        let settled = &self.learn.learned_settled;
+        let mut settled = settled
+            .range(FileId::from(id.numbers)..)
+            .take_while(|(known, _)| known.numbers == id.numbers)
+            .filter(|(known, _)| known.may_be(&id))
+            .peekable();
+        if settled.peek().is_none() {
+            return false;
         }
+        if settled.any(|(_, stamp)| *stamp == file.stamp) {
+            return true;
+        }
+        let held = self.pins_everywhere().any(|pins| pins.holds(id));
+        if held {
+            self.learn.learned_settled.insert(id, file.stamp);
+        }
+        held
     }
 
-    /// The files that are known under these numbers. On an overlay the copy that
-    /// a container made has the numbers of the file before.
-    pub(in crate::discovery) fn known_files(
-        &self,
-        numbers: (u64, u64),
-    ) -> Vec<std::sync::Arc<std::fs::File>> {
-        let pin_sets = self.inputs.pin_sets().chain([self.publish.pinned()]);
-        let mut files: Vec<_> = pin_sets
-            .flat_map(|pins| held_files(pins, numbers))
-            .collect();
-        files.sort_by_key(std::sync::Arc::as_ptr);
-        files.dedup_by(|one, other| std::sync::Arc::ptr_eq(one, other));
-        files
+    /// The pins of what the user named, of what was learned and of the scans.
+    fn pins_everywhere(&self) -> impl Iterator<Item = &PinnedObjects> {
+        self.inputs.pin_sets().chain([self.publish.pinned()])
     }
 
     /// Settled, or waiting in the staging queue.
-    pub(in crate::discovery) fn learned_is_known(&mut self, stamp: Stamp) -> bool {
-        self.learn.is_queued(stamp.numbers()) || self.learned_is_settled(stamp)
+    pub(in crate::discovery) fn learned_is_known(&mut self, file: OpenedAs) -> bool {
+        self.learn.is_queued(&file.id()) || self.learned_is_settled(file)
+    }
+
+    /// The candidate as its path leads to it now, because a hook goes in by the
+    /// path. After a change in a container that is the copy. The file before it
+    /// can get no hook any more: its programs go on, and the report says that
+    /// calls can be missing.
+    fn open_as_it_is_now(
+        &mut self,
+        candidate: crate::fanotify::LearnedCandidate,
+    ) -> Option<crate::fanotify::LearnedCandidate> {
+        use std::os::unix::io::AsRawFd as _;
+        if candidate.kernel.is_none() {
+            let on_overlay = || fd_is_on_overlayfs(&candidate.file);
+            if !can_ask() || !on_overlay() {
+                return Some(candidate);
+            }
+            self.give_up_file(
+                candidate.opened_as(),
+                crate::render::LEARNED_UNNAMED_FILE_REASON,
+            );
+            return None;
+        }
+        let path = format!("/proc/self/fd/{}", candidate.file.as_raw_fd());
+        let Ok(file) = std::fs::File::open(path) else {
+            return Some(candidate);
+        };
+        let kernel = ask(&file);
+        if !are_apart(kernel, candidate.kernel) {
+            return Some(candidate);
+        }
+        let stamp = Stamp::of(&file.metadata().ok()?);
+        self.give_up_file(
+            candidate.opened_as(),
+            crate::render::LEARNED_FIRST_RUN_REASON,
+        );
+        let copy = crate::fanotify::LearnedCandidate {
+            file,
+            stamp,
+            kernel,
+            ..candidate
+        };
+        (!self.learned_is_known(copy.opened_as())).then_some(copy)
+    }
+
+    /// This file gets no hooks, and `reason` says so in the report.
+    fn give_up_file(&mut self, file: OpenedAs, reason: &'static str) {
+        self.note_learned_settled(file);
+        self.member_stops.note_refused(file);
+        self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, reason);
     }
 
     /// Whether the operator's `--module` and `--exclude-module` leave this
@@ -58,8 +105,10 @@ impl Engine {
         &self,
         candidate: &crate::fanotify::LearnedCandidate,
     ) -> bool {
-        let numbers = candidate.stamp.numbers();
-        let named = self.inputs.pin_sets().any(|pins| holds_file(pins, numbers));
+        let named = self
+            .inputs
+            .pin_sets()
+            .any(|pins| pins.holds(candidate.id()));
         // The path of a file that was replaced since. The scan compares the
         // path before the replacement too.
         let path = &candidate.display_path;
@@ -72,18 +121,20 @@ impl Engine {
     /// dedupes by pinned identity at staging, and a re-refused one
     /// re-files the deduped cap row), so bookkeeping never grows with
     /// the number of distinct files a storm opens.
-    pub(in crate::discovery::engine) fn note_learned_settled(&mut self, stamp: Stamp) {
+    pub(in crate::discovery::engine) fn note_learned_settled(&mut self, file: impl Into<OpenedAs>) {
         const LEARNED_SETTLED_CAP: usize = 8192;
+        let file: OpenedAs = file.into();
+        let id = file.id();
         if self.learn.learned_settled.len() < LEARNED_SETTLED_CAP
-            || self.learn.learned_settled.contains_key(&stamp.numbers())
+            || self.learn.learned_settled.contains_key(&id)
         {
-            self.learn.learned_settled.insert(stamp.numbers(), stamp);
+            self.learn.learned_settled.insert(id, file.stamp);
         }
         // A settled wait is over: the retry pre-check below must not
         // treat a later staging of this identity as a deferral retry.
-        self.learn.learned_waited.remove(&stamp.numbers());
+        self.learn.learned_waited.remove(&id);
         // A settled pin retry is over too.
-        self.learn.learned_pin_retries.remove(&stamp.numbers());
+        self.learn.learned_pin_retries.remove(&id);
     }
 
     /// Re-queues one candidate into `pending_learned` under the staging
@@ -111,8 +162,8 @@ impl Engine {
         &mut self,
         candidate: crate::fanotify::LearnedCandidate,
     ) {
-        self.note_learned_settled(candidate.stamp);
-        self.member_stops.note_refused(candidate.stamp);
+        self.note_learned_settled(candidate.opened_as());
+        self.member_stops.note_refused(candidate.opened_as());
         self.learn
             .learned_load_tally
             .remove(&candidate.stamp.numbers());
@@ -173,12 +224,14 @@ impl Engine {
     /// pathname names anymore.
     pub(in crate::discovery::engine) fn refuse_learned_gone_file(
         &mut self,
-        identity: Stamp,
+        identity: OpenedAs,
         display_path: &str,
     ) {
         self.note_learned_settled(identity);
         self.member_stops.note_refused(identity);
-        self.learn.learned_load_tally.remove(&identity.numbers());
+        self.learn
+            .learned_load_tally
+            .remove(&identity.stamp.numbers());
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_REPLACED_DELETED_REASON,
@@ -200,11 +253,15 @@ impl Engine {
         candidate: crate::fanotify::LearnedCandidate,
     ) {
         use std::os::unix::io::AsRawFd;
-        let identity = candidate.stamp;
         if Self::learned_held_file_gone(&candidate) {
-            self.refuse_learned_gone_file(identity, &candidate.display_path);
+            self.refuse_learned_gone_file(candidate.opened_as(), &candidate.display_path);
             return;
         }
+        let Some(candidate) = self.open_as_it_is_now(candidate) else {
+            return;
+        };
+        let identity = candidate.opened_as();
+        let id = identity.id();
         #[cfg(test)]
         if let Some(path) = self.learn.learned_unlink_before_pin_for_test.take() {
             let _ = std::fs::remove_file(path);
@@ -219,7 +276,7 @@ impl Engine {
         // room the wait lifts and the candidate proves below. First
         // stagings always prove: the wait row comes from the prove
         // path, and a shareable file stages at once.
-        if let Some(maps) = self.learn.learned_waited.get(&identity.numbers()).copied()
+        if let Some(maps) = self.learn.learned_waited.get(&id).copied()
             && self.handles.learned_retry_waits(&maps)
         {
             self.requeue_learned_candidate(candidate);
@@ -235,7 +292,10 @@ impl Engine {
             candidate.display_path.clone(),
             candidate.loader_pid,
         )
-        .changed_copy(candidate.changed_copy);
+        .changed_copy(
+            self.pins_everywhere()
+                .any(|pins| pins.holds_another_like(id)),
+        );
         // Pin-failure retries re-prove against a fresh per-pass budget
         // instead of the capture budget: a transient race under capture
         // pressure must still recover, and the re-proof must not spend
@@ -255,10 +315,7 @@ impl Engine {
         // identify batch allowance, with each retry recorded on the
         // operator channel. First attempts keep the capture budget
         // (normal accounting).
-        let retrying = self
-            .learn
-            .learned_pin_retries
-            .contains_key(&identity.numbers());
+        let retrying = self.learn.learned_pin_retries.contains_key(&id);
         let mut retry_budget;
         let budget = if retrying {
             retry_budget = CaptureWorkBudget::new(ScanLimits {
@@ -303,7 +360,9 @@ impl Engine {
                 self.publish.append_skip(skip);
                 self.note_learned_settled(identity);
                 self.member_stops.note_refused(identity);
-                self.learn.learned_load_tally.remove(&identity.numbers());
+                self.learn
+                    .learned_load_tally
+                    .remove(&identity.stamp.numbers());
                 return;
             }
         };
@@ -315,6 +374,20 @@ impl Engine {
         // is discarded whole.
         if Self::learned_held_file_gone(&candidate) {
             self.refuse_learned_gone_file(identity, &candidate.display_path);
+            return;
+        }
+        // The container changed the file just now, so that another one was pinned
+        // than was meant. The next turn takes it as what it is.
+        let pinned = |input: &PrearmPinnedInput| {
+            let id = pinning.pins.id_for_prearm(input.key, &input.path)?;
+            pinning.pins.kernel_file(id)
+        };
+        if pinning
+            .inputs
+            .iter()
+            .any(|input| are_apart(pinned(input), id.kernel))
+        {
+            self.requeue_learned_candidate(candidate);
             return;
         }
         // The skips file deduped by exact row (a retry re-filing the
@@ -342,7 +415,7 @@ impl Engine {
                     candidate.stamp.numbers().1,
                     &mut self.budget,
                 );
-                self.learn.learned_waited.insert(identity.numbers(), maps);
+                self.learn.learned_waited.insert(id, maps);
                 self.requeue_learned_candidate(candidate);
                 return;
             }
@@ -375,21 +448,16 @@ impl Engine {
             let retries = self
                 .learn
                 .learned_pin_retries
-                .get(&identity.numbers())
+                .get(&id)
                 .copied()
                 .unwrap_or(0);
             let retry = transient
                 && !self.learn.learned_finalize
                 && retries < LEARNED_PIN_RETRIES
-                && (self
-                    .learn
-                    .learned_pin_retries
-                    .contains_key(&identity.numbers())
+                && (self.learn.learned_pin_retries.contains_key(&id)
                     || self.learn.learned_pin_retries.len() < LEARNED_PIN_RETRY_CAP);
             if retry {
-                self.learn
-                    .learned_pin_retries
-                    .insert(identity.numbers(), retries + 1);
+                self.learn.learned_pin_retries.insert(id, retries + 1);
                 // Requeued unfiled: name it so a host cell that
                 // recovers still shows that it fired
                 // (a silent staging leaves no other trace of it).
@@ -404,7 +472,7 @@ impl Engine {
                 self.requeue_learned_candidate(candidate);
                 return;
             }
-            self.learn.learned_pin_retries.remove(&identity.numbers());
+            self.learn.learned_pin_retries.remove(&id);
             // Name each filed prearm refusal like the whole-budget arm
             // above; rows from other families keep their own channels.
             for skip in &pinning.skipped {
@@ -419,14 +487,16 @@ impl Engine {
             self.note_object_skips(std::mem::take(&mut pinning.skipped));
             self.note_learned_settled(identity);
             self.member_stops.note_refused(identity);
-            self.learn.learned_load_tally.remove(&identity.numbers());
+            self.learn
+                .learned_load_tally
+                .remove(&identity.stamp.numbers());
             return;
         }
         self.note_object_skips(std::mem::take(&mut pinning.skipped));
         let openers = self
             .learn
             .learned_load_tally
-            .remove(&identity.numbers())
+            .remove(&identity.stamp.numbers())
             .unwrap_or_default();
         let loads = (openers.len() as u64).max(1);
         let note = render::FirstLoadedBy {
@@ -450,7 +520,6 @@ impl Engine {
             // without this join the pieces below never resolve outside
             // the initial build. Mirrors the witness staging join.
             let committed = pinning.pins.clone();
-            self.leave_refused_copies_unknown();
             let absorbed = self.inputs.absorb_learned_pins(pinning.pins);
             attribution::note_all(&absorbed);
             for skip in absorbed {
@@ -461,13 +530,11 @@ impl Engine {
             for skip in joined {
                 self.publish.append_skip(skip);
             }
-            self.note_refused_copies_of(candidate.brought_by);
             for input in &pinning.inputs {
                 // The staged identity's key, so a later key rejection
                 // refuses the holds on it (attach impossible, never at the
                 // bound). Recorded for every proved input, held or not.
-                self.member_stops
-                    .note_staged_key(identity.numbers(), input.key);
+                self.member_stops.note_staged_key(id, input.key);
                 // Dedupe by file identity (key), never by path spelling
                 // for run-learned proofs: the operator's `--prearm-module`
                 // spelling may differ lexically from the scan's display
@@ -524,7 +591,7 @@ impl Engine {
                 if !(candidate.run_learned
                     && candidate.proving_retained
                     && scan_covered.contains_key(&input.key))
-                    && !self.member_stops.staged_by_stop(&identity.numbers())
+                    && !self.member_stops.staged_by_stop(&id)
                 {
                     row_owed = true;
                     self.learn.note_used_early(input.key);
@@ -538,7 +605,7 @@ impl Engine {
                 self.search_file(input.key, &input.path);
             }
             if !candidate.run_learned {
-                self.owe_table(input.key, identity.numbers(), &openers);
+                self.owe_table(input.key, id.numbers, &openers);
             }
         }
         if fresh == 0 {
@@ -679,24 +746,4 @@ impl Engine {
             }
         }
     }
-}
-
-/// Whether `pins` holds the file with these numbers open.
-fn holds_file(pins: &PinnedObjects, numbers: (u64, u64)) -> bool {
-    held_files(pins, numbers).next().is_some()
-}
-
-/// The open files in `pins` with these numbers. Only a pin with the same inode
-/// number is asked for its device.
-fn held_files(
-    pins: &PinnedObjects,
-    numbers: (u64, u64),
-) -> impl Iterator<Item = std::sync::Arc<std::fs::File>> {
-    pins.pinned().filter_map(move |object| {
-        pins.pin_for(object.id)
-            .filter(|pin| pin.parts().0 == numbers.1)?;
-        let file = pins.file_for(object.id)?;
-        let meta = file.metadata().ok()?;
-        (Stamp::of(&meta).numbers() == numbers).then_some(file)
-    })
 }

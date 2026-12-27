@@ -585,8 +585,6 @@ pub(super) struct ScriptedMemberStops {
     late_rows: BTreeMap<u32, p11scope_ebpf_common::MemberStop>,
     /// A scripted deactivation failure (the hook may still be active).
     fail_deactivate: bool,
-    /// The hook's answer for every file.
-    pub(super) kernel_file: Option<p11scope_ebpf_common::MemberFileKey>,
 }
 
 impl MemberStopIo for ScriptedMemberStops {
@@ -608,13 +606,6 @@ impl MemberStopIo for ScriptedMemberStops {
     fn clear(&mut self, file: p11scope_ebpf_common::MemberFileKey) -> Result<(), String> {
         self.cleared.insert(file);
         Ok(())
-    }
-    fn kernel_file(
-        &mut self,
-        _: &std::fs::File,
-    ) -> Option<p11scope_ebpf_common::MemberFileKey> {
-        self.calls.push("kernel file");
-        self.kernel_file
     }
     fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
         self.rows.remove(&tgid);

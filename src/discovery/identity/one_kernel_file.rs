@@ -50,6 +50,7 @@ pub(crate) struct Name {
     mapping: MappingFileKey,
     pub(super) fd_dev: u64,
     pub(super) file: TableHandle,
+    kernel: KernelKey,
     /// As it was pinned: tells names apart. Whether it still is that file is for
     /// `proof` to say.
     pub(super) pin: Pin,
@@ -68,6 +69,7 @@ impl Name {
             mapping: entry.mapping,
             fd_dev: entry.fd_dev,
             file: entry.file.clone(),
+            kernel: entry.kernel.clone(),
             pin: entry.pin,
             proof: entry.proof.clone(),
             mapped: entry.mapped,
@@ -103,6 +105,7 @@ impl Name {
             && self.mapping == other.mapping
             && self.pin == other.pin
             && self.fd_dev == other.fd_dev
+            && !are_apart(self.kernel.get(&self.file), other.kernel.get(&other.file))
     }
 
     fn same_opening(&self, entry: &Entry) -> bool {
@@ -336,6 +339,9 @@ impl Entry {
     /// two entries. What needs no question comes first; the kernel is asked once
     /// for two open files.
     pub(super) fn sameness(&self, other: &Entry) -> Sameness {
+        if self.is_told_apart_from(other) {
+            return Sameness::Different;
+        }
         if self.names.are_of_one_file(&other.names) || ordinary_identity_equal(self, other) {
             return Sameness::Same;
         }
@@ -376,13 +382,25 @@ impl Entry {
         }
     }
 
+    /// The kernel's own file behind this pin, where it was told.
+    pub(super) fn kernel_file(&self) -> Option<KernelFile> {
+        self.kernel.get(&self.file)
+    }
+
     /// Whether one of the two is a copy that a container made of the other.
     pub(super) fn is_a_copy_beside(&self, other: &Entry) -> bool {
         !self.sha256.is_empty()
             && self.sha256 == other.sha256
-            && (self.overlay != other.overlay
-                || self.overlay && self.own_stands() != other.own_stands())
+            && (self.overlay || other.overlay)
+            && (self.is_told_apart_from(other)
+                || self.overlay != other.overlay
+                || self.own_stands() != other.own_stands())
             && self.sameness(other) == Sameness::Different
+    }
+
+    /// Whether the kernel named two files for the two pins.
+    pub(super) fn is_told_apart_from(&self, other: &Entry) -> bool {
+        are_apart(self.kernel_file(), other.kernel_file())
     }
 
     /// Whether `other`, under the same key and with the same bytes and times, is
@@ -409,6 +427,10 @@ impl Entry {
 
     /// Asks the kernel whether `other` is the file of this object.
     pub(super) fn is_file_for_kernel(&self, other: &std::fs::File) -> Result<bool, String> {
+        let told = self.kernel_file().zip(ask(other));
+        if let Some(same) = told.and_then(|(own, other)| own.is_same(&other)) {
+            return Ok(same);
+        }
         let own = self.standing();
         // A changed file can be looked at, not hooked.
         let settled = usize::from(!own.stands());
@@ -486,6 +508,7 @@ impl Entry {
         self.mapping = next.mapping;
         self.fd_dev = next.fd_dev;
         self.file = next.file;
+        self.kernel = next.kernel;
         self.pin = next.pin;
         self.proof = next.proof;
         self.mapped = next.mapped;
@@ -504,6 +527,45 @@ impl PinnedObjects {
         self.by_id
             .get(&id)
             .is_some_and(|entry| shown(&Name::of(entry)) || entry.names.list().iter().any(shown))
+    }
+
+    /// Whether the object is this file. Where the kernel named both, their keys
+    /// decide, else a path that still leads to it.
+    pub(crate) fn is_file(&self, id: PinnedObjectId, file: &FileId) -> bool {
+        let told = self
+            .by_id
+            .get(&id)
+            .and_then(Entry::kernel_file)
+            .zip(file.kernel);
+        let told = told.and_then(|(own, other)| own.is_same(&other));
+        told.unwrap_or_else(|| self.is_shown_as(id, file.numbers))
+    }
+
+    /// The kernel's own file behind the object, where it was told.
+    pub(crate) fn kernel_file(&self, id: PinnedObjectId) -> Option<KernelFile> {
+        self.by_id.get(&id).and_then(Entry::kernel_file)
+    }
+
+    /// The pins whose files show the numbers of `file`, with whether each can be
+    /// that file. More than one file has them after a change in a container.
+    fn shown_like(&self, file: FileId) -> impl Iterator<Item = bool> {
+        let entries = self.by_id.values();
+        let shown = entries.filter(move |entry| {
+            let own = (entry.fd_dev, entry.pin.parts().0);
+            let names = || entry.names.mapped_as(true);
+            own == file.numbers || names().iter().any(|it| (it.dev, it.ino) == file.numbers)
+        });
+        shown.map(move |entry| !are_apart(entry.kernel_file(), file.kernel))
+    }
+
+    /// Whether the file is held open here.
+    pub(crate) fn holds(&self, file: FileId) -> bool {
+        self.shown_like(file).any(|same| same)
+    }
+
+    /// Whether another file with the numbers of `file` is held open here.
+    pub(crate) fn holds_another_like(&self, file: FileId) -> bool {
+        self.shown_like(file).any(|same| !same)
     }
 
     /// The device and inode under which a scan of all processes reports the
@@ -603,65 +665,10 @@ struct Seen {
     /// Those that no pass has taken yet. No object was lost with them, so they
     /// are not among the rows of [`PinnedObjects::absorb`].
     untold: Rows,
-    /// The copies that got no object and that nobody asked about yet.
-    refused_copies: Vec<RefusedCopy>,
-    /// The file that is being taken is such a copy.
-    refused_now: bool,
     /// The operator chose an identity backend that loads no BPF.
     must_not_ask: bool,
     #[cfg(test)]
     script: Option<ScriptedAnswer>,
-}
-
-/// More refusals than this at once are not told apart.
-const REFUSED_COPIES: usize = 64;
-
-/// A copy that got no object beside the file before: its device and inode, and
-/// the views whose programs have it. None are named when that is not known.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RefusedCopy {
-    pub(crate) numbers: (u64, u64),
-    pub(crate) views: Vec<ProcessViewId>,
-}
-
-pub(crate) fn second_copy_row() -> Skipped {
-    Skipped {
-        subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
-        reason: crate::render::SECOND_COPY_REASON.into(),
-    }
-}
-
-/// The row for a changed copy that gets no object of its own.
-pub(super) fn refused_copy_row(copy: &Entry) -> Skipped {
-    let refused = RefusedCopy {
-        numbers: (copy.fd_dev, copy.pin.parts().0),
-        views: Vec::new(),
-    };
-    with_seen(|seen| {
-        seen.refused_now = true;
-        if seen.refused_copies.len() <= REFUSED_COPIES {
-            seen.refused_copies.push(refused);
-        }
-    });
-    second_copy_row()
-}
-
-/// Names the views of the file that was just not taken, if it is such a copy.
-pub(super) fn refused_copy_is_used_by(views: Vec<ProcessViewId>) {
-    with_seen(|seen| {
-        if std::mem::take(&mut seen.refused_now)
-            && let Some(last) = seen.refused_copies.last_mut()
-        {
-            last.views = views;
-        }
-    });
-}
-
-/// The copies refused since the last call; `None` when they were too many. The
-/// numbers of views are given again, so they are to be resolved at once.
-pub(crate) fn take_refused_copies() -> Option<Vec<RefusedCopy>> {
-    let refused = with_seen(|seen| std::mem::take(&mut seen.refused_copies));
-    (refused.len() <= REFUSED_COPIES).then_some(refused)
 }
 
 /// From now on files that may be one stay apart, and a row says so.

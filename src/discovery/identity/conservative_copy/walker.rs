@@ -110,6 +110,7 @@ impl EntryCopy {
                 mapping: old.mapping,
                 fd_dev: old.fd_dev,
                 file: old.file.clone(),
+                kernel: old.kernel.clone(),
                 pin: old.pin,
                 proof: old.proof.clone(),
                 mapped: old.mapped,

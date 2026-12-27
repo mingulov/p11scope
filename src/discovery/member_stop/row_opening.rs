@@ -3,6 +3,7 @@
 //! split-from: src/discovery/member_stop.rs
 
 use super::*;
+use crate::discovery::identity::kernel_key::KernelFile;
 use scopekit_identity::KernelDev;
 use scopekit_procfs::maps::{Device, ObjectKey};
 
@@ -21,6 +22,14 @@ pub(super) struct ExecRow {
     /// The row the kernel stop names (its exact mapping).
     pub(super) stopping: bool,
     pub(super) path: Vec<u8>,
+}
+
+/// The opened file of a row, with the kernel's own file behind it where that had
+/// to be asked to accept it.
+pub(super) struct RowFile {
+    pub(super) file: std::fs::File,
+    pub(super) meta: std::fs::Metadata,
+    pub(super) kernel: Option<KernelFile>,
 }
 
 /// Each mount of a `mountinfo` listing: its filesystem type and its
@@ -200,14 +209,13 @@ pub(super) fn with_stopping_row(
 /// The kernel's key of an opened file, or none when the member's time is over:
 /// a question to the kernel must not keep it stopped any longer.
 pub(super) fn kernel_file_within(
-    io: &mut dyn MemberStopIo,
     file: &std::fs::File,
     deadline: std::time::Instant,
-) -> Option<MemberFileKey> {
+) -> Option<KernelFile> {
     if crate::clock::now() >= deadline {
         return None;
     }
-    io.kernel_file(file)
+    ask(file)
 }
 
 /// Accepts an opened file only when its inode number is the one the
@@ -229,8 +237,9 @@ pub(super) fn opened_row_file(
     file: std::fs::File,
     row: &ExecRow,
     through_map_files: bool,
-    ask: &mut dyn FnMut(&std::fs::File) -> Option<MemberFileKey>,
-) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    ask: &mut dyn FnMut(&std::fs::File) -> Option<KernelFile>,
+) -> Result<RowFile, String> {
+    let mut kernel = None;
     let meta = file
         .metadata()
         .map_err(|error| format!("member file metadata: {error}"))?;
@@ -240,8 +249,10 @@ pub(super) fn opened_row_file(
         // that is the kernel row's inode too.
         let by_numbers = ino == row.key.ino
             && (through_map_files || ino == row.maps_ino && is_the_rows(&file, row));
-        by_numbers && !scopekit_identity::file::probe::fd_is_on_overlayfs(&file)
-            || ask(&file) == Some(row.key)
+        by_numbers && !scopekit_identity::file::probe::fd_is_on_overlayfs(&file) || {
+            kernel = ask(&file);
+            kernel.is_some_and(|file| file.key() == row.key)
+        }
     } else if through_map_files {
         // Before Linux 6.8 maps prints the numbers of the file below an overlay.
         ino == row.maps_ino || ino == row.key.ino || is_the_rows(&file, row)
@@ -249,7 +260,7 @@ pub(super) fn opened_row_file(
         ino == row.maps_ino && is_the_rows(&file, row)
     };
     if accepted {
-        Ok((file, meta))
+        Ok(RowFile { file, meta, kernel })
     } else {
         Err("the opened member file is no longer the mapped inode".into())
     }

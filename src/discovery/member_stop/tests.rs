@@ -3,6 +3,7 @@
 //! split-from: src/discovery/member_stop.rs
 
 use super::*;
+use crate::discovery::identity::kernel_key::KernelFile;
 /// Backstop coverage classifies every service total: attached
 /// holds prove coverage, every unattached end counts (each filed
 /// its first-use row), and every other end is neutral. The table
@@ -60,7 +61,7 @@ fn a_touched_copy_is_the_stopped_file_when_the_hook_reads_the_same_key() {
             let opened = opened_row_file(open(), &row, through_map_files, &mut |file| {
                 assert_eq!(file.metadata().unwrap().ino(), maps_ino);
                 asked += 1;
-                answer
+                answer.map(on_disk)
             });
             assert_eq!(opened.is_ok(), taken, "{answer:?}");
             assert_eq!(asked, 1);
@@ -81,15 +82,19 @@ fn a_touched_copy_is_the_stopped_file_when_the_hook_reads_the_same_key() {
 #[test]
 fn the_hook_is_not_asked_after_the_time_of_the_stopped_program() {
     let key = MemberFileKey { dev: 1, ino: 2 };
-    let mut io = super::super::tests::ScriptedMemberStops::default();
-    io.kernel_file = Some(key);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    let _kernel = crate::discovery::identity::kernel_key::let_kernel_name_files(move |_| {
+        count.set(count.get() + 1);
+        Some(on_disk(key))
+    });
     let file = std::fs::File::open("/proc/self/exe").unwrap();
     let now = crate::clock::now();
-    assert_eq!(kernel_file_within(&mut io, &file, now), None);
-    assert_eq!(io.calls, Vec::<&str>::new());
+    assert_eq!(kernel_file_within(&file, now), None);
+    assert_eq!(asked.get(), 0);
     let later = now + std::time::Duration::from_secs(60);
-    assert_eq!(kernel_file_within(&mut io, &file, later), Some(key));
-    assert_eq!(io.calls, ["kernel file"]);
+    assert_eq!(kernel_file_within(&file, later), Some(on_disk(key)));
+    assert_eq!(asked.get(), 1);
 }
 
 /// Opened by path, the file can be one of another file system that has the
@@ -211,25 +216,25 @@ fn staged_keys_record_every_staging_under_the_cap() {
     };
     let mut state = MemberStopState::default();
     // Every staging records, stop-queued or not.
-    state.note_staged_key((0, 1), key);
-    assert_eq!(state.staged_keys.get(&(0, 1)), Some(&key));
+    state.note_staged_key((0, 1).into(), key);
+    assert_eq!(state.staged_keys.get(&(0, 1).into()), Some(&key));
     let key2 = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 8,
     };
-    state.note_staged_key((0, 1), key2);
+    state.note_staged_key((0, 1).into(), key2);
     assert_eq!(state.staged_keys.len(), 1);
-    assert_eq!(state.staged_keys.get(&(0, 1)), Some(&key2));
+    assert_eq!(state.staged_keys.get(&(0, 1).into()), Some(&key2));
     // Past the cap a key goes unrecorded and counted.
     for index in 2..=(MEMBER_STOP_STAGED_CAP as u64 + 1) {
-        state.note_staged_key((0, index), key);
+        state.note_staged_key((0, index).into(), key);
     }
     assert_eq!(state.staged_keys.len(), MEMBER_STOP_STAGED_CAP);
     assert_eq!(state.stats.stop_staged_overflow, 1);
     assert!(
         !state
             .staged_keys
-            .contains_key(&(0, MEMBER_STOP_STAGED_CAP as u64 + 1)),
+            .contains_key(&(0, MEMBER_STOP_STAGED_CAP as u64 + 1).into()),
         "the excess identity goes unrecorded"
     );
 }
@@ -246,16 +251,16 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
             device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
             inode: 100 + index,
         };
-        state.note_staged_key((0, index), key);
+        state.note_staged_key((0, index).into(), key);
     }
     assert_eq!(state.staged_keys.len(), MEMBER_STOP_STAGED_CAP);
     let moved = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 999_999,
     };
-    state.note_staged_key((0, 0), moved);
+    state.note_staged_key((0, 0).into(), moved);
     assert_eq!(
-        state.staged_keys.get(&(0, 0)),
+        state.staged_keys.get(&(0, 0).into()),
         Some(&moved),
         "the forward map takes the new key"
     );
@@ -288,9 +293,9 @@ fn refused_overflow_counts_past_cap_identities() {
     state.note_refused(refused_file(MEMBER_STOP_REFUSED_CAP as u64));
     assert_eq!(state.stats.refused_overflow, 1, "the excess refusal counts");
     assert!(
-        !state
-            .refused
-            .contains(&refused_file(MEMBER_STOP_REFUSED_CAP as u64)),
+        !state.refused.contains(&as_refused(
+            &refused_file(MEMBER_STOP_REFUSED_CAP as u64).into()
+        )),
         "the excess refusal stays unretained"
     );
     state.note_refused(refused_file(0));
@@ -475,12 +480,12 @@ fn a_stopping_row_opened_through_map_files_must_be_the_stopped_inode() {
 fn stop_staged_identities_are_bounded_and_the_overflow_counts() {
     let mut state = MemberStopState::default();
     for ino in 0..MEMBER_STOP_STAGED_CAP as u64 + 3 {
-        state.note_stop_staged((7, ino));
+        state.note_stop_staged((7, ino).into());
     }
     assert_eq!(state.stop_staged.len(), MEMBER_STOP_STAGED_CAP);
     assert_eq!(state.stats.stop_staged_overflow, 3);
     // A retained identity stays retained.
-    state.note_stop_staged((7, 0));
+    state.note_stop_staged((7, 0).into());
     assert_eq!(state.stats.stop_staged_overflow, 3);
 }
 
@@ -593,4 +598,8 @@ d000-e000 r-xp 00000000 103:05 77  /opt/with space.so\n";
         }
     );
     assert_eq!(rows[1].path, b"/opt/with space.so");
+}
+
+fn on_disk(key: MemberFileKey) -> KernelFile {
+    KernelFile::new(key, 0xef53)
 }

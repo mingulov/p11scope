@@ -5,6 +5,7 @@
 
 // The moved state struct uses the engine's imports.
 use super::*;
+use crate::discovery::identity::kernel_key::{KernelFile, are_apart};
 use crate::discovery::identity::{PrearmPinnedInput, look_at_named_paths};
 
 owned_state! {
@@ -247,30 +248,32 @@ impl CaptureInputs {
             .absorb(pins)
     }
 
+    /// The kernel's own file behind a staged path.
+    pub(in crate::discovery::engine) fn kernel_file(
+        &self,
+        key: ObjectKey,
+        path: &str,
+    ) -> Option<KernelFile> {
+        let pins = &self.prearm_input.as_ref()?.pins;
+        pins.kernel_file(pins.id_for_prearm(key, path)?)
+    }
+
     /// Whether this file is staged already. `any_path` ignores the spelling of
-    /// its path, but a changed copy is another file under the same key.
+    /// its path. A changed copy is another file under the same key.
     pub(in crate::discovery::engine) fn is_staged(
         &self,
         input: &PrearmPinnedInput,
         any_path: bool,
     ) -> bool {
+        let own = self.kernel_file(input.key, &input.path);
         self.prearm_input.as_ref().is_some_and(|staged| {
             staged
                 .inputs
                 .iter()
                 .filter(|entry| !is_forgotten(entry) && entry.key == input.key)
-                .any(|entry| {
-                    entry.path == input.path || any_path && entry.changed_copy == input.changed_copy
-                })
+                .filter(|entry| any_path || entry.path == input.path)
+                .any(|entry| !are_apart(self.kernel_file(entry.key, &entry.path), own))
         })
-    }
-
-    /// Whether the file staged under this path is a changed copy.
-    pub(in crate::discovery::engine) fn is_changed_copy(&self, key: ObjectKey, path: &str) -> bool {
-        let staged = self.prearm_input.iter().flat_map(|staged| &staged.inputs);
-        staged
-            .filter(|input| input.changed_copy)
-            .any(|input| input.key == key && input.path == path)
     }
 
     /// Stages one learned file for every later process that maps it. Its pins

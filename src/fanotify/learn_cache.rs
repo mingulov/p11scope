@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use crate::discovery::identity::kernel_key::{FileId, KernelFile, OpenedAs};
 
 /// One provider file the drain proved on held bytes: the open fd pins the
 /// exact inode across process death, rename and delete, so the engine's
@@ -17,11 +18,8 @@ pub(crate) struct LearnedCandidate {
     /// Readlink of the event fd at first sight: display spelling only,
     /// never opened, never identity.
     pub(crate) display_path: String,
-    /// The kernel said at a stop that this is a copy its container made of a
-    /// file known by the same numbers.
-    pub(crate) changed_copy: bool,
-    /// The process whose stop or scan brought the file, with its start time.
-    pub(crate) brought_by: Option<(u32, u64)>,
+    /// Which file of the kernel it is, asked when it was opened.
+    pub(crate) kernel: Option<KernelFile>,
     /// `/proc/<loader>/exe` at first sight, or the finite reason below.
     pub(crate) loader_exe: Option<String>,
     pub(crate) loader_unknown_reason: Option<&'static str>,
@@ -50,6 +48,19 @@ pub(crate) struct LearnedCandidate {
     /// calls), while a transient prover's staging still owes the
     /// first-use row. Always false for drain candidates.
     pub(crate) proving_retained: bool,
+}
+
+impl LearnedCandidate {
+    pub(crate) fn opened_as(&self) -> OpenedAs {
+        OpenedAs {
+            stamp: self.stamp,
+            kernel: self.kernel,
+        }
+    }
+
+    pub(crate) fn id(&self) -> FileId {
+        self.opened_as().id()
+    }
 }
 
 /// Drain-to-engine messages. `Load` tallies post-send opens so the staged

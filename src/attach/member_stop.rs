@@ -17,13 +17,15 @@ use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
 use std::fs::File;
 
 use anyhow::{Context as _, Result, anyhow};
-use aya::maps::{Array, CgroupArray, HashMap, MapError, PerCpuArray};
+use aya::maps::{Array, CgroupArray, HashMap, MapData, MapError, PerCpuArray};
 use p11scope_ebpf_common::{
     MEMBER_CLEARED_ENTRIES, MEMBER_STOP_COUNTERS, MEMBER_STOP_ENTRIES, MemberFileAnswer,
     MemberFileKey, MemberStop, MemberStopConfig,
 };
 
 use crate::discovery::engine::MemberStopIo;
+use crate::discovery::identity::kernel_key::{AsksKernel, KernelFile, answers_come_from};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(crate) mod watchdog;
 pub(crate) use watchdog::{WatchdogLauncher, process_stopped};
@@ -41,6 +43,7 @@ const MEMBER_STOP_TARGET: &str = "uprobe_mmap";
 /// early return can leave a member stopped by this capture.
 pub(crate) struct MemberStopHooks {
     ebpf: crate::bpf_maps::Ebpf,
+    control: Arc<Mutex<Control>>,
     tree: RunTree,
     /// The attached hook; detached before the final release scan.
     link: Option<aya::programs::fentry::FEntryLinkId>,
@@ -122,7 +125,8 @@ impl MemberStopHooks {
                 .set(0, cgroup.try_clone().context("cloning the run cgroup")?, 0)
                 .context("publishing the run cgroup")?;
         }
-        write_config(&mut ebpf, false, owned_tgid, 0)?;
+        let mut control = Control::take(&mut ebpf, owned_tgid)?;
+        control.publish(false, 0)?;
         let link = {
             let program: &mut aya::programs::FEntry = ebpf
                 .program_mut(MEMBER_STOP_PROGRAM)
@@ -136,6 +140,7 @@ impl MemberStopHooks {
         };
         let mut hooks = Self {
             ebpf,
+            control: Arc::new(Mutex::new(control)),
             tree,
             link: Some(link),
             watchdog: None,
@@ -146,7 +151,9 @@ impl MemberStopHooks {
             watchdog::Watchdog::start(launcher, &hooks.tree, owned_tgid)
                 .map_err(|error| anyhow!(error))?,
         );
-        write_config(&mut hooks.ebpf, true, owned_tgid, 0)?;
+        hooks.control().publish(true, 0)?;
+        let asks: Arc<Mutex<dyn AsksKernel>> = hooks.control.clone();
+        answers_come_from(&asks);
         Ok(hooks)
     }
 }
@@ -229,24 +236,66 @@ pub(crate) fn rcu_grace_period() -> bool {
     unsafe { libc::syscall(libc::SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0) == 0 }
 }
 
-fn write_config(
-    ebpf: &mut crate::bpf_maps::Ebpf,
+/// The config row and the answers of the hook. Whoever switches the hook off and
+/// whoever asks it for a file write the same row, so they take turns.
+struct Control {
+    config: Array<MapData, MemberStopConfig>,
+    answer: Array<MapData, MemberFileAnswer>,
     active: bool,
     exempt_tgid: u32,
-    ask_tid: u32,
-) -> Result<()> {
-    let mut config: Array<_, MemberStopConfig> =
-        Array::try_from(ebpf.map_mut(map_key!("MS_CFG")).context("MS_CFG map")?)?;
-    let row = MemberStopConfig {
-        active: u32::from(active),
-        exempt_tgid,
-        ask_tid,
-    };
-    config.set(0, row, 0).context("publishing MS_CFG")?;
-    if config.get(&0, 0).context("reading back MS_CFG")? != row {
-        return Err(anyhow!("MS_CFG readback differs from the published row"));
+}
+
+impl Control {
+    fn take(ebpf: &mut crate::bpf_maps::Ebpf, exempt_tgid: u32) -> Result<Self> {
+        let config = ebpf.take_map(map_key!("MS_CFG")).context("MS_CFG map")?;
+        let answer = ebpf
+            .take_map(map_key!("MS_ANSWER"))
+            .context("MS_ANSWER map")?;
+        Ok(Self {
+            config: Array::try_from(config)?,
+            answer: Array::try_from(answer)?,
+            active: false,
+            exempt_tgid,
+        })
     }
-    Ok(())
+
+    fn publish(&mut self, active: bool, ask_tid: u32) -> Result<()> {
+        // Off stays off, also when the write below fails.
+        self.active = active;
+        let row = MemberStopConfig {
+            active: u32::from(active),
+            exempt_tgid: self.exempt_tgid,
+            ask_tid,
+        };
+        self.config.set(0, row, 0).context("publishing MS_CFG")?;
+        if self.config.get(&0, 0).context("reading back MS_CFG")? != row {
+            return Err(anyhow!("MS_CFG readback differs from the published row"));
+        }
+        Ok(())
+    }
+}
+
+impl AsksKernel for Control {
+    fn is_on(&self) -> bool {
+        self.active
+    }
+
+    #[allow(clippy::disallowed_methods, reason = "gettid calls, not pidfd ones")]
+    fn kernel_file(&mut self, file: &File) -> Option<KernelFile> {
+        if !self.active {
+            return None;
+        }
+        // SAFETY: gettid has no preconditions.
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u32;
+        self.answer.set(0, NO_ANSWER, 0).ok()?;
+        self.publish(true, tid).ok()?;
+        let page = scopekit_identity::file::map_files::OwnPage::of(file).ok();
+        let start = page.as_ref().map(|page| page.start());
+        self.publish(true, 0).ok()?;
+        let answer = self.answer.get(&0, 0).ok()?;
+        (answer.file.ino != 0 && Some(answer.vm_start) == start)
+            .then(|| KernelFile::new(answer.file, answer.fs_magic))
+    }
 }
 
 /// Exact capacities, mirrored from ebpf-common: a drifted object refuses
@@ -313,23 +362,6 @@ impl MemberStopIo for MemberStopHooks {
             .map_err(|error| format!("clearing a member file: {error}"))
     }
 
-    #[allow(clippy::disallowed_methods, reason = "gettid calls, not pidfd ones")]
-    fn kernel_file(&mut self, file: &File) -> Option<MemberFileKey> {
-        let config = self.config().ok()?;
-        if config.active == 0 {
-            return None;
-        }
-        // SAFETY: gettid has no preconditions.
-        let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u32;
-        self.write_answer(NO_ANSWER)?;
-        write_config(&mut self.ebpf, true, config.exempt_tgid, tid).ok()?;
-        let page = scopekit_identity::file::map_files::OwnPage::of(file).ok();
-        let start = page.as_ref().map(|page| page.start());
-        write_config(&mut self.ebpf, true, config.exempt_tgid, 0).ok()?;
-        let answer = self.read_answer()?;
-        (answer.file.ino != 0 && Some(answer.vm_start) == start).then_some(answer.file)
-    }
-
     fn withdraw(&mut self, tgid: u32) -> Result<(), String> {
         let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
             self.ebpf
@@ -363,9 +395,8 @@ impl MemberStopIo for MemberStopHooks {
     }
 
     fn deactivate(&mut self) -> Result<(), String> {
-        let exempt = self.config().map_or(0, |row| row.exempt_tgid);
-        let written =
-            write_config(&mut self.ebpf, false, exempt, 0).map_err(|error| format!("{error:#}"));
+        let written = self.control().publish(false, 0);
+        let written = written.map_err(|error| format!("{error:#}"));
         // Detached too (idempotent with `Drop`). An invocation that read
         // `active` before the write may still insert a row and stop a
         // member, and the detach does not wait for it: `quiesce` does.
@@ -394,25 +425,14 @@ impl MemberStopIo for MemberStopHooks {
 const NO_ANSWER: MemberFileAnswer = MemberFileAnswer {
     file: MemberFileKey { dev: 0, ino: 0 },
     vm_start: 0,
+    fs_magic: 0,
 };
 
 impl MemberStopHooks {
-    fn config(&self) -> Result<MemberStopConfig, String> {
-        let map = self.ebpf.map(map_key!("MS_CFG"));
-        let map = map.ok_or_else(|| "MS_CFG map missing".to_string())?;
-        Array::<_, MemberStopConfig>::try_from(map)
-            .and_then(|config| config.get(&0, 0))
-            .map_err(|error| format!("MS_CFG map: {error}"))
-    }
-
-    fn write_answer(&mut self, answer: MemberFileAnswer) -> Option<()> {
-        let map = self.ebpf.map_mut(map_key!("MS_ANSWER"))?;
-        Array::try_from(map).ok()?.set(0, answer, 0).ok()
-    }
-
-    fn read_answer(&self) -> Option<MemberFileAnswer> {
-        let map = self.ebpf.map(map_key!("MS_ANSWER"))?;
-        Array::try_from(map).ok()?.get(&0, 0).ok()
+    fn control(&self) -> MutexGuard<'_, Control> {
+        self.control
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// Detaches the hook (no new invocation starts). One already running
@@ -599,6 +619,45 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// A container touches its library. A file that was opened before stays the
+    /// old one for the kernel, whatever its path shows, and one that is opened
+    /// after it is the copy. `stat` shows the same numbers for both. All files are
+    /// told apart by this. The time of one question is printed.
+    #[test]
+    #[ignore = "privileged: an overlay mount and the member-stop object on the host kernel"]
+    fn privileged_an_open_file_stays_the_same_for_the_kernel_after_a_touch() {
+        use crate::discovery::identity::kernel_key::ask;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let group =
+            crate::scope::RunCgroup::create_under_observer(std::path::Path::new("/sys/fs/cgroup"))
+                .expect("run cgroup");
+        let dir = std::fs::File::open(group.path()).expect("cgroup dir");
+        let program = std::fs::read_link("/proc/self/exe").unwrap();
+        let view = crate::fixture_guard::WritableView::of(&program, "lib.so");
+        let hooks =
+            MemberStopHooks::start(&dir, RunTree::of(&group), 1, &WatchdogLauncher::TestHarness)
+                .expect("member-stop starts");
+
+        let before = File::open(view.at("lib.so")).unwrap();
+        let old = ask(&before).expect("the kernel names the file");
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(view.at("lib.so"), mode).unwrap();
+        let after = File::open(view.at("lib.so")).unwrap();
+        let copy = ask(&after).expect("the kernel names the copy");
+        assert_eq!(ask(&before).map(|file| file.key()), Some(old.key()));
+        assert_ne!(copy.key(), old.key());
+        let numbers = |file: &File| file.metadata().map(|it| (it.dev(), it.ino())).unwrap();
+        assert_eq!(numbers(&before), numbers(&after));
+
+        let started = std::time::Instant::now();
+        for _ in 0..1000 {
+            ask(&before).unwrap();
+        }
+        eprintln!("one question: {:?}", started.elapsed() / 1000);
+        drop(hooks);
+        assert_eq!(ask(&before), None, "nobody is left to ask");
+    }
+
     /// Real kernel cell: a member of the run cgroup that execs stops at
     /// its first executable mapping with one pending row naming that
     /// file; the owned (exempt) tgid never stops; clearing, withdrawing
@@ -664,8 +723,10 @@ mod tests {
             .find(|entry| entry.file_name().to_string_lossy().starts_with(&start))
             .expect("the stopped mapping");
         let mapped = File::open(mapped.path()).unwrap();
-        assert_eq!(hooks.kernel_file(&mapped), Some(stop.file));
-        let own = hooks.kernel_file(&File::open("/proc/self/exe").unwrap());
+        use crate::discovery::identity::kernel_key::ask;
+        let key = |file: &File| ask(file).map(|file| file.key());
+        assert_eq!(key(&mapped), Some(stop.file));
+        let own = key(&File::open("/proc/self/exe").unwrap());
         assert!(own.is_some_and(|own| own != stop.file), "{own:?}");
         assert!(
             hooks

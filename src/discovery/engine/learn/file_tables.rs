@@ -7,6 +7,7 @@
 //! process is still looked at: only that shows a table made at run time.
 
 use super::*;
+use crate::discovery::identity::kernel_key::are_apart;
 use crate::discovery::scan::{EarlyEnd, FileTableSearch};
 
 /// The time that the search takes from one tick, after a step at least.
@@ -89,8 +90,10 @@ impl Engine {
     /// The tables of a staged file are to be looked for in the file itself.
     pub(in crate::discovery::engine) fn search_file(&mut self, key: ObjectKey, path: &str) {
         // A changed copy is another file under the same key.
-        let is_copy = |path: &str| self.inputs.is_changed_copy(key, path);
-        let same = |of: ObjectKey, at: &str| of == key && is_copy(at) == is_copy(path);
+        let own = self.inputs.kernel_file(key, path);
+        let same = |of: ObjectKey, at: &str| {
+            of == key && !are_apart(self.inputs.kernel_file(key, at), own)
+        };
         let mut read = self.learn.run_learned_modules.iter();
         let mut searched = self.learn.file_searches.iter();
         if read.any(|it| it.is_read_from_file() && !it.tables.is_empty() && same(it.key, &it.path))

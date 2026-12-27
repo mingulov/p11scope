@@ -358,11 +358,9 @@ impl Engine {
                     &preserve_refreshed,
                 ));
             }
-            self.leave_refused_copies_unknown();
             for (_, _, pins) in new_views {
                 pin_skipped.extend(candidate_pins.absorb(pins.clone()));
             }
-            self.note_users_of_refused_copies(new_views.iter().map(|(view, _, _)| view));
             let (folds, lost) = fold_same_kernel_files(&mut candidate_pins);
             if folds == 0 && self.all_are_told(&lost) {
                 skipped.extend(pin_skipped);
@@ -425,14 +423,12 @@ impl Engine {
                 self.merge_tables_marked(&mut raw_modules, module.clone());
             }
         }
-        self.leave_refused_copies_unknown();
         for (_, modules, pins) in new_views {
             skipped.extend(candidate_pins.absorb(pins.clone()));
             for module in modules {
                 self.merge_tables_marked(&mut raw_modules, module.clone());
             }
         }
-        self.note_users_of_refused_copies(new_views.iter().map(|(view, _, _)| view));
         // Reserved-owner carry: removed views' surviving rows are re-owned
         // by the carrier and merged by file, so the numeric IDs recycle at
         // once; riding carriers drop when redundant or proven unmapped.

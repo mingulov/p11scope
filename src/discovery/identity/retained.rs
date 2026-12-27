@@ -14,6 +14,7 @@ pub(super) struct Entry {
     /// mapping, pin and digest but never this.
     pub(super) fd_dev: u64,
     pub(super) file: TableHandle,
+    pub(super) kernel: KernelKey,
     /// The metadata the bytes were read under. Whether the file is still
     /// that one is for `proof` to say.
     pub(super) pin: Pin,
@@ -88,6 +89,7 @@ pub(crate) struct EntryMeta {
     pub(crate) raw: RawObjectInstance,
     pub(crate) mapping: MappingFileKey,
     pub(crate) fd_dev: u64,
+    pub(crate) kernel: KernelKey,
     pub(crate) pin: Pin,
     pub(crate) mapped: Option<MappedFile>,
     pub(crate) path: String,
@@ -140,8 +142,8 @@ impl ProvedEntry {
         let unique = stat_names_the_bytes(&file);
         let overlay = is_on(&file, OVERLAYFS_SUPER_MAGIC)?;
         Ok(Self {
-            file,
             meta: EntryMeta {
+                kernel: KernelKey::of(&file),
                 overlay,
                 pre_copy_up: raw.pre_copy_up,
                 probed_maps_unproven: false,
@@ -187,6 +189,7 @@ impl ProvedEntry {
                 verified_ns,
                 unique,
             },
+            file,
         })
     }
 
@@ -217,6 +220,7 @@ impl ProvedEntry {
                     inode: metadata.ino(),
                 },
                 fd_dev: metadata.dev(),
+                kernel: KernelKey::default(),
                 pin: pin_of(&file).unwrap(),
                 mapped,
                 path: format!("/test/{}", metadata.ino()),

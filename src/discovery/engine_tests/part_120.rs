@@ -18,8 +18,7 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -110,8 +109,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -145,7 +143,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
         1,
         "the retry stages on its pass budget despite exhausted capture credit"
     );
-    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers().into()));
     // The capture budget paid nothing for the recovery: still
     // exhausted, still the same DetailedLegacy allowance.
     assert_eq!(
@@ -200,8 +198,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -233,7 +230,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
         1,
         "the retry stages from the same supported table"
     );
-    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers().into()));
     assert_eq!(
         engine.budget.attempted_io_bytes(),
         attempted_before_retry,
@@ -275,8 +272,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -292,7 +288,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(1, 67_108_865);
     engine.service_learned_files();
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "an over-limit pin settles at once"
     );
     assert!(
@@ -300,7 +296,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
         "an over-limit pin requeues nothing"
     );
     assert!(
-        !engine.learn.learned_pin_retries.contains_key(&stamp.numbers()),
+        !engine.learn.learned_pin_retries.contains_key(&stamp.numbers().into()),
         "an over-limit pin leaves no retry count"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 0);
@@ -356,8 +352,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -380,7 +375,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
         1,
         "the padded pin stages"
     );
-    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers().into()));
     let (answer, consumed) =
         crate::discovery::identity::prearm_pin_test::take_last_overlay_probe_for_test()
             .expect("the padded overlay probe ran");
@@ -433,8 +428,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -465,7 +459,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
         1,
         "the retry stages past the padded proof"
     );
-    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers().into()));
     assert_eq!(
         engine.budget.attempted_io_bytes(),
         attempted_before_retry,
@@ -539,8 +533,7 @@ fn learned_pin_failure_files_after_bounded_retries() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -562,14 +555,14 @@ fn learned_pin_failure_files_after_bounded_retries() {
             engine.publish.counters.object_skips
         );
         assert!(
-            !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+            !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
             "retries settle nothing"
         );
     }
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "exhausted retries settle the candidate"
     );
     let public: Vec<_> = engine
@@ -645,8 +638,7 @@ fn learned_pin_lines_engine() -> (
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             loader_pid: None,
@@ -730,7 +722,7 @@ fn drive_learned_pin_lines(
         engine.service_learned_files();
     }
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "exhausted retries settle the candidate at {verbosity:?}"
     );
     let public: Vec<_> = engine

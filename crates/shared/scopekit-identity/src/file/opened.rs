@@ -124,6 +124,10 @@ impl<F: Deref<Target = File>> OpenedFile<F> {
 /// The `fstatfs` magic of the file system `file` was opened on, as the 32-bit
 /// value of `<linux/magic.h>`.
 pub fn file_system_magic(file: &File) -> std::io::Result<u64> {
+    #[cfg(any(test, feature = "test-hook"))]
+    if fake::is_on_an_overlay(file) {
+        return Ok(OVERLAYFS_SUPER_MAGIC);
+    }
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: `fstatfs` fills the buffer on success; the descriptor is open.
     if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
@@ -272,13 +276,30 @@ pub fn stat_names_the_bytes_metered(file: &File, admit: &mut dyn FnMut() -> bool
     repeating_inode_numbers_metered(file.as_raw_fd(), admit).map(|kind| kind == Ok(None))
 }
 
-/// Lets a test have a file system without unique inode numbers.
+/// Lets a test have a file system without unique inode numbers, or an overlay.
 #[cfg(any(test, feature = "test-hook"))]
 pub mod fake {
-    use std::cell::Cell;
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::path::{Path, PathBuf};
 
     thread_local! {
         static UNIQUE: Cell<Option<bool>> = const { Cell::new(None) };
+        static OVERLAY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// The files below this folder are on an overlay, for this thread.
+    pub fn let_folder_be_an_overlay(folder: &Path) {
+        OVERLAY.set(Some(folder.to_path_buf()));
+    }
+
+    pub(super) fn is_on_an_overlay(file: &File) -> bool {
+        OVERLAY.with_borrow(|folder| {
+            folder.as_ref().is_some_and(|folder| {
+                std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+                    .is_ok_and(|path| path.starts_with(folder))
+            })
+        })
     }
 
     /// Puts the former answer back when it drops.

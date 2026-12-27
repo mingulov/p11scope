@@ -14,8 +14,7 @@ fn learned_pin_failure_files_immediately_at_flush() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -31,7 +30,7 @@ fn learned_pin_failure_files_immediately_at_flush() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.flush_learned_files_at_capture_end();
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "the flush settles a failing pin"
     );
     assert!(
@@ -68,8 +67,7 @@ fn learned_pin_waits_when_the_capture_allowance_is_used_up() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -88,7 +86,7 @@ fn learned_pin_waits_when_the_capture_allowance_is_used_up() {
     let _drain_alive = &tx;
     engine.service_learned_files();
     assert!(
-        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "a used-up allowance settles nothing"
     );
     assert_eq!(engine.learn.pending_learned.len(), 1, "the file waits");
@@ -116,8 +114,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -133,7 +130,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     for index in 0u64..128 {
         let foreign = (u64::MAX - index, u64::MAX - 1000 - index);
         assert_ne!(foreign, stamp.numbers());
-        engine.learn.learned_pin_retries.insert(foreign, 1);
+        engine.learn.learned_pin_retries.insert(foreign.into(), 1);
     }
     assert_eq!(engine.learn.learned_pin_retries.len(), 128);
     engine.set_learned_rx_for_test(rx);
@@ -141,7 +138,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     crate::discovery::identity::prearm_pin_test::inject_file_change_once();
     engine.service_learned_files();
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "a past-cap pin settles at once"
     );
     assert!(
@@ -149,7 +146,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
         "a past-cap pin requeues nothing"
     );
     assert!(
-        !engine.learn.learned_pin_retries.contains_key(&stamp.numbers()),
+        !engine.learn.learned_pin_retries.contains_key(&stamp.numbers().into()),
         "a past-cap pin takes no retry slot"
     );
     assert_eq!(
@@ -188,8 +185,7 @@ fn learned_run_learned_scan_covered_file_still_stages() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: true,
@@ -247,8 +243,7 @@ fn learned_run_learned_retained_covered_file_stages_silently() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: true,
@@ -346,8 +341,7 @@ fn learned_run_learned_prearmed_file_dedupes_by_identity_not_spelling() {
             file,
             stamp,
             display_path: link.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: true,

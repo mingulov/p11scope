@@ -581,7 +581,7 @@ fn learn_owned_proofs_stages_a_scan_proven_file_once() {
     engine
         .learn
         .learned_settled
-        .insert(staged.stamp.numbers(), staged.stamp);
+        .insert(staged.stamp.numbers().into(), staged.stamp);
     engine.learn_owned_proofs(&mut pins, &proofs);
     assert!(
         engine.learn.pending_learned.is_empty(),

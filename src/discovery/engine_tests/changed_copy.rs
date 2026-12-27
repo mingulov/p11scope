@@ -2,6 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 use super::file_read_tables::{full_provider, stopped_at};
 use super::*;
+use crate::discovery::identity::kernel_key::{KernelFile, ask, let_kernel_name_files};
+use p11scope_ebpf_common::MemberFileKey;
+use scopekit_identity::file::opened::fake::let_folder_be_an_overlay;
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// The report shows a changed copy with these words behind its path. A library
 /// that is really named so is a library as any other.
@@ -28,6 +33,205 @@ fn a_library_named_like_a_changed_copy_is_none() {
         assert_eq!(staged.pins.pinned().count(), 1, "one file, one object");
         assert_eq!(staged.inputs.len(), 1);
         assert_eq!(staged.inputs[0].path, library.to_string_lossy());
-        assert!(!staged.inputs[0].changed_copy);
     }
+}
+
+const EXT4: u64 = 0xef53;
+/// The library before the touch and its copy, as the kernel has them below the
+/// overlay.
+const BEFORE: MemberFileKey = MemberFileKey { dev: 0x43, ino: 53 };
+const COPY: MemberFileKey = MemberFileKey { dev: 0x43, ino: 61 };
+
+/// A library in a container. `stat` shows one file before and after the touch;
+/// the kernel says which one was opened.
+struct InAContainer {
+    dir: tempfile::TempDir,
+    library: PathBuf,
+    touched: Rc<Cell<bool>>,
+    _kernel: Box<dyn std::any::Any>,
+    engine: Engine,
+    session: ScriptedSession,
+    io: ScriptedMemberStops,
+    programs: Vec<LazyLoader>,
+}
+
+impl InAContainer {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let library = full_provider(dir.path(), "0x2802", "", "exported");
+        let_folder_be_an_overlay(dir.path());
+        let touched = Rc::new(Cell::new(false));
+        let (now, path) = (touched.clone(), library.clone());
+        let kernel = let_kernel_name_files(move |file| {
+            let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
+            let key = match opened.is_ok_and(|opened| opened == path) {
+                true if now.get() => COPY,
+                true => BEFORE,
+                false => {
+                    let meta = file.metadata().unwrap();
+                    MemberFileKey {
+                        dev: meta.dev(),
+                        ino: meta.ino(),
+                    }
+                }
+            };
+            Some(KernelFile::new(key, EXT4))
+        });
+        let mut engine = member_stop_engine();
+        engine.set_scope_start_ns(Some(1));
+        Self {
+            dir,
+            library,
+            touched,
+            _kernel: Box::new(kernel),
+            engine,
+            session: attaching_session(),
+            io: ScriptedMemberStops::default(),
+            programs: Vec::new(),
+        }
+    }
+
+    /// The container changes the time of the library.
+    fn touch(&self) {
+        let_the_change_time_move();
+        let mode = std::fs::metadata(&self.library).unwrap().permissions();
+        std::fs::set_permissions(&self.library, mode).unwrap();
+        self.touched.set(true);
+    }
+
+    /// Another program loads the library and is stopped there.
+    fn load(&mut self, at: u64) -> u32 {
+        // Each program is its own file: a new one must not replace an older one.
+        let own = self.dir.path().join(self.programs.len().to_string());
+        std::fs::create_dir(&own).unwrap();
+        let mut program = LazyLoader::spawn(&own, &self.library);
+        program.send(b'L');
+        program.wait_for(b"P11SCOPE_LAZY loaded\n");
+        let pid = program.pid();
+        self.programs.push(program);
+        stop_member_for_test(pid);
+        let shown = member_exec_key_for_test(pid, &self.library);
+        self.engine.member_stops.overlay_devs = Some(BTreeSet::from([shown.dev]));
+        let key = if self.touched.get() { COPY } else { BEFORE };
+        let mut row = member_stop_row(pid, &self.library, key);
+        row.hook_ts_ns = at;
+        self.io.rows.insert(pid, row);
+        pid
+    }
+
+    fn pass(&mut self, at: u64) {
+        self.engine
+            .service_member_stops(&mut self.io, &mut self.session, Some(at));
+    }
+
+    /// A scan of a program that has the library opens its path.
+    fn a_scan_brings_what_is_there(&mut self) {
+        let file = std::fs::File::open(&self.library).unwrap();
+        let path = self.library.to_string_lossy().into_owned();
+        let _ = self
+            .engine
+            .stage_learned_file(&file, ask(&file), &path, None, None, None, false);
+        self.engine.service_learned_files();
+        self.engine.apply_learned_staging(&mut self.session);
+    }
+
+    /// The paths under which the library is staged, in the order of the staging.
+    fn staged(&self) -> Vec<String> {
+        let staged = self.engine.inputs.prearm_input.as_ref().unwrap();
+        staged.inputs.iter().map(|it| it.path.clone()).collect()
+    }
+
+    /// Both files have hooks, and nobody was let go without them.
+    fn assert_both_are_hooked(&self) {
+        let path = self.library.to_string_lossy();
+        assert_eq!(
+            self.staged(),
+            [path.to_string(), format!("{path} (changed copy)")]
+        );
+        let plan = &self.engine.publish.plan;
+        let active = plan.slots.iter().filter(|slot| plan.is_active(slot.index));
+        let hooked: BTreeSet<_> = active.map(|slot| slot.object).collect();
+        assert_eq!(hooked.len(), 2);
+        assert!(!self.engine.member_stops_held());
+        let stats = self.engine.member_stop_stats_for_test();
+        assert_eq!(self.engine.member_stop_coverage().1, 0, "{stats:?}");
+    }
+}
+
+/// The touch comes while the first program is still being looked at: what a scan
+/// finds for it is the copy. The next program is stopped there.
+#[test]
+fn a_copy_that_a_scan_brought_is_hooked_for_the_program_that_is_stopped_at_it() {
+    let mut lab = InAContainer::new();
+    lab.load(1);
+    lab.pass(2);
+    assert_eq!(lab.staged().len(), 1);
+    lab.touch();
+    lab.a_scan_brings_what_is_there();
+    lab.load(10);
+    lab.pass(11);
+    lab.pass(12);
+    lab.assert_both_are_hooked();
+}
+
+/// Many programs start together in one container. Their stops are all about one
+/// file, which waits once in the queue of 32 files.
+#[test]
+fn many_programs_that_stop_at_one_copy_do_not_fill_the_queue() {
+    let mut lab = InAContainer::new();
+    lab.load(1);
+    lab.pass(2);
+    lab.touch();
+    for at in 10..50 {
+        lab.load(at);
+    }
+    lab.pass(60);
+    lab.pass(61);
+    lab.assert_both_are_hooked();
+    assert_eq!(lab.engine.learn.learned_cap_skipped, 0);
+    assert!(
+        lab.programs
+            .iter()
+            .all(|it| member_resumed_for_test(it.pid()))
+    );
+}
+
+/// The first program's library waits for its hooks when the container touches it.
+/// A hook goes in by the path, so only the copy can get one from now on. The
+/// report says that calls to the file from before can be missing.
+#[test]
+fn a_file_that_was_changed_before_its_hooks_is_named_and_the_copy_is_hooked() {
+    let mut lab = InAContainer::new();
+    let file = std::fs::File::open(&lab.library).unwrap();
+    let before = ask(&file);
+    assert_eq!(before.map(|it| it.key()), Some(BEFORE));
+    lab.touch();
+    let path = lab.library.to_string_lossy().into_owned();
+    let _ = lab
+        .engine
+        .stage_learned_file(&file, before, &path, None, None, None, false);
+    lab.engine.service_learned_files();
+    lab.engine.apply_learned_staging(&mut lab.session);
+    assert_eq!(lab.staged(), [path]);
+    let staged = lab.engine.inputs.prearm_input.as_ref().unwrap();
+    let kernel = lab
+        .engine
+        .inputs
+        .kernel_file(staged.inputs[0].key, &staged.inputs[0].path);
+    assert_eq!(kernel.map(|it| it.key()), Some(COPY));
+    let first_use = crate::render::LEARNED_FIRST_RUN_REASON;
+    let rows = &lab.engine.publish.counters.object_skips;
+    assert!(rows.iter().any(|row| row.reason == first_use), "{rows:?}");
+}
+
+/// The hook is there but has no answer for a file: nothing is guessed.
+#[test]
+fn a_file_that_the_kernel_does_not_name_is_not_hooked_and_the_report_says_so() {
+    let mut lab = InAContainer::new();
+    let _silent = let_kernel_name_files(|_| None);
+    lab.a_scan_brings_what_is_there();
+    assert!(lab.engine.inputs.prearm_input.is_none());
+    let unnamed = crate::render::LEARNED_UNNAMED_FILE_REASON;
+    let rows = &lab.engine.publish.counters.object_skips;
+    assert!(rows.iter().any(|row| row.reason == unnamed), "{rows:?}");
 }

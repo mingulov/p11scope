@@ -51,8 +51,7 @@ fn learned_staging_refusals_record_the_hold_refusal() {
         file,
         stamp,
         display_path: bogus.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: None,
         loader_unknown_reason: None,
         loader_pid: None,
@@ -68,7 +67,7 @@ fn learned_staging_refusals_record_the_hold_refusal() {
     std::fs::write(&bogus, b"not an ELF provider at all").unwrap();
     let file = std::fs::File::open(&bogus).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    engine.refuse_learned_gone_file(stamp, "libbogus-gone.so");
+    engine.refuse_learned_gone_file(stamp.into(), "libbogus-gone.so");
     assert!(
         engine.hold_refused_for_test(stamp),
         "the replaced-file refusal records the hold refusal"
@@ -85,8 +84,7 @@ fn learned_staging_refusals_record_the_hold_refusal() {
             file,
             stamp,
             display_path: bogus.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: None,
             loader_unknown_reason: None,
             loader_pid: None,
@@ -423,8 +421,7 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: None,
             loader_unknown_reason: Some("test"),
             loader_pid: None,
@@ -545,7 +542,7 @@ fn member_stop_retry_staged_rotation_keeps_stable_object() {
         "the HIT stages nothing yet"
     );
     assert_eq!(
-        engine.learn.learned_pin_retries.get(&identity.numbers()).copied(),
+        engine.learn.learned_pin_retries.get(&identity.numbers().into()).copied(),
         Some(1),
         "the HIT requeues"
     );
@@ -765,8 +762,7 @@ fn member_stop_committed_supersede_refuses_the_hold() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: None,
         loader_unknown_reason: None,
         loader_pid: None,

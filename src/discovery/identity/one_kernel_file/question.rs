@@ -18,6 +18,9 @@ impl Question {
     /// The files, and for each the index of the first one that is the same file;
     /// else the row that it is not known.
     pub(super) fn answer(mut self) -> Result<(Vec<Candidate>, Vec<usize>), Skipped> {
+        if let Some(first) = by_kernel_keys(&self.files) {
+            return Ok((self.files, first));
+        }
         let mut looked_at = 0;
         if self.settled == 0 {
             // A changed file can be looked at, not hooked.
@@ -42,6 +45,23 @@ impl Question {
             Err(why) => Err(no_answer_row(self.path, &why)),
         }
     }
+}
+
+/// The answer where the kernel named every one of the files already.
+fn by_kernel_keys(files: &[Candidate]) -> Option<Vec<usize>> {
+    let keys = files
+        .iter()
+        .map(|it| it.name.kernel.get(it.file()))
+        .collect::<Option<Vec<_>>>()?;
+    let first = |own: &KernelFile| {
+        for (at, other) in keys.iter().enumerate() {
+            if std::ptr::eq(own, other) || own.is_same(other)? {
+                return Some(at);
+            }
+        }
+        None
+    };
+    keys.iter().map(first).collect()
 }
 
 /// Whether the numbers leave it open that two of the files are one. Where the

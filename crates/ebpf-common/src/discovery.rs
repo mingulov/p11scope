@@ -443,6 +443,8 @@ pub struct MemberStopConfig {
 pub struct MemberFileAnswer {
     pub file: MemberFileKey,
     pub vm_start: u64,
+    /// Of the file system that has the file.
+    pub fs_magic: u64,
 }
 
 /// One pending member stop: the file whose mapping requested it, the

@@ -473,20 +473,18 @@ impl PinnedObjects {
         // the same bytes. A program that loaded the library before has the old
         // file, which can also be known as the file below the container. The one
         // that is known has the hooks, so it stays. The copy is an object of its
-        // own when a stopped program proved that it is the one in use now, or
-        // when a scan proved that the known one is the file from before.
+        // own when the kernel named both files.
         let beside = same_key
             .iter()
             .any(|id| self.by_id[id].is_a_copy_beside(&entry));
-        let known_is_before = !entry.pre_copy_up
-            && !self.raw_to_id.contains_key(&entry.raw)
-            && same_key.iter().any(|id| {
-                let known = &self.by_id[id];
-                known.pre_copy_up && known.is_a_copy_beside(&entry)
+        let told_apart = same_key
+            .iter()
+            .all(|id| self.by_id[id].is_told_apart_from(&entry));
+        if beside && !(told_apart && self.can_give_up(&entry.raw)) {
+            skipped.push(Skipped {
+                subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
+                reason: crate::render::SECOND_COPY_REASON.into(),
             });
-        let proven_copy = known_is_before || self.proven_copies.contains(&entry.raw);
-        if beside && !proven_copy {
-            skipped.push(refused_copy_row(&entry));
             return None;
         }
         if !same_key.is_empty() && !beside {
@@ -515,6 +513,13 @@ impl PinnedObjects {
         self.by_id.insert(id, entry);
         self.bump_revision();
         Some(id)
+    }
+
+    /// Whether no object is lost when `raw` leads to another file from now on.
+    fn can_give_up(&self, raw: &RawObjectInstance) -> bool {
+        self.raw_to_id
+            .get(raw)
+            .is_none_or(|id| self.raw_to_id.keys_of(*id).len() > 1)
     }
 
     /// Whether a witness-proven pre-copy-up observation is kept under

@@ -71,6 +71,7 @@ impl Opening<'_> {
 pub(super) fn ordinary_identity_equal(left: &Entry, right: &Entry) -> bool {
     !left.sha256.is_empty()
         && left.sha256 == right.sha256
+        && !left.is_told_apart_from(right)
         && (Opening::from(left).is_same_file(&Opening::from(right)) || left.shares_a_name(right))
 }
 

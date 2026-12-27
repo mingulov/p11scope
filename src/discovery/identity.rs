@@ -48,6 +48,7 @@ use super::handle_table::{
 use super::refresh_queue::RetirementProof;
 pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by, answers_unless};
 use file_proof::{FileProof, STEP_TIME};
+use kernel_key::{FileId, KernelFile, KernelKey, are_apart, ask};
 
 mod file_proof;
 mod file_proofs_identity;
@@ -55,6 +56,7 @@ mod file_proofs_keys;
 mod file_proofs_mounts;
 mod file_proofs_open;
 mod hook_file;
+pub(crate) mod kernel_key;
 mod manifest_pin;
 mod manifest_pin_read;
 mod named_paths;
@@ -306,6 +308,7 @@ impl EntryMeta {
             raw: entry.raw.clone(),
             mapping: entry.mapping,
             fd_dev: entry.fd_dev,
+            kernel: entry.kernel.clone(),
             pin: entry.pin,
             mapped: entry.mapped,
             path: entry.path.clone(),
@@ -514,6 +517,7 @@ impl PinnedObjects {
                 raw: entry.raw.clone(),
                 mapping: entry.mapping,
                 fd_dev: entry.fd_dev,
+                kernel: entry.kernel.clone(),
                 pin: entry.pin,
                 mapped: entry.mapped,
                 path: entry.path.clone(),

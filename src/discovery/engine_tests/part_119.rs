@@ -354,8 +354,7 @@ fn learned_candidate_stages_through_prearm_and_marks_first_run_gap() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -428,8 +427,7 @@ fn learned_candidate_with_loader_pid_stages_through_the_observer_table() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         loader_pid: Some(
@@ -470,8 +468,7 @@ fn learned_candidate_with_dead_loader_pid_stages_through_the_observer_table() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         loader_pid: Some(crate::process::LoaderPid::dead_for_test(u32::MAX)),
@@ -514,8 +511,7 @@ fn learned_terminal_flush_under_an_exhausted_budget_refuses_everything_loudly() 
                 file,
                 stamp,
                 display_path: display.clone(),
-                changed_copy: false,
-                brought_by: None,
+                kernel: None,
                 loader_exe: None,
                 loader_unknown_reason: None,
                 loader_pid: None,
@@ -757,8 +753,7 @@ fn learned_scan_covered_file_stays_unstaged_and_silent() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -809,8 +804,7 @@ fn learned_pin_failure_retries_before_filing() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -831,7 +825,7 @@ fn learned_pin_failure_retries_before_filing() {
         engine.publish.counters.object_skips
     );
     assert!(
-        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "a retried pin settles nothing yet"
     );
     assert!(
@@ -845,7 +839,7 @@ fn learned_pin_failure_retries_before_filing() {
         1,
         "the retry stages once the file settles"
     );
-    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers()));
+    assert!(engine.learn.learned_settled.contains_key(&stamp.numbers().into()));
     let public: Vec<_> = engine
         .publish.counters
         .object_skips

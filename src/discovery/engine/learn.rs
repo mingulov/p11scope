@@ -3,6 +3,7 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+use crate::discovery::identity::kernel_key::FileId;
 use scopekit_identity::Stamp;
 
 mod file_learning;
@@ -45,7 +46,7 @@ owned_state! {
         /// [`Engine::learned_is_settled`]. Bounded: past the cap new numbers
         /// are simply not retained (a re-staged candidate dedupes by pinned
         /// identity instead).
-        learned_settled: BTreeMap<(u64, u64), Stamp>,
+        learned_settled: BTreeMap<FileId, Stamp>,
         /// Learned identities the table deferred at least once and not
         /// yet staged-or-refused, each with the maps key its first prove
         /// filed under: their retries requeue without re-proving while
@@ -53,7 +54,7 @@ owned_state! {
         /// first. Bounded: an identity enters only beside its requeue
         /// into the bounded `pending_learned` (or settles straight out
         /// past the bound) and leaves at settle.
-        learned_waited: BTreeMap<(u64, u64), ObjectKey>,
+        learned_waited: BTreeMap<FileId, ObjectKey>,
         /// Learned pin-failure retries per identity: a file-changed pin
         /// (the file was modified mid-identify) or a used-up pass allowance
         /// requeues for a later tick
@@ -63,7 +64,7 @@ owned_state! {
         /// it files as a persistent loss, and at the end-of-capture flush
         /// it files at once (no later tick exists). Entries leave at
         /// settle.
-        learned_pin_retries: BTreeMap<(u64, u64), u8>,
+        learned_pin_retries: BTreeMap<FileId, u8>,
         /// End-of-capture flush is running: failing learned pins file
         /// immediately instead of requeueing. Set once by the flush;
         /// the engine is discarded after it.
@@ -241,12 +242,12 @@ impl LearnState {
         self.file_searches.retain(|waiting| waiting.key() != key);
     }
 
-    /// `identity` still waits in the staging queue. The queue holds the file
-    /// open, so its numbers are its own.
-    pub(in crate::discovery) fn is_queued(&self, identity: (u64, u64)) -> bool {
+    /// `file` still waits in the staging queue. The queue holds the file open, so
+    /// its numbers are its own.
+    pub(in crate::discovery) fn is_queued(&self, file: &FileId) -> bool {
         self.pending_learned
             .iter()
-            .any(|queued| queued.stamp.numbers() == identity)
+            .any(|queued| queued.id().may_be(file))
     }
 
     /// A proof with this key has been filed.

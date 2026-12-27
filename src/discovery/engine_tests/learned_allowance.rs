@@ -13,11 +13,10 @@ fn a_used_up_allowance_does_not_refuse_a_learned_file_for_good() {
     let file = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
+        kernel: None,
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         run_learned: false,
@@ -25,7 +24,12 @@ fn a_used_up_allowance_does_not_refuse_a_learned_file_for_good() {
         loader_pid: None,
     });
     assert_eq!(engine.learned_staged_files_for_test(), 0);
-    assert!(!engine.learn.learned_settled.contains_key(&stamp.numbers()));
+    assert!(
+        !engine
+            .learn
+            .learned_settled
+            .contains_key(&stamp.numbers().into())
+    );
     assert!(
         engine.publish.counters.object_skips.is_empty(),
         "nothing is lost yet: {:?}",

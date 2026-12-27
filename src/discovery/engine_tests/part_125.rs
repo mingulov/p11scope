@@ -187,8 +187,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         run_learned: false,
@@ -203,7 +202,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         "the candidate is pushed back, not settled"
     );
     assert!(
-        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "a wait never settles"
     );
     assert!(
@@ -219,7 +218,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
         "the retry drains the queue"
     );
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "the retry settles"
     );
     assert_eq!(engine.learned_staged_files_for_test(), 1);
@@ -315,8 +314,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -331,7 +329,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         "the first staging defers under the full table"
     );
     assert!(
-        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "a wait never settles"
     );
     // Another path files the candidate's own file: one filler drops
@@ -373,7 +371,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         "the retry shares the resident row instead of requeueing"
     );
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "the retry settles"
     );
     assert!(
@@ -409,8 +407,7 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
             file,
             stamp,
             display_path: library.to_string_lossy().into_owned(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -454,7 +451,7 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
         "both candidates ride the next drain"
     );
     assert!(
-        !engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "a wait never settles"
     );
     drop(live);
@@ -486,8 +483,7 @@ fn handle_table_learned_same_subject_defers_file_once() {
             file,
             stamp,
             display_path: display.clone(),
-            changed_copy: false,
-            brought_by: None,
+            kernel: None,
             loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
             loader_unknown_reason: None,
             run_learned: false,
@@ -553,8 +549,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
                 file: held,
                 stamp: pending,
                 display_path: path.to_string_lossy().into_owned(),
-                changed_copy: false,
-                brought_by: None,
+                kernel: None,
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,
                 run_learned: false,
@@ -566,8 +561,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
         file,
         stamp,
         display_path: library.to_string_lossy().into_owned(),
-        changed_copy: false,
-        brought_by: None,
+        kernel: None,
         loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
         loader_unknown_reason: None,
         run_learned: false,
@@ -581,7 +575,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
         "the push-back holds the pending bound instead of growing past it"
     );
     assert!(
-        engine.learn.learned_settled.contains_key(&stamp.numbers()),
+        engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
         "the excess settles so later loads drop"
     );
     assert_eq!(
@@ -631,8 +625,7 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
                 file,
                 stamp,
                 display_path: path.to_string_lossy().into_owned(),
-                changed_copy: false,
-                brought_by: None,
+                kernel: None,
                 loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
                 loader_unknown_reason: None,
                 run_learned: false,

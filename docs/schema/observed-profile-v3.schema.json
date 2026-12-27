@@ -694,6 +694,7 @@
                   "a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing",
                   "file learning was unavailable; short-lived first loads of new provider files were not learned",
                   "a provider file was replaced or deleted before staging; it was not learned",
+                  "the kernel did not say which file a learned provider in a container is; it got no hooks, so its calls are missing",
                   "file learning was disabled by the operator; short-lived first loads of new provider files were not learned",
                   "file learning cannot see filesystems outside the observer's mount namespace; provider files opened only there were not learned",
                   "some filesystems were not marked for file learning, or a re-mark pass was still pending or could not start; short-lived first loads of new provider files opened only there were not learned",

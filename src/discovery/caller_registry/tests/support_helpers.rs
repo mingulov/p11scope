@@ -60,6 +60,19 @@ pub(super) fn edge_of<'a>(
     registry.edge(caller, id).expect("edge retained")
 }
 
+impl<Source: ProcessSource> CallerAdapter<Source> {
+    /// [`CallerAdapter::reconcile_detected`] for tests that admit at the pass
+    /// clock.
+    pub(crate) fn reconcile(
+        &mut self,
+        observed: &BTreeSet<u32>,
+        authority_for: &mut dyn FnMut(u32) -> ImageAuthority,
+        now_ns: u64,
+    ) -> Vec<CallerEvent> {
+        self.reconcile_detected(observed, authority_for, now_ns, &mut || Some(now_ns))
+    }
+}
+
 /// Views and states that only tests ask for.
 impl CallerRegistry {
     /// Whether the run-wide image set still holds `cookie`, apart from the

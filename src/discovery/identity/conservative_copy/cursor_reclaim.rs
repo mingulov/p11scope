@@ -258,6 +258,7 @@ impl PinnedConservativeCursor {
     /// Closes one pinned entry's files per credit. An unknown shared/Weak
     /// export owner refuses while retaining the paid original, then resumes
     /// with an actual live source alias or exclusive Arc::get_mut.
+    #[cfg(test)]
     pub(crate) fn reclaim(
         &mut self,
         source: Option<&PinnedObjects>,

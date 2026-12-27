@@ -380,7 +380,7 @@
                 "{policy:?}: an unauthorized zero record is not a stop attempt"
             );
             assert!(coordinator.is_armed(), "{policy:?}: the arm survives");
-            assert!(coordinator.rearming_enabled(), "{policy:?}");
+            assert!(coordinator.rearming_enabled, "{policy:?}");
             assert_eq!(
                 io.applied.len(),
                 1,
@@ -413,7 +413,7 @@
 
         assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
         assert!(!coordinator.is_armed());
-        assert!(coordinator.rearming_enabled());
+        assert!(coordinator.rearming_enabled);
         assert_eq!(
             io.applied.len(),
             2,
@@ -487,7 +487,7 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
@@ -587,7 +587,7 @@
 
     fn assert_partial(coordinator: &PauseCoordinator) {
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
     }
 
     /// A thread whose floored birth is after the last hook attach is no more
@@ -667,7 +667,7 @@
                 PauseCounters::partial(1),
                 "floor {birth_tick} vs attach {attach_ns} must stay partial"
             );
-            assert!(!coordinator.rearming_enabled());
+            assert!(!coordinator.rearming_enabled);
         }
         for (birth_tick, attach_ns) in [
             (101, 100 * tick),
@@ -910,7 +910,7 @@
                 PauseCounters::partial(1),
                 "birth at tick {birth_tick} must stay partial"
             );
-            assert!(!coordinator.rearming_enabled());
+            assert!(!coordinator.rearming_enabled);
         }
     }
 

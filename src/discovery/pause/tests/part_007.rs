@@ -855,7 +855,7 @@
                 PausePolicy::Auto => {
                     result.expect("an auto owner that never confirmed is a partial attempt");
                     assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-                    assert_eq!(coordinator.status(), PauseStatus::Partial);
+                    assert_eq!(coordinator.counters().status(), PauseStatus::Partial);
                 }
                 PausePolicy::Always => {
                     let error = result.expect_err("always never reports an unconfirmed stop");

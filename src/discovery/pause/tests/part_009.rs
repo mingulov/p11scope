@@ -786,7 +786,7 @@
             let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
             coordinator.begin_attempt();
             assert_eq!(
-                coordinator.status(),
+                coordinator.counters().status(),
                 PauseStatus::Sigstop,
                 "open attempt alone"
             );
@@ -798,7 +798,7 @@
                 (1, 0, 1)
             );
             assert!(counters.valid());
-            assert_eq!(coordinator.status(), PauseStatus::Partial, "{policy:?}");
+            assert_eq!(coordinator.counters().status(), PauseStatus::Partial, "{policy:?}");
         }
     }
 
@@ -850,7 +850,7 @@
             },
             "no open attempt means no count moves"
         );
-        assert_eq!(coordinator.status(), PauseStatus::Sigstop);
+        assert_eq!(coordinator.counters().status(), PauseStatus::Sigstop);
         assert_eq!(coordinator.refusal(), Some(PauseRefusal::Refused));
     }
 

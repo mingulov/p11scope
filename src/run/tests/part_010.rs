@@ -496,7 +496,7 @@ fn shutdown_resumes_reports_and_settles_a_child_held_by_an_unserviced_pause() {
                     },
                     "{case}: the stop that never confirmed must be reported as partial"
                 );
-                assert_eq!(coordinator.status(), PauseStatus::Partial, "{case}");
+                assert_eq!(coordinator.counters().status(), PauseStatus::Partial, "{case}");
             } else {
                 let error = cleanup
                     .as_ref()

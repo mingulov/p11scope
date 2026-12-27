@@ -21,7 +21,7 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
-        assert!(coordinator.rearming_enabled());
+        assert!(coordinator.rearming_enabled);
     }
 
     /// The OpenSC shape under load: a newborn worker (born after the last
@@ -523,7 +523,7 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
     }
 
     /// Thread identity is the (tid, start time) pair: an expected tid with a
@@ -540,7 +540,7 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
     }
 
     /// A reused tid keeps today's partial whatever its start time: even a
@@ -557,7 +557,7 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
     }
 
     /// The start-time reader reports `/proc` field 22 and orders a real birth:

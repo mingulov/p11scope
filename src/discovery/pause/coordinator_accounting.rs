@@ -140,21 +140,6 @@ impl PauseCoordinator {
         })
     }
 
-    #[allow(dead_code)] // Introspection accessor; exercised only by the pause tests.
-    pub(crate) fn status(&self) -> PauseStatus {
-        self.counters.status()
-    }
-
-    #[allow(dead_code)] // Introspection accessor; exercised only by the pause tests.
-    pub(crate) fn rearming_enabled(&self) -> bool {
-        self.rearming_enabled
-    }
-
-    #[allow(dead_code)] // Introspection accessor; exercised only by the pause tests.
-    pub(crate) fn generation(&self) -> u64 {
-        self.generation
-    }
-
     pub(super) fn begin_attempt(&mut self) {
         if !self.attempt_open {
             self.pending_diagnostic = None;

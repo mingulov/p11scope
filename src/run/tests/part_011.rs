@@ -509,7 +509,7 @@ fn auto_preflight_failure_degrades_to_one_partial_attempt() {
         },
         "the degrade counts one partial attempt"
     );
-    assert_eq!(degraded.status(), PauseStatus::Partial);
+    assert_eq!(degraded.counters().status(), PauseStatus::Partial);
     let signals = SignalState::new();
     let mut held = HeldPause::default();
     let mut io = HeldPauseIo {

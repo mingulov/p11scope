@@ -1,94 +1,12 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! One real admission validator over ordinary or privately staged storage.
+//! One real admission validator.
 
 use super::*;
 use crate::discovery::caller_registry::CallerAdapter;
 
 #[path = "promotion/capacity.rs"]
 mod capacity;
-
-/// This is only the storage used by the existing consume algorithm. Neither
-/// implementation can substitute a different owner/scope/provider validator.
-trait AdmissionStorage {
-    fn binding(&self, caller: CallerId) -> Option<&SemanticCallerBinding>;
-    /// A binding for one of its steps, with the revision the step raises.
-    fn binding_and_revision(
-        &mut self,
-        caller: CallerId,
-    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)>;
-    fn binding_count(&self) -> usize;
-    fn binding_limit(&self) -> usize;
-    fn provider_count(&self) -> usize;
-    fn provider_limit(&self) -> usize;
-    fn history(&self, caller: CallerId) -> Option<&SemanticAdmissionHistory>;
-    fn history_mut(&mut self, caller: CallerId) -> Option<&mut SemanticAdmissionHistory>;
-    fn history_count(&self) -> usize;
-    fn insert_history(&mut self, caller: CallerId, history: SemanticAdmissionHistory);
-    fn insert_binding(
-        &mut self,
-        binding: SemanticCallerBinding,
-    ) -> Result<(), SemanticBindingRefusal>;
-    fn take_successor(&mut self, caller: CallerId) -> Option<PublishedSemanticSuccessor>;
-    fn insert_refused_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor);
-    /// Put a taken handoff back as it was: the next scan may use it.
-    fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor);
-}
-
-impl AdmissionStorage for SemanticBindingSet {
-    fn binding(&self, caller: CallerId) -> Option<&SemanticCallerBinding> {
-        self.get(caller)
-    }
-    fn binding_and_revision(
-        &mut self,
-        caller: CallerId,
-    ) -> Option<(&mut SemanticCallerBinding, &mut AbsenceRevision)> {
-        SemanticBindingSet::binding_and_revision(self, caller)
-    }
-    fn binding_count(&self) -> usize {
-        self.len()
-    }
-    fn binding_limit(&self) -> usize {
-        self.limit
-    }
-    fn provider_count(&self) -> usize {
-        SemanticBindingSet::provider_count(self)
-    }
-    fn provider_limit(&self) -> usize {
-        self.provider_limit
-    }
-    fn history(&self, caller: CallerId) -> Option<&SemanticAdmissionHistory> {
-        self.admission_images.get(&caller)
-    }
-    fn history_mut(&mut self, caller: CallerId) -> Option<&mut SemanticAdmissionHistory> {
-        self.admission_images.get_mut(&caller)
-    }
-    fn history_count(&self) -> usize {
-        self.admission_images.len()
-    }
-    fn insert_history(&mut self, caller: CallerId, history: SemanticAdmissionHistory) {
-        self.admission_images.insert(caller, history);
-    }
-    fn insert_binding(
-        &mut self,
-        binding: SemanticCallerBinding,
-    ) -> Result<(), SemanticBindingRefusal> {
-        self.insert(binding)
-    }
-    fn take_successor(&mut self, caller: CallerId) -> Option<PublishedSemanticSuccessor> {
-        self.successors.remove(&caller)
-    }
-    fn insert_refused_successor(
-        &mut self,
-        caller: CallerId,
-        successor: PublishedSemanticSuccessor,
-    ) {
-        self.refused_successors.insert(caller, successor);
-    }
-    fn return_successor(&mut self, caller: CallerId, successor: PublishedSemanticSuccessor) {
-        self.successors.insert(caller, successor);
-    }
-}
 
 /// Resource reservation only: it grants no admission or activation authority.
 /// Acquired before owner preparation so a provider-copy refusal still has paid
@@ -246,24 +164,10 @@ pub(super) fn consume<Source: ProcessSource>(
     provider: Result<SemanticProviderTarget, SemanticRefusal>,
     permit: Option<crate::inspect_system::inventory_cgroup::CgroupAdmissionPermit<'_>>,
 ) -> Result<(), SemanticBindingRefusal> {
-    consume_in_storage(
-        adapter, registry, storage, candidate, receipt, provider, permit,
-    )
-}
-
-fn consume_in_storage<Source: ProcessSource>(
-    adapter: &CallerAdapter<Source>,
-    registry: &CallerRegistry,
-    storage: &mut impl AdmissionStorage,
-    candidate: SemanticAdmissionCandidate,
-    receipt: &crate::semantic_capture::CurrentPartitionReceipt,
-    provider: Result<SemanticProviderTarget, SemanticRefusal>,
-    permit: Option<crate::inspect_system::inventory_cgroup::CgroupAdmissionPermit<'_>>,
-) -> Result<(), SemanticBindingRefusal> {
     let caller = candidate.caller;
     // The accepted H0 scan consumes the published handoff even when the
     // provider or final scope proof refuses positive admission below.
-    let bridge = storage.take_successor(caller);
+    let bridge = storage.successors.remove(&caller);
     let mut another_program = false;
     let result = (|| {
         use SemanticBindingRefusal as Refusal;
@@ -293,7 +197,7 @@ fn consume_in_storage<Source: ProcessSource>(
             return Err(Refusal::ImageUnproven(UnboundReason::ExecAmbiguous));
         }
         let observed = (receipt.domain(), receipt.image());
-        if let Some(previous) = storage.history(caller) {
+        if let Some(previous) = storage.admission_images.get(&caller) {
             if (previous.domain, previous.image) != observed
                 || previous.incarnation != candidate.incarnation
                 || previous.generation != candidate.generation
@@ -313,10 +217,10 @@ fn consume_in_storage<Source: ProcessSource>(
                 another_program = true;
                 return Err(Refusal::ImageUnproven(UnboundReason::ExecAmbiguous));
             }
-            if storage.history_count() >= storage.binding_limit() {
+            if storage.admission_images.len() >= storage.limit {
                 return Err(Refusal::Capacity);
             }
-            storage.insert_history(
+            storage.admission_images.insert(
                 caller,
                 SemanticAdmissionHistory {
                     domain: observed.0,
@@ -343,8 +247,8 @@ fn consume_in_storage<Source: ProcessSource>(
                 if image != receipt.image()
                     // The call may be older than the loss of the scope, which
                     // the history alone knows of a caller not bound yet.
-                    || (storage.history(caller)).is_some_and(|known| known.initial_scope_cut)
-                    || (storage.binding(caller)).is_some_and(|known| !known.scope_current()) =>
+                    || (storage.admission_images.get(&caller)).is_some_and(|known| known.initial_scope_cut)
+                    || (storage.get(caller)).is_some_and(|known| !known.scope_current()) =>
             {
                 false
             }
@@ -366,11 +270,10 @@ fn consume_in_storage<Source: ProcessSource>(
             // final-scope refusal must fence that association before old
             // unread returns can meet a later fresh coverage receipt.
             // A call that proves nothing is no such loss.
-            if matches!(candidate.scope, AdmissionScope::Cgroup)
-                && storage.binding(caller).is_none()
-            {
+            if matches!(candidate.scope, AdmissionScope::Cgroup) && storage.get(caller).is_none() {
                 let history = storage
-                    .history_mut(caller)
+                    .admission_images
+                    .get_mut(&caller)
                     .expect("the accepted owner scan was recorded above");
                 if !history.initial_scope_cut {
                     history.pending_gap = Some(PhysicalSemanticGap::adjudicated(
@@ -395,7 +298,7 @@ fn consume_in_storage<Source: ProcessSource>(
         {
             return Err(Refusal::NoLiveCaller);
         }
-        if let Some(existing) = storage.binding(caller) {
+        if let Some(existing) = storage.get(caller) {
             if existing.domain != receipt.domain() {
                 return Err(Refusal::DomainConflict);
             }
@@ -419,18 +322,19 @@ fn consume_in_storage<Source: ProcessSource>(
         // must mint its own cut instead of reusing the old episode latch.
         if candidate.scope.is_cgroup() {
             storage
-                .history_mut(caller)
+                .admission_images
+                .get_mut(&caller)
                 .expect("the scope proof retained its accepted owner scan")
                 .initial_scope_cut = false;
         }
         let provider = provider.map_err(Refusal::OwnerRefused)?;
-        let exact_reproof = storage.binding(caller).is_some_and(|binding| {
+        let exact_reproof = storage.get(caller).is_some_and(|binding| {
             binding
                 .providers
                 .iter()
                 .any(|old| old.same_association(&provider))
         });
-        if !exact_reproof && storage.provider_count() >= storage.provider_limit() {
+        if !exact_reproof && storage.provider_count() >= storage.provider_limit {
             return Err(Refusal::Capacity);
         }
         if let Some((existing, revision)) = storage.binding_and_revision(caller) {
@@ -441,12 +345,12 @@ fn consume_in_storage<Source: ProcessSource>(
             existing.restore_scope(revision);
             return Ok(());
         }
-        if storage.binding_count() >= storage.binding_limit() {
+        if storage.len() >= storage.limit {
             return Err(Refusal::Capacity);
         }
         let mut providers = SemanticProviderAssociations::new();
         providers.insert(provider, registry)?;
-        storage.insert_binding(SemanticCallerBinding::proven(
+        storage.insert(SemanticCallerBinding::proven(
             caller,
             receipt.domain(),
             receipt.image(),
@@ -456,15 +360,15 @@ fn consume_in_storage<Source: ProcessSource>(
     })();
     if let Err(reason) = result
         && let Some(mut bridge) = bridge
-        && storage.history(caller).is_none()
+        && !storage.admission_images.contains_key(&caller)
     {
         if another_program {
             // This says nothing against the pin. The next scan, or the next
             // caller of the process, goes on from the same handoff.
-            storage.return_successor(caller, bridge);
+            storage.successors.insert(caller, bridge);
         } else {
             bridge.custody.refuse(reason);
-            storage.insert_refused_successor(caller, bridge);
+            storage.refused_successors.insert(caller, bridge);
         }
     }
     result

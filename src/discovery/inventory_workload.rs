@@ -296,10 +296,11 @@ impl Harness {
         let observed: BTreeSet<u32> = (0..spec.callers)
             .map(|index| spec.first_pid + index as u32)
             .collect();
-        let mut adapter_events = self.coordinator.adapter_mut().reconcile(
+        let mut adapter_events = self.coordinator.adapter_mut().reconcile_detected(
             &observed,
             &mut |_| ImageAuthority::ScanPinned,
             self.now_ns,
+            &mut || Some(self.now_ns),
         );
         // Bind staged retirements and gap admission failures exactly as
         // a scanned pass would.
@@ -352,10 +353,11 @@ impl Harness {
                 self.source
                     .spawn(*pid, 1000 + (generation * spec.pids) as u64);
             }
-            let mut batch = self.coordinator.adapter_mut().reconcile(
+            let mut batch = self.coordinator.adapter_mut().reconcile_detected(
                 &observed,
                 &mut |_| ImageAuthority::ScanPinned,
                 self.now_ns,
+                &mut || Some(self.now_ns),
             );
             admitted += batch
                 .iter()
@@ -386,10 +388,11 @@ impl Harness {
             for pid in &observed {
                 self.source.kill(*pid);
             }
-            let batch = self.coordinator.adapter_mut().reconcile(
+            let batch = self.coordinator.adapter_mut().reconcile_detected(
                 &BTreeSet::new(),
                 &mut |_| ImageAuthority::ScanPinned,
                 self.now_ns,
+                &mut || Some(self.now_ns),
             );
             self.coordinator.apply_reconcile_events(&batch, self.now_ns);
             events.extend(batch);

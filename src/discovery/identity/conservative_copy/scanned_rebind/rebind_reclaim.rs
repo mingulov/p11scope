@@ -7,6 +7,7 @@ use super::*;
 impl ScannedRebindCursor {
     /// Reclamation, not graph/semantic completion. Also gives the pins
     /// cursor its loaned output back.
+    #[cfg(test)]
     pub(crate) fn reclaim(
         &mut self,
         mut pins: Option<&mut PinnedConservativeCursor>,
@@ -115,6 +116,7 @@ impl ScannedRebindCursor {
         drop(leases);
     }
 
+    #[cfg(test)]
     pub(in crate::discovery::identity::conservative_copy) fn release_loan(
         &self,
         pins: Option<&mut PinnedConservativeCursor>,

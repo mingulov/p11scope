@@ -37,7 +37,7 @@
         coordinator.successors_left = 0;
 
         assert!(coordinator.is_armed());
-        assert!(coordinator.rearming_enabled());
+        assert!(coordinator.rearming_enabled);
         assert!(coordinator.key_issued);
         assert_eq!(io.events, ["arm", "read"]);
         assert_eq!(io.arm_failed_notes, 0);

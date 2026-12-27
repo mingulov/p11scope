@@ -63,7 +63,7 @@
             coordinator.service(&mut io).unwrap();
 
             assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-            assert!(!coordinator.rearming_enabled());
+            assert!(!coordinator.rearming_enabled);
             assert_eq!(
                 io.events.iter().filter(|event| **event == "resume").count(),
                 1
@@ -186,7 +186,7 @@
             io.events.iter().filter(|event| **event == "resume").count(),
             1
         );
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
     }
 
     #[test]
@@ -221,7 +221,7 @@
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
@@ -752,7 +752,7 @@
         coordinator.arm_for_test();
         coordinator.service(&mut late).unwrap();
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert_eq!(coordinator.status(), PauseStatus::Partial);
+        assert_eq!(coordinator.counters().status(), PauseStatus::Partial);
         assert_eq!(
             late.events
                 .iter()

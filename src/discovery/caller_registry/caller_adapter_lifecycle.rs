@@ -319,26 +319,15 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
     /// pids. Every transition is an event; failures to admit are events,
     /// never silent. `authority_for` resolves the image authority per pid,
     /// so one pass can mix native-exact and scan-pinned incarnations.
-    #[cfg_attr(not(test), allow(dead_code))] // Reached only by tests today.
-    pub(crate) fn reconcile(
-        &mut self,
-        observed: &BTreeSet<u32>,
-        authority_for: &mut dyn FnMut(u32) -> ImageAuthority,
-        now_ns: u64,
-    ) -> Vec<CallerEvent> {
-        self.reconcile_detected(observed, authority_for, now_ns, &mut || Some(now_ns))
-    }
-
-    /// Reconcile with a per-incarnation admission detection clock:
+    ///
     /// `now_ns` is the pass clock for scan-window stamps
     /// (`first_seen_ns` and retirement/last-seen), while `detected` is
-    /// sampled once per admitted incarnation, after its
-    /// generation/liveness/executable/reuse validation — the boundary
-    /// stale native records order against (`admitted_ns`). The
-    /// production scan path passes the monotonic clock; callers that
-    /// admit at the pass clock use [`Self::reconcile`]. On clock-read
-    /// failure the incarnation stamps zero with the failure flag set,
-    /// never a silent pass-start stamp.
+    /// the admission detection clock, sampled once per admitted
+    /// incarnation, after its generation/liveness/executable/reuse
+    /// validation — the boundary stale native records order against
+    /// (`admitted_ns`). The production scan path passes the monotonic
+    /// clock. On clock-read failure the incarnation stamps zero with the
+    /// failure flag set, never a silent pass-start stamp.
     pub(crate) fn reconcile_detected(
         &mut self,
         observed: &BTreeSet<u32>,

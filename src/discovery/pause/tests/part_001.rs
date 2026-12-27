@@ -598,7 +598,7 @@
         assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Disabled);
         assert!(io.events.is_empty());
         assert_eq!(coordinator.counters(), PauseCounters::default());
-        assert_eq!(coordinator.status(), PauseStatus::None);
+        assert_eq!(coordinator.counters().status(), PauseStatus::None);
     }
 
     /// F-T4-2: the run loop asks `stop_pending` on every tick between frames,
@@ -667,7 +667,7 @@
             .expect("the retained real pidfd must authorize preflight");
 
         assert_eq!(coordinator.pid, child.pid());
-        assert_eq!(coordinator.generation(), child.generation().get());
+        assert_eq!(coordinator.generation, child.generation().get());
         assert_eq!(
             coordinator.expected_tasks,
             [(child.pid(), b'S')].into_iter().collect()
@@ -709,9 +709,9 @@
 
         assert_eq!(coordinator.policy, PausePolicy::Auto);
         assert_eq!(coordinator.pid, 41);
-        assert_eq!(coordinator.generation(), 9);
+        assert_eq!(coordinator.generation, 9);
         assert!(!coordinator.is_armed());
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
         assert_eq!(
             coordinator.counters(),
             PauseCounters {
@@ -722,7 +722,7 @@
             }
         );
         assert!(coordinator.counters().valid());
-        assert_eq!(coordinator.status(), PauseStatus::Partial);
+        assert_eq!(coordinator.counters().status(), PauseStatus::Partial);
         assert!(coordinator.pause_hold().is_none());
 
         assert_eq!(
@@ -775,7 +775,7 @@
 
         assert_eq!(coordinator.counters().attempts, 1);
         assert_eq!(coordinator.counters().confirmed, 1);
-        assert_eq!(coordinator.status(), PauseStatus::Sigstop);
+        assert_eq!(coordinator.counters().status(), PauseStatus::Sigstop);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1

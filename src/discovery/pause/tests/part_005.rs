@@ -195,7 +195,7 @@
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert!(!io.events.contains(&"resume"));
         assert!(!coordinator.is_armed());
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
         assert!(!coordinator.may_be_stopped);
         assert!(!coordinator.epoch.authorization_consumed);
     }
@@ -306,7 +306,7 @@
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
         assert!(
-            coordinator.rearming_enabled(),
+            coordinator.rearming_enabled,
             "an incomplete cycle must not retire the pause chain"
         );
         io.fallback_now = 15;
@@ -328,7 +328,7 @@
                 unavailable: 0,
             }
         );
-        assert_eq!(coordinator.status(), PauseStatus::Partial);
+        assert_eq!(coordinator.counters().status(), PauseStatus::Partial);
     }
 
     /// Consecutive engine-incomplete cycles must retire with a counted
@@ -345,7 +345,7 @@
         coordinator.service(&mut io).unwrap();
         assert_eq!(coordinator.counters().partial, 1);
         assert!(
-            coordinator.rearming_enabled(),
+            coordinator.rearming_enabled,
             "the first incomplete re-arms"
         );
 
@@ -370,7 +370,7 @@
         }
 
         assert!(
-            !coordinator.rearming_enabled(),
+            !coordinator.rearming_enabled,
             "the fourth consecutive incomplete retires the chain"
         );
         assert_eq!(
@@ -422,7 +422,7 @@
             .unwrap();
 
         assert!(
-            !coordinator.rearming_enabled(),
+            !coordinator.rearming_enabled,
             "a different non-lifecycle cause must not re-arm"
         );
         assert_eq!(coordinator.counters().partial, 1);
@@ -446,7 +446,7 @@
             .unwrap_err();
 
         assert!(error.required());
-        assert!(!coordinator.rearming_enabled(), "Always must not re-arm");
+        assert!(!coordinator.rearming_enabled, "Always must not re-arm");
     }
 
     /// Lifecycle failures never re-arm, even with a typed
@@ -462,7 +462,7 @@
             .unwrap_err();
 
         assert!(
-            !coordinator.rearming_enabled(),
+            !coordinator.rearming_enabled,
             "a lifecycle failure must not re-arm"
         );
     }
@@ -541,7 +541,7 @@
         );
         assert_eq!(io.authorization, None);
         assert!(!coordinator.is_armed());
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
     }
 
     #[test]
@@ -832,7 +832,7 @@
         assert!(!error.lifecycle(), "the capture goes on: {error}");
         assert!(io.resumed && !io.child_stopped);
         assert_eq!(io.authorization, None);
-        assert!(!coordinator.is_armed() && !coordinator.rearming_enabled());
+        assert!(!coordinator.is_armed() && !coordinator.rearming_enabled);
         assert_eq!(coordinator.counters().partial, 1);
         // Later frames leave discovery to the ordinary cadence.
         for _ in 0..3 {

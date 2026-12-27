@@ -771,7 +771,7 @@
         assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Disabled);
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!coordinator.rearming_enabled());
+        assert!(!coordinator.rearming_enabled);
         assert!(!coordinator.is_armed());
         assert_eq!(coordinator.pending_diagnostic, None);
     }

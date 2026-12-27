@@ -77,6 +77,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A library that is overwritten while p11scope reads it no longer gets a hook
+  at a wrong address. It is read again, and the report says so when the file
+  never holds still. The needed libraries of a very large file with an odd
+  dynamic segment are found too.
 - `--key-operations`: a program that calls `C_Finalize` and then `C_Initialize`
   again keeps its key rows. Keys used after the restart have rows of their own,
   also under an old handle number; before, their uses were lost or shown

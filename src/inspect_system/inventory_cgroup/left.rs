@@ -15,6 +15,8 @@ pub(super) struct Left {
     /// They run on, but are not listed where they were. That can be in
     /// another part of the watched cgroup, where a later pass finds them.
     moved: BTreeSet<u32>,
+    /// They run on, but as another program than the one that was pinned.
+    replaced: BTreeSet<u32>,
     /// Groups that were removed while the walk read them.
     groups: usize,
 }
@@ -24,6 +26,7 @@ pub(super) struct Left {
 pub(crate) struct LeftCounts {
     pub(crate) ended: usize,
     pub(crate) moved: usize,
+    pub(crate) replaced: usize,
     pub(crate) groups: usize,
 }
 
@@ -43,6 +46,30 @@ impl Left {
             self.ended.insert(view.pid());
         }
         ended
+    }
+
+    /// Whether nothing the pass read of the pinned member holds any more: it
+    /// has ended, or it runs another program since (exec).
+    pub(super) fn is_out(&mut self, member: &MemberTransaction) -> bool {
+        self.ended(member) || self.replaced(member)
+    }
+
+    fn replaced(&mut self, member: &MemberTransaction) -> bool {
+        let pid = member.original.pid();
+        let (exe, places) = (&member.generation.exe, member.places);
+        // The file says it, or for one that starts itself again the places.
+        // What cannot be read says nothing.
+        let replaced = exe
+            .as_ref()
+            .zip(read_exe_identity(pid).as_ref())
+            .is_some_and(|(old, now)| old != now)
+            || (places.zip(program_places(pid))).is_some_and(|(old, now)| old != now);
+        // Asked last: what was read above is of this process.
+        let replaced = replaced && member.original.still_the_same();
+        if replaced {
+            self.replaced.insert(pid);
+        }
+        replaced
     }
 
     /// The same for a member that could not be pinned.
@@ -83,7 +110,9 @@ impl Left {
     }
 
     pub(super) fn contains(&self, pid: u32) -> bool {
-        self.ended.contains(&pid) || self.moved.contains(&pid)
+        [&self.ended, &self.moved, &self.replaced]
+            .iter()
+            .any(|kind| kind.contains(&pid))
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -94,9 +123,22 @@ impl Left {
         LeftCounts {
             ended: self.ended.len(),
             moved: self.moved.len(),
+            replaced: self.replaced.len(),
             groups: self.groups,
         }
     }
+}
+
+/// Where the program of a process is in memory: start and end of its code and
+/// start of its stack. Not known when the kernel hides them or the memory is
+/// not filled in. A program can change the places of its arguments itself, so
+/// those say nothing.
+pub(super) fn program_places(pid: u32) -> Option<[u64; 3]> {
+    let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")).ok()?;
+    let [code, code_end, stack, ..] = scopekit_procfs::stat::parse_stat(stat.as_bytes())
+        .ok()?
+        .program_places?;
+    (code > 1 && code_end > 1 && stack != 0).then_some([code, code_end, stack])
 }
 
 /// Whether the process that had this number, started at `start` if that is

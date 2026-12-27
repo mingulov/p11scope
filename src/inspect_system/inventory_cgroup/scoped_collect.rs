@@ -91,7 +91,7 @@ pub(crate) fn collect_with(
     let mut left = left::Left::default();
     left.groups(candidates.removed);
     for (index, (pid, locator)) in candidates.candidates.into_iter().enumerate() {
-        if !work.charge(6) {
+        if !work.charge(7) {
             break;
         }
         #[allow(clippy::disallowed_methods)] // An inspection holds no view table.
@@ -105,6 +105,7 @@ pub(crate) fn collect_with(
                 let member = MemberTransaction {
                     original: Arc::new(view),
                     generation,
+                    places: left::program_places(pid),
                 };
                 if member.generation.start_time.is_some()
                     && member.generation.exe.is_some()
@@ -112,7 +113,7 @@ pub(crate) fn collect_with(
                 {
                     requests.insert(pid, locator);
                     pinned.insert(pid, member);
-                } else if !left.ended(&member) && outcome == ScopedCollectionOutcome::Complete {
+                } else if !left.is_out(&member) && outcome == ScopedCollectionOutcome::Complete {
                     outcome = ScopedCollectionOutcome::Incomplete(
                         ScopedCollectionGap::ProcessUnavailable,
                     );
@@ -187,7 +188,7 @@ pub(crate) fn collect_with(
             sweep_unavailable.extend(unavailable);
             if skip.is_some()
                 && outcome == ScopedCollectionOutcome::Complete
-                && !left.ended(&pinned[&pid])
+                && !left.is_out(&pinned[&pid])
             {
                 outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::ScanIncomplete);
             }
@@ -349,7 +350,7 @@ pub(crate) fn collect_with(
             || (member.gaps.iter()).any(|gap| member_gap_truncates_transaction(&gap.reason));
         let same = member.status.attributable()
             && member.generation.as_ref() == Some(&original.generation);
-        if (cut || !same) && left.ended(original) {
+        if (cut || !same) && left.is_out(original) {
             continue;
         }
         if cut && outcome == ScopedCollectionOutcome::Complete {
@@ -366,7 +367,7 @@ pub(crate) fn collect_with(
             (collection.sweep_unavailable.iter()).filter(|pid| !collection.selected.contains(pid));
         let mut lost = unread.chain(attributed.attribution.member_losses.keys());
         if outcome == ScopedCollectionOutcome::Complete
-            && (lost.any(|pid| !left.ended(&pinned[pid]))
+            && (lost.any(|pid| !left.is_out(&pinned[pid]))
                 || !attributed.changed.is_empty()
                 || !attributed.refused.is_empty())
         {

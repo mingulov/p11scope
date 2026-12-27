@@ -234,3 +234,133 @@ fn a_group_removed_during_the_walk_does_not_fail_the_pass() {
     }
     assert!(met >= 3, "only {met} walks met the removal");
 }
+
+/// A shell that becomes another program, or itself anew, when it is told to.
+struct Changes {
+    shell: std::process::Child,
+    was: Option<[u64; 3]>,
+}
+
+impl Changes {
+    fn into(program: &str) -> Self {
+        let mut shell = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("echo; read go; exec {program}")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It runs its script, so its own exec is over.
+        let mut ready = [0];
+        std::io::Read::read_exact(shell.stdout.as_mut().unwrap(), &mut ready).unwrap();
+        let was = left::program_places(shell.id());
+        assert!(was.is_some());
+        Self { shell, was }
+    }
+
+    fn change(&mut self) {
+        std::io::Write::write_all(self.shell.stdin.as_mut().unwrap(), b"\n").unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            let now = left::program_places(self.shell.id());
+            if now.is_some() && now != self.was {
+                break;
+            }
+            assert!(started.elapsed().as_secs() < 30);
+            std::thread::yield_now();
+        }
+    }
+}
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        let _ = self.shell.kill();
+        let _ = self.shell.wait();
+    }
+}
+
+/// The second of two programs becomes another one at every step of a pass.
+/// Only what the pass read of it is void.
+#[test]
+fn a_member_that_replaces_itself_costs_only_itself() {
+    use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
+    const GAP: &str = "memory scan refused: mapping changed during acquisition";
+    let mut met = 0;
+    for step in [
+        Some(CollectionStage::Traversed),
+        Some(CollectionStage::Begin),
+        Some(CollectionStage::DeepScan),
+        Some(CollectionStage::Confirm),
+        Some(CollectionStage::Prepared),
+        None,
+    ] {
+        // The same file again shows only in a scan that broke off.
+        for (program, broken_scan) in [("sleep 300", false), ("/bin/sh -c 'read go'", true)] {
+            if broken_scan && step != Some(CollectionStage::Begin) {
+                continue;
+            }
+            let at = format!("{program} at {step:?}");
+            let stays = OwnedStoppedChild::new();
+            let mut other = Changes::into(program);
+            let (stays_pid, other_pid) = (stays.id(), other.shell.id());
+            let (fixture, root) = fixture(stays_pid);
+            let listed = format!("{stays_pid}\n{other_pid}\n");
+            std::fs::write(fixture.path().join("cgroup.procs"), listed).unwrap();
+            let mut request = request(root);
+            if broken_scan {
+                request.scripted_member_gaps = vec![GAP.into()];
+                request.scripted_member_gaps_only = Some(other_pid);
+            }
+            let mut changed = false;
+            let mut collection = collect_with(
+                request,
+                &[],
+                &HookRegistry::default(),
+                policy(),
+                &mut |now| {
+                    if Some(now) == step && !std::mem::replace(&mut changed, true) {
+                        other.change();
+                    }
+                },
+            );
+            if step.is_none() {
+                other.change();
+            }
+            let mut prepared = BTreeSet::new();
+            for pid in collection.eligible.clone() {
+                match collection.preparation(pid) {
+                    Some(preparation) if preparation.check() => {
+                        prepared.insert(pid);
+                    }
+                    _ => collection.preparation_failed(pid),
+                }
+            }
+            collection.sample_end(&prepared);
+            assert!(collection.proves_its_share(), "{at}");
+            assert!(collection.permit(stays_pid).is_some(), "{at}");
+            // Changed before it was pinned, it is simply the new program.
+            let replaced = usize::from(step != Some(CollectionStage::Traversed));
+            let expected = LeftCounts { replaced, ..Default::default() };
+            assert_eq!(collection.left(), expected, "{at}");
+            let waits = collection.waiting().any(|(pid, _)| pid == other_pid);
+            let permitted = collection.permit(other_pid).is_some();
+            assert_eq!((permitted, waits), (replaced == 0, false), "{at}");
+            met += replaced;
+        }
+    }
+    assert_eq!(met, 6);
+}
+
+/// A scan that broke off for another reason still fails the pass.
+#[test]
+fn a_broken_scan_of_an_unchanged_program_is_no_exec() {
+    let other = Changes::into("sleep 300");
+    let pid = other.shell.id();
+    let (_fixture, root) = fixture(pid);
+    let mut request = request(root);
+    request.scripted_member_gaps =
+        vec!["memory scan refused: mapping changed during acquisition".into()];
+    let mut collection = collect(request, &[], &HookRegistry::default(), policy());
+    sampled(&mut collection, pid);
+    assert_eq!(collection.left(), LeftCounts::default());
+    assert!(!collection.proves_its_share());
+}

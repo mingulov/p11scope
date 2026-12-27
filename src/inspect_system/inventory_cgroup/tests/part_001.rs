@@ -574,9 +574,10 @@ fn an_exec_changes_image_under_the_same_original_process_pin() {
     );
     sampled(&mut collection, pid);
     assert!(collection.permit(pid).is_none());
+    assert_eq!(collection.left().replaced, 1);
     assert_eq!(
         collection.outcome(),
-        ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::GenerationChanged)
+        ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft)
     );
 }
 

@@ -294,6 +294,8 @@ impl SharedCollectionWork {
 struct MemberTransaction {
     original: Arc<ProcessView>,
     generation: MemberGeneration,
+    /// Where its program was in memory when it was pinned.
+    places: Option<[u64; 3]>,
 }
 /// Pin preparation can read identity, but cannot mint an ID or authorize it.
 pub(crate) struct CgroupPreparation<'a> {
@@ -556,7 +558,7 @@ impl CgroupCollection {
         }
     }
     pub(crate) fn preparation_failed(&mut self, pid: u32) {
-        if (self.originals.get(&pid)).is_some_and(|member| self.left.ended(member)) {
+        if (self.originals.get(&pid)).is_some_and(|member| self.left.is_out(member)) {
             return self.note_left();
         }
         self.note(ScopedCollectionOutcome::Incomplete(
@@ -603,7 +605,7 @@ impl CgroupCollection {
                 && original_matches(member)
             {
                 self.ready.insert(pid);
-            } else if !(self.originals.get(&pid)).is_some_and(|member| self.left.ended(member)) {
+            } else if !(self.originals.get(&pid)).is_some_and(|member| self.left.is_out(member)) {
                 self.note(ScopedCollectionOutcome::Incomplete(
                     ScopedCollectionGap::GenerationChanged,
                 ));

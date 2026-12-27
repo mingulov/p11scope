@@ -142,6 +142,7 @@ impl CgroupPass {
     pub(crate) fn count_left(&mut self, pass: crate::inspect_system::inventory_cgroup::LeftCounts) {
         self.left.ended = self.left.ended.saturating_add(pass.ended);
         self.left.moved = self.left.moved.saturating_add(pass.moved);
+        self.left.replaced = self.left.replaced.saturating_add(pass.replaced);
         self.left.groups = self.left.groups.saturating_add(pass.groups);
     }
 
@@ -569,6 +570,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 "program(s) were moved to another cgroup while a pass looked at them; one that is still \
                  inside the watched cgroup is found again by a later pass, and its keys and \
                  calls may be missing from the move on",
+            ),
+            (
+                left.replaced,
+                "program(s) replaced themselves with another one (exec) while a pass looked at \
+                 them; the next pass looks at them anew, and their calls until then may be \
+                 missing",
             ),
             (
                 left.groups,

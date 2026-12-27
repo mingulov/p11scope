@@ -817,21 +817,20 @@ fn assert_hold_cell_pins(profile: &serde_json::Value) {
     );
 }
 
-/// Unprearmed short-lived descendants under `--pause never`: 32 sequential
-/// grandchildren (each 1 iteration, 150 ms linger, the auto-pause twin's
-/// shape) with NO prearm hint. The pause policy governs the owned child
-/// only: run-tree descendants still stop at their first map of an
-/// uncleared executable file until its provider attaches, so no call
-/// enters before its first attach even though nothing is paused. Judged
-/// by exact accounting (owner ruling 2026-11-15) plus the zero-early
-/// pin: `member_stop_attached` proves the hold did it (a fast attach
-/// that merely beat every mapper would leave it zero), and a hook load
-/// refusal fails this cell, never passes it. The verdict stays PARTIAL:
-/// members that retired before admission stay counted gaps (checked
-/// below), exactly as in the auto-pause twin.
+/// The hold cell under an explicit `--pause auto`: 32 sequential
+/// grandchildren (each 1 iteration, 150 ms linger, the default-flags
+/// twin's shape) with NO prearm hint. Run-tree descendants stop at their
+/// first map of an uncleared executable file until its provider
+/// attaches, so no call enters before its first attach. Judged by exact
+/// accounting (owner ruling 2026-11-15) plus the zero-early pin:
+/// `member_stop_attached` proves the hold did it (a fast attach that
+/// merely beat every mapper would leave it zero), and a hook load refusal
+/// fails this cell, never passes it. The verdict stays PARTIAL: members
+/// that retired before admission stay counted gaps (checked below),
+/// exactly as in the default-flags twin.
 #[test]
-#[ignore = "privileged: run-tree unprearmed shortlived never-pause hold cell (root BPF capture, runtime SoftHSM workload + token)"]
-fn privileged_run_tree_unprearmed_shortlived_never_pause_holds_first_mappers() {
+#[ignore = "privileged: run-tree unprearmed shortlived auto-pause hold cell (root BPF capture, runtime SoftHSM workload + token)"]
+fn privileged_run_tree_unprearmed_shortlived_auto_pause_holds_first_mappers() {
     const CHILDREN: u32 = 32;
     let dir = tempfile::tempdir().expect("cell dir");
     let module = softhsm_path();
@@ -855,12 +854,11 @@ fn privileged_run_tree_unprearmed_shortlived_never_pause_holds_first_mappers() {
     // last grandchild and loop end, same PID via `exec`.
     script.push_str("exec sleep 2");
     // No --module/--prearm-module: the run must learn the provider file
-    // from its own short-lived descendants. `--pause never` leaves the
-    // owned shell unpaused; the first-map stop still holds the mappers.
+    // from its own short-lived descendants.
     let mut args = vec![
         "run".to_string(),
         "--pause".to_string(),
-        "never".to_string(),
+        "auto".to_string(),
         "-o".to_string(),
         out.to_str().expect("utf8 out").to_string(),
         "--".to_string(),

@@ -2483,10 +2483,11 @@ class IgnoredTestsTests(unittest.TestCase):
                  "privileged_run_tree_many_children_land_exact",
                  "privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage",
                  "privileged_run_tree_unprearmed_shortlived_never_pause_still_learns",
-                 "privileged_run_tree_unprearmed_shortlived_never_pause_holds_first_mappers",
+                 "privileged_run_tree_unprearmed_shortlived_auto_pause_holds_first_mappers",
                  "privileged_run_tree_unprearmed_shortlived_parallel_never_pause_covers_waves",
                  "privileged_run_tree_arming_exhaustion_still_stages_and_counts",
-                 "privileged_run_tree_non_member_provider_is_never_staged"])
+                 "privileged_run_tree_non_member_provider_is_never_staged",
+                 "privileged_run_tree_pause_never_stops_no_child_or_grandchild"])
             write_fake_integration_binary(
                 deps, "trace_pid_target",
                 ["privileged_trace_pid_names_target_on_stderr"])

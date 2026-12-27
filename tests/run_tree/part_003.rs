@@ -543,3 +543,128 @@ int main(int argc, char **argv) {
     return 0;
 }
 "#;
+
+/// A supervisor that watches its own children: each one is a fresh
+/// SoftHSM workload, and the parent counts every stop and continue the
+/// kernel reports for it (`WUNTRACED | WCONTINUED`). `grandchild` mode
+/// puts one forked process in between, so the watched programs are
+/// grandchildren of the owned command.
+const WATCHER_C: &str = r#"
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int watch(pid_t pid, int *stopped, int *continued)
+{
+    for (;;) {
+        int status;
+        if (waitpid(pid, &status, WUNTRACED | WCONTINUED) < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (WIFSTOPPED(status))
+            (*stopped)++;
+        else if (WIFCONTINUED(status))
+            (*continued)++;
+        else
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+    }
+}
+
+static int supervise(char **argv)
+{
+    int stopped = 0, continued = 0;
+    for (int i = 0; i < 4; i++) {
+        char ledger[4096];
+        snprintf(ledger, sizeof ledger, "%s/l%d", argv[5], i);
+        pid_t pid = fork();
+        if (pid < 0)
+            return 1;
+        if (pid == 0) {
+            execl(argv[3], argv[3], argv[4], ledger, "1", (char *)NULL);
+            _exit(127);
+        }
+        if (watch(pid, &stopped, &continued) != 0)
+            return 1;
+    }
+    FILE *report = fopen(argv[2], "w");
+    if (!report)
+        return 1;
+    fprintf(report, "%d %d\n", stopped, continued);
+    return fclose(report) == 0 ? 0 : 1;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 6)
+        return 2;
+    if (strcmp(argv[1], "grandchild") != 0)
+        return supervise(argv);
+    pid_t pid = fork();
+    if (pid < 0)
+        return 1;
+    if (pid == 0)
+        _exit(supervise(argv));
+    int stopped = 0, continued = 0;
+    return watch(pid, &stopped, &continued) == 0 ? 0 : 1;
+}
+"#;
+
+/// `--pause never` stops nothing: a parent watching its children, or its
+/// grandchildren, sees no stop or continue. The `auto` run of the same
+/// program is the control that the watcher does see a first-map stop.
+#[test]
+#[ignore = "privileged: run-tree never-pause stops-nothing cell (root BPF capture, runtime SoftHSM workload + token)"]
+fn privileged_run_tree_pause_never_stops_no_child_or_grandchild() {
+    for generation in ["child", "grandchild"] {
+        for policy in ["never", "auto"] {
+            let dir = tempfile::tempdir().expect("cell dir");
+            let module = softhsm_path();
+            let conf = init_token(dir.path());
+            let workload = build_c(dir.path(), "rt-workload-ms", TWIN_WORKLOAD_C);
+            let watcher = build_c(dir.path(), "rt-watcher", WATCHER_C);
+            open_cell_dir(dir.path());
+            let (_outdir, out) = out_dir();
+            let seen = dir.path().join("seen");
+            let args: Vec<String> = [
+                "run",
+                "--pause",
+                policy,
+                "-o",
+                out.to_str().expect("utf8 out"),
+                "--",
+                watcher.to_str().expect("utf8 watcher"),
+                generation,
+                seen.to_str().expect("utf8 seen"),
+                workload.to_str().expect("utf8 workload"),
+                module.to_str().expect("utf8 module"),
+                dir.path().to_str().expect("utf8 dir"),
+            ]
+            .map(str::to_string)
+            .to_vec();
+            let mut capture = spawn_run(&args, &conf);
+            let status = capture.wait_expect("run");
+            let case = format!("--pause {policy}, {generation}");
+            assert!(status.success(), "{case}: run exits with the status 0");
+            let seen = std::fs::read_to_string(&seen).expect("watcher report");
+            let counts: Vec<u32> = seen
+                .split_whitespace()
+                .map(|count| count.parse().expect("a count"))
+                .collect();
+            let profile = read_profile(&out);
+            let held = profile["evidence"]["member_stop_attached"]
+                .as_u64()
+                .expect("member_stop_attached");
+            if policy == "never" {
+                assert_eq!(counts, [0, 0], "{case}: stops and continues seen");
+                assert_eq!(held, 0, "{case}: {profile}");
+            } else {
+                assert!(counts[0] >= 1, "{case}: no stop seen: {seen}");
+                assert!(held >= 1, "{case}: {profile}");
+            }
+        }
+    }
+}

@@ -71,12 +71,13 @@ case "$mode" in
                  outliving_child_is_disclosed many_children_land_exact \
                  unprearmed_shortlived_descendants_reach_high_coverage \
                  unprearmed_shortlived_never_pause_still_learns \
-                 unprearmed_shortlived_never_pause_holds_first_mappers \
+                 unprearmed_shortlived_auto_pause_holds_first_mappers \
                  unprearmed_shortlived_parallel_never_pause_covers_waves \
-                 arming_exhaustion_still_stages_and_counts non_member_provider_is_never_staged; do
+                 arming_exhaustion_still_stages_and_counts non_member_provider_is_never_staged \
+                 pause_never_stops_no_child_or_grandchild; do
             echo '{"cell":"privileged_run_tree_'$c'","pass":true,"qualification":"qualified","detail":"stub"}'
         done > "$out/cells/results.jsonl"
-        echo "SUMMARY pass=10 fail=0" > "$out/cells/summary.txt"
+        echo "SUMMARY pass=11 fail=0" > "$out/cells/summary.txt"
         # The guest proof is test-supplied bytes (none when unset).
         if [ -n "${FAKE_RT_PROOF+x}" ]; then printf '%s' "$FAKE_RT_PROOF" > "$out/guest-stage-local.proof"; fi
         echo "cells-done runtree_exit=0"

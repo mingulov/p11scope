@@ -2502,8 +2502,8 @@
     },
     {
       "file": "tests/run_tree.rs",
-      "path": "privileged_run_tree_unprearmed_shortlived_never_pause_holds_first_mappers",
-      "reason": "privileged: run-tree unprearmed shortlived never-pause hold cell (root BPF capture, runtime SoftHSM workload + token)",
+      "path": "privileged_run_tree_unprearmed_shortlived_auto_pause_holds_first_mappers",
+      "reason": "privileged: run-tree unprearmed shortlived auto-pause hold cell (root BPF capture, runtime SoftHSM workload + token)",
       "cell": "live-kernel"
     },
     {
@@ -2522,6 +2522,12 @@
       "file": "tests/run_tree.rs",
       "path": "privileged_run_tree_non_member_provider_is_never_staged",
       "reason": "privileged: run-tree non-member privacy cell (root BPF capture, runtime SoftHSM workload + token)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/run_tree.rs",
+      "path": "privileged_run_tree_pause_never_stops_no_child_or_grandchild",
+      "reason": "privileged: run-tree never-pause stops-nothing cell (root BPF capture, runtime SoftHSM workload + token)",
       "cell": "live-kernel"
     },
     {

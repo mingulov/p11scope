@@ -267,7 +267,7 @@ then
     echo "run-tree-vng.sh: guest inputs were not staged on tmpfs on $KERNEL (see $PROOF)" >&2
     exit 2
 fi
-# The rows must be exactly the ten run-tree cells: a truncated or
+# The rows must be exactly the eleven run-tree cells: a truncated or
 # hand-edited file is a harness error, never a partial pass.
 if ! python3 -I - "$OUT/cells/results.jsonl" <<'PY'
 import json,sys
@@ -278,13 +278,14 @@ want={'privileged_run_tree_shell_wrapper_shows_grandchild_calls',
       'privileged_run_tree_many_children_land_exact',
       'privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage',
       'privileged_run_tree_unprearmed_shortlived_never_pause_still_learns',
-      'privileged_run_tree_unprearmed_shortlived_never_pause_holds_first_mappers',
+      'privileged_run_tree_unprearmed_shortlived_auto_pause_holds_first_mappers',
       'privileged_run_tree_unprearmed_shortlived_parallel_never_pause_covers_waves',
       'privileged_run_tree_arming_exhaustion_still_stages_and_counts',
-      'privileged_run_tree_non_member_provider_is_never_staged'}
+      'privileged_run_tree_non_member_provider_is_never_staged',
+      'privileged_run_tree_pause_never_stops_no_child_or_grandchild'}
 ids=[row['cell'] for row in rows]
 if len(ids) != len(set(ids)) or set(ids) != want:
-    sys.exit('row set is not exactly the ten run-tree cells')
+    sys.exit('row set is not exactly the eleven run-tree cells')
 PY
 then
     echo "run-tree-vng.sh: bad row set on $KERNEL (see $OUT/cells/results.jsonl)" >&2

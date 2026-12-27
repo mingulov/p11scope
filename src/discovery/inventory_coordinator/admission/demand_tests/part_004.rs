@@ -20,12 +20,18 @@ fn privileged_first_call_in_a_second_container_joins_the_hooked_library() {
     std::io::Read::read_exact(caller.stdout.as_mut().unwrap(), &mut [0]).unwrap();
     let pid = caller.id();
     let (second, _) = lane_over_file(&views.at("two.so", "cat"), "demand-second-view");
-    let (lane, object) =
+    let (lane, _) =
         lane_over_file_with(&views.at("one.so", "cat"), "demand-first-view", |pins| {
             assert!(pins.absorb(second.subset().pins().clone()).is_empty());
             assert_eq!(identity::fold_newly_opened(pins).0, 1);
         });
-    let hooked = lane.subset().pins().summary(object).unwrap().key;
+    // The scan names the file as maps do for the hooked view. Before Linux 6.8
+    // that is the file below the overlay, not the number `stat` shows.
+    let hooked = scopekit_identity::file::probe::kernel_maps_key_for(
+        &std::fs::File::open(views.at("one.so", "cat")).unwrap(),
+        &mut scopekit_heldfile::UnboundedProbeBudget,
+    )
+    .expect("the kernel shows the mapping");
     let mut coordinator = coordinator_for_demand();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
     let raw =

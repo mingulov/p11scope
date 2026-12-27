@@ -262,7 +262,7 @@ fn old_return_survives_append_with_mode(mode: CounterMode) {
     use crate::attach::Scope;
     use crate::attach::counter_banks::{BankPublication, BankReservation};
     use std::io::Read;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
     assert_eq!(
@@ -387,8 +387,13 @@ fn old_return_survives_append_with_mode(mode: CounterMode) {
     assert_eq!(binding.start_rows(), 16384);
     assert_eq!(binding.possible_cpus(), cpus);
     assert!(read_bound(binding, &history, &pins, limits, &pool.reserver()).is_ok());
+    // Another file beside the provider: only there is it provably another one.
+    // A system file may be on an overlay, where other numbers prove nothing.
+    let foreign_dir = tempfile::tempdir_in(provider.parent().unwrap()).unwrap();
+    let foreign_path = foreign_dir.path().join("foreign-provider.so");
+    std::fs::copy("/usr/bin/true", &foreign_path).unwrap();
     let foreign = crate::discovery::identity::test_fixture::real_scan_pin(
-        Path::new("/usr/bin/true"),
+        &foreign_path,
         None,
         1,
         "foreign-provider-content",

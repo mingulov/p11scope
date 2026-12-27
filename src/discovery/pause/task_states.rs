@@ -8,12 +8,15 @@ use super::*;
 use scopekit_procfs::stat::{parse_task_start, parse_task_state};
 use scopekit_procfs::status::{status_stop_pending, status_untraced};
 
-/// Every task of `pid` and its `/proc` state letter. Crate-visible so the
-/// owned-run shutdown tests read tasks exactly as the coordinator does.
-pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
+/// One value from each task's `/proc/<pid>/task/<tid>/stat`, by thread id. An
+/// unreadable task, or an empty task set, is an error.
+fn read_each_task<T>(
+    pid: u32,
+    parse: impl Fn(&[u8]) -> Option<T>,
+) -> Result<BTreeMap<u32, T>, String> {
     let directory = std::fs::read_dir(format!("/proc/{pid}/task"))
         .map_err(|error| format!("cannot enumerate task set for pid {pid}: {error}"))?;
-    let mut states = BTreeMap::new();
+    let mut tasks = BTreeMap::new();
     for entry in directory {
         let entry =
             entry.map_err(|error| format!("cannot enumerate task for pid {pid}: {error}"))?;
@@ -24,15 +27,20 @@ pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
             .map_err(|_| format!("invalid task directory for pid {pid}"))?;
         let stat = std::fs::read(entry.path().join("stat"))
             .map_err(|error| format!("cannot read task {tid} state: {error}"))?;
-        let state =
-            parse_task_state(&stat).ok_or_else(|| format!("cannot parse task {tid} state"))?;
-        states.insert(tid, state);
+        let value = parse(&stat).ok_or_else(|| format!("cannot parse task {tid} state"))?;
+        tasks.insert(tid, value);
     }
-    if states.is_empty() {
+    if tasks.is_empty() {
         Err(format!("pid {pid} has an empty task set"))
     } else {
-        Ok(states)
+        Ok(tasks)
     }
+}
+
+/// Every task of `pid` and its `/proc` state letter. Crate-visible so the
+/// owned-run shutdown tests read tasks exactly as the coordinator does.
+pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
+    read_each_task(pid, parse_task_state)
 }
 
 /// Whether a SIGSTOP sent to the whole process `pid`, as the hook sends it,
@@ -80,29 +88,12 @@ pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
 /// sample then refuses); a start time that cannot be parsed is undated
 /// (`None`), which the coordinator treats as a changed set, never as covered.
 pub(crate) fn read_task_samples(pid: u32) -> Result<BTreeMap<u32, TaskSample>, String> {
-    let directory = std::fs::read_dir(format!("/proc/{pid}/task"))
-        .map_err(|error| format!("cannot enumerate task set for pid {pid}: {error}"))?;
-    let mut samples = BTreeMap::new();
-    for entry in directory {
-        let entry =
-            entry.map_err(|error| format!("cannot enumerate task for pid {pid}: {error}"))?;
-        let name = entry.file_name();
-        let tid: u32 = name
-            .to_string_lossy()
-            .parse()
-            .map_err(|_| format!("invalid task directory for pid {pid}"))?;
-        let stat = std::fs::read(entry.path().join("stat"))
-            .map_err(|error| format!("cannot read task {tid} state: {error}"))?;
-        let state =
-            parse_task_state(&stat).ok_or_else(|| format!("cannot parse task {tid} state"))?;
-        let start = parse_task_start(&stat);
-        samples.insert(tid, TaskSample { state, start });
-    }
-    if samples.is_empty() {
-        Err(format!("pid {pid} has an empty task set"))
-    } else {
-        Ok(samples)
-    }
+    read_each_task(pid, |stat| {
+        Some(TaskSample {
+            state: parse_task_state(stat)?,
+            start: parse_task_start(stat),
+        })
+    })
 }
 
 /// Whether a thread's birth provably follows the last completed provider hook

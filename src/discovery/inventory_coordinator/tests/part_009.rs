@@ -590,6 +590,14 @@ pub(crate) fn spawn_cgroup_provider_child(
     provider: &std::path::Path,
     ready_name: &str,
 ) -> crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild {
+    spawn_cgroup_providers_child(dir, &[provider], ready_name)
+}
+
+pub(crate) fn spawn_cgroup_providers_child(
+    dir: &std::path::Path,
+    providers: &[&std::path::Path],
+    ready_name: &str,
+) -> crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild {
     use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
     let ready = dir.join(ready_name);
     OwnedStoppedChild::spawn_stopped(
@@ -597,7 +605,7 @@ pub(crate) fn spawn_cgroup_provider_child(
             .arg("--ready")
             .arg(&ready)
             .arg("--call")
-            .arg(provider)
+            .args(providers)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),

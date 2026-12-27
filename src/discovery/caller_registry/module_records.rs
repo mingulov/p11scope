@@ -45,6 +45,20 @@ pub(crate) enum ModuleKey {
 }
 
 impl ModuleKey {
+    /// Whether both name one file, also when its content changed between them.
+    pub(crate) fn same_file(&self, other: &Self) -> bool {
+        let file = |key: &Self| match key {
+            Self::Physical {
+                dev_major,
+                dev_minor,
+                ino,
+                ..
+            } => Some((*dev_major, *dev_minor, *ino)),
+            Self::Unidentified { .. } => None,
+        };
+        file(self) == file(other) && (file(self).is_some() || self == other)
+    }
+
     pub(crate) fn physical(
         dev_major: u64,
         dev_minor: u64,

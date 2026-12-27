@@ -432,6 +432,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             })
             .filter_map(|gap| gap.pid)
             .collect();
+        let read = |key: &ModuleKey| {
+            (catalog.objects.iter()).any(|object| catalog_module_key(object).same_file(key))
+        };
         for process in &catalog.processes {
             let Some(caller) = self.adapter.live_id(process.pid) else {
                 // Never admitted, but carrying a loss: a refused member
@@ -468,7 +471,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             // It waits for its turn in the cgroup and maps the files it mapped
             // when a pass looked at it: what that pass showed stands.
-            if self.waits_unchanged(catalog, process) {
+            let unchanged = self.stands_as_looked(catalog, process);
+            if unchanged && !process.status.attributable() {
                 self.semantic_tail.stands_unchanged(caller);
                 self.pairs.observe_unread(caller);
                 continue;
@@ -534,6 +538,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     continue;
                 }
             };
+            if unchanged {
+                self.semantic_tail.stands_unchanged(caller);
+            }
             let mut retirement_admission_known = true;
             let mut deep_scanned = false;
             // One mapping note per observation (not per object path):
@@ -619,10 +626,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .map(|edge| (edge.module, edge.mapping))
                 .collect::<Vec<_>>()
             {
-                let shown = self
-                    .registry
-                    .module(module)
-                    .is_some_and(|record| shown.contains(&record.key));
+                let shown = self.registry.module(module).is_some_and(|record| {
+                    shown.contains(&record.key)
+                            // Still mapped, in a file that no scan of this pass read.
+                            || unchanged && mapping == MappingState::Mapped && !read(&record.key)
+                });
                 if !shown {
                     self.note_absent_mapping(
                         caller,

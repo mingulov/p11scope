@@ -84,15 +84,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         (self.looked_rows.looked).still_holds(pid, catalog.seen.files.get(&pid).copied())
     }
 
-    /// Whether a cgroup pass left this member for a later one, and it maps the
-    /// files it mapped when it was looked at.
-    pub(super) fn waits_unchanged(
+    /// Whether a cgroup pass did not scan this member, and it maps the files it
+    /// mapped when it was looked at.
+    pub(super) fn stands_as_looked(
         &self,
         catalog: &crate::inspect_system::Catalog,
         process: &crate::inspect_system::ProcessRecord,
     ) -> bool {
         matches!(self.engine.inputs.scope(), Scope::Cgroup { .. })
-            && matches!(process.status, MemberStatus::NotSelected { loss: None })
+            && matches!(
+                process.status,
+                MemberStatus::NotSelected { loss: None } | MemberStatus::MapsMatched
+            )
             && matches!(
                 catalog.seen.files.get(&process.pid),
                 Some(MappedFiles::Files(_))

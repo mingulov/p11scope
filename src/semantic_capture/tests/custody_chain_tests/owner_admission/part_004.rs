@@ -450,23 +450,11 @@ fn owner_admission_cgroup_call_of_another_image_proves_nothing() {
     assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
 }
 
-#[test]
-fn owner_admission_cgroup_member_that_waits_for_its_turn_keeps_its_scope() {
-    use crate::discovery::engine::inventory_coordinator::tests::spawn_cgroup_provider_child;
-
-    let mut scene = AdmissionScene::new(Selection::Cgroup);
-    scene.prepare_without_cookie();
-    scene.observe_entry();
-    scene.pass();
-    scene.assert_admitted();
-    let dir = scene.dir.path().to_path_buf();
-    let library = dir.join("other-provider.so");
-    let mut bytes = std::fs::read(dir.join("scoped-provider.so")).unwrap();
-    bytes.push(0);
-    std::fs::write(&library, bytes).unwrap();
-    let other = spawn_cgroup_provider_child(&dir, &library, "ready-other");
+/// Six passes that each scan one of the scene's program and `other`: its key
+/// history has to stay whole.
+fn six_passes_with(scene: &mut AdmissionScene, other: &OwnedStoppedChild) {
     let members = format!("{}\n{}\n", scene.child.id(), other.id());
-    std::fs::write(dir.join("cgroup.procs"), members).unwrap();
+    std::fs::write(scene.dir.path().join("cgroup.procs"), members).unwrap();
     scene.scan_limit = Some(1);
     let mut waited = 0;
     for _ in 0..6 {
@@ -485,4 +473,63 @@ fn owner_admission_cgroup_member_that_waits_for_its_turn_keeps_its_scope() {
         0,
         "waiting loses nothing"
     );
+}
+
+fn copy_of_the_provider(scene: &AdmissionScene) -> std::path::PathBuf {
+    let library = scene.dir.path().join("other-provider.so");
+    let mut bytes = std::fs::read(scene.dir.path().join("scoped-provider.so")).unwrap();
+    bytes.push(0);
+    std::fs::write(&library, bytes).unwrap();
+    library
+}
+
+#[test]
+fn owner_admission_cgroup_member_that_waits_for_its_turn_keeps_its_scope() {
+    use crate::discovery::engine::inventory_coordinator::tests::spawn_cgroup_provider_child;
+
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    scene.pass();
+    scene.assert_admitted();
+    let library = copy_of_the_provider(&scene);
+    let other = spawn_cgroup_provider_child(scene.dir.path(), &library, "ready-other");
+    six_passes_with(&mut scene, &other);
+}
+
+/// The scan of the other program shows one of the two libraries of the
+/// scene's program, and says nothing about the second.
+#[test]
+#[ignore = "privileged: a cgroup member attributed by exact maps identity, needs map_files"]
+fn privileged_owner_admission_cgroup_member_matched_by_its_maps_keeps_its_history() {
+    use crate::discovery::caller_registry::MappingState;
+    use crate::discovery::engine::inventory_coordinator::tests::{
+        spawn_cgroup_provider_child, spawn_cgroup_providers_child,
+    };
+
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    let dir = scene.dir.path().to_path_buf();
+    let shared = dir.join("scoped-provider.so");
+    let libraries = [shared.clone(), copy_of_the_provider(&scene)];
+    scene.child =
+        spawn_cgroup_providers_child(&dir, &[&libraries[0], &libraries[1]], "ready-both");
+    std::fs::write(dir.join("cgroup.procs"), format!("{}\n", scene.child.id())).unwrap();
+    scene.coordinator = InventoryCoordinator::new(
+        scene.scope.clone(),
+        HookRegistry::builtin(),
+        libraries.to_vec(),
+        vec![],
+        OsProcessSource,
+        RegistryLimits::default_limits(),
+    )
+    .unwrap();
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    scene.pass();
+    let other = spawn_cgroup_provider_child(&dir, &shared, "ready-other");
+    six_passes_with(&mut scene, &other);
+    let edges: Vec<_> = (scene.coordinator.registry().edges_of(scene.caller()))
+        .map(|edge| edge.mapping)
+        .collect();
+    assert_eq!(edges, [MappingState::Mapped; 2]);
 }

@@ -223,8 +223,11 @@ fn calls_refused_storage(session: &Session) -> Result<u64> {
 fn kernel_refuses_storage_at_times() -> Result<bool> {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
     let major: u32 = release.split('.').next().unwrap_or_default().parse()?;
-    let modes = crate::forced_cells::disturb::kernel_preempt_modes()?;
-    Ok(major < 7 && modes.contains("(full)"))
+    // Asked first: a kernel locked down by Secure Boot does not show its mode.
+    if major >= 7 {
+        return Ok(false);
+    }
+    Ok(crate::forced_cells::disturb::kernel_preempt_modes()?.contains("(full)"))
 }
 
 /// A process that shares the program's memory, and whose fork got no storage

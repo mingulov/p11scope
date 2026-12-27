@@ -210,8 +210,7 @@ pub(super) fn hook_skips(prefix: &str) -> Option<u64> {
 }
 
 /// The kernel's preemption modes, with the present one in brackets. An
-/// unreadable file is an error that names the path, never a silent excuse:
-/// both callers must know whether the kernel interrupts its own code.
+/// unreadable file is an error that names the path, never a silent excuse.
 pub(crate) fn kernel_preempt_modes() -> anyhow::Result<String> {
     read_preempt_modes_from(Path::new("/sys/kernel/debug/sched/preempt"))
 }
@@ -229,11 +228,17 @@ fn read_preempt_modes_from(path: &Path) -> anyhow::Result<String> {
 /// code: a program start is then not entered again while a hook on it runs, so
 /// the kernel has no reason to skip the hook. Distributions choose that mode for
 /// many kernels before 7.0; `preempt=full` at boot changes it. Only a readable
-/// file that names another mode excuses the cell; an unreadable one is red.
+/// file that names such a mode excuses the cell. A kernel locked down by Secure
+/// Boot does not show it; the cell then tries, and without its fault it is
+/// recorded as not run.
 pub(super) fn needs_a_kernel_that_interrupts_itself() {
-    let modes = kernel_preempt_modes().unwrap_or_else(|error| {
-        panic!("cannot tell whether the kernel interrupts its own code: {error:#}")
-    });
+    let modes = match kernel_preempt_modes() {
+        Ok(modes) => modes,
+        Err(error) => {
+            eprintln!("trying without knowing the kernel's mode: {error:#}");
+            return;
+        }
+    };
     if never_interrupts_itself(&modes) {
         // On a line of its own: the test's name stands before the first output.
         println!("\nP11SCOPE_CELL_NOT_TESTED=kernel-does-not-interrupt-itself");

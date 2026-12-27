@@ -520,8 +520,10 @@ record_tool_facts || unrun "tool versions unavailable"
 assert_cluster_free "$CLUSTER" || unrun "cluster $CLUSTER already exists"
 
 say "=== build images $OBS_IMAGE $HOLD_IMAGE ==="
-build_images || unrun "image builds failed"
+# Set before the build, as for the cluster below: a build that fails or is
+# interrupted half-way may already have tagged an image of this run.
 IMAGES_BUILT=1
+build_images || unrun "image builds failed"
 
 say "=== create kind cluster $CLUSTER (private kubeconfig) ==="
 # Set before create: a create killed half-way must still be deleted. The name

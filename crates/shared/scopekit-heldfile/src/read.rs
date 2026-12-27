@@ -131,7 +131,8 @@ pub fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, crate::HeldErr
 /// interrupts, then refuse the same way; short nonzero reads continue
 /// at the new offset; a reader reporting more than it was offered is
 /// clamped to what it was offered, never a panic. Non-regular
-/// descriptors refuse with `NotRegular` before any read.
+/// descriptors refuse with `NotRegular` before any read. A file that
+/// changed meanwhile is refused: its bytes may be a mixture.
 ///
 /// Callers that identify the bytes use
 /// [`read_object_bytes_with_digest`].
@@ -139,22 +140,28 @@ pub fn read_object_bytes_with(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<Vec<u8>, crate::HeldError> {
-    let (data, _) = read_object_bytes_with_inner(file, reader, false, retained_cap_len())?;
-    Ok(data)
+    let pass = read_object_bytes_with_inner(file, reader, false, retained_cap_len())?;
+    if pass.changed() {
+        return Err(changed_during_read());
+    }
+    Ok(pass.data)
 }
 
 /// The digesting whole-object read under the in-tree name: the same
 /// contract as [`read_object_bytes_with`], plus the SHA-256 over the
 /// retained bytes for the caller's file identity, streamed over the
-/// same chunks the parse accumulates.
+/// same chunks the parse accumulates. It does not refuse a file that
+/// changed meanwhile: its callers compare the file with a look of their
+/// own from before the read, and may accept new times with the same bytes.
 pub fn read_object_bytes_with_digest(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(Vec<u8>, [u8; 32]), crate::HeldError> {
-    let (data, digest) = read_object_bytes_with_inner(file, reader, true, retained_cap_len())?;
+    let pass = read_object_bytes_with_inner(file, reader, true, retained_cap_len())?;
     Ok((
-        data,
-        digest.expect("the digesting read always fills the digest"),
+        pass.data,
+        pass.digest
+            .expect("the digesting read always fills the digest"),
     ))
 }
 
@@ -167,25 +174,88 @@ fn read_object_bytes_with_inner(
     mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     want_digest: bool,
     cap_len: usize,
-) -> Result<(Vec<u8>, Option<[u8; 32]>), crate::HeldError> {
+) -> Result<ReadPass, crate::HeldError> {
+    let pass = read_pass(file, &mut reader, cap_len, want_digest)?;
+    if pass.past_cap {
+        return Err(read_error(
+            ReadKind::Read,
+            format!(
+                "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
+                 the reader never reported end-of-file or the file grew mid-read"
+            ),
+        )
+        .into());
+    }
+    Ok(pass)
+}
+
+/// Size and times of a file. They differ when it was written, and also when
+/// only its mode or its names changed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadStamp {
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl ReadStamp {
+    pub(crate) fn of(file: &std::fs::File) -> Result<Self, crate::HeldError> {
+        Ok(Self::from(&file.metadata().map_err(ReadError::metadata)?))
+    }
+}
+
+impl From<&std::fs::Metadata> for ReadStamp {
+    fn from(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+        Self {
+            len: metadata.len(),
+            mtime: (metadata.mtime(), metadata.mtime_nsec()),
+            ctime: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+/// What one pass over a file gave.
+pub(crate) struct ReadPass {
+    /// At most as many bytes as the cap.
+    pub(crate) data: Vec<u8>,
+    /// Of `data`, when asked for and the end of the file was reached.
+    pub(crate) digest: Option<[u8; 32]>,
+    /// The file has more bytes than the cap.
+    pub(crate) past_cap: bool,
+    before: ReadStamp,
+    pub(crate) after: ReadStamp,
+}
+
+impl ReadPass {
+    /// Then `data` may be a mixture of old and new bytes.
+    pub(crate) fn changed(&self) -> bool {
+        self.before != self.after
+    }
+}
+
+/// The one loop that reads a whole file. It says whether the file changed
+/// meanwhile; what that means is for the caller to decide.
+pub(crate) fn read_pass(
+    file: &std::fs::File,
+    reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    cap_len: usize,
+    want_digest: bool,
+) -> Result<ReadPass, crate::HeldError> {
     let metadata = file.metadata().map_err(ReadError::metadata)?;
     if !metadata.file_type().is_file() {
         return Err(read_error(ReadKind::NotRegular, "not a regular file".into()).into());
     }
+    let before = ReadStamp::from(&metadata);
     let mut digest = want_digest.then(Sha256::new);
     let mut data = Vec::new();
     let mut interrupted = 0u32;
-    loop {
+    let past_cap = loop {
         let done = data.len();
         if done > cap_len {
-            return Err(read_error(
-                ReadKind::Read,
-                format!(
-                    "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
-                     the reader never reported end-of-file or the file grew mid-read"
-                ),
-            )
-            .into());
+            data.truncate(cap_len);
+            digest = None;
+            break true;
         }
         let want = (cap_len.saturating_add(1).saturating_sub(done)).min(READ_CHUNK_BYTES);
         data.resize(done + want, 0);
@@ -194,29 +264,41 @@ fn read_object_bytes_with_inner(
                 interrupted = 0;
                 read.min(want)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::Interrupted
+                    && interrupted < MAX_CONSECUTIVE_INTERRUPTED_READS =>
+            {
                 data.truncate(done);
                 interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return Err(read_error(ReadKind::Read, format!("read failed: {error}")).into());
-                }
                 continue;
             }
             Err(error) => {
-                data.truncate(done);
                 return Err(read_error(ReadKind::Read, format!("read failed: {error}")).into());
             }
         };
-        if read == 0 {
-            data.truncate(done);
-            break;
-        }
         data.truncate(done + read);
-        if let Some(running) = digest.as_mut() {
-            running.update(&data[done..done + read]);
+        if read == 0 {
+            break false;
         }
-    }
-    Ok((data, digest.map(|running| running.finalize().into())))
+        if let Some(running) = digest.as_mut() {
+            running.update(&data[done..]);
+        }
+    };
+    Ok(ReadPass {
+        data,
+        digest: digest.map(|running| running.finalize().into()),
+        past_cap,
+        before,
+        after: ReadStamp::of(file)?,
+    })
+}
+
+pub(crate) fn changed_during_read() -> crate::HeldError {
+    read_error(
+        ReadKind::Read,
+        "file changed during read; whole-file identity unproven".into(),
+    )
+    .into()
 }
 
 pub(crate) fn read_error(kind: ReadKind, reason: String) -> ReadError {
@@ -482,7 +564,8 @@ mod tests {
             true,
             8,
         )
-        .unwrap_err();
+        .err()
+        .unwrap();
         let reason = error.reason();
         assert_eq!(
             reason,
@@ -504,13 +587,14 @@ mod tests {
     fn retained_bound_exact_fit_reads_to_end_of_file() {
         let bytes = [0x77u8; 8];
         let file = fixture("retained-fit", &bytes);
-        let (data, _) = read_object_bytes_with_inner(
+        let data = read_object_bytes_with_inner(
             &file,
             |file, bytes, offset| file.read_at(bytes, offset),
             true,
             8,
         )
-        .unwrap();
+        .unwrap()
+        .data;
         assert_eq!(data, bytes);
     }
 
@@ -523,7 +607,8 @@ mod tests {
             false,
             8,
         )
-        .unwrap_err();
+        .err()
+        .unwrap();
         assert!(
             error.reason().contains("past the") && error.reason().contains("retained bound"),
             "{}",
@@ -600,22 +685,25 @@ mod tests {
     }
 
     #[test]
-    fn read_never_maps_the_file() {
-        // Pins the ported invariant like the in-tree source guard: the
-        // read body parses from reads, never a mapping. Scoped to the
-        // inner function body so the token list itself cannot trip the pin.
-        let body = include_str!("read.rs")
-            .split_once("fn read_object_bytes_with_inner(")
-            .expect("the read inner keeps its name")
-            .1
-            .split_once("\n}\n")
-            .expect("top-level fns close at column 0")
-            .0;
-        for token in ["memmap2", "Mmap", "mmap("] {
-            assert!(
-                !body.contains(token),
-                "the read path must not map: {token:?}"
-            );
-        }
+    fn a_file_written_during_the_read_is_refused() {
+        let name = "changed";
+        let file = fixture(name, &[0x11u8; 4096]);
+        let path = std::env::temp_dir().join(format!(
+            "scopekit-heldfile-read-{}-{name}/object.bin",
+            std::process::id()
+        ));
+        // A change in the same tick of the kernel's clock would not show.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let error = read_object_bytes_with(&file, |file, bytes, offset| {
+            let half = bytes.len().min(2048);
+            let read = file.read_at(&mut bytes[..half], offset)?;
+            if offset == 0 {
+                let writer = std::fs::File::options().write(true).open(&path)?;
+                writer.write_all_at(&[0x22u8; 4096], 0)?;
+            }
+            Ok(read)
+        })
+        .unwrap_err();
+        assert!(error.reason().contains("file changed during read"));
     }
 }

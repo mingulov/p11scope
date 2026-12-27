@@ -5,10 +5,8 @@
 //! read goes through, and the whole-object read that keeps a bounded prefix
 //! of a file past its cap instead of refusing it.
 
-use sha2::{Digest as _, Sha256};
-
 use crate::HeldError;
-use crate::read::{MAX_CONSECUTIVE_INTERRUPTED_READS, ReadError, ReadKind, read_error};
+use crate::read::{MAX_CONSECUTIVE_INTERRUPTED_READS, ReadStamp, changed_during_read, read_pass};
 
 /// Fill `buf` from positioned reads starting at `offset`. Returns
 /// `(moved, None)` on a clean stop (a full buffer or end-of-file)
@@ -106,19 +104,6 @@ pub fn read_object_bytes_capped_with_digest(
     read_object_bytes_capped_inner(file, reader, cap, true)
 }
 
-/// The size/timestamp pin bracketing a capped read: length plus
-/// mtime/ctime with nanoseconds.
-fn read_pin(metadata: &std::fs::Metadata) -> (u64, i64, i64, i64, i64) {
-    use std::os::unix::fs::MetadataExt as _;
-    (
-        metadata.len(),
-        metadata.mtime(),
-        metadata.mtime_nsec(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    )
-}
-
 /// Whether the retained over-cap head still matches the settled
 /// file: re-reads the head through the caller's reader and compares
 /// chunk by chunk (one megabyte of scratch, never a second full
@@ -129,7 +114,7 @@ fn overcap_head_intact(
     file: &std::fs::File,
     reader: &mut impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     head: &[u8],
-    pin_now: (u64, i64, i64, i64, i64),
+    settled: ReadStamp,
 ) -> Result<bool, HeldError> {
     let mut slot = vec![0u8; 1024 * 1024];
     for (index, chunk) in head.chunks(1024 * 1024).enumerate() {
@@ -141,8 +126,7 @@ fn overcap_head_intact(
             return Ok(false);
         }
     }
-    let again = file.metadata().map_err(ReadError::metadata)?;
-    Ok(read_pin(&again) == pin_now)
+    Ok(ReadStamp::of(file)? == settled)
 }
 
 fn read_object_bytes_capped_inner(
@@ -155,76 +139,23 @@ fn read_object_bytes_capped_inner(
     // over-cap detection, so refuse it loudly rather than read
     // unbounded.
     debug_assert!(cap < u64::MAX, "a capped read needs a real cap");
-    let before = file.metadata().map_err(ReadError::metadata)?;
-    if !before.file_type().is_file() {
-        return Err(read_error(ReadKind::NotRegular, "not a regular file".into()).into());
-    }
-    let pin = read_pin(&before);
-    let mut interrupted = 0u32;
     let cap_len = usize::try_from(cap).unwrap_or(usize::MAX);
-    let mut digest = want_digest.then(Sha256::new);
-    let mut data = Vec::new();
-    loop {
-        let done = data.len();
-        if done > cap_len {
-            data.truncate(cap_len);
-            // The closing pin runs before an over-cap return too: a
-            // prefix retained before a mid-read rewrite is torn proof
-            // input, never a prefix to parse. Growth that leaves the
-            // retained head intact still proves — but only after the
-            // head re-validates against the settled file, never on
-            // the pin mismatch alone.
-            let after = file.metadata().map_err(ReadError::metadata)?;
-            let pin_now = read_pin(&after);
-            if pin_now != pin && !overcap_head_intact(file, &mut reader, &data, pin_now)? {
-                return Err(torn_read());
-            }
-            return Ok(CappedRead::OverCap { prefix: data });
-        }
-        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
-        data.resize(done + want, 0);
-        let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => {
-                interrupted = 0;
-                read.min(want)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                data.truncate(done);
-                interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return Err(read_error(ReadKind::Read, format!("read failed: {error}")).into());
-                }
-                continue;
-            }
-            Err(error) => {
-                data.truncate(done);
-                return Err(read_error(ReadKind::Read, format!("read failed: {error}")).into());
-            }
-        };
-        if read == 0 {
-            data.truncate(done);
-            break;
-        }
-        data.truncate(done + read);
-        if let Some(running) = digest.as_mut() {
-            running.update(&data[done..done + read]);
-        }
+    let pass = read_pass(file, &mut reader, cap_len, want_digest)?;
+    // A file that only grew still has the bytes at its start, but that
+    // shows only when they are read again.
+    if pass.changed()
+        && !(pass.past_cap && overcap_head_intact(file, &mut reader, &pass.data, pass.after)?)
+    {
+        return Err(changed_during_read());
     }
-    let after = file.metadata().map_err(ReadError::metadata)?;
-    if read_pin(&after) != pin {
-        return Err(torn_read());
-    }
-    Ok(CappedRead::Complete {
-        data,
-        digest: digest.map(|running| running.finalize().into()),
+    Ok(if pass.past_cap {
+        CappedRead::OverCap { prefix: pass.data }
+    } else {
+        CappedRead::Complete {
+            data: pass.data,
+            digest: pass.digest,
+        }
     })
-}
-fn torn_read() -> HeldError {
-    read_error(
-        ReadKind::Read,
-        "file changed during read; whole-file identity unproven".into(),
-    )
-    .into()
 }
 
 #[cfg(test)]

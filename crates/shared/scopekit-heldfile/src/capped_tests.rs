@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 use super::*;
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 use std::cell::Cell;
 use std::os::unix::fs::FileExt as _;
 

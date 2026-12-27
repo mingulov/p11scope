@@ -3,6 +3,7 @@
 //! split-from: src/attach/identity_iter.rs
 
 use super::*;
+use crate::attach::host_btf;
 use crate::attach::host_btf::decode::{
     BTF_KIND_ENUM, BTF_KIND_FUNC, BTF_KIND_STRUCT, BtfScanError, each_type, string, u32_at,
 };
@@ -312,15 +313,19 @@ pub fn read_vmlinux_btf() -> Result<Vec<u8>, KernelDeny> {
         .map_err(|error| KernelDeny::NoBtf(format!("{VMLINUX_BTF_PATH}: {error}")))
 }
 
-/// Deny before load: read vmlinux BTF and run the §6.1 items 2–4 checks.
-/// Callers must run this before any loader or BPF call and refuse on
-/// `Err` — the 5.15 guest cell proves the refusal issues zero `bpf()`
-/// calls through this module's instrumented wrapper. Returns the
-/// scanned bytes on success.
-pub fn ensure_kernel_identity_btf() -> Result<Vec<u8>, KernelDeny> {
-    let raw = read_vmlinux_btf()?;
-    check_kernel_identity_btf(&raw)?;
-    Ok(raw)
+/// Deny before load: the §6.1 items 2–4 checks over the kept vmlinux BTF
+/// (`host_btf`). Callers must run this before any loader or BPF call and
+/// refuse on `Err` — the 5.15 guest cell proves the refusal issues zero
+/// `bpf()` calls through this module's instrumented wrapper. Returns the
+/// checked type information, so that nobody reads it a second time.
+pub fn ensure_kernel_identity_btf() -> Result<&'static aya::Btf, KernelDeny> {
+    let host = host_btf::shared()
+        .map_err(|error| KernelDeny::NoBtf(format!("{VMLINUX_BTF_PATH}: {error}")))?;
+    let raw = host
+        .original_bytes_for(host.btf())
+        .expect("the bytes of its own parse");
+    check_kernel_identity_btf(raw)?;
+    Ok(host.btf())
 }
 
 // ---------------------------------------------------------------------------

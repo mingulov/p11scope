@@ -302,11 +302,10 @@ impl Drop for ProbeDir {
 
 pub(in crate::inspect_system) fn live_create_session()
 -> Result<crate::discovery::kernel_identity::IdentitySession, IdentityUnavailable> {
-    crate::attach::identity_iter::ensure_kernel_identity_btf()
+    let parsed = crate::attach::identity_iter::ensure_kernel_identity_btf()
         .map_err(IdentityUnavailable::from_kernel_deny)?;
-    let parsed = aya::Btf::from_sys_fs().map_err(|_| IdentityUnavailable::NoBtf)?;
     let dir = ProbeDir::create("p11scope-identity-probe")?;
-    match crate::discovery::kernel_identity::IdentitySession::probe_and_load(&parsed, &dir.path) {
+    match crate::discovery::kernel_identity::IdentitySession::probe_and_load(parsed, &dir.path) {
         Ok(session) => Ok(session),
         Err("identity functional probe failed") => Err(IdentityUnavailable::ProbeFailed),
         Err(_) => {
@@ -314,7 +313,7 @@ pub(in crate::inspect_system) fn live_create_session()
             // verifier/object with one follow-up strict load carrying
             // the full error. A now-successful load means the session
             // failure was transient, still `load_failed`.
-            match crate::attach::identity_iter::load_identity_object_strict(&parsed) {
+            match crate::attach::identity_iter::load_identity_object_strict(parsed) {
                 Ok(_) => Err(IdentityUnavailable::LoadFailed),
                 Err(error) => Err(map_live_load_error(error)),
             }

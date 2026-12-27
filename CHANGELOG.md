@@ -87,6 +87,9 @@ versioned separately and are opaque, exact dispatch keys.
 - `run` no longer scans the same program again every 10 ms. That used up the
   allowance for discovery work within seconds, and a library that appeared
   later got no hooks, so its calls were missing.
+- A library that was first seen while the discovery allowance was used up is
+  tried again when the allowance renews, instead of being left unwatched until
+  the capture ends.
 - A provider or manifest on which another program holds a write lease (a file
   served over SMB or NFS) is reported as unreadable at once, instead of holding
   p11scope until the lease is broken.

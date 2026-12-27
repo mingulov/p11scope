@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry.rs
 
 use super::*;
+use crate::discovery::retained_member::{member_owner, mint_deadline, non_leader_tids};
 
 /// A cold-minted survivor: the retained member plus the minter Arc that
 /// keeps its borrow alive. The minter clones the admission pin's own
@@ -24,53 +25,6 @@ pub(crate) enum ColdRefusal {
     Raced,
 }
 
-/// The private reservation owner for one cold mint: exactly the member
-/// envelope (two retained slots — the member directory plus the dup'd
-/// original pidfd — and one transient unit), mirroring the sweep
-/// confirm's member owner. Private to the mint, invisible to any
-/// shared census; its leases return when the mint drops.
-pub(crate) fn cold_member_owner() -> ReservationOwner {
-    ReservationOwner::new(SegmentPolicy {
-        headroom: 7,
-        workers: 1,
-        retained: 2,
-        max_ranges: 0,
-    })
-}
-
-/// The local-syscall grace for a cold mint: a handful of nonblocking
-/// reads, capped by the work budget's own deadline when it has one.
-/// Mirrors the sweep confirm's mint deadline; expiry fails closed.
-pub(super) fn cold_mint_deadline(work: &CaptureWorkBudget) -> Instant {
-    const GRACE: Duration = Duration::from_secs(1);
-    let grace = crate::clock::now() + GRACE;
-    let capped = work.effective_deadline_ns().and_then(|limit| {
-        let clock = crate::attach::monotonic_ns()?;
-        let left = limit.checked_sub(clock)?;
-        crate::clock::now().checked_add(Duration::from_nanos(left))
-    });
-    capped.map(|deadline| deadline.min(grace)).unwrap_or(grace)
-}
-
-/// Live non-leader task IDs of `tgid`, sorted. `ColdRefusal::Dead`
-/// when the listing itself fails (the group is gone or unreadable).
-pub(super) fn live_survivor_tids(tgid: u32) -> Result<Vec<u32>, ColdRefusal> {
-    let mut tids: Vec<u32> = std::fs::read_dir(format!("/proc/{tgid}/task"))
-        .map_err(|_| ColdRefusal::Dead)?
-        .map(|entry| {
-            entry
-                .map_err(|_| ColdRefusal::Dead)?
-                .file_name()
-                .to_string_lossy()
-                .parse::<u32>()
-                .map_err(|_| ColdRefusal::Dead)
-        })
-        .collect::<Result<_, _>>()?;
-    tids.retain(|tid| *tid != tgid);
-    tids.sort();
-    Ok(tids)
-}
-
 /// Mint the lone survivor of an already-zombie leader from the held
 /// original: the TGID's own task listing selects exactly one non-leader
 /// candidate, then the retained-member proof (tgkill liveness, group
@@ -86,7 +40,9 @@ pub(crate) fn cold_admit_member(
     original: &Arc<PidPin>,
     work: &mut CaptureWorkBudget,
 ) -> Result<ColdMint, ColdRefusal> {
-    cold_admit_member_with_relist(original, work, &mut |tgid| live_survivor_tids(tgid))
+    cold_admit_member_with_relist(original, work, &mut |tgid| {
+        non_leader_tids(tgid).ok_or(ColdRefusal::Dead)
+    })
 }
 
 /// `cold_admit_member` with the post-mint task re-list injected:
@@ -100,35 +56,17 @@ pub(crate) fn cold_admit_member_with_relist(
 ) -> Result<ColdMint, ColdRefusal> {
     let tgid = original.pid();
     work.spend(1).map_err(|_| ColdRefusal::Raced)?;
-    let mut lone = None;
-    let mut extra = false;
-    let entries = std::fs::read_dir(format!("/proc/{tgid}/task")).map_err(|_| ColdRefusal::Dead)?;
-    for entry in entries {
-        let tid: u32 = entry
-            .map_err(|_| ColdRefusal::Dead)?
-            .file_name()
-            .to_string_lossy()
-            .parse()
-            .map_err(|_| ColdRefusal::Dead)?;
-        if tid == tgid {
-            continue;
+    let tid = match non_leader_tids(tgid).ok_or(ColdRefusal::Dead)?.as_slice() {
+        [] => return Err(ColdRefusal::Dead),
+        [tid] => *tid,
+        _ => {
+            return Err(ColdRefusal::Ambiguous(format!(
+                "thread group {tgid} has more than one live survivor (ambiguous; refusing to pick one)"
+            )));
         }
-        if lone.is_some() {
-            extra = true;
-            break;
-        }
-        lone = Some(tid);
-    }
-    if extra {
-        return Err(ColdRefusal::Ambiguous(format!(
-            "thread group {tgid} has more than one live survivor (ambiguous; refusing to pick one)"
-        )));
-    }
-    let Some(tid) = lone else {
-        return Err(ColdRefusal::Dead);
     };
-    let owner = cold_member_owner();
-    let deadline = cold_mint_deadline(work);
+    let owner = member_owner();
+    let deadline = mint_deadline(work);
     let member = match RetainedGroupMember::acquire(original, tid, &owner, work, deadline) {
         Ok(member) => member,
         // A raced or refused proof carries no admission signal: fail

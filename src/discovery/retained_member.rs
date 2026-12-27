@@ -22,11 +22,11 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::scan::CaptureWorkBudget;
-use crate::discovery::sweep_attribution::{RANGE_NOT_MAPPED, lease_refusal};
+use crate::discovery::sweep_attribution::{RANGE_NOT_MAPPED, SegmentPolicy, lease_refusal};
 use crate::process::{Look, PidPin, TaskStat, look, process_start_time};
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
 use scopekit_identity::file::keys::StatFileId;
@@ -34,6 +34,48 @@ use scopekit_identity::file::map_files::map_files_entry_identity;
 
 /// The discovery work units one mint charges (liveness, two stats, one status).
 const MINT_WORK_UNITS: u64 = 4;
+
+/// The reservation owner for one member, private to its mint: two retained
+/// slots (the member directory plus the dup'd original pidfd) and one
+/// transient unit, inside the immediate floor. No shared count sees it, and
+/// its leases return when the mint drops.
+pub(crate) fn member_owner() -> ReservationOwner {
+    ReservationOwner::new(SegmentPolicy {
+        headroom: 7,
+        workers: 1,
+        retained: 2,
+        max_ranges: 0,
+    })
+}
+
+/// The local-syscall grace for a mint: a handful of nonblocking reads,
+/// capped by the work budget's own deadline when it has one. Expiry fails
+/// closed.
+pub(crate) fn mint_deadline(work: &CaptureWorkBudget) -> Instant {
+    const GRACE: Duration = Duration::from_secs(1);
+    let grace = crate::clock::now() + GRACE;
+    let capped = work.effective_deadline_ns().and_then(|limit| {
+        let clock = crate::attach::monotonic_ns()?;
+        let left = limit.checked_sub(clock)?;
+        crate::clock::now().checked_add(Duration::from_nanos(left))
+    });
+    capped.map(|deadline| deadline.min(grace)).unwrap_or(grace)
+}
+
+/// The task IDs of `tgid` other than its leader, sorted; `None` when the
+/// listing fails (the group is gone or unreadable). This is where the
+/// survivor of an ended leader is looked for.
+pub(crate) fn non_leader_tids(tgid: u32) -> Option<Vec<u32>> {
+    let mut tids = Vec::new();
+    for entry in std::fs::read_dir(format!("/proc/{tgid}/task")).ok()? {
+        let tid: u32 = entry.ok()?.file_name().to_string_lossy().parse().ok()?;
+        if tid != tgid {
+            tids.push(tid);
+        }
+    }
+    tids.sort_unstable();
+    Some(tids)
+}
 
 /// One live mint per (tgid, tid) slot. The minter Arc stays authoritative
 /// while its member handle lives; any second mint for the slot refuses.

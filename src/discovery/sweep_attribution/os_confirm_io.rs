@@ -5,6 +5,7 @@
 //! The operating system implementation of the confirmation I/O.
 
 use super::*;
+use crate::discovery::retained_member::{member_owner, mint_deadline, non_leader_tids};
 use scopekit_procfs::maps_read::{read_maps_or_refuse, read_settled_maps, settled_or_refused};
 
 /// Production confirmation: `PidPin` (pidfd plus start time), the exe
@@ -50,57 +51,16 @@ impl Default for OsConfirmIo<'_> {
     }
 }
 
-/// The local-syscall grace for a member mint: a handful of nonblocking
-/// reads, capped by the confirm budget's own deadline when it has one.
-/// Expiry fails closed (no member, ordinary path).
-pub(super) const MINT_DEADLINE_GRACE: Duration = Duration::from_secs(1);
-
-pub(super) fn member_owner() -> ReservationOwner {
-    // Exactly the reserved envelope for one member (two retained slots —
-    // the member directory plus the dup'd original pidfd — and one
-    // transient unit, inside the immediate floor): the minimal policy
-    // `ReservationOwner::new` accepts.
-    ReservationOwner::new(SegmentPolicy {
-        headroom: 7,
-        workers: 1,
-        retained: 2,
-        max_ranges: 0,
-    })
-}
-
-pub(super) fn mint_deadline(budget: &CaptureWorkBudget) -> Instant {
-    let grace = crate::clock::now() + MINT_DEADLINE_GRACE;
-    let capped = budget.effective_deadline_ns().and_then(|limit| {
-        let clock = crate::attach::monotonic_ns()?;
-        let left = limit.checked_sub(clock)?;
-        crate::clock::now().checked_add(Duration::from_nanos(left))
-    });
-    capped.map(|deadline| deadline.min(grace)).unwrap_or(grace)
-}
-
 /// The lone survivor hint for a zombie leader: exactly one non-leader
 /// task listed. Zero survivors (a dead group) and ambiguous groups
 /// (several survivors) both yield `None` — the ordinary path, which
 /// stays exited for a zombie.
 pub(super) fn lone_survivor_tid(pid: u32, budget: &mut CaptureWorkBudget) -> Option<u32> {
-    if budget.spend(1).is_err() {
-        return None;
+    budget.spend(1).ok()?;
+    match non_leader_tids(pid)?.as_slice() {
+        [tid] => Some(*tid),
+        _ => None,
     }
-    let mut lone = None;
-    let mut extra = false;
-    let entries = std::fs::read_dir(format!("/proc/{pid}/task")).ok()?;
-    for entry in entries {
-        let tid: u32 = entry.ok()?.file_name().to_string_lossy().parse().ok()?;
-        if tid == pid {
-            continue;
-        }
-        if lone.is_some() {
-            extra = true;
-            break;
-        }
-        lone = Some(tid);
-    }
-    if extra { None } else { lone }
 }
 
 #[cfg(test)]

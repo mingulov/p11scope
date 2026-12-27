@@ -64,7 +64,6 @@ use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{MapEntry, MappedPath, ObjectKey, mapped_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
 
 mod attribute;
 mod confirm_io;

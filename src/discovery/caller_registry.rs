@@ -32,13 +32,11 @@ use crate::discovery::engine::inventory_coordinator::admission::{Admitted, Prove
 use crate::discovery::native_binding::{BindingCensus, BoundImage, UnboundReason};
 use crate::discovery::retained_member::RetainedGroupMember;
 use crate::discovery::scan::CaptureWorkBudget;
-use crate::discovery::sweep_attribution::SegmentPolicy;
 use crate::process::CustodyCharge;
 use crate::process::{
     Life, Look, PidPin, look, number_is_free, process_is_kthread, process_start_time,
     process_stat_pair,
 };
-use scopekit_hostenv::lease::ReservationOwner;
 pub(crate) mod metadata;
 
 mod adapter_types;
@@ -86,7 +84,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::BuildHasher as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 pub(crate) use self::adapter_types::*;
 pub(crate) use self::aggregates::*;

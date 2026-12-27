@@ -104,8 +104,8 @@ fn cold_admission_raced_refusal_names_the_race_not_an_exit() {
 /// the handed ceiling (control).
 #[test]
 fn cold_member_handoff_routes_confirm_through_survivor() {
-    use crate::discovery::caller_registry::{cold_admit_member, cold_member_owner};
-    use crate::discovery::retained_member::RetainedGroupMember;
+    use crate::discovery::caller_registry::cold_admit_member;
+    use crate::discovery::retained_member::{RetainedGroupMember, member_owner};
     use crate::process::PidPin;
     use std::sync::Arc;
     let group = ZombieLeaderGroup::spawn();
@@ -119,7 +119,7 @@ fn cold_member_handoff_routes_confirm_through_survivor() {
     let minted = cold_admit_member(&pin, &mut work).expect("cold mints outside the confirm");
     let rival = Arc::new(pin.try_clone().expect("rival dup"));
     let mut rival_work = CaptureWorkBudget::default();
-    let rival_owner = cold_member_owner();
+    let rival_owner = member_owner();
     let rival_deadline = Instant::now() + Duration::from_secs(10);
     assert!(
         RetainedGroupMember::acquire(

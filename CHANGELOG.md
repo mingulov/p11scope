@@ -130,8 +130,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations` showed no keys at all for a group with
   more than 32 programs: each pass can look at a part of such a group only, and
   took the tracking away from all the others. They now keep it until their turn
-  comes. Libraries first seen after key tracking began are still not tracked,
-  and a group with more than 128 programs still shows no keys.
+  comes. Libraries first seen after key tracking began are still not tracked.
+- `inventory --cgroup --key-operations` showed no keys for a group with more
+  than 128 programs. It now tracks them; until it begins, the report says how
+  many programs the group has and how many were listed so far.
 - `inventory --cgroup --key-operations` began to track a program only some
   passes after its first call, and often showed no keys for a program that was
   already running. It now begins at the first call, as with `--system`.

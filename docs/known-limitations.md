@@ -4440,16 +4440,17 @@ a silent drop.
 
 ## Scopes (cgroup and pod)
 
-### `inventory --cgroup --key-operations` shows no keys for more than 128 programs (DR-03)
+### `inventory --cgroup` finds new libraries later in a cgroup of more than 128 programs (DR-03)
 
-- What the user sees: one pass of `inventory --cgroup` pins at most 128
-  processes of the group. Key tracking begins only when a pass has seen the
-  whole group, so in a larger group it does not begin, or ends when the group
-  grows past 128. Calls are still counted.
+- What the user sees: one pass takes at most 128 processes of the cgroup, so
+  the passes take turns. A library that a program loads during the capture is
+  found when its turn comes, and key tracking begins only after every program
+  was listed once and some passes more. Every pass asks for all known
+  programs whether they are still in the cgroup.
 - Kernels/conditions: all.
-- Disclosure: the report says that key tracking is unavailable
-  (`bootstrap_unavailable`), without the size of the group.
-- Workaround: none; calls are still counted.
+- Disclosure: a gap names the size of the cgroup and how far the first round
+  of passes is.
+- Workaround: `--pid` for one program, or `--system`.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)
 

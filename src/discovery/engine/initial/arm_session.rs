@@ -132,8 +132,7 @@ impl Engine {
         // and attaching the first plan can take seconds: take what they
         // recorded before the arming adds more.
         let stage_start = crate::attach::monotonic_ns();
-        let engine_held = self.discovery_held_len();
-        session.stage_discovery(LIVE_DISCOVERY_DRAIN_QUANTUM, engine_held)?;
+        self.stage_start_records(session, held)?;
         Self::print_startup_segment("initial_stage", stage_start);
         // A counter session counts nothing without its banks, so a refusal
         // ends the start.
@@ -228,10 +227,7 @@ impl Engine {
             armed_ns = crate::attach::monotonic_ns();
             // Take what was recorded meanwhile; the batch below applies it in
             // ring order. What exceeds the shared allowance waits in the ring.
-            let engine_held = self.discovery_held_len();
-            if let Err(error) = session.stage_discovery(LIVE_DISCOVERY_DRAIN_QUANTUM, engine_held) {
-                self.note_arming_error(held, error)?;
-            }
+            self.stage_start_records(session, held)?;
             if let Some(child) = held
                 && counts.attached > 0
             {
@@ -269,13 +265,45 @@ impl Engine {
         Ok(())
     }
 
-    /// An error while the first programs are armed.
+    /// Takes what the ring holds now, within the shared allowance.
+    fn stage_start_records(
+        &mut self,
+        session: &mut dyn EngineSession,
+        held: Option<&OwnedChild>,
+    ) -> Result<()> {
+        let engine_held = self.discovery_held_len();
+        match session.stage_discovery(LIVE_DISCOVERY_DRAIN_QUANTUM, engine_held) {
+            Ok(_) => Ok(()),
+            Err(error) => self.note_arming_error(held, error),
+        }
+    }
+
+    /// An error while the first programs are armed is a named gap: the
+    /// functions found so far are hooked and count, and the next ticks go on
+    /// looking. Only when the program that `run` holds is gone, or is no
+    /// longer the one that was checked, is there nothing to observe; then the
+    /// start ends and the program is never released.
     fn note_arming_error(&mut self, held: Option<&OwnedChild>, error: anyhow::Error) -> Result<()> {
-        if held.is_some() {
+        if held.is_some_and(|child| !self.still_holds(child)) {
             return Err(error);
         }
         self.mark_partial(INITIAL_ARMING_SUBJECT, &format!("{error:#}"));
         Ok(())
+    }
+
+    /// Whether the program that `run` started still waits for its release, in
+    /// the scope of this capture and with the file that was checked.
+    fn still_holds(&self, child: &OwnedChild) -> bool {
+        child.pin().still_the_same()
+            && self
+                .view_table
+                .views()
+                .iter()
+                .any(|view| view.pid() == child.pid() && view.still_the_same())
+            && crate::scope::scope_names_child(self.inputs.scope(), child.pid()).is_ok()
+            && child
+                .prepared_executable()
+                .is_none_or(|program| program.unchanged().unwrap_or(false))
     }
 
     fn plan_slot_keys(&self) -> BTreeSet<(u32, PinnedObjectId, u64)> {

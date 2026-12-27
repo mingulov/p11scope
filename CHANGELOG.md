@@ -77,6 +77,11 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `run` no longer ends when a step of its start fails after the hooks are
+  there, for example when the discovery records cannot be read. The program
+  starts, its calls are counted, and the report names the gap, as with `--pid`
+  and `--system`. The start still ends when the program is gone or its file
+  was replaced meanwhile.
 - A library that is overwritten while p11scope reads it no longer gets a hook
   at a wrong address. It is read again, and the report says so when the file
   never holds still. The needed libraries of a very large file with an odd

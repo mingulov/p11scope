@@ -2012,6 +2012,10 @@ the twenty-three reasons below:
   learned`: the drain proved a provider on held bytes, but the held
   file was unlinked (deleted, or replaced by a rename over its path)
   before staging, so it was refused instead of staged.
+- `the kernel did not say which file a learned provider in a container
+  is; it got no hooks, so its calls are missing`: in a container a
+  changed library and its original can have the same number. Only the
+  kernel can tell them apart, and it gave no answer for this file.
 - `file learning was disabled by the operator; short-lived first loads
   of new provider files were not learned`: the operator set
   `P11SCOPE_DISABLE_FILE_LEARNING=1`, so the drain never started.

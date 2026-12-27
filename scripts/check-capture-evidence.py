@@ -1692,6 +1692,10 @@ LEARNED_REPLACED_DELETED_REASON = (
     "a provider file was replaced or deleted before staging; "
     "it was not learned"
 )
+LEARNED_UNNAMED_FILE_REASON = (
+    "the kernel did not say which file a learned provider in a container is; "
+    "it got no hooks, so its calls are missing"
+)
 LEARNED_DISABLED_REASON = (
     "file learning was disabled by the operator; short-lived first loads "
     "of new provider files were not learned"
@@ -1751,6 +1755,7 @@ LEARNED_SKIP_REASONS = {
     LEARNED_TABLE_TOO_MANY_REASON,
     LEARNED_UNAVAILABLE_REASON,
     LEARNED_REPLACED_DELETED_REASON,
+    LEARNED_UNNAMED_FILE_REASON,
     LEARNED_DISABLED_REASON,
     LEARNED_MOUNT_NAMESPACE_REASON,
     LEARNED_UNMARKED_REASON,

@@ -2374,7 +2374,7 @@ class MapDumpBoundTests(unittest.TestCase):
             ("INSTANCE_COUNT", 4, 11, 80, 338),
             ("JOURNAL_MARKER_CTL", 4, 11, 16, 60),
             ("MS_CFG", 4, 11, 12, 69),
-            ("MS_ANSWER", 4, 11, 24, 96),
+            ("MS_ANSWER", 4, 11, 32, 128),
             ("MS_CGROUP", 4, 11, 4, 11),
             ("MS_CLEARED", 16, 55, 1, 4),
             ("MS_STOPS", 4, 11, 40, 160),

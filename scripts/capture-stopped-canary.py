@@ -732,7 +732,7 @@ class MemberStopMap(enum.Enum):
     STOPS = ('MS_STOPS', 'hash', 4, 40, 1024, (0,))
     CLEARED = ('MS_CLEARED', 'lru_hash', 16, 1, 16384, (0,))
     COUNTS = ('MS_COUNTS', 'percpu_array', 4, 8, 4, (0,))
-    ANSWER = ('MS_ANSWER', 'array', 4, 24, 1, (0,))
+    ANSWER = ('MS_ANSWER', 'array', 4, 32, 1, (0,))
 
     @property
     def map_name(self):

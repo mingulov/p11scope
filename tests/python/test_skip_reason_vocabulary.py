@@ -94,6 +94,7 @@ PRODUCER_CONSTANTS = (
     "LEARNED_TABLE_TOO_MANY_REASON",
     "LEARNED_UNAVAILABLE_REASON",
     "LEARNED_REPLACED_DELETED_REASON",
+    "LEARNED_UNNAMED_FILE_REASON",
     "LEARNED_DISABLED_REASON",
     "LEARNED_MOUNT_NAMESPACE_REASON",
     "LEARNED_UNMARKED_REASON",
@@ -258,6 +259,7 @@ def producer_reasons():
         const["LEARNED_TABLE_TOO_MANY_REASON"],
         const["LEARNED_UNAVAILABLE_REASON"],
         const["LEARNED_REPLACED_DELETED_REASON"],
+        const["LEARNED_UNNAMED_FILE_REASON"],
         const["LEARNED_DISABLED_REASON"],
         const["LEARNED_MOUNT_NAMESPACE_REASON"],
         const["LEARNED_UNMARKED_REASON"],
@@ -301,7 +303,7 @@ def producer_reasons():
         len(entry) == 2
         and len(discovery) == 24
         and len(run_tree) == 3
-        and len(learned) == 22
+        and len(learned) == 23
         and len(metrics) == 1
         and len(coverage) == 6
         and len(pause) == 8

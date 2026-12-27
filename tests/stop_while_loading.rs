@@ -32,7 +32,8 @@ fn spawn(command: &mut Command) -> Child {
         .expect("spawn")
 }
 
-/// SIGTERM as soon as the capture object's maps and a first program exist.
+/// SIGTERM while the capture object's programs load: its maps are there (the
+/// kernel probes before it hold only a few) and more are still to come.
 fn stop_while_loading(mut child: Child) -> Output {
     let fds = PathBuf::from(format!("/proc/{}/fd", child.id()));
     let count = |name: &str| {
@@ -44,7 +45,7 @@ fn stop_while_loading(mut child: Child) -> Output {
         })
     };
     let deadline = Instant::now() + Duration::from_secs(60);
-    while count("bpf-map") < 20 || count("bpf-prog") == 0 {
+    while count("bpf-map") < 40 || count("bpf-prog") < 3 {
         assert!(Instant::now() < deadline, "no loading was seen");
         assert!(child.try_wait().unwrap().is_none(), "ended before loading");
         std::thread::sleep(Duration::from_millis(1));

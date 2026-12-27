@@ -2287,6 +2287,12 @@
     },
     {
       "file": "src/attach/member_stop.rs",
+      "path": "attach::member_stop::tests::privileged_an_open_file_stays_the_same_for_the_kernel_after_a_touch",
+      "reason": "privileged: an overlay mount and the member-stop object on the host kernel",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/member_stop.rs",
       "path": "attach::member_stop::tests::privileged_member_stop_stops_members_at_first_exec_map",
       "reason": "privileged: loads the member-stop object on the host kernel",
       "cell": "privileged"

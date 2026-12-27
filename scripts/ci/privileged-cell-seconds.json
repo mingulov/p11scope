@@ -124,6 +124,7 @@
 "attach::lifecycle_tests::exec_tests::privileged_detailed_nonleader_exec_cleans_old_tid_before_same_session_rebind": 4,
 "attach::lifecycle_tests::privileged_detailed_nonleader_exit_preserves_same_slot_sibling_start": 2,
 "attach::lifecycle_tests::privileged_detailed_nonleader_exit_reclaims_start_and_preserves_leader": 2,
+"attach::member_stop::tests::privileged_an_open_file_stays_the_same_for_the_kernel_after_a_touch": 1,
 "attach::member_stop::tests::privileged_member_stop_stops_members_at_first_exec_map": 1,
 "attach::object_stop::tests::evidence_stop_scrubs_real_stash_after_q": 0,
 "attach::object_stop::tests::object_stop_refuses_real_unproven_q_without_mutation": 0,

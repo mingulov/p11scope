@@ -944,6 +944,7 @@ attach::prearm_witness::tests::privileged_cgroup_id_matches_kernfs_id
 attach::prearm_witness::tests::privileged_start_activates_on_host
 attach::prearm_witness::tests::privileged_finalize_clears_clean_start
 attach::prearm_witness::tests::privileged_finalize_settles_under_churn
+attach::member_stop::tests::privileged_an_open_file_stays_the_same_for_the_kernel_after_a_touch
 attach::member_stop::tests::privileged_member_stop_stops_members_at_first_exec_map
 # Getter-only manifests: a fully static program (no dynamic PKCS#11
 # export) embeds a provider; scripts/getter-manifest.py names only its

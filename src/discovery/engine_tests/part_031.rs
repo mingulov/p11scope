@@ -865,14 +865,14 @@ fn owned_tree_watch_repeat_in_foreign_mount_ns_skips_consult() {
     let first = 1_000u64;
     engine.owned_tree_watch(Some(first));
     let scans_after_first: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scans_after_first, 1, "one visit after the first run");
     engine.owned_tree_watch(Some(first + OWNED_WATCH_SCAN_MIN_NS));
     let scans_after_second: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();

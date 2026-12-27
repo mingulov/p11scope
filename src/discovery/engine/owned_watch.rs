@@ -19,7 +19,7 @@ owned_state! {
         /// [`MemberState`] stays and no rewritten file is read. The unproven
         /// ones rotate through scans; `OWNED_WATCH_UNPROVEN_CAP` bounds them,
         /// and overflow members stay for the ordinary frame path.
-        owned_watch_unproven: BTreeMap<u32, OwnedWatchEntry>,
+        owned_watch_members: BTreeMap<u32, OwnedWatchEntry>,
         /// Incomplete scans per owned run member view, for the bounded
         /// prompt rescan (`OWNED_INCOMPLETE_SCAN_RETRIES`). A complete scan
         /// forgets the view; each tick prunes views no longer retained.
@@ -136,7 +136,7 @@ impl OwnedWatchState {
 
     /// Every settled member is to be scanned again.
     pub(in crate::discovery::engine) fn unsettle(&mut self) {
-        for entry in self.owned_watch_unproven.values_mut() {
+        for entry in self.owned_watch_members.values_mut() {
             if entry.settled.take().is_some() {
                 entry.unproductive = 0;
                 entry.next_eligible_ns = 0;
@@ -147,11 +147,11 @@ impl OwnedWatchState {
     /// A provider file was staged: members sitting out a rescan backoff are
     /// eligible at once. Returns how many members the rotation holds.
     pub(in crate::discovery::engine) fn end_backoff(&mut self) -> usize {
-        for entry in self.owned_watch_unproven.values_mut() {
+        for entry in self.owned_watch_members.values_mut() {
             entry.unproductive = 0;
             entry.next_eligible_ns = 0;
         }
-        self.owned_watch_unproven.len()
+        self.owned_watch_members.len()
     }
 
     #[cfg(test)]
@@ -166,7 +166,7 @@ impl OwnedWatchState {
         Self {
             #[cfg(test)]
             owned_learn_proofs_built_for_test: 0,
-            owned_watch_unproven: BTreeMap::new(),
+            owned_watch_members: BTreeMap::new(),
             owned_incomplete_scans: BTreeMap::new(),
             owned_table_gap_scans: BTreeMap::new(),
             owed_table_gap_rows: BTreeMap::new(),
@@ -404,7 +404,7 @@ impl Engine {
         // the rescan horizon, so a stable tree costs no steady-state
         // scans. An exec is not an exit: views open fresh per scan
         // below, so a replaced image is simply rescanned.
-        self.owned_watch.owned_watch_unproven.retain(|pid, _| {
+        self.owned_watch.owned_watch_members.retain(|pid, _| {
             live.contains(pid)
                 && !retained.contains(pid)
                 && !horizon_aged(&self.owned_watch.owned_watch_seen, *pid)
@@ -417,7 +417,7 @@ impl Engine {
             .copied()
             .filter(|pid| {
                 !retained.contains(pid)
-                    && !self.owned_watch.owned_watch_unproven.contains_key(pid)
+                    && !self.owned_watch.owned_watch_members.contains_key(pid)
                     && !horizon_aged(&self.owned_watch.owned_watch_seen, *pid)
             })
             .collect();
@@ -425,7 +425,7 @@ impl Engine {
         // below (promptness for newborns).
         let mut just_inserted = Vec::new();
         if !unseen.is_empty() {
-            let unproven = self.owned_watch.owned_watch_unproven.values();
+            let unproven = self.owned_watch.owned_watch_members.values();
             let room = OWNED_WATCH_UNPROVEN_CAP
                 .saturating_sub(unproven.filter(|entry| entry.settled.is_none()).count());
             // Lazily classify in pid order (`unseen` inherits the live
@@ -440,7 +440,7 @@ impl Engine {
                 room,
             );
             for pid in selected {
-                self.owned_watch.owned_watch_unproven.insert(
+                self.owned_watch.owned_watch_members.insert(
                     pid,
                     OwnedWatchEntry {
                         scans: 0,
@@ -474,7 +474,7 @@ impl Engine {
         if picks.len() < 2 {
             // Pids ascend from after the cursor, wrapping once.
             let ordered: Vec<u32> = crate::discovery::scheduler::wrapping_after(
-                &self.owned_watch.owned_watch_unproven,
+                &self.owned_watch.owned_watch_members,
                 self.owned_watch.owned_watch_cursor,
             )
             .map(|(pid, _)| *pid)
@@ -484,16 +484,14 @@ impl Engine {
                     break;
                 }
                 if picks.contains(&pid)
-                    || self.owned_watch.owned_watch_unproven[&pid]
-                        .settled
-                        .is_some()
+                    || self.owned_watch.owned_watch_members[&pid].settled.is_some()
                 {
                     continue;
                 }
                 // A backed-off member that exec'd a new image is a new
                 // member to prove: one stat notices it without waiting
                 // out the old image's backoff.
-                if let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid)
+                if let Some(entry) = self.owned_watch.owned_watch_members.get_mut(&pid)
                     && entry.next_eligible_ns > now_ns
                     && entry.image.is_some()
                 {
@@ -505,7 +503,7 @@ impl Engine {
                 }
                 let eligible = self
                     .owned_watch
-                    .owned_watch_unproven
+                    .owned_watch_members
                     .get(&pid)
                     .is_some_and(|entry| entry.next_eligible_ns <= now_ns);
                 if eligible {
@@ -546,7 +544,7 @@ impl Engine {
     /// the number. A look costs one maps read and no discovery allowance.
     fn look_at_settled_members(&mut self, now_ns: u64) {
         let proc_root = self.inputs.proc_root();
-        let due = (self.owned_watch.owned_watch_unproven.iter_mut())
+        let due = (self.owned_watch.owned_watch_members.iter_mut())
             .filter(|(_, entry)| entry.next_eligible_ns <= now_ns)
             .filter_map(|(pid, entry)| Some((*pid, entry.settled?, entry)))
             .take(OWNED_WATCH_SETTLED_LOOKS);

@@ -134,7 +134,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
         .view_table.views
         .push(ProcessView::open(ProcessViewId::for_test(5), retained_pid).expect("retained view opens"));
     const WATCH_PID: u32 = 424242;
-    engine.owned_watch.owned_watch_unproven.insert(
+    engine.owned_watch.owned_watch_members.insert(
         WATCH_PID,
         OwnedWatchEntry {
             scans: 3,
@@ -162,7 +162,7 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
         "the candidate staged (the prompt path runs past fresh == 0)"
     );
     let entry = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .get(&WATCH_PID)
         .expect("the watch member is still tracked");
     assert_eq!(

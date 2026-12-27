@@ -23,7 +23,7 @@ impl Engine {
         let image = owned_watch_member_image(self.inputs.proc_root(), pid);
         // Read before the scan: what is mapped during it differs afterwards.
         let state = owned_watch_member_state(self.inputs.proc_root(), pid);
-        let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) else {
+        let Some(entry) = self.owned_watch.owned_watch_members.get_mut(&pid) else {
             return;
         };
         entry.scans = entry.scans.saturating_add(1);
@@ -48,7 +48,7 @@ impl Engine {
                 if self.budget.stopped_now().is_some() {
                     self.backoff_owned_watch_member(pid, now_ns, u64::MAX);
                 } else if crate::process::number_is_free(pid) {
-                    self.owned_watch.owned_watch_unproven.remove(&pid);
+                    self.owned_watch.owned_watch_members.remove(&pid);
                 }
                 // Otherwise the member is alive and the open lost a race
                 // (an exec or generation change during acquisition): it
@@ -91,7 +91,7 @@ impl Engine {
             Err(_) => {
                 self.release_view_id(id);
                 if exited {
-                    self.owned_watch.owned_watch_unproven.remove(&pid);
+                    self.owned_watch.owned_watch_members.remove(&pid);
                 } else if image_changed {
                     self.restart_owned_watch_member(pid);
                 } else {
@@ -176,7 +176,7 @@ impl Engine {
             owned_learn_key(&pins, proof).is_some_and(|key| self.learn.is_filed(&key))
         });
         if complete && staged && state.is_some() {
-            if let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) {
+            if let Some(entry) = self.owned_watch.owned_watch_members.get_mut(&pid) {
                 entry.settled = state;
                 entry.unproductive = 0;
                 entry.next_eligible_ns = now_ns.saturating_add(OWNED_WATCH_SCAN_MIN_NS);
@@ -202,7 +202,7 @@ impl Engine {
         scan_bytes: u64,
     ) {
         let cheap = scan_bytes < self.owned_watch.owned_watch_cheap_scan_bytes;
-        let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) else {
+        let Some(entry) = self.owned_watch.owned_watch_members.get_mut(&pid) else {
             return;
         };
         entry.unproductive = entry.unproductive.saturating_add(1);
@@ -216,7 +216,7 @@ impl Engine {
     /// Restarts one watched member's streak: its scan was cut short by
     /// an exec or generation change, not by an absent provider.
     pub(in crate::discovery::engine) fn restart_owned_watch_member(&mut self, pid: u32) {
-        if let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) {
+        if let Some(entry) = self.owned_watch.owned_watch_members.get_mut(&pid) {
             entry.unproductive = 0;
             entry.next_eligible_ns = 0;
         }

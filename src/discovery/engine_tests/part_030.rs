@@ -246,7 +246,7 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     engine.owned_watch.owned_watch_run_budget_ns = u64::MAX;
     engine.owned_tree_watch(Some(1_000));
     assert_eq!(
-        engine.owned_watch.owned_watch_unproven.len(),
+        engine.owned_watch.owned_watch_members.len(),
         2,
         "unseen members join the rescan rotation"
     );
@@ -262,7 +262,7 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Newest plus oldest scan per run (neither maps a provider, so
     // both stay unproven for the rotation).
     let scanned: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();
@@ -271,7 +271,7 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Within the throttle window nothing reruns.
     engine.owned_tree_watch(Some(1_000 + 1_000_000));
     let rerun: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();
@@ -279,14 +279,14 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Past the window the rotation scans both members again.
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     let rotated: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(rotated, 4, "the rotation advances past the throttle");
     assert!(
         engine
-            .owned_watch.owned_watch_unproven
+            .owned_watch.owned_watch_members
             .values()
             .all(|entry| entry.scans == 2),
         "fair rotation reaches every member"
@@ -294,17 +294,17 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
     // Scopes the run does not own stay quiet (increasing clocks so
     // the throttle cannot vacate the gate assertions).
     engine.owned_run.owned_run_pid = None;
-    engine.owned_watch.owned_watch_unproven.clear();
+    engine.owned_watch.owned_watch_members.clear();
     engine.owned_tree_watch(Some(100_000_000));
     assert!(
-        engine.owned_watch.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_members.is_empty(),
         "an unowned cgroup scope stays quiet"
     );
     engine.owned_run.owned_run_pid = Some(me);
     engine.inputs.scope = Scope::Pid(me);
     engine.owned_tree_watch(Some(200_000_000));
     assert!(
-        engine.owned_watch.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_members.is_empty(),
         "a degraded exact-PID run has no tree to watch"
     );
     sleeper.close();
@@ -333,15 +333,15 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
         .push(ProcessView::open(ProcessViewId::for_test(0), me).expect("own view opens"));
     engine.owned_tree_watch(Some(1_000));
     assert!(
-        !engine.owned_watch.owned_watch_unproven.contains_key(&me),
+        !engine.owned_watch.owned_watch_members.contains_key(&me),
         "a retained member stays with the frames"
     );
     assert!(
-        engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_members.contains_key(&sleeper.pid()),
         "an unretained member joins the rotation"
     );
     assert_eq!(
-        engine.owned_watch.owned_watch_unproven[&sleeper.pid()].scans,
+        engine.owned_watch.owned_watch_members[&sleeper.pid()].scans,
         1,
         "one member scans once when newest and oldest coincide"
     );
@@ -354,7 +354,7 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
         .expect("rewrite cgroup.procs");
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     assert!(
-        engine.owned_watch.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_members.is_empty(),
         "a departed member leaves the rotation"
     );
     // A member that never proves a provider ages out at the horizon,
@@ -367,12 +367,12 @@ fn owned_tree_watch_skips_retained_prunes_exited_and_aged_members() {
     let rejoined = 1_000 + 2 * OWNED_WATCH_SCAN_MIN_NS;
     engine.owned_tree_watch(Some(rejoined));
     assert!(
-        engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_members.contains_key(&sleeper.pid()),
         "the member rejoins while live"
     );
     engine.owned_tree_watch(Some(rejoined + OWNED_WATCH_RESCAN_HORIZON_NS));
     assert!(
-        engine.owned_watch.owned_watch_unproven.is_empty(),
+        engine.owned_watch.owned_watch_members.is_empty(),
         "an unproven member ages out at the horizon"
     );
     sleeper.close();
@@ -410,7 +410,7 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     // The ghost was noticed (fail-closed user) then dropped from rotation
     // when its view failed to open — but its first-seen stays.
     assert!(
-        !engine.owned_watch.owned_watch_unproven.contains_key(&ghost),
+        !engine.owned_watch.owned_watch_members.contains_key(&ghost),
         "an unopenable member leaves rotation at once"
     );
     assert_eq!(
@@ -469,7 +469,7 @@ fn owned_tree_watch_backs_off_unproductive_members() {
     engine.owned_watch.owned_watch_cheap_scan_bytes = 0;
     let scans = |engine: &Engine| {
         engine
-            .owned_watch.owned_watch_unproven
+            .owned_watch.owned_watch_members
             .values()
             .map(|entry| entry.scans)
             .sum::<u32>()
@@ -529,14 +529,14 @@ fn owned_tree_watch_repeat_over_unchanged_member_reads_no_file_bytes() {
         "the first visit reads file bytes (non-vacuous): {io_after_first}"
     );
     let scans_after_first: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scans_after_first, 1, "one visit after the first run");
     engine.owned_tree_watch(Some(first + OWNED_WATCH_SCAN_MIN_NS));
     let scans_after_second: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();

@@ -6,7 +6,7 @@ fn watch_scans_over(engine: &mut Engine, member: u32, runs: u64) -> u32 {
         engine.owned_tree_watch(Some(1_000 + run * OWNED_WATCH_SCAN_MIN_NS));
     }
     engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .get(&member)
         .map(|entry| entry.scans)
         .unwrap_or(0)
@@ -31,7 +31,7 @@ fn owned_tree_watch_keeps_cheap_members_at_the_watch_cadence() {
     );
     // Its own scan cost, for the bound.
     let before = engine.budget.attempted_io_bytes();
-    if let Some(entry) = engine.owned_watch.owned_watch_unproven.get_mut(&member) {
+    if let Some(entry) = engine.owned_watch.owned_watch_members.get_mut(&member) {
         entry.next_eligible_ns = 0;
     }
     engine.scan_owned_watch_member(member, 2_000_000_000);
@@ -115,10 +115,10 @@ fn owned_tree_watch_exec_restarts_the_backoff_streak() {
     let (_dir, mut engine) = watch_engine_with_member(pid);
     engine.owned_watch.owned_watch_cheap_scan_bytes = 0;
     watch_scans_over(&mut engine, pid, 10);
-    let streak = engine.owned_watch.owned_watch_unproven[&pid].unproductive;
+    let streak = engine.owned_watch.owned_watch_members[&pid].unproductive;
     assert!(streak >= 3, "the shell backed off first: {streak}");
-    let scans_before = engine.owned_watch.owned_watch_unproven[&pid].scans;
-    let image_before = engine.owned_watch.owned_watch_unproven[&pid].image;
+    let scans_before = engine.owned_watch.owned_watch_members[&pid].scans;
+    let image_before = engine.owned_watch.owned_watch_members[&pid].image;
     member
         .inner_mut()
         .stdin
@@ -133,11 +133,11 @@ fn owned_tree_watch_exec_restarts_the_backoff_streak() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     // One run later (well inside the old backoff) the new image scans.
-    let deadline = engine.owned_watch.owned_watch_unproven[&pid].next_eligible_ns;
+    let deadline = engine.owned_watch.owned_watch_members[&pid].next_eligible_ns;
     let now = 1_000 + 10 * OWNED_WATCH_SCAN_MIN_NS;
     assert!(deadline > now, "the old backoff still runs");
     engine.owned_tree_watch(Some(now));
-    let entry = &engine.owned_watch.owned_watch_unproven[&pid];
+    let entry = &engine.owned_watch.owned_watch_members[&pid];
     assert_eq!(entry.scans, scans_before + 1, "the new image scans at once");
     assert_eq!(
         entry.unproductive, 1,

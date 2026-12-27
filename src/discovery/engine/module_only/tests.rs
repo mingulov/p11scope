@@ -115,7 +115,7 @@ fn module_only_owned_tree_watch_never_walks_scope() {
         engine.owned_watch.owned_watch_last_ns, None,
         "watch never ran"
     );
-    assert!(engine.owned_watch.owned_watch_unproven.is_empty());
+    assert!(engine.owned_watch.owned_watch_members.is_empty());
     assert!(engine.owned_watch.owned_watch_seen.is_empty());
 }
 

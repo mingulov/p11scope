@@ -119,7 +119,7 @@ fn owned_tree_watch_rotation_reaches_the_middle_member() {
     for pid in &pids {
         assert_eq!(
             engine
-                .owned_watch.owned_watch_unproven
+                .owned_watch.owned_watch_members
                 .get(pid)
                 .map(|entry| entry.scans),
             Some(2),
@@ -154,7 +154,7 @@ fn owned_tree_watch_prunes_members_that_gain_retained_views() {
     engine.view_table.ids.set_next(1);
     engine.owned_tree_watch(Some(1_000));
     assert!(
-        engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
+        engine.owned_watch.owned_watch_members.contains_key(&sleeper.pid()),
         "the unretained member joins the rotation"
     );
     engine
@@ -162,7 +162,7 @@ fn owned_tree_watch_prunes_members_that_gain_retained_views() {
         .push(ProcessView::open(ProcessViewId::for_test(0), sleeper.pid()).expect("sleeper view opens"));
     engine.owned_tree_watch(Some(1_000 + OWNED_WATCH_SCAN_MIN_NS));
     assert!(
-        !engine.owned_watch.owned_watch_unproven.contains_key(&sleeper.pid()),
+        !engine.owned_watch.owned_watch_members.contains_key(&sleeper.pid()),
         "a newly retained member leaves the rotation for the frames"
     );
     sleeper.close();
@@ -236,7 +236,7 @@ fn owned_tree_watch_charges_transient_view_opens() {
         "the attempted transient open charges the capture budget"
     );
     assert!(
-        !engine.owned_watch.owned_watch_unproven.contains_key(&ghost),
+        !engine.owned_watch.owned_watch_members.contains_key(&ghost),
         "an unopenable member still drops at once"
     );
 }
@@ -264,7 +264,7 @@ fn owned_tree_watch_keeps_members_refused_by_a_stopped_budget() {
     engine.budget.note_io_refusal();
     engine.owned_tree_watch(Some(1_000));
     assert!(
-        engine.owned_watch.owned_watch_unproven.contains_key(&ghost),
+        engine.owned_watch.owned_watch_members.contains_key(&ghost),
         "a budget-refused member stays in rotation"
     );
 }
@@ -450,13 +450,13 @@ fn owned_tree_watch_spent_budget_scans_exactly_one_member_per_run() {
     engine.owned_watch.owned_watch_run_budget_ns = 1;
     engine.owned_tree_watch(Some(1_000));
     let scans: u32 = engine
-        .owned_watch.owned_watch_unproven
+        .owned_watch.owned_watch_members
         .values()
         .map(|entry| entry.scans)
         .sum();
     assert_eq!(scans, 1, "a spent budget scans exactly one member");
     assert_eq!(
-        engine.owned_watch.owned_watch_unproven.len(),
+        engine.owned_watch.owned_watch_members.len(),
         2,
         "the unscanned member keeps its rotation slot"
     );

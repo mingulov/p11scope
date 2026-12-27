@@ -17,13 +17,13 @@ fn settled() -> (HalfLoadable, HalfLoaded, tempfile::TempDir, Engine) {
     let procs = format!("{}\n", child.pid());
     std::fs::write(dir.path().join("cgroup.procs"), procs).unwrap();
     engine.owned_tree_watch(Some(1_000));
-    let entry = &engine.owned_watch.owned_watch_unproven[&child.pid()];
+    let entry = &engine.owned_watch.owned_watch_members[&child.pid()];
     assert_eq!((entry.scans, entry.settled.is_some()), (1, true));
     (files, child, dir, engine)
 }
 
 fn scans(engine: &Engine, pid: u32) -> u32 {
-    engine.owned_watch.owned_watch_unproven[&pid].scans
+    engine.owned_watch.owned_watch_members[&pid].scans
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn another_process_under_the_number_is_scanned() {
     let pid = child.pid();
     let entry = engine
         .owned_watch
-        .owned_watch_unproven
+        .owned_watch_members
         .get_mut(&pid)
         .unwrap();
     entry.settled.as_mut().unwrap().start -= 1;
@@ -97,7 +97,7 @@ fn an_exec_brings_a_settled_member_back() {
     let before = owned_watch_member_state(&root, pid);
     let entry = engine
         .owned_watch
-        .owned_watch_unproven
+        .owned_watch_members
         .get_mut(&pid)
         .unwrap();
     entry.settled = before;

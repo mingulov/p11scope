@@ -433,10 +433,16 @@ fn basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-fn short_label(label: &str) -> String {
-    let mut characters = label.chars();
-    let prefix: String = characters.by_ref().take(40).collect();
-    if characters.next().is_some() {
+pub(super) fn short_label(label: &str) -> String {
+    let mut width = 0;
+    let prefix: String = label
+        .chars()
+        .take_while(|character| {
+            width += character.width().unwrap_or(0);
+            width <= 40
+        })
+        .collect();
+    if prefix.len() < label.len() {
         format!("{prefix}... (full paths in module details)")
     } else {
         prefix

@@ -2,7 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Human conclusions and publication ordering from real admitted snapshots.
 
-use super::{compare::compare, input, model, render::render_text};
+use super::{
+    compare::compare,
+    input, model,
+    render::{render_text, short_label},
+};
 use crate::cli::InventoryDiffArgs;
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -942,4 +946,15 @@ fn diff_out_write_failure_saves_the_report_to_recovery() {
             "no temp litters the destination"
         );
     }
+}
+
+#[test]
+fn a_module_path_of_wide_letters_is_cut_by_terminal_columns() {
+    assert_eq!(
+        short_label(&"\u{6f22}".repeat(30)),
+        format!(
+            "{}... (full paths in module details)",
+            "\u{6f22}".repeat(20)
+        )
+    );
 }

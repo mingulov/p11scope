@@ -504,6 +504,35 @@ fn live_table_name_field_sizes_to_longest_rendered_name() {
     );
 }
 
+/// A provider whose file name has wide letters is cut by terminal columns, so
+/// its counts stay under their headings.
+#[test]
+fn live_table_provider_column_counts_terminal_columns() {
+    use unicode_width::UnicodeWidthStr as _;
+    let mut backend = discovered_fixture();
+    backend.id = ModuleId(8);
+    backend.path = format!("/opt/{}.so", "\u{6f22}".repeat(20));
+    let mut row = report("C_Sign", 10, 0, false);
+    row.module = Some(ModuleId(8));
+    let mut ev = evidence();
+    ev.discovery.modules = vec![backend];
+    ev.verdict();
+    let out = live_scoped(
+        &[row],
+        &ev,
+        Duration::ZERO,
+        "/opt/p11.so",
+        "profile",
+        CapturePolicy::Allowlisted,
+        "pid",
+        &BTreeMap::new(),
+    );
+    let mut lines = out.lines().skip_while(|line| !line.starts_with("FUNCTION"));
+    let header = lines.next().expect("function table header");
+    let row = lines.next().expect("function row");
+    assert_eq!(row.width(), header.width(), "{out}");
+}
+
 /// Demo journey 2, empty side: with observed mechanism-carrying
 /// calls on layout-unproven slots but no attributed mechanisms, the
 /// human view says so in one plain line naming the count-only gap

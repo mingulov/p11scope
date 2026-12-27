@@ -46,8 +46,9 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory diff` knows every label `inventory` writes (it called "per-edge
   summary withheld" an unknown label), and says "No entries observed" instead
   of "at least 0 entries observed".
-- Cut lines of the `inventory` report count terminal columns, so names with
-  wide letters no longer run over, and an unnamed program reads "Unknown
+- Cut lines of the `inventory` report, the provider column of the function
+  table and module labels of `inventory diff` count terminal columns, so names
+  with wide letters no longer run over, and an unnamed program reads "Unknown
   executable" everywhere.
 - Ctrl-C, SIGTERM and SIGHUP mean the same in every command: the first asks
   for a clean stop, a second one cuts the rest short, and two within 100 ms

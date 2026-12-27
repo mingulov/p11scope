@@ -3,6 +3,7 @@
 //! split-from: src/render.rs
 
 use super::*;
+use unicode_width::UnicodeWidthStr as _;
 #[path = "verdict_matchers.rs"]
 mod matchers;
 use matchers::{
@@ -387,6 +388,8 @@ pub(super) fn row_module_is_pre_copy_up(row: &SlotReport, modules: &[DiscoveredM
     })
 }
 
+/// The provider column of the function table: the file name, cut and padded to
+/// 16 terminal columns, so that wide letters do not shift the counts.
 pub(super) fn provider_cell(row: &SlotReport, modules: &[DiscoveredModule]) -> String {
     const WIDTH: usize = 16;
     let cell = if row.module_ambiguous {
@@ -407,14 +410,9 @@ pub(super) fn provider_cell(row: &SlotReport, modules: &[DiscoveredModule]) -> S
     } else {
         "unknown".to_string()
     };
-    let escaped = escape_controls(&cell);
-    if escaped.chars().count() <= WIDTH {
-        escaped.into_owned()
-    } else {
-        let mut short: String = escaped.chars().take(WIDTH - 3).collect();
-        short.push_str("...");
-        short
-    }
+    let short = crate::inventory_dashboard::truncate_cell(&escape_controls(&cell), WIDTH);
+    let pad = " ".repeat(WIDTH - short.width());
+    short + &pad
 }
 
 pub(crate) fn fmt_ns(ns: Option<u64>) -> String {

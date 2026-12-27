@@ -768,7 +768,7 @@ pub fn live_scoped_with_internal(
                 [None; 3]
             };
             s.push_str(&format!(
-                "{:<w$} {:<16} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9}{}\n",
+                "{:<w$} {} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9}{}\n",
                 name,
                 provider_cell(r, &ev.discovery.modules),
                 r.calls,

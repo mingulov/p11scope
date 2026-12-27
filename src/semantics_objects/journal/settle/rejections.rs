@@ -200,7 +200,6 @@ impl JournalAdapter {
     }
 
     /// Whether any deferred rejection still has work.
-    #[cfg(test)]
     pub(in crate::semantics_objects) fn rejection_pending(&self) -> bool {
         self.rejections.rejection_active.is_some() || !self.rejections.rejection_queue.is_empty()
     }

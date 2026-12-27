@@ -4447,14 +4447,21 @@ a silent drop.
   found when its turn comes, and key tracking begins only after every program
   was listed once and some passes more. Every pass asks for all known
   programs whether they are still in the cgroup.
-  When a program leaves the cgroup while a pass runs, that pass proves nothing
-  about the others either: their keys end, and calls until the next pass show
-  no key. Passes over a large cgroup take longer, so this is more likely there:
-  with 152 programs, 22 of 100 signatures of a program that stayed had no key.
+  A program that ends or is moved while a pass looks at it, such as a health
+  check, costs only itself: the calls of a program that was gone before a pass
+  had finished with it may be missing. A program that was moved to another
+  place inside the cgroup keeps its calls, but its keys may be missing from
+  then on. When a program replaces itself with another one (`exec`) during a
+  pass, that pass still proves nothing about the others either: their keys
+  end, and calls until a later pass show no key. The same holds for every pass
+  over a cgroup with some thousand groups inside, which has no room left to
+  ask for all programs.
 - Kernels/conditions: all.
 - Disclosure: a gap names the size of the cgroup and how far the first round
-  of passes is; `cgroup scope transaction incomplete` names a pass that a
-  program left, and a gap counts the calls without a proven provider load.
+  of passes is; `cgroup programs that went away` counts the programs that
+  ended and those that were moved while a pass looked at them; `cgroup scope
+  transaction incomplete` names a pass that failed; and a gap counts the calls
+  without a proven provider load.
 - Workaround: `--pid` for one program, or `--system`.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)

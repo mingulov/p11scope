@@ -134,6 +134,11 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations` showed no keys for a group with more
   than 128 programs. It now tracks them; until it begins, the report says how
   many programs the group has and how many were listed so far.
+- `inventory --cgroup --key-operations`: a program that ended or was moved
+  while p11scope looked at the group, such as a health check, took the keys
+  from all other programs. Now it costs only itself, and the report counts such
+  programs. The report also no longer says that no complete walk of a large
+  group followed when one did.
 - `inventory --cgroup --key-operations` began to track a program only some
   passes after its first call, and often showed no keys for a program that was
   already running. It now begins at the first call, as with `--system`.

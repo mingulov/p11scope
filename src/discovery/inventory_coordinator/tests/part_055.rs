@@ -64,8 +64,13 @@ impl OwnCopies {
     /// One pass; the reasons of its `discovery capped` rows that are new.
     fn pass(&mut self) -> Vec<String> {
         let before = self.capped_rows().len();
-        let collection = self
-            .coordinator
+        let collection = self.collect();
+        self.apply(collection);
+        self.capped_rows().split_off(before)
+    }
+
+    fn collect(&mut self) -> crate::inspect_system::inventory_cgroup::CgroupCollection {
+        self.coordinator
             .cgroup_collector(
                 std::mem::take(&mut self.walk),
                 CgroupWalkLimits {
@@ -76,13 +81,15 @@ impl OwnCopies {
                 Some(self.scan_limit),
                 scopekit_cgroup::walk::CollectionProgress::new(),
             )
-            .unwrap()();
+            .unwrap()()
+    }
+
+    fn apply(&mut self, collection: crate::inspect_system::inventory_cgroup::CgroupCollection) {
         self.coordinator
             .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
             .unwrap();
         self.coordinator.commit_batch(false).unwrap();
         self.walk = self.coordinator.take_cgroup_completion().unwrap().state;
-        self.capped_rows().split_off(before)
     }
 
     fn capped_rows(&self) -> Vec<String> {
@@ -282,4 +289,39 @@ fn a_program_with_a_new_library_does_not_stand_as_it_was_looked_at() {
     let task = (pid, crate::process::process_start_time(pid).ok());
     (scene.coordinator.looked_rows.looked).note([(task, Some(MappedFiles::Files(0)))]);
     assert_eq!(standing(&mut scene), BTreeSet::from([callers[0]]));
+}
+
+/// 141 processes, 128 in a pass: the two libraries are of programs of
+/// different parts, and every pass after the first round shows both.
+#[test]
+fn every_pass_over_a_part_of_a_large_cgroup_shows_every_library() {
+    let mut scene = OwnCopies::new(2);
+    scene.scan_limit = 32;
+    let sleepers = Sleepers::new(139);
+    let (first, last) = (scene.children[0].id(), scene.children[1].id());
+    let listed = format!("{first}\n{}{last}\n", sleepers.listed());
+    std::fs::write(scene.dir.path().join("cgroup.procs"), listed).unwrap();
+    scene.pass();
+    assert!(scene.coordinator.first_round_open());
+    let told = scene.coordinator.live_cgroup_parts_gap().unwrap().reason;
+    assert!(told.contains("at least 128 processes"), "{told}");
+    assert!(told.contains("128 of them so far"), "{told}");
+    let part = |gap: &RegistryGap| gap.reason.contains("the passes take turns");
+    assert!(scene.coordinator.registry.gaps().iter().any(part));
+    scene.pass();
+    assert!(!scene.coordinator.first_round_open());
+    let told = scene.coordinator.live_cgroup_parts_gap().unwrap().reason;
+    assert!(told.contains("at least 141 processes"), "{told}");
+    for _ in 0..4 {
+        let collection = scene.collect();
+        assert!(collection.member_pids().count() <= 128);
+        let with_table: BTreeSet<String> = (collection.module_tables_for_test().into_iter())
+            .filter_map(|(path, tables)| (tables > 0).then_some(path))
+            .collect();
+        for copy in &scene.copies {
+            assert!(with_table.contains(copy.to_str().unwrap()), "{with_table:?}");
+        }
+        scene.apply(collection);
+    }
+    assert_eq!(scene.hooked(), [0, 1]);
 }

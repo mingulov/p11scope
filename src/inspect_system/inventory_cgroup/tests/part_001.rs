@@ -831,6 +831,7 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
         CgroupFence::default().issue(),
     );
     CgroupCollection {
+        turn: Default::default(),
         root,
         state: CgroupWalkState::default(),
         originals: BTreeMap::new(),

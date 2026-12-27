@@ -576,3 +576,38 @@ fn privileged_owner_admission_cgroup_member_matched_by_its_maps_keeps_its_histor
         .collect();
     assert_eq!(edges, [MappingState::Mapped; 2]);
 }
+
+/// 141 processes, 128 in a pass.
+#[test]
+fn owner_admission_cgroup_member_outside_of_the_part_keeps_its_history_until_it_leaves() {
+    use crate::discovery::engine::inventory_coordinator::tests::Sleepers;
+
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    scene.pass();
+    scene.assert_admitted();
+    let sleepers = Sleepers::new(140);
+    let members = scene.dir.path().join("cgroup.procs");
+    let listed = format!("{}{}\n", sleepers.listed(), scene.child.id());
+    std::fs::write(&members, listed).unwrap();
+    let pass = |scene: &mut AdmissionScene| {
+        scene.coordinator.hold_no_library_for_test();
+        let collected = scene.collect();
+        let CollectedPass::Cgroup(Ok(collection)) = &collected else {
+            panic!("a genuine owned Cgroup collection is required");
+        };
+        let inside = (collection.member_pids()).any(|pid| pid == scene.child.id());
+        scene.apply(collected);
+        let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+        (inside, binding.unwrap().scope_current())
+    };
+    for turn in 0..6 {
+        assert_eq!(pass(&mut scene), (turn % 2 == 1, true), "pass {turn}");
+    }
+    assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 0);
+    // It leaves between two rounds. The next pass does not have its part, and
+    // reads the list from the start: one changed under a walk fails the pass.
+    std::fs::write(&members, sleepers.listed()).unwrap();
+    assert_eq!(pass(&mut scene), (false, false));
+}

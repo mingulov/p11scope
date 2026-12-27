@@ -175,6 +175,9 @@ impl ClassicDriver<'_> {
         if let Some(took) = self.coordinator.since_first_scan_began() {
             self.scan_seal.settle.time_first_scan(took);
         }
+        if self.coordinator.first_round_open() {
+            return None;
+        }
         // A pass without a new scan holds: it neither counts nor
         // breaks a streak, and never starts over an older scan.
         let ScanSealPeek::Scan(peek) = scan_seal_peek_sets(self.coordinator) else {

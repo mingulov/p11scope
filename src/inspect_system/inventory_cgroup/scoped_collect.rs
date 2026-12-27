@@ -23,12 +23,16 @@ pub(crate) fn collect_with(
     let observer = request.observer.as_ref().map(|observer| observer.launch());
     let work = SharedCollectionWork::new(request.limits.clone(), request.control, request.fence);
     work.budget.lock().unwrap().set_progress(request.progress);
+    // One that has left since the last pass is not a failure of this one.
+    let mut held = request.round.parts.held();
+    let sample = work.sample(&request.root, &held);
+    held.retain(|pid, _| sample.answer(*pid) == MembershipOutcome::Present);
     let quota = CandidateQuota {
-        candidates: PROCESS_PIN_LIMIT,
+        candidates: PROCESS_PIN_LIMIT - held.len(),
         work_units: request.limits.work_units.min(1 << 16),
     };
     let traversal_started = work.charge(1);
-    let candidates = if traversal_started {
+    let mut candidates = if traversal_started {
         next_candidates(
             &request.root,
             &mut request.state,
@@ -43,10 +47,22 @@ pub(crate) fn collect_with(
             work: Default::default(),
         }
     };
-    let slice_full = candidates.candidates.len() >= PROCESS_PIN_LIMIT
-        && candidates.outcome == CollectionOutcome::Incomplete(CgroupIncomplete::DiscoverySlice);
+    let cut = CollectionOutcome::Incomplete(CgroupIncomplete::DiscoverySlice);
+    let slice_full = candidates.candidates.len() >= quota.candidates && candidates.outcome == cut;
     let whole_scope = candidates.outcome == CollectionOutcome::Complete;
-    let mut outcome = ScopedCollectionOutcome::from(candidates.outcome);
+    let resumed_to_end =
+        candidates.outcome == CollectionOutcome::Incomplete(CgroupIncomplete::Continuation);
+    let part = candidates.outcome == cut || resumed_to_end;
+    if part {
+        for (pid, locator) in held {
+            candidates.candidates.entry(pid).or_insert(locator);
+        }
+    }
+    let mut outcome = if part {
+        ScopedCollectionOutcome::Complete
+    } else {
+        candidates.outcome.into()
+    };
     checkpoint(CollectionStage::Traversed);
     if traversal_started && let Some(observer) = &observer {
         observer.traversed(&work.control);
@@ -128,16 +144,6 @@ pub(crate) fn collect_with(
     }
     let pids: Vec<_> = pinned.keys().copied().collect();
     let (cap, clamped) = cgroup_deep_scan_cap(request.max_scan_pids, slice_full);
-    // The clamp is the slice's cause: name it instead of the generic
-    // membership slice (the transaction stays incomplete either way).
-    if clamped
-        && outcome
-            == ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
-                CgroupIncomplete::DiscoverySlice,
-            ))
-    {
-        outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::DeepScanLimit);
-    }
     let cap_hit = charged_census_over_cap(
         &pids,
         cap,
@@ -374,6 +380,13 @@ pub(crate) fn collect_with(
         }
     }
     // Last, so that whatever failed above is what the pass is named by.
+    if outcome == ScopedCollectionOutcome::Complete && part {
+        outcome = ScopedCollectionOutcome::Incomplete(if clamped {
+            ScopedCollectionGap::DeepScanLimit
+        } else {
+            ScopedCollectionGap::PartOfScope
+        });
+    }
     if outcome == ScopedCollectionOutcome::Complete
         && (!unread.is_empty()
             || (attributed.as_ref())
@@ -382,7 +395,25 @@ pub(crate) fn collect_with(
         outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
     }
     progress!("p11scope: collector {}", handles.diagnostic_line());
+    let libraries = (collection.members.iter())
+        .flat_map(|member| {
+            let decoded = member
+                .modules
+                .iter()
+                .filter(|module| !module.tables.is_empty());
+            decoded.map(|module| (module.key, member.pid))
+        })
+        .collect();
     CgroupCollection {
+        turn: parts::Turn {
+            part,
+            round_ends: whole_scope || resumed_to_end,
+            known: request.round.parts,
+            listed: requests.clone(),
+            scanned: collection.selected.iter().copied().collect(),
+            libraries,
+            ..Default::default()
+        },
         root: request.root,
         state: request.state,
         originals: pinned,

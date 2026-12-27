@@ -32,6 +32,8 @@ owned_state! {
         /// How many members a pass takes, when fewer than asked for: set
         /// after a pass that ran out of work allowance.
         share: Option<usize>,
+        /// What the passes know of a cgroup too large for one of them.
+        parts: crate::inspect_system::inventory_cgroup::CgroupParts,
         /// Members that alone are too much for one pass.
         too_large: crate::discovery::scan_pass::TooLarge,
         /// Last valid scan-progress summary while the carried bundle is out
@@ -55,6 +57,7 @@ impl CgroupPass {
             walk_incomplete_passes: 0,
             taken: None,
             share: None,
+            parts: Default::default(),
             too_large: Default::default(),
             last_scan_progress: None,
         }
@@ -71,6 +74,11 @@ impl CgroupPass {
         if let Some((collection, _)) = &mut self.pending_cgroup {
             collection.invalidate(pid);
         }
+    }
+
+    /// Whether the passes have walked the whole cgroup at least once.
+    pub(crate) fn first_round_done(&self) -> bool {
+        self.parts.round_done
     }
 
     pub(crate) fn publishing(&mut self, taken: BTreeSet<u32>) {
@@ -123,8 +131,13 @@ impl CgroupPass {
         &self.cgroup_file_facts
     }
 
-    pub(crate) fn pass_completed(&mut self, completion: CgroupCompletion) {
+    pub(crate) fn pass_completed(
+        &mut self,
+        completion: CgroupCompletion,
+        parts: crate::inspect_system::inventory_cgroup::CgroupParts,
+    ) {
         self.completed_cgroup = Some(completion);
+        self.parts = parts;
     }
 }
 
@@ -269,6 +282,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         facts: crate::discovery::scan::RetainedFileFacts,
     ) {
         self.cgroup_pass.cgroup_file_facts = facts;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_no_library_for_test(&mut self) {
+        self.cgroup_pass.parts.hold_nobody();
     }
 
     /// Pose one cgroup completion for a driver `finish_pass` twin: the
@@ -515,6 +533,33 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         })
     }
 
+    /// Whether libraries of the cgroup may be unknown only because no pass has
+    /// come to the programs that use them.
+    pub(crate) fn first_round_open(&self) -> bool {
+        matches!(self.engine.inputs.scope(), Scope::Cgroup { .. })
+            && !self.cgroup_pass.first_round_done()
+    }
+
+    /// Why keys are not tracked yet in a cgroup too large for one pass. Not a
+    /// word once the tracking has started.
+    pub(crate) fn live_cgroup_parts_gap(&self) -> Option<crate::inventory_present::GapView> {
+        let parts = self.cgroup_pass.parts.progress()?;
+        if self.registry.counts_a_ring() {
+            return None;
+        }
+        Some(crate::inventory_present::GapView {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "key operations unavailable".into(),
+            reason: format!(
+                "{parts}; key tracking starts some passes after all of them were looked at"
+            ),
+            budget: None,
+            repeats: 1,
+        })
+    }
+
     pub(crate) fn cgroup_collector_observed(
         &mut self,
         state: CgroupWalkState,
@@ -543,6 +588,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             tiers: self.tiers_for_selection(),
             looked: self.looked_rows.looked().clone(),
             too_large: self.cgroup_pass.too_large.pids().collect(),
+            parts: self.cgroup_pass.parts.clone(),
         };
         let request = CgroupCollectRequest {
             round,

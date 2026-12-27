@@ -357,6 +357,11 @@ impl Presentation {
         if let Some(gap) = coordinator.live_walk_incomplete_gap() {
             gaps.push(gap);
         }
+        if object_observations.reason == "bootstrap_unavailable"
+            && let Some(gap) = coordinator.live_cgroup_parts_gap()
+        {
+            gaps.push(gap);
+        }
         let limits = registry.limits();
         let (observed_edges, saturated_edges) = registry.counter_census();
         let dropped_pairs = coordinator.pruned_pair_totals();

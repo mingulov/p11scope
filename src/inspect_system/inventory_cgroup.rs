@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod catalog;
+mod parts;
 mod scoped_collect;
+pub(crate) use parts::CgroupParts;
 pub(crate) use scoped_collect::collect;
 #[cfg(test)]
 pub(crate) use scoped_collect::{capped_member_selection, charged_census_over_cap, collect_with};
@@ -40,6 +42,8 @@ pub(crate) enum ScopedCollectionGap {
     ScanIncomplete,
     /// Nothing failed; the pass could not scan every process it met.
     NotAllLookedAt,
+    /// Nothing failed; the cgroup has more members than one pass pins.
+    PartOfScope,
     /// A `--max-scan-pids` request above the per-transaction pin limit met
     /// a cgroup with more members than one transaction pins.
     DeepScanLimit,
@@ -72,11 +76,31 @@ impl ScopedCollectionOutcome {
             Self::Incomplete(ScopedCollectionGap::NotAllLookedAt) => {
                 "not every process of the cgroup has been looked at yet"
             }
+            Self::Incomplete(ScopedCollectionGap::PartOfScope) => {
+                "the cgroup has more members than the 128 one pass takes; the passes take turns"
+            }
             Self::Incomplete(ScopedCollectionGap::DeepScanLimit) => {
                 "cgroup deep-scan request is above the 128-member transaction limit; \
                  members past it wait for the next transaction"
             }
         }
+    }
+}
+impl ScopedCollectionOutcome {
+    /// The pass took a part of the cgroup, and nothing failed in it.
+    fn of_a_part(self) -> bool {
+        matches!(
+            self,
+            Self::Incomplete(ScopedCollectionGap::PartOfScope | ScopedCollectionGap::DeepScanLimit)
+        )
+    }
+    /// Nothing failed, also when some members wait for a later pass.
+    fn nothing_failed(self) -> bool {
+        self.of_a_part()
+            || matches!(
+                self,
+                Self::Complete | Self::Incomplete(ScopedCollectionGap::NotAllLookedAt)
+            )
     }
 }
 impl From<CollectionOutcome> for ScopedCollectionOutcome {
@@ -316,6 +340,7 @@ pub(crate) struct CgroupRound {
     /// Members that alone used up a pass: taken only alone, and only when no
     /// other member waits.
     pub(crate) too_large: BTreeSet<u32>,
+    pub(crate) parts: CgroupParts,
 }
 
 /// The part of a pass's work allowance that reading memory maps may use, and
@@ -383,6 +408,7 @@ pub(crate) struct CgroupCollection {
     unread: BTreeSet<u32>,
     /// The walk returned every member in this one pass.
     whole_scope: bool,
+    turn: parts::Turn,
     timings: StageTimings,
     observer: Option<crate::cgroup_stop_acceptance::Transaction>,
 }
@@ -479,26 +505,22 @@ impl CgroupCollection {
     /// Nothing failed: what this pass proved about the members it looked at
     /// holds, also when others still wait for their turn.
     pub(crate) fn proves_its_share(&self) -> bool {
-        matches!(
-            self.outcome(),
-            ScopedCollectionOutcome::Complete
-                | ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt)
-        )
+        self.outcome().nothing_failed()
     }
-    /// The members that were in the cgroup when this pass began and that it
-    /// did not look at: it says nothing about them.
+    /// The members that are in the cgroup and that this pass did not look at:
+    /// it says nothing about them.
     pub(crate) fn waiting(&self) -> impl Iterator<Item = (u32, &MemberGeneration)> {
         (self.originals.iter())
             .filter(|(pid, _)| !self.ready.contains(pid) && !self.invalidated.contains(pid))
             .map(|(pid, member)| (*pid, &member.generation))
+            .chain(self.elsewhere())
     }
     fn note(&mut self, outcome: ScopedCollectionOutcome) {
+        if self.outcome.of_a_part() && outcome.nothing_failed() {
+            return;
+        }
         // Anything that failed says more than processes still waiting.
-        if matches!(
-            self.outcome,
-            ScopedCollectionOutcome::Complete
-                | ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt)
-        ) || matches!(outcome, ScopedCollectionOutcome::Cancelled(_))
+        if self.outcome.nothing_failed() || matches!(outcome, ScopedCollectionOutcome::Cancelled(_))
         {
             self.outcome = outcome;
         }
@@ -596,6 +618,7 @@ impl CgroupCollection {
             ));
         }
         self.end = Some(end);
+        self.sample_elsewhere();
     }
     pub(crate) fn permit(&self, pid: u32) -> Option<CgroupAdmissionPermit<'_>> {
         if !self.ready.contains(&pid)

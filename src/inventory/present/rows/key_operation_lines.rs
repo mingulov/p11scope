@@ -58,7 +58,11 @@ pub(super) fn render_key_operation_lines(
                 );
             }
         } else {
-            let plain = key_observation_plain_reason(observations.reason);
+            let cause = (observations.reason == "bootstrap_unavailable")
+                .then(|| key_operations_refusal_cause(presentation))
+                .flatten();
+            let plain = (cause.as_deref())
+                .unwrap_or_else(|| key_observation_plain_reason(observations.reason));
             if verbose && plain != observations.reason {
                 let _ = writeln!(
                     out,

@@ -666,6 +666,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if collection.proves_its_share() {
                 // Who only waits for its turn keeps what it had.
                 allowed_callers.extend(self.callers_of(collection.waiting()));
+                // What the pass that looked at them showed stands until the
+                // turn of their part comes again.
+                for caller in self.callers_of(collection.elsewhere()) {
+                    self.semantic_tail.stands_unchanged(caller);
+                }
                 self.suspend_absent_scoped_owners(
                     &allowed_callers,
                     &invalidated_owners,
@@ -723,8 +728,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .scan_progress_totals()
                     .is_some();
                 let nobody_waits = self.looked_rows.all_looked()
-                    && outcome
-                        == ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt);
+                    && match outcome {
+                        ScopedCollectionOutcome::Incomplete(
+                            ScopedCollectionGap::NotAllLookedAt,
+                        ) => true,
+                        ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::PartOfScope) => {
+                            self.cgroup_pass.first_round_done()
+                        }
+                        _ => false,
+                    };
                 if translated {
                     // Not silent: counted until a complete walk follows.
                     if !whole_walk {
@@ -744,6 +756,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         outcome,
                         ScopedCollectionOutcome::Incomplete(
                             ScopedCollectionGap::NotAllLookedAt
+                                | ScopedCollectionGap::PartOfScope
                                 | ScopedCollectionGap::Membership(CgroupIncomplete::WorkLimit)
                         )
                     ) {
@@ -831,12 +844,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         registry_applied: usize,
     ) -> BatchReceipt {
         self.finalize_pending_counts();
-        if let Some((collection, now_ns)) = completion.cgroup {
+        if let Some((mut collection, now_ns)) = completion.cgroup {
             collection.observe_publication(
                 completion.admitted,
                 completion.scan_callers,
                 self.attach_set.len(),
             );
+            let parts = collection.parts_after();
             let (state, outcome) = collection.finish();
             let completed = CgroupCompletion {
                 state,
@@ -847,7 +861,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 progress: self.cgroup_pass.file_facts().scan_progress_totals(),
                 resume: self.cgroup_pass.file_facts().resume_observation(),
             };
-            self.cgroup_pass.pass_completed(completed);
+            self.cgroup_pass.pass_completed(completed, parts);
             // A cgroup-scope capture opens the same native lane, so its
             // pass seam releases departed native state exactly like the
             // classic catalog seam. The transaction has just completed;

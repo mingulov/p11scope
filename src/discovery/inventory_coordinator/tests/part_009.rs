@@ -889,3 +889,29 @@ fn spawn_table_driver_reloadable(
     });
     (child, cmd, ready2)
 }
+
+/// Programs without a library of interest, to make a cgroup large.
+pub(crate) struct Sleepers(Vec<std::process::Child>);
+
+impl Sleepers {
+    pub(crate) fn new(count: usize) -> Self {
+        let sleep = || std::process::Command::new("/bin/sleep").arg("300").spawn();
+        Self((0..count).map(|_| sleep().unwrap()).collect())
+    }
+
+    /// Their lines of a `cgroup.procs`.
+    pub(crate) fn listed(&self) -> String {
+        (self.0.iter())
+            .map(|child| format!("{}\n", child.id()))
+            .collect()
+    }
+}
+
+impl Drop for Sleepers {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}

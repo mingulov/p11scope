@@ -29,6 +29,11 @@ impl CallerRegistry {
         }
     }
 
+    /// Whether a lane that records calls has started.
+    pub(crate) fn counts_a_ring(&self) -> bool {
+        !self.call_balance.rings.is_empty()
+    }
+
     pub(crate) fn note_calls_told_in_gaps(&mut self, calls: u64) {
         let told = &mut self.call_balance.in_gaps;
         *told = told.saturating_add(calls);

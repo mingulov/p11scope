@@ -28,107 +28,45 @@ pub(crate) struct SealBootstrapCounts {
     pub(crate) other_failed: u64,
 }
 
+/// Declares the counter slots of one refusal kind: the slot count, the names
+/// in slot order and the slot of a refusal. The match is exhaustive, so a new
+/// variant does not compile until it stands in the list.
+macro_rules! arms {
+    ($refusal:path, $count:ident, $names:ident, $index:ident: $($arm:ident)*) => {
+        impl SealBootstrapCounts {
+            pub(crate) const $count: usize = [$(stringify!($arm)),*].len();
+            pub(in crate::semantics_objects::journal) const $names: [&'static str; Self::$count] =
+                [$(stringify!($arm)),*];
+
+            pub(crate) fn $index(refusal: $refusal) -> usize {
+                use $refusal as Refusal;
+                enum Slot {
+                    $($arm),*
+                }
+                match refusal {
+                    $(Refusal::$arm => Slot::$arm as usize),*
+                }
+            }
+        }
+    };
+}
+
+arms! {
+    crate::attach::BirthObservationRefusal, TAKE_ARMS, TAKE_ARM_NAMES, take_index:
+    CurrentPartition StreamCut AbsenceHistory MarkerNotReady LatchTripped SpentExhausted
+    CustodyLost AttachmentMismatch MarkerPublished RowUnreadable BindingMismatch
+    GenerationMismatch AppearanceForeign AppearanceNotAdvanced AppearanceRejected
+    NegativeFenceMismatch RetainedWitnessMismatch EpochDrift CaptureDrift WitnessStale
+    TakeDeadline SessionBorrowed Stopped AuthorityExhausted CoverageFailed HooksMoved
+}
+
+arms! {
+    BirthRefusal, REVERIFY_ARMS, REVERIFY_ARM_NAMES, reverify_index:
+    ImageTainted ImageUnknown ClosureStale NoveltyBroken AbsenceUnproven EvidenceMismatch
+    BelowVoidFence AttachHistoryBroken
+}
+
 impl SealBootstrapCounts {
-    /// Take-failure slots: one per `BirthObservationRefusal`
-    /// variant. A new variant extends this count, the name table and
-    /// the index match together (the index match is exhaustive, so a
-    /// new variant fails to compile until it is placed).
-    pub(crate) const TAKE_ARMS: usize = 26;
-    /// Re-verify-failure slots: one per `BirthRefusal` variant,
-    /// with the same extend-together rule.
-    pub(crate) const REVERIFY_ARMS: usize = 8;
-    /// Take-failure slot names in index order.
-    pub(in crate::semantics_objects::journal) const TAKE_ARM_NAMES: [&'static str;
-        Self::TAKE_ARMS] = [
-        "CurrentPartition",
-        "StreamCut",
-        "AbsenceHistory",
-        "MarkerNotReady",
-        "LatchTripped",
-        "SpentExhausted",
-        "CustodyLost",
-        "AttachmentMismatch",
-        "MarkerPublished",
-        "RowUnreadable",
-        "BindingMismatch",
-        "GenerationMismatch",
-        "AppearanceForeign",
-        "AppearanceNotAdvanced",
-        "AppearanceRejected",
-        "NegativeFenceMismatch",
-        "RetainedWitnessMismatch",
-        "EpochDrift",
-        "CaptureDrift",
-        "WitnessStale",
-        "TakeDeadline",
-        "SessionBorrowed",
-        "Stopped",
-        "AuthorityExhausted",
-        "CoverageFailed",
-        "HooksMoved",
-    ];
-    /// Re-verify-failure slot names in index order.
-    pub(in crate::semantics_objects::journal) const REVERIFY_ARM_NAMES: [&'static str;
-        Self::REVERIFY_ARMS] = [
-        "ImageTainted",
-        "ImageUnknown",
-        "ClosureStale",
-        "NoveltyBroken",
-        "AbsenceUnproven",
-        "EvidenceMismatch",
-        "BelowVoidFence",
-        "AttachHistoryBroken",
-    ];
-
-    /// Slot for one take-failure refusal (exhaustive: a new variant
-    /// must take a slot here and a name above).
-    pub(crate) fn take_index(refusal: crate::attach::BirthObservationRefusal) -> usize {
-        use crate::attach::BirthObservationRefusal::*;
-        match refusal {
-            CurrentPartition => 0,
-            StreamCut => 1,
-            AbsenceHistory => 2,
-            MarkerNotReady => 3,
-            LatchTripped => 4,
-            SpentExhausted => 5,
-            CustodyLost => 6,
-            AttachmentMismatch => 7,
-            MarkerPublished => 8,
-            RowUnreadable => 9,
-            BindingMismatch => 10,
-            GenerationMismatch => 11,
-            AppearanceForeign => 12,
-            AppearanceNotAdvanced => 13,
-            AppearanceRejected => 14,
-            NegativeFenceMismatch => 15,
-            RetainedWitnessMismatch => 16,
-            EpochDrift => 17,
-            CaptureDrift => 18,
-            WitnessStale => 19,
-            TakeDeadline => 20,
-            SessionBorrowed => 21,
-            Stopped => 22,
-            AuthorityExhausted => 23,
-            CoverageFailed => 24,
-            HooksMoved => 25,
-        }
-    }
-
-    /// Slot for one re-verify refusal (exhaustive, same rule).
-    pub(crate) fn reverify_index(refusal: BirthRefusal) -> usize {
-        use BirthRefusal::*;
-        match refusal {
-            ImageTainted => 0,
-            ImageUnknown => 1,
-            ClosureStale => 2,
-            NoveltyBroken => 3,
-            AbsenceUnproven => 4,
-            EvidenceMismatch => 5,
-            BelowVoidFence => 6,
-            AttachHistoryBroken => 7,
-        }
-    }
-
     /// Name of one take-failure slot (`None` past the table: a
     /// misplaced index prints nothing rather than panicking).
     pub(crate) fn take_arm_name(index: usize) -> Option<&'static str> {

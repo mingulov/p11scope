@@ -25,14 +25,7 @@ impl JournalAdapter {
         let mut effects = ObjectEffects::default();
         if model.register_domain(domain).is_err() {
             self.surprise_taint_key(key);
-            return Err(SealFailure {
-                take_failed: None,
-                gap: JournalGap::ModelRefused,
-                effects,
-                h3_voided: None,
-                fence: None,
-                scope: SealFailureScope::Unqualified,
-            });
+            return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
         }
         self.domains.register_model(key);
         // This key's refused begins first: the model records each cut
@@ -99,14 +92,7 @@ impl JournalAdapter {
                 }
                 None => {
                     self.surprise_taint_key(key);
-                    return Err(SealFailure {
-                        take_failed: None,
-                        gap: JournalGap::ModelRefused,
-                        effects,
-                        h3_voided: None,
-                        fence: None,
-                        scope: SealFailureScope::Unqualified,
-                    });
+                    return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
                 }
             }
             let mut consumed = Vec::new();
@@ -155,14 +141,7 @@ impl JournalAdapter {
             let identity = identity_of_begin(&entry.begin);
             let Some(claim) = self.peek_claim(&identity, key) else {
                 self.surprise_taint_key(key);
-                return Err(SealFailure {
-                    take_failed: None,
-                    gap: JournalGap::ModelRefused,
-                    effects,
-                    h3_voided: None,
-                    fence: None,
-                    scope: SealFailureScope::Unqualified,
-                });
+                return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
             };
             let ticket = JournalTicket(claim.admission);
             let origin = origin_of(domain, entry.begin_ordinal, ticket, &entry.begin);
@@ -172,14 +151,10 @@ impl JournalAdapter {
             // copy adds its own physical charge to this exact retained H8
             // operation. Keep the OpenEntry's charge until actual removal.
             let Some(resource) = self.ledger.h8_reservation(entry.begin_ordinal) else {
-                return Err(SealFailure {
-                    take_failed: None,
-                    gap: JournalGap::ResourceUnavailable,
+                return Err(SealFailure::refused(
+                    JournalGap::ResourceUnavailable,
                     effects,
-                    h3_voided: None,
-                    fence: None,
-                    scope: SealFailureScope::Unqualified,
-                });
+                ));
             };
             let start = effects.effects.len();
             let (admitted, begin_effects) =
@@ -226,14 +201,7 @@ impl JournalAdapter {
                     self.surprise_taint_key(key);
                     // The unconverted OpenEntry still owns its original
                     // role/charge; refusal never erased or recreated it.
-                    return Err(SealFailure {
-                        take_failed: None,
-                        gap: JournalGap::ModelRefused,
-                        effects,
-                        h3_voided: None,
-                        fence: None,
-                        scope: SealFailureScope::Unqualified,
-                    });
+                    return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
                 }
             }
         }
@@ -320,10 +288,7 @@ impl JournalAdapter {
                     }
                 });
             if !replay.freeze_calls(&mut settled, retained) {
-                return Err(SealFailure {
-                    effects,
-                    ..self.failure(JournalGap::ModelRefused)
-                });
+                return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
             }
         }
         // Table metadata is now stable. Only the actual actions below and
@@ -374,14 +339,7 @@ impl JournalAdapter {
             {
                 let Some(at) = entry.corroborated_return else {
                     self.surprise_taint_key(key);
-                    return Err(SealFailure {
-                        take_failed: None,
-                        gap: JournalGap::ModelRefused,
-                        effects,
-                        h3_voided: None,
-                        fence: None,
-                        scope: SealFailureScope::Unqualified,
-                    });
+                    return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
                 };
                 let start = effects.effects.len();
                 let lost = model.outcome_lost(
@@ -417,14 +375,7 @@ impl JournalAdapter {
                 let Some(lost) = model.dispose_abandoned_per_call(Some(token), &mut self.ledger)
                 else {
                     self.surprise_taint_key(key);
-                    return Err(SealFailure {
-                        take_failed: None,
-                        gap: JournalGap::ModelRefused,
-                        effects,
-                        h3_voided: None,
-                        fence: None,
-                        scope: SealFailureScope::Unqualified,
-                    });
+                    return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
                 };
                 effects.effects.extend(lost.effects);
                 if let Some(replay) = &mut replay {
@@ -516,31 +467,14 @@ impl JournalAdapter {
             let lived = self.key_is_live(key);
             self.domains.end_era(key);
             self.claim_store.note_key_death(lived);
-            return Err(SealFailure {
-                take_failed: None,
-                gap: JournalGap::DomainEnded,
-                effects,
-                h3_voided: None,
-                fence: None,
-                scope: SealFailureScope::Unqualified,
-            });
+            return Err(SealFailure::refused(JournalGap::DomainEnded, effects));
         }
         if rejected {
-            return Err(SealFailure {
-                take_failed: None,
-                gap: JournalGap::ModelRefused,
-                effects,
-                h3_voided: None,
-                fence: None,
-                scope: SealFailureScope::Unqualified,
-            });
+            return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
         }
         if let Some(replay) = replay {
             let Some((steps, index)) = replay.finish(effects.effects.len()) else {
-                return Err(SealFailure {
-                    effects,
-                    ..self.failure(JournalGap::ModelRefused)
-                });
+                return Err(SealFailure::refused(JournalGap::ModelRefused, effects));
             };
             prefix.replay_steps = steps;
             prefix.replay_index = Some(index);

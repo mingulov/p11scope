@@ -327,14 +327,12 @@ impl JointCaptureOwner {
         if recovery.stream {
             // The fence-all phase accumulated every domain in key
             // order; the failure scopes them without re-sorting.
-            let failure = SealFailure {
-                take_failed: None,
-                scope: super::super::SealFailureScope::AffectedDomains(recovery.stream_scope),
-                gap: INGEST_BREAK_VOID_GAP,
-                effects: recovery.effects,
-                h3_voided: None,
-                fence: Some(recovery.upper),
-            };
+            let failure = SealFailure::voided(
+                recovery.stream_scope,
+                INGEST_BREAK_VOID_GAP,
+                recovery.effects,
+                recovery.upper,
+            );
             // The stream watermark breaks absence/attach chains
             // stream-wide; scoped voids must not set it.
             self.adapter
@@ -371,18 +369,16 @@ impl JointCaptureOwner {
         if lost_calls && domains.is_empty() {
             return;
         }
-        let failure = SealFailure {
-            take_failed: None,
-            scope: super::super::SealFailureScope::AffectedDomains(domains),
-            gap: if lost_calls {
+        let failure = SealFailure::voided(
+            domains,
+            if lost_calls {
                 JournalGap::H3Loss
             } else {
                 INGEST_BREAK_VOID_GAP
             },
-            effects: recovery.effects,
-            h3_voided: None,
-            fence: Some(recovery.upper),
-        };
+            recovery.effects,
+            recovery.upper,
+        );
         if !lost_calls {
             self.last_void_scope = Some(JointVoidScope::Scoped);
         }
@@ -555,14 +551,12 @@ impl JointCaptureOwner {
         if recovery.stream {
             // The fence-all phase accumulated every domain in key
             // order; the failure scopes them without re-sorting.
-            let failure = SealFailure {
-                take_failed: None,
-                scope: super::super::SealFailureScope::AffectedDomains(recovery.stream_scope),
-                gap: INGEST_BREAK_VOID_GAP,
-                effects: recovery.effects,
-                h3_voided: None,
-                fence: Some(recovery.upper),
-            };
+            let failure = SealFailure::voided(
+                recovery.stream_scope,
+                INGEST_BREAK_VOID_GAP,
+                recovery.effects,
+                recovery.upper,
+            );
             // The stream watermark breaks absence/attach chains
             // stream-wide; scoped voids must not set it.
             self.adapter
@@ -595,14 +589,12 @@ impl JointCaptureOwner {
             .collect();
         domains.sort();
         domains.dedup();
-        let failure = SealFailure {
-            take_failed: None,
-            scope: super::super::SealFailureScope::AffectedDomains(domains),
-            gap: INGEST_BREAK_VOID_GAP,
-            effects: recovery.effects,
-            h3_voided: None,
-            fence: Some(recovery.upper),
-        };
+        let failure = SealFailure::voided(
+            domains,
+            INGEST_BREAK_VOID_GAP,
+            recovery.effects,
+            recovery.upper,
+        );
         self.last_void_scope = Some(JointVoidScope::Scoped);
         self.carry_pending_void(PendingVoid {
             failure,

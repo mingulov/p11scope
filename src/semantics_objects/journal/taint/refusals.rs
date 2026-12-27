@@ -37,14 +37,7 @@ impl JournalAdapter {
         if unlocalized {
             self.stream.invalidate();
             let ticket = self.issue_rejection(RecoveryMode::RefuseAll, true, None);
-            let mut failure = SealFailure {
-                take_failed: None,
-                scope: SealFailure::deferred_scope(),
-                gap,
-                effects: ObjectEffects::default(),
-                h3_voided: None,
-                fence: None,
-            };
+            let mut failure = SealFailure::deferred(gap);
             if !self.settle_inline(model, ticket, &mut failure) {
                 self.rejections.hold_raw(ticket);
             }
@@ -58,14 +51,7 @@ impl JournalAdapter {
         // collected by the cursor as it refuses them; the tainted
         // images' staged rows and claims then drop, one row per unit.
         let ticket = self.issue_rejection(RecoveryMode::LocalRaw, true, None);
-        let mut failure = SealFailure {
-            take_failed: None,
-            scope: SealFailure::deferred_scope(),
-            gap,
-            effects: ObjectEffects::default(),
-            h3_voided: None,
-            fence: None,
-        };
+        let mut failure = SealFailure::deferred(gap);
         if !self.settle_inline(model, ticket, &mut failure) {
             self.rejections.hold_raw(ticket);
         }
@@ -93,14 +79,7 @@ impl JournalAdapter {
             self.note_image_taint_at(image, Some(evidence), None);
         }
         let ticket = self.issue_rejection(RecoveryMode::LocalRaw, true, None);
-        let mut failure = SealFailure {
-            take_failed: None,
-            scope: SealFailure::deferred_scope(),
-            gap,
-            effects: ObjectEffects::default(),
-            h3_voided: None,
-            fence: None,
-        };
+        let mut failure = SealFailure::deferred(gap);
         if !self.settle_inline(model, ticket, &mut failure) {
             self.rejections.hold_raw(ticket);
         }

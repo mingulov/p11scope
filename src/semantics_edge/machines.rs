@@ -246,36 +246,45 @@ impl EdgeSemantics {
         sink: &mut S,
     ) -> bool {
         if let Some(machine) = self.active.remove(&(session, bit)) {
-            self.release_resource_charge(resources::ACTIVE_MACHINE_CHARGE);
-            match end {
-                EndState::Completed => self.completed = self.completed.saturating_add(1),
-                EndState::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
-                EndState::Failed => self.failed = self.failed.saturating_add(1),
-                EndState::Unknown => self.unknown = self.unknown.saturating_add(1),
-            }
-            if S::WANTS_EFFECTS {
-                // Keymeta §9: only a terminal Completed completion
-                // classifies (failures prove nothing, cancellations
-                // end by replacement, retirements are not
-                // completions); the retained corroboration rides the
-                // terminal for the reducer's mismatch check.
-                let completed = matches!(end, EndState::Completed);
-                sink.emit(OperationEffect::Ended {
-                    id: OperationId(machine.generation),
-                    category,
-                    outcome: end.outcome(),
-                    origin: origin.clone(),
-                    length: if completed { completion.length } else { None },
-                    corroboration: if completed {
-                        machine.corroboration
-                    } else {
-                        None
-                    },
-                });
-            }
+            self.report_ended(machine, category, end, origin, Some(completion), sink);
             true
         } else {
             false
+        }
+    }
+
+    /// Count and report one machine already taken out of `active`: the one
+    /// place an operation ends. `completion` is the call that ended it, or
+    /// `None` when none did; only a completed one carries length evidence and
+    /// the retained corroboration (keymeta §9: failures prove nothing,
+    /// cancellations end by replacement, retirements are not completions).
+    pub(super) fn report_ended<S: OperationSink>(
+        &mut self,
+        machine: OpMachine,
+        category: &'static str,
+        end: EndState,
+        origin: &EffectOrigin,
+        completion: Option<&CompletionEvidence>,
+        sink: &mut S,
+    ) {
+        self.release_resource_charge(resources::ACTIVE_MACHINE_CHARGE);
+        let counter = match end {
+            EndState::Completed => &mut self.completed,
+            EndState::Cancelled => &mut self.cancelled,
+            EndState::Failed => &mut self.failed,
+            EndState::Unknown => &mut self.unknown,
+        };
+        *counter = counter.saturating_add(1);
+        if S::WANTS_EFFECTS {
+            let completion = completion.filter(|_| end == EndState::Completed);
+            sink.emit(OperationEffect::Ended {
+                id: OperationId(machine.generation),
+                category,
+                outcome: end,
+                origin: origin.clone(),
+                length: completion.and_then(|completion| completion.length),
+                corroboration: completion.and(machine.corroboration),
+            });
         }
     }
 
@@ -365,25 +374,9 @@ impl EdgeSemantics {
         while let Some(((_, bit), machine)) = self.active.pop_first() {
             // Reinsert for the one end site would reallocate; end
             // inline instead with the popped machine's identity.
-            self.release_resource_charge(resources::ACTIVE_MACHINE_CHARGE);
-            match end {
-                EndState::Completed => self.completed = self.completed.saturating_add(1),
-                EndState::Cancelled => self.cancelled = self.cancelled.saturating_add(1),
-                EndState::Failed => self.failed = self.failed.saturating_add(1),
-                EndState::Unknown => self.unknown = self.unknown.saturating_add(1),
-            }
-            if S::WANTS_EFFECTS {
-                sink.emit(OperationEffect::Ended {
-                    id: OperationId(machine.generation),
-                    category: Self::category_name(bit),
-                    outcome: end.outcome(),
-                    origin: origin.clone(),
-                    // Bulk-pop ends (invalidation sweeps) name no
-                    // completion: no length evidence by construction.
-                    length: None,
-                    corroboration: None,
-                });
-            }
+            let category = Self::category_name(bit);
+            // Invalidation sweeps name no completion.
+            self.report_ended(machine, category, end, origin, None, sink);
         }
         changed
     }

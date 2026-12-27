@@ -458,15 +458,7 @@ fn object_row(view: &ObjectView) -> ObjectRow {
         },
         requested,
         established,
-        queries: QueriesBlock {
-            class: query_label(view.queries[field_index(SafeAttributeKind::Class)]),
-            key_type: query_label(view.queries[field_index(SafeAttributeKind::KeyType)]),
-            token: query_label(view.queries[field_index(SafeAttributeKind::Token)]),
-            value_len: query_label(view.queries[field_index(SafeAttributeKind::ValueLen)]),
-            modulus_bits: query_label(view.queries[field_index(SafeAttributeKind::ModulusBits)]),
-            ec_params: query_label(view.queries[field_index(SafeAttributeKind::EcParams)]),
-            parameter_set: query_label(view.queries[field_index(SafeAttributeKind::ParameterSet)]),
-        },
+        queries: QueriesBlock::by_kind(|kind| query_label(view.queries[field_index(kind)])),
         label: view.label.map(crate::semantics_key_use::metadata_label),
         successful_references: view.references,
         successful_key_references: view.key_uses,
@@ -482,7 +474,7 @@ fn metadata_block(
     partly_read: bool,
     seen: &[bool; crate::semantics_objects::METADATA_FIELDS],
 ) -> MetadataBlock {
-    let field = |kind: SafeAttributeKind| {
+    MetadataBlock::by_kind(|kind| {
         metadata_field(
             view.field(kind),
             view.source(kind),
@@ -494,16 +486,7 @@ fn metadata_block(
                 seen[field_index(kind)],
             ),
         )
-    };
-    MetadataBlock {
-        class: field(SafeAttributeKind::Class),
-        key_type: field(SafeAttributeKind::KeyType),
-        token: field(SafeAttributeKind::Token),
-        value_len: field(SafeAttributeKind::ValueLen),
-        modulus_bits: field(SafeAttributeKind::ModulusBits),
-        ec_params: field(SafeAttributeKind::EcParams),
-        parameter_set: field(SafeAttributeKind::ParameterSet),
-    }
+    })
 }
 
 /// The unknown reason for one field: a seen-but-valueless kind

@@ -156,37 +156,9 @@ impl JournalAdapter {
         bytes: usize,
         lease: crate::semantics_edge::resources::ResourceLease,
     ) -> ScopedRecovery {
-        self.voids.clear_wiped();
         ScopedRecovery {
-            scope: ScopedWatchdogBreak::default(),
-            lost_calls: BTreeSet::new(),
             stream: true,
-            mode: RecoveryMode::Break,
-            upper,
-            bytes,
-            lease: Some(lease),
-            effects: ObjectEffects::default(),
-            stream_scope: Vec::new(),
-            wiped_open: BTreeSet::new(),
-            wiped_refused: BTreeSet::new(),
-            preserve_doomed: BTreeSet::new(),
-            preserve_doomed_capable: BTreeSet::new(),
-            preserve_taint: BTreeSet::new(),
-            preserve_basis: BTreeMap::new(),
-            doomed_done: BTreeSet::new(),
-            model_retire: None,
-            stop_tracked: BTreeSet::new(),
-            stop_refused: BTreeMap::new(),
-            collect_scope: false,
-            check: None,
-            decided: None,
-            verdict: None,
-            verdict_at: None,
-            doom_key: None,
-            doom_live: BTreeSet::new(),
-            image_fallback: false,
-            deposit: ProbeDeposit::default(),
-            phase: ScopedRecoveryPhase::ClassifyOpen { after: None },
+            ..self.begin_scoped_recovery(ScopedWatchdogBreak::default(), upper, bytes, lease)
         }
     }
 }

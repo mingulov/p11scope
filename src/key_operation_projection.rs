@@ -20,6 +20,8 @@
 //! key/enum tables ship ungated: they process unavailable sections
 //! today and populated ones once the driver lands.
 
+use p11scope_ebpf_common::object_policy::SafeAttributeKind;
+
 mod json;
 pub(crate) use json::*;
 
@@ -153,29 +155,38 @@ pub(crate) struct MetadataField {
     pub reason: Option<&'static str>,
 }
 
-/// The seven fixed metadata slots, requested or established.
+/// The seven fixed metadata slots of a key: one value for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MetadataBlock {
-    pub class: MetadataField,
-    pub key_type: MetadataField,
-    pub token: MetadataField,
-    pub value_len: MetadataField,
-    pub modulus_bits: MetadataField,
-    pub ec_params: MetadataField,
-    pub parameter_set: MetadataField,
+pub(crate) struct KeyFields<T> {
+    pub class: T,
+    pub key_type: T,
+    pub token: T,
+    pub value_len: T,
+    pub modulus_bits: T,
+    pub ec_params: T,
+    pub parameter_set: T,
 }
 
-/// One query outcome per field (latest status, not validity).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct QueriesBlock {
-    pub class: &'static str,
-    pub key_type: &'static str,
-    pub token: &'static str,
-    pub value_len: &'static str,
-    pub modulus_bits: &'static str,
-    pub ec_params: &'static str,
-    pub parameter_set: &'static str,
+impl<T> KeyFields<T> {
+    /// The seven values, asked for field by field.
+    pub(crate) fn by_kind(mut value: impl FnMut(SafeAttributeKind) -> T) -> Self {
+        Self {
+            class: value(SafeAttributeKind::Class),
+            key_type: value(SafeAttributeKind::KeyType),
+            token: value(SafeAttributeKind::Token),
+            value_len: value(SafeAttributeKind::ValueLen),
+            modulus_bits: value(SafeAttributeKind::ModulusBits),
+            ec_params: value(SafeAttributeKind::EcParams),
+            parameter_set: value(SafeAttributeKind::ParameterSet),
+        }
+    }
 }
+
+/// The requested or established metadata of a key.
+pub(crate) type MetadataBlock = KeyFields<MetadataField>;
+
+/// One query outcome per field (latest status, not validity).
+pub(crate) type QueriesBlock = KeyFields<&'static str>;
 
 /// One session row: public id, origin, status. No instance: the
 /// model is capture-wide; instance attribution lives on key rows.

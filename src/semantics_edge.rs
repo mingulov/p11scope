@@ -740,29 +740,12 @@ pub(crate) const EDGE_SEMANTIC_LABELS: &[&str] = &[
     SEMANTIC_WITHHELD_WITH_CLAIMED_CHILDREN,
 ];
 
-/// How one tracked operation ended. Completed ⟺ ended by an `OK`
-/// return; cancelled ⟺ ended by cancel/replacement/scope end;
-/// failed ⟺ ended by an error return; unknown ⟺ invalidated by loss,
-/// retirement, or a contradicted model — never silently completed,
-/// never silently dropped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EndState {
-    Completed,
-    Cancelled,
-    Failed,
-    Unknown,
-}
-
-impl EndState {
-    fn outcome(self) -> OperationOutcome {
-        match self {
-            Self::Completed => OperationOutcome::Completed,
-            Self::Cancelled => OperationOutcome::Cancelled,
-            Self::Failed => OperationOutcome::Failed,
-            Self::Unknown => OperationOutcome::Unknown,
-        }
-    }
-}
+/// How one tracked operation ended, under the name the machine uses.
+/// Completed ⟺ ended by an `OK` return; cancelled ⟺ ended by
+/// cancel/replacement/scope end; failed ⟺ ended by an error return; unknown ⟺
+/// invalidated by loss, retirement, or a contradicted model — never silently
+/// completed, never silently dropped.
+use self::OperationOutcome as EndState;
 
 /// Published projection: aggregates only. No accessor returns a raw
 /// session handle, a pending call, or an async id value.

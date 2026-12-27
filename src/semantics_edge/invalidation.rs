@@ -115,29 +115,8 @@ impl EdgeSemantics {
                         self.bump_edge_read_for_test();
                     }
                     cursor.changed = true;
-                    self.release_resource_charge(resources::ACTIVE_MACHINE_CHARGE);
-                    match cursor.end {
-                        EndState::Completed => {
-                            self.completed = self.completed.saturating_add(1);
-                        }
-                        EndState::Cancelled => {
-                            self.cancelled = self.cancelled.saturating_add(1);
-                        }
-                        EndState::Failed => self.failed = self.failed.saturating_add(1),
-                        EndState::Unknown => {
-                            self.unknown = self.unknown.saturating_add(1);
-                        }
-                    }
-                    if S::WANTS_EFFECTS {
-                        sink.emit(OperationEffect::Ended {
-                            id: OperationId(machine.generation),
-                            category: Self::category_name(bit),
-                            outcome: cursor.end.outcome(),
-                            origin: cursor.origin.clone(),
-                            length: None,
-                            corroboration: None,
-                        });
-                    }
+                    let category = Self::category_name(bit);
+                    self.report_ended(machine, category, cursor.end, &cursor.origin, None, sink);
                     if budget.remaining() == 0 {
                         return false;
                     }

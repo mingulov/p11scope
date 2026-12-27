@@ -41,30 +41,39 @@ pub(crate) fn metadata_field_json(field: &MetadataField, curve: bool) -> serde_j
     })
 }
 
+/// Render the seven fields of a key, each as `render` says.
+fn key_fields_json<T>(
+    fields: &KeyFields<T>,
+    render: impl Fn(&T) -> serde_json::Value,
+    ec_params: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "class": render(&fields.class),
+        "key_type": render(&fields.key_type),
+        "token": render(&fields.token),
+        "value_len": render(&fields.value_len),
+        "modulus_bits": render(&fields.modulus_bits),
+        "ec_params": ec_params,
+        "parameter_set": render(&fields.parameter_set),
+    })
+}
+
 /// Render one seven-slot metadata block (requested or established).
 pub(crate) fn metadata_block_json(block: &MetadataBlock) -> serde_json::Value {
-    serde_json::json!({
-        "class": metadata_field_json(&block.class, false),
-        "key_type": metadata_field_json(&block.key_type, false),
-        "token": metadata_field_json(&block.token, false),
-        "value_len": metadata_field_json(&block.value_len, false),
-        "modulus_bits": metadata_field_json(&block.modulus_bits, false),
-        "ec_params": metadata_field_json(&block.ec_params, true),
-        "parameter_set": metadata_field_json(&block.parameter_set, false),
-    })
+    key_fields_json(
+        block,
+        |field| metadata_field_json(field, false),
+        metadata_field_json(&block.ec_params, true),
+    )
 }
 
 /// Render one per-field query-outcome block.
 pub(crate) fn queries_block_json(block: &QueriesBlock) -> serde_json::Value {
-    serde_json::json!({
-        "class": block.class,
-        "key_type": block.key_type,
-        "token": block.token,
-        "value_len": block.value_len,
-        "modulus_bits": block.modulus_bits,
-        "ec_params": block.ec_params,
-        "parameter_set": block.parameter_set,
-    })
+    key_fields_json(
+        block,
+        |outcome| serde_json::json!(outcome),
+        serde_json::json!(block.ec_params),
+    )
 }
 
 /// Render one session row: the exact frozen keys.

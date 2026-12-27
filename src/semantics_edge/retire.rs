@@ -279,31 +279,8 @@ impl EdgeSemantics {
                                 .active
                                 .remove(&next)
                                 .expect("retire scan retained its machine");
-                            self.release_resource_charge(resources::ACTIVE_MACHINE_CHARGE);
-                            match end {
-                                EndState::Completed => {
-                                    self.completed = self.completed.saturating_add(1);
-                                }
-                                EndState::Cancelled => {
-                                    self.cancelled = self.cancelled.saturating_add(1);
-                                }
-                                EndState::Failed => {
-                                    self.failed = self.failed.saturating_add(1);
-                                }
-                                EndState::Unknown => {
-                                    self.unknown = self.unknown.saturating_add(1);
-                                }
-                            }
-                            if S::WANTS_EFFECTS {
-                                sink.emit(OperationEffect::Ended {
-                                    id: OperationId(machine.generation),
-                                    category: Self::category_name(bit),
-                                    outcome: end.outcome(),
-                                    origin: cursor.origin.clone(),
-                                    length: None,
-                                    corroboration: None,
-                                });
-                            }
+                            let category = Self::category_name(bit);
+                            self.report_ended(machine, category, end, &cursor.origin, None, sink);
                             let _ = session;
                             if budget.remaining() == 0 {
                                 return false;

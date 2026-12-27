@@ -169,14 +169,7 @@ impl JournalAdapter {
     }
 
     pub(in crate::semantics_objects::journal) fn failure(&self, gap: JournalGap) -> SealFailure {
-        SealFailure {
-            take_failed: None,
-            gap,
-            effects: ObjectEffects::default(),
-            h3_voided: None,
-            fence: None,
-            scope: SealFailureScope::Unqualified,
-        }
+        SealFailure::refused(gap, ObjectEffects::default())
     }
 
     /// Refuse one key permanently for its non-effect-free
@@ -208,14 +201,7 @@ impl JournalAdapter {
         let lived = self.key_is_live(key);
         self.domains.refuse(key, capable);
         self.claim_store.note_key_death(lived);
-        let mut failure = SealFailure {
-            take_failed: None,
-            gap: JournalGap::DomainTainted,
-            effects: ObjectEffects::default(),
-            h3_voided: None,
-            fence: None,
-            scope: SealFailureScope::Unqualified,
-        };
+        let mut failure = self.failure(JournalGap::DomainTainted);
         self.settle_inline(model, ticket, &mut failure);
         failure
     }
@@ -273,5 +259,44 @@ impl JournalAdapter {
         let lived = self.key_is_live(key);
         assert!(self.domains.taint_key(key), "sealed key");
         self.claim_store.note_key_death(lived);
+    }
+}
+
+impl SealFailure {
+    /// A refusal that names no domain, voids nothing and fences nothing.
+    pub(in crate::semantics_objects::journal) fn refused(
+        gap: JournalGap,
+        effects: ObjectEffects,
+    ) -> Self {
+        Self {
+            take_failed: None,
+            gap,
+            effects,
+            h3_voided: None,
+            fence: None,
+            scope: SealFailureScope::Unqualified,
+        }
+    }
+
+    /// A refusal whose rows and scope a deferred rejection fills in.
+    pub(in crate::semantics_objects::journal) fn deferred(gap: JournalGap) -> Self {
+        Self {
+            scope: Self::deferred_scope(),
+            ..Self::refused(gap, ObjectEffects::default())
+        }
+    }
+
+    /// A void of `domains`: what it applied, and the history it fenced.
+    pub(in crate::semantics_objects::journal) fn voided(
+        domains: Vec<ObjectDomain>,
+        gap: JournalGap,
+        effects: ObjectEffects,
+        fence: u64,
+    ) -> Self {
+        Self {
+            scope: SealFailureScope::AffectedDomains(domains),
+            fence: Some(fence),
+            ..Self::refused(gap, effects)
+        }
     }
 }

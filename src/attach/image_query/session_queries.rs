@@ -92,58 +92,6 @@ pub(super) fn live_scan_prepare<W, P, E>(
     Ok((proc, watched, domain, file_slot))
 }
 
-/// The positive seal over one prepared live scan source: the
-/// source is constructed exactly from the prepared parts and
-/// the domain, slot and fence forward into the scan bracket.
-#[allow(clippy::too_many_arguments)] // One prepared source plus its seal values, forwarded exactly.
-pub(super) fn scan_image_seal<'a, F: Fn() -> u64>(
-    session: &'a mut super::super::Session,
-    pin: &'a crate::process::PidPin,
-    proc: crate::process::ProcPin<'a>,
-    watched: super::super::WatchedFile,
-    window: ReadWindow,
-    current_fence: F,
-    domain: NativeDomainId,
-    file_slot: u32,
-    fence: u64,
-) -> Result<ImageScanProof, ImageQueryRefusal> {
-    let mut source = LiveImageScan {
-        session,
-        pin,
-        proc,
-        watched,
-        window,
-        current_fence,
-    };
-    scan_with(&mut source, domain, file_slot, fence)
-}
-
-/// The absence seal over one prepared live scan source: the
-/// source is constructed exactly from the prepared parts and
-/// the domain, slot and fence forward into the absence bracket.
-#[allow(clippy::too_many_arguments)] // One prepared source plus its seal values, forwarded exactly.
-pub(super) fn prove_image_absence_seal<'a, F: Fn() -> u64>(
-    session: &'a mut super::super::Session,
-    pin: &'a crate::process::PidPin,
-    proc: crate::process::ProcPin<'a>,
-    watched: super::super::WatchedFile,
-    window: ReadWindow,
-    current_fence: F,
-    domain: NativeDomainId,
-    file_slot: u32,
-    fence: u64,
-) -> Result<ImageAbsenceProof, ImageQueryRefusal> {
-    let mut source = LiveImageScan {
-        session,
-        pin,
-        proc,
-        watched,
-        window,
-        current_fence,
-    };
-    prove_absence_with(&mut source, domain, file_slot, fence)
-}
-
 impl super::super::Session {
     /// Read actual retained geometry without cloning WatchedFile or running
     /// a query. The target-copy allowance comes from the same attested pins.
@@ -328,24 +276,13 @@ impl super::super::Session {
         original_fence: u64,
         current_fence: impl Fn() -> u64,
     ) -> Result<ImageScanProof, ImageQueryRefusal> {
-        let (proc, watched, domain, file_slot) = live_scan_prepare(
-            self.setup.policy().wants_instance_hooks(),
-            || check_deadline(window.deadline()),
-            || self.proofs.instance().watched(object).cloned(),
-            || self.native_domain(),
-            || pin.open_proc_dir(),
-            |watched| watched.file_slot,
-        )?;
-        scan_image_seal(
-            self,
+        self.seal_image(
             pin,
-            proc,
-            watched,
+            object,
             window,
-            current_fence,
-            domain,
-            file_slot,
             original_fence,
+            current_fence,
+            scan_with,
         )
     }
 
@@ -364,6 +301,33 @@ impl super::super::Session {
         original_fence: u64,
         current_fence: impl Fn() -> u64,
     ) -> Result<ImageAbsenceProof, ImageQueryRefusal> {
+        self.seal_image(
+            pin,
+            object,
+            window,
+            original_fence,
+            current_fence,
+            prove_absence_with,
+        )
+    }
+
+    /// One seal over one watched file: the live scan source is built from
+    /// parts prepared in a fixed order, and `bracket` decides which
+    /// statement it seals, a positive one or an absence.
+    fn seal_image<'a, F: Fn() -> u64, P>(
+        &'a mut self,
+        pin: &'a crate::process::PidPin,
+        object: crate::discovery::identity::PinnedObjectId,
+        window: ReadWindow,
+        original_fence: u64,
+        current_fence: F,
+        bracket: impl FnOnce(
+            &mut LiveImageScan<'a, F>,
+            NativeDomainId,
+            u32,
+            u64,
+        ) -> Result<P, ImageQueryRefusal>,
+    ) -> Result<P, ImageQueryRefusal> {
         let (proc, watched, domain, file_slot) = live_scan_prepare(
             self.setup.policy().wants_instance_hooks(),
             || check_deadline(window.deadline()),
@@ -372,17 +336,15 @@ impl super::super::Session {
             || pin.open_proc_dir(),
             |watched| watched.file_slot,
         )?;
-        prove_image_absence_seal(
-            self,
+        let mut source = LiveImageScan {
+            session: self,
             pin,
             proc,
             watched,
             window,
             current_fence,
-            domain,
-            file_slot,
-            original_fence,
-        )
+        };
+        bracket(&mut source, domain, file_slot, original_fence)
     }
 }
 

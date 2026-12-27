@@ -268,8 +268,7 @@ impl View {
     fn is_private_copy(&self) -> io::Result<bool> {
         const PRESENT: u64 = 1 << 63;
         const OF_A_FILE: u64 = 1 << 61;
-        // SAFETY: takes no pointers.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        let page = scopekit_hostenv::kernel::page_size() as u64;
         let mut entry = [0; 8];
         File::open("/proc/self/pagemap")?
             .read_exact_at(&mut entry, self.0.as_ptr() as u64 / page * 8)?;

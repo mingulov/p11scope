@@ -915,6 +915,7 @@ dependencies = [
  "libc",
  "scopekit-credit",
  "scopekit-heldfile",
+ "scopekit-hostenv",
  "scopekit-procfs",
 ]
 
@@ -954,6 +955,7 @@ name = "scopekit-uprobe-multi"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "scopekit-hostenv",
  "scopekit-procfs",
 ]
 

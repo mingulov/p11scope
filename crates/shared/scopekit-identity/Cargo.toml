@@ -22,4 +22,5 @@ test-hook = ["dep:scopekit-credit", "scopekit-credit/test-hook"]
 libc = "0.2"
 scopekit-credit = { version = "0.0.0", path = "../scopekit-credit", optional = true }
 scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
+scopekit-hostenv = { version = "0.0.0", path = "../scopekit-hostenv" }
 scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }

@@ -223,9 +223,7 @@ impl OwnPage {
     /// The first page of `file`: `PROT_READ`, `MAP_PRIVATE`, never
     /// `PROT_EXEC`, and never read.
     pub fn of(file: &std::fs::File) -> std::io::Result<Self> {
-        // SAFETY: sysconf has no preconditions.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let len = usize::try_from(page).map_err(|_| std::io::Error::last_os_error())?;
+        let len = scopekit_hostenv::kernel::page_size();
         // SAFETY: a new private mapping of a borrowed open descriptor at an
         // address of the kernel's choice; `Drop` is its only unmap.
         let base = unsafe {

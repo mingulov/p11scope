@@ -21,36 +21,19 @@ impl Engine {
                 graph.reclaim_step = 1;
                 Self::graph_idle(true)
             }
-            1 => {
-                let handoff = match graph.handoff.as_mut() {
-                    Some(handoff) => handoff,
-                    None => {
-                        self.forget_graph_reclaim(
-                            graph,
-                            "reclaim without a retired-file handoff".into(),
-                        );
-                        return Self::graph_idle(true);
-                    }
-                };
-                match graph.rebind.reclaim_installed(
-                    &mut graph.pins,
-                    self.publish.pinned(),
-                    handoff,
-                    reserve,
-                    GRAPH_STRIDE,
-                ) {
-                    Ok(GraphStep::Ready) => {
-                        graph.reclaim_step = 2;
-                        Self::graph_idle(true)
-                    }
-                    Ok(GraphStep::Advanced) => Self::graph_idle(true),
-                    Ok(GraphStep::Yielded) => Self::graph_idle(false),
-                    Err(error) => {
-                        self.forget_graph_reclaim(graph, format!("{error:?}"));
-                        Self::graph_idle(true)
-                    }
+            1 => match graph
+                .rebind
+                .reclaim_installed(&mut graph.pins, self.publish.pinned())
+            {
+                Ok(()) => {
+                    graph.reclaim_step = 2;
+                    Self::graph_idle(true)
                 }
-            }
+                Err(error) => {
+                    self.forget_graph_reclaim(graph, format!("{error:?}"));
+                    Self::graph_idle(true)
+                }
+            },
             2 => {
                 let handoff = match graph.handoff.as_mut() {
                     Some(handoff) => handoff,

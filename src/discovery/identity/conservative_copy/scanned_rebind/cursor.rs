@@ -45,7 +45,6 @@ pub(crate) struct ScannedRebindCursor {
         Option<std::vec::IntoIter<ScannedEntry>>,
     pub(in crate::discovery::identity::conservative_copy) old_skips:
         Option<std::vec::IntoIter<Skipped>>,
-    pub(in crate::discovery::identity::conservative_copy) old_skip_leaf: Option<Skipped>,
     pub(in crate::discovery::identity::conservative_copy) entry: Option<ScannedEntry>,
     pub(in crate::discovery::identity::conservative_copy) ids: Vec<PinnedObjectId>,
     pub(in crate::discovery::identity::conservative_copy) verified: Vec<bool>,
@@ -58,9 +57,6 @@ pub(crate) struct ScannedRebindCursor {
     pub(in crate::discovery::identity::conservative_copy) skip_reason: &'static str,
     pub(in crate::discovery::identity::conservative_copy) modules: Vec<ReconciledModule>,
     pub(in crate::discovery::identity::conservative_copy) skipped: Vec<Skipped>,
-    pub(in crate::discovery::identity::conservative_copy) module_drain: Option<ModuleDrain>,
-    pub(in crate::discovery::identity::conservative_copy) reconciled_drain: Option<ReconciledDrain>,
-    pub(in crate::discovery::identity::conservative_copy) reclaim_stage: u8,
     // Original nested buffers can move into output rows; this payment
     // stays until ALL those owners, not merely the input Vec, die.
     pub(in crate::discovery::identity::conservative_copy) input_storage: Option<ResourceLease>,
@@ -97,7 +93,6 @@ impl ScannedRebindCursor {
             object: None,
             entries: None,
             old_skips: None,
-            old_skip_leaf: None,
             entry: None,
             ids: Vec::new(),
             verified: Vec::new(),
@@ -110,9 +105,6 @@ impl ScannedRebindCursor {
             skip_reason: "",
             modules: Vec::new(),
             skipped: Vec::new(),
-            module_drain: None,
-            reconciled_drain: None,
-            reclaim_stage: 0,
             input_storage: None,
             output_storage: None,
             header_storage: None,

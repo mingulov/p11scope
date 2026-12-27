@@ -71,11 +71,7 @@
         }
         assert!(input.is_none(), "admit takes the input before cancel");
         aborted.cancel();
-        for _ in 0..4096 {
-            if aborted.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        aborted.reclaim(Some(&mut pins), &reserve).unwrap();
         assert!(matches!(
             pins.install_ready(&mut canonical),
             Err(GraphRefusal::Cancelled)
@@ -115,11 +111,7 @@
         finish_conservative_copy(&source, &mut pins3, &selection, &reserve);
         let mut done = ScannedRebindCursor::new();
         finish_scanned_rebind(&mut pins3, &mut input3, &mut done, &reserve);
-        for _ in 0..4096 {
-            if done.reclaim(Some(&mut pins3), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        done.reclaim(Some(&mut pins3), &reserve).unwrap();
         let charged = pool.snapshot().charged_bytes;
         assert!(matches!(
             done.install_ready(&mut modules),
@@ -274,7 +266,7 @@
     }
 
     #[test]
-    fn scanned_installed_reclaim_drains_absent_exports_elementwise() {
+    fn scanned_installed_reclaim_releases_exports_and_leaves_files_to_the_pins() {
         use crate::semantics_edge::resources::SemanticResourcePool;
         let (_dir, mut source, modules) = conservative_cursor_fixture();
         // Retire view 3: provider-2's module is absent from the live output.
@@ -347,39 +339,7 @@
             "bound rebind installs: {rebind_installed:?}"
         );
         let modules_backing = rebind_installed.unwrap();
-        // The retired module's exclusive slice drains one element per credit.
-        let mut prior = 3usize;
-        let mut done = false;
-        let mut error = None;
-        for _ in 0..4096 {
-            match rebind.reclaim_installed(&mut pins, &canonical, &mut handoff, &reserve, 1) {
-                Ok(GraphStep::Ready) => {
-                    done = true;
-                    break;
-                }
-                Ok(_) => {}
-                Err(refused) => {
-                    error = Some(refused);
-                    break;
-                }
-            }
-            let left = rebind
-                .reference_pending_exports_for_test(id_r)
-                .map_or(0, |exports| {
-                    exports.iter().filter(|(text, _)| !text.is_empty()).count()
-                });
-            assert!(
-                prior.saturating_sub(left) <= 1,
-                "one credit drains at most one export"
-            );
-            prior = left;
-        }
-        assert!(
-            error.is_none(),
-            "installed rebind reclaim refused: {error:?}"
-        );
-        assert!(done, "installed rebind reclaim reaches Ready");
-        assert_eq!(prior, 0, "exclusive slice fully drained");
+        rebind.reclaim_installed(&mut pins, &canonical).unwrap();
         assert_eq!(
             handoff.len_for_test(),
             0,
@@ -525,13 +485,7 @@
             ),
             "round {round}: pins reclaim refuses while the loan is held"
         );
-        let outcome = drive_rebind_installed_reclaim(
-            &mut rebind,
-            &mut pins,
-            canonical,
-            &mut handoff,
-            &reserve,
-        );
+        let outcome = rebind.reclaim_installed(&mut pins, canonical);
         assert!(
             outcome.is_ok(),
             "round {round}: rebind reclaim releases the loan: {outcome:?}"
@@ -715,11 +669,7 @@
         assert_conservative_value(&bound, loaned.unwrap());
         assert_eq!(rebind.modules().unwrap(), &oracle_modules);
         // Release the loan: the output is no longer loaned.
-        for _ in 0..4096 {
-            if rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        rebind.reclaim(Some(&mut pins), &reserve).unwrap();
         assert!(
             pins.pinned().is_some(),
             "released loan restores the Ready borrow"

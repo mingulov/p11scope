@@ -296,21 +296,9 @@ impl ScannedRebindCursor {
                     if done {
                         let skip = self.skip_copy.take().ok_or(GraphRefusal::Identity)?.skip;
                         self.skipped.push(skip);
-                        let module = self.module.take().ok_or(GraphRefusal::Identity)?;
-                        self.module_drain = Some(ModuleDrain::new(module));
-                        self.phase = BindPhase::DiscardModule;
+                        self.module.take().ok_or(GraphRefusal::Identity)?;
+                        self.phase = BindPhase::NextModule;
                     }
-                }
-            }
-            BindPhase::DiscardModule => {
-                if self
-                    .module_drain
-                    .as_mut()
-                    .ok_or(GraphRefusal::Identity)?
-                    .advance()
-                {
-                    self.module_drain = None;
-                    self.phase = BindPhase::NextModule;
                 }
             }
             BindPhase::TableStart => {

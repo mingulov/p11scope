@@ -342,13 +342,7 @@
             let mut canonical_modules = old_modules;
             let pins_backing = pins.install_ready(&mut canonical).unwrap();
             let modules_backing = rebind.install_ready(&mut canonical_modules).unwrap();
-            let outcome = drive_rebind_installed_reclaim(
-                &mut rebind,
-                &mut pins,
-                &canonical,
-                &mut handoff,
-                &reserve,
-            );
+            let outcome = rebind.reclaim_installed(&mut pins, &canonical);
             assert!(
                 outcome.is_ok(),
                 "shared module exports release: {outcome:?}"
@@ -363,99 +357,6 @@
             assert_eq!(outside.len(), 3);
             assert!(outside.iter().all(|(text, _)| !text.is_empty()));
             assert!(outside[0].0.starts_with("session-shared-module-first"));
-            let outcome = drive_pins_installed_reclaim(
-                &mut pins,
-                &canonical,
-                &selection,
-                &mut handoff,
-                &reserve,
-            );
-            assert!(outcome.is_ok(), "retired file still hands off: {outcome:?}");
-            assert_eq!(handoff.len_for_test(), 1);
-            drop(canonical);
-            drop(canonical_modules);
-            drop(pins_backing);
-            drop(modules_backing);
-            drop(handoff);
-        }
-        // An unknown Weak still refuses; dropping it lets the exclusive drain
-        // finish.
-        {
-            let (_dir, mut source, modules) = conservative_cursor_fixture();
-            let id_r = source
-                .by_id
-                .iter()
-                .find(|(_, entry)| entry.path.contains("provider-2"))
-                .map(|(id, _)| *id)
-                .unwrap();
-            source.by_id.get_mut(&id_r).unwrap().exports = Arc::from(vec![
-                ("weak-guarded-module-first".repeat(8), 11),
-                ("weak-guarded-module-second".repeat(8), 22),
-            ]);
-            let mut old_pins = source.clone();
-            old_pins.reset_derived_claims();
-            let (old_modules, _) = bind_scanned_modules(&modules, &mut old_pins);
-            drop(old_pins);
-            source.by_id.get_mut(&id_r).unwrap().exports =
-                Arc::from(vec![("live-successor-export".into(), 44)]);
-            let probe = old_modules
-                .iter()
-                .find(|module| module.object == id_r)
-                .unwrap()
-                .exports
-                .clone();
-            assert_eq!(Arc::strong_count(&probe), 2);
-            drop(probe);
-            let weak = Arc::downgrade(
-                &old_modules
-                    .iter()
-                    .find(|module| module.object == id_r)
-                    .unwrap()
-                    .exports,
-            );
-            let pool = SemanticResourcePool::default();
-            let reserve = pool.reserver();
-            let selection =
-                conservative_selection(&pool, BTreeSet::from([ProcessViewId::for_test(3)]), BTreeSet::new());
-            let mut pins = PinnedConservativeCursor::new();
-            finish_conservative_copy(&source, &mut pins, &selection, &reserve);
-            let rows: Vec<ScannedModule> = modules
-                .iter()
-                .filter(|module| module.view != ProcessViewId::for_test(3))
-                .cloned()
-                .collect();
-            let (mut input, _) = retained_rebind_inputs(&pool, &rows, false);
-            let mut rebind = ScannedRebindCursor::new();
-            finish_scanned_rebind(&mut pins, &mut input, &mut rebind, &reserve);
-            let count = pins.retired_entry_count().unwrap();
-            let mut handoff = RetiredFileHandoff::reserve(count, &reserve).unwrap();
-            let mut canonical = source;
-            let mut canonical_modules = old_modules;
-            let pins_backing = pins.install_ready(&mut canonical).unwrap();
-            let modules_backing = rebind.install_ready(&mut canonical_modules).unwrap();
-            let refused = drive_rebind_installed_reclaim(
-                &mut rebind,
-                &mut pins,
-                &canonical,
-                &mut handoff,
-                &reserve,
-            );
-            assert!(matches!(refused, Err(GraphRefusal::Identity)));
-            assert_eq!(handoff.len_for_test(), 0);
-            assert!(weak.upgrade().is_some(), "refused exports keep their data");
-            drop(weak);
-            let outcome = drive_rebind_installed_reclaim(
-                &mut rebind,
-                &mut pins,
-                &canonical,
-                &mut handoff,
-                &reserve,
-            );
-            assert!(
-                outcome.is_ok(),
-                "drain finishes after Weak drops: {outcome:?}"
-            );
-            assert_eq!(handoff.len_for_test(), 0);
             let outcome = drive_pins_installed_reclaim(
                 &mut pins,
                 &canonical,

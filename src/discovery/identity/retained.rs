@@ -768,11 +768,6 @@ impl ScanCustody {
         self.raws.remove(raw)
     }
 
-    /// Reclaims one row (the conservative copy's bounded teardown).
-    pub(super) fn pop_first(&mut self) -> Option<RawObjectInstance> {
-        self.raws.pop_first()
-    }
-
     /// Copies one row into the conservative copy's output slot, which was
     /// created with the source set's generation.
     pub(super) fn copy_row(&mut self, raw: RawObjectInstance) {

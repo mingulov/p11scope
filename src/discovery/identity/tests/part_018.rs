@@ -28,60 +28,6 @@
         assert!(cursor.pinned().is_none());
     }
 
-    #[test]
-    fn conservative_copy_final_slice_release_does_not_walk_drained_elements() {
-        use std::mem::{ManuallyDrop, align_of, needs_drop, size_of};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        // Resource-free: suppressing this destructor cannot leak a payload.
-        struct DropProbe;
-        static DROPS: AtomicUsize = AtomicUsize::new(0);
-        impl Drop for DropProbe {
-            fn drop(&mut self) {
-                DROPS.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        const {
-            assert!(needs_drop::<(String, u64)>());
-            assert!(!needs_drop::<ManuallyDrop<(String, u64)>>());
-            assert!(size_of::<(String, u64)>() == size_of::<ManuallyDrop<(String, u64)>>());
-            assert!(align_of::<(String, u64)>() == align_of::<ManuallyDrop<(String, u64)>>());
-        }
-        let mut probes: Arc<[DropProbe]> = Arc::from([DropProbe, DropProbe, DropProbe]);
-        assert!(Arc::get_mut(&mut probes).is_some());
-        // SAFETY: resource-free elements, actual unique allocation/no Weak,
-        // no live borrow or observer between the check and transfer.
-        unsafe { deallocate_drained_unique_arc(probes) };
-        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
-
-        let ((), peak) = crate::test_alloc::requested_peak_during(|| {
-            let mut payloads: Arc<[(String, u64)]> = Arc::from([
-                ("one owned allocation".repeat(64), 1),
-                ("another owned allocation".repeat(128), 2),
-            ]);
-            let before = crate::test_alloc::armed_requested_snapshot();
-            for item in Arc::get_mut(&mut payloads).unwrap() {
-                drop(std::mem::take(&mut item.0));
-                assert_eq!(item.0.capacity(), 0);
-            }
-            let drained = crate::test_alloc::armed_requested_snapshot();
-            assert_eq!(before.live_blocks - drained.live_blocks, 2);
-            assert!(before.live_bytes > drained.live_bytes);
-            assert!(
-                drained.live_bytes > 0,
-                "the SAME slice allocation is still held"
-            );
-            assert!(Arc::get_mut(&mut payloads).is_some());
-            // SAFETY: every payload has actually been freed above. Remaining
-            // elements are valid zero-capacity Strings plus integers, exclusive
-            // with no Weak; the final release skips their typed Drop loop.
-            unsafe { deallocate_drained_unique_arc(payloads) };
-        });
-        assert!(!peak.incomplete);
-        assert_eq!(peak.live_bytes, 0);
-        assert_eq!(peak.live_blocks, 0);
-    }
-
     fn retained_rebind_inputs(
         pool: &crate::semantics_edge::resources::SemanticResourcePool,
         originals: &[ScannedModule],
@@ -286,11 +232,7 @@
             pool.snapshot().charged_bytes,
             held + rebind.required_bytes().unwrap()
         );
-        for _ in 0..4096 {
-            if rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        rebind.reclaim(Some(&mut pins), &reserve).unwrap();
         assert!(rebind.modules().is_none());
         for _ in 0..4096 {
             if pins
@@ -690,11 +632,7 @@
             pool.snapshot().charged_bytes,
             held + rebind.required_bytes().unwrap()
         );
-        for _ in 0..4096 {
-            if rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        rebind.reclaim(Some(&mut pins), &reserve).unwrap();
         assert!(rebind.modules().is_none());
         for _ in 0..4096 {
             if pins

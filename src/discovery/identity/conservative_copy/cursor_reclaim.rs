@@ -255,7 +255,7 @@ impl PinnedConservativeCursor {
         Ok(())
     }
 
-    /// Reclaims one leaf/node operation per credit. An unknown shared/Weak
+    /// Closes one pinned entry's files per credit. An unknown shared/Weak
     /// export owner refuses while retaining the paid original, then resumes
     /// with an actual live source alias or exclusive Arc::get_mut.
     pub(crate) fn reclaim(
@@ -373,169 +373,31 @@ impl PinnedConservativeCursor {
             self.reclaim_entry = Some(EntryReclaim::new(copy.id, copy.entry));
             return Ok(());
         }
-        match self.reclaim_phase {
-            0 => {
-                if !self.walker.release_one() {
-                    return Ok(());
-                }
-                self.reclaim_phase += 1;
-            }
-            1 => {
-                if self.raw_copy.take().is_some() {
-                    return Ok(());
-                }
-                self.reclaim_phase += 1;
-            }
-            2 => {
-                if let Some((_, claims)) = &mut self.claims {
-                    if claims.tables.capacity() > 0 {
-                        drop(std::mem::take(&mut claims.tables));
-                    } else if claims.targets.capacity() > 0 {
-                        drop(std::mem::take(&mut claims.targets));
-                    } else if claims.pins.capacity() > 0 {
-                        drop(std::mem::take(&mut claims.pins));
-                    } else {
-                        self.claims = None;
-                    }
-                    return Ok(());
-                }
-                self.reclaim_phase = self.after_claim_reclaim;
-                self.after_claim_reclaim = 3;
-            }
-            3 => {
-                if let Some((id, entry)) =
-                    self.output.as_mut().and_then(|pins| pins.by_id.pop_first())
-                {
-                    self.reclaim_entry = Some(EntryReclaim::new(id, entry));
-                } else {
-                    if let Some(pins) = &mut self.output {
-                        drop(std::mem::take(&mut pins.by_id));
-                    }
-                    self.reclaim_phase += 1;
-                }
-            }
-            4 => {
-                if let Some(pins) = &mut self.output {
-                    if pins.raw_to_id.pop_first().is_some() {
-                        return Ok(());
-                    }
-                    drop(std::mem::take(&mut pins.raw_to_id));
-                }
-                self.reclaim_phase += 1;
-            }
-            5 => {
-                if self.claims.is_none()
-                    && let Some(pair) = self
-                        .output
-                        .as_mut()
-                        .and_then(|pins| pins.ownership.pop_first())
-                {
-                    self.claims = Some(pair);
-                    self.reclaim_phase = 2;
-                    // Return to ownership, rather than restart by-id/raws,
-                    // after this row's three primitive Vec leaves.
-                    self.after_claim_reclaim = 5;
-                    return Ok(());
-                }
-                if let Some(pins) = &mut self.output {
-                    drop(std::mem::take(&mut pins.ownership));
-                }
-                self.reclaim_phase += 1;
-            }
-            6 => {
-                if let Some(pins) = &mut self.output
-                    && let Some(view) = pins.raw_ownership.first_key_value().map(|(view, _)| *view)
-                {
-                    let raws = pins
-                        .raw_ownership
-                        .get_mut(&view)
-                        .ok_or(GraphRefusal::Identity)?;
-                    if raws.pop_first().is_none() {
-                        // The inner set is now actually empty. Removing the
-                        // outer node cannot hide another raw/String drop.
-                        pins.raw_ownership.remove(&view);
-                    }
-                    return Ok(());
-                }
-                if let Some(pins) = &mut self.output {
-                    drop(std::mem::take(&mut pins.raw_ownership));
-                }
-                self.reclaim_phase += 1;
-            }
-            7..=9 => {
-                if let Some(pins) = &mut self.output {
-                    let set = match self.reclaim_phase {
-                        7 => &mut pins.rejected_keys,
-                        8 => &mut pins.ambiguous_keys,
-                        _ => &mut pins.ambiguity_published,
-                    };
-                    if set.pop_first().is_some() {
-                        return Ok(());
-                    }
-                    drop(std::mem::take(set));
-                }
-                self.reclaim_phase += 1;
-            }
-            10..=12 => {
-                let set = match self.reclaim_phase {
-                    10 => &mut self.removed_ids,
-                    11 => &mut self.retained_ids,
-                    _ => &mut self.rejected_ids,
-                };
-                if set.pop_first().is_none() {
-                    // len==0 can still retain a real root allocation.
-                    drop(std::mem::take(set));
-                    self.reclaim_phase += 1;
-                }
-            }
-            13..=14 => {
-                let set = if self.reclaim_phase == 13 {
-                    &mut self.removed_raws
-                } else {
-                    &mut self.retained_raws
-                };
-                if set.pop_first().is_none() {
-                    // len==0 can still retain a real root allocation.
-                    drop(std::mem::take(set));
-                    self.reclaim_phase += 1;
-                }
-            }
-            15 => {
-                if let Some(skip) = &mut self.skipped_leaf {
-                    if skip.subject.capacity() > 0 {
-                        drop(std::mem::take(&mut skip.subject));
-                    } else if skip.reason.capacity() > 0 {
-                        drop(std::mem::take(&mut skip.reason));
-                    } else {
-                        self.skipped_leaf = None;
-                    }
-                } else if let Some(skip) = self.skipped.pop() {
-                    self.skipped_leaf = Some(skip);
-                } else {
-                    self.reclaim_phase += 1;
-                }
-            }
-            16 => {
-                drop(std::mem::take(&mut self.skipped));
-                self.reclaim_phase += 1;
-            }
-            17 => {
-                self.output = None;
-                self.reclaim_phase += 1;
-            }
-            18 => {
-                self.claim_backing = None;
-                self.reclaim_phase += 1;
-            }
-            19 => {
-                self.backing = None;
-                self.reclaim_phase += 1;
-            }
-            _ => {
-                self.header = None;
-                self.phase = Phase::Reclaimed;
-            }
+        if let Some((id, entry)) = self.output.as_mut().and_then(|pins| pins.by_id.pop_first()) {
+            self.reclaim_entry = Some(EntryReclaim::new(id, entry));
+            return Ok(());
         }
+        self.release_memory();
         Ok(())
+    }
+
+    /// No pinned entry is left, so no file is: the rest is plain memory and
+    /// goes at once. The leases pay for it and are returned last.
+    fn release_memory(&mut self) {
+        debug_assert!(self.entry.is_none() && self.reclaim_entry.is_none());
+        self.walker = RawWalker::default();
+        self.raw_copy = None;
+        self.claims = None;
+        self.output = None;
+        self.skipped = Vec::new();
+        self.removed_ids = BTreeSet::new();
+        self.retained_ids = BTreeSet::new();
+        self.rejected_ids = BTreeSet::new();
+        self.removed_raws = BTreeSet::new();
+        self.retained_raws = BTreeSet::new();
+        self.claim_backing = None;
+        self.backing = None;
+        self.header = None;
+        self.phase = Phase::Reclaimed;
     }
 }

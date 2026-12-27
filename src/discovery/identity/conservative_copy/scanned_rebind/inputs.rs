@@ -188,18 +188,6 @@ impl Normalize {
         }
         false
     }
-
-    pub(in crate::discovery::identity::conservative_copy) fn reclaim_one(&mut self) -> bool {
-        if self.path.capacity() != 0 {
-            drop(std::mem::take(&mut self.path));
-            return false;
-        }
-        if self.parents.capacity() != 0 {
-            drop(std::mem::take(&mut self.parents));
-            return false;
-        }
-        true
-    }
 }
 
 pub(in crate::discovery::identity::conservative_copy) struct SkipCopy {
@@ -274,124 +262,6 @@ impl SkipCopy {
     }
 }
 
-pub(in crate::discovery::identity::conservative_copy) fn reclaim_skip(skip: &mut Skipped) -> bool {
-    if skip.subject.capacity() != 0 {
-        drop(std::mem::take(&mut skip.subject));
-        false
-    } else if skip.reason.capacity() != 0 {
-        drop(std::mem::take(&mut skip.reason));
-        false
-    } else {
-        true
-    }
-}
-
-pub(in crate::discovery::identity::conservative_copy) struct TableDrain {
-    pub(in crate::discovery::identity::conservative_copy) table: ScannedTable,
-    pub(in crate::discovery::identity::conservative_copy) stage: u8,
-    pub(in crate::discovery::identity::conservative_copy) skip: Option<Skipped>,
-}
-impl TableDrain {
-    pub(in crate::discovery::identity::conservative_copy) fn new(table: ScannedTable) -> Self {
-        Self {
-            table,
-            stage: 0,
-            skip: None,
-        }
-    }
-    pub(in crate::discovery::identity::conservative_copy) fn advance(&mut self) -> bool {
-        match self.stage {
-            0 => {
-                if let Some(entry) = self.table.entries.pop() {
-                    drop(entry.object_path);
-                } else {
-                    drop(std::mem::take(&mut self.table.entries));
-                    self.stage = 1;
-                }
-            }
-            1 => {
-                drop(std::mem::take(&mut self.table.null_entries));
-                self.stage = 2;
-            }
-            2 => {
-                if let Some(skip) = &mut self.skip {
-                    if reclaim_skip(skip) {
-                        self.skip = None;
-                    }
-                } else if let Some(skip) = self.table.unpinned.pop() {
-                    self.skip = Some(skip);
-                } else {
-                    drop(std::mem::take(&mut self.table.unpinned));
-                    self.stage = 3;
-                }
-            }
-            _ => return true,
-        }
-        false
-    }
-}
-
-pub(in crate::discovery::identity::conservative_copy) struct ModuleDrain {
-    pub(in crate::discovery::identity::conservative_copy) module: ScannedModule,
-    pub(in crate::discovery::identity::conservative_copy) stage: u8,
-    pub(in crate::discovery::identity::conservative_copy) table: Option<TableDrain>,
-    pub(in crate::discovery::identity::conservative_copy) interface: Option<ScannedInterface>,
-}
-impl ModuleDrain {
-    pub(in crate::discovery::identity::conservative_copy) fn new(module: ScannedModule) -> Self {
-        Self {
-            module,
-            stage: 0,
-            table: None,
-            interface: None,
-        }
-    }
-    pub(in crate::discovery::identity::conservative_copy) fn advance(&mut self) -> bool {
-        match self.stage {
-            0 => {
-                drop(std::mem::take(&mut self.module.path));
-                self.stage = 1;
-            }
-            1 => {
-                if self.module.exports.pop().is_none() {
-                    drop(std::mem::take(&mut self.module.exports));
-                    self.stage = 2;
-                }
-            }
-            2 => {
-                if let Some(table) = &mut self.table {
-                    if table.advance() {
-                        self.table = None;
-                    }
-                } else if let Some(table) = self.module.tables.pop() {
-                    self.table = Some(TableDrain::new(table));
-                } else {
-                    drop(std::mem::take(&mut self.module.tables));
-                    self.stage = 3;
-                }
-            }
-            3 => {
-                if let Some(interface) = &mut self.interface {
-                    if interface.name_lossy.take().is_some() {
-                        return false;
-                    }
-                    if interface.name_private.take().is_some() {
-                        return false;
-                    }
-                    self.interface = None;
-                } else if let Some(interface) = self.module.interfaces.pop() {
-                    self.interface = Some(interface);
-                } else {
-                    drop(std::mem::take(&mut self.module.interfaces));
-                    self.stage = 4;
-                }
-            }
-            _ => return true,
-        }
-        false
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::discovery::identity::conservative_copy) enum BindPhase {
     New,
@@ -407,7 +277,6 @@ pub(in crate::discovery::identity::conservative_copy) enum BindPhase {
     ProviderNormalize,
     ProviderResolve,
     ModuleSkip,
-    DiscardModule,
     TableStart,
     MoveSkips,
     NextEntry,
@@ -423,7 +292,6 @@ pub(in crate::discovery::identity::conservative_copy) enum BindPhase {
     FinishModule,
     Ready,
     Installed,
-    Reclaim,
     Reclaimed,
 }
 

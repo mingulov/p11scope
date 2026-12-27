@@ -94,11 +94,7 @@
                 finish_scanned_rebind(&mut pins, &mut input, &mut rebind, &reserve);
                 assert!(rebind.modules().is_some());
             }
-            for _ in 0..4096 {
-                if rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                    break;
-                }
-            }
+            rebind.reclaim(Some(&mut pins), &reserve).unwrap();
             assert!(rebind.modules().is_none());
             drop(rebind);
             assert_eq!(pool.snapshot().charged_bytes, pin_charge + claim_bytes);
@@ -119,79 +115,6 @@
                 }
             }
             assert_eq!(pool.snapshot().charged_bytes, baseline);
-        }
-
-        // The module cursor can actually become the last export-slice owner.
-        // Keep independent LIVE shares of the SAME Files so this setup does
-        // not disguise a final FD close as pure per-credit export reclamation.
-        let (_dir, mut source, raw) = conservative_cursor_fixture();
-        let id = *source.by_id.keys().next().unwrap();
-        source.by_id.get_mut(&id).unwrap().exports = Arc::from(vec![
-            ("first retained module label".repeat(8), 1),
-            ("second retained module label".repeat(16), 2),
-            ("third retained module label".repeat(32), 3),
-        ]);
-        let file_guards: Vec<_> = source
-            .by_id
-            .values()
-            .map(|entry| entry.file.clone())
-            .collect();
-        let pool = SemanticResourcePool::default();
-        let reserve = pool.reserver();
-        let selection = conservative_selection(&pool, BTreeSet::new(), BTreeSet::new());
-        let baseline = pool.snapshot().charged_bytes;
-        let mut pins = PinnedConservativeCursor::new();
-        finish_conservative_copy(&source, &mut pins, &selection, &reserve);
-        let (mut input, _) = retained_rebind_inputs(&pool, &raw[..1], false);
-        let mut rebind = ScannedRebindCursor::new();
-        finish_scanned_rebind(&mut pins, &mut input, &mut rebind, &reserve);
-        assert_eq!(rebind.modules().unwrap().len(), 1);
-        let alias = source.exports_for(id);
-        drop(source);
-        drop(pins);
-        let mut refused = false;
-        for _ in 0..4096 {
-            match rebind.reclaim(None, &reserve, 1) {
-                Err(GraphRefusal::Identity) => {
-                    refused = true;
-                    break;
-                }
-                Ok(step) => assert_ne!(step, GraphStep::Ready),
-                Err(other) => panic!("unexpected last-owner refusal: {other:?}"),
-            }
-        }
-        assert!(
-            refused,
-            "unknown shared exports retain their actual module owner and payment"
-        );
-        assert_eq!(alias.iter().filter(|(text, _)| !text.is_empty()).count(), 3);
-        assert!(pool.snapshot().charged_bytes > baseline);
-        let weak = Arc::downgrade(&alias);
-        drop(alias);
-        assert!(matches!(
-            rebind.reclaim(None, &reserve, 1),
-            Err(GraphRefusal::Identity)
-        ));
-        drop(weak);
-        let mut prior = 3usize;
-        for _ in 0..4096 {
-            let step = rebind.reclaim(None, &reserve, 1).unwrap();
-            let left = rebind
-                .reference_pending_exports_for_test(id)
-                .map_or(0, |exports| {
-                    exports.iter().filter(|(text, _)| !text.is_empty()).count()
-                });
-            assert!(prior.saturating_sub(left) <= 1);
-            prior = left;
-            if step == GraphStep::Ready {
-                break;
-            }
-        }
-        assert_eq!(prior, 0);
-        assert_eq!(pool.snapshot().charged_bytes, baseline);
-        for file in &file_guards {
-            // SAFETY: read-only check of each retained actual descriptor.
-            assert!(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFD) } >= 0);
         }
     }
 
@@ -232,11 +155,7 @@
             pointer
         );
         assert_conservative_value(&before, pins.pinned().unwrap());
-        for _ in 0..4096 {
-            if invalid.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        invalid.reclaim(Some(&mut pins), &reserve).unwrap();
         drop(invalid);
         let original = short.take().unwrap();
         let (rows, lease) = original.into_originals();
@@ -289,11 +208,7 @@
             ),
             "consuming/re-wrapping the SAME allocation cannot inherit an earlier sizing cursor"
         );
-        for _ in 0..4096 {
-            if rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap() == GraphStep::Ready {
-                break;
-            }
-        }
+        rebind.reclaim(Some(&mut pins), &reserve).unwrap();
         drop(rebind);
         let mut rebind = ScannedRebindCursor::new();
         let before_rebind = pool.snapshot().charged_bytes;
@@ -448,7 +363,7 @@
                         );
                         assert_eq!(pending, (true, true, true));
                         assert!(matches!(
-                            rebind.reclaim(None, &reserve, 1),
+                            rebind.reclaim(None, &reserve),
                             Err(GraphRefusal::Identity)
                         ));
                         let current = &pins.reference_rebind_claims_for_test(view).unwrap().pins;
@@ -480,7 +395,7 @@
                         let held = pool.snapshot();
                         let allocated = crate::test_alloc::armed_requested_snapshot();
                         assert!(matches!(
-                            rebind.reclaim(None, &reserve, 1),
+                            rebind.reclaim(None, &reserve),
                             Err(GraphRefusal::Identity)
                         ));
                         let current = &pins.reference_rebind_claims_for_test(view).unwrap().pins;
@@ -522,22 +437,7 @@
                     assert!(released_original);
                     assert!(rebind.modules().is_some());
                 }
-                for _ in 0..4096 {
-                    let before = crate::test_alloc::armed_requested_snapshot();
-                    let step = rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap();
-                    let after = crate::test_alloc::armed_requested_snapshot();
-                    assert!(
-                        before.live_blocks.saturating_sub(after.live_blocks) <= 1,
-                        "work1 cancellation cannot destroy a populated original suffix"
-                    );
-                    if before.live_bytes.saturating_sub(after.live_bytes) >= old_bytes {
-                        released_original = true;
-                    }
-                    if step == GraphStep::Ready {
-                        break;
-                    }
-                }
-                assert!(released_original);
+                rebind.reclaim(Some(&mut pins), &reserve).unwrap();
                 for _ in 0..4096 {
                     if pins
                         .reclaim(Some(&source), &selection, &reserve, 1)
@@ -672,7 +572,7 @@
                             );
                             assert_eq!(pending, (true, true, true));
                             assert!(matches!(
-                                rebind.reclaim(None, &reserve, 1),
+                                rebind.reclaim(None, &reserve),
                                 Err(GraphRefusal::Identity)
                             ));
                             let (capacity, current) =
@@ -703,7 +603,7 @@
                             let held = pool.snapshot();
                             let allocated = crate::test_alloc::armed_requested_snapshot();
                             assert!(matches!(
-                                rebind.reclaim(None, &reserve, 1),
+                                rebind.reclaim(None, &reserve),
                                 Err(GraphRefusal::Identity)
                             ));
                             let (capacity, current) =
@@ -750,22 +650,7 @@
                 } else {
                     assert!(rebind.modules().is_none());
                 }
-                for _ in 0..4096 {
-                    let before = crate::test_alloc::armed_requested_snapshot();
-                    let step = rebind.reclaim(Some(&mut pins), &reserve, 1).unwrap();
-                    let after = crate::test_alloc::armed_requested_snapshot();
-                    assert!(
-                        before.live_blocks.saturating_sub(after.live_blocks) <= 1,
-                        "work1 cancellation cannot destroy a populated original suffix"
-                    );
-                    if before.live_bytes.saturating_sub(after.live_bytes) >= old_bytes {
-                        released_original = true;
-                    }
-                    if step == GraphStep::Ready {
-                        break;
-                    }
-                }
-                assert!(released_original);
+                rebind.reclaim(Some(&mut pins), &reserve).unwrap();
                 for _ in 0..4096 {
                     if pins
                         .reclaim(Some(&source), &selection, &reserve, 1)
@@ -798,23 +683,6 @@
             }
         }
         panic!("installed pins reclaim must finish over bounded credits");
-    }
-
-    fn drive_rebind_installed_reclaim(
-        rebind: &mut ScannedRebindCursor,
-        pins: &mut PinnedConservativeCursor,
-        live: &PinnedObjects,
-        handoff: &mut RetiredFileHandoff,
-        reserve: &crate::semantics_edge::resources::SemanticResourceReserver,
-    ) -> Result<(), GraphRefusal> {
-        for _ in 0..4096 {
-            match rebind.reclaim_installed(pins, live, handoff, reserve, 1) {
-                Ok(GraphStep::Ready) => return Ok(()),
-                Ok(_) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        panic!("installed rebind reclaim must finish over bounded credits");
     }
 
     #[test]

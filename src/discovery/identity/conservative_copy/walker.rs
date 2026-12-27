@@ -414,7 +414,6 @@ pub(crate) struct PinnedConservativeCursor {
     pub(super) entry: Option<EntryCopy>,
     pub(super) reclaim_entry: Option<EntryReclaim>,
     pub(super) claims: Option<(ProcessViewId, ViewClaims)>,
-    pub(super) skipped_leaf: Option<Skipped>,
     pub(super) last_id: Option<PinnedObjectId>,
     pub(super) last_view: Option<ProcessViewId>,
     pub(super) active_view: Option<ProcessViewId>,
@@ -423,8 +422,6 @@ pub(crate) struct PinnedConservativeCursor {
     pub(super) bucket: u8,
     pub(super) index: usize,
     pub(super) retired_count: u64,
-    pub(super) reclaim_phase: u8,
-    pub(super) after_claim_reclaim: u8,
     pub(super) rebind_owner: Option<PinCopyCacheId>,
     pub(super) installed: Option<PinCopyCacheId>,
     // A growing pin prefix stays with the SAME old H1 backing payment.

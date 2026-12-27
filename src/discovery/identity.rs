@@ -709,8 +709,6 @@ impl PinnedObjects {
 
 // Inactive collected graph-builder boundary. Ready is structural and borrowed;
 // Engine installation must first supply its own persistent backing-lease sink.
-#[cfg(test)]
-use conservative_copy::deallocate_drained_unique_arc;
 pub(crate) use conservative_copy::{
     ConservativePinSelection, GraphRefusal, GraphStep, InstalledModulesBacking,
     InstalledPinsBacking, PinnedConservativeCursor, RetainedScannedInputs, RetiredFileHandoff,

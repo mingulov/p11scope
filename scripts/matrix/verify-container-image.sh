@@ -297,10 +297,8 @@ cat "$OUT/observer-version.txt"
 docker info --format '{{json .}}' >"$OUT/docker-info.json"
 
 echo "=== token, harness and workload image ==="
-export SOFTHSM2_CONF="$OUT/softhsm2.conf"
-mkdir -m 700 "$OUT/tokens"
-printf 'directories.tokendir = %s/tokens\nobjectstore.backend = file\nlog.level = ERROR\nslots.removable = false\n' \
-    "$OUT" >"$SOFTHSM2_CONF"
+softhsm_private_conf "$OUT/softhsm2.conf" "$OUT/tokens"
+chmod 700 "$OUT/tokens"
 SOFTHSM2_CONF="$SOFTHSM2_CONF" softhsm2-util --init-token --free --label container-cell \
     --so-pin 5678 --pin 1234 || exit 2
 timeout --signal=TERM --kill-after=10s 60s gcc -O0 -o "$WORK/harness" spike/harness.c -ldl || exit 2

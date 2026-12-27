@@ -123,17 +123,7 @@ echo "=== softhsm token ==="
 # /var/lib/softhsm/tokens are root:softhsm-only on this host, so point
 # SOFTHSM2_CONF at a private, disposable token store instead of requiring
 # host-level SoftHSM setup.
-export SOFTHSM2_CONF="$WORK/softhsm2.conf"
-rm -rf "$WORK/tokens"
-mkdir -p "$WORK/tokens"
-cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
+softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label e2e --so-pin 1234 --pin 1234 >/dev/null
 
 # One capture, one lane. $1 is the output basename, the rest are the extra

@@ -139,5 +139,20 @@ class ContainerCaptures(unittest.TestCase):
             stranger.wait()
 
 
+class PrivateToken(unittest.TestCase):
+    def test_an_empty_token_directory_and_its_configuration(self):
+        with tempfile.TemporaryDirectory() as work:
+            conf, tokens = Path(work) / "softhsm2.conf", Path(work) / "tokens"
+            tokens.mkdir()
+            (tokens / "stale").touch()
+            run = shell(f"set -eu; . scripts/lib.sh; softhsm_private_conf {shlex.quote(str(conf))} "
+                        f"{shlex.quote(str(tokens))}; echo \"$SOFTHSM2_CONF\"; env | grep -c ^SOFTHSM2_CONF=")
+            self.assertEqual((run.returncode, run.stdout), (0, f"{conf}\n1\n"), run.stderr)
+            self.assertEqual(list(tokens.iterdir()), [])
+            self.assertIn(f"directories.tokendir = {tokens}\n", conf.read_text())
+            refused = shell(". scripts/lib.sh; softhsm_private_conf '' ''")
+            self.assertNotEqual(refused.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

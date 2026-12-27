@@ -483,18 +483,8 @@ oracle_build_product() {
 
 oracle_setup_token() {
     echo "=== softhsm token (private, disposable) ==="
-    SOFTHSM2_CONF=$WORK/softhsm2.conf
-    export SOFTHSM2_CONF
-    rm -rf -- "$WORK/tokens"
-    mkdir -m 700 "$WORK/tokens"
-    cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
+    softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
+    chmod 700 "$WORK/tokens"
     timeout --signal=TERM --kill-after=2s 30s \
         softhsm2-util --init-token --free --label oracle --so-pin 1234 --pin 1234 >/dev/null
 }

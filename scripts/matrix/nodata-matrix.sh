@@ -138,11 +138,9 @@ echo "=== build workload + token ==="
 "$MATRIX_TIMEOUT" --foreground --signal=TERM --kill-after=5s 60s \
     gcc -O2 -Wall -Wextra -Werror -o "$WORK/harness" spike/harness.c -ldl
 HARNESS_BIN=$WORK/harness
-mkdir -p "$WORK/token/tokens"
+mkdir -p "$WORK/token"
 SOFTHSM_CONF=$WORK/token/softhsm2.conf
-printf 'directories.tokendir = %s\nobjectstore.backend = file\nlog.level = ERROR\nslots.removable = false\n' \
-    "$WORK/token/tokens" > "$SOFTHSM_CONF"
-export SOFTHSM2_CONF=$SOFTHSM_CONF
+softhsm_private_conf "$SOFTHSM_CONF" "$WORK/token/tokens"
 "$MATRIX_TIMEOUT" --foreground --signal=TERM --kill-after=5s 60s \
     softhsm2-util --init-token --free --label nodata --so-pin 1234 --pin 1234 >/dev/null
 # The observer counts the harness's one dlsym'd C_GetFunctionList call,

@@ -147,17 +147,7 @@ gcc -O0 -o "$WORK/fork-harness" scripts/matrix/fork-harness.c -ldl
 gcc -O0 -o "$WORK/harness" spike/harness.c -ldl
 
 echo "=== softhsm token (private, disposable) ==="
-export SOFTHSM2_CONF="$WORK/softhsm2.conf"
-rm -rf "$WORK/tokens"
-mkdir -p "$WORK/tokens"
-cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
+softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label forkscope --so-pin 1234 --pin 1234 >/dev/null
 
 echo "=== discover ==="

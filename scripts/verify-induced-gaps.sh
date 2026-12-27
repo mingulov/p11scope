@@ -536,17 +536,7 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); n=sum(f["calls"] fo
 echo "freeze target identity remained live through exact terminal evidence: OK"
 
 echo "=== private softhsm token (gap 3) ==="
-export SOFTHSM2_CONF="$WORK/softhsm2.conf"
-rm -rf "$WORK/tokens"
-mkdir -p "$WORK/tokens"
-cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK_ABS/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
+softhsm_private_conf "$WORK/softhsm2.conf" "$WORK_ABS/tokens"
 softhsm2-util --init-token --free --label induced-gaps --so-pin 1234 --pin 1234 >/dev/null
 
 ##############################################################################

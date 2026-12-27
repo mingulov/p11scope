@@ -98,6 +98,24 @@ observer_control_self_test() {
     return 0
 }
 
+# softhsm_private_conf CONF TOKENDIR: an empty TOKENDIR, in CONF the
+# configuration of a disposable SoftHSM token there, and SOFTHSM2_CONF naming
+# it, so that no run touches a system token. The caller initialises the token:
+# label, PINs and what a failure means are its own.
+softhsm_private_conf() {
+    [ -n "$1" ] && [ -n "$2" ] || return 1
+    export SOFTHSM2_CONF="$1"
+    rm -rf -- "$2" && mkdir -p -- "$2" || return 1
+    cat > "$1" <<EOF
+directories.tokendir = $2
+objectstore.backend = file
+log.level = ERROR
+slots.removable = false
+slots.mechanisms = ALL
+library.reset_on_fork = false
+EOF
+}
+
 # True when this script or one of its parents holds LOCK with an exclusive
 # flock. A lock file that merely exists, or that a stranger holds, is not it.
 privileged_lock_held() {

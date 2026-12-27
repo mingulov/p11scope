@@ -97,17 +97,7 @@ sudo -n true 2>/dev/null || { echo "passwordless sudo required" >&2; exit 77; }
 gcc -O0 -o "$WORK/harness" spike/harness.c -ldl
 
 echo "=== softhsm token (private, disposable) ==="
-export SOFTHSM2_CONF="$PWD/$WORK/softhsm2.conf"
-rm -rf "$WORK/tokens"
-mkdir -p "$WORK/tokens"
-cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $PWD/$WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
+softhsm_private_conf "$PWD/$WORK/softhsm2.conf" "$PWD/$WORK/tokens"
 softhsm2-util --init-token --free --label proxy --so-pin 1234 --pin 1234 >/dev/null
 
 echo "=== p11-kit config: exactly one backend behind the proxy ==="

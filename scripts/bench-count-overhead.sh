@@ -923,17 +923,7 @@ fi
 head -c 8192 /dev/zero > "$WORK/unrelated.bin" || die "cannot write the unrelated file"
 
 echo "=== private softhsm token ==="
-export SOFTHSM2_CONF="$WORK/softhsm2.conf"
-rm -rf "$WORK/tokens"
-mkdir -p "$WORK/tokens"
-cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
+softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label bench-count --so-pin 1234 --pin 1234 >/dev/null \
     || die "token init failed"
 

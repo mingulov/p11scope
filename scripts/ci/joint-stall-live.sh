@@ -57,6 +57,8 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 REPO=$(cd "$HERE/../.." && pwd) || exit 2
+# shellcheck source=scripts/lib.sh
+. "$REPO/scripts/lib.sh" || exit 2
 
 usage() {
     sed -n '2,56p' "$0"
@@ -562,14 +564,8 @@ fi
 log "module: $MODULE"
 
 log "setting up SoftHSM token"
-SOFTHSM_DIR=$OUTDIR/softhsm; rm -rf "$SOFTHSM_DIR"; mkdir -p "$SOFTHSM_DIR/tokens" || exit 2
-export SOFTHSM2_CONF=$SOFTHSM_DIR/softhsm2.conf
-cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $SOFTHSM_DIR/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-EOF
+SOFTHSM_DIR=$OUTDIR/softhsm; rm -rf "$SOFTHSM_DIR"; mkdir -p "$SOFTHSM_DIR" || exit 2
+softhsm_private_conf "$SOFTHSM_DIR/softhsm2.conf" "$SOFTHSM_DIR/tokens" || exit 2
 softhsm2-util --init-token --free --label jointstall --so-pin 1234 --pin 1234 >/dev/null \
     || die "softhsm2-util --init-token failed" 2
 

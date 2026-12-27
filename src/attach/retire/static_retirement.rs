@@ -4,6 +4,65 @@
 
 use super::*;
 
+/// What every step of a collected retirement takes from its Session. It
+/// borrows single fields, so that a step can still change the link book.
+struct CollectedStep<'a> {
+    producers: SessionDrainProducers,
+    gate: &'a StopGate,
+    events: &'a events::OwnedDrain,
+    discovery_domain: &'a events::DiscoveryDomain,
+    discovery: &'a events::OwnedDiscoveryDrain,
+    detach: &'a OwnedProducerDetach,
+    worker: &'a CleanupWorker,
+}
+
+impl<'a> CollectedStep<'a> {
+    /// A step is refused for the first part the Session does not retain.
+    fn gather(
+        producers: Option<SessionDrainProducers>,
+        gate: &'a StopGate,
+        events: &'a EventsCursor,
+        discovery_domain: &'a events::DiscoveryDomain,
+        discovery: &'a DiscoveryCursor,
+        detach: &'a Teardown,
+    ) -> Result<Self> {
+        Ok(Self {
+            producers: producers.context("collected retirement has no original producers")?,
+            gate,
+            events: events
+                .get()
+                .context("collected retirement needs retained EVENTS")?,
+            discovery_domain,
+            discovery: discovery
+                .get()
+                .context("collected retirement needs retained DISCOVERY")?,
+            detach: detach.job(),
+            worker: detach
+                .worker()
+                .context("collected retirement needs its prestarted worker")?,
+        })
+    }
+
+    fn owner(&self) -> CollectedFinishQOwner<'_> {
+        CollectedFinishQOwner {
+            gate: self.gate,
+            producers: &self.producers,
+            discovery: self.discovery_domain,
+            detach: self.detach,
+        }
+    }
+
+    fn events_cut(&self) -> Result<events::EventsConsumptionCut> {
+        self.events
+            .consumption_cut()
+            .map_err(|reason| anyhow!("collected EVENTS cut refused: {reason:?}"))
+    }
+
+    fn discovery_positions(&self) -> aya::maps::ring_buf::RingBufPositions {
+        events::discovery_drain_positions(self.discovery)
+    }
+}
+
 impl Session {
     pub(crate) fn prepare_ended_pid_retirement(
         &self,
@@ -120,39 +179,23 @@ impl Session {
                 .with_context(|| format!("program {program} missing before collected retirement"))?
                 .try_into()?;
         }
-        let producers = self
-            .drain_producers()
-            .context("collected retirement has no original producers")?;
-        let events = self
-            .events
-            .get()
-            .context("collected retirement needs retained EVENTS")?;
-        let discovery = self
-            .discovery
-            .get()
-            .context("collected retirement needs retained DISCOVERY")?;
-        let worker = self
-            .detach
-            .worker()
-            .context("collected retirement needs its prestarted worker")?;
+        let step = CollectedStep::gather(
+            self.drain_producers(),
+            &self.stop_gate,
+            &self.events,
+            &self.discovery_domain,
+            &self.discovery,
+            &self.detach,
+        )?;
         self.book.prepare_collected(
-            CollectedFinishQOwner {
-                gate: &self.stop_gate,
-                producers: &producers,
-                discovery: &self.discovery_domain,
-                detach: self.detach.job(),
-            },
+            step.owner(),
             q,
             self.setup.uprobe_scope(),
             input,
             reserver,
-            worker,
-            || {
-                events
-                    .consumption_cut()
-                    .map_err(|reason| anyhow!("collected EVENTS cut refused: {reason:?}"))
-            },
-            || Ok(events::discovery_drain_positions(discovery)),
+            step.worker,
+            || step.events_cut(),
+            || Ok(step.discovery_positions()),
             work,
         )
     }
@@ -166,47 +209,31 @@ impl Session {
         if work == 0 {
             return Ok(RetirementProgress::yielded());
         }
-        let producers = self
-            .drain_producers()
-            .context("collected retirement has no original producers")?;
-        let events = self
-            .events
-            .get()
-            .context("collected retirement needs retained EVENTS")?;
-        let discovery = self
-            .discovery
-            .get()
-            .context("collected retirement needs retained DISCOVERY")?;
-        let worker = self
-            .detach
-            .worker()
-            .context("collected retirement needs its prestarted worker")?;
+        let step = CollectedStep::gather(
+            self.drain_producers(),
+            &self.stop_gate,
+            &self.events,
+            &self.discovery_domain,
+            &self.discovery,
+            &self.detach,
+        )?;
         let keepalive = self
             .counter_banks
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
         let ebpf = &mut self.ebpf;
         self.book.begin_collected(
-            CollectedFinishQOwner {
-                gate: &self.stop_gate,
-                producers: &producers,
-                discovery: &self.discovery_domain,
-                detach: self.detach.job(),
-            },
+            step.owner(),
             q,
             self.setup.uprobe_scope(),
             ticket,
-            worker,
+            step.worker,
             |original| {
                 take_collected_owned_link(ebpf, original)
                     .map(|owned| vec![counter_banks::retain_link(owned, keepalive.as_ref())])
             },
-            || {
-                events
-                    .consumption_cut()
-                    .map_err(|reason| anyhow!("collected EVENTS cut refused: {reason:?}"))
-            },
-            || Ok(events::discovery_drain_positions(discovery)),
+            || step.events_cut(),
+            || Ok(step.discovery_positions()),
             work,
         )
     }
@@ -220,37 +247,21 @@ impl Session {
         if work == 0 {
             return Ok(RetirementProgress::yielded());
         }
-        let producers = self
-            .drain_producers()
-            .context("collected retirement has no original producers")?;
-        let events = self
-            .events
-            .get()
-            .context("collected retirement needs retained EVENTS")?;
-        let discovery = self
-            .discovery
-            .get()
-            .context("collected retirement needs retained DISCOVERY")?;
-        let worker = self
-            .detach
-            .worker()
-            .context("collected retirement needs its prestarted worker")?;
+        let step = CollectedStep::gather(
+            self.drain_producers(),
+            &self.stop_gate,
+            &self.events,
+            &self.discovery_domain,
+            &self.discovery,
+            &self.detach,
+        )?;
         self.book.poll_collected(
-            CollectedFinishQOwner {
-                gate: &self.stop_gate,
-                producers: &producers,
-                discovery: &self.discovery_domain,
-                detach: self.detach.job(),
-            },
+            step.owner(),
             q,
             ticket,
-            worker,
-            || {
-                events
-                    .consumption_cut()
-                    .map_err(|reason| anyhow!("collected EVENTS cut refused: {reason:?}"))
-            },
-            || Ok(events::discovery_drain_positions(discovery)),
+            step.worker,
+            || step.events_cut(),
+            || Ok(step.discovery_positions()),
             work,
         )
     }

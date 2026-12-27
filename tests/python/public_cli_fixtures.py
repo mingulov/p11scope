@@ -125,6 +125,7 @@ def assert_live_deferral_still_folds():
     assert LIVE_DEFERRAL_INTERNAL_REASON in fold, \
         "producer stopped folding the live deferral to the exit row"
 
+
 def disclose(report, *rows, causes=("skipped",), **counts):
     """Turn a report into one that admits lost observation: a PARTIAL verdict
     with these skipped rows, these causes and these evidence counters."""

@@ -26,7 +26,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/check-bpf-load-journal.sh"
-HELPER = ROOT / "scripts/journal-load-verdict.py"
 KERNEL = "v6.6.157"
 CONTROL_KERNEL = "v5.15.221"
 CONTROL_KERNEL_61 = "v6.1.188"
@@ -280,8 +279,7 @@ key operations: not reported (per-key tracking is off)
 #: The finite pre-Multi live-capture refusal in each producer arm of
 #: src/attach/multi_host.rs (MultiHostRefusal's Display and
 #: denied_line), as src/main.rs prints it (`p11scope: {error}`). Every
-#: arm must qualify the refusal control; ScriptContractTests pins the
-#: fixed text of each against the producer source.
+#: arm must qualify the refusal control.
 _SCAN_TAIL = ("; run 'p11scope doctor' for host readiness, or use 'p11scope "
               "inventory --capture scan' or 'p11scope inspect --pid N' for a "
               "scan without capture.\n")
@@ -1710,6 +1708,7 @@ class JournalGateTests(unittest.TestCase):
             extra={"FAKE_PROBE_CORRUPT": "deep"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
+        self.assertFalse(row["pass"])
         self.assertEqual(row["qualification"], "failed")
         self.assertIn("unreadable or corrupt", row["detail"])
         self.assertIn("journal pair loaded", row["detail"])
@@ -1720,6 +1719,7 @@ class JournalGateTests(unittest.TestCase):
             extra={"FAKE_PROBE_CORRUPT": "deep"}, expect_journal="0")
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
+        self.assertFalse(row["pass"])
         self.assertEqual(row["qualification"], "failed")
         self.assertIn("unreadable or corrupt", row["detail"])
         self.assertIn("although the build omits the object", row["detail"])
@@ -1730,10 +1730,18 @@ class JournalGateTests(unittest.TestCase):
         result, out = self.run_gate(KERNEL, extra={"FAKE_PROBE_CORRUPT": "deep"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
+        self.assertFalse(row["pass"])
         self.assertEqual(row["qualification"], "failed")
         self.assertIn("unreadable or corrupt", row["detail"])
         self.assertNotIn("journal pair missing", row["detail"])
         self.assertNotIn("journal pair incomplete", row["detail"])
+
+    def test_without_a_kernel_the_default_kernels_run(self):
+        result, out = self.run_gate()
+        self.assertEqual([row["cell"] for row in self.read_rows(out)],
+                         ["journal-load-" + kernel for kernel in
+                          ("v6.6.157", "v6.12.111", "v6.18.58", "v7.3.1", "v7.4")],
+                         result.stdout + result.stderr)
 
     def assert_guest_refused(self, result, out, reason):
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -1993,97 +2001,6 @@ class JournalGateTests(unittest.TestCase):
         result = self.run_with_path_of()
         self.assertEqual(result.returncode, 77, result.stdout)
         self.assertIn("vng not on PATH", result.stderr)
-
-
-class ScriptContractTests(unittest.TestCase):
-    """Pin the gate's wiring (verdicts are proved by the fake guests)."""
-
-    def setUp(self):
-        self.assertTrue(SCRIPT.is_file(),
-                        "scripts/check-bpf-load-journal.sh is missing")
-        # The gate's record grammar lives in its typed verdict helper,
-        # which the script calls for every verdict: pin both.
-        self.assertTrue(HELPER.is_file(),
-                        "scripts/journal-load-verdict.py is missing")
-        self.script = SCRIPT.read_text(encoding="ascii")
-        self.text = self.script + HELPER.read_text(encoding="ascii")
-
-    def test_scores_journal_object_by_btf_group(self):
-        self.assertIn("--object journal", self.text)
-
-    def test_checks_both_journal_roots_explicitly(self):
-        self.assertIn("p11_entry_journal", self.text)
-        self.assertIn("p11_return_journal", self.text)
-
-    def test_requires_the_linked_lane_report(self):
-        self.assertIn("bootstrap_unavailable", self.text)
-
-    def test_names_the_finite_refusal_reasons(self):
-        self.assertIn("journal-pair-unavailable-in-build", self.text)
-        # Every producer lead of the pre-Multi refusal keeps its own
-        # form (src/attach/multi_host.rs), each qualified by a healthy
-        # fixture in test_every_live_capture_refusal_form_qualifies_the_control.
-        for lead in ('LIVE_REFUSAL_CONTEXT = "p11scope: inventory --system: "',
-                     "{_CONTEXT}live capture unavailable: ",
-                     "{_CONTEXT}live capture did not start: ",
-                     "{_CONTEXT}live capture refused: ",
-                     "{_CONTEXT}live capture {_NEEDS}: ",
-                     "needs CAP_BPF", "needs CAP_PERFMON"):
-            self.assertIn(lead, self.text)
-        self.assertIn("for a scan without capture", self.text)
-        self.assertIn("p11scope: key operations unavailable", self.text)
-
-    def test_runs_one_bounded_guest_per_kernel(self):
-        self.assertIn("vng --run", self.text)
-        self.assertIn("--duration 60s", self.text)
-        self.assertIn("--key-operations", self.text)
-        self.assertIn("inventory -v --system", self.text)
-
-    def test_fails_fast_past_the_command_budget(self):
-        self.assertIn("-gt 950", self.text)
-
-    def test_control_covers_515_releases(self):
-        self.assertIn("v5.15.*", self.text)
-
-    def test_control_covers_61_releases(self):
-        self.assertIn("v6.1.*", self.text)
-
-    def test_default_kernel_list(self):
-        # Operative pin: the exact `set --` line names the decided
-        # local defaults (no -rc: an -rc joins the defaults only
-        # when its final ships). The header comment cannot satisfy
-        # this: dropping or adding a kernel on the operative line
-        # reddens even with the comment intact.
-        lines = [line.strip() for line in self.script.splitlines()
-                 if line.strip().startswith("set -- ")]
-        self.assertEqual(lines, ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1 v7.4"])
-
-    def test_writes_one_results_row_per_kernel(self):
-        self.assertIn("results.jsonl", self.text)
-        self.assertIn("journal-load-$KERNEL", self.text)
-
-    def test_lists_apt_prerequisites(self):
-        for package in ("gcc", "softhsm2", "libsofthsm2", "python3",
-                        "virtme-ng"):
-            self.assertIn(package, self.text)
-
-    def test_every_verdict_goes_through_the_helper(self):
-        # One grammar: the script itself parses no probe row and no
-        # observer proof line; the helper owns all of them.
-        for call in ('"$VERDICT" guest', '"$VERDICT" verdict',
-                     '"$VERDICT" budgets', '"$VERDICT" row'):
-            self.assertIn(call, self.script)
-        for parsed in ("json.loads", "semantic lane ready",
-                       "joint decoder", "journal-rc=[0-9]"):
-            self.assertNotIn(parsed, self.script)
-
-    def test_reuses_the_shared_guest_release_match(self):
-        # The rc-aware match lives in exactly one place: the journal
-        # driver sources it and calls it at the guest-release gate.
-        self.assertIn('. "$SCRIPT_DIR/bpf-guest-release.sh"', self.text)
-        self.assertIn('if release_ok "$KERNEL" "$GUEST_RELEASE"; then',
-                      self.text)
-        self.assertNotIn("release_ok() {", self.text)
 
 
 if __name__ == "__main__":

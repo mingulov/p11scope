@@ -884,10 +884,8 @@ pub fn production_inspect_request_template(
 /// Retains selected entry-header facts directly into the side row
 /// (`get_template_base`, `inspected_header_end`, `slots`,
 /// `get_inspected`). Called by `adapter_attributes_entry` for the Get
-/// family. Retention writes go straight to the side row: the 216-byte
-/// `GetEntryState` never materializes on the BPF entry path (it cannot
-/// fit the 512 B chain), so the seam takes the side row itself. Host
-/// oracles keep using `GetEntryState`; the G05 sim bridges it.
+/// family. Retention writes go straight to the side row, so no second
+/// copy of the headers has to fit the 512 B BPF stack chain.
 ///
 /// Retained slots pack densely; the return path derives their count from
 /// the leading selected-slot prefix. The four entry-list flags occupy

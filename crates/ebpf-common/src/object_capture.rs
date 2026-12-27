@@ -135,61 +135,6 @@ pub mod attr_kind {
     pub const PARAMETER_SET: u8 = 7;
 }
 
-/// One classified attribute cell: finite kind/status plus a classified value.
-/// The value is either an approved scalar/curve code or zero; unknown
-/// selectors leave an all-zero cell. Policy-only: safe for `Debug`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AttrCell {
-    pub kind: u8,
-    pub status: u8,
-    pub value: u16,
-}
-
-impl AttrCell {
-    /// Adapter convenience: exact wire encoding of this classified cell.
-    pub fn to_wire(self) -> ObjectAttributeWire {
-        ObjectAttributeWire {
-            kind: self.kind,
-            status: self.status,
-            value: self.value,
-        }
-    }
-}
-
-/// One eight-cell attribute list: creation-request observations or
-/// GetAttributeValue results. Requested and result lists never mix: creation
-/// inspection yields request lists, Get return yields the result list. Both
-/// mirror template slots: cell `i` describes template slot `i`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AttributeListOutcome {
-    pub cells: [AttrCell; 8],
-    pub inspected: u8,
-    pub flags: u8,
-    pub object_flags: u32,
-}
-
-impl AttributeListOutcome {
-    /// Adapter convenience: exact wire encoding (reserved words zeroed).
-    pub fn to_wire(self) -> ObjectAttributeListWire {
-        let mut cells = [ObjectAttributeWire {
-            kind: 0,
-            status: 0,
-            value: 0,
-        }; 8];
-        let mut i = 0;
-        while i < 8 {
-            cells[i] = self.cells[i].to_wire();
-            i += 1;
-        }
-        ObjectAttributeListWire {
-            cells,
-            inspected: self.inspected,
-            flags: self.flags,
-            reserved: 0,
-        }
-    }
-}
-
 /// Entry-time Derive result-protocol evidence: the accepted finite mechanism
 /// or unavailable. Only the enum is retained, never the raw mechanism word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,29 +240,6 @@ pub struct FindVerdict {
     pub valid: bool,
     pub flags: u8,
     pub result_cell: (u8, u64),
-}
-
-/// One retained GetAttributeValue entry-header slot. Holds raw target words:
-/// deliberately no `Debug`. Only selected (known-selector) slots persist.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub struct GetSlot {
-    pub value_ptr: u64,
-    pub entry_capacity: u64,
-    pub kind: u8,
-    pub slot_index: u8,
-}
-
-/// Retained GetAttributeValue entry state: template base, inspected-header
-/// end and selected header facts. Holds raw target words: no `Debug`.
-/// Creation-template pointers are never retained (see `ObjectStart` docs).
-#[derive(Clone, Copy, Default)]
-pub struct GetEntryState {
-    pub template_base: u64,
-    pub header_end: u64,
-    pub slots: [GetSlot; 8],
-    pub slot_count: u8,
-    pub inspected: u8,
-    pub entry_flags: u8,
 }
 
 /// Get entry verdict: finite copy of the retained counts/flags for asserts.
@@ -664,9 +586,6 @@ pub fn classify_derive_mechanism(
 mod handles;
 pub use handles::*;
 
-mod template;
-pub use template::*;
-
 mod cells;
 pub use cells::*;
 
@@ -785,7 +704,7 @@ where
     let Some(cell) = out.cells.get_mut(j as usize) else {
         return encode_get_slot_result(GetSlotFlow::Continue, 0);
     };
-    // Preserve the reference protocol's first retained slot per index.
+    // Keep the first retained slot per index.
     if cell.kind != 0 {
         return encode_get_slot_result(GetSlotFlow::Continue, 0);
     }

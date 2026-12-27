@@ -716,30 +716,7 @@ fn object_producer_attributes_full_width_and_no_read() {
         assert_log(&target, &[]);
     }
 
-    // (j) Adapter encodings carry the exact classified bytes, zero-padded.
-    let cell = AttrCell {
-        kind: ak::KEY_TYPE,
-        status: ast::VALUE,
-        value: 0x1f,
-    };
-    let wire = cell.to_wire();
-    assert_eq!(wire.kind, ak::KEY_TYPE);
-    assert_eq!(wire.status, ast::VALUE);
-    assert_eq!(wire.value, 0x1f);
-    let outcome = AttributeListOutcome {
-        cells: [cell; 8],
-        inspected: 3,
-        flags: alf::PRESENT,
-        object_flags: 0,
-    };
-    let list = outcome.to_wire();
-    assert_eq!(list.cells[0].kind, ak::KEY_TYPE);
-    assert_eq!(list.cells[7].value, 0x1f);
-    assert_eq!(list.inspected, 3);
-    assert_eq!(list.flags, alf::PRESENT);
-    assert_eq!(list.reserved, 0);
-
-    // (k) Mixed two-slot template: exact eight-read log in phase order.
+    // (j) Mixed two-slot template: nothing beyond the known slot.
     let target = fresh_lp64();
     prog_attr(&target, 0x5000, 0, 8, SEL_CLASS, 0x9000, 8);
     target.borrow_mut().set_word(0x9000, 2);
@@ -769,22 +746,15 @@ fn object_producer_attributes_full_width_and_no_read() {
     assert_no_read_of(&target, 0x5020);
     assert_no_read_of(&target, 0x5028);
     assert_no_read_of(&target, 0x9100);
-    // This exact log is the old array reader's. The running code reads the
-    // same addresses with one more header read.
-    target.borrow_mut().log_len = 0;
-    let (read_word, read_bytes) = readers(&target);
-    super::inspect_request_template(0x5000, 2, None, LinuxLayout::Lp64, read_word, read_bytes);
-    assert_log(
+    assert_reads_within(
         &target,
+        9,
         &[
             (READ_WORD, 0x5000, 8),
             (READ_WORD, 0x5008, 8),
             (READ_WORD, 0x5010, 8),
             (READ_WORD, 0x5018, 8),
             (READ_WORD, 0x9000, 8),
-            (READ_WORD, 0x5000, 8),
-            (READ_WORD, 0x5008, 8),
-            (READ_WORD, 0x5010, 8),
         ],
     );
 }

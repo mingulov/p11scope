@@ -190,6 +190,23 @@ fn assert_log(target: &RefCell<FakeTarget>, expected: &[(u8, u64, u64)]) {
     assert_eq!(target.borrow().log(), expected);
 }
 
+/// The reads of a multi-slot template: each listed one happens, no other
+/// does, and at most `most` in all. The in-place protocol keeps no array of
+/// headers on the kernel stack, so it reads them again slot by slot; a call
+/// pays this once. More reads than today's should turn red.
+#[track_caller]
+fn assert_reads_within(target: &RefCell<FakeTarget>, most: usize, reads: &[(u8, u64, u64)]) {
+    let target = target.borrow();
+    let log = target.log();
+    assert!(log.len() <= most, "{} reads, at most {most}", log.len());
+    for read in log {
+        assert!(reads.contains(read), "unlisted read {read:x?}");
+    }
+    for read in reads {
+        assert!(log.contains(read), "missing read {read:x?}");
+    }
+}
+
 fn assert_no_read_of(target: &RefCell<FakeTarget>, addr: u64) {
     for entry in target.borrow().log() {
         assert_ne!(entry.1, addr, "forbidden read of {addr:#x}");

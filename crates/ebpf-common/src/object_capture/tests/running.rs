@@ -10,6 +10,22 @@ use crate::object_flow::{
 };
 use crate::object_wire::{canonical_object_wire, ObjectStart};
 
+/// One classified cell and one list of eight, comparable and printable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AttrCell {
+    kind: u8,
+    status: u8,
+    value: u16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AttributeListOutcome {
+    cells: [AttrCell; 8],
+    inspected: u8,
+    flags: u8,
+    object_flags: u32,
+}
+
 /// A list as an earlier record would leave it, so every test also proves
 /// that the running code clears what it does not write.
 fn stale_list() -> ObjectAttributeListWire {

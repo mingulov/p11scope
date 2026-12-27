@@ -7,8 +7,7 @@
 use super::*;
 
 /// Scalar in-place request protocol for the BPF path. Header rescans are
-/// bounded by eight slots per pair; each eligible value is read once. The
-/// array-based reference above remains independent for differential tests.
+/// bounded by eight slots per pair; each eligible value is read once.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 pub fn inspect_request_template_into(

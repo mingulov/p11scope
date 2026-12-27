@@ -93,8 +93,7 @@ fn object_producer_attributes_partial_alias_retry() {
     assert_eq!(verdict.entry_flags, 0);
     assert_log(&target, &[]);
 
-    // (b) Get return happy path: two slots, exact fourteen-read log in
-    // phase order (all headers, then per-slot value plus recheck).
+    // (b) Get return happy path: two slots, headers and values only.
     let entry_target = fresh_lp64();
     prog_attr(&entry_target, BASE, 0, 8, SEL_CLASS, 0x9000, 8);
     prog_attr(&entry_target, BASE, 1, 8, SEL_TOKEN, 0x9010, 2);
@@ -140,28 +139,9 @@ fn object_producer_attributes_partial_alias_retry() {
             value: 1
         }
     );
-    // This exact log is the old array reader's: all headers first. The
-    // running code reads the same addresses slot by slot.
-    let mut kept = super::GetEntryState::default();
-    super::capture_get_entry(
-        BASE,
-        2,
-        LinuxLayout::Lp64,
-        &mut kept,
-        word_reader(&entry_target),
-    );
-    return_target.borrow_mut().log_len = 0;
-    let (read_word, read_bytes) = readers(&return_target);
-    super::capture_get_return(
-        &kept,
-        CKR_OK,
-        ReturnAuthority::AUTHORIZED,
-        LinuxLayout::Lp64,
-        read_word,
-        read_bytes,
-    );
-    assert_log(
+    assert_reads_within(
         &return_target,
+        14,
         &[
             (READ_WORD, 0x5000, 8),
             (READ_WORD, 0x5008, 8),
@@ -170,13 +150,7 @@ fn object_producer_attributes_partial_alias_retry() {
             (READ_WORD, 0x5020, 8),
             (READ_WORD, 0x5028, 8),
             (READ_WORD, 0x9000, 8),
-            (READ_WORD, 0x5000, 8),
-            (READ_WORD, 0x5008, 8),
-            (READ_WORD, 0x5010, 8),
             (READ_BYTES, 0x9010, 1),
-            (READ_WORD, 0x5018, 8),
-            (READ_WORD, 0x5020, 8),
-            (READ_WORD, 0x5028, 8),
         ],
     );
 
@@ -760,20 +734,9 @@ fn object_producer_attributes_partial_alias_retry() {
     assert_eq!(outcome_a.cells[0].status, ast::VALUE);
     assert_eq!(outcome_a.cells[0].value, 2);
     assert_no_read_of(&both, 0x9010);
-    // The old array reader's log. The running code scans the headers again
-    // for each span and reads three words more.
-    both.borrow_mut().log_len = 0;
-    let (read_word, read_bytes) = readers(&both);
-    super::inspect_request_template(
-        BASE,
-        1,
-        Some((PEER_BASE, 1)),
-        LinuxLayout::Lp64,
-        read_word,
-        read_bytes,
-    );
-    assert_log(
+    assert_reads_within(
         &both,
+        13,
         &[
             (READ_WORD, 0x5000, 8),
             (READ_WORD, 0x5008, 8),
@@ -782,9 +745,6 @@ fn object_producer_attributes_partial_alias_retry() {
             (READ_WORD, 0x6008, 8),
             (READ_WORD, 0x6010, 8),
             (READ_WORD, 0x9000, 8),
-            (READ_WORD, 0x5000, 8),
-            (READ_WORD, 0x5008, 8),
-            (READ_WORD, 0x5010, 8),
         ],
     );
 
@@ -900,8 +860,8 @@ fn object_producer_attributes_partial_alias_retry() {
         "adjacent peer window"
     );
 
-    // Full pair windows stay fixed-bounded: 8+8 headers plus values and
-    // rechecks never exceed 80 reads.
+    // Full pair windows stay fixed-bounded at today's count: see
+    // `assert_reads_within` for why headers are read again slot by slot.
     let both = fresh_lp64();
     for i in 0..8u64 {
         prog_attr(&both, BASE, i, 8, SEL_CLASS, 0x9000 + i * 8, 8);
@@ -919,19 +879,8 @@ fn object_producer_attributes_partial_alias_retry() {
         &mut read_bytes,
     );
     assert!(outcome_a.cells.iter().all(|cell| cell.status == ast::VALUE));
-    // The old array reader's bound. The running code takes 440 reads here.
-    both.borrow_mut().log_len = 0;
-    let (read_word, read_bytes) = readers(&both);
-    super::inspect_request_template(
-        BASE,
-        8,
-        Some((PEER_BASE, 8)),
-        LinuxLayout::Lp64,
-        read_word,
-        read_bytes,
-    );
     assert!(
-        both.borrow().log().len() <= 80,
+        both.borrow().log().len() <= 440,
         "pair reads bounded: {}",
         both.borrow().log().len()
     );

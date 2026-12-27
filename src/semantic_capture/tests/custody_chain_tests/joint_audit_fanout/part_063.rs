@@ -1,4 +1,3 @@
-
 /// Third twin (receipt guard): a deferred re-offer for a TOUCHED but
 /// RECEIPTED registered key still declines without evicting. The
 /// void-ended feed keeps its Joint receipt, so re-arm retries can
@@ -6,9 +5,6 @@
 /// protects the row. Removing the receipt arm evicts this row.
 #[test]
 fn joint_reoffer_declines_receipted_touched_registered_key() {
-    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
-    use crate::inventory_semantics::RetainedJointBirths;
-
     let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
     let input = scene
         .real
@@ -59,80 +55,10 @@ fn joint_reoffer_declines_receipted_touched_registered_key() {
         .registry_mut()
         .pose_void_ended_feed_for_test(&key, 1);
     coordinator.registry_mut().pose_s1_touched_for_test(&key, 1);
-    // Clamp storage so the association defers with per-key re-offers.
-    scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .clamp_semantic_resource_room_for_test(0);
-    let mut births = RetainedJointBirths::new();
-    let disposition = scene
-        .real
-        .scene
-        .coordinator
-        .decide_joint_births(
-            &ingested,
-            &scene.producers,
-            &mut births,
-            |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
-        )
-        .unwrap();
-    assert_eq!(disposition.installed, 0);
-    assert_eq!(
-        disposition.reoffers.len(),
-        1,
-        "the clamped birth re-offers its key"
-    );
-    let image = disposition.reoffers[0].image;
-    let before = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert!(
-        !before.is_empty(),
-        "the observed key has instances before the re-offer"
-    );
-    let coordinator = &mut scene.real.scene.coordinator;
-    let mut capture = scene.real.h0.0.borrow_mut();
-    assert!(
-        !coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
-        "a receipted registered key is never evicted"
-    );
-    drop(capture);
-    let after = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert_eq!(
-        after, before,
-        "the observation stays exactly as it was: no eviction, no re-mint"
-    );
-    let funnel = scene.real.scene.coordinator.joint_birth_funnel();
-    assert_eq!(
-        (
-            funnel.reoffer_armed,
-            funnel.reoffer_declined,
-            funnel.reoffer_exhausted
-        ),
-        (0, 1, 0),
-        "the declined re-offer counts as declined, beside its final gap"
-    );
-    let finals: Vec<_> = scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .staged_gaps_for_test()
-        .into_iter()
-        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
-        .collect();
-    assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+    assert_clamped_reoffer_declines(
+        &mut scene,
+        &ingested,
+        "a receipted registered key is never evicted",
     );
 }
 
@@ -280,9 +206,6 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
 /// attribution for no recovery.
 #[test]
 fn joint_reoffer_declines_retired_caller_stranded_key() {
-    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
-    use crate::inventory_semantics::RetainedJointBirths;
-
     let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
     let input = scene
         .real
@@ -312,80 +235,10 @@ fn joint_reoffer_declines_retired_caller_stranded_key() {
         .registry_mut()
         .retire_caller(caller, "test retirement".into(), 0);
     scene.real.scene.coordinator.registry_mut().publish();
-    // Clamp storage so the association defers with per-key re-offers.
-    scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .clamp_semantic_resource_room_for_test(0);
-    let mut births = RetainedJointBirths::new();
-    let disposition = scene
-        .real
-        .scene
-        .coordinator
-        .decide_joint_births(
-            &ingested,
-            &scene.producers,
-            &mut births,
-            |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
-        )
-        .unwrap();
-    assert_eq!(disposition.installed, 0);
-    assert_eq!(
-        disposition.reoffers.len(),
-        1,
-        "the clamped birth re-offers its key"
-    );
-    let image = disposition.reoffers[0].image;
-    let before = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert!(
-        !before.is_empty(),
-        "the observed key has instances before the re-offer"
-    );
-    let coordinator = &mut scene.real.scene.coordinator;
-    let mut capture = scene.real.h0.0.borrow_mut();
-    assert!(
-        !coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
-        "a retired caller's row is never evicted: the fresh key inherits the refusal"
-    );
-    drop(capture);
-    let after = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert_eq!(
-        after, before,
-        "the observation stays exactly as it was: no eviction, no re-mint"
-    );
-    let funnel = scene.real.scene.coordinator.joint_birth_funnel();
-    assert_eq!(
-        (
-            funnel.reoffer_armed,
-            funnel.reoffer_declined,
-            funnel.reoffer_exhausted
-        ),
-        (0, 1, 0),
-        "the declined re-offer counts as declined, beside its final gap"
-    );
-    let finals: Vec<_> = scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .staged_gaps_for_test()
-        .into_iter()
-        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
-        .collect();
-    assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+    assert_clamped_reoffer_declines(
+        &mut scene,
+        &ingested,
+        "a retired caller's row is never evicted: the fresh key inherits the refusal",
     );
 }
 
@@ -397,8 +250,6 @@ fn joint_reoffer_declines_retired_caller_stranded_key() {
 #[test]
 fn joint_reoffer_declines_authority_exhausted_stranded_key() {
     use crate::discovery::caller_registry::instance_input::exhausted_domain;
-    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
-    use crate::inventory_semantics::RetainedJointBirths;
 
     let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
     let key = scene
@@ -429,80 +280,10 @@ fn joint_reoffer_declines_authority_exhausted_stranded_key() {
         .registry_mut()
         .note_instance_semantic_loss(exhausted_domain(domain));
     scene.real.scene.coordinator.registry_mut().publish();
-    // Clamp storage so the association defers with per-key re-offers.
-    scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .clamp_semantic_resource_room_for_test(0);
-    let mut births = RetainedJointBirths::new();
-    let disposition = scene
-        .real
-        .scene
-        .coordinator
-        .decide_joint_births(
-            &ingested,
-            &scene.producers,
-            &mut births,
-            |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
-        )
-        .unwrap();
-    assert_eq!(disposition.installed, 0);
-    assert_eq!(
-        disposition.reoffers.len(),
-        1,
-        "the clamped birth re-offers its key"
-    );
-    let image = disposition.reoffers[0].image;
-    let before = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert!(
-        !before.is_empty(),
-        "the observed key has instances before the re-offer"
-    );
-    let coordinator = &mut scene.real.scene.coordinator;
-    let mut capture = scene.real.h0.0.borrow_mut();
-    assert!(
-        !coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
-        "an authority-exhausted row is never evicted: the fresh key inherits the refusal"
-    );
-    drop(capture);
-    let after = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert_eq!(
-        after, before,
-        "the observation stays exactly as it was: no eviction, no re-mint"
-    );
-    let funnel = scene.real.scene.coordinator.joint_birth_funnel();
-    assert_eq!(
-        (
-            funnel.reoffer_armed,
-            funnel.reoffer_declined,
-            funnel.reoffer_exhausted
-        ),
-        (0, 1, 0),
-        "the declined re-offer counts as declined, beside its final gap"
-    );
-    let finals: Vec<_> = scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .staged_gaps_for_test()
-        .into_iter()
-        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
-        .collect();
-    assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+    assert_clamped_reoffer_declines(
+        &mut scene,
+        &ingested,
+        "an authority-exhausted row is never evicted: the fresh key inherits the refusal",
     );
 }
 
@@ -514,8 +295,6 @@ fn joint_reoffer_declines_authority_exhausted_stranded_key() {
 #[test]
 fn joint_reoffer_declines_image_retired_stranded_key() {
     use crate::discovery::caller_registry::instance_input::{Retirement, position, retirement};
-    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
-    use crate::inventory_semantics::RetainedJointBirths;
 
     let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
     let input = scene
@@ -550,80 +329,10 @@ fn joint_reoffer_declines_image_retired_stranded_key() {
             crate::discovery::caller_registry::instance_input::InstanceReason::InstanceRetired,
         ));
     scene.real.scene.coordinator.registry_mut().publish();
-    // Clamp storage so the association defers with per-key re-offers.
-    scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .clamp_semantic_resource_room_for_test(0);
-    let mut births = RetainedJointBirths::new();
-    let disposition = scene
-        .real
-        .scene
-        .coordinator
-        .decide_joint_births(
-            &ingested,
-            &scene.producers,
-            &mut births,
-            |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
-        )
-        .unwrap();
-    assert_eq!(disposition.installed, 0);
-    assert_eq!(
-        disposition.reoffers.len(),
-        1,
-        "the clamped birth re-offers its key"
-    );
-    let image = disposition.reoffers[0].image;
-    let before = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert!(
-        !before.is_empty(),
-        "the observed key has instances before the re-offer"
-    );
-    let coordinator = &mut scene.real.scene.coordinator;
-    let mut capture = scene.real.h0.0.borrow_mut();
-    assert!(
-        !coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
-        "an image-retired row is never evicted: the fresh key inherits the refusal"
-    );
-    drop(capture);
-    let after = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert_eq!(
-        after, before,
-        "the observation stays exactly as it was: no eviction, no re-mint"
-    );
-    let funnel = scene.real.scene.coordinator.joint_birth_funnel();
-    assert_eq!(
-        (
-            funnel.reoffer_armed,
-            funnel.reoffer_declined,
-            funnel.reoffer_exhausted
-        ),
-        (0, 1, 0),
-        "the declined re-offer counts as declined, beside its final gap"
-    );
-    let finals: Vec<_> = scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .staged_gaps_for_test()
-        .into_iter()
-        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
-        .collect();
-    assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+    assert_clamped_reoffer_declines(
+        &mut scene,
+        &ingested,
+        "an image-retired row is never evicted: the fresh key inherits the refusal",
     );
 }
 
@@ -638,8 +347,6 @@ fn joint_reoffer_declines_exact_exhausted_stranded_key() {
     use crate::discovery::caller_registry::instance_input::{
         InstanceReason, Scope, loss, position,
     };
-    use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
-    use crate::inventory_semantics::RetainedJointBirths;
 
     let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
     let input = scene
@@ -674,80 +381,10 @@ fn joint_reoffer_declines_exact_exhausted_stranded_key() {
             InstanceReason::AuthorityExhausted,
         ));
     scene.real.scene.coordinator.registry_mut().publish();
-    // Clamp storage so the association defers with per-key re-offers.
-    scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .clamp_semantic_resource_room_for_test(0);
-    let mut births = RetainedJointBirths::new();
-    let disposition = scene
-        .real
-        .scene
-        .coordinator
-        .decide_joint_births(
-            &ingested,
-            &scene.producers,
-            &mut births,
-            |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
-        )
-        .unwrap();
-    assert_eq!(disposition.installed, 0);
-    assert_eq!(
-        disposition.reoffers.len(),
-        1,
-        "the clamped birth re-offers its key"
-    );
-    let image = disposition.reoffers[0].image;
-    let before = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert!(
-        !before.is_empty(),
-        "the observed key has instances before the re-offer"
-    );
-    let coordinator = &mut scene.real.scene.coordinator;
-    let mut capture = scene.real.h0.0.borrow_mut();
-    assert!(
-        !coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
-        "an authority-exhausted row is never evicted: the fresh key inherits the refusal"
-    );
-    drop(capture);
-    let after = scene.real.h0.0.borrow().capture.router().current_instances(
-        scene.real.lane.domain(),
-        image,
-        disposition.reoffers[0].file,
-    );
-    assert_eq!(
-        after, before,
-        "the observation stays exactly as it was: no eviction, no re-mint"
-    );
-    let funnel = scene.real.scene.coordinator.joint_birth_funnel();
-    assert_eq!(
-        (
-            funnel.reoffer_armed,
-            funnel.reoffer_declined,
-            funnel.reoffer_exhausted
-        ),
-        (0, 1, 0),
-        "the declined re-offer counts as declined, beside its final gap"
-    );
-    let finals: Vec<_> = scene
-        .real
-        .scene
-        .coordinator
-        .registry()
-        .staged_gaps_for_test()
-        .into_iter()
-        .filter(|gap| gap.subject == JOINT_BIRTH_UNAVAILABLE_SUBJECT)
-        .collect();
-    assert_eq!(
-        finals.len(),
-        1,
-        "the original refusal lands final exactly once"
+    assert_clamped_reoffer_declines(
+        &mut scene,
+        &ingested,
+        "an authority-exhausted row is never evicted: the fresh key inherits the refusal",
     );
 }
 

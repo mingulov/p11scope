@@ -1,4 +1,3 @@
-
 /// A birth batch that meets foreign producers drops its offers at the
 /// named foreign gate instead of vanishing: the refusal names
 /// ForeignCapture and the funnel counts every birth-bearing receipt.
@@ -617,22 +616,18 @@ fn joint_birth_funnel_counts_cooled_withheld_births() {
     );
 }
 
-/// A deferred re-offer for an untouched or receipted registered key
-/// never evicts: the observation stays, no cooldown arms, the
-/// original refusal lands final with a declined count, and nothing
-/// re-mints. Evicting would orphan the key's feed (its reseedable
-/// segment, receipt and cooldown) while the fresh instance inherits
-/// the same structural refusal — the post-void strand. The key waits
-/// on its own re-arm retries instead.
-#[test]
-fn joint_reoffer_declines_registered_key_without_evicting() {
+/// The shared end of the decline cells: a clamped store defers the
+/// prepared birth to a per-key re-offer, which must decline. It leaves the
+/// observed instances as they were, counts the decline and lands the
+/// original refusal final once.
+fn assert_clamped_reoffer_declines(
+    scene: &mut JointScene,
+    ingested: &IngestedRaw,
+    never_evicted: &str,
+) {
     use crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT;
     use crate::inventory_semantics::RetainedJointBirths;
 
-    let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
-    // Apply the staged registration first (unclamped): the key is now
-    // registered when the clamped birth below re-offers it.
-    scene.real.scene.coordinator.registry_mut().publish();
     // Clamp storage so the association defers with per-key re-offers.
     scene
         .real
@@ -646,7 +641,7 @@ fn joint_reoffer_declines_registered_key_without_evicting() {
         .scene
         .coordinator
         .decide_joint_births(
-            &ingested,
+            ingested,
             &scene.producers,
             &mut births,
             |_, _, _, _, _, _| panic!("a clamped batch decides before any consume"),
@@ -672,7 +667,7 @@ fn joint_reoffer_declines_registered_key_without_evicting() {
     let mut capture = scene.real.h0.0.borrow_mut();
     assert!(
         !coordinator.execute_birth_reoffer(&mut capture.capture, &disposition.reoffers[0]),
-        "an untouched or receipted registered key is never evicted"
+        "{never_evicted}"
     );
     drop(capture);
     let after = scene.real.h0.0.borrow().capture.router().current_instances(
@@ -707,6 +702,26 @@ fn joint_reoffer_declines_registered_key_without_evicting() {
         finals.len(),
         1,
         "the original refusal lands final exactly once"
+    );
+}
+
+/// A deferred re-offer for an untouched or receipted registered key
+/// never evicts: the observation stays, no cooldown arms, the
+/// original refusal lands final with a declined count, and nothing
+/// re-mints. Evicting would orphan the key's feed (its reseedable
+/// segment, receipt and cooldown) while the fresh instance inherits
+/// the same structural refusal — the post-void strand. The key waits
+/// on its own re-arm retries instead.
+#[test]
+fn joint_reoffer_declines_registered_key_without_evicting() {
+    let (mut scene, ingested, _attached, _grant) = prepared_birth_originals(1, false, false);
+    // Apply the staged registration first (unclamped): the key is now
+    // registered when the clamped birth below re-offers it.
+    scene.real.scene.coordinator.registry_mut().publish();
+    assert_clamped_reoffer_declines(
+        &mut scene,
+        &ingested,
+        "an untouched or receipted registered key is never evicted",
     );
 }
 

@@ -105,3 +105,94 @@ fn programs_that_wait_at_the_end_have_their_key_too() {
     let keys = scene.keys_of_all(&programs);
     assert_eq!(keys, vec![vec![3]; PROGRAMS], "{:#?}", scene.rows());
 }
+
+/// Some of the programs restart their library while the collection waits for
+/// the scans of the others: before, during and after their own scan.
+#[test]
+fn programs_that_restart_while_others_are_scanned_have_both_keys() {
+    let restarting = [1, 6, 10];
+    for steps in [0, 1, 2] {
+        let mut scene = SigningScene::settled_for_restarts(1);
+        let programs = scene.programs_start_together(3);
+        if steps > 0 {
+            scene.machine.reach_phase("AwaitH0");
+            scene.machine.service(steps).unwrap();
+        }
+        for at in restarting {
+            let pid = programs[at].id();
+            scene.restart(pid, 0);
+            scene.sign_once(pid, 0);
+            scene.sign_once(pid, 0);
+        }
+        scene.sign(1);
+        scene.publish();
+        scene.drain();
+        for (at, mut keys) in scene.keys_of_all(&programs).into_iter().enumerate() {
+            keys.sort_unstable();
+            let wanted: &[u64] = if restarting.contains(&at) {
+                &[2, 3]
+            } else {
+                &[3]
+            };
+            assert_eq!(keys, wanted, "{steps} {at}");
+        }
+    }
+}
+
+/// One program cannot be read for a moment. It has no key names from then on,
+/// but its signatures stay counted and the reason is told.
+#[test]
+fn a_program_that_could_not_be_read_once_stays_counted() {
+    let mut scene = SigningScene::settled(1);
+    let programs = scene.programs_start_together(3);
+    scene.machine.reach_phase("AwaitH0");
+    let fail = |scene: &mut SigningScene, cookie: Option<u64>| {
+        let h0 = &scene.machine.scene.real.h0.0;
+        h0.borrow_mut().io.script.fail_cookie = cookie;
+    };
+    fail(&mut scene, Some(FIRST_COOKIE + 6));
+    scene.machine.reach_phase("Preparing");
+    fail(&mut scene, None);
+    for _ in 0..4 {
+        scene.all_sign_once(&programs);
+        scene.sign(1);
+        scene.publish();
+        scene.drain();
+        scene.machine.scene.real.scene.coordinator.pass_for_test();
+    }
+    let registry = scene.machine.scene.real.scene.coordinator.registry();
+    let unknown = registry.keyuse_for_test().unknown_counters().iter();
+    let unknown: u64 = unknown.map(|c| c.completed).sum();
+    let rows = scene.rows();
+    assert_eq!(unknown, 7, "its signatures stay counted: {rows:#?}");
+    assert!(
+        rows.iter().any(|row| row.contains("CallsBeforeStart")),
+        "{rows:#?}"
+    );
+}
+
+/// Programs that use several libraries start together. One step binds four
+/// pairs of program and library, so it does not reach every program.
+#[test]
+fn programs_with_several_libraries_start_together() {
+    for libraries in [2, 3] {
+        let mut scene = SigningScene::settled(libraries);
+        let programs = scene.programs_start_together(0);
+        for program in &programs {
+            for library in 0..libraries {
+                if library != 0 {
+                    scene.one_call(program.id(), library, "C_CreateObject");
+                }
+                scene.sign_once(program.id(), library);
+            }
+        }
+        scene.sign(1);
+        scene.publish();
+        scene.drain();
+        for program in &programs {
+            let keys = scene.keys_by_library(program.id());
+            let wanted = vec![vec![1]; libraries as usize];
+            assert_eq!(keys, wanted, "{:#?}", scene.rows());
+        }
+    }
+}

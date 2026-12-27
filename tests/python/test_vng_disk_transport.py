@@ -189,8 +189,9 @@ class GuestLeaveTests(unittest.TestCase):
     # (b) the four bpf-kernels guest commands, expanded from the driver source
     def bpf_execs(self, outdir, observer, probe, kernel, leave_line=True):
         src = (ROOT / "scripts/check-bpf-load-kernels.sh").read_text()
-        q = re.search(r"^q\(\) \{\n.*?^\}\n", src, re.M | re.S).group(0)
-        stage = re.search(r'^STAGE=".*"$', src, re.M).group(0)
+        shared = (ROOT / "scripts/bpf-guest-env.sh").read_text()
+        q = re.search(r"^q\(\) \{\n.*?^\}\n", shared, re.M | re.S).group(0)
+        stage = re.search(r'^STAGE=".*"$', shared, re.M).group(0)
         leave = re.findall(r'^\s*GUEST_LEAVE="; \$VNG_DISK_GUEST_LEAVE"$', src, re.M)
         self.assertEqual(len(leave), 1)
         enter = re.findall(r"^\s*GUEST_ENTER=\$VNG_DISK_GUEST_ENTER$", src, re.M)

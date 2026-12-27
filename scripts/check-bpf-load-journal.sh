@@ -241,11 +241,6 @@ else
     echo "# budgets: none (gate is loaded + stats + 25% headroom)"
 fi
 
-# Single-quote a path for the guest shell.
-q() {
-    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
-}
-
 # One results.jsonl row. $1=cell $2=pass(1/0) $3=qualification $4=detail.
 emit_row() {
     python3 -I "$VERDICT" row "$1" "$2" "$3" "$4" >>"$OUTDIR/results.jsonl"
@@ -275,62 +270,9 @@ if ! cc -O1 -Wall -Wextra -Werror -o "$STAGED_WORKLOAD" "$WORKLOAD_SRC" -ldl -lp
     echo "# error: cannot compile the guest workload" >&2
     exit 2
 fi
-# Only this invocation owns the image. Sequential fresh guests reuse it
-# after checked unmount/detach; product temp I/O never inherits host /tmp/9p.
-(umask 077; set -C; : > "$WORK_IMAGE"; truncate -s 536870912 "$WORK_IMAGE")
-mkfs.ext4 -q -F "$WORK_IMAGE"
-(
-    umask 077
-    set -C
-    {
-        printf 'BPF_VNG_CACHE=%s\nBPF_GUEST_IMAGE=%s\n' "$(q "$VNG_CACHE")" "$(q "$WORK_IMAGE")"
-        cat <<'GUEST_ENV_EOF'
-umask 022
-BPF_GUEST_LOOP=
-BPF_GUEST_MOUNTED=0
-BPF_GUEST_TMP=
-BPF_GUEST_TMP_OWNED=0
-bpf_guest_cleanup() {
-    BPF_GUEST_RC=$?
-    trap - 0
-    cd / || BPF_GUEST_RC=1
-    if [ "$BPF_GUEST_TMP_OWNED" = 1 ]; then
-        rm -rf --one-file-system -- "$BPF_GUEST_TMP" || BPF_GUEST_RC=1
-    fi
-    if [ "$BPF_GUEST_MOUNTED" = 1 ]; then
-        umount /var/tmp || BPF_GUEST_RC=1
-    fi
-    if [ -n "$BPF_GUEST_LOOP" ]; then
-        losetup -d "$BPF_GUEST_LOOP" || BPF_GUEST_RC=1
-    fi
-    exit "$BPF_GUEST_RC"
-}
-trap bpf_guest_cleanup 0
-[ "$(id -u)" = 0 ] || return 1
-K=$(uname -r)
-if [ ! -r "/boot/config-$K" ]; then
-    C=$(ls "$BPF_VNG_CACHE"/*/amd64/boot/config-"$K" 2>/dev/null | head -n 1)
-    [ -n "$C" ] || { echo "no-kernel-config-for-$K"; return 1; }
-    mount -t tmpfs -o mode=755 guestboot /boot && cp "$C" /boot/ || { echo "stage-boot-failed-$K"; return 1; }
-    echo "staged-boot-config-$K"
-else
-    echo "boot-config-present-$K"
-fi
-BPF_GUEST_LOOP=$(losetup -f --show "$BPF_GUEST_IMAGE") || return 1
-case "$BPF_GUEST_LOOP" in /dev/loop[0-9]*) ;; *) BPF_GUEST_LOOP=; return 1;; esac
-mount -t ext4 -o nodev,nosuid "$BPF_GUEST_LOOP" /var/tmp || return 1
-BPF_GUEST_MOUNTED=1
-BPF_GUEST_TMP=$(mktemp -d /var/tmp/p11scope-bpf.XXXXXX) || return 1
-case "$BPF_GUEST_TMP" in /var/tmp/*) ;; *) return 1;; esac
-[ "$(stat -c '%u:%a' "$BPF_GUEST_TMP")" = 0:700 ] || return 1
-BPF_GUEST_TMP_OWNED=1
-TMPDIR=$BPF_GUEST_TMP
-export TMPDIR
-BPF_GUEST_READY=1
-echo "guest-work-ready=ext4 uid-mode=0:700 TMPDIR=$TMPDIR"
-GUEST_ENV_EOF
-    } > "$GUEST_ENV"
-)
+[ -f "$SCRIPT_DIR/bpf-guest-env.sh" ] || { echo "guest work area not found: $SCRIPT_DIR/bpf-guest-env.sh" >&2; exit 2; }
+# shellcheck source=scripts/bpf-guest-env.sh
+. "$SCRIPT_DIR/bpf-guest-env.sh"
 # One journal leg inside the guest: a guest-local token, a background
 # loop of short PKCS#11 info workloads, then the bounded linked
 # inventory under the probe. All guest-local I/O stays on the work
@@ -408,9 +350,6 @@ exit "$RC"
 GUEST_LEG_EOF
 chmod 755 "$GUEST_LEG"
 : > "$OUTDIR/results.jsonl"
-# A short sourced helper fits virtme's kernel command line. Reset readiness
-# before sourcing: a missing, bad or failed setup never runs the observer.
-STAGE="{ BPF_GUEST_READY=0; . $(q "$GUEST_ENV") && [ x\$BPF_GUEST_READY = x1 ]; } || exit 2"
 
 # $1=detail: a kernel whose gate could not run (guest, staging or
 # command-line failure, never a product verdict).

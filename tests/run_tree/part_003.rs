@@ -783,8 +783,35 @@ fn privileged_run_tree_children_show_mechanisms_and_sessions() {
         let evidence = &profile["evidence"];
         let hashes: u64 = want.iter().map(|(hashes, _)| hashes).sum();
         let sessions: u64 = want.iter().map(|(_, sessions)| sessions).sum();
-        // One row, for the one mechanism used; a hash is two calls.
         let rows = profile["mechanisms"].as_array().expect("mechanisms");
+        // First: every counted call is there with its mechanism and session,
+        // however many calls were counted.
+        let counted = |name: &str| -> u64 {
+            let functions = profile["functions"].as_array().expect("functions");
+            let of_name = functions.iter().filter(|row| row["names"][0] == name);
+            of_name.map(|row| row["calls"].as_u64().expect("calls")).sum()
+        };
+        let named: u64 = rows
+            .iter()
+            .map(|row| row["calls"].as_u64().expect("calls"))
+            .sum();
+        let digests = counted("C_DigestInit") + counted("C_Digest");
+        assert_eq!(
+            (named, profile["sessions"]["opened"].as_u64()),
+            (digests, Some(counted("C_OpenSession"))),
+            "{case}: counted calls are without their mechanism or session: {profile}"
+        );
+        // Then: no child is missing from the counts. That is another fault
+        // than the one above: a child that maps the provider between its
+        // release and the removal of its stop is not stopped again, and it
+        // can end before the hooks are in place.
+        assert_eq!(
+            (digests, counted("C_OpenSession")),
+            (2 * hashes, sessions),
+            "{case}: the calls of a child are missing from the counts: it was not stopped at \
+             the provider (known open fault of the child stop, not of the details): {evidence}"
+        );
+        // One row, for the one mechanism used; a hash is two calls.
         assert_eq!(rows.len(), 1, "{case}: {rows:?}");
         assert_eq!(rows[0]["name"], "CKM_SHA256", "{case}: {rows:?}");
         assert_eq!(rows[0]["calls"], 2 * hashes, "{case}: {rows:?}");

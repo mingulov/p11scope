@@ -427,14 +427,15 @@ fn a_stop_in_any_loading_step_attaches_nothing() -> anyhow::Result<()> {
 fn stop_signals_do_not_break_a_program_load_off() -> anyhow::Result<()> {
     let _signal_guard = crate::run::ActualSignalTestGuard::hold();
     let stop = crate::run::install_stop_flag()?;
-    // SAFETY: names this thread, which outlives the scope below.
-    let loader = unsafe { libc::pthread_self() };
+    // SAFETY: names this thread, which outlives the scope below. Carried as a
+    // number: the raw `pthread_t` is a pointer on musl and not `Send`.
+    let loader = unsafe { libc::pthread_self() } as usize;
     let done = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             while !done.load(Ordering::SeqCst) {
                 // SAFETY: see above; the handler is installed.
-                unsafe { libc::pthread_kill(loader, libc::SIGTERM) };
+                unsafe { libc::pthread_kill(loader as libc::pthread_t, libc::SIGTERM) };
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });

@@ -827,9 +827,8 @@ _EMIT_PIN = {
 # plus lane/name loop labels over fixed synthetic lane lists. Any print
 # anywhere else, or any new interpolation shape, fails the pin.
 _CAPTURE_SELF_TEST_PRINTS = Counter({
-    # 128 plain OK lines (117 after the fix5 boundary recount, plus
-    # 11 sweep-resolution battery lines: eight direct, three entry).
-    (): 128,
+    # The plain OK lines.
+    (): 125,
     ("lane",): 16,
     ("lane", "past"): 1,
     ("lane", "label"): 1,

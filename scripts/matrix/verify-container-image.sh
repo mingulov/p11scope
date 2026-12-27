@@ -297,6 +297,8 @@ cat "$OUT/observer-version.txt"
 docker info --format '{{json .}}' >"$OUT/docker-info.json"
 
 echo "=== token, harness and workload image ==="
+# OUT is the caller's folder: an old token directory there is not ours to remove.
+[ ! -e "$OUT/tokens" ] || { echo "$OUT/tokens exists: use a new OUT folder" >&2; exit 2; }
 softhsm_private_conf "$OUT/softhsm2.conf" "$OUT/tokens"
 chmod 700 "$OUT/tokens"
 SOFTHSM2_CONF="$SOFTHSM2_CONF" softhsm2-util --init-token --free --label container-cell \

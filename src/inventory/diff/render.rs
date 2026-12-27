@@ -16,12 +16,8 @@ fn optional_number(value: Option<u64>) -> String {
     value.map_or_else(|| "unknown".to_owned(), |number| number.to_string())
 }
 
-/// Concise summary: the comparison counts, the top changed
-/// applications, and the fixed coverage caveats — without the per-record
-/// flood. Detail stays in [`render_text`] under `-v`; JSON keeps
-/// everything.
-pub(super) fn render_concise(report: &DiffReport, out: &mut dyn Write) -> io::Result<()> {
-    let mut human = Human(out);
+/// The head of both renderings: what was compared and how much changed.
+fn render_summary(human: &mut Human, report: &DiffReport) -> io::Result<()> {
     let summary = &report.summary;
     human.line(
         0,
@@ -61,14 +57,29 @@ pub(super) fn render_concise(report: &DiffReport, out: &mut dyn Write) -> io::Re
             plural(summary.unresolved_observations)
         ),
     )?;
-    if report.application_changes.is_empty()
+    Ok(())
+}
+
+const NO_DIFFERENCES: &str = "No differences in the compared inventory observations";
+
+fn unchanged(report: &DiffReport) -> bool {
+    report.application_changes.is_empty()
         && report.module_path_changes.is_empty()
         && report
             .module_contents
             .iter()
             .all(|row| row.changes.is_empty())
-    {
-        human.line(0, "No differences in the compared inventory observations")?;
+}
+
+/// Concise summary: the comparison counts, the top changed
+/// applications, and the fixed coverage caveats — without the per-record
+/// flood. Detail stays in [`render_text`] under `-v`; JSON keeps
+/// everything.
+pub(super) fn render_concise(report: &DiffReport, out: &mut dyn Write) -> io::Result<()> {
+    let mut human = Human(out);
+    render_summary(&mut human, report)?;
+    if unchanged(report) {
+        human.line(0, NO_DIFFERENCES)?;
     } else {
         const SHOWN: usize = 5;
         human.blank()?;
@@ -178,53 +189,9 @@ fn render_plain_limitations(human: &mut Human, limitations: &[String]) -> io::Re
 /// output: labels, physical descriptions and separate observations do.
 pub(super) fn render_text(report: &DiffReport, out: &mut dyn Write) -> io::Result<()> {
     let mut human = Human(out);
-    let summary = &report.summary;
-    human.line(
-        0,
-        &format!(
-            "Inventory comparison: {} application group{} changed",
-            summary.application_groups_changed,
-            plural(summary.application_groups_changed)
-        ),
-    )?;
-    human.line(
-        2,
-        &format!(
-            "{} application group{} compared; {} common module content{}",
-            summary.application_groups_compared,
-            plural(summary.application_groups_compared),
-            summary.content_both,
-            plural(summary.content_both)
-        ),
-    )?;
-    human.line(
-        2,
-        &format!(
-            "{} new module content{} observed; {} content{} not observed after",
-            summary.content_after_only,
-            plural(summary.content_after_only),
-            summary.content_before_only,
-            plural(summary.content_before_only)
-        ),
-    )?;
-    human.line(
-        2,
-        &format!(
-            "{} module path{} changed; {} unresolved observation{}",
-            summary.module_paths_changed,
-            plural(summary.module_paths_changed),
-            summary.unresolved_observations,
-            plural(summary.unresolved_observations)
-        ),
-    )?;
-    if report.application_changes.is_empty()
-        && report.module_path_changes.is_empty()
-        && report
-            .module_contents
-            .iter()
-            .all(|row| row.changes.is_empty())
-    {
-        human.line(0, "No differences in the compared inventory observations")?;
+    render_summary(&mut human, report)?;
+    if unchanged(report) {
+        human.line(0, NO_DIFFERENCES)?;
     }
     let mut previous_path = None;
     for row in &report.application_changes {

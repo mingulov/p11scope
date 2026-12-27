@@ -749,21 +749,6 @@ def _verify_nightly_provenance(payload: Path, nightly: dict) -> None:
         raise OfflineDependencyError("payload nightly sysroot lock mismatch")
 
 
-def _recipe_value(root: Path, manifest: dict, preparer, nightly: dict, shared: dict | None,
-                  payload_digest: str) -> dict:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "workspaces": _external_identities(root, manifest),
-        "preparation": {
-            "sources_manifest_sha256": _sha256_file(root / "third-party/sources.json"),
-            "package_recipes": _package_recipes(root, manifest, preparer),
-        },
-        "nightly": nightly,
-        "shared_git": shared,
-        "payload_tree_sha256": payload_digest,
-    }
-
-
 def _validate_recipe(value: object, manifest: dict, preparer, root: Path) -> dict:
     top = {"schema_version", "workspaces", "preparation", "nightly", "shared_git",
            "payload_tree_sha256"}

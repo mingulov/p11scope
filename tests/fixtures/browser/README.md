@@ -24,8 +24,6 @@ end to end beside independent TLS-layer ground truth.
   strategies and bounded timeouts.
 - `oracle.py` — report assertions: schema pin, module identity by SHA-256,
   per-function minimum counts, zero event loss, earned verdicts.
-- `suite-test_browser_cells.py` — source of the `tests/python` suite; see
-  "Registration" below. It is NOT a live suite file in this directory.
 - `register-suite.patch` — wiring patch (NOT applied): adds the suite plus
   its `run-python-suites.py` entry. The controller applies it at
   integration; this worktree never registers the suite itself.
@@ -200,7 +198,7 @@ export P11SCOPE_BIN=/path/to/candidate/p11scope
 python3 - <<'EOF'
 import sys
 sys.path.insert(0, "tests/fixtures/browser")
-# ... see suite-test_browser_cells.py for the per-cell composition ...
+# ... see tests/python/test_browser_cells.py for the per-cell composition ...
 EOF
 ```
 

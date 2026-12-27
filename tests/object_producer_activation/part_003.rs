@@ -580,3 +580,60 @@ fn program_six_field_template(
         .borrow_mut()
         .set_bytes(values + 0x70, &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23]);
 }
+
+/// The values `program_six_field_template` places, as reads.
+fn six_field_values(values: u64, w: u64) -> Vec<(u8, u64, u64)> {
+    let word = adapter::READ_WORD;
+    let bytes = adapter::READ_BYTES;
+    [
+        (word, 0x00, w),
+        (word, 0x10, w),
+        (bytes, 0x20, 1),
+        (word, 0x30, w),
+        (word, 0x40, w),
+        (bytes, 0x50, 10),
+        (bytes, 0x60, 7),
+        (bytes, 0x70, 7),
+    ]
+    .map(|(kind, offset, len)| (kind, values + offset, len))
+    .to_vec()
+}
+
+/// An inspected list from its leading cells: `(kind, status, value)`.
+fn inspected_list(
+    cells: &[(u8, u8, u16)],
+) -> p11scope_ebpf_common::object_wire::ObjectAttributeListWire {
+    use p11scope_ebpf_common::object_capture::attr_list_flag;
+    use p11scope_ebpf_common::object_wire::{ObjectAttributeListWire, ObjectAttributeWire};
+    let mut list = ObjectAttributeListWire {
+        inspected: cells.len() as u8,
+        flags: attr_list_flag::PRESENT,
+        ..Default::default()
+    };
+    for (cell, &(kind, status, value)) in list.cells.iter_mut().zip(cells) {
+        *cell = ObjectAttributeWire {
+            kind,
+            status,
+            value,
+        };
+    }
+    list
+}
+
+/// The list `program_six_field_template` must give: finite codes only.
+fn six_field_list() -> p11scope_ebpf_common::object_wire::ObjectAttributeListWire {
+    use p11scope_ebpf_common::object_capture::{attr_kind, attr_status};
+    inspected_list(
+        &[
+            (attr_kind::CLASS, 3),
+            (attr_kind::KEY_TYPE, 0x1f),
+            (attr_kind::TOKEN, 1),
+            (attr_kind::VALUE_LEN, 32),
+            (attr_kind::MODULUS_BITS, 2048),
+            (attr_kind::EC_PARAMS, 1),
+            (attr_kind::EC_PARAMS, 2),
+            (attr_kind::EC_PARAMS, 3),
+        ]
+        .map(|(kind, value)| (kind, attr_status::VALUE, value)),
+    )
+}

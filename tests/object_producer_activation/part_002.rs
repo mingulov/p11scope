@@ -515,18 +515,26 @@ fn continuity_of(
     }
 }
 
-/// Every production attribute read must be a read the oracle also
-/// performs: the production path may read less (nothing, while E4 is
-/// unwired) but never more. Guards a wired E4 against over-reading.
-fn assert_reads_subset(
-    prod: &std::cell::RefCell<adapter::FakeTarget>,
-    oracle: &std::cell::RefCell<adapter::FakeTarget>,
+
+/// The running code may read the headers of the named templates and the
+/// named values, each with that exact size, and nothing else.
+fn assert_reads_within(
+    target: &std::cell::RefCell<adapter::FakeTarget>,
+    w: u64,
+    templates: &[(u64, u64)],
+    values: &[(u8, u64, u64)],
     what: &str,
 ) {
-    for entry in prod.borrow().log().iter() {
+    for &(kind, addr, len) in target.borrow().log() {
+        let header = kind == adapter::READ_WORD
+            && len == w
+            && templates.iter().any(|&(base, slots)| {
+                (base..base + slots * 3 * w).contains(&addr) && (addr - base) % w == 0
+            });
         assert!(
-            oracle.borrow().log().contains(entry),
-            "{what}: production read {entry:?} is outside the oracle set"
+            header || values.contains(&(kind, addr, len)),
+            "{what}: read {addr:#x} of {len} bytes is outside the allowed set"
         );
     }
+
 }

@@ -12,7 +12,7 @@ fn object_attributes_refuse_before_unsafe_read() {
     use p11scope_ebpf_common::ARG_NONE;
     use p11scope_ebpf_common::LinuxLayout;
     use p11scope_ebpf_common::object_capture::{
-        DeriveEntry, attr_kind, attr_status, authorize_entry_templates, inspect_request_template,
+        DeriveEntry, attr_kind, attr_status, authorize_entry_templates,
     };
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
     let set_fn: u32 = pkcs11_module::FUNCTION_NAMES
@@ -42,42 +42,9 @@ fn object_attributes_refuse_before_unsafe_read() {
             ("excluded CKA_ID", 0x0102u64),
             ("full-width contamination", contamination),
         ] {
-            let oracle_target = std::cell::RefCell::new(adapter::FakeTarget::new(w));
-            program_attr_slot(&oracle_target, 0x40000, 0, w, selector, 0x50000, w);
-            oracle_target.borrow_mut().set_word(0x50000, 0x5ec4e7);
+            // Silent cell: present and inspected, nothing classified.
             let slot = 0x40000;
-            let (reader, bytes) = adapter::readers(&oracle_target);
-            let expected = inspect_request_template(0x40000, 1, None, layout, reader, bytes);
-            assert_eq!(
-                (
-                    expected.cells[0].kind,
-                    expected.cells[0].status,
-                    expected.cells[0].value
-                ),
-                (0, 0, 0),
-                "{layout:?} {name} leaves an all-zero cell"
-            );
-            assert_eq!(
-                oracle_target.borrow().reads_of(slot + w),
-                0,
-                "{layout:?} {name} reads no pointer field"
-            );
-            assert_eq!(
-                oracle_target.borrow().reads_of(slot + 2 * w),
-                0,
-                "{layout:?} {name} reads no length field"
-            );
-            assert_eq!(
-                oracle_target.borrow().reads_of(0x50000),
-                0,
-                "{layout:?} {name} reads no secret value"
-            );
-            // The PRODUCTION entry adapter runs on the identically
-            // programmed target: its stored cells must agree with the
-            // silent oracle (and keep agreeing once E4 wires it), while
-            // the stored list and the emitted wire must carry the
-            // inspected refusal (PRESENT with silent cells), not the
-            // UNINSPECTED marking.
+            let expected = inspected_list(&[(0, 0, 0)]);
             let prod_target = std::cell::RefCell::new(adapter::FakeTarget::new(w));
             program_attr_slot(&prod_target, 0x40000, 0, w, selector, 0x50000, w);
             prod_target.borrow_mut().set_word(0x50000, 0x5ec4e7);
@@ -88,38 +55,34 @@ fn object_attributes_refuse_before_unsafe_read() {
                 [(0x40000, 1), (0, 0)],
                 [2, 3, ARG_NONE, ARG_NONE],
             );
-            assert_reads_subset(
+            // Only the selector: no pointer, length or secret value.
+            assert_reads_within(
                 &prod_target,
-                &oracle_target,
+                w,
+                &[],
+                &[(adapter::READ_WORD, slot, w)],
                 &format!("{layout:?} {name} inspection"),
             );
             assert!(
-                prod_side.requested[0].cells == expected.to_wire().cells,
+                prod_side.requested[0].cells == expected.cells,
                 "{layout:?} {name}: the production path stays silent"
             );
             assert!(
-                prod_side.requested[0] == expected.to_wire(),
+                prod_side.requested[0] == expected,
                 "{layout:?} {name}: production entry stores the inspected refusal"
             );
             assert!(
-                prod_tail.requested[0] == expected.to_wire(),
+                prod_tail.requested[0] == expected,
                 "{layout:?} {name}: production tail emits the inspected refusal"
             );
         }
         // A rejected cell carries finite status while its usable
         // disjoint neighbor survives as VALUE. The production path must
-        // match the oracle on both.
-        let oracle_target = std::cell::RefCell::new(adapter::FakeTarget::new(w));
-        program_attr_slot(&oracle_target, 0x40000, 0, w, 0x0001, 0x50000, 2);
-        oracle_target.borrow_mut().set_bytes(0x50000, &[1, 0]);
-        program_attr_slot(&oracle_target, 0x40000, 1, w, 0x0000, 0x50010, w);
-        oracle_target.borrow_mut().set_word(0x50010, 4);
-        let (reader, bytes) = adapter::readers(&oracle_target);
-        let expected = inspect_request_template(0x40000, 2, None, layout, reader, bytes);
-        assert_eq!(expected.cells[0].kind, attr_kind::TOKEN);
-        assert_eq!(expected.cells[0].status, attr_status::INVALID_LENGTH);
-        assert_eq!(expected.cells[1].status, attr_status::VALUE);
-        assert_eq!(expected.cells[1].value, 4);
+        // give both.
+        let expected = inspected_list(&[
+            (attr_kind::TOKEN, attr_status::INVALID_LENGTH, 0),
+            (attr_kind::CLASS, attr_status::VALUE, 4),
+        ]);
         let prod_target = std::cell::RefCell::new(adapter::FakeTarget::new(w));
         program_attr_slot(&prod_target, 0x40000, 0, w, 0x0001, 0x50000, 2);
         prod_target.borrow_mut().set_bytes(0x50000, &[1, 0]);
@@ -132,21 +95,23 @@ fn object_attributes_refuse_before_unsafe_read() {
             [(0x40000, 2), (0, 0)],
             [2, 3, ARG_NONE, ARG_NONE],
         );
-        assert_reads_subset(
+        assert_reads_within(
             &prod_target,
-            &oracle_target,
+            w,
+            &[(0x40000, 2)],
+            &[(adapter::READ_WORD, 0x50010, w)],
             &format!("{layout:?} neighbor inspection"),
         );
         assert!(
-            prod_side.requested[0].cells[1] == expected.cells[1].to_wire(),
+            prod_side.requested[0].cells[1] == expected.cells[1],
             "{layout:?} the production path must keep the usable neighbor"
         );
         assert!(
-            prod_side.requested[0].cells[0] == expected.cells[0].to_wire(),
+            prod_side.requested[0].cells[0] == expected.cells[0],
             "{layout:?} the production path must carry the finite rejection"
         );
         assert!(
-            prod_tail.requested[0] == expected.to_wire(),
+            prod_tail.requested[0] == expected,
             "{layout:?} production tail emits neighbor and rejection"
         );
         // SetAttributeValue is an invalidation/control call: zero

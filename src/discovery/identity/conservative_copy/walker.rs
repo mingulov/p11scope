@@ -161,145 +161,57 @@ impl EntryCopy {
     }
 }
 
+/// One pinned entry whose file share is still to be released. The rest of
+/// the entry is plain memory and is dropped when this is made.
 pub(super) struct EntryReclaim {
     pub(super) id: PinnedObjectId,
-    pub(super) raw: String,
-    pub(super) path: String,
-    pub(super) digest: String,
-    pub(super) build: Option<String>,
-    pub(super) file: Option<TableHandle>,
-    pub(super) exports: Option<Arc<[(String, u64)]>>,
-    pub(super) field: u8,
-    pub(super) drained: usize,
+    pub(super) file: TableHandle,
 }
 
 impl EntryReclaim {
     pub(super) fn new(id: PinnedObjectId, entry: Entry) -> Self {
         Self {
             id,
-            raw: entry.raw.path,
-            path: entry.path,
-            digest: entry.sha256,
-            build: entry.build_id,
-            file: Some(entry.file),
-            exports: Some(entry.exports),
-            field: 0,
-            drained: 0,
+            file: entry.file,
         }
     }
 
-    pub(super) fn advance(&mut self, source: Option<&PinnedObjects>) -> Result<bool, GraphRefusal> {
-        match self.field {
-            0 => drop(std::mem::take(&mut self.raw)),
-            1 => drop(std::mem::take(&mut self.path)),
-            2 => drop(std::mem::take(&mut self.digest)),
-            3 => drop(self.build.take()),
-            4 => {
-                let file = self.file.as_ref().ok_or(GraphRefusal::Identity)?;
-                if !source
-                    .and_then(|pins| pins.by_id.get(&self.id))
-                    .is_some_and(|held| held.file.ptr_eq(file))
-                {
-                    // Pure reclamation cannot close the last descriptor.
-                    // An inode, independently opened FD, or reference count
-                    // does not prove a LIVE owner of this exact File share.
-                    return Err(GraphRefusal::Identity);
-                }
-                drop(self.file.take());
-            }
-            5 => {
-                let Some(exports) = self.exports.as_mut() else {
-                    return Ok(true);
-                };
-                if source
-                    .and_then(|pins| pins.by_id.get(&self.id))
-                    .is_some_and(|held| Arc::ptr_eq(&held.exports, exports))
-                {
-                    // A borrowed LIVE actual alias proves this release
-                    // cannot run the final payload/slice destructor.
-                    drop(self.exports.take());
-                } else {
-                    let slice = Arc::get_mut(exports).ok_or(GraphRefusal::Identity)?;
-                    if self.drained < slice.len() {
-                        drop(std::mem::take(&mut slice[self.drained].0));
-                        self.drained += 1;
-                        return Ok(false);
-                    }
-                    // No callback, exposed Arc/element, or alias-creating
-                    // operation between this exclusive recheck and transfer.
-                    let slice = Arc::get_mut(exports).ok_or(GraphRefusal::Identity)?;
-                    if self.drained != slice.len() {
-                        return Err(GraphRefusal::Identity);
-                    }
-                    let exports = self.exports.take().ok_or(GraphRefusal::Identity)?;
-                    // SAFETY: each String payload was mem::take+freed once;
-                    // the remaining Strings have zero capacity and are valid.
-                    // drained==len and get_mut just proved no other strong
-                    // or Weak reference. Same allocation and slice metadata
-                    // are consumed once, with no intervening observer.
-                    unsafe {
-                        deallocate_drained_unique_arc(exports);
-                    }
-                }
-            }
-            _ => return Ok(true),
-        }
-        self.field += 1;
-        Ok(false)
+    fn live_alias(&self, source: Option<&PinnedObjects>) -> bool {
+        source
+            .and_then(|pins| pins.by_id.get(&self.id))
+            .is_some_and(|held| held.file.ptr_eq(&self.file))
     }
 
-    /// Installed-mode step: every field behaves as `advance` except the
-    /// file share, which moves into the handoff when no live alias holds
-    /// this exact share, and the exports share, which drops our clone
-    /// when a Session-held clone proves our drop cannot be last. A full
-    /// handoff refuses with the pool's own storage refusal; the file share
-    /// is never dropped here.
-    pub(super) fn advance_installed(
-        &mut self,
+    /// Ok means this share may be dropped. Pure reclamation cannot close the
+    /// last descriptor, and an inode, an independently opened descriptor or
+    /// a reference count does not prove a live owner of this exact share.
+    pub(super) fn release(&self, source: Option<&PinnedObjects>) -> Result<(), GraphRefusal> {
+        if self.live_alias(source) {
+            Ok(())
+        } else {
+            Err(GraphRefusal::Identity)
+        }
+    }
+
+    /// Installed mode: a share no live alias holds moves into the handoff
+    /// for the closing thread. A full handoff refuses with the pool's own
+    /// storage refusal; the share is never the last one dropped here.
+    pub(super) fn release_installed(
+        &self,
         source: Option<&PinnedObjects>,
         handoff: &mut RetiredFileHandoff,
         reserve: &SemanticResourceReserver,
-    ) -> Result<bool, GraphRefusal> {
-        if self.field != 4 && self.field != 5 {
-            return self.advance(source);
+    ) -> Result<(), GraphRefusal> {
+        if self.live_alias(source) {
+            return Ok(());
         }
-        if self.field == 5 {
-            if let Some(exports) = self.exports.as_ref() {
-                let live_alias = source
-                    .and_then(|pins| pins.by_id.get(&self.id))
-                    .is_some_and(|held| Arc::ptr_eq(&held.exports, exports));
-                if !live_alias && Arc::strong_count(exports) > 1 {
-                    // A Session-held clone (Singles retains the entry
-                    // through its terminal detach) proves our drop cannot
-                    // be the last one. Release our share as one leaf
-                    // instead of forgetting the graph. Even a race could
-                    // only free one slice bounded by standard names.
-                    drop(self.exports.take());
-                    self.field += 1;
-                    return Ok(false);
-                }
-            }
-            return self.advance(source);
-        }
-        let file = self.file.as_ref().ok_or(GraphRefusal::Identity)?;
-        if source
-            .and_then(|pins| pins.by_id.get(&self.id))
-            .is_some_and(|held| held.file.ptr_eq(file))
-        {
-            drop(self.file.take());
-        } else {
-            let file = self.file.as_ref().ok_or(GraphRefusal::Identity)?;
-            handoff.push(file.arc()).map_err(|()| {
-                reserve
-                    .reserve(usize::MAX)
-                    .err()
-                    .map(GraphRefusal::Storage)
-                    .unwrap_or(GraphRefusal::Identity)
-            })?;
-            drop(self.file.take());
-        }
-        self.field += 1;
-        Ok(false)
+        handoff.push(self.file.arc()).map_err(|()| {
+            reserve
+                .reserve(usize::MAX)
+                .err()
+                .map(GraphRefusal::Storage)
+                .unwrap_or(GraphRefusal::Identity)
+        })
     }
 }
 

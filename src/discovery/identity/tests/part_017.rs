@@ -758,7 +758,7 @@
         // There is now no borrowed or separately retained share of this real
         // File. Reclamation may free copied text, but it cannot close the FD.
         for _ in 0..4096 {
-            if cursor.retained_reclaim_file_for_test(id) == Some((4, Some(actual_fd))) {
+            if cursor.retained_reclaim_file_for_test(id) == Some(actual_fd) {
                 break;
             }
             assert_ne!(
@@ -767,7 +767,7 @@
             );
         }
         let before = cursor.retained_reclaim_file_for_test(id);
-        assert_eq!(before, Some((4, Some(actual_fd))));
+        assert_eq!(before, Some(actual_fd));
         let held = pool.snapshot().charged_bytes;
         assert!(held > baseline);
         assert_eq!(
@@ -791,91 +791,4 @@
         assert!(cursor.pinned().is_none());
         // The paid cursor is intentionally still retained here. Eventual final
         // File handoff/abandonment belongs to the later Engine/native port.
-    }
-
-    #[test]
-    fn conservative_copy_cursor_reclaims_unique_nested_and_guarded_shared_arc() {
-        use crate::semantics_edge::resources::SemanticResourcePool;
-        let (_dir, mut source, _) = conservative_cursor_fixture();
-        let id = *source.by_id.keys().next().unwrap();
-        source.by_id.get_mut(&id).unwrap().exports = Arc::from(vec![
-            ("controlled-first-label".repeat(8), 1),
-            ("controlled-second-label".repeat(16), 2),
-            ("controlled-third-label".repeat(32), 3),
-        ]);
-        let pool = SemanticResourcePool::default();
-        let reserve = pool.reserver();
-        // Only this entry's unique export backing is under test. Other real
-        // entries are conservatively rejected before copying, so their final
-        // File owners are not an unrelated pending handoff in this control.
-        let rejected = source
-            .by_id
-            .iter()
-            .filter_map(|(other, entry)| (*other != id).then_some(entry.raw.key))
-            .collect();
-        let selection = conservative_selection(&pool, BTreeSet::new(), rejected);
-        let baseline = pool.snapshot().charged_bytes;
-        let mut cursor = PinnedConservativeCursor::new();
-        finish_conservative_copy(&source, &mut cursor, &selection, &reserve);
-        assert_eq!(cursor.pinned().unwrap().by_id.len(), 1);
-        let alias = source.exports_for(id);
-        // Settle our File share under the borrowed LIVE actual source, then
-        // stop BEFORE touching its exports. No final FD close is delegated to
-        // the pure helper when the source goes away below.
-        for _ in 0..4096 {
-            let step = cursor
-                .reclaim(Some(&source), &selection, &reserve, 1)
-                .unwrap();
-            assert_ne!(step, GraphStep::Ready);
-            if cursor.retained_reclaim_file_for_test(id) == Some((5, None)) {
-                break;
-            }
-        }
-        assert_eq!(cursor.retained_reclaim_file_for_test(id), Some((5, None)));
-        assert_eq!(cursor.retained_exports_for_test(id).unwrap().len(), 3);
-        drop(source);
-        let held = pool.snapshot().charged_bytes;
-        let mut shared_refusal = false;
-        for _ in 0..4096 {
-            match cursor.reclaim(None, &selection, &reserve, 1) {
-                Err(GraphRefusal::Identity) => {
-                    shared_refusal = true;
-                    break;
-                }
-                Ok(step) => assert_ne!(step, GraphStep::Ready),
-                Err(other) => panic!("unexpected reclamation refusal: {other:?}"),
-            }
-        }
-        assert!(
-            shared_refusal,
-            "an unknown shared last-drop race retains actual paid ownership"
-        );
-        assert!(pool.snapshot().charged_bytes > baseline);
-        assert!(pool.snapshot().charged_bytes <= held);
-        assert_eq!(alias.iter().filter(|(text, _)| !text.is_empty()).count(), 3);
-        let weak = Arc::downgrade(&alias);
-        drop(alias);
-        assert!(matches!(
-            cursor.reclaim(None, &selection, &reserve, 1),
-            Err(GraphRefusal::Identity)
-        ));
-        assert!(pool.snapshot().charged_bytes > baseline);
-        drop(weak);
-        let mut prior = 3usize;
-        for _ in 0..4096 {
-            let step = cursor.reclaim(None, &selection, &reserve, 1).unwrap();
-            let left = cursor.retained_exports_for_test(id).map_or(0, |exports| {
-                exports.iter().filter(|(text, _)| !text.is_empty()).count()
-            });
-            assert!(
-                prior.saturating_sub(left) <= 1,
-                "one credit cannot destroy the complete nested array"
-            );
-            prior = left;
-            if step == GraphStep::Ready {
-                break;
-            }
-        }
-        assert_eq!(prior, 0);
-        assert_eq!(pool.snapshot().charged_bytes, baseline);
     }

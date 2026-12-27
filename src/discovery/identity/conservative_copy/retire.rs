@@ -134,34 +134,3 @@ impl PinnedObjects {
         Ok(GraphStep::Advanced)
     }
 }
-
-/// Deallocates the SAME unique slice allocation without an O(N) typed Drop
-/// loop. Only the drained `(String,u64)` path above and resource-free test
-/// probes may call this. No ManuallyDrop value is stored or exposed.
-///
-/// # Safety
-/// Caller must immediately establish actual exclusive Arc::get_mut/noWeak,
-/// drain ALL owned element resources (leaving valid bits), and transfer the
-/// original Arc without callback/observer/alias exposure. This function
-/// reconstructs exactly once with identical allocation, len, and Global.
-pub(in crate::discovery::identity) unsafe fn deallocate_drained_unique_arc<T>(original: Arc<[T]>) {
-    use std::mem::ManuallyDrop;
-    // ManuallyDrop<T> has identical layout AND bit validity to T:
-    // https://doc.rust-lang.org/std/mem/struct.ManuallyDrop.html
-    // Arc::from_raw permits equal-size/alignment retyping of the original
-    // Global allocation; slice pointer cast retains the exact length:
-    // https://doc.rust-lang.org/std/sync/struct.Arc.html#method.from_raw
-    let raw = Arc::into_raw(original);
-    let raw = raw as *const [ManuallyDrop<T>];
-    // SAFETY: caller's unique original, same size/alignment/metadata/Global,
-    // valid elements, resources already individually disposed, one recovery.
-    drop(unsafe { Arc::from_raw(raw) });
-}
-
-const _: () = {
-    use std::mem::{ManuallyDrop, align_of, needs_drop, size_of};
-    assert!(needs_drop::<(String, u64)>());
-    assert!(!needs_drop::<ManuallyDrop<(String, u64)>>());
-    assert!(size_of::<(String, u64)>() == size_of::<ManuallyDrop<(String, u64)>>());
-    assert!(align_of::<(String, u64)>() == align_of::<ManuallyDrop<(String, u64)>>());
-};

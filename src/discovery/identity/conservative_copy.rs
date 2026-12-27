@@ -20,26 +20,9 @@ impl PinnedConservativeCursor {
     pub(super) fn retained_reclaim_file_for_test(
         &self,
         id: PinnedObjectId,
-    ) -> Option<(u8, Option<std::os::fd::RawFd>)> {
+    ) -> Option<std::os::fd::RawFd> {
         let entry = self.reclaim_entry.as_ref().filter(|entry| entry.id == id)?;
-        Some((
-            entry.field,
-            entry.file.as_ref().map(|file| file.as_raw_fd()),
-        ))
-    }
-
-    #[cfg(test)]
-    pub(super) fn retained_exports_for_test(&self, id: PinnedObjectId) -> Option<&[(String, u64)]> {
-        if let Some(entry) = &self.reclaim_entry
-            && entry.id == id
-        {
-            return entry.exports.as_deref();
-        }
-        self.output
-            .as_ref()?
-            .by_id
-            .get(&id)
-            .map(|entry| entry.exports.as_ref())
+        Some(entry.file.as_raw_fd())
     }
 
     #[cfg(test)]
@@ -84,32 +67,16 @@ mod lifecycle_tests {
             .unwrap()
             .1;
         wrong.by_id.get_mut(&id).unwrap().file = different.file.clone();
-        let mut entry = EntryReclaim::new(id, original.clone());
-        for _ in 0..4 {
-            assert!(!entry.advance(None).unwrap());
-        }
-        assert_eq!(
-            entry.field, 4,
-            "actual leaf progress reached the file share"
-        );
+        let entry = EntryReclaim::new(id, original.clone());
         for borrowed in [None, Some(&independent), Some(&wrong)] {
             assert!(matches!(
-                entry.advance(borrowed),
+                entry.release(borrowed),
                 Err(GraphRefusal::Identity)
             ));
-            assert_eq!(entry.field, 4);
-            assert!(
-                entry
-                    .file
-                    .as_ref()
-                    .is_some_and(|file| file.as_raw_fd() == actual_fd)
-            );
-            // SAFETY: F_GETFD observes this actual owned descriptor only.
-            assert!(unsafe { libc::fcntl(actual_fd, libc::F_GETFD) } >= 0);
+            assert_eq!(entry.file.as_raw_fd(), actual_fd);
         }
-        assert!(!entry.advance(Some(&source)).unwrap());
-        assert_eq!(entry.field, 5);
-        assert!(entry.file.is_none());
+        entry.release(Some(&source)).unwrap();
+        drop(entry);
         // The borrowed SAME Arc remains live after releasing our share.
         assert!(unsafe { libc::fcntl(actual_fd, libc::F_GETFD) } >= 0);
     }

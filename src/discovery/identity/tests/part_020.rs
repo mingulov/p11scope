@@ -731,7 +731,7 @@
         assert_eq!(cursor.installed_state_for_test(), (true, true));
         assert_eq!(
             cursor.retained_reclaim_file_for_test(id),
-            Some((4, Some(fd)))
+            Some(fd)
         );
         drop(canonical);
         drop(backing);

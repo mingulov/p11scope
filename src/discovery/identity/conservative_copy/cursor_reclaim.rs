@@ -359,14 +359,13 @@ impl PinnedConservativeCursor {
         handoff: Option<&mut RetiredFileHandoff>,
         reserve: &SemanticResourceReserver,
     ) -> Result<(), GraphRefusal> {
-        if let Some(entry) = &mut self.reclaim_entry {
-            let done = match handoff {
-                Some(handoff) => entry.advance_installed(source, handoff, reserve)?,
-                None => entry.advance(source)?,
-            };
-            if done {
-                self.reclaim_entry = None;
+        if let Some(entry) = &self.reclaim_entry {
+            // A refusal keeps the entry for the next try.
+            match handoff {
+                Some(handoff) => entry.release_installed(source, handoff, reserve)?,
+                None => entry.release(source)?,
             }
+            self.reclaim_entry = None;
             return Ok(());
         }
         if let Some(copy) = self.entry.take() {

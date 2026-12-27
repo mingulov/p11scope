@@ -219,67 +219,6 @@
             drop(backing);
             drop(handoff);
         }
-        // An unknown Weak still refuses; dropping it lets the exclusive drain
-        // finish.
-        {
-            let (_dir, mut source, _) = conservative_cursor_fixture();
-            let pool = SemanticResourcePool::default();
-            let reserve = pool.reserver();
-            let selection = conservative_selection(
-                &pool,
-                BTreeSet::from([ProcessViewId::for_test(2), ProcessViewId::for_test(3)]),
-                BTreeSet::new(),
-            );
-            let id_r1 = source
-                .by_id
-                .iter()
-                .find(|(_, entry)| entry.path.contains("provider-1"))
-                .map(|(id, _)| *id)
-                .unwrap();
-            source.by_id.get_mut(&id_r1).unwrap().exports =
-                Arc::from(vec![("weak-guarded-export".repeat(8), 1)]);
-            let mut cursor = PinnedConservativeCursor::new();
-            finish_conservative_copy(&source, &mut cursor, &selection, &reserve);
-            let count = cursor.retired_entry_count().unwrap();
-            let mut handoff = RetiredFileHandoff::reserve(count, &reserve).unwrap();
-            let mut canonical = source;
-            let backing = cursor.install_ready(&mut canonical).unwrap();
-            let weak = Arc::downgrade(
-                &cursor
-                    .installed_output_for_test()
-                    .unwrap()
-                    .by_id
-                    .get(&id_r1)
-                    .unwrap()
-                    .exports,
-            );
-            let refused = drive_pins_installed_reclaim(
-                &mut cursor,
-                &canonical,
-                &selection,
-                &mut handoff,
-                &reserve,
-            );
-            assert!(matches!(refused, Err(GraphRefusal::Identity)));
-            assert_eq!(handoff.len_for_test(), 1);
-            assert!(weak.upgrade().is_some(), "refused exports keep their data");
-            drop(weak);
-            let outcome = drive_pins_installed_reclaim(
-                &mut cursor,
-                &canonical,
-                &selection,
-                &mut handoff,
-                &reserve,
-            );
-            assert!(
-                outcome.is_ok(),
-                "drain finishes after Weak drops: {outcome:?}"
-            );
-            assert_eq!(handoff.len_for_test(), 2);
-            drop(canonical);
-            drop(backing);
-            drop(handoff);
-        }
     }
 
     #[test]

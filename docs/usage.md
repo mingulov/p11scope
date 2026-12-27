@@ -3377,9 +3377,11 @@ the deep-scan cap (`--max-scan-pids`) defaults per scope: 1024 processes per
 pass for `inventory --system` and for `profile`/`trace` captures, counting
 user processes only (kernel threads never count toward it and stay in the
 "processes in scope" total); `inventory --cgroup` pins at most 128 members
-per transaction and deep-scans 32 of them by default, a request above 128
-is held to 128, and when the cgroup has more members than one transaction
-pins the pass names that limit as a gap. Planning has 2,112 attach slots. Every bounded omission forces `PARTIAL`;
+per pass and deep-scans 32 of them by default; the next pass goes on with
+the others. A request above 128 is held to 128, and the pass then names that
+limit as a gap when the cgroup has more members. Without such a request a
+larger cgroup reads `cgroup membership collection incomplete`, and
+`--key-operations` shows no keys for it. Planning has 2,112 attach slots. Every bounded omission forces `PARTIAL`;
 no retry renews a budget. On hosts where the per-CPU STATS table would exceed
 `max(64 MiB, 1% of RAM)`, the ceiling sizes down at load instead (never below
 512 slots); the capture then names the sized ceiling once on stderr and in

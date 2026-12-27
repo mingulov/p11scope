@@ -4426,20 +4426,16 @@ a silent drop.
 
 ## Scopes (cgroup and pod)
 
-### `inventory --cgroup` does not exist (DR-03)
+### `inventory --cgroup --key-operations` shows no keys for more than 128 programs (DR-03)
 
-- What the user sees: `inventory` accepts only `--pid | --system`;
-  `--cgroup` is refused with a usage error. BPF and activation already
-  accept `Scope::Cgroup`, and `profile`/`trace`/`doctor` already take
-  `--cgroup`, but inventory has no cgroup collect, membership-churn
-  handling, or per-pass cost bound.
+- What the user sees: one pass of `inventory --cgroup` pins at most 128
+  processes of the group. Key tracking begins only when a pass has seen the
+  whole group, so in a larger group it does not begin, or ends when the group
+  grows past 128. Calls are still counted.
 - Kernels/conditions: all.
-- Disclosure: CLI usage error before any capture.
-- Counting comes from `profile`/`trace --cgroup`; module-filtered
-  inventory from `inventory --system` with `--module`; pod-scoped capture
-  from the k8s entry script's `--pod-uid` (which runs a `--cgroup`
-  capture).
-- Planned: v0.3.0 (Task 6 tail with DR-04, before C3; fallback C4).
+- Disclosure: the report says that key tracking is unavailable
+  (`bootstrap_unavailable`), without the size of the group.
+- Workaround: `--pid` for one program, or `--system`.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)
 

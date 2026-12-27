@@ -640,8 +640,10 @@ def coordinator_case(pid, directory, case):
     if kind in ('immediate_exit', 'immediate_bad_exit'):
         config.observer_args = [sys.executable, '-c',
             f"import signal,time,sys; signal.signal(signal.SIGCONT,lambda *_: sys.exit({0 if kind == 'immediate_exit' else 7})); "
-            "print('p11scope: capturing: 208 probe(s) attached; stop with Ctrl-C',flush=True); "
-            "print('fixture - privacy=aggregate-only',flush=True); time.sleep(10)"]
+            # The coordinator may stop it right after the capturing line, so
+            # that line comes last.
+            "print('fixture - privacy=aggregate-only',flush=True); "
+            "print('p11scope: capturing: 208 probe(s) attached; stop with Ctrl-C',flush=True); time.sleep(10)"]
     if kind == 'missing_privacy':
         # Attach-complete without any privacy frame: readiness must succeed on
         # the capturing line, the capture must run to a clean exit, and only

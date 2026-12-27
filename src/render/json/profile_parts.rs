@@ -68,6 +68,7 @@ pub(in crate::render) fn profile_mechanisms_out(
                                 dev: found.dev,
                                 ino: found.ino,
                                 sha256: found.sha256.clone(),
+                                layer: found.layer,
                             },
                             calls: cell.calls,
                             errors: cell.errors,

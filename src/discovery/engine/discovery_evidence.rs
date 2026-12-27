@@ -203,6 +203,12 @@ pub(super) fn discovery_evidence(
                 None
             })?;
             let pre_copy_up = pinned.summary(m.object).is_some_and(|pin| pin.pre_copy_up);
+            let layer = if pre_copy_up {
+                Some(render::ModuleLayer::PreCopyUp)
+            } else {
+                let is_copy = pinned.is_changed_copy(m.object);
+                is_copy.then_some(render::ModuleLayer::ChangedCopy)
+            };
             Some(render::DiscoveredModule {
                 mapped_at_start: false,
                 replaced: false,
@@ -214,7 +220,7 @@ pub(super) fn discovery_evidence(
                 sha256: identity.sha256,
                 path: m.path.clone(),
                 build_id: identity.build_id,
-                layer: pre_copy_up.then_some(render::ModuleLayer::PreCopyUp),
+                layer,
                 objects,
                 sources: m.source.split('+').collect(),
                 corroborated: m.corroborated,

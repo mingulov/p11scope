@@ -152,6 +152,9 @@ impl InAContainer {
         let active = plan.slots.iter().filter(|slot| plan.is_active(slot.index));
         let hooked: BTreeSet<_> = active.map(|slot| slot.object).collect();
         assert_eq!(hooked.len(), 2);
+        let pins = self.engine.publish.pinned();
+        let is_copy: Vec<_> = hooked.iter().map(|id| pins.is_changed_copy(*id)).collect();
+        assert_eq!(is_copy, [false, true], "the report tells the two apart");
         assert!(!self.engine.member_stops_held());
         let stats = self.engine.member_stop_stats_for_test();
         assert_eq!(self.engine.member_stop_coverage().1, 0, "{stats:?}");

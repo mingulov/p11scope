@@ -464,6 +464,26 @@ fn module_layer_serializes_only_on_pre_copy_up_rows() {
     let value = serde_json::to_value(&marked).unwrap();
     assert_eq!(value["layer"], "pre_copy_up", "{value}");
 }
+/// A container changed the time of a library: two files with one path, number
+/// and digest. The counts of each can be told apart in the document.
+#[test]
+fn function_counts_name_the_changed_copy() {
+    let before = discovered_fixture();
+    let mut copy = discovered_fixture();
+    copy.id = ModuleId(before.id.0 + 1);
+    copy.layer = Some(ModuleLayer::ChangedCopy);
+    let mut calls = [
+        report("C_Sign", 65, 0, false),
+        report("C_Sign", 26, 0, false),
+    ];
+    calls[0].module = Some(before.id);
+    calls[1].module = Some(copy.id);
+    let rows = functions_out(&calls, &[before, copy], false);
+    let rows = serde_json::to_value(&rows).unwrap();
+    assert_eq!(rows[0]["module"].get("layer"), None, "{rows}");
+    assert_eq!(rows[1]["module"]["layer"], "changed_copy", "{rows}");
+    assert_eq!(rows[0]["module"]["ino"], rows[1]["module"]["ino"]);
+}
 /// Under `-v`, function rows attributed to the lower file's module
 /// carry "(file before copy-up)" so two rows sharing one merge path
 /// stay distinguishable; concise shows the same counts unmarked.

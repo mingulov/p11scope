@@ -546,6 +546,20 @@ impl PinnedObjects {
         self.by_id.get(&id).and_then(Entry::kernel_file)
     }
 
+    /// Whether the object is the copy that a container made of an object known
+    /// before. The file from before cannot be opened by its path any more, so
+    /// the copy is always the later one.
+    pub(crate) fn is_changed_copy(&self, id: PinnedObjectId) -> bool {
+        self.by_id.get(&id).is_some_and(|copy| {
+            let mut before = self.by_id.range(..id).map(|(_, entry)| entry);
+            before.any(|it| {
+                it.fd_dev == copy.fd_dev
+                    && it.pin.parts().0 == copy.pin.parts().0
+                    && it.is_told_apart_from(copy)
+            })
+        })
+    }
+
     /// The pins whose files show the numbers of `file`, with whether each can be
     /// that file. More than one file has them after a change in a container.
     fn shown_like(&self, file: FileId) -> impl Iterator<Item = bool> {

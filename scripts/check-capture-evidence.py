@@ -2238,6 +2238,7 @@ _MODULE_REF_FRAGMENT = {
         "dev": _DEV_PAIR_FRAGMENT,
         "ino": _U64_FRAGMENT,
         "sha256": {"type": ["string", "null"]},
+        "layer": {"enum": ["pre_copy_up", "changed_copy"]},
     },
 }
 # Plain JSON integer (bool-excluded by the engine): the pre-fix5 "int"

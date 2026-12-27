@@ -725,7 +725,7 @@ pub struct UnobservedWindow {
     pub reason: UnobservedReason,
 }
 
-/// Which side of a witness-proven copy-up pair a module row describes.
+/// Which of two files with the same path and numbers a module row describes.
 /// Absent (`None`) is the ordinary case: the row describes the mapped
 /// file itself. Finite vocabulary, serialized snake_case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -735,6 +735,9 @@ pub enum ModuleLayer {
     /// key, the lower file's own digest, and the stale-mapping calls.
     /// JSON `"layer": "pre_copy_up"`.
     PreCopyUp,
+    /// The copy that a container made when it changed the file; the row without
+    /// a layer beside it is the file from before.
+    ChangedCopy,
 }
 
 /// One endpoint's first attach (`evidence.discovery[].first_attach_points`):
@@ -801,8 +804,8 @@ pub struct DiscoveredModule {
     pub sha256: Option<String>,
     pub path: String,
     pub build_id: Option<String>,
-    /// `Some` only for the witness-proven pre-copy-up lower file's row;
-    /// absent on the wire for every ordinary module.
+    /// Tells two files with the same path and numbers apart; absent on the
+    /// wire for every ordinary module.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layer: Option<ModuleLayer>,
     /// Every object this module's **planned slots** attach into — a forwarded

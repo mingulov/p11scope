@@ -48,6 +48,10 @@ pub(super) struct ModuleRef {
     pub(super) dev: (u64, u64),
     pub(super) ino: u64,
     pub(super) sha256: Option<String>,
+    /// The file from before a change in a container and its copy differ in
+    /// nothing else here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) layer: Option<ModuleLayer>,
 }
 
 /// A row's exact attach target: the stable key of `functions[]`.
@@ -239,6 +243,7 @@ pub(super) fn functions_out(
                     dev: m.dev,
                     ino: m.ino,
                     sha256: m.sha256.clone(),
+                    layer: m.layer,
                 }),
             // Kept next to `module` on purpose: a reader that only checks for a
             // null module must not have to know why it is null.

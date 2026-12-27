@@ -411,7 +411,7 @@ One item per attach slot:
 | `aliased` | Whether more than one name shares the target. |
 | `target` | `{object, file_offset}`: the exact function this row counts. `object` is the pinned `{dev, ino, sha256}` the probe attaches into, identified exactly as `discovery[].objects[]` identifies it (a forwarded entry names the dependency, not the module); `null` only when no pin identity was recorded for it. `file_offset` is the function's offset inside that file, so `nm -D` or a disassembler over the same hash-identified file resolves an unnamed row offline. Each row is a distinct aggregate cell: one target has one row, except that a target retired and attached again during the capture gets a fresh cell and so a second row. |
 | `ordinals` | Sorted, unique `{table_file_offset, ordinal}` objects: every function-list position that reached `target`. `ordinal` is the position in the standard list (the 104-name catalog every walkable layout is a prefix of); `table_file_offset` is the reaching table's `discovery[].tables[].file_offset`, or `null` for a manifest surface, a selection table, or a table with no provable file owner. A position is never presented as a name. Two or more distinct `ordinal`s disclose that several functions share one target — the grouping an `["unknown"]` row would otherwise hide. Empty for a target no table position reached (for example the provisional `C_GetFunctionList` export). |
-| `module` | `{dev, ino, sha256}` of the module these counts belong to, matching one `capture.modules[]` entry (its `sha256` may be `null` on the same terms); `null` when the owner is not knowable — see the exclusive relation below. |
+| `module` | `{dev, ino, sha256}` of the module these counts belong to, matching one `capture.modules[]` entry (its `sha256` may be `null` on the same terms), and `layer` when two files share those three (see the layer marker on `evidence.discovery[]`); `null` when the owner is not knowable — see the exclusive relation below. |
 | `module_ambiguous` | True exactly when `module` is `null` because two modules claim the slot. The counts are real; the owner is not knowable and is never guessed. |
 | `module_unresolved` | True exactly when `module` is `null` because this allocated aggregate cell has **no accepted sole owner at all**. Forces `PARTIAL`. |
 | `calls` | Returns observed by the aggregate map. |
@@ -1420,7 +1420,16 @@ layer tell the two rows apart whenever the copy-up changed a byte.
 A copy-up that changes no bytes still admits the pair on the
 pre-copy-up marker alone: the two rows then share path, key,
 digest, and build id, and differ only by `layer`. The key is
-absent on every ordinary row. `functions[].module` joins to either
+absent on every ordinary row.
+
+`run` can tell a second pair apart. When a container changes the mode, owner
+or time of a library, it gets a copy with the same `{dev, ino, sha256}`,
+while programs that loaded the library before keep the old file. The row of
+the copy carries `"layer": "changed_copy"`, the row of the old file none.
+
+`functions[].module` and `mechanisms[].by_module[].module` repeat the
+`layer` of their row, so the counts of the two files can be told apart.
+`functions[].module` joins to either
 row by identity, so stale-mapping calls count on the lower edge and fresh
 calls on the upper edge. `capture.modules[]` stays the identity-only
 projection and carries no `layer` key. The lowerdir host paths that
@@ -1659,7 +1668,8 @@ undescribed there (even `logical` is prose-only), so
 
 Every `mechanisms[]` row carries `by_module`: the row's `calls`/`errors`
 partitioned by provider module, one entry per sole-owner module in
-module-id order, each `{module: {dev, ino, sha256}, calls, errors}`.
+module-id order, each `{module: {dev, ino, sha256}, calls, errors}`, with `layer` in
+`module` where the owner has one.
 `module` is the same reference `functions[].module` uses, resolved
 through the document's discovery list.
 

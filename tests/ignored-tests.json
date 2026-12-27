@@ -898,6 +898,12 @@
     },
     {
       "file": "src/discovery/d4_overlay_cells.rs",
+      "path": "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one",
+      "reason": "root: loop overlay mounts (xino=on, xino=off, same-fs) and a hook of the kernel; runs in the --include-overlay campaign",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/d4_overlay_cells.rs",
       "path": "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_copyup_candidate_opens_in_observer_namespace",
       "reason": "root: mount namespace with a tmpfs cover; lower candidates resolve in the observer namespace (host paths, invisible under the target root), fail-loud-unprivileged by design, runs in the --include-overlay campaign",
       "cell": "privileged"
@@ -2672,6 +2678,12 @@
       "file": "src/forced_cells/file_change.rs",
       "path": "forced_cells::file_change::privileged_forced_stop_after_a_file_change_counts_every_call",
       "reason": "privileged: a stop right after a library file's mode changed (root, BPF, SoftHSM)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/forced_cells/file_change.rs",
+      "path": "forced_cells::file_change::privileged_forced_rewrite_in_an_idle_trace_takes_the_hooks_off",
+      "reason": "privileged: a library rewritten during an idle trace (root, BPF, SoftHSM)",
       "cell": "privileged"
     },
     {

@@ -698,7 +698,7 @@ fn privileged_witness_calibration_accepts_metacopy_upper() {
 /// had the library before still has the file that the second one opens. The
 /// copy is another file under the same number.
 #[test]
-#[ignore = "root: loop overlay mounts (xino=on, xino=off, same-fs) and a hook of the kernel"]
+#[ignore = "root: loop overlay mounts (xino=on, xino=off, same-fs) and a hook of the kernel; runs in the --include-overlay campaign"]
 fn privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one() {
     use std::os::unix::fs::PermissionsExt as _;
     overlay_preflight().expect("overlay preconditions hold");

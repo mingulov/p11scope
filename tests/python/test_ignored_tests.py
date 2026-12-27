@@ -316,6 +316,7 @@ OVERLAY_EXPECTED = [
     "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_copyup_between_start_and_pin_refuses_proof",
     "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_pin_without_copyup_keeps_proof",
     "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_witness_calibration_accepts_metacopy_upper",
+    "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one",
 ]
 
 # The R57 future positive: an unprivileged expected-RED cell that stays in
@@ -1980,7 +1981,7 @@ class IgnoredTestsTests(unittest.TestCase):
         # by check-ignored-tests.py, so no total is written here.
         self.assertIn(f"default ({len(lists['DEFAULT_TESTS']) + 1})", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
-        self.assertIn("overlay (14, --include-overlay only)", result.stdout)
+        self.assertIn(f"overlay ({len(OVERLAY_EXPECTED)}, --include-overlay only)", result.stdout)
         self.assertIn("expected-failures (3, --include-expected-failures "
                       "only)", result.stdout)
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
@@ -2295,7 +2296,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "ALTERNATIVE_TESTS=2",
             "LONG_TESTS=7",
             "BTRFS_TESTS=18",
-            "OVERLAY_TESTS=14",
+            f"OVERLAY_TESTS={len(OVERLAY_EXPECTED)}",
             "EXPECTED_FAILURE_TESTS=3",
             "SKIP_TESTS=18",
             "COUNTER_FIXTURE_TESTS=29",

@@ -198,6 +198,9 @@ impl BirthRetryState {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BirthRetry {
     first_call: Option<crate::semantics_objects::journal::joint_driver::RawQuantumIdentity>,
+    /// `first_call` is the first one since the key was sighted, not only the
+    /// first after an earlier offer: no other call can carry this birth.
+    only_chance: bool,
     /// Arm order (see `InstanceRouter::retry_arms`): a reseed re-arm
     /// leaves retries armed after it opened, which are already fresh.
     armed: u64,
@@ -339,6 +342,19 @@ impl InstanceRouter {
         }
     }
 
+    /// Whether only a scan in this very `quantum` can still offer the birth of
+    /// this key: its first call came in it.
+    pub(crate) fn birth_needs_scan_now(
+        &self,
+        image: ImageIdentity,
+        file: u32,
+        quantum: Option<crate::semantics_objects::journal::joint_driver::RawQuantumIdentity>,
+    ) -> bool {
+        let retry = self.retries.birth_retry.get(&(ImageKey::from(image), file));
+        quantum.is_some()
+            && retry.is_some_and(|retry| retry.only_chance && retry.first_call == quantum)
+    }
+
     /// Note a call routed to this key in `quantum` (`None`: no
     /// collected quantum, so no birth can follow). The first call's
     /// quantum is kept for its one offer; later quanta keep it. A
@@ -363,7 +379,8 @@ impl InstanceRouter {
             self.retries.birth_retry.remove(&key);
             return;
         };
-        if !self.retries.birth_retry.contains_key(&key) {
+        let waited = self.retries.birth_retry.contains_key(&key);
+        if !waited {
             self.arm_birth_retry(key);
         }
         // A waiting retry's first call arms it afresh in arm order:
@@ -385,6 +402,7 @@ impl InstanceRouter {
             let armed = self.next_retry_arm();
             if let Some(retry) = self.retries.birth_retry.get_mut(&key) {
                 retry.first_call = Some(quantum);
+                retry.only_chance = waited;
                 retry.armed = armed;
             }
         }
@@ -541,6 +559,7 @@ impl InstanceRouter {
                 key,
                 BirthRetry {
                     first_call: None,
+                    only_chance: false,
                     armed,
                 },
             );
@@ -633,6 +652,7 @@ impl InstanceRouter {
             if let Some(retry) = self.retries.birth_retry.get_mut(&key) {
                 *retry = BirthRetry {
                     first_call: None,
+                    only_chance: false,
                     armed,
                 };
             }

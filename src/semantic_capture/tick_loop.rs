@@ -427,7 +427,15 @@ impl SemanticCapture {
             .copied()
             .collect();
         self.joined.order(&mut joined_keys);
-        for key in joined_keys {
+        // A library that is used for the first time gets its key now or never,
+        // so it comes before those that are only proven once more. That is once
+        // per sighting, so it cannot keep the others waiting.
+        let (first_used, others): (Vec<_>, Vec<_>) = joined_keys.into_iter().partition(|key| {
+            let image = joined_interests[key].0;
+            self.router
+                .birth_needs_scan_now(image, key.2, self.tick_quantum)
+        });
+        for key in first_used.into_iter().chain(others) {
             if report.scans >= self.limits.scans
                 || self.coverage.failed()
                 || self.positions.exhausted()

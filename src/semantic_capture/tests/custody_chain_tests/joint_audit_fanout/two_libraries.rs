@@ -65,6 +65,41 @@ fn a_library_used_later_has_a_key_beside_the_first() {
     assert_eq!(known, [[5, 5], [5, 5]], "the others notice nothing");
 }
 
+/// The same while other programs sign too: there are more libraries in use
+/// than one pass proves again, so the first call of the second library also
+/// comes when it is not its turn. A signature made between two turns counts
+/// for its library, but not under a key.
+#[test]
+fn a_library_used_later_has_a_key_on_a_busy_machine() {
+    for before in 3..6 {
+        let mut scene = SigningScene::settled(2);
+        let tool = scene.tool_starts(true);
+        for round in 0..before + 7 {
+            scene.sign_once(tool.id(), 0);
+            if round >= before {
+                scene.sign_once(tool.id(), 1);
+            }
+            scene.sign(1);
+            for _ in 0..500 {
+                scene.machine.service(1).unwrap();
+            }
+        }
+        let keys = scene.keys_by_library(tool.id());
+        let coordinator = &scene.machine.scene.real.scene.coordinator;
+        let caller = coordinator.adapter().live_id(tool.id());
+        let edges = coordinator.registry().instance_semantic_edges();
+        let own = edges.filter(|edge| Some(edge.caller) == caller);
+        let unproven: Vec<_> = own.map(|edge| edge.historical_only_returns / 3).collect();
+        for (library, signed) in [before + 7, 7].into_iter().enumerate() {
+            let [with_key] = keys[library][..] else {
+                panic!("one key for library {library} after {before}: {keys:?}");
+            };
+            assert!(with_key > signed / 2, "{keys:?}");
+            assert_eq!(with_key + unproven[library], signed, "{unproven:?}");
+        }
+    }
+}
+
 /// The same after a lost call: it ends the keys of both libraries, and both go
 /// on with new ones, whichever is used first. If the frame that tells of the
 /// loss is thrown away, the new keys come one after the other.

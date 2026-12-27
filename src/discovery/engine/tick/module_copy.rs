@@ -4,8 +4,8 @@
 
 use super::*;
 
+#[expect(dead_code, reason = "held: the leases refund when the backing drops")]
 /// Installed backing of one completed graph (T4b Install step 4).
-#[allow(dead_code)] // Consumed by T4b.
 pub(in crate::discovery::engine) struct GraphBacking {
     pub(in crate::discovery::engine) pins: InstalledPinsBacking,
     pub(in crate::discovery::engine) modules: InstalledModulesBacking,

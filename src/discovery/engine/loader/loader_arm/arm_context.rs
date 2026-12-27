@@ -18,7 +18,7 @@ pub(in crate::discovery::engine) enum LoaderArmOutcome {
         changed: bool,
         // Read only by the test-only arm trace mapping; the handler
         // needs just the change bit (the funnel already counted it).
-        #[allow(dead_code)]
+        #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
         site: ArmDeferralSite,
     },
 }

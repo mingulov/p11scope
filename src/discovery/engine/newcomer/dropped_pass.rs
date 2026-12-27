@@ -17,7 +17,7 @@ pub(in crate::discovery::engine) const CAPACITY_NO_VICTIM_REASON: &str = "captur
 /// dropped with it, and the first/last pass numbers (diagnostics only).
 pub(in crate::discovery::engine) struct DroppedPassAggregate {
     pub(in crate::discovery::engine) count: u64,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     pub(in crate::discovery::engine) first_pass: u64,
     pub(in crate::discovery::engine) last_pass: u64,
 }

@@ -716,7 +716,6 @@ pub(crate) use conservative_copy::{
 };
 use scopekit_credit::memory_size;
 
-#[allow(dead_code)] // Staged pure builders, not yet selected by the live Engine.
 mod conservative_copy;
 
 /// Resolves `file` in this view's mount table, re-reading the table once when

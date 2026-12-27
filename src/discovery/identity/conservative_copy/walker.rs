@@ -8,6 +8,7 @@ use super::*;
 // is paid before its String is allocated. During construction the admitted
 // whole-envelope lease covers these buffers. Field order refunds only after
 // the owned String has been freed.
+#[expect(dead_code, reason = "held: the lease refunds when this drops")]
 pub(super) struct RawResume {
     pub(super) raw: RawObjectInstance,
     pub(super) storage: Option<ResourceLease>,
@@ -243,8 +244,10 @@ pub(super) enum Phase {
     Publish,
     Ready,
     Rebinding,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     RebindAborted,
     Installed,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     Reclaim,
     Reclaimed,
 }
@@ -295,6 +298,7 @@ impl SourceFence {
     }
 }
 
+#[expect(dead_code, reason = "held: the leases refund when the backing drops")]
 /// Payment for installed canonical pins: the install sink swaps the
 /// cursor's output into the canonical and moves these leases here. They
 /// stay charged while the canonical holds the installed output; dropping

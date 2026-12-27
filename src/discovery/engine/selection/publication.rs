@@ -381,13 +381,10 @@ impl Engine {
 
     /// Pins one lowered publication module through the single
     /// `acquire()`: the shared pin half of every lowered-module apply.
-    // `hook_ts_ns` feeds the test-only validation probe below.
-    #[allow(unused_variables)]
     pub(in crate::discovery::engine) fn pin_lowered_module(
         &mut self,
         lowered: &ScannedModule,
         position: usize,
-        hook_ts_ns: u64,
     ) -> Result<(PinnedObjects, Vec<Skipped>)> {
         let view = &self.view_table.views()[position];
         let pin_start = crate::attach::monotonic_ns();
@@ -430,7 +427,7 @@ impl Engine {
             return Ok(DiscoveryRecordOutcome::applied(false, false));
         }
         let (pins, pin_skips) = self
-            .pin_lowered_module(&lowered, position, hook_ts_ns)
+            .pin_lowered_module(&lowered, position)
             .map_err(|error| {
                 classify_loader_step_error(
                     LoaderStep::Pin,

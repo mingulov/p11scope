@@ -57,6 +57,7 @@ impl RetainedScannedInputs {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn into_originals(self) -> (Vec<ScannedModule>, ResourceLease) {
         (self.rows, self.storage)
     }

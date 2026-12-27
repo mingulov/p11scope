@@ -42,6 +42,7 @@ impl PinnedConservativeCursor {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn pinned(&self) -> Option<&PinnedObjects> {
         // A completed bind keeps the Ready-style borrow while the loan is
         // outstanding; partial mid-bind claims stay hidden as before.
@@ -53,6 +54,7 @@ impl PinnedConservativeCursor {
         .flatten()
     }
 
+    #[cfg(test)]
     pub(crate) fn skipped(&self) -> Option<&[Skipped]> {
         (self.phase == Phase::Ready).then_some(self.skipped.as_slice())
     }
@@ -79,6 +81,7 @@ impl PinnedConservativeCursor {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn required_bytes(&self) -> Option<usize> {
         self.required
     }

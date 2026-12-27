@@ -44,7 +44,7 @@ pub(crate) struct PauseCounters {
 }
 
 impl PauseCounters {
-    #[allow(dead_code)] // Test-only constructor; production counts via begin_attempt.
+    #[cfg(test)]
     pub(super) fn confirmed(attempts: u64) -> Self {
         Self {
             attempts,
@@ -54,7 +54,7 @@ impl PauseCounters {
         }
     }
 
-    #[allow(dead_code)] // Test-only constructor; production counts via begin_attempt.
+    #[cfg(test)]
     pub(super) fn partial(attempts: u64) -> Self {
         Self {
             attempts,

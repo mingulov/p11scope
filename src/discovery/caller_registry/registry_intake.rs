@@ -44,7 +44,7 @@ impl CallerRegistry {
     /// What the edge's entry columns mean, from its coverage. A positive
     /// count always reads as observed; a zero reads observed only under
     /// `WatchedNoUse` or a loss-free `Counted` feed.
-    #[cfg_attr(not(test), allow(dead_code))] // Production presents through `entry_observation_for`.
+    #[cfg(test)]
     pub(crate) fn entry_observation(&self, edge: &EdgeRecord) -> EntryObservation {
         self.entry_observation_for(edge, &self.coverage(edge))
     }
@@ -160,7 +160,7 @@ impl CallerRegistry {
     /// here belongs to the controller's privileged BPF capture lane
     /// (inventory uprobe activation under `attach::inventory`, decoded
     /// via `events::decode`) — not to this unprivileged scan lane.
-    #[allow(dead_code)] // Privileged semantic-feed seam; unit tests pin the semantics.
+    #[cfg(test)]
     pub(crate) fn observe_semantic(
         &mut self,
         caller: CallerId,
@@ -489,7 +489,7 @@ impl CallerRegistry {
     /// operation on every semantically-tracked edge ends unknown with
     /// explicit accounting, and the loss itself is a gap — never
     /// silent completion, never silent loss.
-    #[allow(dead_code)] // Privileged semantic-feed seam; unit tests pin the semantics.
+    #[cfg(test)]
     pub(crate) fn note_capture_loss(&mut self, reason: String) {
         self.intake
             .staged

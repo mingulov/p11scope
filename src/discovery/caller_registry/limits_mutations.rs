@@ -122,11 +122,13 @@ pub(super) enum Mutation {
         evidence: MappingEvidence,
         at_ns: u64,
     },
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     ObserveSemantic {
         caller: CallerId,
         module: ModuleKey,
         call: SemanticCall,
     },
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     NoteSemanticLoss {
         reason: String,
     },

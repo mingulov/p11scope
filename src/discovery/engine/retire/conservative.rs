@@ -25,15 +25,12 @@ pub(in crate::discovery::engine) struct HeldBack {
     pub(in crate::discovery::engine) start_time: Option<u64>,
 }
 
-/// View/batch retirement cursor for Consume (§1.7). `row` stays reserved
-/// (the retire loop repeats across credits until its row completes).
+/// View/batch retirement cursor for Consume (§1.7).
 pub(in crate::discovery::engine) struct ConsumeCursor {
     pub(in crate::discovery::engine) step: u8,
     pub(in crate::discovery::engine) after_view: Option<ProcessViewId>,
     pub(in crate::discovery::engine) after_binding: Option<u64>,
     pub(in crate::discovery::engine) after_key: Option<ObjectKey>,
-    #[allow(dead_code)] // Reserved: the retire loop repeats across credits.
-    pub(in crate::discovery::engine) row: u8,
     pub(in crate::discovery::engine) pending_views: PendingViewRetirements,
 }
 
@@ -44,7 +41,6 @@ impl ConsumeCursor {
             after_view: None,
             after_binding: None,
             after_key: None,
-            row: 0,
             pending_views: PendingViewRetirements::new(),
         }
     }

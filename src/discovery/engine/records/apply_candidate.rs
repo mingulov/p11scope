@@ -748,15 +748,13 @@ impl Engine {
         // partial apply, never a double apply.
         let mut pinned = Vec::new();
         for module in &lowered {
-            let (pins, pin_skips) = self
-                .pin_lowered_module(module, position, record.hook_ts_ns)
-                .map_err(|error| {
-                    classify_loader_step_error(
-                        LoaderStep::Pin,
-                        LoaderHelper::PinRevalidate,
-                        format!("{error:#}"),
-                    )
-                })?;
+            let (pins, pin_skips) = self.pin_lowered_module(module, position).map_err(|error| {
+                classify_loader_step_error(
+                    LoaderStep::Pin,
+                    LoaderHelper::PinRevalidate,
+                    format!("{error:#}"),
+                )
+            })?;
             if pins_waited_for_handles_budget(&pin_skips) {
                 return Ok(DiscoveryRecordOutcome::HandlesDeferred);
             }

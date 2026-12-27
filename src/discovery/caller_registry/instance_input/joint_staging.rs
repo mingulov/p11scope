@@ -378,7 +378,7 @@ impl CallerRegistry {
     }
 
     /// Joint calls reduced S1Only-direct for lack of H8 staging.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn joint_direct_fallback(&self) -> u64 {
         self.joint_reduce.joint_direct_fallback
     }

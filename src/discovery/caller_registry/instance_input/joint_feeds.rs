@@ -447,14 +447,14 @@ impl CallerRegistry {
 
     /// Grants the unlinked backstop routed to S1Only. Exact even though
     /// the lane discloses once.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn joint_backstop_routed(&self) -> u64 {
         self.instance_state.joint_backstop_routed
     }
 
     /// Calls refused for this caller before application for an unproven
     /// or unbound instance: the fourth q2 conservation term (R-59).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn instance_calls_refused(&self, caller: CallerId) -> u64 {
         self.instance_state
             .instance_calls_refused

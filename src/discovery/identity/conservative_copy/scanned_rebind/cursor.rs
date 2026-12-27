@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[expect(dead_code, reason = "held: the leases refund when the backing drops")]
 /// Payment for installed canonical modules: moved out of the rebind
 /// cursor by the install sink, held while the canonical owns them.
 #[derive(Debug)]
@@ -113,15 +114,19 @@ impl ScannedRebindCursor {
     pub(crate) fn modules(&self) -> Option<&[ReconciledModule]> {
         (self.phase == BindPhase::Ready).then_some(self.modules.as_slice())
     }
+    #[cfg(test)]
     pub(crate) fn skipped(&self) -> Option<&[Skipped]> {
         (self.phase == BindPhase::Ready).then_some(self.skipped.as_slice())
     }
+    #[cfg(test)]
     pub(crate) fn required_bytes(&self) -> Option<usize> {
         self.extra_required
     }
+    #[cfg(test)]
     pub(crate) fn required_input_bytes(&self) -> Option<usize> {
         self.input_required
     }
+    #[cfg(test)]
     pub(crate) fn required_claim_bytes(&self) -> Option<usize> {
         self.claim_required
     }

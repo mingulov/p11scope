@@ -92,7 +92,7 @@ impl CallerRegistry {
     /// feeds reduce S1Only-direct and key-use opens charge the
     /// fallback; tests use this for the no-ledger twin. Production
     /// commits borrow the capture owner's ledger instead.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn publish(&mut self) -> usize {
         self.publish_inner(None, None)
     }

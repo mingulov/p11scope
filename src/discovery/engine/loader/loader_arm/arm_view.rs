@@ -69,7 +69,7 @@ impl Engine {
             pin_start,
             crate::attach::monotonic_ns(),
         );
-        #[allow(unused_mut)]
+        #[cfg_attr(not(test), expect(unused_mut, reason = "only a test injects a skip"))]
         let (loader_pins, mut loader_skips) = pinned.map_err(anyhow::Error::msg)?;
         #[cfg(test)]
         if let Some(skip) = self.loader.inject_loader_pin_skip_for_test.take() {

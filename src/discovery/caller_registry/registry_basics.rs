@@ -220,7 +220,7 @@ impl CallerRegistry {
     }
 
     /// Calls shed unrouted that hold up no key history, lifetime.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn foreign_unrouted_calls(&self) -> u64 {
         self.joint_reduce.foreign_unrouted_calls()
     }

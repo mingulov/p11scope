@@ -152,7 +152,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
         scan_start,
         crate::attach::monotonic_ns(),
     );
-    #[allow(unused_mut)]
+    #[cfg_attr(not(test), expect(unused_mut, reason = "only a test injects skips"))]
     let (mut outcome, scan_examined, scan_shape) =
         scanned.map_err(|error| anyhow!("scanning process view {:?}: {error}", view.id()))?;
     #[cfg(test)]

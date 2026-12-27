@@ -12,6 +12,7 @@ use super::*;
 pub(crate) struct RetiredFileHandoff {
     pub(super) files: Vec<Arc<std::fs::File>>,
     pub(crate) prev: Option<Box<RetiredFileHandoff>>,
+    #[expect(dead_code, reason = "held: refunds when the handoff drops")]
     pub(super) lease: Option<ResourceLease>,
     pub(super) reserved: usize,
 }

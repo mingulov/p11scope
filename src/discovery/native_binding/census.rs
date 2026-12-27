@@ -129,7 +129,7 @@ impl ExecTransition {
     /// The ended image (ticket, exec sequence), when the binder held it.
     /// `None` when the predecessor was never held: the exec hook proved
     /// the end, but no bound row ever proved which image ended.
-    #[cfg_attr(not(test), allow(dead_code))] // ExecProof carries it.
+    #[cfg(test)]
     pub(crate) fn old(&self) -> Option<(DomainCookie, u64)> {
         self.old
     }
@@ -137,7 +137,7 @@ impl ExecTransition {
     /// The image that replaced it, when a decided row proved it. `None`
     /// for a hook-minted handoff: the live guard proved a current image
     /// exists, but no row proved its ticket or exec sequence.
-    #[cfg_attr(not(test), allow(dead_code))] // ExecProof carries it.
+    #[cfg(test)]
     pub(crate) fn new_image(&self) -> Option<(DomainCookie, u64)> {
         self.new
     }

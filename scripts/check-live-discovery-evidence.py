@@ -49,6 +49,7 @@ DRIVER_LDFLAGS = "-ldl -pthread"
 FIXTURE_SOURCES = (
     "tests/fixtures/live-discovery-provider.c",
     "tests/fixtures/live-discovery-driver.c",
+    "tests/fixtures/pkcs11-types.h",
 )
 VALIDATORS = (
     "scripts/check-live-discovery-evidence.py",

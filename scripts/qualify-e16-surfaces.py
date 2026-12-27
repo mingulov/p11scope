@@ -101,6 +101,7 @@ HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 FIXTURE_SOURCES = (
+    "tests/fixtures/pkcs11-types.h",
     "tests/fixtures/live-discovery-provider.c",
     "tests/fixtures/e16/e16_protocol.h",
     "tests/fixtures/e16/e16_driver.c",

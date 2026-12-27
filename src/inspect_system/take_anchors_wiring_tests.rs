@@ -8,6 +8,8 @@ use super::{
 
 #[test]
 fn collect_members_identity_forwards_take_anchors_to_custody_capacity() {
+    // The census of our own open files has a few milliseconds.
+    let _posed = crate::clock::posed::pose();
     for take_anchors in [false, true] {
         let mut timings = StageTimings::new();
         let mut table = crate::discovery::handle_table::HandleTable::new(1000);

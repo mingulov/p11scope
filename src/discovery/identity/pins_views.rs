@@ -299,16 +299,6 @@ impl PinnedObjects {
                     .is_some_and(|id| claim_ids.contains(id))
             })
             .collect();
-        // Preserved ids survive even without raw ownership for the view
-        // (their claims were recorded without raw mappings): like
-        // `remove_view_except`, preserve means preserve.
-        let preserved_present: BTreeSet<_> = resolve
-            .iter()
-            .filter(|id| self.by_id.contains_key(id))
-            .copied()
-            .collect();
-        // Carried coverage (resolvable, claimless) survives every purge.
-        let preserved_present: BTreeSet<_> = preserved_present.union(&carried).copied().collect();
         // Claims restore exactly as before (raw-ownership-gated): only the
         // by-id/raw survival below is broadened, so preserved ids stay
         // resolvable without raw mappings.
@@ -335,7 +325,10 @@ impl PinnedObjects {
                 .extend(claim_ids.iter().filter(|id| self.by_id.contains_key(id)));
         }
 
-        self.purge_unretained(&preserved_present);
+        // Preserved ids survive even without raw ownership for the view
+        // (their claims were recorded without raw mappings): like
+        // `remove_view_except`, preserve means preserve.
+        self.purge_unretained(&resolve, &carried);
         self.debug_assert_claims_imply_fresh_custody();
         skipped
     }
@@ -440,21 +433,25 @@ impl PinnedObjects {
         // Preserved ids survive the global purge even with no ownership
         // anywhere (like `replace_view_pins_inner`): preserve means
         // preserve.
-        let preserved_present: BTreeSet<_> = preserved
-            .iter()
-            .filter(|id| self.by_id.contains_key(id))
-            .copied()
-            .collect();
-        // Carried coverage (resolvable, claimless) survives every purge.
-        let preserved_present: BTreeSet<_> = preserved_present.union(&carried).copied().collect();
-        self.purge_unretained(&preserved_present);
+        self.purge_unretained(&preserved, &carried);
     }
 
     /// Reclaims the pins that nothing owns any more: a raw stays while some
     /// view owns it or it has no mount namespace (manifest and pre-arm
-    /// aliases), and an id stays while such a raw names it or it is in
-    /// `preserved_present`.
-    fn purge_unretained(&mut self, preserved_present: &BTreeSet<PinnedObjectId>) {
+    /// aliases), and an id stays while such a raw names it, or while it is
+    /// pinned and in `preserved`, or is `carried` coverage (resolvable,
+    /// claimless), which survives every purge.
+    fn purge_unretained(
+        &mut self,
+        preserved: &BTreeSet<PinnedObjectId>,
+        carried: &BTreeSet<PinnedObjectId>,
+    ) {
+        let preserved_present: BTreeSet<_> = preserved
+            .iter()
+            .filter(|id| self.by_id.contains_key(id))
+            .chain(carried)
+            .copied()
+            .collect();
         let retained_raws: BTreeSet<_> = self
             .raw_ownership
             .values()

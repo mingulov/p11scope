@@ -269,18 +269,9 @@ impl PinnedObjects {
 
     /// Every pinned object, for `discovery[]`.
     pub fn pinned(&self) -> impl Iterator<Item = PinnedSummary<'_>> {
-        self.by_id.iter().map(|(id, entry)| PinnedSummary {
-            id: *id,
-            key: entry.raw.key,
-            path: &entry.path,
-            sha256: &entry.sha256,
-            build_id: entry.build_id.as_deref(),
-            identity_source: "mountinfo",
-            note: entry
-                .probed_maps_unproven
-                .then_some(PROBED_MAPS_UNPROVEN_NOTE),
-            pre_copy_up: entry.pre_copy_up,
-        })
+        self.by_id
+            .iter()
+            .map(|(id, entry)| Self::summary_of(*id, entry))
     }
 
     /// Canonical, finite source ownership for one opened capture-local object.

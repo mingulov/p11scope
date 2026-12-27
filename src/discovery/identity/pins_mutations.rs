@@ -7,8 +7,12 @@ use std::time::Duration;
 
 impl PinnedObjects {
     pub fn summary(&self, id: PinnedObjectId) -> Option<PinnedSummary<'_>> {
-        let entry = self.by_id.get(&id)?;
-        Some(PinnedSummary {
+        Some(Self::summary_of(id, self.by_id.get(&id)?))
+    }
+
+    /// What one pinned object shows of itself.
+    pub(super) fn summary_of(id: PinnedObjectId, entry: &Entry) -> PinnedSummary<'_> {
+        PinnedSummary {
             id,
             key: entry.raw.key,
             path: &entry.path,
@@ -19,7 +23,7 @@ impl PinnedObjects {
                 .probed_maps_unproven
                 .then_some(PROBED_MAPS_UNPROVEN_NOTE),
             pre_copy_up: entry.pre_copy_up,
-        })
+        }
     }
 
     /// `Ok(true)` when every object pinned now is proven to be the file that

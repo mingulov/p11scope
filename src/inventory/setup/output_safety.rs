@@ -176,7 +176,10 @@ pub(in crate::inventory) fn validate_primary_destinations(
             normalized_event.file_name().unwrap().to_string_lossy()
         );
         if normalized_report.parent() == normalized_event.parent()
-            && primary_rotation_name(normalized_report.file_name().unwrap(), &prefix)
+            && crate::inventory_events::is_rotation_name(
+                normalized_report.file_name().unwrap(),
+                &prefix,
+            )
         {
             return Err(primary_alias_conflict(
                 report,
@@ -225,7 +228,7 @@ pub(in crate::inventory) fn validate_primary_destinations(
                     parent.display()
                 )
             })?;
-            if primary_rotation_name(&entry.file_name(), &prefix)
+            if crate::inventory_events::is_rotation_name(&entry.file_name(), &prefix)
                 && primary_existing_identity(&entry.path())? == Some(identity)
             {
                 return Err(primary_alias_conflict(
@@ -237,18 +240,6 @@ pub(in crate::inventory) fn validate_primary_destinations(
         }
     }
     Ok(())
-}
-
-/// Exact rotation-namespace spelling from `inventory_events::rotated_path`:
-/// `<live basename>.<canonical decimal u64>`. Keep in sync with the
-/// diagnostics alias check.
-pub(in crate::inventory) fn primary_rotation_name(name: &std::ffi::OsStr, prefix: &str) -> bool {
-    let Some(number) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else {
-        return false;
-    };
-    number
-        .parse::<u64>()
-        .is_ok_and(|sequence| sequence.to_string() == number)
 }
 
 pub(in crate::inventory) fn primary_existing_identity(path: &Path) -> Result<Option<(u64, u64)>> {

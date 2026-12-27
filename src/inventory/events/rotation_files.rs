@@ -25,6 +25,18 @@ pub(super) fn rotated_path(live: &Path, seq: u64) -> PathBuf {
     live.with_file_name(name)
 }
 
+/// Exact rotation-namespace spelling of [`rotated_path`]:
+/// `<live basename>.<canonical decimal u64>`. The report and the diagnostics
+/// alias checks both ask here.
+pub(crate) fn is_rotation_name(name: &std::ffi::OsStr, prefix: &str) -> bool {
+    let Some(number) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else {
+        return false;
+    };
+    number
+        .parse::<u64>()
+        .is_ok_and(|sequence| sequence.to_string() == number)
+}
+
 /// Continue the rotation sequence past any prior run's files so two
 /// runs sharing one directory never collide on a rotated name. It reads the
 /// directory the live file was opened in: a bare relative name has no parent

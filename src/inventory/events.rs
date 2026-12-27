@@ -45,6 +45,7 @@ use stdout_sink::*;
 mod rotation_files;
 #[path = "events/writer.rs"]
 mod writer;
+pub(crate) use rotation_files::is_rotation_name;
 use rotation_files::*;
 #[path = "events/payloads.rs"]
 mod payloads;

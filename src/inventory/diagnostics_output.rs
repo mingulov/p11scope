@@ -7,7 +7,6 @@ use crate::inventory_diagnostics::{
 };
 use crate::output::AtomicFile;
 use std::cell::RefCell;
-use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -553,7 +552,7 @@ fn validate_aliases_with_identity(
     if let (Some(normalized), Some(live), Some(prefix)) =
         (normalized.as_deref(), live.as_deref(), prefix.as_deref())
         && normalized.parent() == live.parent()
-        && rotation_name(normalized.file_name().unwrap(), prefix)
+        && crate::inventory_events::is_rotation_name(normalized.file_name().unwrap(), prefix)
     {
         return Err(conflict(path, "event-log rotation", live));
     }
@@ -586,7 +585,7 @@ fn validate_aliases_with_identity(
                     ) else {
                         continue;
                     };
-                    if rotation_name(&entry.file_name(), prefix)
+                    if crate::inventory_events::is_rotation_name(&entry.file_name(), prefix)
                         && available(existing_identity(&entry.path()), &mut unavailable).flatten()
                             == Some(identity)
                     {
@@ -613,15 +612,6 @@ fn available<T>(result: Result<T, PrepareError>, error: &mut Option<PrepareError
             None
         }
     }
-}
-
-fn rotation_name(name: &OsStr, prefix: &str) -> bool {
-    let Some(number) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else {
-        return false;
-    };
-    number
-        .parse::<u64>()
-        .is_ok_and(|sequence| sequence.to_string() == number)
 }
 
 fn normalize(path: &Path) -> Result<PathBuf, PrepareError> {

@@ -101,6 +101,8 @@ struct OrderIo {
     services: usize,
     positions: [(usize, usize); 2],
     scripts: Vec<BatchScript>,
+    committed: Vec<u64>,
+    joined_tokens: Vec<Option<u64>>,
     finish_calls: usize,
 }
 
@@ -112,6 +114,8 @@ impl OrderIo {
             services: 0,
             positions: [(0, 0), (0, 0)],
             scripts: Vec::new(),
+            committed: Vec::new(),
+            joined_tokens: Vec::new(),
             finish_calls: 0,
         }
     }
@@ -165,21 +169,33 @@ impl OrderIo {
     }
 }
 
-impl SemanticStopIo for OrderIo {
-    fn request_stop(&self) {}
+impl CommittingDrainBackend for OrderIo {
+    fn request_stop(&mut self) {}
 
-    fn quiescent(&self) -> bool {
+    fn quiescent(&mut self) -> bool {
         self.services >= self.quiesce_after
     }
 
-    fn service_quantum(&mut self) -> Result<Option<SemanticBatch>, SemanticRefusal> {
+    fn has_pending_evidence(&mut self) -> bool {
+        false
+    }
+
+    fn service_and_commit(&mut self) -> Result<bool, SemanticRefusal> {
         self.services += 1;
         if self.scripts.is_empty() {
-            return Ok(None);
+            return Ok(false);
         }
         let marker = self.services as u64;
         let script = self.scripts.remove(0);
-        Ok(Some(self.batch(marker, &script)))
+        let batch = self.batch(marker, &script);
+        self.committed.push(batch.observed_ns());
+        let (outcomes, _, _) = batch.into_parts();
+        for outcome in outcomes {
+            if let TickOutcome::Call(call) = outcome {
+                self.joined_tokens.push(call.token());
+            }
+        }
+        Ok(true)
     }
 
     fn positions(&mut self) -> Option<[(usize, usize); 2]> {
@@ -193,14 +209,12 @@ impl SemanticStopIo for OrderIo {
     fn drain_discovery_to(&mut self, _stop: usize, _quantum: usize) -> LaneDrainOutcome {
         LaneDrainOutcome::default()
     }
+}
 
+impl OrderIo {
     fn finish_h0(&mut self) -> SemanticBatch {
         self.finish_calls += 1;
         SemanticBatch::scripted(self.domain, Vec::new(), u64::MAX)
-    }
-
-    fn continuity_cuts(&self) -> u64 {
-        0
     }
 }
 
@@ -223,28 +237,22 @@ fn stop_orders_drained_last_return_before_finish() {
     let mut io = OrderIo::new(domain);
     io.quiesce_after = 2;
     io.scripts = vec![BatchScript::LastReturn, BatchScript::Empty];
-    let mut markers = Vec::new();
-    let mut joined_tokens = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         test_clock(vec![Duration::ZERO; 4]),
-        |batch| {
-            markers.push(batch.observed_ns());
-            let (outcomes, _, _) = batch.into_parts();
-            for outcome in outcomes {
-                if let TickOutcome::Call(call) = outcome {
-                    joined_tokens.push(call.token());
-                }
-            }
-        },
     );
+    // H0 stops once, after every committed drained batch, and its
+    // terminal batch finalizes separately, never ahead of drained calls.
+    let finish = io.finish_h0();
+    let mut markers = io.committed.clone();
+    markers.push(finish.observed_ns());
     assert_eq!(markers, vec![1, 2, u64::MAX]);
     assert_eq!(io.finish_calls, 1, "H0 stops exactly once, last");
     assert_eq!(
-        joined_tokens,
+        io.joined_tokens,
         vec![Some(7)],
         "the drained last return arrives before the Finish batch"
     );
@@ -257,16 +265,14 @@ fn drain_phases_deliver_batches_without_finishing_h0() {
     let mut io = OrderIo::new(domain);
     io.quiesce_after = 2;
     io.scripts = vec![BatchScript::LastReturn, BatchScript::Empty];
-    let mut markers = Vec::new();
-    let summary = run_semantic_drain(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         test_clock(vec![Duration::ZERO; 4]),
-        |batch| markers.push(batch.observed_ns()),
     );
-    assert_eq!(markers, vec![1, 2]);
+    assert_eq!(io.committed, vec![1, 2]);
     assert_eq!(io.finish_calls, 0, "drain phases never stop H0");
     assert!(summary.quiesced);
     assert!(summary.final_drain);

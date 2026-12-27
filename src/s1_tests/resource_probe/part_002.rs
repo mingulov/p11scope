@@ -1,7 +1,6 @@
 
 #[test]
 fn native_semantic_resource_population_limits() {
-    assert_eq!(crate::inventory_semantics::TERMINAL_STAGED_BATCH_CAP, 33);
     assert_eq!(crate::inventory_events::INSTANCE_EVENTS_PER_PASS, 4_096);
     assert_eq!(
         crate::discovery::caller_registry::instance_input::MAX_REGISTRY_INSTANCES,
@@ -13,7 +12,6 @@ fn native_semantic_resource_population_limits() {
 fn native_semantic_resource_batch_n_and_n_plus_one() {
     use crate::inventory_semantics::{
         LaneCollectionRefusal, LaneNegative, MAX_LANE_NEGATIVES, SemanticBatch,
-        TERMINAL_STAGED_BATCH_CAP, TerminalBatchStage,
     };
     use crate::semantic_capture::TickReport;
 
@@ -59,47 +57,6 @@ fn native_semantic_resource_batch_n_and_n_plus_one() {
         ),
         "65 negatives must refuse"
     );
-    // Terminal staging N=33 batches, then N+1 sheds exactly one.
-    let (mut stage, stage_peak, empty_stage) = measure_classified("terminal_33_empty", || {
-        let mut stage = TerminalBatchStage::new();
-        for marker in 0..TERMINAL_STAGED_BATCH_CAP as u64 {
-            stage.push(SemanticBatch::scripted(domain, Vec::new(), marker));
-        }
-        stage
-    });
-    assert!(!stage_peak.incomplete);
-    assert_eq!(stage.len(), TERMINAL_STAGED_BATCH_CAP);
-    assert_eq!(stage.shed(), 0);
-    stage.push(SemanticBatch::scripted(domain, Vec::new(), 1_000));
-    assert_eq!(stage.len(), TERMINAL_STAGED_BATCH_CAP);
-    assert_eq!(stage.shed(), 1);
-    // Churn: 100 batches through the bounded stage; length stays capped.
-    let (churned, churn_peak, churn_stage) = measure_classified("terminal_churn_100", || {
-        let mut stage = TerminalBatchStage::new();
-        for marker in 0..100 {
-            stage.push(SemanticBatch::scripted(domain, Vec::new(), marker));
-        }
-        stage
-    });
-    assert!(!churn_peak.incomplete);
-    assert_eq!(churned.len(), TERMINAL_STAGED_BATCH_CAP);
-    assert_eq!(churned.shed(), 100 - TERMINAL_STAGED_BATCH_CAP);
-    // Saturated terminal: 33 batches each carrying 64 negatives.
-    let (full_stage, full_peak, full_classified) =
-        measure_classified("terminal_33_saturated", || {
-            let mut stage = TerminalBatchStage::new();
-            for batch in 0..TERMINAL_STAGED_BATCH_CAP as u64 {
-                let negatives: Vec<LaneNegative> = (0..MAX_LANE_NEGATIVES as u64)
-                    .map(|ordinal| LaneNegative::CutBarrier {
-                        ordinal: batch * 1_000 + ordinal,
-                    })
-                    .collect();
-                stage.push(SemanticBatch::scripted(domain, negatives, batch));
-            }
-            stage
-        });
-    assert!(!full_peak.incomplete);
-    assert_eq!(full_stage.len(), TERMINAL_STAGED_BATCH_CAP);
     // Computed (not heap-measured) worst cases from pinned sizes: outcomes
     // and receipts have no test-usable constructor, so saturated vectors are
     // arithmetic, not allocations. Defensive bound 4096 each; reachable per
@@ -112,28 +69,18 @@ fn native_semantic_resource_batch_n_and_n_plus_one() {
         + MAX_LANE_NEGATIVES * size_of::<LaneNegative>();
     let row = serde_json::json!({
         "test": "batch_n_and_n_plus_one",
-        "populations": {"negatives_n": 64, "negatives_n_plus_one": 65,
-            "terminal_n": TERMINAL_STAGED_BATCH_CAP, "terminal_n_plus_one": TERMINAL_STAGED_BATCH_CAP + 1,
-            "churn_batches": 100},
+        "populations": {"negatives_n": 64, "negatives_n_plus_one": 65},
         "measured_peaks": {
             "sparse_batch": {"live_bytes": sparse_peak.live_bytes, "peak_bytes": sparse_peak.peak_bytes,
                 "classification": sparse_stage["classification"]},
             "saturated_64_negatives": {"live_bytes": saturated_peak.live_bytes, "peak_bytes": saturated_peak.peak_bytes,
                 "classification": saturated_stage["classification"]},
-            "terminal_33_empty": {"live_bytes": stage_peak.live_bytes, "peak_bytes": stage_peak.peak_bytes,
-                "classification": empty_stage["classification"]},
-            "terminal_churn_100": {"live_bytes": churn_peak.live_bytes, "peak_bytes": churn_peak.peak_bytes,
-                "classification": churn_stage["classification"]},
-            "terminal_33_saturated": {"live_bytes": full_peak.live_bytes, "peak_bytes": full_peak.peak_bytes,
-                "classification": full_classified["classification"]},
         },
         "computed_heap": {"defensive_4096_batch_bytes": defensive_batch_heap,
-            "reachable_tick_batch_bytes": reachable_batch_heap,
-            "defensive_terminal_33_bytes": defensive_batch_heap * TERMINAL_STAGED_BATCH_CAP,
-            "reachable_terminal_33_bytes": reachable_batch_heap * TERMINAL_STAGED_BATCH_CAP},
+            "reachable_tick_batch_bytes": reachable_batch_heap},
     });
     println!("S1_RESOURCE_ROW {row}");
-    std::hint::black_box((full_stage, churned));
+    std::hint::black_box(domain);
 }
 
 /// Classification ground rules, pinned where a violation would silently

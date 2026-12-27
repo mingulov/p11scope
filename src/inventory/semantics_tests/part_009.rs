@@ -1,7 +1,7 @@
 
 #[test]
 fn native_semantic_stop_orders_gate_drain_finish_output() {
-    use crate::inventory_semantics::run_semantic_stop;
+    use crate::inventory_semantics::run_committing_drain;
     use std::time::{Duration, Instant};
     let domain = crate::attach::capture::NativeDomainId::mint();
     let clock = |ticks: Vec<Duration>| {
@@ -26,9 +26,7 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     io.positions = [(0, 16), (0, 8)];
     io.advance_per_service = [(8, 0), (4, 0)];
     io.drain_markers = vec![1, 2];
-    io.cuts = 3;
-    let mut markers = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
@@ -38,8 +36,11 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
             Duration::from_millis(1),
             Duration::from_millis(2),
         ]),
-        |batch| markers.push(batch.observed_ns()),
     );
+    // H0 stops once, after every committed drained batch: the Finish
+    // batch finalizes separately, never ahead of drained calls.
+    let mut markers = io.committed.clone();
+    markers.push(io.finish_batch().observed_ns());
     assert!(io.gated.get(), "the stop request gates immediately");
     assert!(summary.quiesced);
     assert_eq!(
@@ -53,11 +54,14 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     assert_eq!(
         markers,
         vec![1, 2, u64::MAX],
-        "drained batches finalize before Finish"
+        "drained batches commit before Finish"
     );
     assert_eq!(io.finish_calls, 1, "H0 stops exactly once");
     assert_eq!(summary.drain_batches, 2);
-    assert_eq!(summary.continuity_cuts, 3);
+    assert_eq!(
+        summary.continuity_cuts, 0,
+        "cuts are lane accounting the drain caller fills, not drain phases"
+    );
     assert!(!summary.semantic_loss);
     assert!(summary.final_drain);
     assert_eq!(io.events_stops, vec![16]);
@@ -70,15 +74,15 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     io.positions = [(0, 16), (0, 0)];
     io.advance_per_service = [(16, 0), (0, 0)];
     io.drain_markers = vec![7];
-    let mut markers = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         clock(vec![Duration::ZERO]),
-        |batch| markers.push(batch.observed_ns()),
     );
+    let mut markers = io.committed.clone();
+    markers.push(io.finish_batch().observed_ns());
     assert_eq!(markers, vec![7, u64::MAX]);
     assert!(summary.final_drain);
 
@@ -88,15 +92,15 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     io.quiesce_after = 3;
     io.quiesce_failures = 2;
     io.positions = [(0, 0), (0, 0)];
-    let mut markers = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         clock(vec![Duration::ZERO; 8]),
-        |batch| markers.push(batch.observed_ns()),
     );
+    let mut markers = io.committed.clone();
+    markers.push(io.finish_batch().observed_ns());
     assert_eq!(summary.quiesce_refusals, 2);
     assert_eq!(markers, vec![u64::MAX]);
     assert_eq!(io.finish_calls, 1);
@@ -157,8 +161,7 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
         backlog: true,
         failed: false,
     };
-    let mut markers = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
@@ -172,8 +175,9 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
             Duration::from_secs(5),
             Duration::from_secs(6),
         ]),
-        |batch| markers.push(batch.observed_ns()),
     );
+    let mut markers = io.committed.clone();
+    markers.push(io.finish_batch().observed_ns());
     assert!(!summary.quiesced);
     assert_eq!(summary.q, None);
     assert!(summary.semantic_loss);
@@ -189,15 +193,15 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     let mut io = ScriptedStopIo::new(domain);
     io.quiesce_after = 0;
     io.fail_positions = true;
-    let mut markers = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         clock(vec![Duration::ZERO]),
-        |batch| markers.push(batch.observed_ns()),
     );
+    let mut markers = io.committed.clone();
+    markers.push(io.finish_batch().observed_ns());
     assert!(summary.quiesced);
     assert!(summary.semantic_loss);
     assert!(!summary.final_drain);
@@ -216,13 +220,12 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
         backlog: false,
         failed: false,
     };
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         clock(vec![Duration::ZERO]),
-        |_| {},
     );
     assert!(summary.post_q_events);
     assert!(!summary.post_q_discovery);
@@ -239,13 +242,12 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
         backlog: true,
         failed: true,
     };
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         clock(vec![Duration::ZERO]),
-        |_| {},
     );
     assert!(summary.semantic_loss);
     assert!(!summary.final_drain);
@@ -255,13 +257,12 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     let mut conv = ConversionScene::new();
     conv.lane.mark_startup_failed();
     assert!(!conv.lane.is_live());
-    let mut batches = 0;
-    let summary = conv
-        .lane
-        .run_semantic_stop(&[], clock(vec![Duration::ZERO]), |_| {
-            batches += 1;
-        });
-    assert_eq!(batches, 0);
+    let summary = conv.lane.run_semantic_drain_committing(
+        &mut conv.scene.coordinator,
+        &[],
+        clock(vec![Duration::ZERO]),
+    );
+    assert!(conv.lane.finish_semantic_stop().is_none());
     assert!(!summary.quiesced);
     assert!(!summary.final_drain);
     assert_eq!(
@@ -341,15 +342,14 @@ fn native_semantic_stop_orders_gate_drain_finish_output() {
     let mut io = ScriptedStopIo::new(lane_domain);
     io.quiesce_after = 0;
     io.positions = [(0, 0), (0, 0)];
-    let mut terminal = Vec::new();
-    let summary = run_semantic_stop(
+    let summary = run_committing_drain(
         &mut io,
         Duration::from_secs(5),
         16,
         1024,
         clock(vec![Duration::ZERO]),
-        |batch| terminal.push(batch),
     );
+    let terminal = vec![io.finish_batch()];
     assert!(summary.final_drain);
     for batch in terminal {
         conv.scene.coordinator.stage_semantic_batch(batch);
@@ -569,23 +569,21 @@ fn live_capture_status_counts_ring_loss_toward_partial() {
 }
 
 #[test]
-fn native_semantic_stop_bounds_noisy_terminal_staging() {
-    use crate::inventory_semantics::{
-        TERMINAL_STAGED_BATCH_CAP, TerminalBatchStage, run_semantic_stop,
-    };
+fn native_semantic_stop_commits_noisy_terminal_batches_promptly() {
+    use crate::inventory_semantics::run_committing_drain;
     use std::time::{Duration, Instant};
     let domain = crate::attach::capture::NativeDomainId::mint();
-    // A noisy producer: several caps of quiesce-wait batches before Q.
-    // Phase 1 proves the bound matters; phase 2 proves it holds.
-    const NOISE: usize = 4 * TERMINAL_STAGED_BATCH_CAP;
-    let scripted = || {
-        let mut io = ScriptedStopIo::new(domain);
-        io.quiesce_after = NOISE;
-        io.positions = [(0, 0), (0, 0)];
-        io.drain_markers = (1..=(NOISE as u64)).collect();
-        io
-    };
-    let clock = || {
+    // A noisy producer: an unbounded run of quiesce-wait batches before
+    // Q. Production commits every drained batch promptly instead of
+    // staging through the wait, so all of them commit in order and the
+    // Finish batch still finalizes last. If the fake ever goes quiet
+    // this fails instead of a vacuous GREEN.
+    const NOISE: usize = 132;
+    let mut io = ScriptedStopIo::new(domain);
+    io.quiesce_after = NOISE;
+    io.positions = [(0, 0), (0, 0)];
+    io.drain_markers = (1..=(NOISE as u64)).collect();
+    let clock = {
         let start = Instant::now();
         let mut at = 0;
         move || {
@@ -593,54 +591,16 @@ fn native_semantic_stop_bounds_noisy_terminal_staging() {
             start + Duration::from_millis(at)
         }
     };
-
-    // Phase 1 (noise control): unbounded staging would hold every
-    // quiesce-wait batch plus Finish — far beyond the cap. If the fake
-    // ever goes quiet this fails instead of a vacuous GREEN.
-    let mut io = scripted();
-    let mut unbounded = Vec::new();
-    let summary = run_semantic_stop(
-        &mut io,
-        Duration::from_secs(5),
-        16,
-        1024,
-        clock(),
-        |batch| unbounded.push(batch.observed_ns()),
-    );
-    assert!(summary.quiesced);
-    assert_eq!(summary.drain_batches, NOISE);
-    assert_eq!(unbounded.len(), NOISE + 1);
-    assert!(
-        unbounded.len() > TERMINAL_STAGED_BATCH_CAP,
-        "the producer must be noisy enough to overflow the cap"
-    );
-
-    // Phase 2 (bound): the stage sheds oldest-first, discloses the
-    // shed count, and preserves delivery order with Finish last.
-    let mut io = scripted();
-    let mut stage = TerminalBatchStage::new();
-    let summary = run_semantic_stop(
-        &mut io,
-        Duration::from_secs(5),
-        16,
-        1024,
-        clock(),
-        |batch| stage.push(batch),
-    );
+    let summary = run_committing_drain(&mut io, Duration::from_secs(5), 16, 1024, clock);
     assert!(summary.quiesced);
     assert!(summary.final_drain);
     assert_eq!(summary.drain_batches, NOISE);
-    assert_eq!(stage.len(), TERMINAL_STAGED_BATCH_CAP);
-    assert!(!stage.is_empty());
-    let shed = NOISE + 1 - TERMINAL_STAGED_BATCH_CAP;
-    assert_eq!(stage.shed(), shed, "every over-cap batch discloses");
-    let markers: Vec<u64> = stage
-        .into_batches()
-        .map(|batch| batch.observed_ns())
-        .collect();
-    let mut expected: Vec<u64> = ((shed as u64 + 1)..=(NOISE as u64)).collect();
+    let mut markers = io.committed.clone();
+    markers.push(io.finish_batch().observed_ns());
+    assert_eq!(markers.len(), NOISE + 1, "every noisy batch commits");
+    let mut expected: Vec<u64> = (1..=(NOISE as u64)).collect();
     expected.push(u64::MAX);
-    assert_eq!(markers, expected, "oldest shed, order kept, Finish last");
+    assert_eq!(markers, expected, "order kept, Finish last");
 }
 
 #[test]

@@ -673,10 +673,11 @@ fn native_semantic_binding_refuses_domain_conflict() {
     assert_eq!(scene.bind(caller, &module, detailed, image), Ok(()));
 }
 
-/// A scripted [`SemanticStopIo`]: the same orchestration the live lane
-/// runs, driven without a Session. Drain batches carry ascending
-/// `observed_ns` markers; the Finish batch carries `u64::MAX`, so batch
-/// order is observable without forging H0 outcomes.
+/// A scripted [`CommittingDrainBackend`]: the same production drain
+/// phases the live lane runs, driven without a Session. Committed
+/// drained batches carry ascending `observed_ns` markers; the Finish
+/// batch carries `u64::MAX`, so batch order is observable without
+/// forging H0 outcomes.
 struct ScriptedStopIo {
     domain: crate::attach::capture::NativeDomainId,
     gated: std::cell::Cell<bool>,
@@ -688,12 +689,12 @@ struct ScriptedStopIo {
     fail_positions: bool,
     position_reads: usize,
     drain_markers: Vec<u64>,
+    committed: Vec<u64>,
     events_drain: LaneDrainOutcome,
     discovery_drain: LaneDrainOutcome,
     events_stops: Vec<usize>,
     discovery_stops: Vec<usize>,
     finish_calls: usize,
-    cuts: u64,
     next_marker: u64,
 }
 
@@ -710,12 +711,12 @@ impl ScriptedStopIo {
             fail_positions: false,
             position_reads: 0,
             drain_markers: Vec::new(),
+            committed: Vec::new(),
             events_drain: LaneDrainOutcome::default(),
             discovery_drain: LaneDrainOutcome::default(),
             events_stops: Vec::new(),
             discovery_stops: Vec::new(),
             finish_calls: 0,
-            cuts: 0,
             next_marker: 1,
         }
     }
@@ -723,20 +724,27 @@ impl ScriptedStopIo {
     fn batch(&mut self, marker: u64) -> crate::inventory_semantics::SemanticBatch {
         crate::inventory_semantics::SemanticBatch::scripted(self.domain, Vec::new(), marker)
     }
+
+    fn finish_batch(&mut self) -> crate::inventory_semantics::SemanticBatch {
+        self.finish_calls += 1;
+        self.batch(u64::MAX)
+    }
 }
 
-impl SemanticStopIo for ScriptedStopIo {
-    fn request_stop(&self) {
+impl crate::inventory_semantics::CommittingDrainBackend for ScriptedStopIo {
+    fn request_stop(&mut self) {
         self.gated.set(true);
     }
 
-    fn quiescent(&self) -> bool {
+    fn quiescent(&mut self) -> bool {
         self.services >= self.quiesce_after
     }
 
-    fn service_quantum(
-        &mut self,
-    ) -> Result<Option<crate::inventory_semantics::SemanticBatch>, SemanticRefusal> {
+    fn has_pending_evidence(&mut self) -> bool {
+        false
+    }
+
+    fn service_and_commit(&mut self) -> Result<bool, SemanticRefusal> {
         self.services += 1;
         self.positions[0].0 = self.positions[0]
             .0
@@ -750,11 +758,13 @@ impl SemanticStopIo for ScriptedStopIo {
             return Err(SemanticRefusal::Unavailable);
         }
         if self.drain_markers.is_empty() {
-            return Ok(None);
+            return Ok(false);
         }
         let marker = self.drain_markers.remove(0);
         self.next_marker = self.next_marker.max(marker + 1);
-        Ok(Some(self.batch(marker)))
+        let observed = self.batch(marker).observed_ns();
+        self.committed.push(observed);
+        Ok(true)
     }
 
     fn positions(&mut self) -> Option<[(usize, usize); 2]> {
@@ -773,14 +783,5 @@ impl SemanticStopIo for ScriptedStopIo {
     fn drain_discovery_to(&mut self, stop: usize, _quantum: usize) -> LaneDrainOutcome {
         self.discovery_stops.push(stop);
         self.discovery_drain
-    }
-
-    fn finish_h0(&mut self) -> crate::inventory_semantics::SemanticBatch {
-        self.finish_calls += 1;
-        self.batch(u64::MAX)
-    }
-
-    fn continuity_cuts(&self) -> u64 {
-        self.cuts
     }
 }

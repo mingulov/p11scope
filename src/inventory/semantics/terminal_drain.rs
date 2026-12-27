@@ -23,64 +23,6 @@ pub(super) fn release_terminal_owner<T>(
     result
 }
 
-/// Bound on terminal batches staged ahead of commit: one
-/// [`TERMINAL_DRAIN_QUANTA`] window each for the quiesce wait and the
-/// post-Q drain, plus one spare. The terminal Finish batch bypasses the
-/// stage: it commits separately after H0 stops.
-#[cfg(test)]
-pub(crate) const TERMINAL_STAGED_BATCH_CAP: usize = 2 * TERMINAL_DRAIN_QUANTA + 1;
-
-/// Tests-only bounded terminal staging: the scripted stop tests feed
-/// `on_batch` here to pin bound/order/Finish-last behavior. Production
-/// commits every drained batch promptly during the drain instead of
-/// staging through the wait, so drained receipts never expire ahead
-/// of validation; the quiesce wait is time-budgeted, not
-/// batch-budgeted, so a noisy producer can deliver an unbounded number
-/// of batches before Q, and beyond [`TERMINAL_STAGED_BATCH_CAP`] the
-/// oldest staged batch sheds (counted) so staging stays bounded.
-#[cfg(test)]
-#[derive(Debug, Default)]
-pub(crate) struct TerminalBatchStage {
-    pub(super) staged: std::collections::VecDeque<SemanticBatch>,
-    pub(super) shed: usize,
-}
-
-#[cfg(test)]
-impl TerminalBatchStage {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn push(&mut self, batch: SemanticBatch) {
-        if self.staged.len() >= TERMINAL_STAGED_BATCH_CAP {
-            self.staged.pop_front();
-            self.shed += 1;
-        }
-        self.staged.push_back(batch);
-    }
-
-    /// Batches currently staged, at most [`TERMINAL_STAGED_BATCH_CAP`].
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.staged.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.staged.is_empty()
-    }
-
-    /// Oldest batches shed beyond the cap: the caller discloses this
-    /// count through the audited gap path.
-    pub(crate) fn shed(&self) -> usize {
-        self.shed
-    }
-
-    pub(crate) fn into_batches(self) -> impl Iterator<Item = SemanticBatch> {
-        self.staged.into_iter()
-    }
-}
-
 /// One bounded cursor drain's outcome: records consumed (routed calls
 /// come back as batches through `on_batch`; the remainder counts as
 /// unrouted), whether the producer moved past Q, whether work remains,
@@ -91,40 +33,6 @@ pub(crate) struct LaneDrainOutcome {
     pub post_q: bool,
     pub backlog: bool,
     pub failed: bool,
-}
-
-/// The userspace terminal surface the stop orchestration drives, so
-/// ordinary tests run the same code against a scripted fake. The live
-/// implementation owns the lane's Session and H0 driver; every method
-/// below touches only that lane's own cursors, never Inventory-domain
-/// authority and never another consumer.
-pub(crate) trait SemanticStopIo {
-    /// Gate the producer immediately (idempotent).
-    fn request_stop(&self);
-    fn quiescent(&self) -> bool;
-    /// One bounded audited H0 quantum plus servicing of the lane's own
-    /// DISCOVERY cursor (serviced, never staged anywhere). `None` is a
-    /// quiet tick; `Err` counts a quiesce refusal and the wait continues.
-    fn service_quantum(&mut self) -> Result<Option<SemanticBatch>, SemanticRefusal>;
-    /// Current (consumer, producer) for the owned EVENTS and DISCOVERY
-    /// cursors, in that order. `None` is an unreadable ring.
-    fn positions(&mut self) -> Option<[(usize, usize); 2]>;
-    /// Bounded EVENTS remainder drain to `stop`: records H0 never
-    /// routed count as unrouted; post-Q movement is reported, never
-    /// silently consumed.
-    fn drain_events_to(&mut self, stop: usize, quantum: usize) -> LaneDrainOutcome;
-    /// Bounded DISCOVERY drain to `stop`: cursor servicing only, the
-    /// records feed no authority.
-    fn drain_discovery_to(&mut self, stop: usize, quantum: usize) -> LaneDrainOutcome;
-    /// H0 `stop()` exactly once: terminal negatives and the semantic
-    /// Finish batch. Called only after every drained batch was consumed
-    /// and published, so no eligible call sits behind Stopped.
-    fn finish_h0(&mut self) -> SemanticBatch;
-    /// Actual successful continuity-cut advances (count only). Only the
-    /// tests-only composed stop reads it; production summaries read the
-    /// live capture directly.
-    #[cfg(test)]
-    fn continuity_cuts(&self) -> u64;
 }
 
 /// The terminal sequence's outcome. `q` holds the proven producer
@@ -146,155 +54,6 @@ pub(crate) struct SemanticStopSummary {
     pub final_drain: bool,
 }
 
-/// The terminal drain phases over any [`SemanticStopIo`]: gate
-/// immediately, run bounded audited H0 work while waiting up to
-/// `budget` for Q, capture both producer positions at proven Q and drain
-/// the same owned cursors to those positions in bounded quanta. H0 keeps
-/// running: every drained batch reaches `on_batch` (the caller finalizes,
-/// consumes and publishes each) before any Finish batch is produced, so
-/// the caller commits drained batches before stopping H0. On unproven Q
-/// or a read failure, positive history is preserved, semantic loss is
-/// declared, and only one explicitly bounded poll drains each cursor.
-///
-/// Tests-only: scripted stop tests drive the phases through fakes.
-/// Production drains through
-/// [`AttestedSemanticLane::run_semantic_drain_committing`], which
-/// mirrors these phases while committing every batch promptly.
-#[cfg(test)]
-pub(crate) fn run_semantic_drain(
-    io: &mut impl SemanticStopIo,
-    budget: Duration,
-    quanta: usize,
-    quantum: usize,
-    mut now: impl FnMut() -> Instant,
-    mut on_batch: impl FnMut(SemanticBatch),
-) -> SemanticStopSummary {
-    io.request_stop();
-    let start = now();
-    let mut summary = SemanticStopSummary {
-        quiesced: false,
-        waited: Duration::ZERO,
-        q: None,
-        drain_batches: 0,
-        quiesce_refusals: 0,
-        post_q_events: false,
-        post_q_discovery: false,
-        unrouted_returns: 0,
-        continuity_cuts: io.continuity_cuts(),
-        semantic_loss: false,
-        final_drain: false,
-    };
-    summary.quiesced = loop {
-        if io.quiescent() {
-            break true;
-        }
-        if now().saturating_duration_since(start) >= budget {
-            break false;
-        }
-        match io.service_quantum() {
-            Ok(Some(batch)) => {
-                summary.drain_batches += 1;
-                on_batch(batch);
-            }
-            Ok(None) => {}
-            Err(_) => summary.quiesce_refusals += 1,
-        }
-    };
-    summary.waited = now().saturating_duration_since(start);
-    // At proven Q, capture both producer positions and drain the same
-    // owned cursors to those positions in bounded quanta. H0 ticks
-    // route what they can (each batch finalizes before Finish); the
-    // remainder drain counts what H0 never routed and detects post-Q
-    // writers. Never another consumer, never past Q.
-    if summary.quiesced {
-        match io.positions() {
-            Some(current) => {
-                let q = TerminalQuiescence {
-                    events_q: current[0].1,
-                    discovery_q: current[1].1,
-                };
-                summary.q = Some(q);
-                let mut reached = current[0].0 >= q.events_q && current[1].0 >= q.discovery_q;
-                for _ in 0..quanta {
-                    if reached {
-                        break;
-                    }
-                    match io.service_quantum() {
-                        Ok(Some(batch)) => {
-                            summary.drain_batches += 1;
-                            on_batch(batch);
-                        }
-                        Ok(None) => {}
-                        Err(_) => summary.quiesce_refusals += 1,
-                    }
-                    match io.positions() {
-                        Some(current) => {
-                            reached = current[0].0 >= q.events_q && current[1].0 >= q.discovery_q;
-                        }
-                        None => {
-                            summary.semantic_loss = true;
-                            break;
-                        }
-                    }
-                }
-                if !summary.semantic_loss {
-                    let events = io.drain_events_to(q.events_q, quantum);
-                    let discovery = io.drain_discovery_to(q.discovery_q, quantum);
-                    summary.post_q_events = events.post_q;
-                    summary.post_q_discovery = discovery.post_q;
-                    summary.unrouted_returns =
-                        summary.unrouted_returns.saturating_add(events.records);
-                    if events.failed || discovery.failed {
-                        summary.semantic_loss = true;
-                    } else if reached
-                        && !events.backlog
-                        && !discovery.backlog
-                        && !events.post_q
-                        && !discovery.post_q
-                    {
-                        summary.final_drain = true;
-                    }
-                }
-            }
-            None => summary.semantic_loss = true,
-        }
-    }
-    if !summary.quiesced || summary.semantic_loss {
-        // Unproven Q or a read failure: preserve positive history,
-        // declare semantic loss, and drain only one explicitly bounded
-        // poll per cursor under the existing terminal bound.
-        summary.semantic_loss = true;
-        if let Some(current) = io.positions() {
-            let events = io.drain_events_to(current[0].1, quantum);
-            let _ = io.drain_discovery_to(current[1].1, quantum);
-            summary.unrouted_returns = summary.unrouted_returns.saturating_add(events.records);
-        }
-    }
-    summary
-}
-
-/// Tests-only composed stop over any [`SemanticStopIo`]:
-/// [`run_semantic_drain`] delivers every drained batch to `on_batch`,
-/// then H0 stops once and its terminal batch finalizes separately.
-/// Production commits between the split drain/finish phases instead.
-#[cfg(test)]
-pub(crate) fn run_semantic_stop(
-    io: &mut impl SemanticStopIo,
-    budget: Duration,
-    quanta: usize,
-    quantum: usize,
-    now: impl FnMut() -> Instant,
-    mut on_batch: impl FnMut(SemanticBatch),
-) -> SemanticStopSummary {
-    let mut summary = run_semantic_drain(io, budget, quanta, quantum, now, &mut on_batch);
-    // After all drained batches are consumed and published, H0 stops
-    // once: unresolved joins expire and the terminal negatives plus
-    // semantic Finish finalize separately, never ahead of drained calls.
-    on_batch(io.finish_h0());
-    summary.continuity_cuts = io.continuity_cuts();
-    summary
-}
-
 /// The terminal stash drain: quiet refresh evidence stashed since
 /// the last tick merges into terminal quanta (a stop before the next
 /// tick must not strand it), with receipt/outcome merge shed
@@ -305,9 +64,11 @@ pub(super) struct LiveStashDrain<'a> {
     pub(super) scans: &'a mut ScanLedger,
 }
 
-/// The live [`SemanticStopIo`]: the lane's own Session and H0 driver.
+/// The live terminal stop I/O: the lane's own Session and H0 driver.
 /// DISCOVERY servicing and remainder drains touch only this lane's
-/// cursors; nothing here stages Inventory-domain authority.
+/// cursors; nothing here stages Inventory-domain authority. The
+/// [`LiveCommittingDrain`] backend and [`finish_semantic_stop`] drive
+/// these operations directly.
 pub(super) struct LiveStopIo<'a> {
     pub(super) session: &'a mut Session,
     pub(super) capture: &'a mut SemanticCapture,
@@ -316,7 +77,7 @@ pub(super) struct LiveStopIo<'a> {
     pub(super) stash: Option<LiveStashDrain<'a>>,
 }
 
-impl SemanticStopIo for LiveStopIo<'_> {
+impl LiveStopIo<'_> {
     fn request_stop(&self) {
         self.session.stop_gate().request_stop();
     }
@@ -325,7 +86,7 @@ impl SemanticStopIo for LiveStopIo<'_> {
         self.session.stop_gate().quiescent()
     }
 
-    fn service_quantum(&mut self) -> Result<Option<SemanticBatch>, SemanticRefusal> {
+    pub(super) fn service_quantum(&mut self) -> Result<Option<SemanticBatch>, SemanticRefusal> {
         // H0 services this lane's bounded DISCOVERY and EVENTS prefixes through
         // the same retained readers during both live and terminal collection.
         let mut report = self
@@ -413,15 +174,10 @@ impl SemanticStopIo for LiveStopIo<'_> {
         }
     }
 
-    fn finish_h0(&mut self) -> SemanticBatch {
+    pub(super) fn finish_h0(&mut self) -> SemanticBatch {
         let report = self.capture.stop();
         SemanticBatch::from_tick_report(self.domain, report, Vec::new(), now_ns())
             .expect("H0 stop batches respect lane bounds")
-    }
-
-    #[cfg(test)]
-    fn continuity_cuts(&self) -> u64 {
-        self.capture.continuity_cuts()
     }
 }
 

@@ -86,6 +86,7 @@ const MEMBER_STOP_INTAKE_PER_PASS: usize = scopekit_credit::STRIDE as usize;
 const MEMBER_STOP_PASS_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 /// Wall-time budget of one member's maps read and proofs.
 const MEMBER_STOP_MEMBER_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
+const NO_TIME_LEFT: &str = "the pass had no time left to look at its files";
 /// Bounded maps read per stopped member.
 const MEMBER_STOP_MAPS_BYTES: usize = 4 * 1024 * 1024;
 /// Bounded files inspected per stopped member and service pass.
@@ -697,8 +698,13 @@ impl Engine {
                     fuse_rows,
                 )
             });
+        let may_wait = now_ns.saturating_sub(since_ns) < MEMBER_STOP_HOLD_NS;
         let ((cleared, providers, walk_unproven), fuse_rows) = match rows {
             Ok(proven) => proven,
+            Err(_) if may_wait && crate::clock::now() >= deadline => {
+                self.keep_for_retry(tgid, since_ns, NO_TIME_LEFT);
+                return false;
+            }
             Err(error) => {
                 self.member_stops.stats.unreadable =
                     self.member_stops.stats.unreadable.saturating_add(1);
@@ -734,6 +740,11 @@ impl Engine {
         let stopping_proven = cleared.contains(&stop.file)
             || self.member_stops.cleared.contains(&stop.file)
             || providers.iter().any(|(row, _)| row.key == stop.file);
+        // It came at the end of this pass. The next one takes it first.
+        if !stopping_proven && may_wait && crate::clock::now() >= deadline {
+            self.keep_for_retry(tgid, since_ns, NO_TIME_LEFT);
+            return false;
+        }
         if !stopping_proven || walk_unproven {
             self.member_stops.stats.unproven_resumes =
                 self.member_stops.stats.unproven_resumes.saturating_add(1);

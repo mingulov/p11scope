@@ -314,3 +314,27 @@ fn the_file_from_before_is_hooked_in_the_layer_below() {
         assert_eq!(lab.staged(), [path]);
     }
 }
+
+/// Its turn can come when the pass has no time left. It is not let go for that:
+/// the next pass looks at it, and only the end of its hold ends the waiting.
+#[test]
+fn a_program_that_comes_at_the_end_of_a_pass_waits_for_the_next_one() {
+    for has_time_later in [true, false] {
+        let mut lab = InAContainer::new();
+        lab.engine.member_stops.member_budget = Some(std::time::Duration::ZERO);
+        let pid = lab.load(1);
+        lab.pass(2);
+        assert!(member_still_stopped_for_test(pid));
+        assert!(!files_the_first_use_row(&lab.engine));
+        if has_time_later {
+            lab.engine.member_stops.member_budget = None;
+            lab.pass(3);
+            lab.pass(4);
+            assert_eq!(lab.engine.member_stop_stats_for_test().attached_resumes, 1);
+        } else {
+            lab.pass(2 + super::member_stop::MEMBER_STOP_HOLD_NS);
+        }
+        assert!(member_resumed_for_test(pid));
+        assert_eq!(files_the_first_use_row(&lab.engine), !has_time_later);
+    }
+}

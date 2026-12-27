@@ -50,13 +50,15 @@ fn every_owned_run_error_category_is_named_and_distinct() {
     // it never replaces it, and it never attaches to an unrelated failure.
     let capture_available = crate::doctor::verdict(&crate::doctor::probe(None, None)) == 0;
     if !capture_available {
+        // The advice names this program, whose folder may be called anything.
+        let own = std::env::current_exe().unwrap().display().to_string();
+        let refusal = |args: &cli::RunArgs| {
+            let error = run_owned(args).expect_err("an unavailable capture lane must refuse");
+            format!("{error:#}").replace(&own, "p11scope")
+        };
         // Required host admission now precedes the hazard preflight.
         // Both are finite environment refusals before a child is forked.
-        let never = format!(
-            "{:#}",
-            run_owned(&run_args(cli::PausePolicy::Never, &["/bin/true"]))
-                .expect_err("an unavailable capture lane must refuse")
-        );
+        let never = refusal(&run_args(cli::PausePolicy::Never, &["/bin/true"]));
         // HIGH-1: without privilege the self-probe's refusal names the
         // missing privilege instead of a hazard; either is the
         // environment's own category, never a pause failure.
@@ -71,10 +73,7 @@ fn every_owned_run_error_category_is_named_and_distinct() {
         // category: the session still cannot start without BPF.
         let mut overridden = run_args(cli::PausePolicy::Never, &["/bin/true"]);
         overridden.allow_confined_uretprobe = true;
-        let behind_override = format!(
-            "{:#}",
-            run_owned(&overridden).expect_err("an unavailable capture lane must refuse")
-        );
+        let behind_override = refusal(&overridden);
         assert!(
             behind_override.contains("attach session") || behind_override.contains("live capture "),
             "{behind_override}"
@@ -83,11 +82,7 @@ fn every_owned_run_error_category_is_named_and_distinct() {
             !behind_override.contains("pause"),
             "an environment failure is not a pause failure: {behind_override}"
         );
-        let always = format!(
-            "{:#}",
-            run_owned(&run_args(cli::PausePolicy::Always, &["/bin/true"]))
-                .expect_err("an unavailable capture lane must refuse")
-        );
+        let always = refusal(&run_args(cli::PausePolicy::Always, &["/bin/true"]));
         assert!(always.contains("pause"), "{always}");
         assert!(
             environment(&always),

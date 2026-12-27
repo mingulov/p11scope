@@ -52,6 +52,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 REPO=$PWD
 . scripts/lib.sh
+KEYOPS_NAME=key-operations-linked-control
+# shellcheck source=scripts/ci/key-operations-lib.sh
+. scripts/ci/key-operations-lib.sh
 
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
 SETTLE_S=${SETTLE_S:-10}
@@ -62,22 +65,7 @@ NOMANIFEST_CAP_S=${NOMANIFEST_CAP_S:-60}
 DURATION=${DURATION:-300}
 FIXTURE_TIMEOUT_S=${FIXTURE_TIMEOUT_S:-120}
 FIXTURE_ALARM_MS=${P11SCOPE_KEY_FIXTURE_TIMEOUT_MS:-90000}
-SEAL_LINE="p11scope: semantic lane ready"
 SELFTEST=${KEYOPS_SELFTEST_NO_PRIV:-0}
-
-is_positive_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    [ "$1" -gt 0 ]
-}
-
-is_non_negative_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    return 0
-}
-
-say() { echo "key-operations-linked-control: $*"; }
-die() { echo "key-operations-linked-control: harness error: $*" >&2; exit 2; }
-missing() { echo "key-operations-linked-control: missing prerequisite: $*" >&2; exit 77; }
 
 [ "$#" -eq 2 ] || { echo "usage: $0 P11SCOPE OUTDIR" >&2; exit 2; }
 P11SCOPE=$1 OUTDIR=$2
@@ -99,234 +87,27 @@ DRIVER=$REPO/scripts/ci/key_operations_fixture.py
 SIGNAL_EXEC=$REPO/scripts/ci/run_default_signals.py
 QUALIFY=${KEYOPS_SELFTEST_QUALIFY:-$REPO/scripts/qualify-key-operations.py}
 LEDGER_CHECK=${KEYOPS_SELFTEST_LEDGER_CHECK:-$REPO/scripts/key-operation-ledger.py}
-FIXTURE_SRC_DEFAULT=$REPO/tests/fixtures/key-operations/rsa-ledger.c
-GATED_SRC=$REPO/tests/fixtures/public-cli/gated.c
 DISCOVER_DEFAULT=$(dirname "$P11SCOPE")/p11scope-discover
 DISCOVER=${KEYOPS_SELFTEST_DISCOVER:-$DISCOVER_DEFAULT}
 
-# Private work dir: the observer refuses an output directory below any
-# group- or other-writable ancestor, so every -o file lives here and is
-# copied to OUTDIR at the end of each cell.
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/p11scope-keyops-linked-XXXXXX")
-chmod 0700 "$WORK"
-BIN=$WORK/bin
-mkdir -p "$BIN"
-
-OBSERVER_PID=
-DRIVER_PID=
-SEED_PID=
-
-# pid_alive PID: true while PID exists and has not exited. Not kill -0:
-# the observer runs under sudo, whose front-end briefly holds every uid
-# as root, and kill -0 from the caller then fails with EPERM although
-# the observer lives (a false "observer died" with an empty stderr).
-pid_alive() {
-    [ -n "$1" ] || return 1
-    state=$(sed -n 's/.*) \([A-Za-z]\) .*/\1/p' "/proc/$1/stat" 2>/dev/null)
-    [ -n "$state" ] && [ "$state" != Z ] && [ "$state" != X ]
-}
-
-# signal_observer SIG: deliver SIG to the observer exactly once. A send
-# refused with EPERM during sudo's root window was never delivered, so
-# it is retried while the observer lives; one delivered signal stays one.
-signal_observer() {
-    [ -n "$OBSERVER_PID" ] || return 0
-    tries=0
-    while ! kill "-$1" "$OBSERVER_PID" 2>/dev/null; do
-        pid_alive "$OBSERVER_PID" || return 0
-        tries=$((tries + 1))
-        [ "$tries" -lt 100 ] || { echo "could not signal observer $OBSERVER_PID with $1" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$DRIVER_PID" ] || kill -TERM "$DRIVER_PID" 2>/dev/null || true
-    signal_observer TERM || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    [ -z "$DRIVER_PID" ] || wait "$DRIVER_PID" 2>/dev/null || true
-    [ -z "$OBSERVER_PID" ] || wait "$OBSERVER_PID" 2>/dev/null || true
-    exit "$status"
-}
+keyops_work_dir linked
 . scripts/cleanup-traps.sh
 
-row() {
-    # row CELL PASS QUALIFICATION DETAIL >> results.jsonl
-    python3 -I - "$OUTDIR/results.jsonl" "$1" "$2" "$3" "$4" <<'EOF' || die "results write failed"
-import json, sys
-path, cell, passed, qual, detail = sys.argv[1:6]
-row = {"cell": cell, "pass": passed == "1",
-       "qualification": qual, "detail": detail}
-with open(path, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(row) + "\n")
-print(json.dumps(row))
-EOF
-}
-
 if [ "$SELFTEST" != 1 ]; then
-    command -v gcc >/dev/null || missing "gcc"
-    command -v softhsm2-util >/dev/null || missing "softhsm2-util"
-    command -v flock >/dev/null || missing "flock"
-    command -v sudo >/dev/null || missing "sudo"
+    keyops_require_tools
     sudo -n true 2>/dev/null || missing "passwordless sudo"
     [ -x "$DISCOVER" ] || missing "p11scope-discover beside $P11SCOPE"
-    # An ancestor must hold the privileged lock: a concurrent privileged
-    # test or capture would corrupt these linked cells.
-    python3 -I - "$LOCK" "$$" <<'EOF' || die "run under flock $LOCK: no ancestor holds the privileged lock"
-import os, sys
-path, me = sys.argv[1], int(sys.argv[2])
-try:
-    inode = str(os.stat(path).st_ino)
-except OSError:
-    sys.exit(1)
-holders = []
-for line in open("/proc/locks"):
-    fields = line.split()
-    if "->" in fields:
-        continue
-    if (len(fields) >= 6 and fields[1] == "FLOCK" and fields[3] == "WRITE"
-            and fields[5].rsplit(":", 1)[-1] == inode):
-        holders.append(int(fields[4]))
-chain, pid = {me}, me
-while pid > 1:
-    try:
-        status = open(f"/proc/{pid}/status").read()
-    except OSError:
-        break
-    pid = int(next(l.split()[1] for l in status.splitlines() if l.startswith("PPid:")))
-    chain.add(pid)
-sys.exit(0 if any(h in chain for h in holders) else 1)
-EOF
+    keyops_require_lock
 fi
-
-if [ -n "${MODULE-}" ]; then
-    PROVIDER=$MODULE
-else
-    PROVIDER=$(python3 -I scripts/release-matrix-contract.py --select-module 2>/dev/null) \
-        || missing "no SoftHSM provider (release-matrix-contract --select-module failed)"
-fi
-[ -f "$PROVIDER" ] || missing "SoftHSM provider not a file: $PROVIDER"
-
-find_header_dir() {
-    if [ -n "${PKCS11_HEADER_DIR-}" ]; then
-        [ -f "$PKCS11_HEADER_DIR/pkcs11.h" ] && { echo "$PKCS11_HEADER_DIR"; return 0; }
-        return 1
-    fi
-    for dir in /usr/include /usr/include/softhsm /usr/include/p11-kit-1/p11-kit; do
-        [ -f "$dir/pkcs11.h" ] && { echo "$dir"; return 0; }
-    done
-    # The workspace build populates the cargo registry beside the P11SCOPE
-    # binary build; cryptoki-sys vendors the header there.
-    for header in "$HOME"/.cargo/registry/src/*/cryptoki-sys-*/vendor/pkcs11.h; do
-        [ -f "$header" ] && { dirname "$header"; return 0; }
-    done
-    return 1
-}
-
-if [ -n "${KEYOPS_SELFTEST_FIXTURE_BIN-}" ]; then
-    FIXTURE=$KEYOPS_SELFTEST_FIXTURE_BIN
-else
-    HEADER_DIR=$(find_header_dir) || missing "no pkcs11.h (tried system dirs and cryptoki-sys vendor)"
-    gcc -O2 -Wall -Wextra -Werror -I "$HEADER_DIR" -o "$BIN/rsa-ledger" \
-        "$FIXTURE_SRC_DEFAULT" -ldl || die "rsa-ledger does not compile"
-    FIXTURE=$BIN/rsa-ledger
-fi
-if [ -n "${KEYOPS_SELFTEST_GATED_BIN-}" ]; then
-    GATED=$KEYOPS_SELFTEST_GATED_BIN
-else
-    command -v gcc >/dev/null || missing "gcc"
-    gcc -O1 -Wall -Wextra -Werror -I "$REPO/tests/fixtures" -o "$BIN/gated" "$GATED_SRC" -ldl \
-        || die "gated anchor does not compile"
-    GATED=$BIN/gated
-fi
+keyops_select_provider
+keyops_ledger_fixture "${KEYOPS_SELFTEST_FIXTURE_BIN-}"
+keyops_gated_anchor "${KEYOPS_SELFTEST_GATED_BIN-}"
 
 say "provider: $PROVIDER"
 say "fixture: $FIXTURE"
 
-if [ "$SELFTEST" != 1 ]; then
-    export SOFTHSM2_CONF=$WORK/softhsm2.conf
-    rm -rf "$WORK/tokens"
-    mkdir -p "$WORK/tokens"
-    cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
-    softhsm2-util --init-token --free --label keyops-linked --so-pin 1234 --pin 1234 \
-        >/dev/null || die "token init failed"
-    "$DISCOVER" --module "$PROVIDER" -o "$WORK/manifest.json" || die "discover failed"
-    MANIFEST=$WORK/manifest.json
-else
-    MANIFEST=${KEYOPS_SELFTEST_MANIFEST:-$WORK/manifest.json}
-    [ -f "$MANIFEST" ] || echo '{"selftest": true}' > "$MANIFEST"
-fi
-export P11SCOPE_KEY_FIXTURE_PIN=1234
-export P11SCOPE_KEY_FIXTURE_TIMEOUT_MS=$FIXTURE_ALARM_MS
-
-# The root observer must see the disposable token: stock sudoers
-# scrubs SOFTHSM2_CONF, so preserve it like the bench script does.
-SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"
-[ "$SELFTEST" = 1 ] && SUDO=""
-
-# wait_for_line FILE PREFIX TIMEOUT_S: the linked-ready signal is the
-# semantic seal line (SEMANTIC_SEAL_LINE, src/inventory/mod.rs); linkage
-# itself is judged from the document, never from stderr.
-wait_for_line() {
-    end=$(( $(date +%s) + $3 ))
-    while ! grep -Fq "$2" "$1" 2>/dev/null; do
-        if [ -n "$OBSERVER_PID" ] && ! pid_alive "$OBSERVER_PID"; then
-            echo "observer died before [$2]" >&2
-            return 1
-        fi
-        [ "$(date +%s)" -lt "$end" ] || { echo "never saw [$2] within $3s" >&2; return 1; }
-        sleep 0.2
-    done
-    return 0
-}
-
-# start_seed CELLDIR: hold the provider mapped so pass 0 attaches.
-start_seed() {
-    "$GATED" "$PROVIDER" 0 0 "$1/gate-never" > "$1/seed.log" 2>&1 &
-    SEED_PID=$!
-    end=$(( $(date +%s) + 60 ))
-    while ! grep -q "^READY" "$1/seed.log" 2>/dev/null; do
-        kill -0 "$SEED_PID" 2>/dev/null || { echo "seed died" >&2; return 1; }
-        [ "$(date +%s)" -lt "$end" ] || { echo "seed never READY" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-stop_seed() {
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    SEED_PID=
-}
-
-# reap_leftovers: a failed flow returns with its family alive (the
-# observer keeps BPF loaded, the seed holds its session). Reap every
-# tracked child before the next cell starts so a failure cannot corrupt
-# it. TERM only; the one-SIGINT rule governs the observer's own stop.
-reap_leftovers() {
-    signal_observer TERM || true
-    for pid in "$DRIVER_PID" "$SEED_PID"; do
-        [ -n "$pid" ] || continue
-        kill -TERM "$pid" 2>/dev/null || true
-    done
-    for pid in "$OBSERVER_PID" "$DRIVER_PID" "$SEED_PID"; do
-        [ -n "$pid" ] || continue
-        wait "$pid" 2>/dev/null || true
-    done
-    OBSERVER_PID=
-    DRIVER_PID=
-    SEED_PID=
-}
+keyops_ledger_token keyops-linked
+keyops_select_sudo
 
 # stop_observer: one SIGINT, then a bounded wait; a second signal would
 # cancel the joint finish, so there is exactly one. Returns 1 only when
@@ -348,75 +129,32 @@ stop_observer() {
     return 0
 }
 
-copy_evidence() {
-    # copy_evidence CELLDIR NAME...: hand root-owned files back, then copy.
-    dir=$1; shift
-    for file in "$@"; do
-        [ -f "$dir/$file" ] || continue
-        if [ "$SELFTEST" != 1 ]; then
-            reclaim_root_output "$dir/$file" || return 1
-        fi
-        cp "$dir/$file" "$OUTDIR/$file" || return 1
+# wait_driver_pid DIR: set fixture_pid once the driver has spawned it.
+wait_driver_pid() {
+    end=$(( $(date +%s) + 60 ))
+    while ! grep -q "^pid=" "$1/driver.log" 2>/dev/null; do
+        kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver died" >&2; return 1; }
+        [ "$(date +%s)" -lt "$end" ] || { echo "driver never spawned" >&2; return 1; }
+        sleep 0.1
     done
-    return 0
+    fixture_pid=$(sed -n 's/^pid=//p' "$1/driver.log" | head -n 1)
+}
+
+# keep_cell_evidence CELLDIR PREFIX: copy a finished cell's evidence to
+# OUTDIR under the cell's own names.
+keep_cell_evidence() {
+    copy_evidence "$1" out.json ledger.jsonl observer.stderr driver.log admit-sync.txt \
+        || die "evidence copy failed"
+    mv "$OUTDIR/out.json" "$OUTDIR/$2.json" || die "evidence rename failed"
+    for base in ledger.jsonl observer.stderr driver.log admit-sync.txt; do
+        mv "$OUTDIR/$base" "$OUTDIR/$2-$base" || die "evidence rename failed"
+    done
 }
 
 # run_linked_flow CELLDIR OBSERVER_BIN SCOPE_ARGS: seed, observer, gated
 # fixture, SIGINT after done. Prints the fixture pid when SCOPE_ARGS
 # needs it (linked-pid starts its observer after the fixture spawns).
 # Sets OBSERVER_EXIT. Returns nonzero on harness failure.
-# sync_and_release DIR: with the driver spawned and settled (DRIVER_PID
-# set) and the observer running, parse the fixture pid, wait for a pass
-# to admit it, release its G barrier and wait for done. Returns 1 on
-# flow failure. An admission timeout proceeds and records: the workload
-# may still attach on demand, and the oracle/counts judge vacuity.
-sync_and_release() {
-    dir=$1
-    fixture_pid=$(sed -n 's/^pid=//p' "$dir/driver.log" 2>/dev/null | head -n 1)
-    [ -n "$fixture_pid" ] || { echo "driver never spawned the fixture" >&2; return 1; }
-    admit_end=$(( $(date +%s) + ADMIT_TIMEOUT_S ))
-    admitted=no
-    while ! grep -Fq "admitted (pid $fixture_pid)" "$dir/observer.stderr" 2>/dev/null; do
-        if ! kill -0 "$DRIVER_PID" 2>/dev/null; then
-            echo "driver exited before admission" >&2
-            return 1
-        fi
-        if ! pid_alive "$OBSERVER_PID"; then
-            echo "observer exited before admission" >&2
-            return 1
-        fi
-        if [ "$(date +%s)" -ge "$admit_end" ]; then
-            break
-        fi
-        sleep 0.5
-    done
-    if grep -Fq "admitted (pid $fixture_pid)" "$dir/observer.stderr" 2>/dev/null; then
-        admitted=yes
-    fi
-    echo "fixture pid $fixture_pid admitted before G: $admitted" | tee "$dir/admit-sync.txt" >&2
-    # Admission is the manifest/module grant; the semantic receipt and the
-    # pre/post-boundary gating may still be settling. ADMIT_SETTLE_S holds
-    # G back so a rerun can test whether the S1 count is settle-sensitive.
-    sleep "$ADMIT_SETTLE_S"
-    : > "$dir/gofile"
-    end=$(( $(date +%s) + FIXTURE_TIMEOUT_S ))
-    while [ ! -f "$dir/donefile" ]; do
-        if ! kill -0 "$DRIVER_PID" 2>/dev/null; then
-            echo "driver exited before done" >&2
-            cat "$dir/driver.stderr" >&2 2>/dev/null || true
-            return 1
-        fi
-        if ! pid_alive "$OBSERVER_PID"; then
-            echo "observer exited before done" >&2
-            tail -n 20 "$dir/observer.stderr" >&2 2>/dev/null || true
-            return 1
-        fi
-        [ "$(date +%s)" -lt "$end" ] || { echo "fixture never done" >&2; return 1; }
-        sleep 0.2
-    done
-    return 0
-}
-
 run_linked_flow() {
     dir=$1 observer=$2
     shift 2
@@ -426,17 +164,8 @@ run_linked_flow() {
     if [ "$1" = "--pid-from-driver" ]; then
         shift
         rm -f "$dir/gofile" "$dir/donefile" "$dir/stopfile"
-        python3 -I "$DRIVER" "$FIXTURE" "$PROVIDER" "$dir/ledger.jsonl" \
-            "$dir/gofile" "$dir/donefile" "$dir/stopfile" \
-            "$FIXTURE_TIMEOUT_S" > "$dir/driver.log" 2> "$dir/driver.stderr" &
-        DRIVER_PID=$!
-        end=$(( $(date +%s) + 60 ))
-        while ! grep -q "^pid=" "$dir/driver.log" 2>/dev/null; do
-            kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver died" >&2; return 1; }
-            [ "$(date +%s)" -lt "$end" ] || { echo "driver never spawned" >&2; return 1; }
-            sleep 0.1
-        done
-        fixture_pid=$(sed -n 's/^pid=//p' "$dir/driver.log" | head -n 1)
+        start_driver "$dir"
+        wait_driver_pid "$dir" || return 1
         # shellcheck disable=SC2086
         $SUDO python3 -I "$SIGNAL_EXEC" "$observer" inventory --pid "$fixture_pid" "$@" \
             -o "$dir/out.json" > "$dir/observer.log" 2> "$dir/observer.stderr" &
@@ -453,10 +182,7 @@ run_linked_flow() {
         OBSERVER_PID=$!
         wait_for_line "$dir/observer.stderr" "$SEAL_LINE" 120 || return 1
         sleep "$SETTLE_S"
-        python3 -I "$DRIVER" "$FIXTURE" "$PROVIDER" "$dir/ledger.jsonl" \
-            "$dir/gofile" "$dir/donefile" "$dir/stopfile" \
-            "$FIXTURE_TIMEOUT_S" > "$dir/driver.log" 2> "$dir/driver.stderr" &
-        DRIVER_PID=$!
+        start_driver "$dir"
         sleep 2
     fi
     sync_and_release "$dir" || return 1
@@ -580,17 +306,8 @@ run_off_build_cell() {
     mkdir -p "$CELLDIR" && chmod 0700 "$CELLDIR" || die "cell dir $CELLDIR"
     start_seed "$CELLDIR" || die "seed failed"
     rm -f "$CELLDIR/gofile" "$CELLDIR/donefile" "$CELLDIR/stopfile"
-    python3 -I "$DRIVER" "$FIXTURE" "$PROVIDER" "$CELLDIR/ledger.jsonl" \
-        "$CELLDIR/gofile" "$CELLDIR/donefile" "$CELLDIR/stopfile" \
-        "$FIXTURE_TIMEOUT_S" > "$CELLDIR/driver.log" 2> "$CELLDIR/driver.stderr" &
-    DRIVER_PID=$!
-    end=$(( $(date +%s) + 60 ))
-    while ! grep -q "^pid=" "$CELLDIR/driver.log" 2>/dev/null; do
-        kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver died" >&2; return 1; }
-        [ "$(date +%s)" -lt "$end" ] || { echo "driver never spawned" >&2; return 1; }
-        sleep 0.1
-    done
-    fixture_pid=$(sed -n 's/^pid=//p' "$CELLDIR/driver.log" | head -n 1)
+    start_driver "$CELLDIR"
+    wait_driver_pid "$CELLDIR" || return 1
     # shellcheck disable=SC2086
     $SUDO python3 -I "$SIGNAL_EXEC" "$P11SCOPE_OFF" inventory --pid "$fixture_pid" --capture native \
         --key-operations --manifest "$MANIFEST" --duration "$DURATION" \
@@ -609,13 +326,7 @@ run_off_build_cell() {
         wait "$DRIVER_PID" 2>/dev/null || { echo "driver failed" >&2; return 1; }
         DRIVER_PID=
         stop_seed
-        copy_evidence "$CELLDIR" out.json ledger.jsonl observer.stderr driver.log admit-sync.txt \
-            || die "evidence copy failed"
-        mv "$OUTDIR/out.json" "$OUTDIR/off-build.json" || die "evidence rename failed"
-        mv "$OUTDIR/ledger.jsonl" "$OUTDIR/off-build-ledger.jsonl" || die "evidence rename failed"
-        mv "$OUTDIR/observer.stderr" "$OUTDIR/off-build-observer.stderr" || die "evidence rename failed"
-        mv "$OUTDIR/driver.log" "$OUTDIR/off-build-driver.log" || die "evidence rename failed"
-        mv "$OUTDIR/admit-sync.txt" "$OUTDIR/off-build-admit-sync.txt" || die "evidence rename failed"
+        keep_cell_evidence "$CELLDIR" off-build
     else
         OFF_MODE=refuse
         OFF_EXIT=0
@@ -641,13 +352,7 @@ mkdir -p "$CELLDIR" && chmod 0700 "$CELLDIR" || die "cell dir $CELLDIR"
 if run_linked_flow "$CELLDIR" "$P11SCOPE" --system --capture native \
         --key-operations --manifest "$MANIFEST" --duration "$DURATION" \
         2> "$CELLDIR/flow.stderr"; then
-    copy_evidence "$CELLDIR" out.json ledger.jsonl observer.stderr driver.log admit-sync.txt \
-        || die "evidence copy failed"
-    mv "$OUTDIR/out.json" "$OUTDIR/linked-system.json" || die "evidence rename failed"
-    mv "$OUTDIR/ledger.jsonl" "$OUTDIR/linked-system-ledger.jsonl" || die "evidence rename failed"
-    mv "$OUTDIR/observer.stderr" "$OUTDIR/linked-system-observer.stderr" || die "evidence rename failed"
-    mv "$OUTDIR/driver.log" "$OUTDIR/linked-system-driver.log" || die "evidence rename failed"
-    mv "$OUTDIR/admit-sync.txt" "$OUTDIR/linked-system-admit-sync.txt" || die "evidence rename failed"
+    keep_cell_evidence "$CELLDIR" linked-system
     if python3 -I "$LEDGER_CHECK" "$OUTDIR/linked-system-ledger.jsonl" \
             > "$OUTDIR/linked-system-ledger-check.log" 2>&1; then
         if ! oo_line=$(python3 -I "$CHECKS" oo "$OUTDIR/linked-system.json"); then
@@ -751,13 +456,7 @@ mkdir -p "$CELLDIR" && chmod 0700 "$CELLDIR" || die "cell dir $CELLDIR"
 if run_linked_flow "$CELLDIR" "$P11SCOPE" --pid-from-driver --capture native \
         --key-operations --manifest "$MANIFEST" --duration "$DURATION" \
         2> "$CELLDIR/flow.stderr"; then
-    copy_evidence "$CELLDIR" out.json ledger.jsonl observer.stderr driver.log admit-sync.txt \
-        || die "evidence copy failed"
-    mv "$OUTDIR/out.json" "$OUTDIR/linked-pid.json" || die "evidence rename failed"
-    mv "$OUTDIR/ledger.jsonl" "$OUTDIR/linked-pid-ledger.jsonl" || die "evidence rename failed"
-    mv "$OUTDIR/observer.stderr" "$OUTDIR/linked-pid-observer.stderr" || die "evidence rename failed"
-    mv "$OUTDIR/driver.log" "$OUTDIR/linked-pid-driver.log" || die "evidence rename failed"
-    mv "$OUTDIR/admit-sync.txt" "$OUTDIR/linked-pid-admit-sync.txt" || die "evidence rename failed"
+    keep_cell_evidence "$CELLDIR" linked-pid
     if ! oo_line=$(python3 -I "$CHECKS" oo "$OUTDIR/linked-pid.json"); then
         row linked-pid 0 failed "observer report missing or unparsable"
         FAILURES=$((FAILURES + 1))
@@ -829,13 +528,7 @@ if run_linked_flow "$CELLDIR" "$P11SCOPE" --pid-from-driver --capture native \
         --manifest "$MANIFEST" --duration "$DURATION" \
         2> "$CELLDIR/flow.stderr"; then
     SETTLE_S=$FLAG_OFF_S1_SETTLE_SAVED
-    copy_evidence "$CELLDIR" out.json ledger.jsonl observer.stderr driver.log admit-sync.txt \
-        || die "evidence copy failed"
-    mv "$OUTDIR/out.json" "$OUTDIR/flag-off-s1.json" || die "evidence rename failed"
-    mv "$OUTDIR/ledger.jsonl" "$OUTDIR/flag-off-s1-ledger.jsonl" || die "evidence rename failed"
-    mv "$OUTDIR/observer.stderr" "$OUTDIR/flag-off-s1-observer.stderr" || die "evidence rename failed"
-    mv "$OUTDIR/driver.log" "$OUTDIR/flag-off-s1-driver.log" || die "evidence rename failed"
-    mv "$OUTDIR/admit-sync.txt" "$OUTDIR/flag-off-s1-admit-sync.txt" || die "evidence rename failed"
+    keep_cell_evidence "$CELLDIR" flag-off-s1
     if ! oo_line=$(python3 -I "$CHECKS" oo "$OUTDIR/flag-off-s1.json"); then
         row flag-off-s1 0 failed "observer report missing or unparsable"
         FAILURES=$((FAILURES + 1))
@@ -884,13 +577,7 @@ if run_linked_flow "$CELLDIR" "$P11SCOPE" --pid-from-driver --capture native \
         --manifest "$MANIFEST" --duration "$DURATION" \
         2> "$CELLDIR/flow.stderr"; then
     SETTLE_S=$DIAG_SETTLE_SAVED
-    copy_evidence "$CELLDIR" out.json ledger.jsonl observer.stderr driver.log admit-sync.txt \
-        || die "evidence copy failed"
-    mv "$OUTDIR/out.json" "$OUTDIR/flag-off-s1-settle10.json" || die "evidence rename failed"
-    mv "$OUTDIR/ledger.jsonl" "$OUTDIR/flag-off-s1-settle10-ledger.jsonl" || die "evidence rename failed"
-    mv "$OUTDIR/observer.stderr" "$OUTDIR/flag-off-s1-settle10-observer.stderr" || die "evidence rename failed"
-    mv "$OUTDIR/driver.log" "$OUTDIR/flag-off-s1-settle10-driver.log" || die "evidence rename failed"
-    mv "$OUTDIR/admit-sync.txt" "$OUTDIR/flag-off-s1-settle10-admit-sync.txt" || die "evidence rename failed"
+    keep_cell_evidence "$CELLDIR" flag-off-s1-settle10
     if ! oo_line=$(python3 -I "$CHECKS" oo "$OUTDIR/flag-off-s1-settle10.json"); then
         row flag-off-s1-settle10 0 failed "observer report missing or unparsable"
         FAILURES=$((FAILURES + 1))

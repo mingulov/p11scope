@@ -50,6 +50,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 REPO=$PWD
 . scripts/lib.sh
+KEYOPS_NAME=key-operations-shortlived
+# shellcheck source=scripts/ci/key-operations-lib.sh
+. scripts/ci/key-operations-lib.sh
 
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
 DURATION=${DURATION:-90}
@@ -58,73 +61,7 @@ SETTLE_S=${SETTLE_S:-2}
 N_CALLERS=${N_CALLERS:-6}
 SLEEP_MS=${SLEEP_MS:-6000}
 PIN=${PIN:-1234}
-SEAL_LINE="p11scope: semantic lane ready"
 SELFTEST=${KEYOPS_SL_SELFTEST_NO_PRIV:-0}
-
-is_positive_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    [ "$1" -gt 0 ]
-}
-
-is_non_negative_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    return 0
-}
-
-say() { echo "key-operations-shortlived: $*"; }
-die() { echo "key-operations-shortlived: harness error: $*" >&2; exit 2; }
-missing() { echo "key-operations-shortlived: missing prerequisite: $*" >&2; exit 77; }
-
-# pid_alive PID: true while PID exists and has not exited. Not kill -0:
-# the observer runs under sudo, whose front-end briefly holds every uid
-# as root, and kill -0 from the caller then fails with EPERM although
-# the observer lives (a false "observer died" with an empty stderr).
-pid_alive() {
-    [ -n "$1" ] || return 1
-    state=$(sed -n 's/.*) \([A-Za-z]\) .*/\1/p' "/proc/$1/stat" 2>/dev/null)
-    [ -n "$state" ] && [ "$state" != Z ] && [ "$state" != X ]
-}
-
-# signal_observer SIG: deliver SIG to the observer exactly once. A send
-# refused with EPERM during sudo's root window was never delivered, so
-# it is retried while the observer lives; one delivered signal stays one.
-signal_observer() {
-    [ -n "$OBSERVER_PID" ] || return 0
-    tries=0
-    while ! kill "-$1" "$OBSERVER_PID" 2>/dev/null; do
-        pid_alive "$OBSERVER_PID" || return 0
-        tries=$((tries + 1))
-        [ "$tries" -lt 100 ] || { echo "could not signal observer $OBSERVER_PID with $1" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-self_test_units() {
-    # pid_alive: self alive, reaped child dead, init alive (kill -0 on
-    # init fails EPERM for non-root callers, which is the premise).
-    pid_alive "$$" || { echo "self-test FAIL: self not alive" >&2; return 1; }
-    sleep 0.05 &
-    dead=$!
-    wait "$dead" 2>/dev/null || true
-    pid_alive "$dead" 2>/dev/null && { echo "self-test FAIL: dead pid alive" >&2; return 1; }
-    pid_alive 1 || { echo "self-test FAIL: init not alive" >&2; return 1; }
-    if [ "$(id -u)" -ne 0 ]; then
-        kill -0 1 2>/dev/null && { echo "self-test FAIL: kill -0 on init unexpectedly worked" >&2; return 1; }
-    fi
-    # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.
-    OBSERVER_PID=
-    signal_observer TERM || { echo "self-test FAIL: empty pid" >&2; return 1; }
-    sleep 30 &
-    OBSERVER_PID=$!
-    signal_observer TERM || { echo "self-test FAIL: TERM undelivered" >&2; return 1; }
-    sleep 0.2
-    pid_alive "$OBSERVER_PID" && { echo "self-test FAIL: sleeper survived TERM" >&2; kill -KILL "$OBSERVER_PID" 2>/dev/null || true; return 1; }
-    wait "$OBSERVER_PID" 2>/dev/null || true
-    OBSERVER_PID=
-    echo "key-operations-shortlived self-test: OK"
-    return 0
-}
 
 if [ "${1-}" = "--self-test" ]; then
     self_test_units
@@ -146,92 +83,16 @@ mkdir -p "$OUTDIR" || die "cannot create $OUTDIR"
 CHECKS=$REPO/scripts/ci/key_operations_shortlived_checks.py
 SIGNER_SRC=$REPO/tests/fixtures/shortlived-sign/shortlived-sign.c
 KEYGEN_SRC=$REPO/tests/fixtures/shortlived-sign/shortlived-keygen.c
-GATED_SRC=$REPO/tests/fixtures/public-cli/gated.c
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/p11scope-keyops-shortlived-XXXXXX")
-chmod 0700 "$WORK"
-BIN=$WORK/bin
-mkdir -p "$BIN"
-
-OBSERVER_PID=
-SEED_PID=
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    signal_observer TERM || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    [ -z "$OBSERVER_PID" ] || wait "$OBSERVER_PID" 2>/dev/null || true
-    exit "$status"
-}
+keyops_work_dir shortlived
 . scripts/cleanup-traps.sh
 
-row() {
-    python3 -I - "$OUTDIR/results.jsonl" "$1" "$2" "$3" "$4" <<'EOF' || die "results write failed"
-import json, sys
-path, cell, passed, qual, detail = sys.argv[1:6]
-row = {"cell": cell, "pass": passed == "1",
-       "qualification": qual, "detail": detail}
-with open(path, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(row) + "\n")
-print(json.dumps(row))
-EOF
-}
-
 if [ "$SELFTEST" != 1 ]; then
-    command -v gcc >/dev/null || missing "gcc"
-    command -v softhsm2-util >/dev/null || missing "softhsm2-util"
-    command -v flock >/dev/null || missing "flock"
-    command -v sudo >/dev/null || missing "sudo"
+    keyops_require_tools
     sudo -n true 2>/dev/null || missing "passwordless sudo"
-    python3 -I - "$LOCK" "$$" <<'EOF' || die "run under flock $LOCK: no ancestor holds the privileged lock"
-import os, sys
-path, me = sys.argv[1], int(sys.argv[2])
-try:
-    inode = str(os.stat(path).st_ino)
-except OSError:
-    sys.exit(1)
-holders = []
-for line in open("/proc/locks"):
-    fields = line.split()
-    if "->" in fields:
-        continue
-    if (len(fields) >= 6 and fields[1] == "FLOCK" and fields[3] == "WRITE"
-            and fields[5].rsplit(":", 1)[-1] == inode):
-        holders.append(int(fields[4]))
-chain, pid = {me}, me
-while pid > 1:
-    try:
-        status = open(f"/proc/{pid}/status").read()
-    except OSError:
-        break
-    pid = int(next(l.split()[1] for l in status.splitlines() if l.startswith("PPid:")))
-    chain.add(pid)
-sys.exit(0 if any(h in chain for h in holders) else 1)
-EOF
+    keyops_require_lock
 fi
-
-if [ -n "${MODULE-}" ]; then
-    PROVIDER=$MODULE
-else
-    PROVIDER=$(python3 -I scripts/release-matrix-contract.py --select-module 2>/dev/null) \
-        || missing "no SoftHSM provider (release-matrix-contract --select-module failed)"
-fi
-[ -f "$PROVIDER" ] || missing "SoftHSM provider not a file: $PROVIDER"
-
-find_header_dir() {
-    if [ -n "${PKCS11_HEADER_DIR-}" ]; then
-        [ -f "$PKCS11_HEADER_DIR/pkcs11.h" ] && { echo "$PKCS11_HEADER_DIR"; return 0; }
-        return 1
-    fi
-    for dir in /usr/include /usr/include/softhsm /usr/include/p11-kit-1/p11-kit; do
-        [ -f "$dir/pkcs11.h" ] && { echo "$dir"; return 0; }
-    done
-    for header in "$HOME"/.cargo/registry/src/*/cryptoki-sys-*/vendor/pkcs11.h; do
-        [ -f "$header" ] && { dirname "$header"; return 0; }
-    done
-    return 1
-}
+keyops_select_provider
 
 if [ -n "${KEYOPS_SL_SELFTEST_SIGNER_BIN-}" ]; then
     SIGNER=$KEYOPS_SL_SELFTEST_SIGNER_BIN
@@ -248,71 +109,17 @@ else
         "$KEYGEN_SRC" -ldl || die "shortlived-keygen does not compile"
     KEYGEN=$BIN/shortlived-keygen
 fi
-if [ -n "${KEYOPS_SL_SELFTEST_GATED_BIN-}" ]; then
-    GATED=$KEYOPS_SL_SELFTEST_GATED_BIN
-else
-    command -v gcc >/dev/null || missing "gcc"
-    gcc -O1 -Wall -Wextra -Werror -I "$REPO/tests/fixtures" -o "$BIN/gated" "$GATED_SRC" -ldl \
-        || die "gated anchor does not compile"
-    GATED=$BIN/gated
-fi
+keyops_gated_anchor "${KEYOPS_SL_SELFTEST_GATED_BIN-}"
 
 say "provider: $PROVIDER"
 say "duration: ${DURATION}s callers: $N_CALLERS sleep: ${SLEEP_MS}ms"
 
 if [ "$SELFTEST" != 1 ]; then
-    export SOFTHSM2_CONF=$WORK/softhsm2.conf
-    rm -rf "$WORK/tokens"
-    mkdir -p "$WORK/tokens"
-    cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
-    softhsm2-util --init-token --free --label keyops-shortlived --so-pin "$PIN" --pin "$PIN" \
-        >/dev/null || die "token init failed"
+    keyops_private_token keyops-shortlived "$PIN"
     "$KEYGEN" "$PROVIDER" "$PIN" || die "keygen failed"
 fi
 
-# The root observer must see the disposable token: stock sudoers
-# scrubs SOFTHSM2_CONF, so preserve it like the bench script does.
-SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"
-[ "$SELFTEST" = 1 ] && SUDO=""
-
-wait_for_line() {
-    end=$(( $(date +%s) + $3 ))
-    while ! grep -Fq "$2" "$1" 2>/dev/null; do
-        if [ -n "$OBSERVER_PID" ] && ! pid_alive "$OBSERVER_PID"; then
-            echo "observer died before [$2]" >&2
-            return 1
-        fi
-        [ "$(date +%s)" -lt "$end" ] || { echo "never saw [$2] within $3s" >&2; return 1; }
-        sleep 0.2
-    done
-    return 0
-}
-
-start_seed() {
-    SOFTHSM2_CONF=${SOFTHSM2_CONF:-} "$GATED" "$PROVIDER" 0 0 "$1/gate-never" \
-        > "$1/seed.log" 2>&1 &
-    SEED_PID=$!
-    end=$(( $(date +%s) + 60 ))
-    while ! grep -q "^READY" "$1/seed.log" 2>/dev/null; do
-        kill -0 "$SEED_PID" 2>/dev/null || { echo "seed died" >&2; return 1; }
-        [ "$(date +%s)" -lt "$end" ] || { echo "seed never READY" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-stop_seed() {
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    SEED_PID=
-}
+keyops_select_sudo
 
 dir=$WORK/run
 mkdir -p "$dir" && chmod 0700 "$dir" || die "cell dir $dir"

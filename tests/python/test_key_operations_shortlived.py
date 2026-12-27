@@ -316,8 +316,16 @@ class ShortlivedScriptTests(unittest.TestCase):
         self.assertEqual(len(second), len(first))
 
     def test_sudo_preserves_token_conf(self):
-        text = SCRIPT.read_text()
-        self.assertIn('SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"', text)
+        # The root observer must still see the disposable token; only a
+        # self-test runs it without sudo.
+        for selftest, expected in (("0", "sudo -n --preserve-env=SOFTHSM2_CONF"),
+                                   ("1", "")):
+            out = subprocess.run(
+                ["sh", "-c", '. scripts/ci/key-operations-lib.sh\n'
+                             'keyops_select_sudo; printf %s "$SUDO"'],
+                cwd=ROOT, env=dict(os.environ, SELFTEST=selftest),
+                capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, expected)
 
     def test_missing_module_is_77(self):
         outdir = self.directory / "out77"

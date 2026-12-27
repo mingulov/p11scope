@@ -48,6 +48,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 REPO=$PWD
 . scripts/lib.sh
+KEYOPS_NAME=key-operations-system
+# shellcheck source=scripts/ci/key-operations-lib.sh
+. scripts/ci/key-operations-lib.sh
 
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
 DURATION=${DURATION:-60}
@@ -59,73 +62,9 @@ LOSS_RATE=${LOSS_RATE:-100k}
 LOSS_SECONDS=${LOSS_SECONDS:-6}
 FIXTURE_TIMEOUT_S=${FIXTURE_TIMEOUT_S:-120}
 FIXTURE_ALARM_MS=${P11SCOPE_KEY_FIXTURE_TIMEOUT_MS:-90000}
-SEAL_LINE="p11scope: semantic lane ready"
 SELFTEST=${KEYOPS_SELFTEST_NO_PRIV:-0}
-
-is_positive_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    [ "$1" -gt 0 ]
-}
-
-is_non_negative_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    return 0
-}
-
-say() { echo "key-operations-system: $*"; }
-die() { echo "key-operations-system: harness error: $*" >&2; exit 2; }
-missing() { echo "key-operations-system: missing prerequisite: $*" >&2; exit 77; }
-
-# pid_alive PID: true while PID exists and has not exited. Not kill -0:
-# the observer runs under sudo, whose front-end briefly holds every uid
-# as root, and kill -0 from the caller then fails with EPERM although
-# the observer lives (a false "observer died" with an empty stderr).
-pid_alive() {
-    [ -n "$1" ] || return 1
-    state=$(sed -n 's/.*) \([A-Za-z]\) .*/\1/p' "/proc/$1/stat" 2>/dev/null)
-    [ -n "$state" ] && [ "$state" != Z ] && [ "$state" != X ]
-}
-
-# signal_observer SIG: deliver SIG to the observer exactly once. A send
-# refused with EPERM during sudo's root window was never delivered, so
-# it is retried while the observer lives; one delivered signal stays one.
-signal_observer() {
-    [ -n "$OBSERVER_PID" ] || return 0
-    tries=0
-    while ! kill "-$1" "$OBSERVER_PID" 2>/dev/null; do
-        pid_alive "$OBSERVER_PID" || return 0
-        tries=$((tries + 1))
-        [ "$tries" -lt 100 ] || { echo "could not signal observer $OBSERVER_PID with $1" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-self_test_units() {
-    # pid_alive: self alive, reaped child dead, init alive (kill -0 on
-    # init fails EPERM for non-root callers, which is the premise).
-    pid_alive "$$" || { echo "self-test FAIL: self not alive" >&2; return 1; }
-    sleep 0.05 &
-    dead=$!
-    wait "$dead" 2>/dev/null || true
-    pid_alive "$dead" 2>/dev/null && { echo "self-test FAIL: dead pid alive" >&2; return 1; }
-    pid_alive 1 || { echo "self-test FAIL: init not alive" >&2; return 1; }
-    if [ "$(id -u)" -ne 0 ]; then
-        kill -0 1 2>/dev/null && { echo "self-test FAIL: kill -0 on init unexpectedly worked" >&2; return 1; }
-    fi
-    # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.
-    OBSERVER_PID=
-    signal_observer TERM || { echo "self-test FAIL: empty pid" >&2; return 1; }
-    sleep 30 &
-    OBSERVER_PID=$!
-    signal_observer TERM || { echo "self-test FAIL: TERM undelivered" >&2; return 1; }
-    sleep 0.2
-    pid_alive "$OBSERVER_PID" && { echo "self-test FAIL: sleeper survived TERM" >&2; kill -KILL "$OBSERVER_PID" 2>/dev/null || true; return 1; }
-    wait "$OBSERVER_PID" 2>/dev/null || true
-    OBSERVER_PID=
-    echo "key-operations-system self-test: OK"
-    return 0
-}
+# G is released as soon as the pid is admitted.
+ADMIT_SETTLE_S=0
 
 if [ "${1-}" = "--self-test" ]; then
     self_test_units
@@ -150,126 +89,25 @@ CHECKS=$REPO/scripts/ci/key_operations_checks.py
 DRIVER=$REPO/scripts/ci/key_operations_fixture.py
 QUALIFY=${KEYOPS_SELFTEST_QUALIFY:-$REPO/scripts/qualify-key-operations.py}
 LEDGER_CHECK=${KEYOPS_SELFTEST_LEDGER_CHECK:-$REPO/scripts/key-operation-ledger.py}
-FIXTURE_SRC_DEFAULT=$REPO/tests/fixtures/key-operations/rsa-ledger.c
-GATED_SRC=$REPO/tests/fixtures/public-cli/gated.c
 GENCALLS_SRC=$REPO/tests/fixtures/joint-throughput/gen-calls.c
 DISCOVER_DEFAULT=$(dirname "$P11SCOPE")/p11scope-discover
 DISCOVER=${KEYOPS_SELFTEST_DISCOVER:-$DISCOVER_DEFAULT}
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/p11scope-keyops-system-XXXXXX")
-chmod 0700 "$WORK"
-BIN=$WORK/bin
-mkdir -p "$BIN"
-
-OBSERVER_PID=
-DRIVER_PID=
-SEED_PID=
-EXEC_PID=
-CALLER_PID=
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    [ -z "$CALLER_PID" ] || kill -TERM "$CALLER_PID" 2>/dev/null || true
-    [ -z "$EXEC_PID" ] || kill -TERM "$EXEC_PID" 2>/dev/null || true
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$DRIVER_PID" ] || kill -TERM "$DRIVER_PID" 2>/dev/null || true
-    signal_observer TERM || true
-    [ -z "$CALLER_PID" ] || wait "$CALLER_PID" 2>/dev/null || true
-    [ -z "$EXEC_PID" ] || wait "$EXEC_PID" 2>/dev/null || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    [ -z "$DRIVER_PID" ] || wait "$DRIVER_PID" 2>/dev/null || true
-    [ -z "$OBSERVER_PID" ] || wait "$OBSERVER_PID" 2>/dev/null || true
-    exit "$status"
-}
+keyops_work_dir system
 . scripts/cleanup-traps.sh
 
-row() {
-    python3 -I - "$OUTDIR/results.jsonl" "$1" "$2" "$3" "$4" <<'EOF' || die "results write failed"
-import json, sys
-path, cell, passed, qual, detail = sys.argv[1:6]
-row = {"cell": cell, "pass": passed == "1",
-       "qualification": qual, "detail": detail}
-with open(path, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(row) + "\n")
-print(json.dumps(row))
-EOF
-}
-
 if [ "$SELFTEST" != 1 ]; then
-    command -v gcc >/dev/null || missing "gcc"
-    command -v softhsm2-util >/dev/null || missing "softhsm2-util"
-    command -v flock >/dev/null || missing "flock"
-    command -v sudo >/dev/null || missing "sudo"
+    keyops_require_tools
     command -v time >/dev/null || missing "GNU time"
     command -v bpftool >/dev/null || missing "bpftool"
     sudo -n true 2>/dev/null || missing "passwordless sudo"
     [ -x "$DISCOVER" ] || missing "p11scope-discover beside $P11SCOPE"
-    python3 -I - "$LOCK" "$$" <<'EOF' || die "run under flock $LOCK: no ancestor holds the privileged lock"
-import os, sys
-path, me = sys.argv[1], int(sys.argv[2])
-try:
-    inode = str(os.stat(path).st_ino)
-except OSError:
-    sys.exit(1)
-holders = []
-for line in open("/proc/locks"):
-    fields = line.split()
-    if "->" in fields:
-        continue
-    if (len(fields) >= 6 and fields[1] == "FLOCK" and fields[3] == "WRITE"
-            and fields[5].rsplit(":", 1)[-1] == inode):
-        holders.append(int(fields[4]))
-chain, pid = {me}, me
-while pid > 1:
-    try:
-        status = open(f"/proc/{pid}/status").read()
-    except OSError:
-        break
-    pid = int(next(l.split()[1] for l in status.splitlines() if l.startswith("PPid:")))
-    chain.add(pid)
-sys.exit(0 if any(h in chain for h in holders) else 1)
-EOF
+    keyops_require_lock
 fi
 TIME_BIN=$(command -v time) || missing "GNU time"
-
-if [ -n "${MODULE-}" ]; then
-    PROVIDER=$MODULE
-else
-    PROVIDER=$(python3 -I scripts/release-matrix-contract.py --select-module 2>/dev/null) \
-        || missing "no SoftHSM provider (release-matrix-contract --select-module failed)"
-fi
-[ -f "$PROVIDER" ] || missing "SoftHSM provider not a file: $PROVIDER"
-
-find_header_dir() {
-    if [ -n "${PKCS11_HEADER_DIR-}" ]; then
-        [ -f "$PKCS11_HEADER_DIR/pkcs11.h" ] && { echo "$PKCS11_HEADER_DIR"; return 0; }
-        return 1
-    fi
-    for dir in /usr/include /usr/include/softhsm /usr/include/p11-kit-1/p11-kit; do
-        [ -f "$dir/pkcs11.h" ] && { echo "$dir"; return 0; }
-    done
-    for header in "$HOME"/.cargo/registry/src/*/cryptoki-sys-*/vendor/pkcs11.h; do
-        [ -f "$header" ] && { dirname "$header"; return 0; }
-    done
-    return 1
-}
-
-if [ -n "${KEYOPS_SELFTEST_FIXTURE_BIN-}" ]; then
-    FIXTURE=$KEYOPS_SELFTEST_FIXTURE_BIN
-else
-    HEADER_DIR=$(find_header_dir) || missing "no pkcs11.h (tried system dirs and cryptoki-sys vendor)"
-    gcc -O2 -Wall -Wextra -Werror -I "$HEADER_DIR" -o "$BIN/rsa-ledger" \
-        "$FIXTURE_SRC_DEFAULT" -ldl || die "rsa-ledger does not compile"
-    FIXTURE=$BIN/rsa-ledger
-fi
-if [ -n "${KEYOPS_SELFTEST_GATED_BIN-}" ]; then
-    GATED=$KEYOPS_SELFTEST_GATED_BIN
-else
-    command -v gcc >/dev/null || missing "gcc"
-    gcc -O1 -Wall -Wextra -Werror -I "$REPO/tests/fixtures" -o "$BIN/gated" "$GATED_SRC" -ldl \
-        || die "gated anchor does not compile"
-    GATED=$BIN/gated
-fi
+keyops_select_provider
+keyops_ledger_fixture "${KEYOPS_SELFTEST_FIXTURE_BIN-}"
+keyops_gated_anchor "${KEYOPS_SELFTEST_GATED_BIN-}"
 if [ -n "${KEYOPS_SELFTEST_GENCALLS_BIN-}" ]; then
     GENCALLS=$KEYOPS_SELFTEST_GENCALLS_BIN
 else
@@ -282,98 +120,8 @@ fi
 say "provider: $PROVIDER"
 say "duration: ${DURATION}s exec floor: ${EXEC_FLOOR_PER_S}/s call rate: $CALL_RATE"
 
-if [ "$SELFTEST" != 1 ]; then
-    export SOFTHSM2_CONF=$WORK/softhsm2.conf
-    rm -rf "$WORK/tokens"
-    mkdir -p "$WORK/tokens"
-    cat > "$SOFTHSM2_CONF" <<EOF
-directories.tokendir = $WORK/tokens
-objectstore.backend = file
-log.level = ERROR
-slots.removable = false
-slots.mechanisms = ALL
-library.reset_on_fork = false
-EOF
-    softhsm2-util --init-token --free --label keyops-system --so-pin 1234 --pin 1234 \
-        >/dev/null || die "token init failed"
-    "$DISCOVER" --module "$PROVIDER" -o "$WORK/manifest.json" || die "discover failed"
-    MANIFEST=$WORK/manifest.json
-else
-    MANIFEST=${KEYOPS_SELFTEST_MANIFEST:-$WORK/manifest.json}
-    [ -f "$MANIFEST" ] || echo '{"selftest": true}' > "$MANIFEST"
-fi
-export P11SCOPE_KEY_FIXTURE_PIN=1234
-export P11SCOPE_KEY_FIXTURE_TIMEOUT_MS=$FIXTURE_ALARM_MS
-
-# The root observer must see the disposable token: stock sudoers
-# scrubs SOFTHSM2_CONF, so preserve it like the bench script does.
-SUDO="sudo -n --preserve-env=SOFTHSM2_CONF"
-[ "$SELFTEST" = 1 ] && SUDO=""
-
-wait_for_line() {
-    end=$(( $(date +%s) + $3 ))
-    while ! grep -Fq "$2" "$1" 2>/dev/null; do
-        if [ -n "$OBSERVER_PID" ] && ! pid_alive "$OBSERVER_PID"; then
-            echo "observer died before [$2]" >&2
-            return 1
-        fi
-        [ "$(date +%s)" -lt "$end" ] || { echo "never saw [$2] within $3s" >&2; return 1; }
-        sleep 0.2
-    done
-    return 0
-}
-
-start_seed() {
-    "$GATED" "$PROVIDER" 0 0 "$1/gate-never" > "$1/seed.log" 2>&1 &
-    SEED_PID=$!
-    end=$(( $(date +%s) + 60 ))
-    while ! grep -q "^READY" "$1/seed.log" 2>/dev/null; do
-        kill -0 "$SEED_PID" 2>/dev/null || { echo "seed died" >&2; return 1; }
-        [ "$(date +%s)" -lt "$end" ] || { echo "seed never READY" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-stop_seed() {
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    SEED_PID=
-}
-
-# reap_leftovers: a failed window returns with its family alive. Reap
-# every tracked child before the next window starts so a failure cannot
-# corrupt it.
-reap_leftovers() {
-    # A plain kill of the sudo front-end can be refused while the
-    # observer lives, and the wait below would then block.
-    signal_observer TERM || true
-    for pid in "$DRIVER_PID" "$SEED_PID" "$EXEC_PID" "$CALLER_PID"; do
-        [ -n "$pid" ] || continue
-        kill -TERM "$pid" 2>/dev/null || true
-    done
-    for pid in "$OBSERVER_PID" "$DRIVER_PID" "$SEED_PID" "$EXEC_PID" "$CALLER_PID"; do
-        [ -n "$pid" ] || continue
-        wait "$pid" 2>/dev/null || true
-    done
-    OBSERVER_PID=
-    DRIVER_PID=
-    SEED_PID=
-    EXEC_PID=
-    CALLER_PID=
-}
-
-copy_evidence() {
-    dir=$1; shift
-    for file in "$@"; do
-        [ -f "$dir/$file" ] || continue
-        if [ "$SELFTEST" != 1 ]; then
-            reclaim_root_output "$dir/$file" || return 1
-        fi
-        cp "$dir/$file" "$OUTDIR/$file" || return 1
-    done
-    return 0
-}
+keyops_ledger_token keyops-system
+keyops_select_sudo
 
 # run_churn_window DIR: one DURATION capture with churn. Extra observer
 # args follow DIR. Sets RUN_EXIT, RUN_EXECS, RUN_EXEC_RATE, RUN_CALLS,
@@ -413,38 +161,12 @@ run_churn_window() {
     "$GENCALLS" "$PROVIDER" single "$CALL_RATE" "$DURATION" "$dir/calls.jsonl" \
         > "$dir/caller.log" 2>&1 &
     CALLER_PID=$!
-    python3 -I "$DRIVER" "$FIXTURE" "$PROVIDER" "$dir/ledger.jsonl" \
-        "$dir/gofile" "$dir/donefile" "$dir/stopfile" \
-        "$FIXTURE_TIMEOUT_S" > "$dir/driver.log" 2> "$dir/driver.stderr" &
-    DRIVER_PID=$!
+    start_driver "$dir"
     sleep 2
     # Admit-sync: hold the fixture at its G barrier until a pass admits
     # its pid, so the workload lands on an admitted endpoint. A timeout
     # proceeds and records; the gates below judge vacuity, not this wait.
-    fixture_pid=$(sed -n 's/^pid=//p' "$dir/driver.log" 2>/dev/null | head -n 1)
-    [ -n "$fixture_pid" ] || { echo "driver never spawned the fixture" >&2; return 1; }
-    admit_end=$(( $(date +%s) + ADMIT_TIMEOUT_S ))
-    admitted=no
-    while ! grep -Fq "admitted (pid $fixture_pid)" "$dir/observer.stderr" 2>/dev/null; do
-        kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver exited before admission" >&2; return 1; }
-        pid_alive "$OBSERVER_PID" || { echo "observer exited before admission" >&2; return 1; }
-        if [ "$(date +%s)" -ge "$admit_end" ]; then
-            break
-        fi
-        sleep 0.5
-    done
-    if grep -Fq "admitted (pid $fixture_pid)" "$dir/observer.stderr" 2>/dev/null; then
-        admitted=yes
-    fi
-    echo "fixture pid $fixture_pid admitted before G: $admitted" > "$dir/admit-sync.txt"
-    : > "$dir/gofile"
-    end=$(( $(date +%s) + FIXTURE_TIMEOUT_S ))
-    while [ ! -f "$dir/donefile" ]; do
-        kill -0 "$DRIVER_PID" 2>/dev/null || { echo "driver exited before done" >&2; return 1; }
-        pid_alive "$OBSERVER_PID" || { echo "observer exited before done" >&2; return 1; }
-        [ "$(date +%s)" -lt "$end" ] || { echo "fixture never done" >&2; return 1; }
-        sleep 0.2
-    done
+    sync_and_release "$dir" || return 1
     : > "$dir/stopfile"
     wait "$DRIVER_PID" 2>/dev/null || { echo "driver failed" >&2; return 1; }
     DRIVER_PID=
@@ -527,124 +249,86 @@ run_loss_window() {
 
 FAILURES=0
 
-# --- churn-on ---
-say "--- churn-on ---"
+# run_churn_cell NAME [observer args]: one window, its evidence kept in
+# OUTDIR as NAME-*. Sets FLOW_OK and, after a complete window, RUN_*.
+run_churn_cell() {
+    cell=$1
+    shift
+    say "--- $cell ---"
+    FLOW_OK=1
+    if run_churn_window "$WORK/$cell" --system --capture native "$@" \
+            --manifest "$MANIFEST" --duration "$DURATION"; then
+        copy_evidence "$WORK/$cell" out.json ledger.jsonl observer.stderr \
+            driver.log exec.log caller.log calls.jsonl time.txt admit-sync.txt || die "evidence copy failed"
+        for base in out.json ledger.jsonl observer.stderr driver.log exec.log caller.log time.txt admit-sync.txt calls.jsonl; do
+            mv "$OUTDIR/$base" "$OUTDIR/$cell-$base" || die "evidence rename failed"
+        done
+    else
+        FLOW_OK=0
+        # The row below points at this evidence: copy what there is.
+        copy_evidence "$WORK/$cell" observer.stderr driver.stderr || true
+        for base in observer.stderr driver.stderr; do
+            [ ! -f "$OUTDIR/$base" ] || mv "$OUTDIR/$base" "$OUTDIR/$cell-$base"
+        done
+    fi
+}
+
+# judge_churn NAME: the loss gates of one complete window. Sets RING_TXT,
+# ROW_PASS, ROW_QUAL and ROW_DETAIL.
+judge_churn() {
+    gate_fail=""
+    ring_out=$(python3 -I "$CHECKS" ring-loss "$OUTDIR/$1-out.json") \
+        || gate_fail="ring-loss: $ring_out"
+    gap_out=$(python3 -I "$CHECKS" no-loss-gap "$OUTDIR/$1-out.json") \
+        || gate_fail="${gate_fail:+$gate_fail; }gaps: $gap_out"
+    stop_out=$(python3 -I "$CHECKS" stop "$RUN_EXIT" \
+        "$OUTDIR/$1-observer.stderr" "$OUTDIR/$1-out.json") \
+        || gate_fail="${gate_fail:+$gate_fail; }stop: $stop_out"
+    exec_floor=$((EXEC_FLOOR_PER_S * DURATION))
+    if [ "$RUN_EXECS" -lt "$exec_floor" ]; then
+        gate_fail="${gate_fail:+$gate_fail; }exec churn shortfall: $RUN_EXECS below floor $exec_floor"
+    fi
+    if [ "$RUN_CALLER_EXIT" -ne 0 ] || [ "$RUN_CALLS" -le 0 ]; then
+        gate_fail="${gate_fail:+$gate_fail; }caller churn failed: exit $RUN_CALLER_EXIT calls $RUN_CALLS"
+    fi
+    RING_TXT=$ring_out
+    summary="exec $RUN_EXECS (${RUN_EXEC_RATE}/s), caller $RUN_CALLS calls; peak RSS ${RUN_RSS_KB}KB CPU ${RUN_CPU_PCT}"
+    if [ -z "$gate_fail" ]; then
+        ROW_PASS=1
+        ROW_QUAL=qualified
+        ROW_DETAIL="exit 0, $ring_out, $gap_out, $stop_out; $summary"
+    else
+        ROW_PASS=0
+        ROW_QUAL=failed
+        ROW_DETAIL="$gate_fail; $summary"
+    fi
+}
+
+# The twin has no ledger comparison: it only attributes loss. Each window
+# is judged before the next one overwrites RUN_*.
 export KEYOPS_SELFTEST_SCENARIO=${KEYOPS_SELFTEST_SCENARIO_ON:-}
-ON_FLOW_OK=1
-if run_churn_window "$WORK/churn-on" --system --capture native \
-        --key-operations --manifest "$MANIFEST" --duration "$DURATION"; then
+run_churn_cell churn-on --key-operations
+ON_FLOW_OK=$FLOW_OK
+ON_RING_TXT="flow failed"
+if [ "$ON_FLOW_OK" -eq 1 ]; then
     ON_EXIT=$RUN_EXIT
-    ON_EXECS=$RUN_EXECS
-    ON_EXEC_RATE=$RUN_EXEC_RATE
-    ON_CALLS=$RUN_CALLS
-    ON_CALLER_EXIT=$RUN_CALLER_EXIT
-    ON_RSS=$RUN_RSS_KB
-    ON_CPU=$RUN_CPU_PCT
-    copy_evidence "$WORK/churn-on" out.json ledger.jsonl observer.stderr \
-        driver.log exec.log caller.log calls.jsonl time.txt admit-sync.txt || die "evidence copy failed"
-    for base in out.json ledger.jsonl observer.stderr driver.log exec.log caller.log time.txt admit-sync.txt; do
-        mv "$OUTDIR/$base" "$OUTDIR/churn-on-$base" || die "evidence rename failed"
-    done
-    mv "$OUTDIR/calls.jsonl" "$OUTDIR/churn-on-calls.jsonl" || die "evidence rename failed"
-else
-    ON_FLOW_OK=0
-    # Best-effort failure diagnostics for the row below.
-    copy_evidence "$WORK/churn-on" observer.stderr driver.stderr || true
-    for base in observer.stderr driver.stderr; do
-        [ -f "$OUTDIR/$base" ] && mv "$OUTDIR/$base" "$OUTDIR/churn-on-$base"
-    done
+    judge_churn churn-on
+    ON_RING_TXT=$RING_TXT
+    ON_ROW_PASS=$ROW_PASS
+    ON_ROW_QUAL=$ROW_QUAL
+    ON_ROW_DETAIL=$ROW_DETAIL
 fi
 
-# --- churn-twin ---
-say "--- churn-twin ---"
 export KEYOPS_SELFTEST_SCENARIO=${KEYOPS_SELFTEST_SCENARIO_TWIN:-}
-TWIN_FLOW_OK=1
-if run_churn_window "$WORK/churn-twin" --system --capture native \
-        --manifest "$MANIFEST" --duration "$DURATION"; then
-    TWIN_EXIT=$RUN_EXIT
-    TWIN_EXECS=$RUN_EXECS
-    TWIN_EXEC_RATE=$RUN_EXEC_RATE
-    TWIN_CALLS=$RUN_CALLS
-    TWIN_CALLER_EXIT=$RUN_CALLER_EXIT
-    TWIN_RSS=$RUN_RSS_KB
-    TWIN_CPU=$RUN_CPU_PCT
-    copy_evidence "$WORK/churn-twin" out.json ledger.jsonl observer.stderr \
-        driver.log exec.log caller.log calls.jsonl time.txt admit-sync.txt || die "evidence copy failed"
-    for base in out.json ledger.jsonl observer.stderr driver.log exec.log caller.log time.txt admit-sync.txt; do
-        mv "$OUTDIR/$base" "$OUTDIR/churn-twin-$base" || die "evidence rename failed"
-    done
-    mv "$OUTDIR/calls.jsonl" "$OUTDIR/churn-twin-calls.jsonl" || die "evidence rename failed"
-else
-    TWIN_FLOW_OK=0
-    # The row below points at the twin's evidence, so keep it.
-    copy_evidence "$WORK/churn-twin" observer.stderr driver.stderr || true
-    for base in observer.stderr driver.stderr; do
-        [ -f "$OUTDIR/$base" ] && mv "$OUTDIR/$base" "$OUTDIR/churn-twin-$base"
-    done
-fi
-
-# Judge the on-run loss gates.
-if [ "$ON_FLOW_OK" -eq 0 ]; then
-    ON_RING_TXT="flow failed"
-else
-    ON_GATE_FAIL=""
-    ring_out=$(python3 -I "$CHECKS" ring-loss "$OUTDIR/churn-on-out.json") \
-        || ON_GATE_FAIL="ring-loss: $ring_out"
-    gap_out=$(python3 -I "$CHECKS" no-loss-gap "$OUTDIR/churn-on-out.json") \
-        || ON_GATE_FAIL="${ON_GATE_FAIL:+$ON_GATE_FAIL; }gaps: $gap_out"
-    stop_out=$(python3 -I "$CHECKS" stop "$ON_EXIT" \
-        "$OUTDIR/churn-on-observer.stderr" "$OUTDIR/churn-on-out.json") \
-        || ON_GATE_FAIL="${ON_GATE_FAIL:+$ON_GATE_FAIL; }stop: $stop_out"
-    exec_floor=$((EXEC_FLOOR_PER_S * DURATION))
-    if [ "$ON_EXECS" -lt "$exec_floor" ]; then
-        ON_GATE_FAIL="${ON_GATE_FAIL:+$ON_GATE_FAIL; }exec churn shortfall: $ON_EXECS below floor $exec_floor"
-    fi
-    if [ "$ON_CALLER_EXIT" -ne 0 ] || [ "$ON_CALLS" -le 0 ]; then
-        ON_GATE_FAIL="${ON_GATE_FAIL:+$ON_GATE_FAIL; }caller churn failed: exit $ON_CALLER_EXIT calls $ON_CALLS"
-    fi
-    ON_RING_TXT=$ring_out
-    ON_SUMMARY="exec $ON_EXECS (${ON_EXEC_RATE}/s), caller $ON_CALLS calls; peak RSS ${ON_RSS}KB CPU ${ON_CPU}"
-    if [ -z "$ON_GATE_FAIL" ]; then
-        ON_ROW_PASS=1
-        ON_ROW_QUAL=qualified
-        ON_ROW_DETAIL="exit 0, $ring_out, $gap_out, $stop_out; $ON_SUMMARY"
-    else
-        ON_ROW_PASS=0
-        ON_ROW_QUAL=failed
-        ON_ROW_DETAIL="$ON_GATE_FAIL; $ON_SUMMARY"
-    fi
-fi
-
-# Judge the twin loss gates (no ledger comparison: attribution only).
-if [ "$TWIN_FLOW_OK" -eq 0 ]; then
-    TWIN_RING_TXT="flow failed"
-else
-    TWIN_GATE_FAIL=""
-    ring_out=$(python3 -I "$CHECKS" ring-loss "$OUTDIR/churn-twin-out.json") \
-        || TWIN_GATE_FAIL="ring-loss: $ring_out"
-    gap_out=$(python3 -I "$CHECKS" no-loss-gap "$OUTDIR/churn-twin-out.json") \
-        || TWIN_GATE_FAIL="${TWIN_GATE_FAIL:+$TWIN_GATE_FAIL; }gaps: $gap_out"
-    stop_out=$(python3 -I "$CHECKS" stop "$TWIN_EXIT" \
-        "$OUTDIR/churn-twin-observer.stderr" "$OUTDIR/churn-twin-out.json") \
-        || TWIN_GATE_FAIL="${TWIN_GATE_FAIL:+$TWIN_GATE_FAIL; }stop: $stop_out"
-    exec_floor=$((EXEC_FLOOR_PER_S * DURATION))
-    if [ "$TWIN_EXECS" -lt "$exec_floor" ]; then
-        TWIN_GATE_FAIL="${TWIN_GATE_FAIL:+$TWIN_GATE_FAIL; }exec churn shortfall: $TWIN_EXECS below floor $exec_floor"
-    fi
-    if [ "$TWIN_CALLER_EXIT" -ne 0 ] || [ "$TWIN_CALLS" -le 0 ]; then
-        TWIN_GATE_FAIL="${TWIN_GATE_FAIL:+$TWIN_GATE_FAIL; }caller churn failed: exit $TWIN_CALLER_EXIT calls $TWIN_CALLS"
-    fi
-    TWIN_RING_TXT=$ring_out
-    TWIN_SUMMARY="exec $TWIN_EXECS (${TWIN_EXEC_RATE}/s), caller $TWIN_CALLS calls; peak RSS ${TWIN_RSS}KB CPU ${TWIN_CPU}"
-    if [ -z "$TWIN_GATE_FAIL" ]; then
-        TWIN_ROW_PASS=1
-        TWIN_ROW_QUAL=qualified
-        TWIN_ROW_DETAIL="exit 0, $ring_out, $gap_out, $stop_out; $TWIN_SUMMARY"
-    else
-        TWIN_ROW_PASS=0
-        TWIN_ROW_QUAL=failed
-        TWIN_ROW_DETAIL="$TWIN_GATE_FAIL; $TWIN_SUMMARY"
-    fi
+run_churn_cell churn-twin
+TWIN_FLOW_OK=$FLOW_OK
+TWIN_RING_TXT="flow failed"
+if [ "$TWIN_FLOW_OK" -eq 1 ]; then
+    judge_churn churn-twin
+    TWIN_RING_TXT=$RING_TXT
+    TWIN_ROW_PASS=$ROW_PASS
+    TWIN_ROW_QUAL=$ROW_QUAL
+    TWIN_ROW_DETAIL=$ROW_DETAIL
 fi
 
 # Attribute an on-run ring loss against the twin, inside the row detail.

@@ -100,10 +100,14 @@ impl Domains {
 
     /// Bind a new key to its image and binding; false when it exists.
     pub(super) fn insert_key(&mut self, key: JournalDomainKey) -> bool {
+        let begins_behind = self.other_libraries_settled_through(key);
         let std::collections::btree_map::Entry::Vacant(vacant) = self.keys.edit().entry(key) else {
             return false;
         };
-        vacant.insert(JournalDomainState::default());
+        vacant.insert(JournalDomainState {
+            begins_behind,
+            ..JournalDomainState::default()
+        });
         self.image_keys
             .edit()
             .entry((key.cookie, key.exec))
@@ -121,6 +125,20 @@ impl Domains {
         }
         self.note_binding_domain_tag(key);
         true
+    }
+
+    /// How far the calls of this program are settled under the keys of its
+    /// other libraries: sealed or ended. What the library of `key` did up to
+    /// there was not kept.
+    fn other_libraries_settled_through(&self, key: JournalDomainKey) -> u64 {
+        let keys = self.image_keys.get(&(key.cookie, key.exec));
+        keys.into_iter()
+            .flatten()
+            .filter(|other| !other.same_binding(&key))
+            .filter_map(|other| self.keys.get(other))
+            .map(|state| state.sealed_through.max(state.void_fence))
+            .max()
+            .unwrap_or(0)
     }
 
     pub(super) fn note_quorum_mint(&mut self, base: JournalDomainKey, incarnation: u32, era: u64) {

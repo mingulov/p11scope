@@ -228,7 +228,7 @@ pub(crate) fn joint_decoder_line(raw_malformed: Option<u64>) -> String {
 }
 
 /// One stderr line for the diagnostic Joint re-entry summary: new
-/// keys bound past void-fenced siblings, fresh incarnations minted
+/// keys bound beside other libraries, fresh incarnations minted
 /// for dead fenced bindings, fenced taint quarantines lifted, and
 /// quarantines ended on new object proof. Counts only; no
 /// identities, paths or payloads. Diagnostic-only: printed beside

@@ -4,6 +4,9 @@
 
 use super::*;
 
+#[path = "two_libraries.rs"]
+mod two_libraries;
+
 impl SigningScene {
     /// Signatures under each key of one process.
     fn keys_of(&self, pid: u32) -> Vec<u64> {

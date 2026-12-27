@@ -144,7 +144,7 @@ pub(crate) struct JointVoidCounts {
 /// events. Counts only; instrumentation only, never authority.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct JointReentryCounts {
-    /// New keys bound past void-fenced live registered siblings.
+    /// New keys bound beside live registered siblings.
     pub(crate) sibling_binds: u64,
     /// Fresh incarnations minted for dead fenced bindings.
     pub(crate) incarnations: u64,

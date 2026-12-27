@@ -197,25 +197,6 @@ impl JournalAdapter {
         {
             return Err(AttestationRefusal::ImageTainted);
         }
-        if fresh
-            && let Some(siblings) = self.domains.image_keys().get(&(key.cookie, key.exec))
-            && siblings.iter().any(|sibling| {
-                // A second live key refuses only beside a live,
-                // registered sibling whose conversion still blocks
-                // rebirth (actively converting, or fenced by no
-                // global void: scoped fences never exempt). Dead,
-                // tainted, ended and unregistered siblings hold no
-                // live conversion to re-examine, so the liveness and
-                // registration gates come first; with them, this
-                // covers the re-entry rule too.
-                sibling != &key
-                    && self.key_is_live(*sibling)
-                    && self.domains.key_states()[sibling].model_registered
-                    && self.sibling_blocks_rebirth(*sibling)
-            })
-        {
-            return Err(AttestationRefusal::ImageSealed);
-        }
         if fresh && self.domains.key_states().len() >= self.limits.domain_keys {
             return Err(AttestationRefusal::KeysExhausted);
         }
@@ -531,7 +512,8 @@ impl JournalAdapter {
     /// proof-destroying fallback close — that close's frontier, so no
     /// successor birth certifies history at or below the close. A
     /// predecessor that a void fenced hands that fence on as well: its
-    /// calls up to there have ended, for the successor too.
+    /// calls up to there have ended, for the successor too. So does another
+    /// library of the program for all it had sealed when this key was made.
     pub(in crate::semantics_objects::journal) fn key_resume_fence(
         &self,
         key: JournalDomainKey,
@@ -543,8 +525,12 @@ impl JournalAdapter {
         let before = key.incarnation.checked_sub(1);
         let before = before.map(|incarnation| JournalDomainKey { incarnation, ..key });
         let own = voided(&key).max(before.as_ref().map_or(0, voided));
+        let state = self.domains.key_states().get(&key);
+        let behind = state.map_or(0, |state| state.begins_behind);
         let inherited = self.inherited_fallback_fence(key).unwrap_or(0);
-        own.max(self.stream.voided_through()).max(inherited)
+        own.max(behind)
+            .max(self.stream.voided_through())
+            .max(inherited)
     }
 
     /// The predecessor's fallback fence when `key` is a successor

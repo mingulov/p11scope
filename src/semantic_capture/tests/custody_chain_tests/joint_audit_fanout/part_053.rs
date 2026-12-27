@@ -149,6 +149,8 @@ fn exercise_s1only_sibling_raw(sibling_first: bool, loss_moment: SiblingLossMome
         )
         .unwrap_or_else(|(_, reason)| panic!("original sibling raw: {reason:?}"));
     let coordinator = &mut fixture.scene.real.scene.coordinator;
+    let adapter = coordinator.joint_capture_mut().adapter_mut();
+    let limit = adapter.no_more_keys_for_test();
     let mut claims = Vec::new();
     while let Some((ordinal, result)) = coordinator
         .claim_next_prepared_admission(&fixture.scene.producers, &ingested)
@@ -157,14 +159,16 @@ fn exercise_s1only_sibling_raw(sibling_first: bool, loss_moment: SiblingLossMome
         if b_ordinals.contains(&ordinal) {
             assert_eq!(
                 result,
-                Err(crate::semantics_objects::journal::AttestationRefusal::ImageSealed),
-                "a genuinely late provider never upgrades the already-sealed image"
+                Err(crate::semantics_objects::journal::AttestationRefusal::KeysExhausted),
+                "a genuinely late provider gets no key"
             );
         } else {
             assert!(result.is_ok());
         }
         claims.push(ordinal);
     }
+    let adapter = coordinator.joint_capture_mut().adapter_mut();
+    adapter.limit_keys_for_test(limit);
     assert_eq!(
         claims,
         inputs.iter().map(|input| input.0).collect::<Vec<_>>()

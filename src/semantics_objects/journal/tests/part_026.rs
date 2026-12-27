@@ -703,11 +703,10 @@ fn object_journal_quarantine_end_requires_void_fence() {
 }
 
 #[test]
-fn object_journal_quarantine_end_live_sibling_blocks_mint() {
-    // Uniform sibling rule: a capable-doomed binding beside a live
-    // unfenced registered sibling refuses its establishing mint
-    // as ImageSealed, so the fresh incarnation never coexists
-    // with a sibling still sealing sole-key history.
+fn a_quarantine_ends_beside_a_live_sibling_behind_what_that_sealed() {
+    // A capable-doomed binding beside a live registered sibling gets a
+    // fresh incarnation on new proof. It begins behind all that the
+    // sibling has sealed.
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SCOPE_LOST;
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
     use pkcs11_types::CkRv;
@@ -802,8 +801,7 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
         .seal_at(&rebirth, 8)
         .expect_err("seal-time doom refuses");
     assert_eq!(doom.gap, JournalGap::DomainTainted);
-    // New proof for the doomed binding refuses: the live
-    // unfenced sibling holds the image. The newest staged
+    // New proof for the doomed binding. The newest staged
     // creation pairs (older staged creations belong to earlier
     // seals).
     let third = begin_bytes(1, 4, create, 0);
@@ -825,15 +823,11 @@ fn object_journal_quarantine_end_live_sibling_blocks_mint() {
     let admitted = scene
         .fixture
         .admit_original_event("C_CreateObject", newest.1);
-    assert_eq!(
-        scene.adapter.attest_key(&admitted),
-        Err(AttestationRefusal::ImageSealed),
-        "a live unfenced sibling blocks the quarantine mint"
-    );
-    assert!(
-        !scene.adapter.domains.keys.keys().any(|key| {
-            key.incarnation > 0 && key.caller == proof.key.caller && key.router == proof.key.router
-        }),
-        "no incarnation mints beside a live sibling"
-    );
+    let sealed = scene.adapter.domains.keys[&sibling.key].sealed_through;
+    assert!(sealed > fence, "the sibling went on behind the void");
+    let next = scene.adapter.attest_key(&admitted).expect("a successor");
+    assert_eq!(next.key.incarnation, proof.key.incarnation + 1);
+    assert!(scene.adapter.key_is_live(sibling.key), "and the sibling lives");
+    let begins_behind = scene.adapter.key_resume_fence(next.key);
+    assert!(begins_behind >= sealed && begins_behind < newest.0);
 }

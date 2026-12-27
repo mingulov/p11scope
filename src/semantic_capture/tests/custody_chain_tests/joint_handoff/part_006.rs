@@ -269,6 +269,13 @@ impl JointScene {
         caller
     }
 
+    /// The table of keys is full from now on.
+    fn no_more_keys(&mut self) {
+        let coordinator = &mut self.real.scene.coordinator;
+        let adapter = coordinator.joint_capture_mut().adapter_mut();
+        adapter.no_more_keys_for_test();
+    }
+
     fn admit_providers(&mut self, pid: u32, caller: CallerId, files: &[u32]) {
         for file in files {
             let candidate = self

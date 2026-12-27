@@ -130,6 +130,7 @@ fn joint_s1_original_disposition_preserves_interleaved_healthy_image() {
                     )
                     .unwrap_or_else(|(_, reason)| panic!("actual mixed original: {reason:?}"));
                 {
+                    fixture.scene.no_more_keys();
                     let coordinator = &mut fixture.scene.real.scene.coordinator;
                     while let Some((ordinal, result)) = coordinator
                         .claim_next_prepared_admission(&fixture.scene.producers, &ingested)
@@ -145,7 +146,7 @@ fn joint_s1_original_disposition_preserves_interleaved_healthy_image() {
                             assert_eq!(
                                 result.as_ref().err().copied(),
                                 Some(if sequence == 2 {
-                                    AttestationRefusal::ImageSealed
+                                    AttestationRefusal::KeysExhausted
                                 } else {
                                     AttestationRefusal::ImageTainted
                                 })
@@ -310,7 +311,7 @@ fn joint_s1_original_disposition_preserves_interleaved_healthy_image() {
                                 owner.adapter().retained_starts_for_test(),
                             );
                             // This original REALLY owns H8/END custody, and
-                            // its failed ImageSealed claim has not tainted it
+                            // its refused claim has not tainted it
                             // yet. Both tokens must use the strict path.
                             assert!(before.0[1] >= 2);
                             {
@@ -443,7 +444,7 @@ fn key_operation_s1only_sibling_raw_reaches_terminal() {
 }
 
 /// A real moved native prefix absorbs regardless of whether its collection
-/// predates the ImageSealed refusal or it moves after that genuine refusal:
+/// predates the refusal of the late library or it moves after that genuine refusal:
 /// the between-collection move absorbs as chain, the seal-time move as
 /// reread, and fallback completes under the proof refusal in both orders.
 /// Both original causes/effect buffers remain owned; neither manufactures H3.

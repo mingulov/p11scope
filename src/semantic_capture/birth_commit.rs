@@ -388,6 +388,10 @@ impl SemanticCapture {
         {
             return Err(Refusal::BindingMismatch);
         }
+        // The library was absent at a point behind which other libraries of
+        // the program were sealed since: a history cannot begin there any
+        // more. It begins at this observation, like one without an absence.
+        let absence = absence.filter(|absence| !adapter.begins_behind(proof, &absence.cut));
         let birth = if let Some(absence) = absence {
             if absence.capture != self.identity
                 || !Arc::ptr_eq(&absence.pin, &candidate.receipt.pin)

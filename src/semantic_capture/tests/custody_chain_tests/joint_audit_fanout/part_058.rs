@@ -1,12 +1,13 @@
 
 /// NB4: a scan delayed past the first call's initial scan
-/// opportunity must not silently end the birth retry. File 0's
+/// opportunity must not silently end the birth retry. File 0 was
+/// loaded again, which is one more library with a key of its own. Its
 /// scans fail, holding the machine in AwaitH0 with the routed
 /// call waiting (the delay); the fault clears, the refresh
 /// scan resolves the waiter, and the delayed call still
 /// births — exactly once, like the undelayed control. A
-/// silently-ended retry would birth zero times against the
-/// control's one (or strand the waiter without its birth).
+/// silently-ended retry would leave only the birth of the first
+/// load (or strand the waiter without its birth).
 #[test]
 fn joint_machine_delayed_scan_still_births_after_resolve() {
     fn drive(fault_file0: bool) -> (usize, Vec<(u32, String)>) {
@@ -117,8 +118,8 @@ fn joint_machine_delayed_scan_still_births_after_resolve() {
         .collect();
     assert_eq!(
         control_births.len(),
-        1,
-        "non-vacuous: the control births file 0 exactly once: {control_outcomes:?}"
+        2,
+        "each load of file 0 has one birth: {control_outcomes:?}"
     );
     let (delayed_feeds, delayed_outcomes) = drive(true);
     let delayed_births: Vec<_> = delayed_outcomes
@@ -127,8 +128,8 @@ fn joint_machine_delayed_scan_still_births_after_resolve() {
         .collect();
     assert_eq!(
         delayed_births.len(),
-        1,
-        "the delayed call births exactly once after its scan resolves: {delayed_outcomes:?}"
+        2,
+        "the delayed call births exactly once more after its scan resolves: {delayed_outcomes:?}"
     );
     assert_eq!(
         delayed_feeds, control_feeds,

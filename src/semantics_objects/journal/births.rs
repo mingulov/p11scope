@@ -292,6 +292,10 @@ pub(super) struct JournalDomainState {
     /// needs the max alone, so no per-loss vector is retained.
     pub(super) bounded_upper: Option<u64>,
     pub(super) void_fence: u64,
+    /// Where the other libraries of this program had got to when this key was
+    /// made. A call of this key's library up to there was told without a
+    /// key, so the history of this key begins behind it.
+    pub(super) begins_behind: u64,
     pub(super) model_registered: bool,
 }
 
@@ -659,6 +663,11 @@ impl JournalAdapter {
                 producers.native_domain() == cut.binding.native
                     && producers.events_id() == cut.binding.events
             })
+    }
+
+    /// Whether the history of this key may begin only behind `cut`.
+    pub(crate) fn begins_behind(&self, proof: &JournalDomainProof, cut: &JournalBirthCut) -> bool {
+        cut.ordinal.0 < self.key_resume_fence(proof.key)
     }
 
     pub(crate) fn quiet_sighting_at(&self, image: ImageIdentity, cut: &JournalBirthCut) -> bool {

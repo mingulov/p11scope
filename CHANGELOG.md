@@ -385,6 +385,9 @@ versioned separately and are opaque, exact dispatch keys.
   all, and exit status 1. The last results are now worked through without a
   pause, and work that can no longer succeed is given up at once. What could
   not be settled is named in the report, and the exit status is 0.
+- With `inventory --key-operations`, a program that uses two PKCS#11
+  libraries keeps the key details of both: until now they ended when it began
+  with the second library later, or after a lost call.
 - With `inventory --key-operations`, some lost calls of a program were
   reported as calls of other programs, and others only as a refusal without a
   number. Both are now listed under the program that made them, with their

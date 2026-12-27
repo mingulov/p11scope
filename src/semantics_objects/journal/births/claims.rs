@@ -43,25 +43,6 @@ impl JournalAdapter {
             && !self.image_taint_blocks((key.cookie, key.exec), self.stream.voided_through())
     }
 
-    /// Whether a converted sibling still blocks a new key for its
-    /// image: its conversion extends past its void fence (actively
-    /// converting), or no global void fenced it. A sibling whose
-    /// conversion is entirely fenced by a global void (staged claims
-    /// wiped, global cut advanced past the conversion) holds nothing
-    /// left to re-examine, so a post-void rebirth binds above the
-    /// fence. Scoped fences never exempt: a watchdog scoped void wipes
-    /// only its slice while the global cut stays put.
-    pub(in crate::semantics_objects::journal) fn sibling_blocks_rebirth(
-        &self,
-        sibling: JournalDomainKey,
-    ) -> bool {
-        self.domains.key_states().get(&sibling).is_none_or(|state| {
-            state.void_fence == 0
-                || state.sealed_through > state.void_fence
-                || state.sealed_through > self.stream.voided_through()
-        })
-    }
-
     /// Live keys bound for one image: the attribution set a seal
     /// partitions staged calls over.
     pub(in crate::semantics_objects::journal) fn live_keys_for_image(

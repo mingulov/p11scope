@@ -288,6 +288,7 @@ impl JournalAdapter {
 
     /// The same after a history that ended alone, for its key or for the
     /// successor of its key: what came before is behind the fence of that end.
+    /// And for a library that comes beside others: they made the calls before.
     /// Without this, a program started under the capture would never get
     /// another history.
     pub(crate) fn reseed_eligible_after_own_end(&self, proof: &JournalDomainProof) -> bool {

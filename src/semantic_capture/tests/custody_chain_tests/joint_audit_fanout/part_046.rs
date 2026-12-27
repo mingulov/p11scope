@@ -189,16 +189,20 @@ fn pending_h3_with_subject_before_audit_with_collect(
         assert!(coordinator.registry().admitted_feed_is_s1only(input));
     }
     if unmatched_complete {
+        let adapter = coordinator.joint_capture_mut().adapter_mut();
+        let limit = adapter.no_more_keys_for_test();
         assert_eq!(
             coordinator
                 .claim_next_prepared_admission(&fixture.scene.producers, &ingested)
                 .unwrap(),
             Some((
                 5,
-                Err(crate::semantics_objects::journal::AttestationRefusal::ImageSealed)
+                Err(crate::semantics_objects::journal::AttestationRefusal::KeysExhausted)
             )),
-            "late provider is genuinely admitted but cannot replace the already-sealed image key"
+            "late provider is genuinely admitted but gets no key"
         );
+        let adapter = coordinator.joint_capture_mut().adapter_mut();
+        adapter.limit_keys_for_test(limit);
     }
     assert!(
         coordinator
@@ -340,7 +344,7 @@ fn joint_s1only_exact_refusal_preserves_pending_continuation() {
 #[test]
 fn joint_s1only_unbound_subject_keeps_conservative_image_scope() {
     use crate::semantics_objects::journal::JournalGap;
-    // This helper checks the genuine late-provider ImageSealed refusal:
+    // This helper checks the genuine refusal of a late provider without a key:
     // bind_admitted_key refused before that exact key could be inserted.
     let PendingH3Scene {
         mut fixture,

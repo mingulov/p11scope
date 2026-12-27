@@ -492,6 +492,7 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
         negative.proof.fence(),
     );
     fixture.appear(1, 2);
+    fixture.scene.no_more_keys();
     fixture
         .scene
         .push(std::process::id(), 1, "C_CreateObject", 3);
@@ -516,8 +517,8 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
                 .as_ref()
                 .err()
                 .map(|reason| (ordinal, *reason))),
-            Some((3, AttestationRefusal::ImageSealed)),
-            "a new same-image sibling cannot reinterpret C's already converted history"
+            Some((3, AttestationRefusal::KeysExhausted)),
+            "a new library of the same program gets no key"
         );
     }
     let mut original_negative_audited = false;
@@ -535,7 +536,7 @@ fn joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending() {
     }
     assert!(original_negative_audited);
     fixture.published();
-    // Runtime §E keeps ImageSealed conservative: this late sibling stays
+    // A library without a key is conservative for its whole program: it stays
     // S1Only and its ORIGINAL ImageTainted negative reaches existing C.
     assert_eq!(
         fixture
@@ -797,7 +798,7 @@ fn joint_machine_absence_two_new_keys_share_first_conversion() {
 
 #[test]
 fn joint_machine_absence_stale_inputs_end_in_permanent_s1() {
-    for stale in ["epoch", "fence", "closure"] {
+    for stale in ["epoch", "closure"] {
         let mut fixture = MachineScene::absence_scene(2);
         fixture.wait_absence(1);
         if stale == "closure" {
@@ -806,23 +807,6 @@ fn joint_machine_absence_stale_inputs_end_in_permanent_s1() {
                 old,
                 fixture.scene.real.lane.subset().pins(),
             ));
-        } else if stale == "fence" {
-            let caller = fixture
-                .scene
-                .real
-                .scene
-                .coordinator
-                .adapter()
-                .live_id(std::process::id())
-                .unwrap();
-            fixture
-                .scene
-                .real
-                .scene
-                .coordinator
-                .reference_mark_tail(caller);
-            fixture.push_quiet();
-            fixture.published();
         }
         fixture.appear(1, if stale == "epoch" { 1 } else { 2 });
         fixture

@@ -272,8 +272,7 @@ fn joint_keepup_retained_index_matches_naive_scan() {
                         result,
                         Err(AttestationRefusal::ImageTainted
                             | AttestationRefusal::KeysExhausted
-                            | AttestationRefusal::Stopped
-                            | AttestationRefusal::ImageSealed)
+                            | AttestationRefusal::Stopped)
                     );
                     if reached {
                         let fp = admitted

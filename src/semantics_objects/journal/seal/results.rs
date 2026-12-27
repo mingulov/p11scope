@@ -392,10 +392,6 @@ pub(crate) enum AttestationRefusal {
     ImageTainted,
     KeysExhausted,
     Stopped,
-    /// Another live key for this image already converted: calls
-    /// attributed under sole-key authority cannot be re-examined once
-    /// a sibling instance appears.
-    ImageSealed,
     /// The per-call claim store is full: conversion must dispose
     /// staged calls (or a void must clear them) before new admissions
     /// claim authority.

@@ -24,12 +24,9 @@ impl JournalAdapter {
     /// object proof (the blocked incarnation retires and its image
     /// taint lifts, counted), plus the adapter-tracked era.
     /// Re-attestation after a fault-void returns the live key; a
-    /// tainted image or a full key table refuses. A second live key
-    /// for an image whose key already converted refuses: sole-key
-    /// attributions cannot be re-examined — unless every live
-    /// registered sibling's conversion is entirely fenced by a
-    /// global void, in which case the new key re-enters Joint past
-    /// the void (counted). Scoped fences never exempt. Birth and
+    /// tainted image or a full key table refuses. A library that comes
+    /// beside others of the same program gets a key of its own, whose
+    /// history begins behind what they have sealed. Birth and
     /// closure are verified on top of this binding by
     /// [`BootstrapReceipt::attest`].
     pub(crate) fn bind_admitted_key(
@@ -84,28 +81,15 @@ impl JournalAdapter {
             self.lift_quarantine_ended_taint((key.cookie, key.exec));
         }
         // Re-entry mints count once: a fresh incarnation of a dead
-        // fenced binding, or a fresh binding beside void-fenced live
-        // registered siblings (the probe already refused unfenced
-        // ones).
+        // fenced binding, or the key of one more library beside those
+        // that already convert.
         let fresh = !self.domains.key_states().contains_key(&key);
         let minted_incarnation = fresh && key.incarnation > 0;
-        let fenced_siblings = fresh
-            && !minted_incarnation
-            && self
-                .domains
-                .image_keys()
-                .get(&(key.cookie, key.exec))
-                .is_some_and(|siblings| {
-                    siblings.iter().any(|sibling| {
-                        *sibling != key
-                            && self.key_is_live(*sibling)
-                            && self.domains.key_states().get(sibling).is_some_and(|state| {
-                                state.model_registered
-                                    && state.void_fence > 0
-                                    && state.void_fence >= state.sealed_through
-                            })
-                    })
-                });
+        let siblings = self.domains.image_keys().get(&(key.cookie, key.exec));
+        let beside_others = fresh
+            && siblings.into_iter().flatten().any(|sibling| {
+                self.key_is_live(*sibling) && self.domains.key_states()[sibling].model_registered
+            });
         // Newborn keys start unfenced: the death rule mints only past a
         // real void fence (one mint per void era per binding — the brake
         // that stops doom/mint cycles), and quarantine-end scopes itself
@@ -116,7 +100,7 @@ impl JournalAdapter {
                 if quarantine_matters {
                     self.diagnosis.note_quarantine_end();
                 }
-            } else if fenced_siblings {
+            } else if beside_others {
                 self.diagnosis.note_sibling_bind();
             }
         }

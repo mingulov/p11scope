@@ -136,10 +136,10 @@ fn object_journal_unadmitted_shape_barriers_multi_key_seal() {
 }
 
 #[test]
-fn object_journal_late_attestation_after_conversion_refuses() {
-    // C4: a second key for an image whose live key already converted
-    // refuses attestation: calls converted under sole-key authority
-    // cannot be re-examined once a sibling instance appears.
+fn a_later_library_begins_behind_what_the_first_one_sealed() {
+    // The calls that were sealed for the first library are settled: what
+    // the second one did up to there was told without a key. Its history
+    // begins behind that point and never before it.
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
     let mut scene = Scene::new(image_default());
@@ -150,11 +150,18 @@ fn object_journal_late_attestation_after_conversion_refuses() {
     scene.ingest(&end_bytes(&begin, OBJECT_ACTION_CREATE, 0, ENTRY_NS + 50));
     let bootstrap = scene.bootstrap(proof, 0);
     scene.seal(&bootstrap).expect("sole key seals");
+    let sealed = scene.adapter.stream.consumed_through;
     let mut other = AttestationFixture::new(image_default());
-    assert_eq!(
-        scene.adapter.attest_key(&other.admit()),
-        Err(AttestationRefusal::ImageSealed)
-    );
+    let second = scene.adapter.attest_key(&other.admit()).expect("a key");
+    assert_ne!(second.key, proof.key);
+    let generation = scene.closure_generation();
+    let begins = |cut| {
+        let grant =
+            SessionBirthGrant::scripted(second, BirthKind::AttachObserved, cut, generation);
+        BootstrapReceipt::attest(&scene.adapter, &grant).err()
+    };
+    assert_eq!(begins(sealed - 1), Some(BirthRefusal::BelowVoidFence));
+    assert_eq!(begins(sealed), None);
 }
 
 #[test]
@@ -162,7 +169,7 @@ fn fenced_sibling_allows_post_void_rebirth() {
     // A void wipes every staged claim, so a converted sibling whose
     // conversion is entirely fenced holds nothing left to
     // re-examine: a new key for the image binds and births above
-    // the fence instead of refusing ImageSealed, so later births
+    // the fence, so later births
     // still succeed after a fault/break/H3 void.
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
@@ -226,8 +233,7 @@ fn fenced_sibling_allows_post_void_rebirth() {
 fn ended_unfenced_sibling_does_not_block_a_fresh_binding() {
     // The rebirth guard gates on liveness first: an ended sibling
     // holds no live conversion to re-examine, so a fresh binding
-    // for the same image binds instead of refusing ImageSealed —
-    // even with void_fence == 0, which alone never blocks.
+    // for the same image binds, even with void_fence == 0.
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
     let mut scene = Scene::new(image_default());
@@ -266,11 +272,10 @@ fn ended_unfenced_sibling_does_not_block_a_fresh_binding() {
 }
 
 #[test]
-fn reconverted_sibling_blocks_new_key() {
-    // Fail-closed twin of the post-void rebirth above: once the
-    // fenced sibling converts fresh history above its fence, it is
-    // actively converting again, so a further new key refuses
-    // ImageSealed as before.
+fn a_new_key_begins_behind_a_reconverted_sibling() {
+    // Twin of the post-void rebirth above: once the fenced sibling
+    // converts fresh history above its fence, a further new key
+    // begins behind that history, not at the fence.
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
     let mut scene = Scene::new(image_default());
@@ -324,21 +329,17 @@ fn reconverted_sibling_blocks_new_key() {
         state.sealed_through > state.void_fence,
         "the sibling converts above its fence again"
     );
+    let sealed = state.sealed_through;
     let mut other = AttestationFixture::new(image_default());
-    assert_eq!(
-        scene.adapter.attest_key(&other.admit()),
-        Err(AttestationRefusal::ImageSealed)
-    );
+    let second = scene.adapter.attest_key(&other.admit()).expect("a key");
+    assert_eq!(scene.adapter.key_resume_fence(second.key), sealed);
 }
 
 #[test]
-fn scoped_fenced_sibling_still_blocks_rebirth() {
-    // Scoped fences never exempt rebirth: a watchdog scoped void wipes
-    // only its slice (the global cut stays put), so a converted
-    // sibling fenced by a scoped void still blocks a new key as
-    // ImageSealed. Only a global void (fence plus advanced global
-    // cut) clears the sibling's staged claims. (Global post-void
-    // rebirth stays allowed: fenced_sibling_allows_post_void_rebirth.)
+fn a_new_key_begins_behind_the_scoped_fence_of_a_sibling() {
+    // A watchdog scoped void wipes only its slice (the global cut stays
+    // put). What it wiped lies up to the fence of the sibling, so a new
+    // key begins behind that fence.
     use super::joint_driver::JointVoidScope;
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_CREATE;
 
@@ -411,7 +412,7 @@ fn scoped_fenced_sibling_still_blocks_rebirth() {
         Some(JointVoidScope::Scoped),
         "the probe takes the scoped branch"
     );
-    {
+    let fence = {
         let state = harness
             .owner
             .adapter()
@@ -429,13 +430,12 @@ fn scoped_fenced_sibling_still_blocks_rebirth() {
             0,
             "the global void cut stays put across the scoped void"
         );
-    }
+        state.void_fence
+    };
     let mut other = AttestationFixture::new(image_default());
-    assert_eq!(
-        harness.owner.adapter_mut().attest_key(&other.admit()),
-        Err(AttestationRefusal::ImageSealed),
-        "a scoped-fenced sibling still blocks rebirth"
-    );
+    let adapter = harness.owner.adapter_mut();
+    let second = adapter.attest_key(&other.admit()).expect("a key");
+    assert_eq!(adapter.key_resume_fence(second.key), fence);
 }
 
 #[test]

@@ -133,6 +133,19 @@ impl JournalAdapter {
         self.limits.thread_floors = limit;
     }
 
+    /// The table of keys is full from now on: a library that comes later gets
+    /// none. Returns the limit before, for `limit_keys_for_test`.
+    #[cfg(test)]
+    pub(crate) fn no_more_keys_for_test(&mut self) -> usize {
+        let full = self.domains.key_states().len();
+        self.limit_keys_for_test(full)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn limit_keys_for_test(&mut self, limit: usize) -> usize {
+        std::mem::replace(&mut self.limits.domain_keys, limit)
+    }
+
     #[cfg(test)]
     pub(crate) fn proof_refused_for_test(&self, proof: JournalDomainProof) -> bool {
         self.domains

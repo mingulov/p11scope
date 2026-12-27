@@ -203,12 +203,18 @@ fn is_self_test_capable(path: &str) -> bool {
     {
         return false;
     }
+    // The shared part of the CLI cell runners reads their arguments. It is
+    // not run itself, so the step belongs to each runner that calls it.
+    if path == "scripts/ci/cli-cells.sh" {
+        return false;
+    }
     // A comment merely mentioning --self-test does not make the
     // script self-test-capable; without this, a line explaining that
     // a script has no self-test would demand a hosted step for it.
-    read(path)
-        .lines()
-        .any(|line| !line.trim_start().starts_with('#') && line.contains("--self-test"))
+    read(path).lines().any(|line| {
+        !line.trim_start().starts_with('#')
+            && (line.contains("--self-test") || line == "cli_cells_main \"$@\"")
+    })
 }
 
 #[test]

@@ -234,6 +234,12 @@ pub struct PinOmissionNote {
     pub module_lowered_at_settle: bool,
 }
 
+/// A stop that came while the programs were loaded: nothing was attached,
+/// so the report says that, not the generic discovery loss. The start-up
+/// step in the engine files the row with these two texts.
+pub(crate) const CAPTURE_START_SUBJECT: &str = "capture start";
+pub(crate) const STOPPED_BEFORE_ATTACH_REASON: &str =
+    "stopped before the probes were attached; no call was counted";
 pub(crate) const RUN_TREE_SUBJECT: &str = "run process tree";
 pub(crate) const RUN_TREE_SURVIVORS: &str = "process-tree members were still present when the command exited; their calls after the run end are out of scope";
 pub(crate) const RUN_TREE_DEGRADED: &str = "only the started command is observed";

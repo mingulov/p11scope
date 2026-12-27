@@ -1536,6 +1536,13 @@ MAPPINGS_KEPT_CHANGING_REASON = (
 # (render.rs `capture_skipped_out` run-tree arm). The survivor count
 # rides in `evidence.run_tree_handed_back`, never in the reason, so
 # the vocabulary stays finite.
+# A stop while the programs were loaded files one fixed row under its own
+# subject (src/render/verdict/skip_rows.rs).
+CAPTURE_START_SUBJECT = "capture start"
+STOPPED_BEFORE_ATTACH_REASON = (
+    "stopped before the probes were attached; no call was counted"
+)
+CAPTURE_START_REASONS = {STOPPED_BEFORE_ATTACH_REASON}
 RUN_TREE_SUBJECT = "run process tree"
 RUN_TREE_SURVIVORS = (
     "process-tree members were still present when the command exited; "
@@ -6030,9 +6037,11 @@ def bounded_skip(item):
     pause_arm_failed = item["name"] == PAUSE_SKIP_SUBJECT
     member_stop_unavailable = item["name"] == MEMBER_STOP_SKIP_SUBJECT
     metrics_scope = item["name"] == METRICS_SKIP_SUBJECT
+    capture_start = item["name"] == CAPTURE_START_SUBJECT
     require(
         entry or gated_null or run_tree or learned or handoff or coverage_retired
         or pause_arm_failed or member_stop_unavailable or metrics_scope
+        or capture_start
         or item["name"] == DISCOVERY_SUBJECT,
         f"unbounded capture skip subject: {item}",
     )
@@ -6040,6 +6049,8 @@ def bounded_skip(item):
         allowed = ENTRY_REASONS
     elif run_tree:
         allowed = RUN_TREE_REASONS
+    elif capture_start:
+        allowed = CAPTURE_START_REASONS
     elif learned:
         allowed = LEARNED_SKIP_REASONS
     elif metrics_scope:

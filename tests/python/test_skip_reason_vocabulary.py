@@ -71,6 +71,8 @@ PRODUCER_CONSTANTS = (
     "EXIT_RESCAN_PUBLIC_REASON",
     "EXIT_RESCAN_UNPROVEN_PUBLIC_REASON",
     "DISCOVERY_WORK_CEILING_DEFERRED",
+    # A stop while the programs were loaded.
+    "STOPPED_BEFORE_ATTACH_REASON",
     # Run-tree scope gaps: survivors, degradation, unreadable
     # membership — filed under their own subject with finite reasons.
     "RUN_TREE_SURVIVORS",
@@ -186,7 +188,8 @@ def producer_subject(name):
 
 def producer_reasons():
     """(entry, discovery, run_tree, learned, metrics, coverage, pause,
-    member_stop, handoff) reason sets as the producer defines them.
+    member_stop, handoff, capture_start) reason sets as the producer
+    defines them.
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
@@ -287,6 +290,7 @@ def producer_reasons():
         const["PAUSE_STOP_DOUBT_ARM_REASON"],
     }
     member_stop = {const["MEMBER_STOP_UNAVAILABLE_REASON"]}
+    capture_start = {const["STOPPED_BEFORE_ATTACH_REASON"]}
     # The macro writes the constants, so each is a `NAME = "..."` entry of it.
     run_text = splitsources.read("src/run.rs")
     handoff_const = dict(re.findall(
@@ -303,17 +307,18 @@ def producer_reasons():
         and len(pause) == 8
         and len(member_stop) == 1
         and len(handoff) == 12
+        and len(capture_start) == 1
     ), (const, verdict_const, handoff_const)
     return (
         entry, discovery, run_tree, learned, metrics,
-        coverage, pause, member_stop, handoff,
+        coverage, pause, member_stop, handoff, capture_start,
     )
 
 
 class SkipReasonVocabularyTests(unittest.TestCase):
     def test_validator_accepts_exactly_the_producer_vocabulary(self):
         (entry, discovery, run_tree, learned, metrics, coverage,
-         pause, member_stop, handoff) = producer_reasons()
+         pause, member_stop, handoff, capture_start) = producer_reasons()
         # Two-way: a producer reason the validator rejects fails here, and
         # so does a validator reason the producer never emits.
         self.assertEqual(set(CHECKER["ENTRY_REASONS"]), entry)
@@ -325,6 +330,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         self.assertEqual(set(CHECKER["PAUSE_ARM_FAILED_REASONS"]), pause)
         self.assertEqual(set(CHECKER["MEMBER_STOP_UNAVAILABLE_REASONS"]), member_stop)
         self.assertEqual(set(CHECKER["HANDOFF_REASONS"]), handoff)
+        self.assertEqual(set(CHECKER["CAPTURE_START_REASONS"]), capture_start)
 
     def test_producer_extraction_covers_every_dispatched_family(self):
         # Meta-closure: the producer extraction above must cover every
@@ -346,7 +352,10 @@ class SkipReasonVocabularyTests(unittest.TestCase):
 
     def test_every_producer_reason_passes_bounded_skip(self):
         (entry, discovery, run_tree, learned, metrics, coverage,
-         pause, member_stop, handoff) = producer_reasons()
+         pause, member_stop, handoff, capture_start) = producer_reasons()
+        for reason in sorted(capture_start):
+            item = {"name": CHECKER["CAPTURE_START_SUBJECT"], "reason": reason}
+            self.assertFalse(CHECKER["bounded_skip"](item), item)
         for reason in sorted(entry):
             item = {"name": "C_Initialize", "reason": reason}
             self.assertTrue(CHECKER["bounded_skip"](item), item)
@@ -395,9 +404,10 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         # and are still undocumented there (postponed: another lane
         # must word their subject scoping, not this one).
         (entry, discovery, run_tree, learned, metrics, _coverage,
-         _pause, _member_stop, _handoff) = producer_reasons()
+         _pause, _member_stop, _handoff, capture_start) = producer_reasons()
         doc = SCHEMA_DOC.read_text(encoding="utf-8")
-        for reason in sorted(entry | discovery | run_tree | learned | metrics):
+        for reason in sorted(
+                entry | discovery | run_tree | learned | metrics | capture_start):
             self.assertIn(reason, doc, f"schema doc omits {reason!r}")
 
     def test_oracle_skip_constants_match_canonical_vocabulary(self):
@@ -407,7 +417,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         # copies and the producer vocabulary would fail closed (safe)
         # but silently stop qualifying, so pin the rows to their
         # canonical subjects and reasons.
-        _, discovery, _, _, metrics, _, _, _, _ = producer_reasons()
+        _, discovery, _, _, metrics, _, _, _, _, _ = producer_reasons()
         for key in ("DISCLOSABLE_DISCOVERY_SKIP", "EXIT_MID_FLIGHT_SKIP"):
             row = ORACLE[key]
             self.assertEqual(row["name"], CHECKER["DISCOVERY_SUBJECT"], key)

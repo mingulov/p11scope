@@ -676,6 +676,7 @@
                   "process exited mid-flight",
                   "process exited during its memory re-scan",
                   "exit not proven at capture end",
+                  "stopped before the probes were attached; no call was counted",
                   "scan budget exhausted",
                   "no unique attached loader context",
                   "a program changed its mappings each time p11scope read it, so a library was not looked at in that program; its calls may be missing",

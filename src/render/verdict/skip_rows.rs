@@ -156,6 +156,12 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: reason.into(),
         };
     }
+    if s.subject == CAPTURE_START_SUBJECT && s.reason == STOPPED_BEFORE_ATTACH_REASON {
+        return SkippedOut {
+            name: s.subject.clone(),
+            reason: s.reason.clone(),
+        };
+    }
     // Run-tree gaps keep their subject and their finite reason; the
     // survivor count rides in `evidence.run_tree_handed_back`, never in
     // the reason. Anything else under the subject falls through to the

@@ -592,6 +592,24 @@ fn pause_release_unproven_gap_histogram_names_the_row_with_its_count() {
         "{fragments:?}"
     );
 }
+/// A stop while the programs were loaded is named as such, not as the
+/// generic discovery loss. The texts are the ones the start-up step files.
+#[cfg(test)]
+#[test]
+fn a_stop_before_attach_is_a_reason_of_its_own() {
+    let projected = capture_skipped_out(&Skipped {
+        subject: "capture start".into(),
+        reason: "stopped before the probes were attached; no call was counted".into(),
+    });
+    assert_eq!(projected.name, "capture start");
+    assert_eq!(
+        projected.reason,
+        "stopped before the probes were attached; no call was counted"
+    );
+    for allowed in &schema_skip_reason_enums() {
+        assert!(allowed.contains(&projected.reason), "{allowed:?}");
+    }
+}
 /// Counting-coverage retirements project under their own subject with
 /// their finite reason intact; anything else under the subject fails
 /// closed to the generic discovery skip instead of breaking the closed

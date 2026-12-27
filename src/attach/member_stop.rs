@@ -14,6 +14,7 @@ use crate::attach::bpf_sys::{
 };
 use crate::bpf_maps::map_key;
 use scopekit_procfs::cgroup::{cgroup_v2_relative, read_cgroup_path};
+use std::collections::BTreeMap;
 use std::fs::File;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -52,6 +53,9 @@ pub(crate) struct MemberStopHooks {
     watchdog: Option<watchdog::Watchdog>,
     /// The outcome of the one grace-period wait after the deactivation.
     quiesced: Option<bool>,
+    /// Stopped programs whose row could not be put back. They are pending like
+    /// the others until somebody resumes them.
+    unfiled: BTreeMap<u32, MemberStop>,
 }
 
 /// The run cgroup tree the stops belong to: the cgroup v2 mount root
@@ -145,6 +149,7 @@ impl MemberStopHooks {
             link: Some(link),
             watchdog: None,
             quiesced: None,
+            unfiled: BTreeMap::new(),
         };
         // The watchdog runs before the hook can stop anyone.
         hooks.watchdog = Some(
@@ -347,6 +352,12 @@ impl MemberStopIo for MemberStopHooks {
                 break;
             }
         }
+        // The row of a new stop is the one that counts.
+        for (tgid, stop) in &self.unfiled {
+            if pending.iter().all(|(filed, _)| filed != tgid) {
+                pending.push((*tgid, *stop));
+            }
+        }
         Ok(pending)
     }
 
@@ -363,30 +374,36 @@ impl MemberStopIo for MemberStopHooks {
     }
 
     fn withdraw(&mut self, tgid: u32) -> Result<Option<MemberStop>, String> {
+        let kept = self.unfiled.remove(&tgid);
         let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
             self.ebpf
                 .map_mut(map_key!("MS_STOPS"))
                 .ok_or_else(|| "MS_STOPS map missing".to_string())?,
         )
         .map_err(|error| format!("MS_STOPS map: {error}"))?;
-        let stop = stops.get(&tgid, 0).ok();
-        match stops.remove(&tgid) {
-            Ok(()) | Err(MapError::KeyNotFound) => Ok(stop),
-            Err(error) => Err(format!("withdrawing a member stop: {error}")),
-        }
+        let stop = match stops.get(&tgid, 0) {
+            Ok(stop) => stop,
+            // The kernel has no row to delete.
+            Err(_) if kept.is_some() => return Ok(kept),
+            Err(MapError::KeyNotFound) => return Ok(None),
+            Err(error) => return Err(format!("reading a member stop: {error}")),
+        };
+        stops
+            .remove(&tgid)
+            .map_err(|error| format!("withdrawing a member stop: {error}"))?;
+        Ok(Some(stop))
     }
 
-    fn put_back(&mut self, tgid: u32, stop: MemberStop) -> Result<(), String> {
-        let mut stops: HashMap<_, u32, MemberStop> = HashMap::try_from(
-            self.ebpf
-                .map_mut(map_key!("MS_STOPS"))
-                .ok_or_else(|| "MS_STOPS map missing".to_string())?,
-        )
-        .map_err(|error| format!("MS_STOPS map: {error}"))?;
+    fn put_back(&mut self, tgid: u32, stop: MemberStop) {
+        self.unfiled.insert(tgid, stop);
+        let map = self.ebpf.map_mut(map_key!("MS_STOPS"));
+        let Some(Ok(mut stops)) = map.map(HashMap::<_, u32, MemberStop>::try_from) else {
+            return;
+        };
         // BPF_NOEXIST: the row of a new stop is the one that counts.
-        stops
-            .insert(tgid, stop, 1)
-            .map_err(|error| format!("filing a member stop again: {error}"))
+        if stops.insert(tgid, stop, 1).is_ok() || stops.get(&tgid, 0).is_ok() {
+            self.unfiled.remove(&tgid);
+        }
     }
 
     fn counters(&mut self) -> Result<[u64; 4], String> {
@@ -764,6 +781,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(stopped, "the member is stopped by the hook");
+        // Its row has no place in a full table. It stays pending all the same.
+        let taken = hooks.withdraw(member.id()).unwrap().unwrap();
+        let others = (0..MEMBER_STOP_ENTRIES).map(|at| u32::MAX - at);
+        others.clone().for_each(|tgid| hooks.put_back(tgid, stop));
+        hooks.put_back(member.id(), taken);
+        assert!(hooks.unfiled.keys().eq([&member.id()]));
+        for tgid in others {
+            assert!(hooks.withdraw(tgid).unwrap().is_some());
+        }
+        assert_eq!(hooks.pending().unwrap(), [(member.id(), stop)]);
+        assert_eq!(hooks.withdraw(member.id()).unwrap(), Some(stop));
+        assert_eq!(hooks.withdraw(member.id()).unwrap(), None);
+        hooks.put_back(member.id(), stop);
+        assert!(hooks.unfiled.is_empty());
         // Clear every file the member maps, then resume it.
         let maps = std::fs::read_to_string(format!("/proc/{}/maps", member.id())).unwrap();
         for line in maps.lines() {

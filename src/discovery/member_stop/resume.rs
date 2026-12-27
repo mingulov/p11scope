@@ -69,7 +69,7 @@ impl Engine {
         let row = io.withdraw(tgid).ok().flatten();
         let sent = send();
         if let (Err((false, _)), Some(row)) = (&sent, row) {
-            let _ = io.put_back(tgid, row);
+            io.put_back(tgid, row);
         }
         sent
     }

@@ -490,6 +490,13 @@ pub(in crate::discovery::scan) struct FileFactRetention<'a> {
     pub(in crate::discovery::scan) retained_cache_bytes: &'a mut u64,
     #[cfg(test)]
     pub(in crate::discovery::scan) eviction_scans: &'a mut u64,
+    pub(in crate::discovery::scan) terms: RetentionTerms,
+}
+
+/// The ceilings of one map's insertion, and whether an earlier pass left
+/// entries that an eviction could reclaim.
+#[derive(Clone, Copy)]
+pub(in crate::discovery::scan) struct RetentionTerms {
     pub(in crate::discovery::scan) byte_limit: u64,
     pub(in crate::discovery::scan) entry_limit: Option<usize>,
     pub(in crate::discovery::scan) carries_file_facts: bool,
@@ -530,13 +537,16 @@ impl FileFactRetention<'_> {
             .len()
             .saturating_sub(untouched_entries)
             .saturating_add(usize::from(old_bytes.is_none() || !touched.contains(key)));
-        let entries_fit = self.entry_limit.is_none_or(|limit| entries_after <= limit);
+        let entries_fit = self
+            .terms
+            .entry_limit
+            .is_none_or(|limit| entries_after <= limit);
         let bytes_after = self
             .retained_cache_bytes
             .saturating_sub(untouched_bytes)
             .saturating_sub(old_bytes_kept)
             .saturating_add(new_bytes);
-        entries_fit && bytes_after <= self.byte_limit
+        entries_fit && bytes_after <= self.terms.byte_limit
     }
 
     pub(in crate::discovery::scan) fn retain<K, V>(
@@ -545,25 +555,25 @@ impl FileFactRetention<'_> {
         touched: TouchedKeys<'_, K>,
         key: K,
         value: V,
-        bytes: u64,
         bytes_of: impl Fn(&K, &V) -> u64,
     ) -> bool
     where
         K: Ord + Clone,
     {
+        let bytes = bytes_of(&key, &value);
         let mut old_bytes = map.get(&key).map(|old| bytes_of(&key, old));
         if !cache_admits(
             *self.retained_cache_bytes,
             old_bytes,
             bytes,
             map.len(),
-            self.entry_limit,
-            self.byte_limit,
+            self.terms.entry_limit,
+            self.terms.byte_limit,
         ) {
             // Every entry in a budget that never carried facts was
             // inserted by this pass and is therefore touched, so no
             // eviction can help; keep the O(1) refusal.
-            if !self.carries_file_facts {
+            if !self.terms.carries_file_facts {
                 return false;
             }
             #[cfg(test)]
@@ -586,8 +596,8 @@ impl FileFactRetention<'_> {
                     old_bytes,
                     bytes,
                     map.len(),
-                    self.entry_limit,
-                    self.byte_limit,
+                    self.terms.entry_limit,
+                    self.terms.byte_limit,
                 ) {
                     break;
                 }

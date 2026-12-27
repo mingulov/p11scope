@@ -6,7 +6,54 @@
 
 use super::*;
 
+/// The entry ceiling a file-fact map answers to. Each map counts its own
+/// entries, so one full map never refuses another's insertion.
+#[derive(Clone, Copy)]
+enum FactEntries {
+    Inspection,
+    Export,
+}
+
+/// Admits one identity into a retained set. A known identity is admitted
+/// again even when the set is full; only a new one past the ceiling counts
+/// as a refusal.
+fn admit_key<K: Ord>(
+    set: &mut BTreeSet<K>,
+    id: K,
+    limit: Option<usize>,
+    refusals: &mut u64,
+) -> bool {
+    if set.contains(&id) {
+        return true;
+    }
+    if limit.is_some_and(|limit| set.len() >= limit) {
+        *refusals = refusals.saturating_add(1);
+        return false;
+    }
+    set.insert(id)
+}
+
 impl CaptureWorkBudget {
+    /// The ceilings one file-fact insertion runs under. A capture has no
+    /// inventory limits and keeps its own fixed ones.
+    fn retention_terms(&self, entries: FactEntries) -> RetentionTerms {
+        let inventory = self.pass.inventory_limits();
+        let entry_limit = match entries {
+            FactEntries::Inspection => inventory
+                .map_or(CAPTURE_INSPECTION_CACHE_ENTRIES, |limits| {
+                    limits.retained.inspection_cache_entries
+                }),
+            FactEntries::Export => inventory.map_or(CAPTURE_EXPORT_CACHE_ENTRIES, |limits| {
+                limits.retained.export_cache_entries
+            }),
+        };
+        RetentionTerms {
+            byte_limit: self.retained_byte_limit(),
+            entry_limit: Some(entry_limit),
+            carries_file_facts: self.carries_file_facts,
+        }
+    }
+
     pub(crate) fn admit_table(&mut self, entries: usize) -> bool {
         if self.scan_stopped() {
             return false;
@@ -53,18 +100,16 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        if self.admitted_tables.contains(&id) {
-            return true;
-        }
-        if self
+        let limit = self
             .pass
             .inventory_limits()
-            .is_some_and(|limits| self.admitted_tables.len() >= limits.retained.table_keys)
-        {
-            self.table_refusals = self.table_refusals.saturating_add(1);
-            return false;
-        }
-        self.admitted_tables.insert(id)
+            .map(|limits| limits.retained.table_keys);
+        admit_key(
+            &mut self.admitted_tables,
+            id,
+            limit,
+            &mut self.table_refusals,
+        )
     }
 
     /// Recognize one earlier pass's cached table as already admitted:
@@ -101,16 +146,16 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        if self.admitted_runtime_tables.contains(&id) {
-            return true;
-        }
-        if self.pass.inventory_limits().is_some_and(|limits| {
-            self.admitted_runtime_tables.len() >= limits.retained.runtime_keys
-        }) {
-            self.table_refusals = self.table_refusals.saturating_add(1);
-            return false;
-        }
-        self.admitted_runtime_tables.insert(id)
+        let limit = self
+            .pass
+            .inventory_limits()
+            .map(|limits| limits.retained.runtime_keys);
+        admit_key(
+            &mut self.admitted_runtime_tables,
+            id,
+            limit,
+            &mut self.table_refusals,
+        )
     }
 
     pub(crate) fn inspected_file(&mut self, key: &InspectedFileKey) -> Option<InspectedFile> {
@@ -129,20 +174,12 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        let bytes = inspected_cache_bytes(&key, &value);
-        let entry_limit = self
-            .pass
-            .inventory_limits()
-            .map(|limits| limits.retained.inspection_cache_entries)
-            .or(Some(CAPTURE_INSPECTION_CACHE_ENTRIES));
-        let byte_limit = self.retained_byte_limit();
+        let terms = self.retention_terms(FactEntries::Inspection);
         FileFactRetention {
             retained_cache_bytes: &mut self.retained_cache_bytes,
             #[cfg(test)]
             eviction_scans: &mut self.eviction_scans,
-            byte_limit,
-            entry_limit,
-            carries_file_facts: self.carries_file_facts,
+            terms,
         }
         .retain(
             &mut self.inspected_files,
@@ -152,7 +189,6 @@ impl CaptureWorkBudget {
             },
             key,
             value,
-            bytes,
             inspected_cache_bytes,
         )
     }
@@ -180,20 +216,12 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        let bytes = loader_cache_bytes(&key, &value);
-        let entry_limit = self
-            .pass
-            .inventory_limits()
-            .map(|limits| limits.retained.export_cache_entries)
-            .or(Some(CAPTURE_EXPORT_CACHE_ENTRIES));
-        let byte_limit = self.retained_byte_limit();
+        let terms = self.retention_terms(FactEntries::Export);
         FileFactRetention {
             retained_cache_bytes: &mut self.retained_cache_bytes,
             #[cfg(test)]
             eviction_scans: &mut self.eviction_scans,
-            byte_limit,
-            entry_limit,
-            carries_file_facts: self.carries_file_facts,
+            terms,
         }
         .retain(
             &mut self.loader_elf_facts,
@@ -203,7 +231,6 @@ impl CaptureWorkBudget {
             },
             key,
             value,
-            bytes,
             loader_cache_bytes,
         )
     }
@@ -286,20 +313,12 @@ impl CaptureWorkBudget {
             return false;
         }
         let now = self.file_facts_now();
-        let bytes = table_refusal_cache_bytes(&key, &reason);
-        let entry_limit = self
-            .pass
-            .inventory_limits()
-            .map(|limits| limits.retained.export_cache_entries)
-            .or(Some(CAPTURE_EXPORT_CACHE_ENTRIES));
-        let byte_limit = self.retained_byte_limit();
+        let terms = self.retention_terms(FactEntries::Export);
         FileFactRetention {
             retained_cache_bytes: &mut self.retained_cache_bytes,
             #[cfg(test)]
             eviction_scans: &mut self.eviction_scans,
-            byte_limit,
-            entry_limit,
-            carries_file_facts: self.carries_file_facts,
+            terms,
         }
         .retain(
             &mut self.table_cap_refusals,
@@ -309,7 +328,6 @@ impl CaptureWorkBudget {
             },
             key,
             (now, reason),
-            bytes,
             |key, value: &(u64, String)| table_refusal_cache_bytes(key, &value.1),
         )
     }
@@ -322,20 +340,12 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        let bytes = export_cache_bytes(&key, &value);
-        let entry_limit = self
-            .pass
-            .inventory_limits()
-            .map(|limits| limits.retained.export_cache_entries)
-            .or(Some(CAPTURE_EXPORT_CACHE_ENTRIES));
-        let byte_limit = self.retained_byte_limit();
+        let terms = self.retention_terms(FactEntries::Export);
         FileFactRetention {
             retained_cache_bytes: &mut self.retained_cache_bytes,
             #[cfg(test)]
             eviction_scans: &mut self.eviction_scans,
-            byte_limit,
-            entry_limit,
-            carries_file_facts: self.carries_file_facts,
+            terms,
         }
         .retain(
             &mut self.elf_export_facts,
@@ -345,7 +355,6 @@ impl CaptureWorkBudget {
             },
             key,
             value,
-            bytes,
             export_cache_bytes,
         )
     }
@@ -379,20 +388,12 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        let bytes = preopen_cache_bytes(&key, &value);
-        let entry_limit = self
-            .pass
-            .inventory_limits()
-            .map(|limits| limits.retained.export_cache_entries)
-            .or(Some(CAPTURE_EXPORT_CACHE_ENTRIES));
-        let byte_limit = self.retained_byte_limit();
+        let terms = self.retention_terms(FactEntries::Export);
         FileFactRetention {
             retained_cache_bytes: &mut self.retained_cache_bytes,
             #[cfg(test)]
             eviction_scans: &mut self.eviction_scans,
-            byte_limit,
-            entry_limit,
-            carries_file_facts: self.carries_file_facts,
+            terms,
         }
         .retain(
             &mut self.preopen_file_facts,
@@ -402,7 +403,6 @@ impl CaptureWorkBudget {
             },
             key,
             value,
-            bytes,
             preopen_cache_bytes,
         )
     }
@@ -574,18 +574,16 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
-        if self.admitted_interfaces.contains(&id) {
-            return true;
-        }
-        if self
+        let limit = self
             .pass
             .inventory_limits()
-            .is_some_and(|limits| self.admitted_interfaces.len() >= limits.retained.interface_keys)
-        {
-            self.interface_refusals = self.interface_refusals.saturating_add(1);
-            return false;
-        }
-        self.admitted_interfaces.insert(id)
+            .map(|limits| limits.retained.interface_keys);
+        admit_key(
+            &mut self.admitted_interfaces,
+            id,
+            limit,
+            &mut self.interface_refusals,
+        )
     }
 
     pub(in crate::discovery::scan) fn interface_exhaustion_reason(&mut self) -> Option<String> {

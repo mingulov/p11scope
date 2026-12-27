@@ -292,6 +292,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
             .as_ref()
             .and_then(metrics::CaptureSnapshot::read_started_ns),
     );
+    ev.facts.stopped_before_attach = context.session.stopped_before_attach();
     // The failed step, named in the finite vocabulary; the stderr error
     // carries the step's details. Every drain and read failure above
     // rides beside it, so the verdict stays a concrete gap.

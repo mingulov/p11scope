@@ -64,9 +64,11 @@ fn check(output: &Output, report: &Path, exit: i32) {
     for wrong in ["capturing:", "unavailable (", "failed to open"] {
         assert!(!stderr.contains(wrong), "{wrong}: {stderr}");
     }
+    // `run` leaves stdout to the command and reports on stderr.
+    let shown = format!("{stdout}{stderr}");
     assert!(
-        stdout.contains("Stopped before the probes were attached"),
-        "{stdout}"
+        shown.contains("Stopped before the probes were attached"),
+        "{shown}"
     );
     assert!(!stdout.contains("unavailable ("), "{stdout}");
     let json: serde_json::Value =
@@ -122,16 +124,19 @@ fn privileged_profile_counters_stopped_while_loading_ends_cleanly() {
 #[test]
 #[ignore = "privileged: loads BPF; run as root with --ignored --test-threads=1"]
 fn privileged_run_stopped_while_loading_never_starts_the_command() {
-    let dir = tempfile::tempdir().unwrap();
-    let report = dir.path().join("report.json");
-    let marker = dir.path().join("ran");
-    let output = stop_while_loading(spawn(
-        Command::new(env!("CARGO_BIN_EXE_p11scope"))
-            .args(["run", "--module", softhsm(), "-o"])
-            .arg(&report)
-            .args(["--", "touch"])
-            .arg(&marker),
-    ));
-    assert!(!marker.exists(), "the command ran");
-    check(&output, &report, 1);
+    for mode in [&[][..], &["--mode", "metrics", "--counter-mode", "counts"]] {
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("report.json");
+        let marker = dir.path().join("ran");
+        let output = stop_while_loading(spawn(
+            Command::new(env!("CARGO_BIN_EXE_p11scope"))
+                .args(["run", "--module", softhsm(), "-o"])
+                .arg(&report)
+                .args(mode)
+                .args(["--", "touch"])
+                .arg(&marker),
+        ));
+        assert!(!marker.exists(), "the command ran");
+        check(&output, &report, 1);
+    }
 }

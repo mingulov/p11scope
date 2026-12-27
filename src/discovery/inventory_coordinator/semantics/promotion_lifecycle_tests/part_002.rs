@@ -1,4 +1,3 @@
-
 /// F2 capacity twin: 4,096 sequential admit/bind/fold cycles in one
 /// domain at low live occupancy, then one more healthy join. The
 /// fold must recycle the semantic budget: the 4,097th distinct
@@ -314,131 +313,11 @@ fn pair_liveness_refuses_changed_provider() {
     assert_eq!(err, PromotionRefusal::ProviderChanged);
 }
 
-/// DR37 resolver-permission twins: the selected subset mints the
-/// rival-aware full plan, then covers exactly the clicked provider.
-/// Two real provider fixtures (two manifests, two pinned files)
-/// prove the restriction partitions the full closure instead of
-/// rebuilding a narrower plan.
-struct SelectedProviderFixture {
-    dir: tempfile::TempDir,
-    manifest: p11scope_manifest::manifest::Manifest,
-    pins: crate::discovery::identity::PinnedObjects,
-}
-
-impl SelectedProviderFixture {
-    fn new() -> Self {
-        use p11scope_manifest::identity::{inspect_file, mapping_file_key};
-        use scopekit_heldfile::open_object;
-        use p11scope_manifest::manifest::*;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("provider.so");
-        std::fs::copy("/bin/true", &path).unwrap();
-        let file = open_object(&path).unwrap();
-        let inspected = inspect_file(&file).unwrap();
-        let mapping = mapping_file_key(&file).unwrap();
-        let start = inspected
-            .executable_ranges
-            .iter()
-            .find(|(a, b)| b - a > 2)
-            .unwrap()
-            .0;
-        let offsets = [start, start + 1];
-        let functions =
-            match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
-                version: cryptoki_sys::CK_VERSION {
-                    major: 2,
-                    minor: 40,
-                },
-            }) {
-                pkcs11_module::TableSet::Walk(spans) => spans
-                    .iter()
-                    .flat_map(|span| span.fields())
-                    .map(|field| {
-                        let resolution = match field.name {
-                            "C_SignInit" => Resolution::Resolved {
-                                object: 0,
-                                file_offset: offsets[0],
-                            },
-                            "C_Sign" => Resolution::Resolved {
-                                object: 0,
-                                file_offset: offsets[1],
-                            },
-                            _ => Resolution::NullPointer,
-                        };
-                        FunctionRecord {
-                            name: field.name.into(),
-                            resolution,
-                        }
-                    })
-                    .collect(),
-                _ => panic!("2.40 is a full standard table"),
-            };
-        let path = path.to_str().unwrap().to_string();
-        let manifest = Manifest {
-            schema: SCHEMA.into(),
-            module_path: path.clone(),
-            objects: vec![ObjectRecord {
-                id: 0,
-                path: path.clone(),
-                identity: inspected.identity.clone(),
-            }],
-            provenance_objects: vec![ProvenanceObject {
-                path,
-                device_major: mapping.device_major,
-                device_minor: mapping.device_minor,
-                inode: mapping.inode,
-                identity: inspected.identity,
-            }],
-            interface_list: Acquisition::Absent,
-            surfaces: vec![SurfaceRecord {
-                source: SurfaceSource::LegacyFunctionList,
-                acquisition: Acquisition::Ok,
-                version: Some(Version {
-                    major: 2,
-                    minor: 40,
-                }),
-                walk: WalkOutcome::Full,
-                functions,
-            }],
-            vendor_interfaces: Vec::new(),
-            alias_groups: Vec::new(),
-            selection_evidence: Default::default(),
-            getters: Vec::new(),
-        };
-        assert!(crate::manifest_input::validate_structure(&manifest).is_empty());
-        let pinning = crate::discovery::identity::pin_manifest_objects_deferred(&manifest).unwrap();
-        assert!(pinning.stale.is_empty());
-        assert_eq!(pinning.pins.pinned().count(), 1);
-        Self {
-            dir,
-            manifest,
-            pins: pinning.pins,
-        }
-    }
-
-    fn write_manifest(&self, name: &str) -> std::path::PathBuf {
-        let path = self.dir.path().join(name);
-        std::fs::write(&path, serde_json::to_vec(&self.manifest).unwrap()).unwrap();
-        path
-    }
-
-    fn module_key(&self) -> ModuleKey {
-        let pin = self.pins.pinned().next().expect("fixture pins one object");
-        ModuleKey::physical(
-            pin.key.device.major,
-            pin.key.device.minor,
-            pin.key.inode,
-            Some(pin.sha256.to_owned()),
-            pin.path,
-        )
-    }
-}
-
 #[test]
 fn manifest_pinning_records_probe_rendered_split_key() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
     use scopekit_procfs::maps::{Device, ObjectKey};
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let fd_key = fixture
         .pins
         .pinned()
@@ -589,7 +468,7 @@ fn manifest_pinning_records_probe_rendered_split_key() {
 fn manifest_pinning_without_a_split_keeps_the_fd_key_only() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
     use scopekit_procfs::maps::{Device, ObjectKey};
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let fd_key = fixture
         .pins
         .pinned()
@@ -683,7 +562,7 @@ fn manifest_pinning_without_a_split_keeps_the_fd_key_only() {
 #[test]
 fn manifest_pinning_inconclusive_probe_records_the_unproven_maps_note() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let fd_key = fixture
         .pins
         .pinned()
@@ -719,7 +598,7 @@ fn manifest_pinning_inconclusive_probe_records_the_unproven_maps_note() {
 #[test]
 fn manifest_pinning_agreeing_probe_records_no_maps_note() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let fd_key = fixture
         .pins
         .pinned()
@@ -753,7 +632,7 @@ fn manifest_pinning_agreeing_probe_records_no_maps_note() {
 fn manifest_pinning_split_key_labels_through_the_joint_prefilter() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
     use scopekit_procfs::maps::{Device, ObjectKey};
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let fd_key = fixture
         .pins
         .pinned()
@@ -833,16 +712,13 @@ fn manifest_pinning_split_key_labels_through_the_joint_prefilter() {
 
 #[test]
 fn selected_subset_partitions_the_rival_aware_plan() {
-    let first = SelectedProviderFixture::new();
-    let second = SelectedProviderFixture::new();
+    let first = ProviderFixture::new();
+    let second = ProviderFixture::new();
     let key_a = first.module_key();
     let key_b = second.module_key();
     assert_ne!(key_a, key_b, "two fixtures pin distinct provider files");
     let mut coordinator = coordinator();
-    coordinator.set_semantic_manifests(vec![
-        first.write_manifest("a.json"),
-        second.write_manifest("b.json"),
-    ]);
+    coordinator.set_semantic_manifests(vec![first.write_manifest(), second.write_manifest()]);
     let caller = admit_self(&mut coordinator);
     let module_a = coordinator
         .registry_mut()

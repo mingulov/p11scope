@@ -1,4 +1,3 @@
-
 #[test]
 fn bpf_loop_probe_loader_reaches_the_kernel() {
     // Privileged lane: loads and drops. Anywhere else the kernel still
@@ -371,90 +370,9 @@ struct SealDrainScene {
 
 impl SealDrainScene {
     fn attest() -> Self {
-        use p11scope_manifest::identity::{inspect_file, mapping_file_key};
-        use scopekit_heldfile::open_object;
-        use p11scope_manifest::manifest::*;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("provider.so");
-        std::fs::copy("/bin/true", &path).unwrap();
-        let file = open_object(&path).unwrap();
-        let inspected = inspect_file(&file).unwrap();
-        let mapping = mapping_file_key(&file).unwrap();
-        let start = inspected
-            .executable_ranges
-            .iter()
-            .find(|(a, b)| b - a > 2)
-            .unwrap()
-            .0;
-        let offsets = [start, start + 1];
-        let functions =
-            match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
-                version: cryptoki_sys::CK_VERSION {
-                    major: 2,
-                    minor: 40,
-                },
-            }) {
-                pkcs11_module::TableSet::Walk(spans) => spans
-                    .iter()
-                    .flat_map(|span| span.fields())
-                    .map(|field| {
-                        let resolution = match field.name {
-                            "C_SignInit" => Resolution::Resolved {
-                                object: 0,
-                                file_offset: offsets[0],
-                            },
-                            "C_Sign" => Resolution::Resolved {
-                                object: 0,
-                                file_offset: offsets[1],
-                            },
-                            _ => Resolution::NullPointer,
-                        };
-                        FunctionRecord {
-                            name: field.name.into(),
-                            resolution,
-                        }
-                    })
-                    .collect(),
-                _ => panic!("2.40 is a full standard table"),
-            };
-        let path = path.to_str().unwrap().to_string();
-        let manifest = Manifest {
-            schema: SCHEMA.into(),
-            module_path: path.clone(),
-            objects: vec![ObjectRecord {
-                id: 0,
-                path: path.clone(),
-                identity: inspected.identity.clone(),
-            }],
-            provenance_objects: vec![ProvenanceObject {
-                path,
-                device_major: mapping.device_major,
-                device_minor: mapping.device_minor,
-                inode: mapping.inode,
-                identity: inspected.identity,
-            }],
-            interface_list: Acquisition::Absent,
-            surfaces: vec![SurfaceRecord {
-                source: SurfaceSource::LegacyFunctionList,
-                acquisition: Acquisition::Ok,
-                version: Some(Version {
-                    major: 2,
-                    minor: 40,
-                }),
-                walk: WalkOutcome::Full,
-                functions,
-            }],
-            vendor_interfaces: Vec::new(),
-            alias_groups: Vec::new(),
-            selection_evidence: Default::default(),
-            getters: Vec::new(),
-        };
-        assert!(crate::manifest_input::validate_structure(&manifest).is_empty());
-        let pinning = crate::discovery::identity::pin_manifest_objects_deferred(&manifest).unwrap();
-        assert!(pinning.stale.is_empty());
-        let pins = pinning.pins;
-        let operator = dir.path().join("operator-input.json");
-        std::fs::write(&operator, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let fixture = super::inventory_semantics_tests::ProviderFixture::new();
+        let operator = fixture.write_manifest();
+        let (dir, pins) = (fixture.dir, fixture.pins);
         let mut engine =
             crate::discovery::engine::inventory_coordinator::semantics::engine_for_test(
                 Vec::new(),

@@ -13,6 +13,7 @@ use super::*;
 use crate::attach::BackendSelection;
 use crate::attach::Scope;
 use crate::attach::capture::NativeDomainId;
+use crate::attach::inventory_semantics_tests::ProviderFixture;
 include!("promotion_lifecycle_tests/part_001.rs");
 include!("promotion_lifecycle_tests/part_002.rs");
 include!("promotion_lifecycle_tests/part_003.rs");

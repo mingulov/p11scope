@@ -1,4 +1,3 @@
-
 /// A second backpressure drop merges into the pending shadow instead
 /// of overwriting it: the floor stays the minimum shed position and
 /// exhaustion ORs, so the next mint voids the known loss (H3Loss)
@@ -180,7 +179,10 @@ fn stage_ended_domain_drop_records_take_refresh_shed() {
     // as the loss filing and stale interests as the note filing.
     let (mut coordinator, _lane, domain) = drop_test_lanes();
     coordinator.semantic_finalizer = Some(SessionFinalizerState::new(domain));
-    coordinator.joint_domain.refused_semantic_domains.insert(domain);
+    coordinator
+        .joint_domain
+        .refused_semantic_domains
+        .insert(domain);
     coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
     assert_eq!(
         staged_shed_filings(&coordinator),
@@ -280,7 +282,10 @@ fn prepare_ended_domain_drop_keeps_recorded_take_shed() {
     // one note row, neither doubled nor lost.
     let (mut coordinator, mut lane, domain) = drop_test_lanes();
     coordinator.stage_semantic_batch(shed_test_batch(domain, 3, 2));
-    coordinator.joint_domain.refused_semantic_domains.insert(domain);
+    coordinator
+        .joint_domain
+        .refused_semantic_domains
+        .insert(domain);
     coordinator
         .commit_batch_with_semantics(false, Some(&mut lane))
         .unwrap();
@@ -409,7 +414,10 @@ fn prepare_ended_domain_drop_counts_unjoined_calls_into_shed() {
         ],
     );
     coordinator.stage_semantic_batch(batch);
-    coordinator.joint_domain.refused_semantic_domains.insert(domain);
+    coordinator
+        .joint_domain
+        .refused_semantic_domains
+        .insert(domain);
     coordinator
         .commit_batch_with_semantics(false, Some(&mut lane))
         .unwrap();
@@ -447,7 +455,7 @@ fn finalizer_mints_h3_disposition_from_complete_state() {
         RegistryLimits::default_limits(),
     )
     .unwrap();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let mut lane =
         AttestedSemanticLane::start(fixture.subset(), &Scope::Pid(pid), BackendSelection::Auto)
             .expect("shell lane starts");
@@ -542,7 +550,7 @@ fn finalizer_loss_persists_until_seal_acknowledges() {
         RegistryLimits::default_limits(),
     )
     .unwrap();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let mut lane =
         AttestedSemanticLane::start(fixture.subset(), &Scope::Pid(pid), BackendSelection::Auto)
             .expect("shell lane starts");
@@ -671,7 +679,7 @@ fn h3_session_namespace_refuses_new_lane_before_old_completion() {
         RegistryLimits::default_limits(),
     )
     .unwrap();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let mut a =
         AttestedSemanticLane::start(fixture.subset(), &Scope::Pid(pid), BackendSelection::Auto)
             .unwrap();
@@ -712,7 +720,7 @@ fn h3_session_namespace_foreign_drop_cannot_poison_active_lane() {
         RegistryLimits::default_limits(),
     )
     .unwrap();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let mut a =
         AttestedSemanticLane::start(fixture.subset(), &Scope::Pid(pid), BackendSelection::Auto)
             .unwrap();

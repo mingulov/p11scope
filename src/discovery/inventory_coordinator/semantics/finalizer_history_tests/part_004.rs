@@ -1,4 +1,3 @@
-
 #[test]
 fn pre_binding_hold_overflow_barriers() {
     use crate::semantics_objects::journal::H3DispositionEvidence;
@@ -233,10 +232,10 @@ fn folded_refused_cookie_late_shed_barriers_beside_bound_sibling() {
         ),
         "the unbound foreign sheds dispose as before: {first:?}"
     );
-        // The foreign sheds dispose AND taint at once; real passes
-        // past the pass-counted grace expire the lift window, and only
+    // The foreign sheds dispose AND taint at once; real passes
+    // past the pass-counted grace expire the lift window, and only
     // then is the never-bound image permanently refused.
-        apply_own_passes(&mut coordinator, 4);
+    apply_own_passes(&mut coordinator, 4);
     assert!(
         coordinator
             .joint_capture
@@ -394,7 +393,7 @@ fn saturated_domain_retirement_discharges_its_overflow_latch_for_the_next_domain
     let (mut coordinator, lane_a, domain_a) = drop_test_lanes();
     // A second lane mints the newly bound domain B.
     let pid = std::process::id();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let mut lane_b =
         AttestedSemanticLane::start(fixture.subset(), &Scope::Pid(pid), BackendSelection::Auto)
             .expect("the second lane starts");

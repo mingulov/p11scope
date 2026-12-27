@@ -1,9 +1,8 @@
-
 #[test]
 fn selected_subset_refuses_uncovered_and_unloaded_providers() {
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let mut coordinator = coordinator();
-    coordinator.set_semantic_manifests(vec![fixture.write_manifest("a.json")]);
+    coordinator.set_semantic_manifests(vec![fixture.write_manifest()]);
     let caller = admit_self(&mut coordinator);
     // A live module whose key no retained manifest pins: no
     // permission covers the pair.
@@ -91,7 +90,7 @@ fn selected_custody_refuses_unknown_and_retired() {
 /// them into the attach set: from then on a collection knows them.
 #[test]
 fn a_collection_knows_the_files_the_manifests_pin() {
-    let fixture = SelectedProviderFixture::new();
+    let fixture = ProviderFixture::new();
     let id = fixture.pins.pinned().next().expect("one pinned object").id;
     let file = fixture.pins.file_for(id).expect("its file");
     let key = fixture
@@ -100,7 +99,7 @@ fn a_collection_knows_the_files_the_manifests_pin() {
         .expect("an unchanged file")
         .object_key();
     let mut coordinator = coordinator();
-    coordinator.set_semantic_manifests(vec![fixture.write_manifest("a.json")]);
+    coordinator.set_semantic_manifests(vec![fixture.write_manifest()]);
     let known = |coordinator: &InventoryCoordinator<OsProcessSource>| {
         coordinator
             .collector_budget(crate::discovery::scan::CaptureWorkBudget::default(), true)

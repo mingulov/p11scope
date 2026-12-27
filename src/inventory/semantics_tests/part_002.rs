@@ -1,6 +1,7 @@
-
+/// One 2.40 provider with `C_SignInit` and `C_Sign` resolved, its manifest
+/// and its pin.
 pub(crate) struct ProviderFixture {
-    dir: tempfile::TempDir,
+    pub(crate) dir: tempfile::TempDir,
     pub(crate) manifest: Manifest,
     pub(crate) pins: PinnedObjects,
     offsets: [u64; 2],
@@ -106,9 +107,11 @@ impl ProviderFixture {
             .collect();
         let object = self.pins.pinned().next().unwrap().id;
         let key = self.pins.raw_keys_for(object)[0];
-        let view =
-            crate::process::ProcessView::open(crate::process::ProcessViewId::for_test(0), std::process::id())
-                .unwrap();
+        let view = crate::process::ProcessView::open(
+            crate::process::ProcessViewId::for_test(0),
+            std::process::id(),
+        )
+        .unwrap();
         ReconciledModule {
             scanned: ScannedModule {
                 table_decode_attempted: false,
@@ -158,7 +161,7 @@ impl ProviderFixture {
         }
     }
 
-    fn subset(&self) -> AttestedSubset {
+    pub(crate) fn subset(&self) -> AttestedSubset {
         let path = self.write_manifest();
         let mut engine = engine_for_test(Vec::new(), Vec::new(), self.pins.clone());
         let prepared = prepare_attested_subset(&mut engine, &[path]);
@@ -174,7 +177,7 @@ impl ProviderFixture {
         subset
     }
 
-    fn module_key(&self) -> ModuleKey {
+    pub(crate) fn module_key(&self) -> ModuleKey {
         let pin = self.pins.pinned().next().unwrap();
         ModuleKey::physical(
             pin.key.device.major,

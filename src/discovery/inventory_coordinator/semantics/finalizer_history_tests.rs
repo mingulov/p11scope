@@ -6,6 +6,7 @@
 //! admits them history-only instead of refusing coverage.
 use super::*;
 use crate::attach::capture::NativeDomainId;
+use crate::attach::inventory_semantics_tests::ProviderFixture;
 use crate::attach::{BackendSelection, Scope};
 use crate::discovery::caller_registry::instance_input::InstanceReason;
 include!("finalizer_history_tests/part_001.rs");

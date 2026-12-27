@@ -11,113 +11,8 @@ use crate::semantic_capture::{Endpoint, RoutedCall, TickOutcome, TickReport};
 use p11scope_ebpf_common::instance::STAMP_VALID;
 use p11scope_ebpf_common::{Event, InstanceStamp, capture};
 use p11scope_manifest::identity::{inspect_file, mapping_file_key};
-use scopekit_heldfile::open_object;
 use p11scope_manifest::manifest::*;
-
-struct HistoryFixture {
-    dir: tempfile::TempDir,
-    manifest: Manifest,
-    pins: PinnedObjects,
-}
-
-impl HistoryFixture {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("provider.so");
-        std::fs::copy("/bin/true", &path).unwrap();
-        let file = open_object(&path).unwrap();
-        let inspected = inspect_file(&file).unwrap();
-        let mapping = mapping_file_key(&file).unwrap();
-        let start = inspected
-            .executable_ranges
-            .iter()
-            .find(|(a, b)| b - a > 2)
-            .unwrap()
-            .0;
-        let offsets = [start, start + 1];
-        let functions =
-            match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
-                version: cryptoki_sys::CK_VERSION {
-                    major: 2,
-                    minor: 40,
-                },
-            }) {
-                pkcs11_module::TableSet::Walk(spans) => spans
-                    .iter()
-                    .flat_map(|span| span.fields())
-                    .map(|field| {
-                        let resolution = match field.name {
-                            "C_SignInit" => Resolution::Resolved {
-                                object: 0,
-                                file_offset: offsets[0],
-                            },
-                            "C_Sign" => Resolution::Resolved {
-                                object: 0,
-                                file_offset: offsets[1],
-                            },
-                            _ => Resolution::NullPointer,
-                        };
-                        FunctionRecord {
-                            name: field.name.into(),
-                            resolution,
-                        }
-                    })
-                    .collect(),
-                _ => panic!("2.40 is a full standard table"),
-            };
-        let path = path.to_str().unwrap().to_string();
-        let manifest = Manifest {
-            schema: SCHEMA.into(),
-            module_path: path.clone(),
-            objects: vec![ObjectRecord {
-                id: 0,
-                path: path.clone(),
-                identity: inspected.identity.clone(),
-            }],
-            provenance_objects: vec![ProvenanceObject {
-                path,
-                device_major: mapping.device_major,
-                device_minor: mapping.device_minor,
-                inode: mapping.inode,
-                identity: inspected.identity,
-            }],
-            interface_list: Acquisition::Absent,
-            surfaces: vec![SurfaceRecord {
-                source: SurfaceSource::LegacyFunctionList,
-                acquisition: Acquisition::Ok,
-                version: Some(Version {
-                    major: 2,
-                    minor: 40,
-                }),
-                walk: WalkOutcome::Full,
-                functions,
-            }],
-            vendor_interfaces: Vec::new(),
-            alias_groups: Vec::new(),
-            selection_evidence: Default::default(),
-            getters: Vec::new(),
-        };
-        assert!(crate::manifest_input::validate_structure(&manifest).is_empty());
-        let pinning = crate::discovery::identity::pin_manifest_objects_deferred(&manifest).unwrap();
-        assert!(pinning.stale.is_empty());
-        assert_eq!(pinning.pins.pinned().count(), 1);
-        Self {
-            dir,
-            manifest,
-            pins: pinning.pins,
-        }
-    }
-
-    fn subset(&self) -> AttestedSubset {
-        let path = self.dir.path().join("operator-input.json");
-        std::fs::write(&path, serde_json::to_vec(&self.manifest).unwrap()).unwrap();
-        let mut engine = engine_for_test(Vec::new(), Vec::new(), self.pins.clone());
-        let prepared = prepare_attested_subset(&mut engine, &[path]);
-        let subset = prepared.subset.expect("nonempty validated operator subset");
-        assert_eq!(subset.plan().slots.len(), 2);
-        subset
-    }
-}
+use scopekit_heldfile::open_object;
 
 /// A structurally valid 512-object manifest over 512 distinct real
 /// files (same bytes, distinct inodes): the object-cap twin's input.
@@ -226,7 +121,7 @@ fn semantic_manifest_pinning_charges_retained_prearm_objects() {
     );
     // Control: a small manifest with the same retained usage attests —
     // the charge refuses only the over-budget input.
-    let small = HistoryFixture::new();
+    let small = ProviderFixture::new();
     let small_input = small.dir.path().join("operator-input.json");
     std::fs::write(&small_input, serde_json::to_vec(&small.manifest).unwrap()).unwrap();
     let mut small_engine = engine_for_test(Vec::new(), Vec::new(), small.pins.clone());
@@ -245,7 +140,7 @@ fn semantic_manifest_pinning_charges_retained_prearm_objects() {
 
 #[test]
 fn selected_conversion_envelope_keeps_original_files_and_exact_closure() {
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let attached = fixture.subset();
     let mut converted = fixture.subset();
     assert!(
@@ -389,7 +284,7 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 50)
         .unwrap();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let pin = fixture.pins.pinned().next().unwrap();
     let module = ModuleKey::physical(
         pin.key.device.major,
@@ -566,7 +461,10 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
             "the one raw joined call is conserved as custody refusal, with no semantic positive"
         );
         // Its keys end there. The other process has no part in it.
-        let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+        let ending = coordinator
+            .joint_capture
+            .adapter()
+            .ending_histories_for_test();
         assert_eq!(ending, [7]);
         let evidence = coordinator.take_h3_disposition();
         use crate::semantics_objects::journal::H3DispositionEvidence;
@@ -582,7 +480,10 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
         );
         return;
     }
-    let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+    let ending = coordinator
+        .joint_capture
+        .adapter()
+        .ending_histories_for_test();
     assert_eq!(ending, [0; 0], "no call was lost");
     let gaps: Vec<(String, String)> = coordinator
         .registry()
@@ -695,7 +596,7 @@ fn drop_test_lanes() -> (
         RegistryLimits::default_limits(),
     )
     .unwrap();
-    let fixture = HistoryFixture::new();
+    let fixture = ProviderFixture::new();
     let lane =
         AttestedSemanticLane::start(fixture.subset(), &Scope::Pid(pid), BackendSelection::Auto)
             .expect("shell lane starts");
@@ -767,7 +668,10 @@ fn stage_ended_domain_drop_counts_unjoined_calls_into_shed() {
             Route::Pending,
         ],
     );
-    coordinator.joint_domain.refused_semantic_domains.insert(domain);
+    coordinator
+        .joint_domain
+        .refused_semantic_domains
+        .insert(domain);
     coordinator.stage_semantic_batch(batch);
     assert_eq!(
         lane.shed_calls_disclosed(),
@@ -864,7 +768,12 @@ fn stray_batch_for_retired_domain_creates_no_namespace() {
         )
         .expect("quiescent A retires");
     assert!(coordinator.semantic_finalizer.is_none());
-    assert!(coordinator.joint_domain.refused_semantic_domains.contains(&domain_a));
+    assert!(
+        coordinator
+            .joint_domain
+            .refused_semantic_domains
+            .contains(&domain_a)
+    );
     let stray = drop_test_batch(
         domain_a,
         vec![

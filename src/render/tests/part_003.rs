@@ -36,7 +36,6 @@ fn profile_v3_selection_variants_have_exact_inner_shapes() {
     ev.interface_selection.standard_exports = [
         "present",
         "legacy_absent",
-        "required_absent",
         "outside_module",
         "unresolved",
     ]
@@ -210,7 +209,6 @@ fn profile_v3_selection_variants_have_exact_inner_shapes() {
         [
             "present",
             "legacy_absent",
-            "required_absent",
             "outside_module",
             "unresolved"
         ]

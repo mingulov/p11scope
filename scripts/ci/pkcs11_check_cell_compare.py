@@ -1020,8 +1020,7 @@ def observed_counter_maps(observed):
     attributes a string name character by character.
 
     Rows outside the exactly-comparable shape never enter the maps:
-    forwarding_layer rows are skipped after validation (schema: sum
-    consumers skip them to count logical calls once); a row with
+    a row with
     len(names) != 1 or a truthy aliased flag is alias-shaped, and
     when any of its three count shapes is nonzero (calls, in_flight,
     or a nonempty rv_counts — a present-but-zero rv key still
@@ -1062,8 +1061,6 @@ def observed_counter_maps(observed):
             require_exact_count(
                 count,
                 f"function row {names!r} rv_counts[{rv_hex!r}]")
-        if row.get("forwarding_layer"):
-            continue
         if len(names) != 1 or row.get("aliased"):
             if calls != 0 or in_flight != 0 or len(rv_counts) != 0:
                 ambiguous.append({

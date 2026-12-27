@@ -600,9 +600,7 @@ or one kernel-evidence cell, its evidence also contains an optional additive
 `unread_stats` (how many slots read zero as unknown), `rv_failed` (whether
 the return-value table read failed), `unread_internal` (how many slots'
 `internal_calls` read zero as unknown), and `unknown_evidence` (finite names of
-the unread evidence cells). When either nesting counter is present,
-`legacy_collection` must include `unread_internal`, even when it is zero.
-Zeros in the rows are unknown, not exact,
+the unread evidence cells). All four keys are always present. Zeros in the rows are unknown, not exact,
 whenever this object is present. Like `counter_collection`, it adds
 `legacy_collection` to the observation gap causes and requires `PARTIAL`
 with `verdict_detail: "concrete_gap"`. 
@@ -846,10 +844,9 @@ when the instant is unknown.
   providers (fewer when fewer modules were discovered); past the bound the
   array truncates with `selection_truncated` set.
 - `standard_exports`: sorted, unique `{module, status}` objects. `status` is
-  exactly `present`, `outside_module`, `legacy_absent`, `required_absent`, or
-  `unresolved`. Both absence labels describe a known absent optional export;
-  neither asserts a provider-version requirement. Captures emit `legacy_absent`
-  for known absence regardless of table metadata.
+  exactly `present`, `outside_module`, `legacy_absent`, or `unresolved`.
+  `legacy_absent` is a known absent optional export; it does not assert a
+  provider-version requirement, and is used regardless of table metadata.
 - `inventory_surfaces`: at most 512 sorted `{module, ordinal, kind}` objects.
   `kind` is `legacy` or `interface`; `ordinal` starts at zero and is contiguous
   within each module.
@@ -1556,8 +1553,7 @@ is unauthorized) and `selection_without_standard_proof` (a manifest
 selection table no exact-standard v3 query proved; counted, but its
 positions are not standard names). The key is present exactly on
 unknown rows (absent, never null or empty, on named rows): an
-authorized name displaces both `unknown` and its reasons. Consumers
-accept its absence on unknown rows too. The `functions[]` item shape stays open and the key stays optional.
+authorized name displaces both `unknown` and its reasons. The `functions[]` item shape stays open and the key stays optional.
 
 ## Initialize claim on `functions[]` rows
 
@@ -1611,7 +1607,7 @@ never reasons. A function with errors but no error breakdown in
 `NAME: N errors (return-code breakdown unavailable)`: a named gap,
 never a stopped view. Captures without failures render no section.
 
-## Totals over providers: `layer_totals` and `forwarding_layer`
+## Totals over providers: `layer_totals`
 
 Every provider keeps all its calls. A call that one provider passes on to
 another is counted at each, and who made a call is not recorded.
@@ -1623,12 +1619,8 @@ profile):
   over all providers. Each value is the sum of the same field over
   `functions[]`. With more than one provider this can be more than the calls
   the programs made.
-- `forwarding`: always zero. No provider's calls are left out of `logical`.
-- `made_by_recorded`: `false`. Says that the two fields above do not tell
-  who made a call.
-
-Every `functions[]` row carries `forwarding_layer` (boolean, always present,
-always `false`).
+- `made_by_recorded`: `false`. Says that the totals do not tell who made a
+  call.
 
 ## Internal-call breakdown (`--count-internal-calls`)
 
@@ -1655,7 +1647,7 @@ internal firings carry no error accounting) exactly when the flag is
 on; absent otherwise. `layer_totals.internal.calls` equals the sum of
 the rows' `internal_calls`, and it is never summed into `logical`. The machine schema shapes `functions[].internal_calls`
 beside the other additive row keys; `layer_totals` itself stays
-undescribed there (even `logical`/`forwarding` are prose-only), so
+undescribed there (even `logical` is prose-only), so
 `internal` joins them in this document. 
 
 ## Per-provider mechanism counts
@@ -1775,7 +1767,7 @@ diagnostics only.
 ## Completeness and terminal trace
 
 Any truncation, uncovered provider, export status other than `present`,
-`legacy_absent` or `required_absent`, count-only tuple, successful tuple with `none` authority,
+`legacy_absent`, count-only tuple, successful tuple with `none` authority,
 nonzero descendant gap, nonzero rebuild gap, nonzero retired-coverage
 slot count, or nonzero
 `task_uprobe_link_losses`, `abi_refusals` or `nest_untracked` forces

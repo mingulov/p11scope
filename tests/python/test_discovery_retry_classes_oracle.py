@@ -139,21 +139,6 @@ class DiscoveryRetryClassesOracleTests(unittest.TestCase):
                         terminal_evidence(value), terminal=True
                     )
 
-    def test_historical_metrics_predates_the_key(self):
-        # Retained v2-metrics documents predate the breakdown like the other
-        # additive v3 disclosures, so the key is refused there.
-        historical = CHECKER.document_fixture(
-            CHECKER.evidence_fixture({}),
-            schema=CHECKER.HISTORICAL_METRICS_SCHEMA,
-            mode="metrics",
-            privacy="aggregate-only",
-        )
-        self.assertNotIn("discovery_retry_classes", historical["evidence"])
-        CHECKER.exact_historical_metrics_schema(historical)
-        historical["evidence"]["discovery_retry_classes"] = dict(LIVE_BREAKDOWN)
-        with self.assertRaises(AssertionError):
-            CHECKER.exact_historical_metrics_schema(historical)
-
 
 if __name__ == "__main__":
     unittest.main()

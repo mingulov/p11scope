@@ -221,21 +221,6 @@ class PinOmissionNotesOracleTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     CHECKER.exact_profile_v3_selection(terminal, terminal=True)
 
-    def test_historical_metrics_predates_the_key(self):
-        # Retained v2-metrics documents predate the notes like the other
-        # additive v3 disclosures, so the key is refused there.
-        historical = CHECKER.document_fixture(
-            CHECKER.evidence_fixture({}),
-            schema=CHECKER.HISTORICAL_METRICS_SCHEMA,
-            mode="metrics",
-            privacy="aggregate-only",
-        )
-        self.assertNotIn("pin_omission_notes", historical["evidence"])
-        CHECKER.exact_historical_metrics_schema(historical)
-        historical["evidence"]["pin_omission_notes"] = [copy.deepcopy(LIVE_NOTE)]
-        with self.assertRaises(AssertionError):
-            CHECKER.exact_historical_metrics_schema(historical)
-
 
 if __name__ == "__main__":
     unittest.main()

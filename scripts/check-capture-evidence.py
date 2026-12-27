@@ -73,26 +73,12 @@ COUNTERS = (
     "coverage_retired_slots",
 )
 
-# v2-metrics is retained only for historical fixtures and compatibility reads;
-# it predates the task-uprobe link-loss, ABI-refusal, semantic-history-drop,
-# unpublished-mechanism, and untracked-nesting evidence added to v3.
-HISTORICAL_METRICS_SCHEMA = "p11scope/observed-profile/v2-metrics"
-HISTORICAL_COUNTERS = tuple(
-    counter for counter in COUNTERS
-    if counter
-    not in {
-        "abi_refusals",
-        "task_uprobe_link_losses",
-        "semantic_history_drops",
-        "unpublished_mechanisms",
-        "mechanism_id_overflow",
-        "nest_untracked",
-    }
-)
-
 # `evidence.loader_discovery` (design §9.2): finite, aggregate, and closed.
 # Every key is always present, every value is an unsigned 64-bit count, and
 # there is no second public copy of an internal counter or identity.
+# `benign_hits` counts loader hits whose records resolved benignly (accepted,
+# scan complete, no new provider, no suspicious close) or under pause proof;
+# it never exceeds `hits`.
 LOADER_TIMING_KEYS = (
     "qualified_pre_constructor",
     "known_pre_relocation",
@@ -106,12 +92,7 @@ LOADER_DISCOVERY_GROUPS = {
     "initial_set_timing": LOADER_TIMING_KEYS,
     "initial_set_capture": ("eligible", "none", "pause_protected"),
 }
-LOADER_DISCOVERY_COUNTERS = ("hits", "state_read_failures")
-# Optional counters: accepted when present, defaulted when absent so old
-# reports verify under the old rule. `benign_hits` counts loader hits whose
-# records resolved benignly (accepted, scan complete, no new provider, no
-# suspicious close) or under pause proof; it never exceeds `hits`.
-LOADER_DISCOVERY_OPTIONAL_COUNTERS = ("benign_hits",)
+LOADER_DISCOVERY_COUNTERS = ("hits", "benign_hits", "state_read_failures")
 # Consumer-scheduling evidence (Task 3.1 repair): one nested object, closed
 # keys, exact loss-split identities. The terminal drain bound is a source
 # constant (events.rs TERMINAL_DRAIN_BOUND); pinning its value here forces
@@ -284,14 +265,13 @@ SELECTION_COVERAGE = {
     "observed", "observed_uncovered", "absent_covered", "absent_uncovered",
 }
 STANDARD_EXPORT_STATUS = {
-    "present", "outside_module", "legacy_absent", "required_absent", "unresolved",
+    "present", "outside_module", "legacy_absent", "unresolved",
 }
 ATTACH_MECHANISMS = {"per-offset", "uprobe-multi"}
 # v0.7.2 metrics disclosure: only selection state stays profile-only.
 # The gap, member-stop, rebuild and learned counts ride both lanes
 # (the staged count reads zero in metrics: file learning never arms
 # there; loss and cap counts can carry owned-run learning loss).
-# Retained v0.7.1 metrics documents predate the shared keys.
 PROFILE_ONLY_V3_FIELDS = {"interface_selection", "attach_mechanisms"}
 METRICS_V3_FIELDS = {
     "pid_descendant_gaps", "multi_rebuild_gaps",
@@ -2215,11 +2195,7 @@ def _counter_equal(first, second):
 #   (plus the two out-of-scope forms below, each derived from it, never
 #   a blanket escape). Nested identities stay exact: a present module
 #   object carries dev/ino/sha256, never {}.
-# - FORMS: v3 documents (the product schema + overlays); retained
-#   v2-metrics documents (the product schema minus the keys the
-#   retained shape predates, via HISTORICAL_DROPPED_EVIDENCE_KEYS and
-#   HISTORICAL_COUNTERS — the same constants exact_evidence_keys uses,
-#   never a parallel list); terminal trace bare evidence (the product
+# - FORMS: v3 documents (the product schema + overlays); terminal trace bare evidence (the product
 #   evidence node + the trace-only keys the schema scopes out).
 # - The engine import and the schema load are LAZY (first boundary
 #   call): the checker's import closure stays {_canary_emit} so every
@@ -2244,27 +2220,6 @@ def product_schema_path():
         / PRODUCT_SCHEMA_FILENAME
     )
 
-
-# Keys a retained v2-metrics document predates: the newer evidence
-# objects plus the residual/verdict closures. The twin
-# exact_evidence_keys(historical=True) subtracts this same set; the
-# counter half of the retention is HISTORICAL_COUNTERS (same twin).
-# Derived only from checker-owned constants, never a parallel list.
-HISTORICAL_DROPPED_EVIDENCE_KEYS = frozenset(
-    {
-        "nest_suppressed",
-        "scheduling",
-        "active_slots",
-        "semantic_key_budget",
-        "unregistered_standard_layout_mechanisms",
-        "kernel_control",
-        "attach_backend",
-        "object_capture",
-        "ring_accounting",
-    }
-    | RESIDUAL_EVIDENCE_KEYS
-    | VERDICT_CLASS_KEYS
-)
 
 # Overlay fragments (JSON Schema for the same engine; integer excludes
 # bool, bounds are the checker's own U32/U64 ceilings).
@@ -2434,8 +2389,8 @@ _URETPROBE_OVERRIDE_FRAGMENT = {
         "reason": {"type": "string", "minLength": 1},
     },
 }
-# Lane rollup totals (pre-fix5 layer_totals): unmodeled by the
-# product schema (open top level); presence-conditional below.
+# Lane rollup totals: the product schema leaves the top level open, so they
+# are checked when present.
 _LAYER_TOTAL_FRAGMENT = {
     "type": "object",
     "additionalProperties": False,
@@ -2461,13 +2416,11 @@ _LAYER_INTERNAL_TOTAL_FRAGMENT = {
 _LAYER_TOTALS_FRAGMENT = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["logical", "forwarding"],
+    "required": ["logical", "made_by_recorded"],
     "properties": {
         "logical": _LAYER_TOTAL_FRAGMENT,
-        "forwarding": _LAYER_TOTAL_FRAGMENT,
         "internal": _LAYER_INTERNAL_TOTAL_FRAGMENT,
         # Who made each call is not recorded: nothing is set aside.
-        # Absent in documents written before the field.
         "made_by_recorded": {"const": False},
     },
 }
@@ -2512,8 +2465,6 @@ _FUNCTION_ROW_OVERLAY_FIELDS = (
      "validate_object_canary_functions full-width RV ledger equality"),
     ("rv_names", True, True,
      "presence only; shape stays product-typed (strmap)"),
-    ("forwarding_layer", _BOOL_FRAGMENT, True,
-     "validate_object_canary_functions requires False on owned rows"),
     ("unnamed_reasons", True, False,
      "conditional (unknown rows only); shape stays product-typed"),
     ("initialization", True, False,
@@ -2896,10 +2847,9 @@ _BOUNDARY_VALIDATORS = None
 
 
 def _boundary_setup():
-    """Shared boundary validators for the three forms, built once lazily.
+    """Shared boundary validators for the two forms, built once lazily.
 
     Returns the validators dict: "v3" (the product schema as declared),
-    "historical" (the product schema minus the retained shape's drops),
     "evidence" (the product evidence node, self-contained with $defs,
     for terminal trace bare evidence), plus overlay validators. A stage
     missing the engine or the schema raises here — fail closed at the
@@ -2913,27 +2863,6 @@ def _boundary_setup():
     path = product_schema_path()
     schema = json_schema.load_schema(path)
     validators = {"v3": json_schema.Validator(schema, path)}
-    historical = copy.deepcopy(schema)
-    historical["properties"]["schema"] = {"enum": [HISTORICAL_METRICS_SCHEMA]}
-    capture = historical["properties"]["capture"]
-    capture["required"] = [
-        key for key in capture["required"] if key != "scope"
-    ]
-    evidence = historical["properties"]["evidence"]
-    dropped = set(HISTORICAL_DROPPED_EVIDENCE_KEYS) | (
-        set(COUNTERS) - set(HISTORICAL_COUNTERS)
-    )
-    evidence["required"] = [
-        key for key in evidence["required"] if key not in dropped
-    ]
-    for branch in historical["allOf"]:
-        then = branch.get("then")
-        if not isinstance(then, dict):
-            continue
-        node = then.get("properties", {}).get("schema", {})
-        if isinstance(node, dict) and node.get("const") == METRICS_SCHEMA:
-            then["properties"]["schema"] = {"const": HISTORICAL_METRICS_SCHEMA}
-    validators["historical"] = json_schema.Validator(historical, path)
     node = copy.deepcopy(schema["properties"]["evidence"])
     node["$defs"] = copy.deepcopy(schema["$defs"])
     for key in _TERMINAL_EVIDENCE_ADDITIVE_KEYS:
@@ -3207,14 +3136,6 @@ def require_v3_document(document):
     _refuse_boundary(errors)
 
 
-def require_historical_document(document):
-    """Boundary: a retained v2-metrics document (derived form + overlays)."""
-    validators = _boundary_setup()
-    errors = validators["historical"].validate(document)
-    errors += _overlay_document_errors(validators, document)
-    _refuse_boundary(errors)
-
-
 def require_terminal_evidence(evidence):
     """Boundary: bare terminal-trace evidence (evidence node + overlays)."""
     validators = _boundary_setup()
@@ -3236,7 +3157,7 @@ def require_terminal_evidence(evidence):
 
 
 def require_typed_entry(document):
-    """Boundary dispatch: v3 vs retained-historical vs terminal-trace.
+    """Boundary dispatch: v3 document vs terminal-trace evidence.
 
     Documents route by their schema tag (an unknown tag routes to the
     v3 form and dies on its enum, naming the tag); bare evidence and
@@ -3244,10 +3165,7 @@ def require_typed_entry(document):
     there with a named path. No minimal mode: every form requires its
     full contract.
     """
-    tag = document.get("schema") if isinstance(document, dict) else None
-    if tag == HISTORICAL_METRICS_SCHEMA:
-        require_historical_document(document)
-    elif (
+    if (
         isinstance(document, dict)
         and "schema" in document
         and "evidence" in document
@@ -3313,11 +3231,8 @@ def exact_selection_result(value, label):
 
 def kernel_control_lossy(evidence):
     """Mirror of KernelControlEvidence::complete(): any halt, refusal or
-    failure is observation loss. Documents that predate the object carry
-    none, which is not a loss."""
-    control = evidence.get("kernel_control")
-    if control is None:
-        return False
+    failure is observation loss."""
+    control = evidence["kernel_control"]
     return bool(control["capture_halted"] or control["owner_poison"]
                 or control["owner_admission_failures"]
                 or control["identity_unavailable"]
@@ -3544,7 +3459,7 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     loss = (
         selection["selection_truncated"]
         or any(item["coverage"] not in {"observed", "absent_covered"} for item in providers)
-        or any(item["status"] not in {"present", "legacy_absent", "required_absent"} for item in exports)
+        or any(item["status"] not in {"present", "legacy_absent"} for item in exports)
         or any(item["authority"] == "selection_count_only" for item in tuples)
         or any(exact_equal(item["rv"], 0) and item["authority"] == "none" for item in tuples)
         or evidence["pid_descendant_gaps"] != 0
@@ -3585,22 +3500,9 @@ def helper_selection_call_count():
 SEMANTIC_KEY_BUDGET = 262144
 
 
-def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, historical=False):
-    counter_keys = set(HISTORICAL_COUNTERS if historical else COUNTERS)
-    wanted = (BASE_EVIDENCE_KEYS - set(COUNTERS)) | counter_keys
-    if historical:
-        # Retained v2-metrics documents predate scheduling evidence, like
-        # the newer counters HISTORICAL_COUNTERS already excludes, and
-        # predate the residual terminal/override/handoff/env evidence too.
-        # They also predate active_slots (U-14, 2026-09-23). The set is
-        # HISTORICAL_DROPPED_EVIDENCE_KEYS, shared with the boundary's
-        # historical form (same constants, never a parallel list).
-        wanted -= HISTORICAL_DROPPED_EVIDENCE_KEYS
+def exact_evidence_keys(evidence, *, profile, terminal=False, child=False):
+    wanted = set(BASE_EVIDENCE_KEYS) | set(COUNTERS)
     wanted |= PROFILE_V3_FIELDS if profile else METRICS_V3_FIELDS
-    if historical:
-        # Retained v0.7.1 metrics documents predate the shared gap
-        # and learned counts (v0.7.2 metrics disclosure).
-        wanted -= METRICS_V3_FIELDS
     if terminal:
         wanted |= TRACE_TERMINAL_KEYS
     # The trace terminal's counted caller-reasons fold: past the
@@ -3610,10 +3512,10 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     if terminal and "caller_reasons_overflow" in evidence:
         wanted.add("caller_reasons_overflow")
         exact_caller_reasons_overflow(evidence["caller_reasons_overflow"])
-    if not historical and not terminal and "counter_collection" in evidence:
+    if not terminal and "counter_collection" in evidence:
         wanted.add("counter_collection")
         exact_counter_collection(evidence["counter_collection"])
-    if not historical and not terminal and "selected_detail" in evidence:
+    if not terminal and "selected_detail" in evidence:
         wanted.add("selected_detail")
         exact_selected_detail(evidence["selected_detail"])
     # The operator-miss lists ride the terminal trace EVIDENCE lane like
@@ -3621,57 +3523,50 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     # additive in every current lane that renders them, like
     # `slot_sizing` below. `unmatched_excludes` keeps its existing
     # terminal exclusion (outside this ruling's scope).
-    if not historical and "excluded_modules" in evidence:
+    if "excluded_modules" in evidence:
         wanted.add("excluded_modules")
         exact_excluded_modules(evidence["excluded_modules"])
-    if not historical and not terminal and "unmatched_excludes" in evidence:
+    if not terminal and "unmatched_excludes" in evidence:
         wanted.add("unmatched_excludes")
         exact_unmatched_excludes(evidence["unmatched_excludes"])
-    if not historical and "unmatched_forwarding" in evidence:
-        wanted.add("unmatched_forwarding")
-        exact_unmatched_forwarding(evidence["unmatched_forwarding"])
-    if not historical and "unmatched_modules" in evidence:
+    if "unmatched_modules" in evidence:
         wanted.add("unmatched_modules")
         exact_unmatched_modules(evidence["unmatched_modules"])
-    if not historical and not terminal and "legacy_collection" in evidence:
+    if not terminal and "legacy_collection" in evidence:
         wanted.add("legacy_collection")
         exact_legacy_collection(evidence["legacy_collection"])
     # Host-sized Detailed ceiling disclosure (schema v3 `slot_sizing`):
     # additive in every current lane that renders it — profile, metrics,
-    # owned-run and terminal trace evidence all flow through here —
-    # while retained v2-metrics documents predate it.
-    if not historical and "slot_sizing" in evidence:
+    # owned-run and terminal trace evidence all flow through here.
+    if "slot_sizing" in evidence:
         wanted.add("slot_sizing")
         exact_slot_sizing(evidence["slot_sizing"])
     # View-collapse fix1: the initial deep-scan selection counted gap
     # (schema v3 `deep_scan_selection`): additive in every current lane
     # that renders it — profile, metrics, owned-run and terminal trace
-    # evidence all flow through here — while retained v2-metrics
-    # documents predate it.
-    if not historical and "deep_scan_selection" in evidence:
+    # evidence all flow through here.
+    if "deep_scan_selection" in evidence:
         wanted.add("deep_scan_selection")
         exact_deep_scan_selection(evidence["deep_scan_selection"])
     # Zero-byte snapshot: the complete per-class retry breakdown (schema
     # v3 `discovery_retry_classes`): additive in every current lane that
     # renders it — profile, metrics, owned-run and terminal trace
-    # evidence all flow through here — while retained v2-metrics
-    # documents predate it.
-    if not historical and "discovery_retry_classes" in evidence:
+    # evidence all flow through here.
+    if "discovery_retry_classes" in evidence:
         wanted.add("discovery_retry_classes")
         exact_discovery_retry_classes(evidence["discovery_retry_classes"])
     # Transient pin-omission settlement fix1: settled omissions publish
     # as proof notes (schema v3 `pin_omission_notes`): additive in every
-    # current lane that renders them, while retained v2-metrics
-    # documents predate them.
-    if not historical and "pin_omission_notes" in evidence:
+    # current lane that renders them.
+    if "pin_omission_notes" in evidence:
         wanted.add("pin_omission_notes")
         exact_pin_omission_notes(evidence["pin_omission_notes"])
     # The instant up to which the counts go: absent when it is unknown.
-    if not historical and "counted_until_ns" in evidence:
+    if "counted_until_ns" in evidence:
         wanted.add("counted_until_ns")
         uint(evidence["counted_until_ns"], U64_MAX, "counted_until_ns")
     # Slots that kept their hooks past their time: absent when there is none.
-    if not historical and "kept_hooks" in evidence:
+    if "kept_hooks" in evidence:
         wanted.add("kept_hooks")
         kept = evidence["kept_hooks"]
         require(
@@ -3680,12 +3575,12 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         )
     # Module-only discovery disclosure (schema v3 `discovery_mode`):
     # present only on --module-only captures, which scan nothing.
-    if not historical and "discovery_mode" in evidence:
+    if "discovery_mode" in evidence:
         wanted.add("discovery_mode")
         exact_discovery_mode(evidence["discovery_mode"])
     # The refused-pause annotation, additive in every lane that renders
     # it (owned runs only in practice; the key stays absent elsewhere).
-    if not historical and "pause_refused" in evidence:
+    if "pause_refused" in evidence:
         wanted.add("pause_refused")
         require(
             evidence["pause_refused"] in PAUSE_REFUSALS,
@@ -3696,7 +3591,7 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     # snapshot never established a mode or generation, so the
     # `counter_collection` object cannot accompany it; the legacy gap
     # object can and does (every cell unknown).
-    if not historical and "snapshot_failure" in evidence:
+    if "snapshot_failure" in evidence:
         wanted.add("snapshot_failure")
         require(
             evidence["snapshot_failure"] in SNAPSHOT_FAILURES,
@@ -3711,25 +3606,25 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     # through `versioned_evidence` like the profile lane).
     # Rows without a provider file that counted anything, beside the
     # number of all such rows, only when the two differ.
-    if not historical and "module_unresolved_counted_slots" in evidence:
+    if "module_unresolved_counted_slots" in evidence:
         wanted.add("module_unresolved_counted_slots")
         counted = evidence["module_unresolved_counted_slots"]
         require(u64(counted) and counted < evidence["module_unresolved_slots"],
                 f"invalid module_unresolved_counted_slots: {counted!r}")
-    if not historical and "gap_exe_hints" in evidence:
+    if "gap_exe_hints" in evidence:
         wanted.add("gap_exe_hints")
         exact_static_hint_split(evidence["gap_exe_hints"], "gap_exe_hints")
-    if not historical and "target_exec_hints" in evidence:
+    if "target_exec_hints" in evidence:
         wanted.add("target_exec_hints")
         exact_static_hint_split(evidence["target_exec_hints"], "target_exec_hints")
     # Processes that exited during their memory re-scan: additive in
     # every current lane, all four keys together, only when one is owed.
-    if not historical and EXIT_RESCAN_KEYS & set(evidence):
+    if EXIT_RESCAN_KEYS & set(evidence):
         wanted |= EXIT_RESCAN_KEYS
         exact_exit_rescans(evidence)
     else:
         require(not exit_rescan_rows(evidence), "an exit-rescan skip row needs its exit_rescan_* counts")
-    if not historical and "gap_exit_mappings" in evidence:
+    if "gap_exit_mappings" in evidence:
         # 7.10b: instance hooks never attach under aggregate policy,
         # so the exit-mapping split never arms in metrics documents.
         require(profile, "gap_exit_mappings is profile-only")
@@ -3752,15 +3647,12 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         # carries the verdict.
         wanted.add("run_tree_handed_back")
     require(exact_equal(actual, wanted), f"unexpected evidence keys: missing={sorted(wanted - actual)}, extra={sorted(actual - wanted)}")
-    if not historical:
-        # Historical v2-metrics documents predate active_slots (see above);
-        # every current document's bound lives in one shared helper.
-        exact_active_slots_bound(evidence)
-        require(exact_equal(evidence["semantic_key_budget"], SEMANTIC_KEY_BUDGET),
-                f"semantic_key_budget drifted: {evidence['semantic_key_budget']!r}")
-        require(u64(evidence["unregistered_standard_layout_mechanisms"]),
-                f"invalid unregistered_standard_layout_mechanisms: "
-                f"{evidence['unregistered_standard_layout_mechanisms']!r}")
+    exact_active_slots_bound(evidence)
+    require(exact_equal(evidence["semantic_key_budget"], SEMANTIC_KEY_BUDGET),
+            f"semantic_key_budget drifted: {evidence['semantic_key_budget']!r}")
+    require(u64(evidence["unregistered_standard_layout_mechanisms"]),
+            f"invalid unregistered_standard_layout_mechanisms: "
+            f"{evidence['unregistered_standard_layout_mechanisms']!r}")
     if child:
         require(isinstance(evidence["child_still_running"], bool),
                 f"invalid child_still_running: {evidence['child_still_running']!r}")
@@ -3799,13 +3691,6 @@ def exact_unmatched_excludes(value):
     no mapped file, in operator order."""
     require(isinstance(value, list) and all(isinstance(item, str) for item in value),
             f"unmatched_excludes must be a string array: {value!r}")
-
-
-def exact_unmatched_forwarding(value):
-    """The additive --forwarding-module miss list: operator inputs that
-    matched no mapped file, in operator order."""
-    require(isinstance(value, list) and all(isinstance(item, str) for item in value),
-            f"unmatched_forwarding must be a string array: {value!r}")
 
 
 def exact_unmatched_modules(value):
@@ -4518,17 +4403,6 @@ def exact_metrics_gap_counts(evidence, *, run=False):
         require(not rows, "a metrics capture with no unadmitted gap owes no scope row")
 
 
-def exact_historical_metrics_schema(document, *, run=False):
-    """Validate a retained v2-metrics document without accepting v3 fields."""
-    require_typed_entry(document)
-    require(document["schema"] == HISTORICAL_METRICS_SCHEMA, document["schema"])
-    require(document["capture"]["mode"] == "metrics", document["capture"])
-    require(document["capture"]["privacy_mode"] == "aggregate-only", document["capture"])
-    exact_evidence_keys(
-        document["evidence"], profile=False, child=run, historical=True
-    )
-
-
 def exact_scheduling_evidence(evidence):
     """Closed scheduling shape plus the loss-split identities.
 
@@ -4788,16 +4662,14 @@ def loader_discovery_complete(loader):
     qualified pre-constructor or pause-protected timing, and eligible or
     pause-protected initial sets; dlopen timing is a gap only while a hit
     is unaccounted. Fully benign hits do not gate exactness even with
-    unproven timing; a missing `benign_hits` defaults to zero so old
-    reports verify under the old rule."""
+    unproven timing."""
     def timing_gaps(timing):
         return timing["known_pre_relocation"] + timing["unproven"] + timing["none"]
 
-    benign_hits = loader.get("benign_hits", 0)
     return (
         exact_equal(loader["strategies"]["dlopen_return"], 0)
         and exact_equal(loader["strategies"]["unavailable"], 0)
-        and (exact_equal(benign_hits, loader["hits"]) or exact_equal(timing_gaps(loader["dlopen_timing"]), 0))
+        and (exact_equal(loader["benign_hits"], loader["hits"]) or exact_equal(timing_gaps(loader["dlopen_timing"]), 0))
         and exact_equal(timing_gaps(loader["initial_set_timing"]), 0)
         and exact_equal(loader["initial_set_capture"]["none"], 0)
         and exact_equal(loader["state_read_failures"], 0)
@@ -4809,7 +4681,7 @@ def selection_observation_complete(selection):
     return (
         not selection["selection_truncated"]
         and all(p["coverage"] in ("observed", "absent_covered") for p in selection["providers"])
-        and all(e["status"] in ("present", "legacy_absent", "required_absent") for e in selection["standard_exports"])
+        and all(e["status"] in ("present", "legacy_absent") for e in selection["standard_exports"])
         and all(
             not (
                 exact_equal(t["rv"], 0)
@@ -4885,7 +4757,7 @@ def expected_gap_classes(evidence):
             ("trace_truncated", evidence.get("trace_truncated") is True),
             # v0.7.2 metrics disclosure: descendant gaps gate every
             # lane, metrics included. Both current lanes carry the
-            # key; retained v0.7.1 metrics never reach this recompute.
+            # key.
             ("pid_descendant_gaps", evidence["pid_descendant_gaps"] > 0),
         ],
         "attribution": [
@@ -6322,11 +6194,7 @@ def exact_loader_discovery(evidence):
     aggregate = evidence["loader_discovery"]
     require(isinstance(aggregate, dict), f"loader_discovery is not an object: {aggregate!r}")
     require(
-        set(aggregate) == set(LOADER_DISCOVERY_GROUPS) | set(LOADER_DISCOVERY_COUNTERS)
-        or set(aggregate)
-        == set(LOADER_DISCOVERY_GROUPS)
-        | set(LOADER_DISCOVERY_COUNTERS)
-        | set(LOADER_DISCOVERY_OPTIONAL_COUNTERS),
+        set(aggregate) == set(LOADER_DISCOVERY_GROUPS) | set(LOADER_DISCOVERY_COUNTERS),
         f"loader_discovery key set: {sorted(aggregate)}",
     )
     for group, keys in LOADER_DISCOVERY_GROUPS.items():
@@ -6345,12 +6213,9 @@ def exact_loader_discovery(evidence):
             require(u64(value[key]), f"loader_discovery.{group}.{key}: {value[key]!r}")
     for counter in LOADER_DISCOVERY_COUNTERS:
         require(u64(aggregate[counter]), f"loader_discovery.{counter}: {aggregate[counter]!r}")
-    for counter in LOADER_DISCOVERY_OPTIONAL_COUNTERS:
-        if counter in aggregate:
-            require(u64(aggregate[counter]), f"loader_discovery.{counter}: {aggregate[counter]!r}")
     require(
-        aggregate.get("benign_hits", 0) <= aggregate["hits"],
-        f"loader_discovery benign_hits above hits: {aggregate.get('benign_hits', 0)} > {aggregate['hits']}",
+        aggregate["benign_hits"] <= aggregate["hits"],
+        f"loader_discovery benign_hits above hits: {aggregate['benign_hits']} > {aggregate['hits']}",
     )
     # Every exact bound context is counted once as a strategy and once in
     # exactly one timing group, and an initial-set context additionally states
@@ -6663,10 +6528,8 @@ def exact_function_target(item):
 
 # V3-additive `functions[].unnamed_reasons` (observed-profile-v3): the
 # sorted, deduplicated reasons a row's names stayed ["unknown"], from a
-# closed vocabulary. Presence-conditional: v2 documents predate the key
-# (bare unknowns are legal there, and the key arrived within v3 with no
-# new revision to gate on), so absence is always accepted and only a
-# present key is validated.
+# closed vocabulary. Presence-conditional: only unknown rows carry the key,
+# so absence is always accepted and only a present key is validated.
 UNNAMED_REASON_TOKENS = ("heuristic_table", "selection_without_standard_proof")
 
 
@@ -7573,13 +7436,12 @@ def validate_object_canary_functions(document):
     for row in rows:
         exact_keys(row, {"names", "aliased", "target", "ordinals", "module", "module_ambiguous",
                          "module_unresolved", "calls", "errors", "pending_returns", "in_flight",
-                         "latency_ns", "rv_counts", "rv_names", "forwarding_layer"}, "object function")
+                         "latency_ns", "rv_counts", "rv_names"}, "object function")
         names = row["names"]
         require(isinstance(names, list) and len(names) == 1 and isinstance(names[0], str),
                 "object function requires one unaliased name")
         name = names[0]
         require(name not in seen_names and row["aliased"] is False, "duplicate/aliased object function")
-        require(row["forwarding_layer"] is False, "object function must not be a forwarding layer")
         seen_names.add(name)
         target = json.dumps(row["target"], sort_keys=True, separators=(",", ":"))
         require(target not in seen_targets, "duplicate object function target")
@@ -7794,7 +7656,6 @@ def function_items(pairs, identity=None):
             "aliased": len(names) > 1,
             "target": {"object": dict(identity), "file_offset": 0x1000 + 16 * position},
             "ordinals": [],
-            "forwarding_layer": False,
             "errors": 0,
             "pending_returns": 0,
             "in_flight": 0,
@@ -8134,36 +7995,13 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
         evidence.setdefault("learned_event_loss", 0)
         evidence.setdefault("learned_cap_skipped", 0)
         evidence.setdefault("learned_proof_gaps", 0)
-    elif schema in (METRICS_SCHEMA, HISTORICAL_METRICS_SCHEMA):
-        if schema == METRICS_SCHEMA:
-            # v0.7.2 metrics disclosure: current metrics documents
-            # carry the shared gap and learned counts; only
-            # selection state stays profile-only.
-            for field in METRICS_V3_FIELDS:
-                evidence.setdefault(field, 0)
-            for field in PROFILE_ONLY_V3_FIELDS:
-                evidence.pop(field, None)
-        else:
-            for field in PROFILE_V3_FIELDS:
-                evidence.pop(field, None)
-        if schema == HISTORICAL_METRICS_SCHEMA:
-            evidence.pop("attach_backend", None)
-            evidence.pop("object_capture", None)
-            evidence.pop("ring_accounting", None)
-            evidence.pop("task_uprobe_link_losses", None)
-            evidence.pop("abi_refusals", None)
-            evidence.pop("nest_untracked", None)
-            evidence.pop("nest_suppressed", None)
-            evidence.pop("semantic_history_drops", None)
-            evidence.pop("unpublished_mechanisms", None)
-            evidence.pop("mechanism_id_overflow", None)
-            evidence.pop("scheduling", None)
-            evidence.pop("active_slots", None)
-            evidence.pop("semantic_key_budget", None)
-            evidence.pop("unregistered_standard_layout_mechanisms", None)
-            evidence.pop("kernel_control", None)
-            for field in RESIDUAL_EVIDENCE_KEYS | VERDICT_CLASS_KEYS:
-                evidence.pop(field, None)
+    elif schema == METRICS_SCHEMA:
+        # Metrics documents carry the shared gap and learned counts; only
+        # selection state stays profile-only.
+        for field in METRICS_V3_FIELDS:
+            evidence.setdefault(field, 0)
+        for field in PROFILE_ONLY_V3_FIELDS:
+            evidence.pop(field, None)
     settle_fixture_verdict(evidence)
     capture = {
         "mode": mode,
@@ -8177,14 +8015,9 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
             for module in evidence["discovery"]
         ],
     }
-    if schema != HISTORICAL_METRICS_SCHEMA:
-        # Current v3 profile/metrics captures disclose which scope selected
-        # them; the retained v2-metrics shape predates the field.
-        capture["scope"] = "pid"
+    capture["scope"] = "pid"
     if schema == PROFILE_SCHEMA:
         lane = PROFILE_LANE
-    elif schema == METRICS_SCHEMA:
-        lane = METRICS_LANE
     else:
         lane = METRICS_LANE
     document = {
@@ -8614,10 +8447,6 @@ def _boundary_self_test():
     metrics = document_fixture(
         base, schema=METRICS_SCHEMA, mode="metrics", privacy="aggregate-only"
     )
-    retained = document_fixture(
-        base, schema=HISTORICAL_METRICS_SCHEMA, mode="metrics",
-        privacy="aggregate-only",
-    )
     trace = copy.deepcopy(profile["evidence"])
     trace.update(
         privacy_mode="allowlisted", capture_aborted=None, final_drain=False,
@@ -8625,7 +8454,6 @@ def _boundary_self_test():
     )
     require_typed_entry(profile)
     require_typed_entry(metrics)
-    require_typed_entry(retained)
     require_typed_entry(trace)
     wish = function_items([(["C_GetFunctionList"], 1)])[0]
     owned = copy.deepcopy(profile)
@@ -8688,11 +8516,8 @@ def _boundary_self_test():
     bad = mutate(profile)
     bad["schema"] = "WRONG-schema"
     cases.append(bad)
-    bad = mutate(retained)
-    del bad["evidence"]["slots"]
-    cases.append(bad)
-    bad = mutate(retained)
-    bad["evidence"]["scheduling"] = "x"
+    bad = mutate(metrics)
+    bad["schema"] = "p11scope/observed-profile/v2-metrics"
     cases.append(bad)
     bad = mutate(trace)
     del bad["final_drain"]
@@ -8878,11 +8703,6 @@ def self_test():
     lookalike["evidence"]["discovery_retry_class"] = {"other": 1}
     rejected(lambda: validate_clean_metrics(lookalike, {"C_Initialize": 1}))
     print("discovery_retry_classes rides the metrics lane unchanged and pins its shape: OK")
-    # Retained v2-metrics documents predate the ring cross-check: the
-    # historical fixture carries no `ring_accounting` key, and one added
-    # back is refused like any other newer base key.
-    historical_evidence = copy.deepcopy(clean_evidence)
-    historical_evidence.pop("ring_accounting", None)
     # Learned-file first loader (schema v3 `first_loaded_by`): the closed
     # object validates in both arms and rejects extra keys (an injected
     # argv must never ride), both/neither naming, a bad reason, a
@@ -9012,23 +8832,6 @@ def self_test():
         bad["evidence"]["unregistered_standard_layout_mechanisms"] = bad_value
         rejected(lambda bad=bad: validate_clean_metrics(bad, {"C_Initialize": 1}))
     print("unregistered_standard_layout_mechanisms is a bounded informational count: OK")
-    historical = document_fixture(
-        historical_evidence,
-        schema=HISTORICAL_METRICS_SCHEMA,
-        mode="metrics",
-        privacy="aggregate-only",
-    )
-    exact_historical_metrics_schema(historical)
-    rejected(lambda: exact_metrics_schema(historical))
-    retired_sizing = copy.deepcopy(historical)
-    retired_sizing["evidence"]["slot_sizing"] = copy.deepcopy(
-        sized["evidence"]["slot_sizing"]
-    )
-    rejected(lambda: exact_historical_metrics_schema(retired_sizing))
-    retired_accounting = copy.deepcopy(historical)
-    retired_accounting["evidence"]["ring_accounting"] = {}
-    rejected(lambda: exact_historical_metrics_schema(retired_accounting))
-    print("historical v2-metrics fixture remains closed and non-emitted: OK")
     # Per-ring cross-check accounts: the unknown account ({}), a measured
     # ring, and a live ring with unmeasured remainders are accepted; a
     # foreign ring, a missing counter, a half remainder, a remainder that
@@ -10569,8 +10372,7 @@ def self_test():
         for row in objects["functions"]:
             get = row["names"] == ["C_GetAttributeValue"]
             rvs = (0, 17, 18, 336, 5, 1) if get else (0,) if row["calls"] else ()
-            row.update(forwarding_layer=False,
-                       errors=5 if get else 0, pending_returns=0, in_flight=0,
+            row.update(errors=5 if get else 0, pending_returns=0, in_flight=0,
                        latency_ns={"approximate": True, "p50": 1 if row["calls"] else None,
                                    "p95": 1 if row["calls"] else None,
                                    "p99": 1 if row["calls"] else None,
@@ -10597,12 +10399,10 @@ def self_test():
             lambda d: d["functions"][0].update(pointer=0x1234),
             # Passes the boundary and every downstream row guard
             # (no reader touches it) and dies at the
-            # object-canary row exact_keys: the lane's exact 15-key
+            # object-canary row exact_keys: the lane's exact 14-key
             # row contract, beyond the boundary's allowance.
             lambda d: d["functions"][0].update(
                 initialization={"outcome": "ok"}),
-            lambda d: d["functions"][0].update(forwarding_layer=True),
-            lambda d: d["functions"][0].pop("forwarding_layer"),
             lambda d: d["functions"][0]["ordinals"][0].update(ordinal=21),
             lambda d: d["functions"][1]["target"].update(file_offset=0x1000),
             lambda d: d["functions"][4]["rv_counts"].pop("0x0000000000000011"),
@@ -10626,9 +10426,6 @@ def self_test():
             ("duplicate-name",
              lambda d: d["functions"][1].update(names=["C_CreateObject"]),
              "duplicate/aliased object function"),
-            ("forwarding",
-             lambda d: d["functions"][0].update(forwarding_layer=True),
-             "must not be a forwarding layer"),
             ("latency-keys",
              lambda d: d["functions"][0]["latency_ns"].pop("p50"),
              # Dies at the boundary: the product schema oneOfs latency_ns.
@@ -10850,13 +10647,6 @@ def self_test():
     bad_missed["unmatched_modules"] = ["/nonexistent/pkcs11.so", 42]
     rejected(lambda: exact_profile_v3_selection(bad_missed, terminal=True, run=True))
     print("unmatched_modules rides the terminal trace lane with its shape: OK")
-    fwd_trace = copy.deepcopy(run_trace)
-    fwd_trace["unmatched_forwarding"] = ["nope.so"]
-    exact_profile_v3_selection(fwd_trace, terminal=True, run=True)
-    bad_fwd = copy.deepcopy(fwd_trace)
-    bad_fwd["unmatched_forwarding"] = "nope.so"
-    rejected(lambda: exact_profile_v3_selection(bad_fwd, terminal=True, run=True))
-    print("unmatched_forwarding rides the terminal trace lane with its shape: OK")
     excluded_trace = copy.deepcopy(run_trace)
     excluded_trace["excluded_modules"] = [
         {"path": "/lib/x.so", "dev": 8, "ino": 42, "processes": 3}

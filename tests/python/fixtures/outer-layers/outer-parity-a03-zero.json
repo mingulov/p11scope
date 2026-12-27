@@ -516,7 +516,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -568,7 +567,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "initialization": {
      "outcome": "ok",
@@ -624,7 +622,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -676,7 +673,6 @@
     "aliased": false,
     "calls": 6,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -728,7 +724,6 @@
     "aliased": false,
     "calls": 6,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -780,7 +775,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -832,7 +826,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -884,7 +877,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -936,7 +928,6 @@
     "aliased": false,
     "calls": 89,
     "errors": 6,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -990,7 +981,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -1042,7 +1032,6 @@
     "aliased": false,
     "calls": 5,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -1094,7 +1083,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -1146,7 +1134,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -1193,7 +1180,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "initialization": {
      "outcome": "ok",
@@ -1257,7 +1243,6 @@
     "aliased": false,
     "calls": 2,
     "errors": 1,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -1319,7 +1304,6 @@
     "aliased": false,
     "calls": 3,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,
@@ -1379,7 +1363,6 @@
     "aliased": false,
     "calls": 1,
     "errors": 0,
-    "forwarding_layer": false,
     "in_flight": 0,
     "latency_ns": {
      "approximate": true,

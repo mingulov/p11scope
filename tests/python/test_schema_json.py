@@ -37,20 +37,6 @@ def evidence_schema():
     return SCHEMA["properties"]["evidence"]
 
 
-# Evidence fields the product always emits but the machine schema
-# leaves optional, so v0.7.1 documents (which predate them) validate
-# against it: three base counters plus three shared-lane fields (both
-# lanes since the v0.7.2 metrics disclosure).
-# The release oracle still requires them on current output.
-VERSION_TOLERANT_BASE_FIELDS = frozenset({
-    "coverage_retired_slots", "nest_suppressed", "nest_untracked",
-})
-VERSION_TOLERANT_SHARED_FIELDS = frozenset({
-    "member_stop_attached", "member_stop_unattached",
-    "pid_descendant_gaps_admitted", "learned_proof_gaps",
-})
-
-
 class SchemaOracleAgreement(unittest.TestCase):
     def metrics_document(self):
         return CHECKER["document_fixture"](
@@ -303,12 +289,6 @@ class SchemaOracleAgreement(unittest.TestCase):
                 del invalid["evidence"]["counter_collection"][field]
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](invalid)
-        historical = CHECKER["document_fixture"](
-            CHECKER["evidence_fixture"]({}), schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-            mode="metrics", privacy="aggregate-only")
-        historical["evidence"]["counter_collection"] = healthy["evidence"]["counter_collection"]
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_historical_metrics_schema"](historical)
 
     def test_counter_collection_schema_matches_finite_oracle_shape(self):
         collection = evidence_schema()["properties"]["counter_collection"]
@@ -518,15 +498,6 @@ class SchemaOracleAgreement(unittest.TestCase):
         evidence = evidence_schema()
         legacy = copy.deepcopy(evidence["properties"]["legacy_collection"])
         self.assertEqual(
-            set(legacy["required"]), {"unread_stats", "rv_failed", "unknown_evidence"})
-        # Current producers emit both nesting counters. Check the effective
-        # requirements for their documents against the strict capture oracle.
-        self.assertEqual(evidence["if"], {"anyOf": [
-            {"required": ["nest_suppressed"]}, {"required": ["nest_untracked"]}]})
-        nesting = evidence["then"]["properties"]["legacy_collection"]
-        self.assertEqual(nesting, {"required": ["unread_internal"]})
-        legacy["required"].extend(nesting["required"])
-        self.assertEqual(
             set(legacy["required"]), set(CHECKER["LEGACY_COLLECTION_KEYS"]))
         self.assertEqual(
             set(legacy["properties"]), set(CHECKER["LEGACY_COLLECTION_KEYS"]))
@@ -638,7 +609,6 @@ class SchemaOracleAgreement(unittest.TestCase):
                         "target": {"object": None, "file_offset": 16}, "ordinals": [],
                         "calls": calls, "errors": 0, "pending_returns": 0, "in_flight": 0,
                         "rv_counts": {}, "rv_names": {}, "latency_ns": timing,
-                        "forwarding_layer": False,
                     }
                     document["functions"] = [row]
                     check(document)
@@ -751,7 +721,7 @@ class SchemaOracleAgreement(unittest.TestCase):
 
     def test_selected_detail_rejects_unknown_nested_fields(self):
         """Every nested object is closed: one unknown field at each level
-        fails, and the historical lane rejects the whole envelope."""
+        fails."""
         full = self.selected_document(with_close_products=True)
         mutations = [
             ("envelope", []),
@@ -769,12 +739,6 @@ class SchemaOracleAgreement(unittest.TestCase):
                 node["unexpected_field"] = 1
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](invalid)
-        historical = CHECKER["document_fixture"](
-            CHECKER["evidence_fixture"]({}), schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-            mode="metrics", privacy="aggregate-only")
-        historical["evidence"]["selected_detail"] = full["evidence"]["selected_detail"]
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_historical_metrics_schema"](historical)
 
     def test_selected_detail_rejects_bad_vocabularies(self):
         """Finite words only: bad refusals, modes and
@@ -877,7 +841,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                 self.assertEqual(buckets["minItems"], CHECKER["SELECTED_DETAIL_LATENCY_BUCKETS"])
                 self.assertEqual(buckets["maxItems"], CHECKER["SELECTED_DETAIL_LATENCY_BUCKETS"])
 
-    def test_current_metrics_requires_backend_but_historical_shape_excludes_it(self):
+    def test_current_metrics_requires_backend(self):
         current = self.metrics_document()
         self.assertEqual(current["evidence"].get("attach_backend"),
                          {"selection": "auto", "fallback": None, "scope_filter": "perf-task+bpf"})
@@ -886,16 +850,8 @@ class SchemaOracleAgreement(unittest.TestCase):
         missing["evidence"].pop("attach_backend")
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](missing)
-        historical = CHECKER["document_fixture"](
-            CHECKER["evidence_fixture"]({}), schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-            mode="metrics", privacy="aggregate-only")
-        self.assertNotIn("attach_backend", historical["evidence"])
-        CHECKER["exact_historical_metrics_schema"](historical)
-        historical["evidence"]["attach_backend"] = current["evidence"]["attach_backend"]
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_historical_metrics_schema"](historical)
 
-    def test_current_metrics_requires_ring_accounting_but_historical_shape_excludes_it(self):
+    def test_current_metrics_requires_ring_accounting(self):
         current = self.metrics_document()
         self.assertEqual(current["evidence"].get("ring_accounting"), {})
         CHECKER["exact_metrics_schema"](current)
@@ -903,14 +859,6 @@ class SchemaOracleAgreement(unittest.TestCase):
         missing["evidence"].pop("ring_accounting")
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](missing)
-        historical = CHECKER["document_fixture"](
-            CHECKER["evidence_fixture"]({}), schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-            mode="metrics", privacy="aggregate-only")
-        self.assertNotIn("ring_accounting", historical["evidence"])
-        CHECKER["exact_historical_metrics_schema"](historical)
-        historical["evidence"]["ring_accounting"] = {}
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_historical_metrics_schema"](historical)
 
     def test_metrics_backend_shape_and_scope_twins(self):
         document = self.metrics_document()
@@ -942,7 +890,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](invalid)
 
-    def test_current_metrics_requires_object_capture_but_historical_shape_excludes_it(self):
+    def test_current_metrics_requires_object_capture(self):
         current = self.metrics_document()
         self.assertEqual(current["evidence"].get("object_capture"),
                          {"available": True, "reason": None})
@@ -951,14 +899,6 @@ class SchemaOracleAgreement(unittest.TestCase):
         missing["evidence"].pop("object_capture")
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](missing)
-        historical = CHECKER["document_fixture"](
-            CHECKER["evidence_fixture"]({}), schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-            mode="metrics", privacy="aggregate-only")
-        self.assertNotIn("object_capture", historical["evidence"])
-        CHECKER["exact_historical_metrics_schema"](historical)
-        historical["evidence"]["object_capture"] = current["evidence"]["object_capture"]
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_historical_metrics_schema"](historical)
 
     def test_object_capture_shape_twins(self):
         document = self.metrics_document()
@@ -992,7 +932,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                "counter_collection", "selected_detail",
                "excluded_modules", "unmatched_excludes", "legacy_collection",
                "gap_exe_hints", "target_exec_hints", "gap_exit_mappings",
-               "unmatched_forwarding", "unmatched_modules",
+               "unmatched_modules",
                "pause_refused", "snapshot_failure",
                "deep_scan_selection", "discovery_retry_classes",
                "pin_omission_notes", "discovery_mode",
@@ -1167,18 +1107,6 @@ class SchemaOracleAgreement(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](invalid)
 
-    def test_unmatched_forwarding_shape_twins(self):
-        document = self.metrics_document()
-        valid = copy.deepcopy(document)
-        valid["evidence"]["unmatched_forwarding"] = ["nope.so"]
-        CHECKER["exact_metrics_schema"](valid)
-        for unmatched in (["nope.so", 42], "nope.so", [None]):
-            with self.subTest(unmatched=unmatched):
-                invalid = copy.deepcopy(document)
-                invalid["evidence"]["unmatched_forwarding"] = unmatched
-                with self.assertRaises(AssertionError):
-                    CHECKER["exact_metrics_schema"](invalid)
-
     def test_unmatched_modules_shape_twins(self):
         document = self.metrics_document()
         valid = copy.deepcopy(document)
@@ -1192,88 +1120,19 @@ class SchemaOracleAgreement(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](invalid)
 
-    def test_metrics_required_is_oracle_base(self):
-        """Metrics requires the oracle base key set minus the
-        version-tolerant fields the schema leaves optional for old
-        files; the oracle still requires them on current output."""
+    def test_required_is_oracle_base_and_shared_counts(self):
+        """The schema requires what the oracle requires of both lanes."""
         self.assertEqual(
             set(evidence_schema()["required"]),
-            set(CHECKER["BASE_EVIDENCE_KEYS"]) - VERSION_TOLERANT_BASE_FIELDS,
-        )
-
-    def test_version_tolerant_fields_are_optional_but_shaped(self):
-        """The six fields v0.7.1 documents predate stay shaped but
-        leave `required`, so old documents validate against this
-        schema while current documents (which the oracle still
-        requires to carry them) are unchanged."""
-        base_required = set(evidence_schema()["required"])
-        properties = evidence_schema()["properties"]
-        for field in sorted(VERSION_TOLERANT_BASE_FIELDS):
-            with self.subTest(field=field):
-                self.assertNotIn(field, base_required)
-                self.assertEqual(
-                    properties[field], {"type": "integer", "minimum": 0})
-                self.assertIn(field, CHECKER["BASE_EVIDENCE_KEYS"])
-        branches = SCHEMA["allOf"]
-        profile = next(
-            b
-            for b in branches
-            if b["if"] == {"properties": {"lane": {"const": "profile"}}}
-        )
-        lane_required = set(
-            profile["then"]["properties"]["evidence"]["required"])
-        for field in sorted(VERSION_TOLERANT_SHARED_FIELDS):
-            with self.subTest(field=field):
-                self.assertNotIn(field, lane_required)
-                self.assertEqual(
-                    properties[field], {"type": "integer", "minimum": 0})
-                self.assertIn(field, CHECKER["METRICS_V3_FIELDS"])
-
-    def test_version_tolerant_fields_are_all_or_none_in_profile_branch(self):
-        """The profile branch layers the six version-tolerant
-        fields via dependentRequired: the v0.7.2 four stay
-        all-or-none, and each nesting field requires the other
-        nesting field and the v0.7.2 four (v0.7.1 documents carry
-        none, v0.7.2 documents carry the four, current documents
-        carry all six)."""
-        branches = SCHEMA["allOf"]
-        profile = next(
-            b
-            for b in branches
-            if b["if"] == {"properties": {"lane": {"const": "profile"}}}
-        )
-        self.assertEqual(
-            profile["then"]["properties"]["evidence"]["dependentRequired"],
-            {
-                "coverage_retired_slots": [
-                    "member_stop_attached", "member_stop_unattached",
-                    "pid_descendant_gaps_admitted"],
-                "member_stop_attached": [
-                    "coverage_retired_slots", "member_stop_unattached",
-                    "pid_descendant_gaps_admitted"],
-                "member_stop_unattached": [
-                    "coverage_retired_slots", "member_stop_attached",
-                    "pid_descendant_gaps_admitted"],
-                "pid_descendant_gaps_admitted": [
-                    "coverage_retired_slots", "member_stop_attached",
-                    "member_stop_unattached"],
-                "nest_suppressed": [
-                    "coverage_retired_slots", "member_stop_attached",
-                    "member_stop_unattached", "pid_descendant_gaps_admitted",
-                    "nest_untracked"],
-                "nest_untracked": [
-                    "coverage_retired_slots", "member_stop_attached",
-                    "member_stop_unattached", "pid_descendant_gaps_admitted",
-                    "nest_suppressed"],
-            },
+            set(CHECKER["BASE_EVIDENCE_KEYS"]) | set(CHECKER["METRICS_V3_FIELDS"]),
         )
 
     def test_unregistered_standard_layout_mechanisms_registered(self):
         """The producer's always-emitted withheld-count field is a
         required, informational u64 in the closed evidence shape: zero
         and nonzero pass without moving completeness, malformed values
-        and historical documents carrying it are refused, and the
-        machine schema names it beside the other base counters."""
+        are refused, and the machine schema names it beside the other
+        base counters."""
         field = "unregistered_standard_layout_mechanisms"
         for value in (0, 3):
             with self.subTest(value=value):
@@ -1293,22 +1152,14 @@ class SchemaOracleAgreement(unittest.TestCase):
         missing["evidence"].pop(field, None)
         with self.assertRaises(AssertionError):
             CHECKER["exact_metrics_schema"](missing)
-        historical = CHECKER["document_fixture"](
-            CHECKER["evidence_fixture"]({}),
-            schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-            mode="metrics", privacy="aggregate-only")
-        self.assertNotIn(field, historical["evidence"])
-        historical["evidence"][field] = 0
-        with self.assertRaises(AssertionError):
-            CHECKER["exact_historical_metrics_schema"](historical)
         self.assertIn(field, evidence_schema()["required"])
         self.assertEqual(
             evidence_schema()["properties"][field],
             {"type": "integer", "minimum": 0})
 
     def test_profile_branch_requires_versioned_only_fields(self):
-        """The lane==profile branch requires the versioned-only fields
-        minus the version-tolerant ones old files predate; the metrics
+        """The lane==profile branch requires the profile-only selection
+        fields; the metrics
         branch forbids only the profile-only selection fields plus the
         profile-only exit-mapping split (no instance hooks under
         metrics). The shared gap and learned counts ride both lanes
@@ -1321,7 +1172,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         )
         self.assertEqual(
             set(profile["then"]["properties"]["evidence"]["required"]),
-            set(CHECKER["PROFILE_V3_FIELDS"]) - VERSION_TOLERANT_SHARED_FIELDS,
+            set(CHECKER["PROFILE_ONLY_V3_FIELDS"]),
         )
         metrics = next(
             b
@@ -1344,8 +1195,7 @@ class SchemaOracleAgreement(unittest.TestCase):
     def test_shared_gap_counts_ride_metrics_documents(self):
         """The v0.7.2 metrics disclosure: current metrics documents
         carry the shared gap, member-stop, rebuild and learned
-        counts (the oracle requires them, shaped u64); retained
-        v0.7.1 metrics documents predate them and still refuse them."""
+        counts (the oracle requires them, shaped u64)."""
         for field in sorted(CHECKER["METRICS_V3_FIELDS"]):
             with self.subTest(field=field):
                 document = self.metrics_document()
@@ -1355,14 +1205,6 @@ class SchemaOracleAgreement(unittest.TestCase):
                 missing["evidence"].pop(field, None)
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](missing)
-                historical = CHECKER["document_fixture"](
-                    CHECKER["evidence_fixture"]({}),
-                    schema=CHECKER["HISTORICAL_METRICS_SCHEMA"],
-                    mode="metrics", privacy="aggregate-only")
-                self.assertNotIn(field, historical["evidence"])
-                historical["evidence"][field] = 0
-                with self.assertRaises(AssertionError):
-                    CHECKER["exact_historical_metrics_schema"](historical)
                 self.assertEqual(
                     evidence_schema()["properties"][field],
                     {"type": "integer", "minimum": 0})
@@ -2139,21 +1981,20 @@ class InitializationRowAgreement(unittest.TestCase):
 
 
 class RvNamesRowAgreement(unittest.TestCase):
-    """functions[].rv_names: the v3-additive CKR name map.
+    """functions[].rv_names: the CKR name map.
 
     Like initialization above, the oracle closes only the object-canary
-    row keys, so this pins the machine schema's additive shape instead:
-    a hex-keyed object of nonempty name strings, never required (older
-    v3 documents predate it and must stay valid).
+    row keys, so this pins the machine schema's shape instead: an
+    always-written hex-keyed object of nonempty name strings.
     """
 
     def row_schema(self):
         return SCHEMA["properties"]["functions"]["items"]
 
-    def test_rv_names_is_an_optional_hex_to_name_map(self):
+    def test_rv_names_is_a_required_hex_to_name_map(self):
         row = self.row_schema()
         self.assertIn("rv_names", row["properties"])
-        self.assertNotIn("rv_names", row["required"])
+        self.assertIn("rv_names", row["required"])
         names = row["properties"]["rv_names"]
         self.assertEqual(names["type"], "object")
         self.assertEqual(
@@ -2195,8 +2036,8 @@ class UnnamedReasonsRowAgreement(unittest.TestCase):
     """functions[].unnamed_reasons: the v3-additive unnamed-row reasons.
 
     Like initialization above, the release oracle closes only the
-    object-canary row keys (presence-conditional: earlier documents
-    predate the key), so this pins the machine schema's additive shape
+    object-canary row keys (presence-conditional: only unknown rows
+    carry the key), so this pins the machine schema's additive shape
     instead: optional, nonempty, and exactly the oracle's closed
     vocabulary.
     """

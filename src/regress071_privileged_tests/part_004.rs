@@ -214,19 +214,17 @@ fn counts_line_parses_counters_and_ignores_junk() {
 }
 
 #[test]
-fn profile_totals_scope_to_one_file_and_skip_forwarding() {
+fn profile_totals_scope_to_one_file() {
     let doc = serde_json::json!({
         "functions": [
             {"names": ["C_Initialize"], "calls": 5, "errors": 0,
-             "forwarding_layer": false, "module": {"sha256": "owned", "ino": 11}},
+             "module": {"sha256": "owned", "ino": 11}},
             {"names": ["C_GetSlotList"], "calls": 50, "errors": 0,
-             "forwarding_layer": false, "module": {"sha256": "owned", "ino": 11}},
+             "module": {"sha256": "owned", "ino": 11}},
             {"names": ["C_Initialize"], "calls": 100, "errors": 1,
-             "forwarding_layer": false, "module": {"sha256": "ambient", "ino": 22}},
+             "module": {"sha256": "ambient", "ino": 22}},
             {"names": ["C_Initialize"], "calls": 1000, "errors": 0,
-             "forwarding_layer": false, "module": {"sha256": "owned", "ino": 33}},
-            {"names": ["C_Initialize"], "calls": 7, "errors": 0,
-             "forwarding_layer": true, "module": {"sha256": "owned", "ino": 11}},
+             "module": {"sha256": "owned", "ino": 33}},
         ]
     });
     // Same-sha sister files stay out: only the owned inode counts.
@@ -247,12 +245,9 @@ fn verdict_doc(rows: serde_json::Value, slots: u64, active: u64) -> serde_json::
 fn verdict_passes_exact_with_zero_count_noise() {
     let doc = verdict_doc(
         serde_json::json!([
-            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
-            {"names": ["C_GetSlotList"], "calls": 0, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
-            {"names": ["C_Initialize"], "calls": 99, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 33}},
+            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_GetSlotList"], "calls": 0, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_Initialize"], "calls": 99, "errors": 0, "module": {"sha256": "owned", "ino": 33}},
         ]),
         139,
         68,
@@ -268,8 +263,7 @@ fn verdict_fails_on_mismatch_and_on_nonzero_extras() {
     driver.insert("C_Initialize".to_string(), 5);
     let miss = verdict_doc(
         serde_json::json!([
-            {"names": ["C_Initialize"], "calls": 4, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_Initialize"], "calls": 4, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
         ]),
         68,
         68,
@@ -278,10 +272,8 @@ fn verdict_fails_on_mismatch_and_on_nonzero_extras() {
     assert!(error.to_string().contains("UNNAMED LOSS"), "{error}");
     let extra = verdict_doc(
         serde_json::json!([
-            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
-            {"names": ["C_GetInfo"], "calls": 3, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_GetInfo"], "calls": 3, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
         ]),
         68,
         68,
@@ -294,10 +286,8 @@ fn verdict_fails_on_mismatch_and_on_nonzero_extras() {
     // Sister-file rows (same bytes, other inode) never join the verdict.
     let scoped = verdict_doc(
         serde_json::json!([
-            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
-            {"names": ["C_GetInfo"], "calls": 3, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 33}},
+            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_GetInfo"], "calls": 3, "errors": 0, "module": {"sha256": "owned", "ino": 33}},
         ]),
         139,
         68,
@@ -311,8 +301,7 @@ fn verdict_fails_when_the_whole_view_stopped() {
     driver.insert("C_Initialize".to_string(), 5);
     let doc = verdict_doc(
         serde_json::json!([
-            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "forwarding_layer": false,
-             "module": {"sha256": "owned", "ino": 11}},
+            {"names": ["C_Initialize"], "calls": 5, "errors": 0, "module": {"sha256": "owned", "ino": 11}},
         ]),
         68,
         0,

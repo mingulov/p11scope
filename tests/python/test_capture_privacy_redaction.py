@@ -513,7 +513,7 @@ class CapturePrivacyRedactionTests(unittest.TestCase):
                "module": None, "module_ambiguous": False,
                "module_unresolved": True,
                "calls": 4,
-               "forwarding_layer": False, "errors": 0, "pending_returns": 0,
+               "errors": 0, "pending_returns": 0,
                "in_flight": 0, "latency_ns": None, "rv_counts": {},
                "rv_names": {},
                "initialization": {

@@ -81,9 +81,6 @@ pub(super) struct FunctionOut {
     /// relabelled as two-module ambiguity. The three fields are an exact
     /// exclusive relation: nonnull/false/false, null/true/false, null/false/true.
     pub(super) module_unresolved: bool,
-    /// Always false: every provider keeps its calls in the totals. Kept
-    /// for readers that skip marked rows when they add up.
-    pub(super) forwarding_layer: bool,
     pub(super) calls: u64,
     pub(super) errors: u64,
     pub(super) pending_returns: u64,
@@ -246,7 +243,6 @@ pub(super) fn functions_out(
             // null module must not have to know why it is null.
             module_ambiguous: r.module_ambiguous,
             module_unresolved: r.module_unresolved,
-            forwarding_layer: false,
             calls: r.calls,
             errors: r.errors,
             pending_returns: r
@@ -305,8 +301,7 @@ pub(crate) fn internal_total_calls(reports: &[SlotReport]) -> u64 {
 
 /// Additive v3 `layer_totals`. `logical` is every call at every provider,
 /// the sum of the `functions[]` rows. Who made a call is not recorded
-/// (`made_by_recorded: false`), so nothing is set aside: `forwarding` stays
-/// zero and is kept for readers of the earlier split. With
+/// (`made_by_recorded: false`), so nothing is set aside. With
 /// `--count-internal-calls`, suppressed same-provider firings sum beside
 /// them under `internal`, never inside the totals.
 pub(super) fn layer_totals_json(
@@ -317,7 +312,6 @@ pub(super) fn layer_totals_json(
     let sum = crate::provider_sum::ProviderSum::of_rows(reports, modules);
     let mut totals = serde_json::json!({
         "logical": {"calls": sum.calls, "errors": sum.errors, "in_flight": sum.in_flight},
-        "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
         "made_by_recorded": false,
     });
     if count_internal {

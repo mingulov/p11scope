@@ -325,9 +325,7 @@ are sums over every provider as well.
 
 p11scope does not record who made a call. A later version will show it. In
 JSON, `layer_totals.logical` is every call at every provider (the sum of
-`functions[].calls`), `layer_totals.forwarding` is zero, every
-`functions[].forwarding_layer` is false and `layer_totals.made_by_recorded` is
-false. `inventory` writes all entries as `logical_entries`.
+`functions[].calls`) and `layer_totals.made_by_recorded` is false. `inventory` writes all entries as `logical_entries`.
 
 A wrapper such as `pkcs11-spy` often builds its function table at run time.
 `run` counts its calls when the started program itself loads it, apart from the

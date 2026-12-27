@@ -392,8 +392,6 @@ fn the_report_writes_the_fields_the_schema_names() {
     let mut missing = std::collections::BTreeSet::new();
     let mut unnamed = std::collections::BTreeSet::new();
     compare_fields(&schema, &schema, &document, "", &mut missing, &mut unnamed);
-    // Named for documents written before it was retired.
-    assert!(missing.remove(".evidence.unmatched_forwarding"));
     assert!(
         missing.is_empty(),
         "in the schema, never written: {missing:#?}"

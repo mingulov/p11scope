@@ -540,8 +540,7 @@ PY
     --forbid "$OUT/owned.pin" --exact-only client "$LOOP_FUNCS" --forbid-unknown
   local crc=$JUDGE_RC; local c_detail="$JUDGE_DETAIL"
   # The client is the only observation point, so its calls stay
-  # logical: the logical split must equal the client total with
-  # nothing split out. A hard gate on a trusted report only — when
+  # logical: the logical total must equal the client total. A hard gate on a trusted report only — when
   # the client report itself failed the oracle the composite below
   # already fails the cell.
   if [ "$crc" = 0 ]; then
@@ -552,15 +551,11 @@ rows = doc.get("functions", [])
 total = sum(row.get("calls", 0) for row in rows)
 layers = doc.get("layer_totals", {})
 logical = layers.get("logical", {}).get("calls", 0)
-forwarding = layers.get("forwarding", {}).get("calls", 0)
-marked = [row for row in rows if row.get("forwarding_layer")]
-assert forwarding == 0, "forwarding split %r, want 0" % (forwarding,)
-assert not marked, "%d rows marked forwarding_layer" % len(marked)
 assert logical == total, "logical %r != client total %r" % (logical, total)
-print("client layer split: logical %d == client total, forwarding 0" % logical)
+print("client layer total: logical %d == client total" % logical)
 PY
       terminate "$server" 2>/dev/null; rm -f -- "$sock"
-      result "$cell" 0 'client layer split broken: logical != client total or forwarding != 0' failed
+      result "$cell" 0 'client layer total broken: logical != client total' failed
       return 1
     fi
   fi

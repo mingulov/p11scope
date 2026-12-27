@@ -336,12 +336,10 @@ impl InterfaceSelection {
                 .providers
                 .iter()
                 .all(|provider| matches!(provider.coverage, "observed" | "absent_covered"))
-            && self.standard_exports.iter().all(|export| {
-                matches!(
-                    export.status,
-                    "present" | "legacy_absent" | "required_absent"
-                )
-            })
+            && self
+                .standard_exports
+                .iter()
+                .all(|export| matches!(export.status, "present" | "legacy_absent"))
             && self.tuples.iter().all(|tuple| {
                 !(tuple.rv == 0
                     && tuple.result.is_some()

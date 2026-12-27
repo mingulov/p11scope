@@ -22,14 +22,6 @@ fn neutral_selection_states_preserve_baseline_completeness() {
                     status: "legacy_absent",
                 })
         }),
-        ("historical required absent", |ev| {
-            ev.interface_selection
-                .standard_exports
-                .push(StandardExport {
-                    module: 0,
-                    status: "required_absent",
-                })
-        }),
         ("nonzero rv", |ev| {
             ev.interface_selection.tuples.push(selection_tuple(
                 1,

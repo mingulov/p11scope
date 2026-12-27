@@ -226,7 +226,6 @@ def owned_metrics_document(bits, calls=30):
     document["functions"] = subject.function_items([(["C_GetInterfaceList"], calls)])
     document["layer_totals"] = {
         "logical": {"calls": calls, "errors": 0, "in_flight": 0},
-        "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
         "made_by_recorded": False,
     }
     return subject, document
@@ -4285,8 +4284,6 @@ class OwnedMetricsOracleTests(unittest.TestCase):
                 for label, mutate in (
                     ("logical calls", lambda d: d["layer_totals"]["logical"].update(calls=29)),
                     ("logical errors", lambda d: d["layer_totals"]["logical"].update(errors=1)),
-                    ("forwarding calls",
-                     lambda d: d["layer_totals"]["forwarding"].update(calls=1)),
                     ("missing totals", lambda d: d.pop("layer_totals")),
                 ):
                     with self.subTest(label=label):

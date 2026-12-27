@@ -394,11 +394,6 @@
   "functions": [],
   "lane": "metrics",
   "layer_totals": {
-    "forwarding": {
-      "calls": 0,
-      "errors": 0,
-      "in_flight": 0
-    },
     "logical": {
       "calls": 0,
       "errors": 0,

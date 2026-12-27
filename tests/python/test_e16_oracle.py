@@ -80,7 +80,7 @@ def row(identity, offset, calls, *, in_flight=0, ordinal=0, module="same", names
             "ordinals": [] if ordinal is None else [{"table_file_offset": 0, "ordinal": ordinal}],
             "module": owner, "module_ambiguous": ambiguous,
             "module_unresolved": owner is None and not ambiguous,
-            "forwarding_layer": False, "errors": 0, "pending_returns": 0,
+            "errors": 0, "pending_returns": 0,
             "latency_ns": None, "rv_counts": {}, "rv_names": {}}
 
 
@@ -699,7 +699,7 @@ for member in spec:
                      "target": {"object": identity, "file_offset": offset},
                      "ordinals": [{"table_file_offset": 0, "ordinal": 0}], "module": identity,
                      "module_ambiguous": False, "module_unresolved": False,
-                     "forwarding_layer": False, "errors": 0, "pending_returns": 0,
+                     "errors": 0, "pending_returns": 0,
                      "latency_ns": None, "rv_counts": {}, "rv_names": {}})
         modules.append(dict(identity, path=member["hint"], build_id=None))
     elif member["expect"] == "explicit-unsupported" and member["hinted"]:

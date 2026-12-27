@@ -759,7 +759,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -800,7 +799,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -841,7 +839,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -882,7 +879,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -923,7 +919,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -964,7 +959,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1005,7 +999,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1046,7 +1039,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1087,7 +1079,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1128,7 +1119,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1169,7 +1159,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1210,7 +1199,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1251,7 +1239,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1292,7 +1279,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1333,7 +1319,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1374,7 +1359,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1415,7 +1399,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1456,7 +1439,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1497,7 +1479,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1538,7 +1519,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1579,7 +1559,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1620,7 +1599,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1661,7 +1639,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1702,7 +1679,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1743,7 +1719,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1784,7 +1759,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1825,7 +1799,6 @@
       "aliased": false,
       "calls": 500,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1870,7 +1843,6 @@
       "aliased": false,
       "calls": 500,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1915,7 +1887,6 @@
       "aliased": false,
       "calls": 500,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -1960,7 +1931,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2001,7 +1971,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2042,7 +2011,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2083,7 +2051,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2124,7 +2091,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2165,7 +2131,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2206,7 +2171,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2247,7 +2211,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2288,7 +2251,6 @@
       "aliased": false,
       "calls": 500,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2333,7 +2295,6 @@
       "aliased": false,
       "calls": 500,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2378,7 +2339,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2419,7 +2379,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2460,7 +2419,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2501,7 +2459,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2542,7 +2499,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2583,7 +2539,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2624,7 +2579,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2665,7 +2619,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2706,7 +2659,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2747,7 +2699,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2788,7 +2739,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2829,7 +2779,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2870,7 +2819,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2911,7 +2859,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2952,7 +2899,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -2993,7 +2939,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3034,7 +2979,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3075,7 +3019,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3116,7 +3059,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3157,7 +3099,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3198,7 +3139,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3239,7 +3179,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3280,7 +3219,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3321,7 +3259,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3362,7 +3299,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3403,7 +3339,6 @@
       "aliased": false,
       "calls": 500,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3448,7 +3383,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3489,7 +3423,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3530,7 +3463,6 @@
       "aliased": false,
       "calls": 0,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": null,
       "module": {
@@ -3570,11 +3502,6 @@
   ],
   "lane": "metrics",
   "layer_totals": {
-    "forwarding": {
-      "calls": 0,
-      "errors": 0,
-      "in_flight": 0
-    },
     "logical": {
       "calls": 3000,
       "errors": 0,

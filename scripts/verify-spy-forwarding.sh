@@ -41,10 +41,7 @@ doc = json.load(open(sys.argv[1]))
 want = sys.argv[2]
 lt = doc.get("layer_totals", {})
 logical = lt.get("logical", {}).get("calls", -1)
-forwarding = lt.get("forwarding", {}).get("calls", -1)
 rows = doc.get("functions", [])
-assert forwarding == 0, f"nothing is set aside: {lt}"
-assert not any(r.get("forwarding_layer") for r in rows), "a marked row"
 total = sum(r.get("calls", 0) for r in rows)
 assert logical == total, f"logical {logical} != rows {total}"
 if want == "chain":
@@ -55,7 +52,7 @@ elif want == "baseline":
     assert logical > 0, f"the direct run counted nothing: {lt}"
 else:
     raise AssertionError("unknown oracle want: " + want)
-print(f"oracle {want} ok: logical={logical} forwarding={forwarding}")
+print(f"oracle {want} ok: logical={logical}")
 '
 
 if [ "$MODE" = self ]; then
@@ -66,15 +63,14 @@ if [ "$MODE" = self ]; then
     trap 'rm -rf "$tmp"' EXIT
     cat >"$tmp/chain.json" <<'JSON'
 {"schema": "p11scope/observed-profile/v3",
- "layer_totals": {"logical": {"calls": 18}, "forwarding": {"calls": 0},
-                  "made_by_recorded": false},
- "functions": [{"names": ["C_Sign"], "calls": 9, "forwarding_layer": false},
-               {"names": ["C_Sign"], "calls": 9, "forwarding_layer": false}]}
+ "layer_totals": {"logical": {"calls": 18}, "made_by_recorded": false},
+ "functions": [{"names": ["C_Sign"], "calls": 9},
+               {"names": ["C_Sign"], "calls": 9}]}
 JSON
     cat >"$tmp/plain.json" <<'JSON'
 {"schema": "p11scope/observed-profile/v3",
- "layer_totals": {"logical": {"calls": 9}, "forwarding": {"calls": 0}},
- "functions": [{"names": ["C_Sign"], "calls": 9, "forwarding_layer": false}]}
+ "layer_totals": {"logical": {"calls": 9}},
+ "functions": [{"names": ["C_Sign"], "calls": 9}]}
 JSON
     python3 -I -c "$ORACLE" "$tmp/chain.json" chain 9
     python3 -I -c "$ORACLE" "$tmp/plain.json" baseline

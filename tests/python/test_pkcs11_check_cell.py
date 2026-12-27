@@ -131,11 +131,10 @@ def pinned_evidence(mode, leg):
     }
 
 
-def function_row(names, calls, rv_counts, in_flight=0, aliased=False,
-                   forwarding_layer=False):
+def function_row(names, calls, rv_counts, in_flight=0, aliased=False):
     return {"names": list(names), "calls": calls,
             "rv_counts": dict(rv_counts), "in_flight": in_flight,
-            "aliased": aliased, "forwarding_layer": forwarding_layer}
+            "aliased": aliased}
 
 
 def counter_fn(calls, by_rv):
@@ -2532,53 +2531,6 @@ class CounterEqualityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 self.check(tmp, counters, rows)
-
-    def test_forwarding_rows_are_skipped(self):
-        # Schema: consumers that sum calls across rows skip
-        # forwarding_layer rows to count logical calls once. The
-        # forwarding row's 99 calls must not enter per-function
-        # evidence (summing them would mismatch AND could compensate
-        # a real provider undercount).
-        counters = call_counters_doc(
-            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
-        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
-                function_row(["C_A"], 99, {self.RV0: 99},
-                             forwarding_layer=True)]
-        with tempfile.TemporaryDirectory() as tmp:
-            ok, detail = self.check(tmp, counters, rows)
-        self.assertTrue(ok, detail)
-
-    def test_forwarding_malformed_counts_refuse(self):
-        # Skipped rows are still validated first: malformed counts
-        # refuse instead of vanishing silently.
-        counters = call_counters_doc(
-            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
-        rows = [function_row(["C_A"], 5, {self.RV0: 5}),
-                function_row(["C_A"], "5", {self.RV0: 5},
-                             forwarding_layer=True)]
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ValueError):
-                self.check(tmp, counters, rows)
-
-    def test_multiname_forwarding_row_is_skipped_not_ambiguous(self):
-        # Precedence (controller ruling, fix3 brief item 2):
-        # forwarding-layer rows stay skipped for exact equality (they
-        # forward to the target that is counted), even when aliased;
-        # aliased fail-closed applies to provider rows. Both
-        # alias-shape arms (multi-name unflagged, explicit flag) take
-        # the skip: PASS with no ambiguity marker.
-        counters = call_counters_doc(
-            {self.MOD: {"test": {"C_A": (5, {0: 5})}}})
-        for flagged in (False, True):
-            with self.subTest(flagged=flagged):
-                rows = [function_row(["C_A"], 5, {self.RV0: 5}),
-                        function_row(["C_A", "C_B"], 7, {self.RV0: 7},
-                                     aliased=flagged,
-                                     forwarding_layer=True)]
-                with tempfile.TemporaryDirectory() as tmp:
-                    ok, detail = self.check(tmp, counters, rows)
-                self.assertTrue(ok, detail)
-                self.assertNotIn("aliased-counter-ambiguous", detail)
 
     def test_retirement_duplicate_rows_sum(self):
         # One target attached twice gets two same-name cells counting

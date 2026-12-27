@@ -216,7 +216,7 @@ def judge_certutil(report, listing, softokn_path):
                 return False, "duplicate active provider/name route"
             active.add(key)
         if (row["names"] == ["C_FindObjects"] and not row["aliased"]
-                and not row["forwarding_layer"] and module == owner
+                and module == owner
                 and row.get("module_unresolved") is False and row.get("module_ambiguous") is False):
             observed_find = True
     if not observed_find:

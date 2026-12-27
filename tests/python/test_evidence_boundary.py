@@ -20,7 +20,7 @@ open. This suite proves, fast and without the sweep:
   directions against the committed schema);
 - a committed refusal corpus (every pre-fix5 refusal stays refused,
   through the entry and both real lanes);
-- the three forms (v3, retained-historical, terminal-trace) route and
+- the two forms (v3, terminal-trace) route and
   refuse correctly, and cross-form documents fail;
 - every committed real capture passes, and per-field mutations fail
   (real-producer compatibility, the killing test for over-strictness
@@ -84,12 +84,6 @@ def profile_doc():
 def metrics_doc():
     return CHECKER.document_fixture(
         CHECKER.evidence_fixture({}), schema=CHECKER.METRICS_SCHEMA,
-        mode="metrics", privacy="aggregate-only")
-
-
-def historical_doc():
-    return CHECKER.document_fixture(
-        CHECKER.evidence_fixture({}), schema=CHECKER.HISTORICAL_METRICS_SCHEMA,
         mode="metrics", privacy="aggregate-only")
 
 
@@ -371,7 +365,7 @@ def _fallback_with(**overrides):
 
 def _layer_with(**overrides):
     totals = {"logical": {"calls": 4, "errors": 0, "in_flight": 0},
-              "forwarding": {"calls": 0, "errors": 0, "in_flight": 0}}
+              "made_by_recorded": False}
     totals.update(overrides)
     document = profile_doc()
     document["layer_totals"] = totals
@@ -404,7 +398,7 @@ def _count_internal_document(internal=_INTERNAL_TOTAL_DEFAULT,
     row_calls = document["functions"][0]["calls"]
     document["layer_totals"] = {
         "logical": {"calls": row_calls, "errors": 0, "in_flight": 0},
-        "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+        "made_by_recorded": False,
         "internal": internal,
     }
     return document
@@ -516,10 +510,6 @@ OVERLAY_NEGATIVES = [
      lambda: _row_with(module_unresolved=[])),
     ("function_row", "unresolved-missing",
      lambda: _row_missing("module_unresolved")),
-    ("function_row", "forwarding-mistyped",
-     lambda: _row_with(forwarding_layer=1)),
-    ("function_row", "forwarding-missing",
-     lambda: _row_missing("forwarding_layer")),
     ("function_row", "calls-str",
      lambda: _row_with(calls="1")),
     ("function_row", "calls-bool",
@@ -747,8 +737,6 @@ OVERLAY_NEGATIVES = [
     ("layer_totals", "missing-logical",
      lambda: (lambda d: (d["layer_totals"].pop(
          "logical"), d)[1])(_layer_with())),
-    ("layer_totals", "forwarding-str",
-     lambda: _layer_with(forwarding="x")),
     ("layer_totals", "extra-key",
      lambda: _layer_with(note="x")),
     ("layer_totals", "totals-null",
@@ -845,7 +833,7 @@ OVERLAY_MUTANTS = (
 NON_FLIP_NEGATIVES = {
     "function_row": {"aliased-missing", "module-missing",
                      "ambiguous-missing", "unresolved-missing",
-                     "calls-missing", "names-missing",
+                     "calls-missing", "names-missing", "rv-names-missing",
                      "target-missing", "ordinals-missing",
                      "target-extra-key", "target-object-empty",
                      "target-object-extra-key",
@@ -937,7 +925,7 @@ class OverlayTests(unittest.TestCase):
         # the table and the labels are reviewed together.
         stems = {
             "function_row": {"aliased", "module", "ambiguous",
-                             "unresolved", "forwarding", "calls", "errors",
+                             "unresolved", "calls", "errors",
                              "pending", "in-flight", "latency", "rv-counts",
                              "rv-names", "names", "target", "ordinals",
                              "row-extra-key"},
@@ -954,7 +942,7 @@ class OverlayTests(unittest.TestCase):
             "trace": {"final-drain", "privacy-mode", "capture-aborted",
                       "counters", "truncated"},
             "manifest_replacement": {"replacement"},
-            "layer_totals": {"calls", "logical", "forwarding",
+            "layer_totals": {"calls", "logical",
                              "internal", "extra-key"},
             "uretprobe_override": {"flag", "reason", "extra-key"},
         }
@@ -1081,10 +1069,10 @@ class OverlayTests(unittest.TestCase):
 class InternalCountBoundaryTests(unittest.TestCase):
     def test_internal_fragment_is_optional_closed_and_u64(self):
         fragment = CHECKER._LAYER_TOTALS_FRAGMENT
-        self.assertEqual(fragment["required"], ["logical", "forwarding"])
+        self.assertEqual(fragment["required"], ["logical", "made_by_recorded"])
         self.assertEqual(
             set(fragment["properties"]),
-            {"logical", "forwarding", "made_by_recorded", "internal"})
+            {"logical", "made_by_recorded", "internal"})
         # Who made each call is not recorded: only that can be said.
         self.assertEqual(
             fragment["properties"]["made_by_recorded"], {"const": False})
@@ -1690,30 +1678,14 @@ class FormTests(unittest.TestCase):
         CHECKER.require_typed_entry(profile_doc())
         CHECKER.require_typed_entry(metrics_doc())
 
-    def test_historical_form_positive(self):
-        CHECKER.require_typed_entry(historical_doc())
-
     def test_terminal_form_positive(self):
         CHECKER.require_typed_entry(terminal_evidence())
 
-    def test_historical_drops_match_the_retained_shape(self):
-        # The boundary's historical required set is the product
-        # required set minus the drops the twin
-        # exact_evidence_keys(historical=True) permits absent: a
-        # retained document missing a retained key is refused, and a
-        # dropped key mistyped is still refused (types stay enforced).
-        missing = historical_doc()
-        del missing["evidence"]["slots"]
+    def test_the_older_metrics_form_is_refused(self):
+        older = metrics_doc()
+        older["schema"] = "p11scope/observed-profile/v2-metrics"
         with self.assertRaisesRegex(AssertionError, "evidence-boundary: "):
-            CHECKER.require_typed_entry(missing)
-        mistyped = historical_doc()
-        mistyped["evidence"]["scheduling"] = "x"
-        with self.assertRaisesRegex(AssertionError, "evidence-boundary: "):
-            CHECKER.require_typed_entry(mistyped)
-        untagged = historical_doc()
-        untagged["schema"] = CHECKER.METRICS_SCHEMA
-        with self.assertRaisesRegex(AssertionError, "evidence-boundary: "):
-            CHECKER.require_typed_entry(untagged)
+            CHECKER.require_typed_entry(older)
 
     def test_live_documents_refuse_terminal_only_keys(self):
         for key in ("caller_reasons_overflow", "final_drain",
@@ -1872,14 +1844,6 @@ class FormTests(unittest.TestCase):
         # Terminal evidence is not a v3 document (no header).
         with self.assertRaisesRegex(AssertionError, "evidence-boundary: "):
             CHECKER.require_v3_document(terminal_evidence())
-        # A retained document is not a v3 document (predated keys).
-        with self.assertRaisesRegex(AssertionError, "evidence-boundary: "):
-            CHECKER.require_v3_document(historical_doc())
-        # A v3 document is not a retained document (v3-only keys ride
-        # the schema the historical tag refuses... or the tag itself).
-        with self.assertRaisesRegex(AssertionError, "evidence-boundary: "):
-            CHECKER.require_historical_document(profile_doc())
-
     def test_malformed_tops_die_in_the_terminal_form(self):
         for bad in ([1, 2], {"functions": []}, {"schema": "x"},
                     {"evidence": {}}, None, 42, "x"):
@@ -2144,7 +2108,7 @@ STRUCTURALLY_COVERED = (
 
 # Ceiling rows whose producer surface is deliberately absent from the
 # machine schema. docs/schema/observed-profile-v3.md states that even
-# logical/forwarding layer_totals are prose-only there; the closed
+# the logical layer_totals are prose-only there; the closed
 # layer-totals overlay is their structural authority. These rows are
 # exact and complete: another unresolved table path fails the inventory.
 OVERLAY_ONLY_CEILING_PATHS = (
@@ -2360,7 +2324,6 @@ class RefusalCorpusTests(unittest.TestCase):
 ENTRY_BASES = {
     "exact_profile_v3_selection": ("profile", ()),
     "exact_metrics_schema": ("metrics", ()),
-    "exact_historical_metrics_schema": ("historical", ()),
     "exact_module_ownership": ("profile-row", ()),
     "exact_active_to_empty": ("profile", ()),
     "exact_capture_modules": ("profile", ()),
@@ -2375,7 +2338,6 @@ ENTRY_BASES = {
 LEAF_ENTRIES = (
     "exact_profile_v3_selection",
     "exact_metrics_schema",
-    "exact_historical_metrics_schema",
     "exact_module_ownership",
 )
 
@@ -2398,8 +2360,6 @@ def entry_base_document(kind):
         return profile_with_row(module=dict(IDENTITY))
     if kind == "metrics":
         return metrics_doc()
-    if kind == "historical":
-        return historical_doc()
     raise AssertionError(f"unknown entry kind: {kind}")
 
 
@@ -2477,9 +2437,7 @@ def leaf_flip_document(name):
     """Boundary-invalid but downstream-accepting per leaf entry."""
     if name == "exact_module_ownership":
         return profile_with_row(module={})
-    if name == "exact_historical_metrics_schema":
-        document = historical_doc()
-    elif name == "exact_metrics_schema":
+    if name == "exact_metrics_schema":
         document = metrics_doc()
     else:
         document = profile_doc()
@@ -2493,7 +2451,7 @@ class WiringTests(unittest.TestCase):
         cls.tree = checker_tree()
 
     def test_every_entry_calls_the_boundary_first(self):
-        self.assertEqual(len(ENTRY_BASES), 12)
+        self.assertEqual(len(ENTRY_BASES), 11)
         for name in ENTRY_BASES:
             with self.subTest(entry=name):
                 statement = first_call_statement(
@@ -2546,7 +2504,7 @@ class WiringTests(unittest.TestCase):
         # construction; the outer call still fires first (proved by
         # the refusal pins above) and guards the entry's own
         # pre-reads. Verified here on every nested entry.
-        self.assertEqual(len(LEAF_ENTRIES) + len(NESTED_ENTRIES), 12)
+        self.assertEqual(len(LEAF_ENTRIES) + len(NESTED_ENTRIES), 11)
         module = load_checker("check_capture_evidence_nested")
         for name in NESTED_ENTRIES:
             with self.subTest(entry=name):
@@ -2571,7 +2529,6 @@ class WiringTests(unittest.TestCase):
     def test_neutering_the_boundary_breaks_the_self_test(self):
         module = load_checker("check_capture_evidence_neutered")
         module.require_v3_document = lambda document: None
-        module.require_historical_document = lambda document: None
         module.require_terminal_evidence = lambda document: None
         with self.assertRaises(Exception):
             module.self_test()
@@ -2627,10 +2584,6 @@ class MutationTests(unittest.TestCase):
                 lambda: (lambda d: (d["evidence"].update(
                     zz_unknown=1), d)[1])(profile_doc()),
             ],
-            "require_historical_document": [
-                lambda: (lambda d: (d["evidence"].pop("slots"),
-                                    d)[1])(historical_doc()),
-            ],
             "require_terminal_evidence": [
                 lambda: (lambda e: (e.pop("slots"), e)[1])(
                     terminal_evidence()),
@@ -2665,14 +2618,6 @@ class MutationTests(unittest.TestCase):
                 module.require_typed_entry(terminal_evidence())
         finally:
             module.require_terminal_evidence = real_terminal
-        real_historical = module.require_historical_document
-        module.require_historical_document = module.require_v3_document
-        try:
-            with self.assertRaisesRegex(AssertionError,
-                                        "evidence-boundary: "):
-                module.require_typed_entry(historical_doc())
-        finally:
-            module.require_historical_document = real_historical
 
 class PinTests(unittest.TestCase):
     def test_mutation_tests_assert_through_the_entry_point(self):

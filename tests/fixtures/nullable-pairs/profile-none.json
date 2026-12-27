@@ -403,7 +403,6 @@
       "aliased": false,
       "calls": 1,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": {
         "approximate": true,
@@ -432,7 +431,6 @@
       "aliased": false,
       "calls": 1,
       "errors": 0,
-      "forwarding_layer": false,
       "in_flight": 0,
       "latency_ns": {
         "approximate": true,
@@ -467,11 +465,6 @@
   ],
   "lane": "profile",
   "layer_totals": {
-    "forwarding": {
-      "calls": 0,
-      "errors": 0,
-      "in_flight": 0
-    },
     "logical": {
       "calls": 2,
       "errors": 0,

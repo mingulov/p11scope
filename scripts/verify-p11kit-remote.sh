@@ -120,19 +120,15 @@ def doc_template(doc, name_part):
 
 def doc_layers(doc):
     layers = doc.get("layer_totals", {})
-    logical = layers.get("logical", {}).get("calls", 0)
-    forwarding = layers.get("forwarding", {}).get("calls", 0)
-    return logical, forwarding
+    return layers.get("logical", {}).get("calls", 0)
 
 
 def check_remote_layers(doc, total):
     # The remote client is the only observation point, so its calls
-    # stay logical: the logical split must equal the client total
-    # with nothing split out.
-    logical, forwarding = doc_layers(doc)
-    require(logical == total and forwarding == 0,
-            "remote layer split %r/%r != client total %d"
-            % (logical, forwarding, total))
+    # stay logical: the logical total must equal the client total.
+    logical = doc_layers(doc)
+    require(logical == total,
+            "remote layer total %r != client total %d" % (logical, total))
 
 
 def self_test():
@@ -160,9 +156,9 @@ def self_test():
     require(doc_template(doc, "libnope.so") is None, "template miss")
     layered = dict(
         doc,
-        layer_totals={"logical": {"calls": 43}, "forwarding": {"calls": 0}},
+        layer_totals={"logical": {"calls": 43}},
     )
-    require(doc_layers(layered) == (43, 0), "layer parse")
+    require(doc_layers(layered) == 43, "layer parse")
     check_remote_layers(layered, 43)
     # The oracle relation: remote is direct minus exactly one singleton.
     direct = [1, 1, 2, 3, 39]
@@ -323,7 +319,7 @@ def main(binary, work, keep):
         print("remote is direct minus C_GetFunctionList: the client entry point "
               "is served from its own code, never a closure slot")
         check_remote_layers(remote_doc, remote_total)
-        print("remote layer split: logical %d == client total, forwarding 0"
+        print("remote layer total: logical %d == client total"
               % remote_total)
 
         # Twin 1: provider + closure array together. The closure shape is

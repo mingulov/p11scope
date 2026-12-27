@@ -471,13 +471,6 @@ fn profile_fn_totals_scoped(
         .cloned()
         .unwrap_or_default();
     for row in rows {
-        if row
-            .get("forwarding_layer")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-        {
-            continue;
-        }
         let module = row
             .get("module")
             .cloned()

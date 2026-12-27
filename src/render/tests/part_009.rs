@@ -69,17 +69,9 @@ fn assert_total_is_the_sum(rows: &[SlotReport], ev: &Evidence, several: bool) {
         assert_eq!(totals["logical"]["calls"], calls, "{totals}");
         assert_eq!(totals["logical"]["errors"], errors, "{totals}");
         assert_eq!(totals["logical"]["in_flight"], open, "{totals}");
-        assert_eq!(
-            totals["forwarding"],
-            serde_json::json!({"calls": 0, "errors": 0, "in_flight": 0})
-        );
         assert_eq!(totals["made_by_recorded"], false);
         let functions = document["functions"].as_array().unwrap();
         assert_eq!(functions.len(), rows.len());
-        assert!(
-            functions.iter().all(|row| row["forwarding_layer"] == false),
-            "{document}"
-        );
     }
 }
 

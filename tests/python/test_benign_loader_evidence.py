@@ -72,11 +72,11 @@ class BenignLoaderEvidenceTests(unittest.TestCase):
             )
         )
 
-    def test_missing_key_defaults_to_zero(self):
+    def test_missing_benign_hits_is_refused(self):
         aggregate = loader(hits=1, unproven=1, strategies_hit=1)
         self.assertNotIn("benign_hits", aggregate)
-        MOD["exact_loader_discovery"]({"loader_discovery": aggregate})
-        self.assertFalse(MOD["loader_discovery_complete"](aggregate))
+        with self.assertRaisesRegex(AssertionError, "key set"):
+            MOD["exact_loader_discovery"]({"loader_discovery": aggregate})
 
     def test_invariant_refuses_benign_above_hits(self):
         with self.assertRaisesRegex(AssertionError, "above"):

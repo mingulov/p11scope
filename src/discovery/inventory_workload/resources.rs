@@ -6,10 +6,6 @@
 
 use super::*;
 
-pub(super) fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 /// Live file-descriptor census of this process (`/proc/self/fd`).
 /// Failure-injection tests assert a zero (or exactly accounted) delta
 /// across the injection.

@@ -21,6 +21,13 @@ use std::time::Duration;
 
 /// How every view calls a program whose executable is not known.
 pub(crate) const UNKNOWN_EXECUTABLE: &str = "Unknown executable";
+
+/// The file name of a path: its last non-empty part, else the whole text.
+pub(crate) fn path_basename(path: &str) -> &str {
+    path.rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+}
 mod causes;
 mod counted;
 mod discovery;

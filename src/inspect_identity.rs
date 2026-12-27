@@ -173,10 +173,7 @@ pub(crate) fn application_label(result: &InspectApplicationResult, pid: u32) -> 
     if let InspectApplicationResult::Observed(application) = result
         && let Some(path) = application.exe.path.as_deref()
     {
-        let basename = std::path::Path::new(path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(path);
+        let basename = crate::render::path_basename(path);
         return format!("{} (PID {pid})", crate::render::escape_controls(basename));
     }
     format!("{} (PID {pid})", crate::render::UNKNOWN_EXECUTABLE)

@@ -213,7 +213,7 @@ fn owned_failed_init_with_present_mechanism_prints_its_name() {
     ev.capture = capture::MECHANISM_VALUE;
     ev.shape = shape::NONE;
     ev.rv = 0x07; // CKR_ARGUMENTS_BAD
-    let line = format_line_with_owned(&ev, 0, "C_EncryptInit", None, "/owned/cmd");
+    let line = format_line_at_path(&ev, 0, "C_EncryptInit", None, Some("/owned/cmd"));
     assert_eq!(
         line,
         "00:00:00.000000 \"cmd\" (PID 12345, TID 12401) exe=\"/owned/cmd\" C_EncryptInit \

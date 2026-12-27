@@ -398,14 +398,7 @@ pub(super) fn provider_cell(row: &SlotReport, modules: &[DiscoveredModule]) -> S
         modules
             .iter()
             .find(|module| module.id == id)
-            .map(|module| {
-                module
-                    .path
-                    .rsplit('/')
-                    .find(|part| !part.is_empty())
-                    .unwrap_or(&module.path)
-                    .to_string()
-            })
+            .map(|module| path_basename(&module.path).to_string())
             .unwrap_or_else(|| "unknown".to_string())
     } else {
         "unknown".to_string()
@@ -610,7 +603,7 @@ enum ProviderReads {
 fn short_provider_list(told: &[(ProviderReads, &DiscoveredModule)], kind: ProviderReads) -> String {
     const SHOWN: usize = 3;
     fn file(module: &DiscoveredModule) -> &str {
-        module.path.rsplit('/').next().unwrap_or(&module.path)
+        path_basename(&module.path)
     }
     let mut names: Vec<String> = Vec::new();
     for (_, module) in told.iter().filter(|(of, _)| *of == kind) {

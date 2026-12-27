@@ -230,7 +230,7 @@ pub(in crate::render) fn folded_closure_line(
 /// "provider files" instead of naming a wrong family.
 pub(in crate::render) fn shared_library_stem(names: &[&str]) -> Option<String> {
     let mut stems = names.iter().map(|name| {
-        let base = name.rsplit('/').next().unwrap_or(name);
+        let base = path_basename(name);
         let base = base.strip_prefix("lib").unwrap_or(base);
         base.split(".so").next().unwrap_or("").to_string()
     });

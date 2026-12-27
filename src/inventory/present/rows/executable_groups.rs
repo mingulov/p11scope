@@ -149,21 +149,14 @@ pub(in crate::inventory_present) fn render_ranked_exe_groups(
     let mut basenames: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for group in &groups {
         if let Some(path) = group.path {
-            let basename = path
-                .rsplit('/')
-                .find(|part| !part.is_empty())
-                .unwrap_or(path);
-            *basenames.entry(basename).or_default() += 1;
+            *basenames.entry(path_basename(path)).or_default() += 1;
         }
     }
     let mut parts = Vec::new();
     for group in groups.iter().take(5) {
         let name = match group.path {
             Some(path) => {
-                let basename = path
-                    .rsplit('/')
-                    .find(|part| !part.is_empty())
-                    .unwrap_or(path);
+                let basename = path_basename(path);
                 let display = if basenames.get(basename).is_some_and(|count| *count > 1) {
                     path
                 } else {

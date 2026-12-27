@@ -33,8 +33,8 @@ use crate::discovery::caller_registry::{
 };
 use crate::discovery::engine::inventory_coordinator::semantics::InventoryReloadDisclosure;
 use crate::discovery::engine::inventory_coordinator::{InventoryCoordinator, PrearmReportRow};
-use crate::render::UNKNOWN_EXECUTABLE;
 use crate::render::escape_controls;
+use crate::render::{UNKNOWN_EXECUTABLE, path_basename};
 use crate::semantics_edge::resources::SemanticResourceSnapshot;
 use crate::semantics_edge::{EdgeEvidence, EdgeSemantics, S1Occupancy};
 use std::collections::BTreeMap;

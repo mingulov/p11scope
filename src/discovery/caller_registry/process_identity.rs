@@ -105,7 +105,7 @@ pub(crate) trait ProcessSource {
     fn ancestor_exe(&self, pid: u32) -> Option<String> {
         self.exe_identity(pid)
             .and_then(|exe| exe.shown()?.path.clone())
-            .map(|path| exe_basename(&path))
+            .map(|path| crate::render::path_basename(&path).to_string())
     }
     /// Raw `/proc/<pid>/cgroup` text, or `None` when unreadable. The
     /// default knows no cgroup; production reads the file and scripted
@@ -295,12 +295,6 @@ pub(super) fn exe_identity_from_followed_metadata(
         mtime_nanos: metadata.mtime_nsec(),
         path: link.map(ExeIdentity::display_path),
     })
-}
-
-/// Last path segment of an exe link, verbatim (a ` (deleted)` marker
-/// survives as part of the name, as in presentation labels).
-pub(crate) fn exe_basename(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).to_string()
 }
 
 /// The gap for an ancestor whose stat line would not parse. Only a

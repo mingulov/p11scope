@@ -6,8 +6,8 @@ use super::model::{
     CallerEvidence, CallerRef, DiffReport, EdgeEvidence, EdgeRef, ModuleEvidence, ModuleRef,
     Presence, Side, SnapshotSummary,
 };
-use crate::render::UNKNOWN_EXECUTABLE;
 use crate::render::escape_controls;
+use crate::render::{UNKNOWN_EXECUTABLE, path_basename};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use unicode_width::UnicodeWidthChar as _;
@@ -428,12 +428,6 @@ fn presence(value: Presence) -> &'static str {
     }
 }
 
-fn basename(path: &str) -> &str {
-    path.rsplit('/')
-        .find(|name| !name.is_empty())
-        .unwrap_or(path)
-}
-
 pub(super) fn short_label(label: &str) -> String {
     let mut width = 0;
     let prefix: String = label
@@ -478,7 +472,7 @@ impl Human<'_> {
     }
 
     fn identity(&mut self, indent: usize, kind: &str, path: &str) -> io::Result<()> {
-        self.line(indent, &format!("{kind}: {}", basename(path)))?;
+        self.line(indent, &format!("{kind}: {}", path_basename(path)))?;
         self.line(indent + 2, "Recorded path:")?;
         self.line(indent + 4, path)
     }

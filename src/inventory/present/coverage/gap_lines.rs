@@ -192,9 +192,7 @@ pub(in crate::inventory_present) fn admitted_provider_file_names(
                 })
         })
         .flat_map(|module| module.paths.iter())
-        .filter_map(|path| path.rsplit('/').next())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
+        .map(|path| path_basename(path).to_string())
         .collect()
 }
 
@@ -203,7 +201,7 @@ pub(in crate::inventory_present) fn admitted_provider_file_names(
 /// copy carries. A subject with no path (a device/inode reading)
 /// yields itself and never matches a provider name.
 pub(in crate::inventory_present) fn replaced_subject_file_name(subject: &str) -> &str {
-    let base = subject.rsplit('/').next().unwrap_or(subject);
+    let base = path_basename(subject);
     scopekit_procfs::maps::deleted_name_str(base).unwrap_or(base)
 }
 

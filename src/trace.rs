@@ -166,50 +166,24 @@ pub(crate) fn format_line_with_executable(
     session: Option<u64>,
     executable: crate::trace_identity::TraceExecutableView<'_>,
 ) -> String {
-    let (pid, tid) = pid_tid(ev.pid_tgid);
-    let mut line = if let Some(path) = executable.path() {
-        let basename = path
-            .rsplit('/')
-            .find(|part| !part.is_empty())
-            .unwrap_or(path);
-        let basename = quote_executable(basename);
-        let path = quote_executable(path);
-        format!(
-            "{} {basename} (PID {pid}, TID {tid}) exe={path}",
-            fmt_wall_time(wall_ns)
-        )
-    } else {
-        format!(
-            "{} {} (PID {pid}, TID {tid})",
-            fmt_wall_time(wall_ns),
-            render::UNKNOWN_EXECUTABLE
-        )
-    };
-    push_line_tail(&mut line, ev, function, session);
-    line
+    format_line_at_path(ev, wall_ns, function, session, executable.path())
 }
 
-/// One trace line labeled with the owned run's command: the resolved
-/// spawn path p11scope executed itself, in the same quoted shape as a
-/// verified label. Used only when the identity proof has no path and
-/// the event is the child's own.
-fn format_line_with_owned(
+/// One trace line labeled with `path`: a verified one, or the resolved spawn
+/// path of the owned run's command when the identity proof has none and the
+/// event is the child's own.
+fn format_line_at_path(
     ev: &Event,
     wall_ns: u128,
     function: &str,
     session: Option<u64>,
-    path: &str,
+    path: Option<&str>,
 ) -> String {
     let (pid, tid) = pid_tid(ev.pid_tgid);
-    let basename = path
-        .rsplit('/')
-        .find(|part| !part.is_empty())
-        .unwrap_or(path);
     let mut line = format!(
-        "{} {} (PID {pid}, TID {tid}) exe={}",
+        "{} {}",
         fmt_wall_time(wall_ns),
-        quote_executable(basename),
-        quote_executable(path),
+        caller_label(&format!("PID {pid}, TID {tid}"), path)
     );
     push_line_tail(&mut line, ev, function, session);
     line
@@ -384,24 +358,17 @@ impl CallerReasons {
     }
 }
 
-/// A roll-up row's caller cell: the line's caller identity without
-/// the TID (threads group into their process), quoted exactly as the
-/// lines quote it — basename derivation, JSON quoting and control
-/// escaping all shared, never a second spelling.
-fn caller_cell(pid: u32, path: Option<&str>) -> String {
+/// Who made a call: the program's file name, `ids` (PID, and TID on a line)
+/// and the whole path, quoted and escaped the same way on the lines and in
+/// the roll-up.
+fn caller_label(ids: &str, path: Option<&str>) -> String {
     match path {
-        Some(path) => {
-            let basename = path
-                .rsplit('/')
-                .find(|part| !part.is_empty())
-                .unwrap_or(path);
-            format!(
-                "{} (PID {pid}) exe={}",
-                quote_executable(basename),
-                quote_executable(path)
-            )
-        }
-        None => format!("{} (PID {pid})", render::UNKNOWN_EXECUTABLE),
+        Some(path) => format!(
+            "{} ({ids}) exe={}",
+            quote_executable(render::path_basename(path)),
+            quote_executable(path)
+        ),
+        None => format!("{} ({ids})", render::UNKNOWN_EXECUTABLE),
     }
 }
 
@@ -533,7 +500,7 @@ fn caller_reason_lines(
             let cell = if caller.overflow {
                 OTHER_CALLERS_CELL.to_string()
             } else {
-                caller_cell(caller.pid, caller.path)
+                caller_label(&format!("PID {}", caller.pid), caller.path)
             };
             for row in &caller.rows {
                 let shown = if verbose {
@@ -840,7 +807,7 @@ impl Tracer {
         self.caller_reasons
             .note(pid, owned.as_deref(), &function, ev.rv);
         if let Some(path) = self.owned_label(ev) {
-            return format_line_with_owned(&raw, wall, &function, None, path);
+            return format_line_at_path(&raw, wall, &function, None, Some(path));
         }
         format_line(&raw, wall, &function, None)
     }
@@ -942,7 +909,7 @@ impl Tracer {
             && let Some(path) = self.owned_label(ev)
         {
             return (
-                format_line_with_owned(&rendered, wall_ns, &function, session, path),
+                format_line_at_path(&rendered, wall_ns, &function, session, Some(path)),
                 moved,
             );
         }

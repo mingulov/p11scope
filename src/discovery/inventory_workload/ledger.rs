@@ -330,19 +330,18 @@ pub fn assert_subset_ledger(
         pids.len(),
         "one incarnation per owned pid",
     );
-    let module_ids: HashSet<&str> = document["modules"]
-        .as_array()
-        .expect("modules array")
-        .iter()
-        .filter(|module| {
-            module["paths"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|path| sonames.contains(&basename(path.as_str().unwrap())))
-        })
-        .map(|module| module["id"].as_str().unwrap())
-        .collect();
+    let module_ids: HashSet<&str> =
+        document["modules"]
+            .as_array()
+            .expect("modules array")
+            .iter()
+            .filter(|module| {
+                module["paths"].as_array().unwrap().iter().any(|path| {
+                    sonames.contains(&crate::render::path_basename(path.as_str().unwrap()))
+                })
+            })
+            .map(|module| module["id"].as_str().unwrap())
+            .collect();
     assert_eq!(module_ids.len(), sonames.len(), "one module per owned .so");
     let owned: Vec<&serde_json::Value> = document["edges"]
         .as_array()

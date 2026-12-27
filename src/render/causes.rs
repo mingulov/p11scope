@@ -758,13 +758,7 @@ pub(super) fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
     let executable = entry
         .executable
         .as_deref()
-        .map(|path| {
-            std::path::Path::new(path).file_name().map_or_else(
-                || path.to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        })
-        .unwrap_or_else(|| UNKNOWN_EXECUTABLE.to_string());
+        .map_or(UNKNOWN_EXECUTABLE, path_basename);
     let calls = entry.calls.map_or_else(
         || "captured calls unknown".to_string(),
         |calls| format!("{calls} captured call{}", if calls == 1 { "" } else { "s" }),
@@ -777,7 +771,7 @@ pub(super) fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
     format!(
         "pid {} ({}): {calls}{unscanned}",
         entry.pid,
-        escape_controls(&executable)
+        escape_controls(executable)
     )
 }
 

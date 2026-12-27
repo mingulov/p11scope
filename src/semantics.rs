@@ -572,6 +572,8 @@ fn mechanism_capture(ev: &Event) -> MechanismCapture {
 pub struct State {
     policy: CapturePolicy,
     slots: Vec<Option<SlotMeta>>,
+    /// The plan `slots` were read from; `None` when it cannot be told.
+    followed: Option<crate::plan::PlanFence>,
     reduced_histories: BTreeSet<ProcessKey>,
     next_pseudonym: BTreeMap<ProcessKey, u64>,
     open: BTreeMap<(ProcessKey, SessionRef), SessionInfo>,

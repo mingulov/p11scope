@@ -307,12 +307,7 @@ fn drain_capture_terminal_steps<'state, C, T>(
     // stopping the terminal (owner ruling 2026-11-09: only discovery
     // stops; root/drain seal).
     let outcome = discovery(context, consumers, quiesced)?;
-    if outcome.plan_changed {
-        consumers.state.sync_plan(outcome.plan);
-        if let Some(tracer) = consumers.tracer.as_deref_mut() {
-            tracer.sync_plan(outcome.plan);
-        }
-    }
+    consumers.follow_plan(outcome.plan, outcome.plan_changed);
     let discovery_error = outcome.fatal;
     let (root_result, mut root_write_error) = root(context, consumers);
     let root_result = root_result

@@ -839,6 +839,8 @@ fn learned_staging_applies_without_a_discovery_batch() {
         "staging alone must not attach yet, or this twin proves nothing"
     );
     let mut session = ScriptedSession::with_records([], 0);
+    let mut calls = crate::semantics::State::new(engine.plan());
+    assert!(calls.follows(engine.plan()));
     engine.apply_learned_staging(&mut session);
     assert!(
         engine
@@ -848,6 +850,12 @@ fn learned_staging_applies_without_a_discovery_batch() {
             .any(|module| module.path.contains("seed-provider.so")),
         "the file-only apply joins the learned provider to the plan"
     );
+    assert!(
+        !calls.follows(engine.plan()),
+        "the reader of the calls sees that its plan is old"
+    );
+    calls.sync_plan(engine.plan());
+    assert!(calls.follows(engine.plan()));
     assert!(
         engine.discovery_shallow_idle(),
         "the apply discharges the shallow-idle latch"

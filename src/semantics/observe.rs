@@ -143,7 +143,13 @@ impl State {
                 cg.errors += 1;
             }
         }
-        let Some(meta) = meta else { return false };
+        let Some(meta) = meta else {
+            // The hook is newer than the plan this reducer follows: what the
+            // call used is not known, and that is said, not shown as nothing.
+            self.evidence.semantic_capture_failures =
+                self.evidence.semantic_capture_failures.saturating_add(1);
+            return false;
+        };
         if meta.semantics == p11scope_ebpf_common::SlotSemantics::COUNT_ONLY {
             return false;
         }

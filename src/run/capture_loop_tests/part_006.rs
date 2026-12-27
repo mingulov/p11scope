@@ -132,3 +132,57 @@ fn the_last_reading_says_that_calls_stand_behind_an_unfinished_record() {
         }
     }
 }
+
+/// A stopped child and a learned file attach their hooks before the discovery
+/// pass of the tick, which then reports no change. The first calls through
+/// those hooks are read by the new plan all the same.
+#[test]
+fn capture_tick_reads_calls_by_a_plan_that_an_earlier_step_changed() {
+    for trace_mode in [false, true] {
+        let empty = crate::plan::AttachPlan::from_slots(vec![]);
+        let mut state = semantics::State::new(&empty);
+        let mut tracker = tracker();
+        let mut tracer = trace::Tracer::new(&empty);
+        let mut malformed_records = 0;
+        let mut context = context(open_plan(), [open_event(11)]);
+        let mut scheduling = SchedulingAccumulator::default();
+        let mut consumers = CaptureConsumers {
+            state: &mut state,
+            tracker: &mut tracker,
+            tracer: trace_mode.then_some(&mut tracer),
+            malformed_records: &mut malformed_records,
+            scheduling: &mut scheduling,
+            stop_quiescence: Default::default(),
+        };
+        capture_tick_with(
+            &mut context,
+            &mut consumers,
+            |context: &mut TickContext, _| Ok((false, false, &context.plan)),
+            |_| Ok(None),
+            |context, consumers| {
+                drain_tick(context, consumers).map_err(ObserverFatal::lift_test)?;
+                Ok(None)
+            },
+            |_, _| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(state.sessions().opened, 1);
+        assert_eq!(state.semantic_evidence().semantic_capture_failures, 0);
+        if trace_mode {
+            let stdout = String::from_utf8_lossy(&context.stdout);
+            assert!(stdout.contains(" C_OpenSession "), "{stdout}");
+            assert!(stdout.contains("sess#"), "{stdout}");
+        }
+    }
+}
+
+/// A call through a hook that the followed plan does not have: what it used
+/// is not known, and the report counts it as lost.
+#[test]
+fn a_call_through_an_unknown_hook_counts_as_a_lost_detail() {
+    let mut state = semantics::State::new(&crate::plan::AttachPlan::from_slots(vec![]));
+    state.observe_process(semantics::ProcessKey::from_pid(100), &open_event(11));
+    assert_eq!(state.sessions().opened, 0);
+    assert_eq!(state.semantic_evidence().semantic_capture_failures, 1);
+}

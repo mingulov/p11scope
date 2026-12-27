@@ -85,6 +85,12 @@ versioned separately and are opaque, exact dispatch keys.
   and `repeats` in the JSON, instead of dropping the repeats.
 - A report sealed after `run` failed to start its command now names unread
   kernel evidence in `skipped` in a profile too, as a trace already did.
+- `run` with the default `--pause auto` shows the mechanisms and sessions of
+  child processes (`run -- sh -c 'program'`, browsers, scripts) again; their
+  calls were counted, but the report said that no mechanism was recorded. The
+  same gap is closed for a library that `profile --system` and `trace` see for
+  the first time during the capture. When details of calls are lost, the
+  report now says that the mechanisms are not known, with the number.
 - `inventory --provider-info`: the counts of lost or unmatched provider
   information stop at the largest number. A sum over the processors that did not
   fit wrapped around to a small one.

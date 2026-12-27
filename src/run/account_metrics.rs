@@ -681,6 +681,21 @@ pub(super) struct CaptureConsumers<'state> {
     pub(super) stop_quiescence: render::StopQuiescence,
 }
 
+impl CaptureConsumers<'_> {
+    /// Reads the calls from here on by `plan`. Several steps of a tick attach
+    /// hooks (a stopped child, a learned file, a discovery pass), so the plan
+    /// itself is asked, not only the step that ran last.
+    pub(super) fn follow_plan(&mut self, plan: &crate::plan::AttachPlan, changed: bool) {
+        if !changed && self.state.follows(plan) {
+            return;
+        }
+        self.state.sync_plan(plan);
+        if let Some(tracer) = self.tracer.as_deref_mut() {
+            tracer.sync_plan(plan);
+        }
+    }
+}
+
 pub(super) type ProfileTickContext<'tick, 'owned> = (
     &'tick mut Engine,
     &'tick mut Session,
@@ -755,12 +770,7 @@ pub(super) fn capture_tick_with<'state, C, T>(
 ) -> Result<CaptureTick<T>, ObserverFatal> {
     let paused = {
         let (plan_changed, paused, plan) = discovery(context, consumers)?;
-        if plan_changed {
-            consumers.state.sync_plan(plan);
-            if let Some(tracer) = consumers.tracer.as_deref_mut() {
-                tracer.sync_plan(plan);
-            }
-        }
+        consumers.follow_plan(plan, plan_changed);
         paused
     };
     if let Some(end) = end(context)? {

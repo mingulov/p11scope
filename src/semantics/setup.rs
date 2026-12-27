@@ -43,6 +43,7 @@ impl State {
             policy,
             events_domain: None,
             slots: slot_metadata(plan),
+            followed: crate::plan::PlanFence::snapshot(plan).ok(),
             reduced_histories: BTreeSet::new(),
             next_pseudonym: BTreeMap::new(),
             open: BTreeMap::new(),
@@ -73,15 +74,23 @@ impl State {
         }
     }
 
-    /// Replaces the plan snapshot used for future events. A descriptor or
-    /// ownership change invalidates any semantic state that the old slot may
-    /// have produced, so it is purged before this method returns.
     /// Whether the last plan sync described this slot.
     #[cfg(test)]
     pub(crate) fn knows_slot(&self, index: usize) -> bool {
         self.slots.get(index).is_some_and(Option::is_some)
     }
 
+    /// Whether events are read by `plan` as it is now. The answer comes from
+    /// the plan itself, so no step that changes it can forget to say so.
+    pub(crate) fn follows(&self, plan: &AttachPlan) -> bool {
+        self.followed
+            .as_ref()
+            .is_some_and(|fence| fence.check(plan).is_ok())
+    }
+
+    /// Replaces the plan snapshot used for future events. A descriptor or
+    /// ownership change invalidates any semantic state that the old slot may
+    /// have produced, so it is purged before this method returns.
     pub fn sync_plan(&mut self, plan: &AttachPlan) {
         let slots = slot_metadata(plan);
         let mut affected = BTreeSet::new();
@@ -119,6 +128,7 @@ impl State {
             );
         }
         self.slots = slots;
+        self.followed = crate::plan::PlanFence::snapshot(plan).ok();
         self.purge_modules(&affected);
     }
 

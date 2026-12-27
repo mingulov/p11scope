@@ -3532,7 +3532,8 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False):
     if "unmatched_modules" in evidence:
         wanted.add("unmatched_modules")
         exact_unmatched_modules(evidence["unmatched_modules"])
-    if not terminal and "legacy_collection" in evidence:
+    # A trace's last record names the unread counters as `profile` does.
+    if "legacy_collection" in evidence:
         wanted.add("legacy_collection")
         exact_legacy_collection(evidence["legacy_collection"])
     # Host-sized Detailed ceiling disclosure (schema v3 `slot_sizing`):

@@ -494,6 +494,48 @@ class SchemaOracleAgreement(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "legacy_collection[ .:]"):
                     CHECKER["exact_metrics_schema"](document)
 
+    def legacy_trace_record(self, legacy):
+        """The last record of a trace whose counters were partly unread."""
+        record = CHECKER["document_fixture"](
+            CHECKER["evidence_fixture"]({}))["evidence"]
+        record.update(
+            privacy_mode="allowlisted", capture_aborted=None,
+            final_drain=False, counters_available=True,
+            trace_truncated=False, legacy_collection=legacy,
+            completeness="PARTIAL", verdict_detail="concrete_gap",
+        )
+        observation = record["gap_classes"]["observation"]
+        observation["status"] = "lossy"
+        observation["causes"].append("legacy_collection")
+        return record
+
+    def test_legacy_collection_in_a_trace_record(self):
+        legacy = {"unread_stats": 0, "rv_failed": False, "unread_internal": 0,
+                  "unknown_evidence": ["nest_untracked"]}
+        record = self.legacy_trace_record(legacy)
+        CHECKER["exact_profile_v3_selection"](record, terminal=True)
+        unflagged = copy.deepcopy(record)
+        unflagged["gap_classes"]["observation"]["causes"].remove(
+            "legacy_collection")
+        with self.assertRaises(AssertionError):
+            CHECKER["exact_profile_v3_selection"](unflagged, terminal=True)
+
+    def test_malformed_legacy_collection_in_a_trace_record_rejected(self):
+        for legacy in (
+            {"unread_stats": 0, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": []},
+            {"unread_stats": 0, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": ["no_such_cell"]},
+            {"unread_stats": 1, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": [], "extra": 0},
+            {"unread_stats": 1, "rv_failed": False},
+            None,
+        ):
+            with self.subTest(legacy=legacy):
+                with self.assertRaisesRegex(AssertionError, "legacy_collection[ .:]"):
+                    CHECKER["exact_profile_v3_selection"](
+                        self.legacy_trace_record(legacy), terminal=True)
+
     def test_legacy_collection_schema_matches_oracle_shape(self):
         evidence = evidence_schema()
         legacy = copy.deepcopy(evidence["properties"]["legacy_collection"])

@@ -16,14 +16,11 @@ use kernel_control::{notice_kernel_control, root_cell};
 
 // Staged private collector; Session acquisition and admission charging follow
 // separately. Existing readers and their public report layout stay unchanged.
-#[cfg_attr(not(test), allow(dead_code))]
 mod counter_collector;
 
 // Private, unselected native reader; runtime admission/activation is separate.
-#[cfg_attr(not(test), allow(dead_code))]
 mod counter_reader;
 
-#[cfg_attr(not(test), allow(dead_code))]
 mod counter_projection;
 
 pub(crate) mod selected_detail;

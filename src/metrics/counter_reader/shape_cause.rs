@@ -51,6 +51,7 @@ pub(in crate::metrics) enum ReaderShapeCause {
 }
 
 impl ReaderShapeCause {
+    #[cfg(test)]
     pub(in crate::metrics) const ALL: [Self; 38] = [
         Self::BankInnerShape,
         Self::BindingAbsent,

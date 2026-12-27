@@ -2,9 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Charged cumulative presentation from the existing complete counter collector.
 
+#[cfg(test)]
+use super::counter_collector::CounterCellDelta;
 use super::counter_collector::{
-    CounterCellDelta, CounterCollector, CounterGaps, CounterHealth, CounterIssue, CounterLimits,
-    CounterObservation, CounterRead, ReadReservation, ReadStage, ReadWindow, tree_bytes,
+    CounterCollector, CounterGaps, CounterHealth, CounterIssue, CounterLimits, CounterObservation,
+    CounterRead, ReadReservation, ReadStage, ReadWindow, tree_bytes,
 };
 use super::{KernelEvidence, LegacyReadGaps, SlotReport};
 use crate::discovery::identity::PinnedObjects;
@@ -36,6 +38,7 @@ pub(super) enum CounterFailure {
 struct Projection {
     source: CounterRead,
     reports: Vec<SlotReport>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     observation: CounterObservation,
     _storage: ResourceLease,
 }
@@ -111,6 +114,7 @@ impl CounterSnapshot {
         self.rv_lower_bound
     }
 
+    #[cfg(test)]
     pub(super) fn deltas(&self) -> Option<&[CounterCellDelta]> {
         match &self.data.as_ref()?.observation {
             CounterObservation::Advanced { deltas, .. } => Some(deltas),
@@ -183,10 +187,12 @@ impl CounterCaptureInputs {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn rows(&self) -> usize {
         self.limits.rows
     }
 
+    #[cfg(test)]
     pub(crate) fn rv_keys(&self) -> usize {
         self.limits.rv_keys
     }

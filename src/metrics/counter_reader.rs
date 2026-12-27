@@ -7,6 +7,7 @@ use super::counter_collector::{
     CounterRead, CounterRow, ReadReservation, ReadStage, ReadWindow,
 };
 use super::{KernelControl, KernelEvidence, saturating_total};
+#[cfg(test)]
 use crate::attach::Session;
 use crate::bpf_maps::{ReadMap, Shape, Variant, map_key};
 use crate::plan::{AttachPlan, Slot};
@@ -53,7 +54,7 @@ fn counter_map<'a>(ebpf: &'a crate::bpf_maps::Ebpf, name: &str) -> Option<ReadMa
 }
 
 /// Private bank bridge for every prepared counter mode (shared handles).
-#[allow(dead_code)] // Private validated bank bridge; no public/runtime reader activation.
+#[cfg(test)]
 pub(super) fn read_banked(
     session: &Session,
     plan: &AttachPlan,
@@ -588,6 +589,7 @@ fn stats_view_shape(_mode: CounterMode, stats_shape: CounterMode) -> CounterMode
 }
 
 impl<'a> NativeSource<'a> {
+    #[cfg(test)]
     fn new(
         lookup: impl Fn(&str) -> Option<ReadMap<'a>>,
         mode: CounterMode,

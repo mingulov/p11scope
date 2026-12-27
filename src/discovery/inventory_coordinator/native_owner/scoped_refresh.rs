@@ -84,151 +84,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 return None;
             }
         };
-        let window = ReadWindow::new(1, crate::clock::now() + Duration::from_secs(5))
-            .expect("one-row observation window");
-        let observation = match acquisition.acquire_caller_image(&original, window) {
-            Ok(observation) => observation,
-            Err(error) => {
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    None,
-                    format!("scoped owner refresh observation unavailable: {error:#}"),
-                    invalidated,
-                );
-                return None;
-            }
-        };
-        let mut guard = FreshImageGuard::new(&mut *acquisition, &self.binder, window);
-        let lease = match self.engine.acquire_inventory_scan(owner) {
-            Ok(lease) => lease,
-            Err(error) => {
-                guard.release();
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    None,
-                    format!("scoped owner refresh lease unavailable: {error:#}"),
-                    invalidated,
-                );
-                return None;
-            }
-        };
-        let window_id = self.native_owners.next_window;
-        self.native_owners.next_window = self.native_owners.next_window.saturating_add(1);
-        let window_token = match self
-            .engine
-            .budget
-            .begin_window(WindowId::new(window_id), u64::MAX)
+        let scanned = match self.scan_scoped_owner(owner, &original, acquisition, &REFRESH_REFUSALS)
         {
-            Ok(token) => token,
-            Err(error) => {
-                guard.release();
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("scoped owner refresh window unavailable: {error}"),
-                    invalidated,
-                );
+            Ok(scanned) => scanned,
+            Err(refused) => {
+                let lease = refused.lease.as_ref();
+                let reason = refused.reason;
+                self.abandon_scoped_native_refresh(caller, pid, owner, lease, reason, invalidated);
                 return None;
             }
         };
-        let checkpoint = match self.engine.budget.checkpoint(window_token.clone()) {
-            Ok(checkpoint) => checkpoint,
-            Err(error) => {
-                let _ = self.engine.budget.finish_window(window_token);
-                guard.release();
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("scoped owner refresh checkpoint unavailable: {error}"),
-                    invalidated,
-                );
-                return None;
-            }
-        };
-        let receipt = match self.engine.scan_inventory_owner(&lease, &mut guard) {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                let _ = self.engine.budget.finish_scan(checkpoint);
-                let _ = self.engine.budget.finish_window(window_token);
-                guard.release();
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("scoped owner refresh scan failed: {error:#}"),
-                    invalidated,
-                );
-                return None;
-            }
-        };
-        if let Err(error) = self.engine.budget.finish_scan(checkpoint) {
-            let _ = self.engine.budget.finish_window(window_token);
-            guard.release();
-            self.abandon_scoped_native_refresh(
-                caller,
-                pid,
-                owner,
-                Some(&lease),
-                format!("scoped owner refresh scan finish failed: {error}"),
-                invalidated,
-            );
-            return None;
-        }
-        if let Err(error) = self.engine.budget.finish_window(window_token) {
-            guard.release();
-            self.abandon_scoped_native_refresh(
-                caller,
-                pid,
-                owner,
-                Some(&lease),
-                format!("scoped owner refresh window finish failed: {error}"),
-                invalidated,
-            );
-            return None;
-        }
-        let prepared = match self
-            .engine
-            .prepare_inventory_reconciliation(receipt, &mut guard)
-        {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                guard.release();
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("scoped owner refresh preparation failed: {error:#}"),
-                    invalidated,
-                );
-                return None;
-            }
-        };
-        let preflighted = match Engine::preflight_scoped_reconciliation(prepared) {
-            Ok(preflighted) => preflighted,
-            Err(error) => {
-                guard.release();
-                self.abandon_scoped_native_refresh(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("scoped owner refresh preflight failed: {error:#}"),
-                    invalidated,
-                );
-                return None;
-            }
-        };
-        guard.release();
+        let ScannedOwner {
+            observation,
+            lease,
+            preflighted,
+        } = scanned;
         Some(StagedNativeOwner {
             caller,
             pid,

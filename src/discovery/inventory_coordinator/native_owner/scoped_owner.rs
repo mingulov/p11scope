@@ -124,152 +124,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 return None;
             }
         };
-        // One bounded single-row window for the stored observation;
-        // the pass deadline bounds the whole commit around it.
-        let window = ReadWindow::new(1, crate::clock::now() + Duration::from_secs(5))
-            .expect("one-row observation window");
-        let observation = match acquisition.acquire_caller_image(&original, window) {
-            Ok(observation) => observation,
-            Err(error) => {
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    None,
-                    format!("fresh image observation unavailable: {error:#}"),
-                );
-                return None;
-            }
-        };
-        let mut guard = FreshImageGuard::new(&mut *acquisition, &self.binder, window);
-        let lease = match self.engine.acquire_inventory_scan(owner) {
-            Ok(lease) => lease,
-            Err(error) => {
-                guard.release();
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    None,
-                    format!("staged scan lease unavailable: {error:#}"),
-                );
-                return None;
-            }
-        };
-        // I4a window around the staged scan, mirroring the scan
-        // lane: the window limits cap the scan's work. No separate
-        // deadline rides here (u64::MAX): the pass deadline bounds the
-        // whole commit from outside, and the collection control's
-        // deadline has no reader on this path yet (packet 2 seam note).
-        let window_id = self.native_owners.next_window;
-        self.native_owners.next_window = self.native_owners.next_window.saturating_add(1);
-        let window_token = match self
-            .engine
-            .budget
-            .begin_window(WindowId::new(window_id), u64::MAX)
-        {
-            Ok(token) => token,
-            Err(error) => {
-                guard.release();
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("staged scan window unavailable: {error}"),
-                );
-                return None;
-            }
-        };
-        let checkpoint = match self.engine.budget.checkpoint(window_token.clone()) {
-            Ok(checkpoint) => checkpoint,
-            Err(error) => {
-                let _ = self.engine.budget.finish_window(window_token);
-                guard.release();
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("staged scan checkpoint unavailable: {error}"),
-                );
-                return None;
-            }
-        };
-        let receipt = match self.engine.scan_inventory_owner(&lease, &mut guard) {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                let _ = self.engine.budget.finish_scan(checkpoint);
-                let _ = self.engine.budget.finish_window(window_token);
-                guard.release();
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("staged owner scan failed: {error:#}"),
-                );
-                return None;
-            }
-        };
-        if let Err(error) = self.engine.budget.finish_scan(checkpoint) {
-            let _ = self.engine.budget.finish_window(window_token);
-            guard.release();
-            self.abandon_staged_native_owner(
-                caller,
-                pid,
-                owner,
-                Some(&lease),
-                format!("staged scan finish failed: {error}"),
-            );
-            return None;
-        }
-        if let Err(error) = self.engine.budget.finish_window(window_token) {
-            guard.release();
-            self.abandon_staged_native_owner(
-                caller,
-                pid,
-                owner,
-                Some(&lease),
-                format!("staged scan window finish failed: {error}"),
-            );
-            return None;
-        }
-        let prepared = match self
-            .engine
-            .prepare_inventory_reconciliation(receipt, &mut guard)
-        {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                guard.release();
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("staged reconciliation preparation failed: {error:#}"),
-                );
-                return None;
-            }
-        };
-        // Pin preflight seals the prepared reconciliation before the
-        // final membership sample: the commit-time apply trusts this
-        // evidence and performs no provider I/O.
-        let preflighted = match Engine::preflight_scoped_reconciliation(prepared) {
-            Ok(preflighted) => preflighted,
-            Err(error) => {
-                guard.release();
-                self.abandon_staged_native_owner(
-                    caller,
-                    pid,
-                    owner,
-                    Some(&lease),
-                    format!("staged reconciliation preflight failed: {error:#}"),
-                );
-                return None;
-            }
-        };
-        guard.release();
+        let scanned =
+            match self.scan_scoped_owner(owner, &original, acquisition, &ACTIVATION_REFUSALS) {
+                Ok(scanned) => scanned,
+                Err(refused) => {
+                    let lease = refused.lease.as_ref();
+                    self.abandon_staged_native_owner(caller, pid, owner, lease, refused.reason);
+                    return None;
+                }
+            };
+        let ScannedOwner {
+            observation,
+            lease,
+            preflighted,
+        } = scanned;
         Some(StagedNativeOwner {
             caller,
             pid,

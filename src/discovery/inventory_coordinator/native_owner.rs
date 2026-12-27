@@ -8,6 +8,9 @@ use super::*;
 mod scoped_owner;
 #[path = "native_owner/scoped_refresh.rs"]
 mod scoped_refresh;
+#[path = "native_owner/scoped_scan.rs"]
+mod scoped_scan;
+use self::scoped_scan::{ACTIVATION_REFUSALS, REFRESH_REFUSALS, ScannedOwner};
 
 pub(in crate::discovery::engine::inventory_coordinator) use self::scoped_owner::*;
 

@@ -402,7 +402,8 @@ versioned separately and are opaque, exact dispatch keys.
   it, no longer those of every program. 0.8.2 has both faults.
 - Lost calls of a short tool no longer stop all key tracking for 6 seconds
   (`joint audit made no progress`) when they came right after all key histories
-  had ended.
+  had ended. A call that carries no process identity and does not end still
+  causes such a stop (docs/known-limitations.md).
 - Two containers of one image share one provider library, each under its own
   path. When both paths were hooked, calls counted twice (4 reported for 2
   made), `inventory` listed each call at both files, and

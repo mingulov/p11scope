@@ -2350,7 +2350,8 @@ a hole in a key history. When the process that made it has a key history (also
 one from before its last exec), the histories of that process end
 (`joint_seal_h3_loss_history_loss`), its next calls begin new ones, and those
 of the others go on. When nobody can say whose history has the hole, because
-the call carries no process identity or its batch was dropped as a whole, the
+the call carries no process identity, its batch was dropped as a whole, or a
+known process has just started another program that is not tracked yet, the
 histories of every process end. A call of a process that is known but has no
 key history yet is reported under
 `semantic calls unrouted` and ends nobody's tracking. Neither does a call whose
@@ -2378,7 +2379,9 @@ stays out until all histories start again: it keeps the plain per-call view and
 a `Joint birth unavailable; retained S1` gap names `joint_image_refused`.
 
 A call that is still in progress does not hold up the tracking of other
-processes, however long it runs. Only a call without a process identity that is
+processes, however long it runs. Its own process gets no key rows for what it
+does while that call runs, and none for the rest of the run when the slow call
+is its first one: only the plain per-call view shows it. Only a call without a process identity that is
 still in progress when key operations are sealed cannot be accounted for;
 tracking then trips after about 6 s with a `joint audit made no progress` gap
 naming the stuck frame instead of waiting for the run deadline. The

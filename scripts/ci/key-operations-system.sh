@@ -345,7 +345,10 @@ stop_seed() {
 # every tracked child before the next window starts so a failure cannot
 # corrupt it.
 reap_leftovers() {
-    for pid in "$OBSERVER_PID" "$DRIVER_PID" "$SEED_PID" "$EXEC_PID" "$CALLER_PID"; do
+    # A plain kill of the sudo front-end can be refused while the
+    # observer lives, and the wait below would then block.
+    signal_observer TERM || true
+    for pid in "$DRIVER_PID" "$SEED_PID" "$EXEC_PID" "$CALLER_PID"; do
         [ -n "$pid" ] || continue
         kill -TERM "$pid" 2>/dev/null || true
     done
@@ -573,6 +576,11 @@ if run_churn_window "$WORK/churn-twin" --system --capture native \
     mv "$OUTDIR/calls.jsonl" "$OUTDIR/churn-twin-calls.jsonl" || die "evidence rename failed"
 else
     TWIN_FLOW_OK=0
+    # The row below points at the twin's evidence, so keep it.
+    copy_evidence "$WORK/churn-twin" observer.stderr driver.stderr || true
+    for base in observer.stderr driver.stderr; do
+        [ -f "$OUTDIR/$base" ] && mv "$OUTDIR/$base" "$OUTDIR/churn-twin-$base"
+    done
 fi
 
 # Judge the on-run loss gates.

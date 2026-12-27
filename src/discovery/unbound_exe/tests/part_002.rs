@@ -46,6 +46,25 @@ fn maps_probe_never_blocks_on_a_fifo() {
     assert_eq!(answer, None);
 }
 
+/// Nothing but a regular file is opened at all: opening a FIFO or a
+/// device is an effect on its owner even when the probe then refuses it.
+#[test]
+fn maps_probe_opens_regular_files_only() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tool");
+    std::fs::write(&file, b"tool").unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let fifo = dir.path().join("fifo");
+    let raw = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a fresh private path, mode 0600.
+    assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
+    assert!(open_probe(file.to_str().unwrap()).is_some());
+    assert!(open_probe(link.to_str().unwrap()).is_none());
+    assert!(open_probe(fifo.to_str().unwrap()).is_none());
+}
+
 /// Source (a): opening `/proc/<pid>/exe` itself names the same
 /// identity as probing the resolved target.
 #[test]

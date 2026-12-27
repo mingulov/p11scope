@@ -111,6 +111,8 @@ versioned separately and are opaque, exact dispatch keys.
 - With `--prearm-module`, the wait for the first use of a library was still
   called quiet when calls had been entered without the check for nested calls,
   which may count a call twice. That wait now ends as a loss.
+- The program that looks up which file a process runs no longer opens a named
+  pipe or a device that stands at that path.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

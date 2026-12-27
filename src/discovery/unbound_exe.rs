@@ -99,19 +99,13 @@ fn dedupe_canonical(paths: Vec<String>) -> Vec<String> {
     distinct
 }
 
-/// Open `path` for the mapping probe: close-on-exec, never a
-/// controlling terminal, never following a final-component symlink,
-/// never blocking on a FIFO or device open. A symlink (however
-/// benign), a FIFO, a device, or anything unopenable fails closed
-/// here, before any identity read — a path swapped in under a
-/// user-writable dir can neither redirect the probe nor hang the
-/// root observer.
+/// Open `path` for the mapping probe. A symlink (however benign), a
+/// FIFO, a device, or anything unopenable fails closed here, and nothing
+/// but a regular file is ever opened: a path swapped in under a
+/// user-writable dir can neither redirect the probe nor make the root
+/// observer open a device.
 fn open_probe(path: &str) -> Option<std::fs::File> {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY | libc::O_CLOEXEC)
-        .open(path)
-        .ok()
+    scopekit_heldfile::open_regular_no_follow(Path::new(path)).ok()
 }
 
 /// Open one `/proc/<pid>/exe` link for source (a): the same safe

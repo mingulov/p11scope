@@ -97,9 +97,19 @@ impl std::error::Error for OpenError {}
 /// …`, errno kept), `NotRegular` (`not a regular file`, no errno),
 /// `PinnedReopen` (`opening pinned regular file failed: …`, errno kept).
 pub fn open_regular(path: &Path) -> Result<std::fs::File, crate::HeldError> {
+    open_pinned(path, 0)
+}
+
+/// [`open_regular`] that refuses a symbolic link at the end of `path`
+/// (`NotRegular`), for a path another user can swap.
+pub fn open_regular_no_follow(path: &Path) -> Result<std::fs::File, crate::HeldError> {
+    open_pinned(path, libc::O_NOFOLLOW)
+}
+
+fn open_pinned(path: &Path, extra: libc::c_int) -> Result<std::fs::File, crate::HeldError> {
     let pinned = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+        .custom_flags(libc::O_PATH | libc::O_CLOEXEC | extra)
         .open(path)
         .map_err(|error| {
             open_error(

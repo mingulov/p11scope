@@ -5,7 +5,8 @@
 
 Drives scripts/ci/lib-cells-vng.sh with a stubbed `vng` that writes canned
 guest artifacts (no KVM, no root): every exit code and results.jsonl row is
-covered, including the harness-error arms. The guest inner script itself is
+covered, including the harness-error arms and the boot-mode arm (the preempt
+proof and the preempt-only cells). The guest inner script itself is
 pinned statically (tmpfs TMPDIR, exact libtest flags, boot-config staging,
 cgroupfs root writable for the run cgroup).
 
@@ -43,15 +44,23 @@ EXPECTED_CELLS = [
     "attach::member_stop::tests::privileged_member_stop_stops_members_at_first_exec_map",
 ]
 
-# A canned guest: parses --run/--rwdir from the script's vng invocation and
-# writes the artifacts a real guest would, per FAKE_VNG_MODE. Never boots.
+EXPECTED_PREEMPT_CELLS = [
+    "attach::instance_tests::privileged_instance_sharer_forked_without_storage_is_refused_by_name",
+    "forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording",
+    "forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop",
+]
+
+# A canned guest: parses --run/--rwdir/--append from the script's vng
+# invocation and writes the artifacts a real guest would, per
+# FAKE_VNG_MODE. Never boots.
 FAKE_VNG = r'''#!/bin/sh
 case "$1" in --version) echo "virtme-ng 1.41-stub"; exit 0;; esac
-kernel=""; out=""
+kernel=""; out=""; append=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --run) kernel="$2"; shift 2;;
         --rwdir) out="$2"; shift 2;;
+        --append) append="$2"; shift 2;;
         *) shift;;
     esac
 done
@@ -61,6 +70,12 @@ if [ "$mode" = "hang-no-output" ]; then sleep 30; exit 0; fi
 release="${kernel#v}"
 [ "$mode" = "wrong-kernel" ] && release="9.9.9"
 echo "$release" > "$out/uname.txt"
+echo "$append" > "$out/append.txt"
+if [ -n "$append" ] && [ "$mode" != "no-preempt-file" ]; then
+    preempt="none voluntary (full)"
+    [ "$mode" = "wrong-preempt" ] && preempt="none (voluntary) full"
+    echo "$preempt" > "$out/preempt.txt"
+fi
 echo "staged-boot-config-$release"
 i=0
 while IFS= read -r cell; do
@@ -113,13 +128,18 @@ class LibCellsVngTests(unittest.TestCase):
         libtest.chmod(0o700)
         self.libtest = libtest
 
-    def run_script(self, *args, mode="all-pass", path=None, extra_env=None):
+    def run_script(self, *args, mode="all-pass", path=None, extra_env=None,
+                   cells=None):
         # VNG_BOOT_WATCH_TEST skips the helper's live KVM probe: these
         # tests pin exit plumbing with a stubbed vng, and KVM is not
         # openable on CI script lanes. The probe itself is covered by
         # tests/python/test_vng_boot_watch.py.
+        cells_file = self.cells_file
+        if cells is not None:
+            cells_file = self.work / "mode-cells.txt"
+            cells_file.write_text("\n".join(cells) + "\n")
         env = dict(os.environ, FAKE_VNG_MODE=mode,
-                   FAKE_CELLS_FILE=str(self.cells_file),
+                   FAKE_CELLS_FILE=str(cells_file),
                    LIB_CELLS_VNG_TEST="1",
                    VNG_BOOT_WATCH_TEST="1")
         if extra_env:
@@ -249,6 +269,56 @@ class LibCellsVngTests(unittest.TestCase):
                                 env=env)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("must be under /home", result.stderr)
+
+    def test_preempt_cells_are_the_documented_three(self):
+        self.assertEqual(len(EXPECTED_PREEMPT_CELLS), 3)
+        for cell in EXPECTED_PREEMPT_CELLS:
+            with self.subTest(cell=cell):
+                self.assertIn(cell, self.text)
+        self.assertNotIn(EXPECTED_PREEMPT_CELLS[0], "\n".join(EXPECTED_CELLS))
+
+    def test_preempt_mode_runs_only_the_preempt_cells_and_proves_full(self):
+        result, out = self.run_script("v6.12.111+preempt=full",
+                                      cells=EXPECTED_PREEMPT_CELLS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [json.loads(line) for line in
+                (out / "results.jsonl").read_text().splitlines()]
+        self.assertEqual([row["cell"] for row in rows], EXPECTED_PREEMPT_CELLS)
+        for row in rows:
+            self.assertTrue(row["pass"])
+            self.assertIn("v6.12.111+preempt=full", row["detail"])
+        # vng splits --rwdir on "=", so the folder spells the mode with a
+        # dash while the messages keep the argument as given.
+        guest = out / "v6.12.111+preempt-full"
+        self.assertEqual((guest / "append.txt").read_text().strip(), "preempt=full")
+        self.assertIn("(full)", (guest / "preempt.txt").read_text())
+        inner = (guest / "inner.sh").read_text()
+        self.assertIn("sched/preempt", inner)
+        self.assertIn("preempt.txt", inner)
+
+    def test_preempt_mode_with_another_guest_mode_is_a_harness_error(self):
+        result, _ = self.run_script("v6.12.111+preempt=full", mode="wrong-preempt",
+                                    cells=EXPECTED_PREEMPT_CELLS)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("does not run (full)", result.stderr)
+
+    def test_preempt_mode_without_guest_proof_is_a_harness_error(self):
+        result, _ = self.run_script("v6.12.111+preempt=full", mode="no-preempt-file",
+                                    cells=EXPECTED_PREEMPT_CELLS)
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_plain_kernel_passes_no_append_and_writes_no_proof(self):
+        result, out = self.run_script("v6.6.157")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((out / "v6.6.157" / "append.txt").read_text().strip(), "")
+        self.assertFalse((out / "v6.6.157" / "preempt.txt").exists())
+        self.assertNotIn("preempt", (out / "v6.6.157" / "inner.sh").read_text())
+
+    def test_unknown_boot_mode_exits_two(self):
+        result, _ = self.run_script("v6.12.111+turbo=yes",
+                                    cells=EXPECTED_PREEMPT_CELLS)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("boot mode", result.stderr)
 
     def test_usage_errors_exit_two(self):
         out = self.work / "out"

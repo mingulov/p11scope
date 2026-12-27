@@ -397,6 +397,36 @@ jobs:
             ${{ github.workspace }}/lib-cells-out/v6.12.111/v6.12.111/cell-*.log
           if-no-files-found: error
           retention-days: 7
+      # The preempt-sensitive cells (the refused-storage sharer and the
+      # skipped hooks) prove nothing on the voluntary preemption the stock
+      # 6.12.111 boots with, so they run once more with preempt=full on the
+      # same kernel download: same driver, same evidence names, same guest
+      # timeout, only the three cells the boot mode decides.
+      - if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
+        name: Run the preempt-sensitive cells with full preemption
+        shell: bash
+        run: |
+          (cd "$GITHUB_WORKSPACE/bpf-load-inputs" && sha256sum --check SHA256SUMS)
+          # Artifacts do not keep the executable bit.
+          chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/lib-tests"
+          mkdir -p "$GITHUB_WORKSPACE/lib-cells-out/v6.12.111-preempt-full"
+          scripts/ci/lib-cells-vng.sh \
+            "$GITHUB_WORKSPACE/bpf-load-inputs/lib-tests" \
+            "$GITHUB_WORKSPACE/lib-cells-out/v6.12.111-preempt-full" "v6.12.111+preempt=full"
+      - name: Upload the preempt=full cell results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: lib-cells-v6.12.111-preempt-full
+          path: |
+            ${{ github.workspace }}/lib-cells-out/v6.12.111-preempt-full/results.jsonl
+            ${{ github.workspace }}/lib-cells-out/v6.12.111-preempt-full/v6.12.111+preempt-full/status.txt
+            ${{ github.workspace }}/lib-cells-out/v6.12.111-preempt-full/v6.12.111+preempt-full/uname.txt
+            ${{ github.workspace }}/lib-cells-out/v6.12.111-preempt-full/v6.12.111+preempt-full/preempt.txt
+            ${{ github.workspace }}/lib-cells-out/v6.12.111-preempt-full/v6.12.111+preempt-full/vng-console.log
+            ${{ github.workspace }}/lib-cells-out/v6.12.111-preempt-full/v6.12.111+preempt-full/cell-*.log
+          if-no-files-found: error
+          retention-days: 7
   # Proves that the shards ran every listed cell and checks the branch expectations,
   # then runs the btrfs and overlay cells on the same runner.
   privileged-summary:

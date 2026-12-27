@@ -6,6 +6,15 @@
 # kernel, and judge every cell exactly like run-privileged-lib-tests.sh
 # (exit 0 plus "test result: ok. 1 passed" in the cell log).
 #
+# A kernel argument may carry a boot mode after a plus sign, e.g.
+# v6.12.111+preempt=full: the suffix goes to vng as a kernel command line
+# option (--append), the output folder and the messages name the mode, and
+# the guest proves the preempt mode afterwards from its
+# /sys/kernel/debug/sched/preempt (any other mode fails the run). The folder
+# spells "=" as "-" (vng splits --rwdir on "="). A boot mode runs only the
+# cells that need it (PREEMPT_CELLS below). Without a mode everything stays
+# as it is.
+#
 # Cells (exact selectors, all curated default cells):
 #   PID-scope tiers (classic auto/singles/forced-multi):
 #     attach::inventory::activation::privileged_tests::privileged_classic_pid_scope_auto_excludes_foreign_and_reused_pid_lp64
@@ -99,19 +108,44 @@ events::runtime_tests::real_uretprobe_hazard_self_probe_reaches_a_verdict
 attach::member_stop::tests::privileged_member_stop_stops_members_at_first_exec_map
 )
 
+# The cells that need a kernel that interrupts its own code: the storage
+# refusal at fork only happens with full preemption before Linux 7.0, and
+# the skipped hook only happens when a program start interrupts one in
+# progress. A boot mode (KERNEL+preempt=<mode> above) runs only these.
+PREEMPT_CELLS=(
+attach::instance_tests::privileged_instance_sharer_forked_without_storage_is_refused_by_name
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
+)
+
 VNG_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/virtme-ng"
 RESULTS="$OUT/results.jsonl"
 rm -f "$RESULTS"
 FAILED=0
 HARNESS_FAILED=0
 
-for KERNEL in "$@"; do
+for SPEC in "$@"; do
+    KERNEL="${SPEC%%+*}"
     case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*|v[0-9].[0-9]|v[0-9].[0-9][0-9]) ;; *)
-        echo "lib-cells-vng.sh: use an explicit stock kernel release: $KERNEL" >&2; exit 2;;
+        echo "lib-cells-vng.sh: use an explicit stock kernel release: $SPEC" >&2; exit 2;;
     esac
-    KOUT="$OUT/$KERNEL"
+    APPEND=""
+    case "$SPEC" in *+*) APPEND="${SPEC#*+}";; esac
+    case "$APPEND" in ""|preempt=full|preempt=none|preempt=voluntary|preempt=lazy) ;; *)
+        echo "lib-cells-vng.sh: boot mode must be preempt=<full|none|voluntary|lazy>: $SPEC" >&2; exit 2;;
+    esac
+    WANT_PREEMPT="${APPEND#preempt=}"
+    if [ -n "$WANT_PREEMPT" ]; then
+        CELLS_TO_RUN=("${PREEMPT_CELLS[@]}")
+    else
+        CELLS_TO_RUN=("${CELLS[@]}")
+    fi
+    # vng splits --rwdir on "=" (guestpath=hostpath), so the folder spells the
+    # mode with a dash while the messages keep the argument as given.
+    KDIR="${SPEC//=/-}"
+    KOUT="$OUT/$KDIR"
     mkdir -p "$KOUT" && chmod 755 "$KOUT" || exit 2
-    rm -f "$KOUT"/cell-*.log "$KOUT"/status.txt "$KOUT"/uname.txt "$KOUT"/vng-console.log "$KOUT"/vng-boot-diag.log
+    rm -f "$KOUT"/cell-*.log "$KOUT"/status.txt "$KOUT"/uname.txt "$KOUT"/preempt.txt "$KOUT"/vng-console.log "$KOUT"/vng-boot-diag.log
     {
         printf '#!/bin/sh\nset -u\n'
         printf 'KOUT=%s\nLIBTEST=%s\nVNG_CACHE=%s\n' "$(q "$KOUT")" "$(q "$LIBTEST")" "$(q "$VNG_CACHE")"
@@ -138,35 +172,46 @@ mountpoint -q /sys/fs/cgroup || mount -t cgroup2 none /sys/fs/cgroup || exit 2
 chmod u+w /sys/fs/cgroup || exit 2
 ulimit -n 65536
 INNER_EOF
+        if [ -n "$WANT_PREEMPT" ]; then
+            printf '%s\n' 'P=/sys/kernel/debug/sched/preempt' \
+                '[ -r "$P" ] || mount -t debugfs none /sys/kernel/debug 2>/dev/null' \
+                'if [ -r "$P" ]; then cat "$P" > "$KOUT/preempt.txt"; else echo preempt-unreadable > "$KOUT/preempt.txt"; fi' \
+                'echo "guest-preempt: $(cat "$KOUT/preempt.txt")"'
+        fi
         i=0
-        for cell in "${CELLS[@]}"; do
+        for cell in "${CELLS_TO_RUN[@]}"; do
             printf 'ev="$T/ev-%d"; mkdir -p "$ev"\nP11SCOPE_TASK4_EVIDENCE_DIR="$ev" P11SCOPE_TASK4_CASE_INDEX=%d TMPDIR="$T" "$LIBTEST" --exact %s --ignored --test-threads=1 --nocapture > "$KOUT/cell-%d.log" 2>&1\nrc=$?\necho "%d $rc %s" >> "$KOUT/status.txt"\n' \
                 "$i" "$i" "$cell" "$i" "$i" "$cell"
             i=$((i + 1))
         done
-        printf 'echo "cells-done count=%d"\n' "${#CELLS[@]}"
+        printf 'echo "cells-done count=%d"\n' "${#CELLS_TO_RUN[@]}"
     } > "$KOUT/inner.sh"
     s=$(date +%s)
+    VNG_APPEND=()
+    if [ -n "$APPEND" ]; then
+        VNG_APPEND=(--append "$APPEND")
+    fi
     if ! "$WATCH" --marker "$KOUT/uname.txt" --console "$KOUT/vng-console.log" --diag "$KOUT/vng-boot-diag.log" -- \
         timeout -k 30 1200 vng --run "$KERNEL" --user root --cpus 4 --memory 4G \
+        "${VNG_APPEND[@]}" \
         --rwdir "$KOUT" --exec "sh $KOUT/inner.sh" < /dev/null; then
-        echo "lib-cells-vng.sh: vng run failed or timed out on $KERNEL (see $KOUT/vng-console.log)" >&2
+        echo "lib-cells-vng.sh: vng run failed or timed out on $SPEC (see $KOUT/vng-console.log)" >&2
         HARNESS_FAILED=1
         continue
     fi
     wall=$(( $(date +%s) - s ))
     if ! grep -q '^cells-done ' "$KOUT/vng-console.log"; then
-        echo "lib-cells-vng.sh: guest never finished on $KERNEL (see $KOUT/vng-console.log)" >&2
+        echo "lib-cells-vng.sh: guest never finished on $SPEC (see $KOUT/vng-console.log)" >&2
         HARNESS_FAILED=1
         continue
     fi
     if ! grep -Eq '^(staged-boot-config|boot-config-present)-' "$KOUT/vng-console.log"; then
-        echo "lib-cells-vng.sh: kernel config not staged on $KERNEL" >&2
+        echo "lib-cells-vng.sh: kernel config not staged on $SPEC" >&2
         HARNESS_FAILED=1
         continue
     fi
     if [ ! -f "$KOUT/uname.txt" ]; then
-        echo "lib-cells-vng.sh: no guest uname on $KERNEL" >&2
+        echo "lib-cells-vng.sh: no guest uname on $SPEC" >&2
         HARNESS_FAILED=1
         continue
     fi
@@ -178,19 +223,27 @@ INNER_EOF
         HARNESS_FAILED=1
         continue
     fi
-    if [ ! -f "$KOUT/status.txt" ] || [ "$(wc -l < "$KOUT/status.txt")" -ne "${#CELLS[@]}" ]; then
-        echo "lib-cells-vng.sh: status.txt incomplete on $KERNEL" >&2
+    if [ -n "$WANT_PREEMPT" ]; then
+        if ! grep -Fq "($WANT_PREEMPT)" "$KOUT/preempt.txt" 2>/dev/null; then
+            echo "lib-cells-vng.sh: guest on $SPEC does not run ($WANT_PREEMPT): $(cat "$KOUT/preempt.txt" 2>/dev/null || echo no-preempt-evidence)" >&2
+            HARNESS_FAILED=1
+            continue
+        fi
+        echo "# guest preempt ($WANT_PREEMPT) (expected preempt=$WANT_PREEMPT on $SPEC)"
+    fi
+    if [ ! -f "$KOUT/status.txt" ] || [ "$(wc -l < "$KOUT/status.txt")" -ne "${#CELLS_TO_RUN[@]}" ]; then
+        echo "lib-cells-vng.sh: status.txt incomplete on $SPEC" >&2
         HARNESS_FAILED=1
         continue
     fi
     # Judge every cell: exit 0 plus exactly one pass, like the privileged runner.
     i=0
-    for cell in "${CELLS[@]}"; do
+    for cell in "${CELLS_TO_RUN[@]}"; do
         log="$KOUT/cell-$i.log"
         rc=$(awk -v want="$i" '$1 == want {print $2}' "$KOUT/status.txt")
         got=$(awk -v want="$i" '$1 == want {print $3}' "$KOUT/status.txt")
         pass=0
-        detail="kernel=$KERNEL wall=${wall}s rc=${rc:-absent}"
+        detail="kernel=$SPEC wall=${wall}s rc=${rc:-absent}"
         if [ "${got:-}" != "$cell" ]; then
             HARNESS_FAILED=1
             detail="$detail status names ${got:-nothing}, expected the cell"

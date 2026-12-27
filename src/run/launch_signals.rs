@@ -457,7 +457,8 @@ pub(crate) fn install_stop_flag_for(signals: &[libc::c_int]) -> Result<Arc<Signa
 /// loader library then repeats it with a log, which takes several times as
 /// long; a second signal makes it give up, as if the kernel refused the
 /// program. A held signal arrives after `load`, or on another thread at once.
-/// Start no thread or process in `load`: it would inherit the mask.
+/// Start no thread or process in `load`: it would inherit the mask. A signal
+/// without a handler ([`install_stop_flag`]) is not held: it ends the process.
 pub(crate) fn load_held<T>(load: impl FnOnce() -> T) -> T {
     let _held = StopSignalsHeld::new();
     load()
@@ -477,7 +478,11 @@ impl StopSignalsHeld {
             let mut before: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut held);
             for signal in STOP_SIGNALS {
-                libc::sigaddset(&mut held, signal);
+                let mut action: libc::sigaction = std::mem::zeroed();
+                libc::sigaction(signal, std::ptr::null(), &mut action);
+                if action.sa_sigaction != libc::SIG_DFL {
+                    libc::sigaddset(&mut held, signal);
+                }
             }
             libc::pthread_sigmask(libc::SIG_BLOCK, &held, &mut before);
             Self { before }

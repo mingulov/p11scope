@@ -87,47 +87,9 @@ fn prepare_drop_with(
     })
 }
 
-#[repr(C)]
-struct CapHeader {
-    version: u32,
-    pid: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapData {
-    effective: u32,
-    permitted: u32,
-    inheritable: u32,
-}
-
 fn clear_capabilities() -> Result<(), String> {
-    let mut header = CapHeader {
-        version: 0x2008_0522,
-        pid: 0,
-    };
-    let data = [CapData {
-        effective: 0,
-        permitted: 0,
-        inheritable: 0,
-    }; 2];
-    if unsafe { libc::syscall(libc::SYS_capset, &mut header, data.as_ptr()) } != 0
-        || unsafe {
-            libc::prctl(
-                libc::PR_CAP_AMBIENT,
-                libc::PR_CAP_AMBIENT_CLEAR_ALL,
-                0,
-                0,
-                0,
-            )
-        } != 0
-    {
-        return Err(format!(
-            "cannot clear discovery capabilities: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    Ok(())
+    scopekit_hostenv::caps::drop_to_keep(0)
+        .map_err(|error| format!("cannot clear discovery capabilities: {error}"))
 }
 
 fn set_dumpable_zero() -> Result<(), String> {

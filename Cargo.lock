@@ -631,6 +631,7 @@ dependencies = [
  "pkcs11-module",
  "scopekit-elf",
  "scopekit-heldfile",
+ "scopekit-hostenv",
  "scopekit-identity",
  "scopekit-procfs",
  "serde",

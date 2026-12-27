@@ -3,6 +3,7 @@
 //! split-from: src/uretprobe_hazard.rs
 
 use super::*;
+use crate::caps::Rights;
 
 /// Context the self-probe puts on its uprobe-multi link; an EACCES or
 /// EPERM there is the BPF link-creation check (missing CAP_BPF), never the
@@ -50,48 +51,21 @@ pub(super) fn classify_probe_error(error: &anyhow::Error) -> KernelVerdict {
 /// container) holds none of them for this purpose (DR-RETRO-PIDNS-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PrivilegeFacts {
-    pub(crate) euid_root: bool,
-    /// Effective capabilities; `None` when `CapEff` was unreadable.
-    /// Load refusals name the missing ones of these.
-    pub(crate) cap_eff: Option<u64>,
-    /// `CAP_SYS_ADMIN` in `CapEff`; `None` when `CapEff` was unreadable.
-    pub(crate) sys_admin: Option<bool>,
-    /// Whether this task runs in the initial user namespace; `None` when
-    /// `/proc/self/ns/user` was unreadable or not a user namespace link.
-    pub(crate) init_user_ns: Option<bool>,
+    /// Who we are and what we hold, as every other command reports it.
+    pub(crate) rights: Rights,
     /// `kernel.perf_event_paranoid`, when readable and numeric.
     pub(crate) perf_event_paranoid: Option<i64>,
-    /// Whether we run in a container, which decides the advice.
-    pub(crate) container: bool,
 }
 
 impl PrivilegeFacts {
     pub(crate) fn current() -> Self {
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let euid = unsafe { libc::geteuid() };
-        let status = std::fs::read_to_string("/proc/self/status").ok();
-        let cap_eff =
-            scopekit_procfs::status::status_cap_eff(status.as_deref().unwrap_or_default());
-        let mut facts = Self::from_parts(
-            euid,
-            cap_eff,
-            std::fs::read_link("/proc/self/ns/user")
-                .map(|link| link.to_string_lossy().into_owned()),
-            scopekit_hostenv::kernel::perf_event_paranoid(),
-        );
-        facts.container = crate::caps::running_in_container();
-        facts
-    }
-
-    fn rights(&self) -> crate::caps::Rights {
-        crate::caps::Rights {
-            effective: self.cap_eff,
-            init_user_ns: self.init_user_ns,
-            euid_root: self.euid_root,
-            container: self.container,
+        Self {
+            rights: Rights::current(),
+            perf_event_paranoid: numeric(scopekit_hostenv::kernel::perf_event_paranoid()),
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_parts(
         euid: u32,
         cap_eff: Option<u64>,
@@ -99,22 +73,29 @@ impl PrivilegeFacts {
         paranoid: std::io::Result<String>,
     ) -> Self {
         Self {
-            euid_root: euid == 0,
-            cap_eff,
-            sys_admin: cap_eff.map(|mask| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0),
-            init_user_ns: crate::userns::classify(user_ns).as_bool(),
-            perf_event_paranoid: paranoid
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok()),
-            container: false,
+            rights: Rights {
+                effective: cap_eff,
+                init_user_ns: crate::userns::classify(user_ns).as_bool(),
+                euid_root: euid == 0,
+                container: false,
+            },
+            perf_event_paranoid: numeric(paranoid),
         }
     }
 
     /// Whether `CAP_SYS_ADMIN` is known held, and not merely inside a child
     /// user namespace where the kernel's BPF and perf checks ignore it.
     pub(super) fn sys_admin_counts(&self) -> bool {
-        self.sys_admin == Some(true) && self.init_user_ns != Some(false)
+        !self.rights.child_user_ns()
+            && self
+                .rights
+                .effective
+                .is_some_and(|mask| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0)
     }
+}
+
+fn numeric(value: std::io::Result<String>) -> Option<i64> {
+    value.ok().and_then(|value| value.trim().parse().ok())
 }
 
 /// The `kernel.perf_event_paranoid` level from which Debian- and
@@ -147,7 +128,7 @@ pub(crate) fn perf_open_restricted(facts: PrivilegeFacts) -> bool {
 pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &str) -> String {
     // Checked first: in a child user namespace no capability this process
     // holds counts, so neither the sysctl nor a lockdown is the story.
-    if facts.init_user_ns == Some(false) {
+    if facts.rights.child_user_ns() {
         return format!(
             "the kernel refused to load p11scope's BPF programs ({why}): {}",
             crate::userns::CAUSE_LINE
@@ -173,17 +154,17 @@ pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &s
     // Load refusals blame the missing load capabilities by name, for a
     // user and for root alike (DR-K8S-3). CAP_SYS_ADMIN suffices for
     // load, so its holder is never told to grant the set.
-    match facts.cap_eff {
+    match facts.rights.effective {
         Some(mask) => {
             let missing_load = crate::caps::missing_in(mask, &crate::caps::LOAD_BITS);
             if !missing_load.is_empty() && !facts.sys_admin_counts() {
                 return format!(
                     "the kernel refused to load p11scope's BPF programs ({why}). Live capture \
                      {}. `p11scope doctor` shows what this host allows",
-                    facts.rights().lacking(&missing_load, binary)
+                    facts.rights.lacking(&missing_load, binary)
                 );
             }
-            if facts.euid_root {
+            if facts.rights.euid_root {
                 format!(
                     "the kernel refused to load p11scope's BPF programs even as root ({why}): a kernel \
                      lockdown, an LSM policy, or a container's seccomp profile is refusing BPF here. \
@@ -205,7 +186,7 @@ pub(crate) fn not_permitted_message(why: &str, facts: PrivilegeFacts, binary: &s
         }
         // An unreadable CapEff is not evidence of a dropped capability.
         None => {
-            let who = if facts.euid_root {
+            let who = if facts.rights.euid_root {
                 "This process runs as root, but its"
             } else {
                 "Its"

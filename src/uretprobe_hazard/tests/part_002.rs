@@ -72,12 +72,13 @@ fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
     assert_eq!(
         facts,
         PrivilegeFacts {
-            euid_root: true,
-            cap_eff: Some(1 << 21),
-            sys_admin: Some(true),
-            init_user_ns: Some(true),
+            rights: Rights {
+                effective: Some(1 << 21),
+                init_user_ns: Some(true),
+                euid_root: true,
+                container: false,
+            },
             perf_event_paranoid: Some(4),
-            container: false,
         }
     );
     let facts = PrivilegeFacts::from_parts(
@@ -89,12 +90,13 @@ fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
     assert_eq!(
         facts,
         PrivilegeFacts {
-            euid_root: false,
-            cap_eff: Some(!(1u64 << 21)),
-            sys_admin: Some(false),
-            init_user_ns: Some(false),
+            rights: Rights {
+                effective: Some(!(1u64 << 21)),
+                init_user_ns: Some(false),
+                euid_root: false,
+                container: false,
+            },
             perf_event_paranoid: None,
-            container: false,
         }
     );
     assert_eq!(
@@ -105,12 +107,13 @@ fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
             Ok("x".into())
         ),
         PrivilegeFacts {
-            euid_root: true,
-            cap_eff: None,
-            sys_admin: None,
-            init_user_ns: None,
+            rights: Rights {
+                effective: None,
+                init_user_ns: None,
+                euid_root: true,
+                container: false,
+            },
             perf_event_paranoid: None,
-            container: false,
         }
     );
 }

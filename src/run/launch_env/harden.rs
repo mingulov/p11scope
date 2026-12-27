@@ -4,20 +4,6 @@
 
 use super::*;
 
-#[repr(C)]
-pub(in crate::run) struct CapHeader {
-    pub(in crate::run) version: u32,
-    pub(in crate::run) pid: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(in crate::run) struct CapData {
-    pub(in crate::run) effective: u32,
-    pub(in crate::run) permitted: u32,
-    pub(in crate::run) inheritable: u32,
-}
-
 pub(in crate::run) unsafe fn last_errno() -> i32 {
     // SAFETY: errno storage is thread-local and readable in this post-fork thread.
     unsafe { *libc::__errno_location() }
@@ -387,36 +373,11 @@ pub(in crate::run) unsafe fn harden_owned_child(
     {
         return Err(unsafe { last_errno() });
     }
-    let mut header = CapHeader {
-        version: 0x2008_0522,
-        pid: 0,
-    };
-    let data = [CapData {
-        effective: 0,
-        permitted: 0,
-        inheritable: 0,
-    }; 2];
-    if unsafe { libc::syscall(libc::SYS_capset, &mut header, data.as_ptr()) } != 0
-        || unsafe {
-            libc::syscall(
-                libc::SYS_prctl,
-                libc::PR_CAP_AMBIENT,
-                libc::PR_CAP_AMBIENT_CLEAR_ALL,
-                0,
-                0,
-                0,
-            )
-        } != 0
-    {
-        return Err(unsafe { last_errno() });
-    }
+    // Stack only, raw syscalls only: fit for a fork child.
+    let no_errno = |error: std::io::Error| error.raw_os_error().unwrap_or(libc::EPERM);
+    crate::caps::drop_to_keep(0).map_err(no_errno)?;
     let mut uids = [0; 3];
     let mut gids = [0; 3];
-    let mut actual_caps = [CapData {
-        effective: u32::MAX,
-        permitted: u32::MAX,
-        inheritable: u32::MAX,
-    }; 2];
     if unsafe {
         libc::syscall(
             libc::SYS_getresuid,
@@ -433,16 +394,14 @@ pub(in crate::run) unsafe fn harden_owned_child(
                 gids.as_mut_ptr().add(2),
             )
         } != 0
-        || unsafe { libc::syscall(libc::SYS_capget, &mut header, actual_caps.as_mut_ptr()) } != 0
     {
         return Err(unsafe { last_errno() });
     }
+    let held = crate::caps::read_sets_via_capget().map_err(no_errno)?;
     if uids != [identity.uid; 3]
         || gids != [identity.gid; 3]
         || !unsafe { child_groups_match(identity) }
-        || actual_caps
-            .iter()
-            .any(|caps| caps.effective != 0 || caps.permitted != 0 || caps.inheritable != 0)
+        || held.effective | held.permitted | held.inheritable != 0
         || unsafe { libc::syscall(libc::SYS_prctl, libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) } != 1
     {
         return Err(libc::EPERM);

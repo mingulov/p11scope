@@ -693,11 +693,16 @@ fn a_not_permitted_probe_refuses_by_privilege_whatever_the_override() {
 
 fn facts(euid_root: bool, cap_eff: Option<u64>, paranoid: Option<i64>) -> PrivilegeFacts {
     PrivilegeFacts {
-        euid_root,
-        cap_eff,
-        sys_admin: cap_eff.map(|mask| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0),
-        init_user_ns: Some(true),
+        rights: rights(euid_root, cap_eff, Some(true)),
         perf_event_paranoid: paranoid,
+    }
+}
+
+fn rights(euid_root: bool, effective: Option<u64>, init_user_ns: Option<bool>) -> Rights {
+    Rights {
+        effective,
+        init_user_ns,
+        euid_root,
         container: false,
     }
 }
@@ -710,7 +715,7 @@ fn facts(euid_root: bool, cap_eff: Option<u64>, paranoid: Option<i64>) -> Privil
 fn capability_facts_are_judged_in_the_initial_user_namespace() {
     let why = "loading the BPF object: Operation not permitted (os error 1)";
     let remapped = PrivilegeFacts {
-        init_user_ns: Some(false),
+        rights: rights(true, Some(u64::MAX), Some(false)),
         ..facts(true, Some(u64::MAX), Some(4))
     };
     for why in [
@@ -732,15 +737,14 @@ fn capability_facts_are_judged_in_the_initial_user_namespace() {
     assert!(perf_open_restricted(remapped));
     // An unreadable user-namespace link does not invent a remap.
     let unknown_ns = PrivilegeFacts {
-        init_user_ns: None,
+        rights: rights(true, Some(u64::MAX), None),
         ..facts(true, Some(u64::MAX), Some(4))
     };
     assert!(not_permitted_message(why, unknown_ns, "/usr/bin/p11scope").contains("even as root"));
     assert!(!perf_open_restricted(unknown_ns));
     // An unreadable CapEff.
     let unread = PrivilegeFacts {
-        cap_eff: None,
-        sys_admin: None,
+        rights: rights(true, None, Some(true)),
         ..facts(true, Some(0), Some(2))
     };
     let message = not_permitted_message(why, unread, "/usr/bin/p11scope");
@@ -826,8 +830,7 @@ fn assert_not_permitted_wording_matches_host_gate() {
         not_permitted_message(
             why,
             PrivilegeFacts {
-                cap_eff: None,
-                sys_admin: None,
+                rights: rights(true, None, Some(true)),
                 ..facts(true, Some(0), Some(2))
             },
             "/usr/bin/p11scope",
@@ -835,7 +838,7 @@ fn assert_not_permitted_wording_matches_host_gate() {
         not_permitted_message(
             why,
             PrivilegeFacts {
-                init_user_ns: Some(false),
+                rights: rights(true, Some(u64::MAX), Some(false)),
                 ..facts(true, Some(u64::MAX), Some(4))
             },
             "/usr/bin/p11scope",

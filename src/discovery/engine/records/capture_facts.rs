@@ -137,6 +137,41 @@ impl Engine {
         self.invalidate_causal_timing();
     }
 
+    /// One timed link detach for a candidate: the groups it broke are rebuilt,
+    /// and a failed detach leaves the gap named by `subject` and `reason`.
+    pub(in crate::discovery::engine) fn detach_and_rebuild(
+        &mut self,
+        session: &mut dyn EngineSession,
+        candidate: &mut LiveCandidate,
+        stage: &'static str,
+        detach: impl FnOnce(&mut dyn EngineSession) -> Result<DetachOutcome>,
+        (subject, reason): (&str, &str),
+        outcome: &mut ApplyOutcome,
+    ) {
+        let start = crate::attach::monotonic_ns();
+        let detached = detach(session);
+        self.sync_physical_gap(session);
+        self.stage_timings.span(
+            crate::timing::StageKind::Attach,
+            stage,
+            start,
+            crate::attach::monotonic_ns(),
+        );
+        match detached {
+            Ok(report) => {
+                let owners = candidate_timing_owners(candidate);
+                self.apply_group_rebuild(
+                    &mut candidate.plan,
+                    &owners,
+                    &candidate.pinned,
+                    report,
+                    outcome,
+                );
+            }
+            Err(_) => self.mark_partial(subject, reason),
+        }
+    }
+
     /// Applies one multi-group rebuild report with the existing conservative
     /// rules: recompleted survivors record fresh completions through the
     /// same records fresh attach uses, failed survivors deactivate and

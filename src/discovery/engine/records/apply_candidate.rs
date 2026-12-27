@@ -323,33 +323,17 @@ impl Engine {
                     })
                     .cloned()
                     .collect();
-                let detach_selection_start = crate::attach::monotonic_ns();
-                let detach_selection_outcome = session.detach_failed_slots(&detach);
-                self.sync_physical_gap(session);
-                self.stage_timings.span(
-                    crate::timing::StageKind::Attach,
+                self.detach_and_rebuild(
+                    session,
+                    &mut candidate,
                     "detach_selection",
-                    detach_selection_start,
-                    crate::attach::monotonic_ns(),
+                    |session| session.detach_failed_slots(&detach),
+                    (
+                        "live interface selection",
+                        "a refused selection table could not detach one-shot additions",
+                    ),
+                    &mut *outcome,
                 );
-                match detach_selection_outcome {
-                    Ok(report) => {
-                        let owners = candidate_timing_owners(&candidate);
-                        self.apply_group_rebuild(
-                            &mut candidate.plan,
-                            &owners,
-                            &candidate.pinned,
-                            report,
-                            &mut *outcome,
-                        );
-                    }
-                    Err(_) => {
-                        self.mark_partial(
-                            "live interface selection",
-                            "a refused selection table could not detach one-shot additions",
-                        );
-                    }
-                }
                 for slot in detach {
                     candidate.plan.deactivate(slot.index);
                 }
@@ -460,33 +444,17 @@ impl Engine {
                 })
                 .cloned()
                 .collect();
-            let detach_rollback_start = crate::attach::monotonic_ns();
-            let detach_rollback_outcome = session.detach_failed_slots(&rollback);
-            self.sync_physical_gap(session);
-            self.stage_timings.span(
-                crate::timing::StageKind::Attach,
+            self.detach_and_rebuild(
+                session,
+                &mut candidate,
                 "detach_rollback",
-                detach_rollback_start,
-                crate::attach::monotonic_ns(),
+                |session| session.detach_failed_slots(&rollback),
+                (
+                    "offline interface selection",
+                    "a failed manifest selection table could not detach its successful prefix",
+                ),
+                &mut *outcome,
             );
-            match detach_rollback_outcome {
-                Ok(report) => {
-                    let owners = candidate_timing_owners(&candidate);
-                    self.apply_group_rebuild(
-                        &mut candidate.plan,
-                        &owners,
-                        &candidate.pinned,
-                        report,
-                        &mut *outcome,
-                    );
-                }
-                Err(_) => {
-                    self.mark_partial(
-                        "offline interface selection",
-                        "a failed manifest selection table could not detach its successful prefix",
-                    );
-                }
-            }
             for slot in rollback {
                 candidate.plan.deactivate(slot.index);
             }

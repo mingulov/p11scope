@@ -18,29 +18,7 @@ pub(in crate::discovery::engine) fn lower_publication_record(
     budget: &mut CaptureWorkBudget,
     gi_hook: Option<(&str, HookAbi)>,
 ) -> Result<Option<(ScannedModule, bool)>, String> {
-    if !valid_discovery_record(record) {
-        return Err("malformed discovery record reached export lowering".into());
-    }
-    let Some(expected_abi) = export_abi(record.kind) else {
-        return Err("non-export discovery record reached export lowering".into());
-    };
-    let (_hook_name, abi) = match record.kind {
-        DISCOVERY_KIND_INTERFACE_RETURN => {
-            gi_hook.ok_or("selection record reached export lowering without its bound hook")?
-        }
-        _ => {
-            if gi_hook.is_some() {
-                return Err("export record reached export lowering with a selection hook".into());
-            }
-            let Some(resolved) = hooks.by_id(record.symbol_id) else {
-                return Err("export record names an unknown private hook ID".into());
-            };
-            resolved
-        }
-    };
-    if abi != expected_abi {
-        return Err("export record kind disagrees with its private hook ABI".into());
-    }
+    bound_publication_hook(hooks, record, gi_hook)?;
     if !matches!(maps.resolve(record.table_ptr), Resolved::File { permissions, inode, path: MappedPath::Usable(_), .. } if inode != 0 && permissions[0] == b'r')
     {
         return Ok(None);
@@ -373,33 +351,17 @@ impl Engine {
             .cloned()
             .collect();
         if !orphaned_selection.is_empty() {
-            let detach_orphaned_start = crate::attach::monotonic_ns();
-            let detach_orphaned_outcome = session.detach_slots(&orphaned_selection);
-            self.sync_physical_gap(session);
-            self.stage_timings.span(
-                crate::timing::StageKind::Attach,
+            self.detach_and_rebuild(
+                session,
+                candidate,
                 "detach_orphaned_selection",
-                detach_orphaned_start,
-                crate::attach::monotonic_ns(),
+                |session| session.detach_slots(&orphaned_selection),
+                (
+                    "live discovery detach",
+                    "stale selection claims lost their final owner but one link detach failed",
+                ),
+                &mut *outcome,
             );
-            match detach_orphaned_outcome {
-                Ok(report) => {
-                    let owners = candidate_timing_owners(candidate);
-                    self.apply_group_rebuild(
-                        &mut candidate.plan,
-                        &owners,
-                        &candidate.pinned,
-                        report,
-                        &mut *outcome,
-                    );
-                }
-                Err(_) => {
-                    self.mark_partial(
-                        "live discovery detach",
-                        "stale selection claims lost their final owner but one link detach failed",
-                    );
-                }
-            }
         }
         for slot in orphaned_selection {
             candidate.plan.deactivate(slot.index);
@@ -407,33 +369,17 @@ impl Engine {
         let retired = candidate
             .plan
             .retire_unpinned_targets(&cleaned_pins, self.publish.plan().slots.len());
-        let detach_retired_start = crate::attach::monotonic_ns();
-        let detach_retired_outcome = session.detach_slots(&retired);
-        self.sync_physical_gap(session);
-        self.stage_timings.span(
-            crate::timing::StageKind::Attach,
+        self.detach_and_rebuild(
+            session,
+            candidate,
             "detach_retired",
-            detach_retired_start,
-            crate::attach::monotonic_ns(),
+            |session| session.detach_slots(&retired),
+            (
+                "live discovery detach",
+                "generation loss cleanup had a one-shot detach failure",
+            ),
+            &mut *outcome,
         );
-        match detach_retired_outcome {
-            Ok(report) => {
-                let owners = candidate_timing_owners(candidate);
-                self.apply_group_rebuild(
-                    &mut candidate.plan,
-                    &owners,
-                    &candidate.pinned,
-                    report,
-                    &mut *outcome,
-                );
-            }
-            Err(_) => {
-                self.mark_partial(
-                    "live discovery detach",
-                    "generation loss cleanup had a one-shot detach failure",
-                );
-            }
-        }
         commit_cleaned_candidate_identity(candidate, cleaned_pins, cleaned_modules, stale_views);
     }
 

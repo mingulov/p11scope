@@ -135,6 +135,39 @@ pub(super) enum HeapLowerOutcome {
     Unowned(ScannedTable, bool),
 }
 
+/// The hook a publication record came through, once the record is well formed
+/// and its kind agrees with that hook's ABI.
+pub(super) fn bound_publication_hook<'h>(
+    hooks: &'h HookRegistry,
+    record: &DiscoveryRecord,
+    gi_hook: Option<(&'h str, HookAbi)>,
+) -> Result<(&'h str, HookAbi), String> {
+    if !valid_discovery_record(record) {
+        return Err("malformed discovery record reached export lowering".into());
+    }
+    let Some(expected_abi) = export_abi(record.kind) else {
+        return Err("non-export discovery record reached export lowering".into());
+    };
+    let (hook_name, abi) = match record.kind {
+        DISCOVERY_KIND_INTERFACE_RETURN => {
+            gi_hook.ok_or("selection record reached export lowering without its bound hook")?
+        }
+        _ => {
+            if gi_hook.is_some() {
+                return Err("export record reached export lowering with a selection hook".into());
+            }
+            let Some(resolved) = hooks.by_id(record.symbol_id) else {
+                return Err("export record names an unknown private hook ID".into());
+            };
+            resolved
+        }
+    };
+    if abi != expected_abi {
+        return Err("export record kind disagrees with its private hook ABI".into());
+    }
+    Ok((hook_name, abi))
+}
+
 /// Lowers a published table the file-backed prefix path could not own:
 /// heap/anonymous tables (wrapper `&live->bound`, anonymous-BSS legacy)
 /// and list-element records, which carry the table address but no prefix
@@ -162,31 +195,9 @@ pub(super) fn lower_heap_publication_record(
     budget: &mut CaptureWorkBudget,
     gi_hook: Option<(&str, HookAbi)>,
 ) -> Result<HeapLowerOutcome, String> {
-    // Mirror the file-backed path's validation: this runs only after it
-    // returned None, but a record is never trusted twice — re-derive.
-    if !valid_discovery_record(record) {
-        return Err("malformed discovery record reached export lowering".into());
-    }
-    let Some(expected_abi) = export_abi(record.kind) else {
-        return Err("non-export discovery record reached export lowering".into());
-    };
-    let (hook_name, abi) = match record.kind {
-        DISCOVERY_KIND_INTERFACE_RETURN => {
-            gi_hook.ok_or("selection record reached export lowering without its bound hook")?
-        }
-        _ => {
-            if gi_hook.is_some() {
-                return Err("export record reached export lowering with a selection hook".into());
-            }
-            let Some(resolved) = hooks.by_id(record.symbol_id) else {
-                return Err("export record names an unknown private hook ID".into());
-            };
-            resolved
-        }
-    };
-    if abi != expected_abi {
-        return Err("export record kind disagrees with its private hook ABI".into());
-    }
+    // The file-backed path checked this already, but a record is never
+    // trusted twice: re-derive.
+    let (hook_name, _abi) = bound_publication_hook(hooks, record, gi_hook)?;
     if !view.still_the_same() {
         return Err("process generation changed before export lowering".into());
     }

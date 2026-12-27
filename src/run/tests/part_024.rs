@@ -943,12 +943,13 @@ fn a_held_stop_signal_is_counted_when_the_hold_ends() {
     let _signal_guard = ActualSignalTestGuard::hold();
     let stop = install_stop_flag().unwrap();
     let load = |fails: bool| -> Result<()> {
-        let _held = hold_stop_signals();
-        // SAFETY: the signal goes to this thread, which holds it back.
-        unsafe { libc::pthread_kill(libc::pthread_self(), libc::SIGTERM) };
-        assert_eq!(stop.stop_requests(), u8::from(fails), "counted while held");
-        anyhow::ensure!(!fails, "refused");
-        Ok(())
+        load_held(|| {
+            // SAFETY: the signal goes to this thread, which holds it back.
+            unsafe { libc::pthread_kill(libc::pthread_self(), libc::SIGTERM) };
+            assert_eq!(stop.stop_requests(), u8::from(fails), "counted while held");
+            anyhow::ensure!(!fails, "refused");
+            Ok(())
+        })
     };
     load(false).unwrap();
     assert_eq!(stop.stop_requests(), 1);

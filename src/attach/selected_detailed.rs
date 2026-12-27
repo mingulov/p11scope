@@ -331,9 +331,7 @@ pub(super) fn load_bootstrap(ebpf: &mut crate::bpf_maps::Ebpf, btf: &aya::Btf) -
         .program_mut("p11_selected_bootstrap")
         .context("selected bootstrap program")?
         .try_into()?;
-    let _held = crate::run::hold_stop_signals();
-    program
-        .load("task", btf)
+    crate::run::load_held(|| program.load("task", btf))
         .context("loading selected identity-only task iterator")
 }
 

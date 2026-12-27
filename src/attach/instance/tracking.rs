@@ -497,16 +497,18 @@ impl InstanceTracking {
             let hook = ebpf
                 .program_mut(program)
                 .with_context(|| format!("program {program} missing from object"))?;
-            let _held = crate::run::hold_stop_signals();
-            if EXIT_PROGRAMS.contains(&program) {
-                <&mut FExit>::try_from(hook)?
-                    .load(target, btf)
-                    .with_context(|| format!("loading fexit {program} on {target}"))?;
-            } else {
-                <&mut FEntry>::try_from(hook)?
-                    .load(target, btf)
-                    .with_context(|| format!("loading fentry {program} on {target}"))?;
-            }
+            crate::run::load_held(|| -> anyhow::Result<()> {
+                if EXIT_PROGRAMS.contains(&program) {
+                    <&mut FExit>::try_from(hook)?
+                        .load(target, btf)
+                        .with_context(|| format!("loading fexit {program} on {target}"))?;
+                } else {
+                    <&mut FEntry>::try_from(hook)?
+                        .load(target, btf)
+                        .with_context(|| format!("loading fentry {program} on {target}"))?;
+                }
+                Ok(())
+            })?;
             let fd = ebpf
                 .program(program)
                 .context("loaded image hook program")?

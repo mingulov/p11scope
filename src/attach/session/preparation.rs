@@ -392,39 +392,41 @@ impl Session {
                         };
                     }
                     SessionPreparation::LoadProgram(prog_name) => {
-                        let _held = crate::run::hold_stop_signals();
-                        if matches!(prog_name, "sched_process_exec" | "sched_process_exit") {
-                            let prog: &mut RawTracePoint = ebpf
-                                .program_mut(prog_name)
-                                .with_context(|| {
-                                    format!("program {prog_name} missing from object")
-                                })?
-                                .try_into()?;
-                            prog.load()
-                                .with_context(|| format!("loading required raw {prog_name}"))?;
-                        } else if prog_name == "task_newtask" {
-                            let prog: &mut BtfTracePoint = ebpf
-                                .program_mut(prog_name)
-                                .context("program task_newtask missing from object")?
-                                .try_into()?;
-                            prog.load("task_newtask", host.btf())
-                                .context("loading required typed task_newtask")?;
-                        } else {
-                            let prog: &mut UProbe = ebpf
-                                .program_mut(prog_name)
-                                .with_context(|| {
-                                    format!("program {prog_name} missing from object")
-                                })?
-                                .try_into()?;
-                            if loads_with_multi_flag(backend, prog_name, dynamic_multi) {
-                                prog.load_multi().with_context(|| {
-                                    format!("loading {prog_name} for multi attach")
-                                })?;
-                            } else {
+                        crate::run::load_held(|| -> Result<()> {
+                            if matches!(prog_name, "sched_process_exec" | "sched_process_exit") {
+                                let prog: &mut RawTracePoint = ebpf
+                                    .program_mut(prog_name)
+                                    .with_context(|| {
+                                        format!("program {prog_name} missing from object")
+                                    })?
+                                    .try_into()?;
                                 prog.load()
-                                    .with_context(|| format!("loading {prog_name}"))?;
+                                    .with_context(|| format!("loading required raw {prog_name}"))?;
+                            } else if prog_name == "task_newtask" {
+                                let prog: &mut BtfTracePoint = ebpf
+                                    .program_mut(prog_name)
+                                    .context("program task_newtask missing from object")?
+                                    .try_into()?;
+                                prog.load("task_newtask", host.btf())
+                                    .context("loading required typed task_newtask")?;
+                            } else {
+                                let prog: &mut UProbe = ebpf
+                                    .program_mut(prog_name)
+                                    .with_context(|| {
+                                        format!("program {prog_name} missing from object")
+                                    })?
+                                    .try_into()?;
+                                if loads_with_multi_flag(backend, prog_name, dynamic_multi) {
+                                    prog.load_multi().with_context(|| {
+                                        format!("loading {prog_name} for multi attach")
+                                    })?;
+                                } else {
+                                    prog.load()
+                                        .with_context(|| format!("loading {prog_name}"))?;
+                                }
                             }
-                        }
+                            Ok(())
+                        })?;
                     }
                     SessionPreparation::LoadImagePrograms => {
                         if selected.is_some() {

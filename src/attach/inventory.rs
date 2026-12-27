@@ -347,21 +347,23 @@ impl PreparedInventory {
                         .ebpf_mut()?
                         .program_mut(name)
                         .with_context(|| format!("Inventory program {name}"))?;
-                    let _held = crate::run::hold_stop_signals();
-                    match mode {
-                        InventoryProgramLoad::RawTracePoint => {
-                            let program: &mut RawTracePoint = program.try_into()?;
-                            program.load()?;
-                        }
-                        InventoryProgramLoad::UProbe | InventoryProgramLoad::UProbeMulti => {
-                            let program: &mut UProbe = program.try_into()?;
-                            if mode == InventoryProgramLoad::UProbeMulti {
-                                program.load_multi()?;
-                            } else {
+                    crate::run::load_held(|| -> Result<()> {
+                        match mode {
+                            InventoryProgramLoad::RawTracePoint => {
+                                let program: &mut RawTracePoint = program.try_into()?;
                                 program.load()?;
                             }
+                            InventoryProgramLoad::UProbe | InventoryProgramLoad::UProbeMulti => {
+                                let program: &mut UProbe = program.try_into()?;
+                                if mode == InventoryProgramLoad::UProbeMulti {
+                                    program.load_multi()?;
+                                } else {
+                                    program.load()?;
+                                }
+                            }
                         }
-                    }
+                        Ok(())
+                    })?;
                 }
                 InventoryPreparation::PublishTailCalls => {
                     publish_and_freeze_tail_calls(state.ebpf_mut()?, false)?;

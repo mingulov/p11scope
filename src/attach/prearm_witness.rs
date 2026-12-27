@@ -141,87 +141,89 @@ pub(crate) fn load_witness_programs(
         let program = ebpf
             .program_mut(name)
             .ok_or(LoadError::MissingProgram(name))?;
-        let _held = crate::run::hold_stop_signals();
-        match name {
-            PROGRAM_WALK => {
-                let program: &mut aya::programs::Iter =
+        crate::run::load_held(|| -> Result<(), LoadError> {
+            match name {
+                PROGRAM_WALK => {
+                    let program: &mut aya::programs::Iter =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load(crate::attach::identity_iter::ITER_TYPE_TASK_VMA, btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-            }
-            PROGRAM_TORN => {
-                let program: &mut aya::programs::FExit =
+                        .load(crate::attach::identity_iter::ITER_TYPE_TASK_VMA, btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                PROGRAM_TORN => {
+                    let program: &mut aya::programs::FExit =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load("exit_mmap", btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-            }
-            PROGRAM_UNMAP => {
-                let program: &mut aya::programs::FEntry =
+                        .load("exit_mmap", btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                PROGRAM_UNMAP => {
+                    let program: &mut aya::programs::FEntry =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load("uprobe_munmap", btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-            }
-            PROGRAM_MIGRATE => {
-                let program: &mut aya::programs::FEntry =
+                        .load("uprobe_munmap", btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                PROGRAM_MIGRATE => {
+                    let program: &mut aya::programs::FEntry =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load("cgroup_migrate", btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-            }
-            PROGRAM_DEPART_EXIT => {
-                let program: &mut aya::programs::FEntry =
+                        .load("cgroup_migrate", btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                PROGRAM_DEPART_EXIT => {
+                    let program: &mut aya::programs::FEntry =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load("exit_mm_release", btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-            }
-            PROGRAM_DEPART_EXEC => {
-                let program: &mut aya::programs::FEntry =
+                        .load("exit_mm_release", btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                PROGRAM_DEPART_EXEC => {
+                    let program: &mut aya::programs::FEntry =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load("exec_mm_release", btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
-            }
-            PROGRAM_DEPART => {
-                let program: &mut aya::programs::FEntry =
+                        .load("exec_mm_release", btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                PROGRAM_DEPART => {
+                    let program: &mut aya::programs::FEntry =
+                        program
+                            .try_into()
+                            .map_err(|error: aya::programs::ProgramError| {
+                                LoadError::Aya(format!("{error:#}"))
+                            })?;
                     program
-                        .try_into()
-                        .map_err(|error: aya::programs::ProgramError| {
-                            LoadError::Aya(format!("{error:#}"))
-                        })?;
-                program
-                    .load("mm_exit_exec_release", btf)
-                    .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                        .load("mm_exit_exec_release", btf)
+                        .map_err(|error| LoadError::Aya(format!("{error:#}")))?;
+                }
+                _ => return Err(LoadError::MissingProgram(name)),
             }
-            _ => return Err(LoadError::MissingProgram(name)),
-        }
+            Ok(())
+        })?;
     }
     Ok(StrictWitness { ebpf })
 }

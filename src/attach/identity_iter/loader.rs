@@ -166,8 +166,7 @@ pub fn load_identity_object_strict(btf: &aya::Btf) -> Result<StrictIdentity, Loa
             .program_mut(name)
             .ok_or(LoadError::MissingProgram(name))?
             .try_into()?;
-        let _held = crate::run::hold_stop_signals();
-        program.load(ITER_TYPE_TASK_VMA, btf)?;
+        crate::run::load_held(|| program.load(ITER_TYPE_TASK_VMA, btf))?;
     }
     let fd_of = |ebpf: &crate::bpf_maps::Ebpf, name: &'static str| -> Result<OwnedFd, LoadError> {
         let program = ebpf.program(name).ok_or(LoadError::MissingProgram(name))?;

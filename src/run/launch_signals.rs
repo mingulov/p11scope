@@ -452,35 +452,35 @@ pub(crate) fn install_stop_flag_for(signals: &[libc::c_int]) -> Result<Arc<Signa
     Ok(state)
 }
 
-/// Keeps the stop signals away from this thread while the kernel checks one
-/// program, until dropped. A signal breaks the check off with EAGAIN, and the
+/// Runs `load`, the kernel's check of one program, with the stop signals held
+/// back from this thread. A signal breaks the check off with EAGAIN, and the
 /// loader library then repeats it with a log, which takes several times as
 /// long; a second signal makes it give up, as if the kernel refused the
-/// program. A held signal arrives when this is dropped, or on another thread
-/// at once. Hold it for one program only, and start no thread or process
-/// meanwhile: they would inherit the mask.
-#[must_use]
-pub(crate) struct StopSignalsHeld {
-    before: libc::sigset_t,
-    /// The mask belongs to the thread, so the guard stays on it.
-    _here: std::marker::PhantomData<*const ()>,
+/// program. A held signal arrives after `load`, or on another thread at once.
+/// Start no thread or process in `load`: it would inherit the mask.
+pub(crate) fn load_held<T>(load: impl FnOnce() -> T) -> T {
+    let _held = StopSignalsHeld::new();
+    load()
 }
 
-pub(crate) fn hold_stop_signals() -> StopSignalsHeld {
-    // SAFETY: both sets are initialised by the calls below before they are
-    // read, and `pthread_sigmask` changes only this thread's mask. It fails
-    // only for an invalid `how`.
-    unsafe {
-        let mut held: libc::sigset_t = std::mem::zeroed();
-        let mut before: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut held);
-        for signal in STOP_SIGNALS {
-            libc::sigaddset(&mut held, signal);
-        }
-        libc::pthread_sigmask(libc::SIG_BLOCK, &held, &mut before);
-        StopSignalsHeld {
-            before,
-            _here: std::marker::PhantomData,
+struct StopSignalsHeld {
+    before: libc::sigset_t,
+}
+
+impl StopSignalsHeld {
+    fn new() -> Self {
+        // SAFETY: every set and action is initialised by the calls below
+        // before it is read, and `pthread_sigmask` changes only this thread's
+        // mask. The calls fail only for an invalid signal or `how`.
+        unsafe {
+            let mut held: libc::sigset_t = std::mem::zeroed();
+            let mut before: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut held);
+            for signal in STOP_SIGNALS {
+                libc::sigaddset(&mut held, signal);
+            }
+            libc::pthread_sigmask(libc::SIG_BLOCK, &held, &mut before);
+            Self { before }
         }
     }
 }

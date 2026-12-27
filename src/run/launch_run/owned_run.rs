@@ -352,6 +352,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
     // probes attach.
     if let Some(group) = owned.run_cgroup.as_ref()
         && let Scope::Cgroup { dir, .. } = &scope
+        && !stop.interrupted()
     {
         let tree = crate::attach::member_stop::RunTree::of(group);
         owned.member_stops = start_run_member_stops(&mut engine, dir, tree, pid);

@@ -20,6 +20,10 @@
 # refusals, the pins, the cleanup trap and the oracle mutations.
 set -eu
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/cell-lib.sh
+. scripts/cell-lib.sh
+# An inventory capture is ready once pass 0 has its summary line.
+CELL_READY='^p11scope: pass 0: [0-9]* scanned'
 
 ORACLE=scripts/container-cells-oracle.py
 HOLDER_DOCKERFILE=deploy/Dockerfile.holder
@@ -86,24 +90,10 @@ CONTROLLER (run order, after R-D1):
   # Variant sharing the D1 build instead of building a second image:
   sh scripts/late-provider-negative.sh --host dev --observer BIN --image p11scope-ctr-shared:<D1-TOKEN> --token <TOKEN>
   # N4 on fedora (optional; needs the D1 bundle plus this driver there):
-  scp scripts/late-provider-negative.sh scripts/container-cells-oracle.py scripts/lib.sh scripts/cleanup-traps.sh fedora:/home/user/p11scope-ctr-<TOKEN>/scripts/
+  scp scripts/late-provider-negative.sh scripts/container-cells-oracle.py scripts/lib.sh scripts/cell-lib.sh scripts/cleanup-traps.sh fedora:/home/user/p11scope-ctr-<TOKEN>/scripts/
   ssh fedora sh /home/user/p11scope-ctr-<TOKEN>/scripts/late-provider-negative.sh --host fedora-private --task-root /home/user/p11scope-ctr-<TOKEN> --bundle-dir /home/user/p11scope-ctr-<TOKEN>/bundle --observer /home/user/p11scope-ctr-<TOKEN>/p11scope --token <TOKEN>
 EOF
     exit 2
-}
-
-valid_token() {
-    case $1 in
-        ''|*[!a-z0-9-]*|-*|*-) return 1 ;;
-        *) [ "${#1}" -le 40 ] ;;
-    esac
-}
-
-valid_count() {
-    case $1 in
-        ''|*[!0-9]*|0*) return 1 ;;
-        *) [ "${#1}" -le 7 ] ;;
-    esac
 }
 
 self_test() {
@@ -126,7 +116,7 @@ self_test() {
         || { echo "inventory --system --duration left src/cli.rs" >&2; exit 1; }
     _cli_source | grep -q '\[--identity-backend auto|userspace|kernel\]' \
         || { echo "inventory --identity-backend left src/cli.rs" >&2; exit 1; }
-    for bad in "" "--host" "--host bogus" "--host dev" \
+    st_refuses "n4 driver" "" "--host" "--host bogus" "--host dev" \
                "--host dev --observer" "--host dev --observer /nonexistent" \
                "--host dev --observer /bin/true --token UPPER" \
                "--host dev --observer /bin/true --token -x" \
@@ -137,15 +127,7 @@ self_test() {
                "--host dev --observer /bin/true --late-delay x" \
                "--host fedora-private --observer /bin/true" \
                "--host fedora-private --observer /bin/true --task-root /tmp" \
-               "--bogus" "--keep --bogus"; do
-        status=0
-        # shellcheck disable=SC2086
-        sh "$0" $bad >/dev/null 2>&1 || status=$?
-        [ "$status" -eq 2 ] || {
-            echo "n4 driver exited $status (want 2) for: [$bad]" >&2
-            exit 1
-        }
-    done
+               "--bogus" "--keep --bogus"
     # The oracle call bounds L's entries by its ledger and O's entries
     # by its own. The bracketed letters keep this grep from matching
     # its own line.
@@ -153,63 +135,23 @@ self_test() {
         || { echo "oracle call lost --iters-l" >&2; exit 1; }
     grep -q -- '--iters-o "\$ITERS_[O]"' "$0" \
         || { echo "oracle call lost --iters-o" >&2; exit 1; }
-    n4_help_self_test
+    st_help "--host dev --observer BIN" "--host fedora-private --task-root" \
+                  "inventory --system --duration" "--identity-backend" \
+                  "SUMMARY cell=N4" "p11scope-ctr-shared:<D1-TOKEN>" \
+                  "--iters-o 400 --iters-l 250 --duration 60 --late-delay 20"
     n4_stub_self_test
     python3 -I "$ORACLE" --self-test
     echo "late-provider-negative self-test: OK"
     exit 0
 }
 
-n4_help_self_test() {
-    help=$(sh "$0" --help 2>&1 || true)
-    for marker in "--host dev --observer BIN" "--host fedora-private --task-root" \
-                  "inventory --system --duration" "--identity-backend" \
-                  "SUMMARY cell=N4" "p11scope-ctr-shared:<D1-TOKEN>" \
-                  "--iters-o 400 --iters-l 250 --duration 60 --late-delay 20"; do
-        case $help in
-            *"$marker"*) ;;
-            *) echo "help lost its controller line: $marker" >&2; exit 1 ;;
-        esac
-    done
-}
-
 n4_stub_self_test() {
     stub=$(mktemp -d "${TMPDIR:-/tmp}/p11scope-n4-stub-XXXXXX")
     # shellcheck disable=SC2064
     trap "rm -rf '$stub'" EXIT
-    cat > "$stub/sudo" <<'EOF'
-#!/bin/sh
-[ "${1-}" = "-n" ] && shift
-exec "$@"
-EOF
-    cat > "$stub/echo-sudo" <<'EOF'
-#!/bin/sh
-printf 'SUDO'
-printf ' %s' "$@"
-printf '\n'
-EOF
-    chmod +x "$stub/sudo" "$stub/echo-sudo"
-    # The private dockerd command carries its own roots and no network.
-    argv=$(TASK_ROOT=$stub/task dockerd_argv)
-    for pin in "--data-root $stub/task/docker-data" \
-               "--exec-root $stub/task/docker-exec" \
-               "--pidfile $stub/task/dockerd.pid" \
-               "unix://$stub/task/docker.sock" \
-               "--bridge=none" "--iptables=false"; do
-        case $argv in
-            *"$pin"*) ;;
-            *) echo "dockerd argv lost its pin: $pin" >&2; exit 1 ;;
-        esac
-    done
-    # The observer always runs through `sudo -n`, args verbatim.
-    mkdir -p "$stub/echobin"
-    cp "$stub/echo-sudo" "$stub/echobin/sudo"
-    chmod +x "$stub/echobin/sudo"
-    got=$(OBSERVER=/nonexistent/p11scope PATH="$stub/echobin:$stub" obs inventory --system)
-    case $got in
-        "SUDO -n /nonexistent/p11scope inventory --system") ;;
-        *) echo "observer command lost sudo -n: $got" >&2; exit 1 ;;
-    esac
+    st_sudo_stubs
+    st_dockerd_argv
+    st_observer_sudo
     # N4 records the storage driver without gating on it (the late-provider
     # boundary is not overlay-specific).
     cat > "$stub/docker" <<'EOF'
@@ -223,44 +165,9 @@ EOF
         || { echo "non-overlay driver refused" >&2; exit 1; }
     grep -q "driver=btrfs" "$stub/facts.log" \
         || { echo "driver not recorded" >&2; exit 1; }
-    # LEDGER lines: exactly one complete JSON ledger with 6xN successes.
-    printf '%s\n' "READY pid=1" \
-        'LEDGER {"schema":"p11scope/public-cli-ledger/v1","pid":1,"complete":true,"functions":[{"name":"C_GenerateRandom","attempts":250,"successful":250},{"name":"C_DigestInit","attempts":250,"successful":250},{"name":"C_Digest","attempts":250,"successful":250},{"name":"C_FindObjectsInit","attempts":250,"successful":250},{"name":"C_FindObjects","attempts":250,"successful":250},{"name":"C_FindObjectsFinal","attempts":250,"successful":250}]}' \
-        > "$stub/good.log"
-    PATH="$stub:$PATH" ledger_is "$stub/good.log" 250 \
-        || { echo "good LEDGER refused" >&2; exit 1; }
-    printf '%s\n' "READY pid=1" > "$stub/missing.log"
-    if PATH="$stub:$PATH" ledger_is "$stub/missing.log" 250 >/dev/null 2>&1; then
-        echo "missing LEDGER accepted" >&2
-        exit 1
-    fi
-    # Bundle verification: the sha256 list gates the tarball.
-    printf 'fake-tarball-bytes' > "$stub/image.tar"
-    printf 'img:t\n' > "$stub/image-name.txt"
-    (cd "$stub" && sha256sum image.tar > sha256sum.txt)
-    (cd "$stub" && verify_bundle .) \
-        || { echo "good bundle refused" >&2; exit 1; }
-    printf 'x' >> "$stub/image.tar"
-    if (cd "$stub" && verify_bundle .) >/dev/null 2>&1; then
-        echo "corrupt bundle accepted" >&2
-        exit 1
-    fi
-    # Existing names are refused before anything is created or deleted.
-    cat > "$stub/docker" <<'EOF'
-#!/bin/sh
-if [ "$1" = "ps" ]; then printf '%s\n' "$STUB_NAMES"; exit 0; fi
-if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
-    [ "$STUB_IMAGE_PRESENT" = 1 ] && exit 0 || exit 1
-fi
-echo "unexpected docker call: $*" >&2; exit 1
-EOF
-    chmod +x "$stub/docker"
-    if STUB_NAMES="n4-o-t" PATH="$stub:$PATH" assert_name_free n4-o-t >/dev/null 2>&1; then
-        echo "existing container name accepted" >&2
-        exit 1
-    fi
-    STUB_NAMES="" PATH="$stub:$PATH" assert_name_free n4-o-t \
-        || { echo "free container name refused" >&2; exit 1; }
+    st_ledger 250
+    st_bundle
+    st_name_free n4-o-t
     STUB_IMAGE_PRESENT=1 PATH="$stub:$PATH" image_present img:t \
         || { echo "present image missed" >&2; exit 1; }
     if STUB_IMAGE_PRESENT=0 PATH="$stub:$PATH" image_present img:t >/dev/null 2>&1; then
@@ -291,23 +198,7 @@ EOF
         echo "cleanup removed a shared image" >&2
         exit 1
     fi
-    # Private-daemon stop: the daemon dies and its state is removed.
-    mkdir -p "$stub/task/docker-data" "$stub/task/docker-exec"
-    sleep 60 &
-    sleeper=$!
-    printf '%s' "$sleeper" > "$stub/task/dockerd.pid"
-    proc_starttime "$sleeper" > "$stub/task/dockerd.start"
-    : > "$stub/task/docker.sock"
-    PATH="$stub:$PATH" TASK_ROOT=$stub/task stop_private_daemon \
-        || { echo "stop_private_daemon failed" >&2; kill "$sleeper" 2>/dev/null || true; exit 1; }
-    if kill -0 "$sleeper" 2>/dev/null; then
-        echo "private daemon survived its stop" >&2
-        kill "$sleeper" 2>/dev/null || true
-        exit 1
-    fi
-    for gone in docker-data docker-exec docker.sock dockerd.pid dockerd.start; do
-        [ ! -e "$stub/task/$gone" ] || { echo "daemon state survived: $gone" >&2; exit 1; }
-    done
+    st_daemon_stop
     # Mid-capture proof: L must start strictly after the capture did.
     start=$(date -u -d '2026-10-25T12:00:00Z' +%s)
     l_started_after "$start" "2026-10-25T12:00:20.123456789Z" \
@@ -338,26 +229,6 @@ EOF
 
 # ------------------------------------------------------------------ run path
 
-# Docker through the selected daemon: the local one on dev, the task-owned
-# private socket (root-owned, hence sudo) on fedora.
-dcli() {
-    if [ "${PRIVATE:-0}" -eq 1 ]; then
-        sudo -n docker -H "unix://$TASK_ROOT/docker.sock" "$@"
-    else
-        docker "$@"
-    fi
-}
-
-# The host observer always runs through passwordless sudo, args verbatim.
-obs() {
-    sudo -n "$OBSERVER" "$@"
-}
-
-# The exact private-daemon command (single source for start, facts and test).
-dockerd_argv() {
-    printf '%s\n' "dockerd --data-root $TASK_ROOT/docker-data --exec-root $TASK_ROOT/docker-exec --pidfile $TASK_ROOT/dockerd.pid -H unix://$TASK_ROOT/docker.sock --bridge=none --iptables=false"
-}
-
 # N4 records the storage driver but never gates on it: the never-seen late
 # provider boundary is about scan/admission timing, not overlay identity.
 record_docker_facts() {
@@ -373,58 +244,8 @@ record_docker_facts() {
     fact "docker-root=$docker_root backing-fs=$(stat -f -c '%T' "$docker_root" 2>/dev/null)"
 }
 
-assert_name_free() {
-    names=$(dcli ps -a --format '{{.Names}}' 2>/dev/null) \
-        || { echo "docker ps failed" >&2; return 1; }
-    if printf '%s\n' "$names" | grep -Fxq "$1"; then
-        echo "container $1 already exists; refusing to reuse or delete it" >&2
-        return 1
-    fi
-}
-
 image_present() {
     dcli image inspect "$1" >/dev/null 2>&1
-}
-
-# Exactly one complete gated JSON ledger with 6xN successes (gated.c prints
-# `READY pid=` once and one `LEDGER {...}` line with complete/attempts/successful).
-ledger_is() {
-    python3 -I - "$1" "$2" <<'PY'
-import json, sys
-path, iters = sys.argv[1], int(sys.argv[2])
-ledgers = []
-ready = 0
-with open(path, encoding="utf-8") as handle:
-    for line in handle:
-        if line.startswith("READY "):
-            ready += 1
-        elif line.startswith("LEDGER "):
-            ledgers.append(json.loads(line[len("LEDGER "):]))
-if ready < 1 or len(ledgers) != 1:
-    raise SystemExit(f"want >=1 READY and 1 LEDGER, got {ready} and {len(ledgers)}")
-ledger = ledgers[0]
-if ledger.get("schema") != "p11scope/public-cli-ledger/v1":
-    raise SystemExit("bad ledger schema")
-if ledger.get("complete") is not True:
-    raise SystemExit("ledger incomplete")
-functions = ledger.get("functions")
-if not isinstance(functions, list) or len(functions) != 6:
-    raise SystemExit("want 6 ledger functions")
-names = set()
-for row in functions:
-    if row.get("attempts") != iters or row.get("successful") != iters:
-        raise SystemExit(f"ledger row is not 6x{iters}: {row}")
-    names.add(row.get("name"))
-if len(names) != 6:
-    raise SystemExit("ledger function names are not distinct")
-PY
-}
-
-# The bundle a D1 --bundle run wrote: tarball gated by its sha256 list plus name.
-verify_bundle() {
-    [ -f "$1/image.tar" ] && [ -f "$1/sha256sum.txt" ] && [ -f "$1/image-name.txt" ] \
-        || { echo "bundle $1 is incomplete" >&2; return 1; }
-    (cd "$1" && sha256sum -c sha256sum.txt) || return 1
 }
 
 # Its own containers always; the image only when this run owns it (a shared
@@ -436,57 +257,6 @@ cleanup_owned() {
     fi
 }
 
-# The private daemon always stops (even with --keep: fedora leaves nothing
-# running) and its state is removed.
-# proc_starttime PID prints field 22 of /proc/PID/stat (nothing when PID
-# is gone), parsed past comm, which may itself hold spaces and parens.
-proc_starttime() {
-    awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null
-}
-
-# daemon_alive PID PIN: PID lives and is still the pinned process. Never
-# kill -0: the daemon runs as root, so kill -0 from the caller fails
-# EPERM while it lives (a false "already dead" that would skip SIGKILL
-# and leak it) and succeeds on a reused pid (signaling the wrong one).
-daemon_alive() {
-    [ -n "$1" ] && [ -n "$2" ] || return 1
-    [ "$(proc_starttime "$1")" = "$2" ]
-}
-
-stop_private_daemon() {
-    if [ -f "$TASK_ROOT/dockerd.pid" ]; then
-        pid=$(cat "$TASK_ROOT/dockerd.pid")
-        case $pid in
-            ''|*[!0-9]*) echo "bad dockerd pid: $pid" >&2; return 1 ;;
-        esac
-        if [ ! -f "$TASK_ROOT/dockerd.start" ]; then
-            echo "dockerd pid $pid has no start-time pin; refusing to signal" >&2
-            return 1
-        fi
-        pin=$(cat "$TASK_ROOT/dockerd.start")
-        if daemon_alive "$pid" "$pin"; then
-            sudo -n kill "$pid" 2>/dev/null || true
-            i=0
-            while daemon_alive "$pid" "$pin" && [ "$i" -lt 30 ]; do
-                sleep 1
-                i=$((i + 1))
-            done
-            if daemon_alive "$pid" "$pin"; then
-                sudo -n kill -9 "$pid" 2>/dev/null || true
-                sleep 2
-            fi
-            if daemon_alive "$pid" "$pin"; then
-                echo "dockerd $pid survived SIGKILL" >&2
-                return 1
-            fi
-        else
-            echo "dockerd $pid already gone or reused; not signaling" >&2
-        fi
-    fi
-    sudo -n rm -rf "$TASK_ROOT/docker-data" "$TASK_ROOT/docker-exec" \
-        "$TASK_ROOT/docker.sock" "$TASK_ROOT/dockerd.pid" "$TASK_ROOT/dockerd.start"
-}
-
 # True when the RFC3339 container start is strictly after the capture-start
 # epoch: proves L never appeared in an earlier scan of this run.
 l_started_after() {
@@ -495,162 +265,20 @@ l_started_after() {
     [ "$started" -gt "$1" ] || { echo "L started at $2, not mid-capture" >&2; return 1; }
 }
 
-say() {
-    printf '%s\n' "$1"
+cell_label() {
+    echo "cell=N4 host=${HOST-none}"
 }
 
-fact() {
-    printf '%s\n' "$1" >>"$FACTS"
-}
-
-summarize() {
-    line="SUMMARY cell=N4 host=${HOST-none} verdict=$1 reason=\"$2\""
-    printf '%s\n' "$line"
-    if [ -n "${FACTS-}" ]; then
-        printf '%s\n' "$line" >>"$FACTS"
+keep_message() {
+    if [ "${IMAGE_SHARED:-0}" -eq 1 ]; then
+        echo "kept containers ${N4_O-} ${N4_L-} (--keep); shared image ${N4_IMAGE-} was already kept: delete with: docker rm -f ${N4_O-} ${N4_L-}" >&2
+    else
+        echo "kept containers ${N4_O-} ${N4_L-} and image ${N4_IMAGE-} (--keep): delete with: docker rm -f ${N4_O-} ${N4_L-}; docker image rm -f ${N4_IMAGE-}" >&2
     fi
-}
-
-unrun() {
-    summarize UNRUN "$1"
-    exit 3
-}
-
-fail_cell() {
-    summarize FAIL "$1"
-    exit 1
-}
-
-pass_cell() {
-    summarize PASS "$1"
-    exit 0
 }
 
 cleanup() {
-    CLEANUP_STATUS=$?
-    trap - EXIT INT TERM
-    set +e
-    for capture_pid in ${CAPTURE_PIDS-}; do
-        kill "$capture_pid" 2>/dev/null
-    done
-    if [ "${KEEP:-0}" -eq 1 ] && [ "${PRIVATE:-0}" -eq 0 ]; then
-        if [ "${IMAGE_SHARED:-0}" -eq 1 ]; then
-            echo "kept containers ${N4_O-} ${N4_L-} (--keep); shared image ${N4_IMAGE-} was already kept: delete with: docker rm -f ${N4_O-} ${N4_L-}" >&2
-        else
-            echo "kept containers ${N4_O-} ${N4_L-} and image ${N4_IMAGE-} (--keep): delete with: docker rm -f ${N4_O-} ${N4_L-}; docker image rm -f ${N4_IMAGE-}" >&2
-        fi
-    elif [ -n "${OWNED-}" ]; then
-        cleanup_owned
-    fi
-    if [ "${PRIVATE:-0}" -eq 1 ] && [ -n "${DAEMON_STARTED-}" ]; then
-        stop_private_daemon || true
-    fi
-    if [ -n "${WORK-}" ]; then
-        echo "evidence directory: $WORK" >&2
-    fi
-    exit "$CLEANUP_STATUS"
-}
-
-container_pid() {
-    pid=$(dcli inspect --format '{{.State.Pid}}' "$1" 2>/dev/null) \
-        || { echo "docker inspect failed for $1" >&2; return 1; }
-    case $pid in
-        ''|*[!0-9]*|0) echo "bad pid for $1: $pid" >&2; return 1 ;;
-    esac
-    printf '%s\n' "$pid"
-}
-
-prov_stat() {
-    sudo -n stat -c '%d:%i %s' "/proc/$1/root$2"
-}
-
-prov_sha() {
-    sudo -n sha256sum "/proc/$1/root$2" | awk '{print $1}'
-}
-
-# Create a container's gate file from the host through its own root: a
-# `docker exec touch` would add short-lived processes to the captured
-# cgroup, which the capture rightly counts as pid_descendant_gaps.
-release_gate() {
-    sudo -n touch "/proc/$1/root/tmp/gate"
-}
-
-wait_docker_log() {
-    i=0
-    while [ "$i" -lt "$(($3 * 2))" ]; do
-        if dcli logs "$1" 2>&1 | grep -q "$2"; then
-            return 0
-        fi
-        sleep 0.5
-        i=$((i + 1))
-    done
-    echo "container $1 never printed $2" >&2
-    return 1
-}
-
-save_logs() {
-    dcli logs "$1" >"$2" 2>&1 || return 1
-}
-
-# A timed inventory prints no capture readiness line; pass 0's summary line
-# means its first full collection (and its anchors) is in place.
-wait_ready() {
-    i=0
-    while [ "$i" -lt 360 ]; do
-        if grep -q '^p11scope: pass 0: [0-9]* scanned' "$WORK/$1.err" 2>/dev/null; then
-            return 0
-        fi
-        kill -0 "$2" 2>/dev/null || break
-        sleep 0.5
-        i=$((i + 1))
-    done
-    echo "capture $1 never became ready" >&2
-    cat "$WORK/$1.err" >&2
-    return 1
-}
-
-build_image() {
-    [ "$(grep -c "FROM $HOLDER_BASE" "$HOLDER_DOCKERFILE")" -eq 2 ] \
-        || { echo "holder base pin drifted" >&2; return 1; }
-    dcli build -q -f "$HOLDER_DOCKERFILE" -t "$N4_IMAGE" . || return 1
-}
-
-load_bundle() {
-    verify_bundle "$BUNDLE_DIR" || return 1
-    want=$(cat "$BUNDLE_DIR/image-name.txt")
-    [ "$want" = "$N4_IMAGE" ] \
-        || { echo "bundle image $want is not $N4_IMAGE" >&2; return 1; }
-    dcli load -i "$BUNDLE_DIR/image.tar" || return 1
-    dcli image inspect "$N4_IMAGE" >/dev/null || return 1
-}
-
-start_private_daemon() {
-    [ ! -e "$TASK_ROOT/docker.sock" ] \
-        || { echo "socket $TASK_ROOT/docker.sock already exists" >&2; return 1; }
-    [ ! -e "$TASK_ROOT/dockerd.pid" ] \
-        || { echo "pidfile $TASK_ROOT/dockerd.pid already exists" >&2; return 1; }
-    mkdir -p "$TASK_ROOT/docker-data" "$TASK_ROOT/docker-exec"
-    dockerd_argv | tee -a "$FACTS"
-    # shellcheck disable=SC2086
-    sudo -n $(dockerd_argv) >"$TASK_ROOT/dockerd.log" 2>&1 &
-    DAEMON_STARTED=1
-    i=0
-    while [ "$i" -lt 120 ]; do
-        if dcli info >/dev/null 2>&1; then
-            pin_pid=$(cat "$TASK_ROOT/dockerd.pid" 2>/dev/null || true)
-            pin_start=$(proc_starttime "$pin_pid" 2>/dev/null || true)
-            if [ -n "$pin_pid" ] && [ -n "$pin_start" ]; then
-                printf '%s\n' "$pin_start" >"$TASK_ROOT/dockerd.start" || return 1
-                return 0
-            fi
-            echo "dockerd answered but has no pinnable pid" >&2
-            return 1
-        fi
-        sleep 1
-        i=$((i + 1))
-    done
-    echo "private dockerd never answered; see $TASK_ROOT/dockerd.log" >&2
-    return 1
+    container_cleanup
 }
 
 HOST=
@@ -776,14 +404,14 @@ OWNED=1
 
 if [ "$PRIVATE" -eq 1 ]; then
     IMAGE_SHARED=0
-    load_bundle || unrun "bundle load failed"
+    load_bundle "$N4_IMAGE" || unrun "bundle load failed"
     fact "downloads: none (bundle load only)"
 elif image_present "$N4_IMAGE"; then
     IMAGE_SHARED=1
     fact "image-shared=yes ($N4_IMAGE reused from the D1 build; kept after)"
 else
     IMAGE_SHARED=0
-    build_image || fail_cell "image build failed"
+    build_image "$N4_IMAGE" || fail_cell "image build failed"
     fact "downloads: base $HOLDER_BASE; apt archive packages per $HOLDER_DOCKERFILE (gcc, softhsm2; unpinned, repeatable not bit-reproducible)"
 fi
 fact "image-id=$(dcli inspect --format '{{.Id}}' "$N4_IMAGE")"

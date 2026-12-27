@@ -35,6 +35,26 @@ pub(super) enum InstanceKind {
     Edge,
 }
 
+type Row = (RegistryInstanceId, InstanceKind, serde_json::Value);
+
+/// Every instance row, then every semantic-edge row, each in
+/// presentation order with its payload, built as it is reached.
+fn rows<'a>(
+    instances: &'a [InstanceView],
+    edges: &'a [InstanceSemanticView],
+) -> impl Iterator<Item = Row> + 'a {
+    instances
+        .iter()
+        .map(|row| {
+            let payload = crate::inventory::instance_json(row);
+            (row.id, InstanceKind::Instance, payload)
+        })
+        .chain(edges.iter().map(|row| {
+            let payload = crate::inventory::instance_semantic_json(row);
+            (row.instance, InstanceKind::Edge, payload)
+        }))
+}
+
 /// What the stream last carried for one row: a 128-bit keyed digest
 /// of the exact payload (the sweep's comparison) plus where and how
 /// large that record is (the retention checks).
@@ -266,6 +286,28 @@ impl InstanceEmitter {
         Ok(())
     }
 
+    fn carried_row(&self, id: RegistryInstanceId, kind: InstanceKind) -> Option<CarriedRow> {
+        let digest = self.digests.get(&id)?;
+        match kind {
+            InstanceKind::Instance => digest.instance,
+            InstanceKind::Edge => digest.edge,
+        }
+    }
+
+    /// Whether the row's last record holds `payload` and is still retained.
+    fn carries(
+        &self,
+        writer: &EventWriter,
+        id: RegistryInstanceId,
+        kind: InstanceKind,
+        payload: &serde_json::Value,
+    ) -> bool {
+        self.carried_row(id, kind).is_some_and(|carried| {
+            carried.exact == self.keys.digest(payload)
+                && carried.generation >= writer.oldest_generation()
+        })
+    }
+
     /// Whether one row is due: new, changed, or (while the records fit
     /// the retention) evicted. Marks its dirty flag either way.
     pub(super) fn due(
@@ -278,22 +320,9 @@ impl InstanceEmitter {
         limit: usize,
     ) -> bool {
         let exact = self.keys.digest(payload);
-        let due = match self.digests.get(&id) {
-            None => true,
-            Some(digest) => {
-                let carried = match kind {
-                    InstanceKind::Instance => &digest.instance,
-                    InstanceKind::Edge => &digest.edge,
-                };
-                match carried {
-                    None => true,
-                    Some(carried) => {
-                        carried.exact != exact
-                            || (refresh && carried.generation < writer.oldest_generation())
-                    }
-                }
-            }
-        };
+        let due = self.carried_row(id, kind).is_none_or(|carried| {
+            carried.exact != exact || (refresh && carried.generation < writer.oldest_generation())
+        });
         self.mark(id, kind, due, limit);
         due
     }
@@ -312,54 +341,10 @@ impl InstanceEmitter {
         at_ns: u64,
     ) -> Result<InstanceEmission, String> {
         let refresh = self.fits(writer);
-        for row in instances {
-            if self.queued.contains(&(row.id, InstanceKind::Instance)) {
-                // Still waiting: refresh its dirty flag against the
-                // current payload so a change is never lost, but keep
-                // its single queue place.
-                let payload = crate::inventory::instance_json(row);
-                self.due(
-                    writer,
-                    row.id,
-                    InstanceKind::Instance,
-                    &payload,
-                    refresh,
-                    limit,
-                );
-                continue;
-            }
-            let payload = crate::inventory::instance_json(row);
-            self.due(
-                writer,
-                row.id,
-                InstanceKind::Instance,
-                &payload,
-                refresh,
-                limit,
-            );
-        }
-        for row in edges {
-            if self.queued.contains(&(row.instance, InstanceKind::Edge)) {
-                let payload = crate::inventory::instance_semantic_json(row);
-                self.due(
-                    writer,
-                    row.instance,
-                    InstanceKind::Edge,
-                    &payload,
-                    refresh,
-                    limit,
-                );
-                continue;
-            }
-            let payload = crate::inventory::instance_semantic_json(row);
-            self.due(
-                writer,
-                row.instance,
-                InstanceKind::Edge,
-                &payload,
-                refresh,
-                limit,
-            );
+        // A row still waiting is checked against its current payload too,
+        // so a change is never lost; it keeps its single queue place.
+        for (id, kind, payload) in rows(instances, edges) {
+            self.due(writer, id, kind, &payload, refresh, limit);
         }
         let mut emission = InstanceEmission::default();
         while emission.instance_emitted + emission.edge_emitted < self.per_pass {
@@ -382,16 +367,7 @@ impl InstanceEmitter {
             let Some(payload) = current else {
                 continue;
             };
-            let exact = self.keys.digest(&payload);
-            if self.digests.get(&id).is_some_and(|digest| {
-                let carried = match kind {
-                    InstanceKind::Instance => &digest.instance,
-                    InstanceKind::Edge => &digest.edge,
-                };
-                carried.is_some_and(|carried| {
-                    carried.exact == exact && carried.generation >= writer.oldest_generation()
-                })
-            }) {
+            if self.carries(writer, id, kind, &payload) {
                 self.mark(id, kind, false, limit);
                 continue;
             }
@@ -426,47 +402,15 @@ impl InstanceEmitter {
         self.queue.clear();
         self.queued.clear();
         let mut swept = InstanceSweep::default();
-        for row in instances {
-            let payload = crate::inventory::instance_json(row);
-            let carried = self.digests.get(&row.id).is_some_and(|digest| {
-                digest.instance.is_some_and(|carried| {
-                    carried.exact == self.keys.digest(&payload)
-                        && carried.generation >= writer.oldest_generation()
-                })
-            });
-            if carried {
+        for (id, kind, payload) in rows(instances, edges) {
+            if self.carries(writer, id, kind, &payload) {
                 continue;
             }
-            self.write(
-                writer,
-                row.id,
-                InstanceKind::Instance,
-                payload,
-                limit,
-                at_ns,
-            )?;
-            swept.instance_emitted += 1;
-        }
-        for row in edges {
-            let payload = crate::inventory::instance_semantic_json(row);
-            let carried = self.digests.get(&row.instance).is_some_and(|digest| {
-                digest.edge.is_some_and(|carried| {
-                    carried.exact == self.keys.digest(&payload)
-                        && carried.generation >= writer.oldest_generation()
-                })
-            });
-            if carried {
-                continue;
+            self.write(writer, id, kind, payload, limit, at_ns)?;
+            match kind {
+                InstanceKind::Instance => swept.instance_emitted += 1,
+                InstanceKind::Edge => swept.edge_emitted += 1,
             }
-            self.write(
-                writer,
-                row.instance,
-                InstanceKind::Edge,
-                payload,
-                limit,
-                at_ns,
-            )?;
-            swept.edge_emitted += 1;
         }
         Ok(swept)
     }
@@ -483,29 +427,12 @@ impl InstanceEmitter {
         at_ns: u64,
     ) -> Result<(usize, usize), String> {
         let mut emitted = (0, 0);
-        for row in instances {
-            let payload = crate::inventory::instance_json(row);
-            self.write(
-                writer,
-                row.id,
-                InstanceKind::Instance,
-                payload,
-                limit,
-                at_ns,
-            )?;
-            emitted.0 += 1;
-        }
-        for row in edges {
-            let payload = crate::inventory::instance_semantic_json(row);
-            self.write(
-                writer,
-                row.instance,
-                InstanceKind::Edge,
-                payload,
-                limit,
-                at_ns,
-            )?;
-            emitted.1 += 1;
+        for (id, kind, payload) in rows(instances, edges) {
+            self.write(writer, id, kind, payload, limit, at_ns)?;
+            match kind {
+                InstanceKind::Instance => emitted.0 += 1,
+                InstanceKind::Edge => emitted.1 += 1,
+            }
         }
         Ok(emitted)
     }
@@ -524,13 +451,10 @@ impl InstanceEmitter {
     ) -> (usize, usize) {
         let oldest = writer.oldest_generation_after(incoming);
         let unretained = |id: RegistryInstanceId, kind: InstanceKind| {
-            self.digests.get(&id).is_some_and(|digest| {
-                let carried = match kind {
-                    InstanceKind::Instance => &digest.instance,
-                    InstanceKind::Edge => &digest.edge,
-                };
-                carried.is_none_or(|carried| carried.generation < oldest)
-            })
+            self.digests.contains_key(&id)
+                && self
+                    .carried_row(id, kind)
+                    .is_none_or(|carried| carried.generation < oldest)
         };
         (
             instances

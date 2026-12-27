@@ -491,26 +491,7 @@ impl EventWriter {
         // The marker is small; a degenerate `max_bytes` below one line
         // still fits exactly one event per file (the `events_in_file >
         // 0` guard above prevents a rotate loop).
-        let line = serde_json::json!({
-            "schema": EVENT_SCHEMA,
-            "seq": self.next_seq,
-            "at_ns": crate::discovery::caller_registry::now_ns(),
-            "kind": "rotated",
-            "event": marker,
-        });
-        self.next_seq = self.next_seq.saturating_add(1);
-        let mut bytes = serde_json::to_vec(&line)
-            .map_err(|error| format!("encoding rotation marker failed: {error}"))?;
-        bytes.push(b'\n');
-        let EventSink::File(file) = &mut self.sink else {
-            return Err("internal error: rotation on a stdout event stream".into());
-        };
-        file.write_all(&bytes)
-            .map_err(|error| format!("writing rotation marker failed: {error}"))?;
-        file.flush()
-            .map_err(|error| format!("flushing rotation marker failed: {error}"))?;
-        self.current_bytes = self.current_bytes.saturating_add(bytes.len() as u64);
-        self.events_in_file = self.events_in_file.saturating_add(1);
+        self.write_marker("rotated", marker, "rotation", "marker")?;
         self.enforce_retention()
     }
 
@@ -559,27 +540,42 @@ impl EventWriter {
                 "covered_bytes": oldest.covered_bytes,
                 "reason": reason,
             });
-            let line = serde_json::json!({
-                "schema": EVENT_SCHEMA,
-                "seq": self.next_seq,
-                "at_ns": crate::discovery::caller_registry::now_ns(),
-                "kind": "retention_evicted",
-                "event": payload,
-            });
-            self.next_seq = self.next_seq.saturating_add(1);
-            let mut bytes = serde_json::to_vec(&line)
-                .map_err(|error| format!("encoding retention event failed: {error}"))?;
-            bytes.push(b'\n');
-            let EventSink::File(file) = &mut self.sink else {
-                return Err("internal error: retention on a stdout event stream".into());
-            };
-            file.write_all(&bytes)
-                .map_err(|error| format!("writing retention event failed: {error}"))?;
-            file.flush()
-                .map_err(|error| format!("flushing retention event failed: {error}"))?;
-            self.current_bytes = self.current_bytes.saturating_add(bytes.len() as u64);
-            self.events_in_file = self.events_in_file.saturating_add(1);
+            self.write_marker("retention_evicted", payload, "retention", "event")?;
         }
+        Ok(())
+    }
+
+    /// Write one of the writer's own lines (`rotated`,
+    /// `retention_evicted`) into the live file and count it. Unlike
+    /// [`EventWriter::append_sized`] it never rotates: it is part of the
+    /// rotation that is under way.
+    fn write_marker(
+        &mut self,
+        kind: &str,
+        payload: serde_json::Value,
+        stage: &str,
+        noun: &str,
+    ) -> Result<(), String> {
+        let line = serde_json::json!({
+            "schema": EVENT_SCHEMA,
+            "seq": self.next_seq,
+            "at_ns": crate::discovery::caller_registry::now_ns(),
+            "kind": kind,
+            "event": payload,
+        });
+        self.next_seq = self.next_seq.saturating_add(1);
+        let mut bytes = serde_json::to_vec(&line)
+            .map_err(|error| format!("encoding {stage} {noun} failed: {error}"))?;
+        bytes.push(b'\n');
+        let EventSink::File(file) = &mut self.sink else {
+            return Err(format!("internal error: {stage} on a stdout event stream"));
+        };
+        file.write_all(&bytes)
+            .map_err(|error| format!("writing {stage} {noun} failed: {error}"))?;
+        file.flush()
+            .map_err(|error| format!("flushing {stage} {noun} failed: {error}"))?;
+        self.current_bytes = self.current_bytes.saturating_add(bytes.len() as u64);
+        self.events_in_file = self.events_in_file.saturating_add(1);
         Ok(())
     }
 }

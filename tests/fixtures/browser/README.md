@@ -142,8 +142,9 @@ What the catalog proves:
    aborts by itself ("Socket path too long") when its SingletonSocket path
    exceeds the Unix socket limit. With a short `TMPDIR` (`run_direct` now
    picks one, `cells.child_tmpdir`) `about:blank` completed 4/4 under
-   `--pause auto` and 4/4 under `--pause never`. Module flows were not
-   rechecked, so Chromium v1 cells stay attach-drive only.
+   `--pause auto` and 4/4 under `--pause never`. On 2026-12-27 the two
+   client-cert `run` cells did not abort under `--pause auto` either;
+   `cells.PAUSE_POLICY` holds what they count.
 3. **Firefox `--screenshot` + self-signed HTTPS hangs** (cert-error page
    never completes for the screenshot frontend; packet proof: fatal TLS
    alert, clean close, then silence). Firefox run-direct cells use HTTP;

@@ -11,8 +11,8 @@ Two observation modes, both against a controlled SoftHSM provider:
   before exiting with the browser's code (0 for a completed flow),
   so capture always ends on a quiesced tree.
   The flow is the browser's own deterministic CLI (``--screenshot``
-  exits 0 with PNG bytes on success). Firefox runs ``--pause auto``;
-  Chromium runs ``--pause never`` (it aborts under the barrier).
+  exits 0 with PNG bytes on success). Both browsers run
+  ``--pause auto``; see ``PAUSE_POLICY``.
 - ``attach_drive``: Playwright launches and drives the browser while
   ``p11scope profile --pid`` observes the main browser process. Used for
   interactive flows (TLS client-cert trigger) Playwright must drive.

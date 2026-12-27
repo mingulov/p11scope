@@ -133,7 +133,7 @@ pub(crate) const MECHANISM_CHARGE: usize = 2048;
 pub(crate) const CATEGORY_CHARGE: usize = 512;
 pub(crate) const FUNCTION_CHARGE: usize = 512;
 pub(crate) const RETURN_CHARGE: usize = 256;
-pub(crate) const OWNED_ALLOCATION_PADDING: usize = 32;
+pub(crate) use scopekit_credit::ALLOCATION_PADDING as OWNED_ALLOCATION_PADDING;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SemanticResourceSnapshot {

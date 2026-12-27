@@ -3,6 +3,7 @@
 //! split-from: src/attach/counter_banks.rs
 
 use super::*;
+use scopekit_credit::memory_size;
 
 /// Caller-requested allocation envelope. Payload capacities and this explicit
 /// metadata allowance are charged; neither is process RSS or a guarantee of
@@ -554,14 +555,10 @@ pub(super) fn stage_requirements(
         .checked_add(old_capacity)
         .and_then(|n| n.checked_mul(size_of::<BankPosition>()))
         .ok_or(BankRefusal::Budget)?;
-    let side_node = 16
-        + 11 * size_of::<(u32, crate::attach::ProbeSide)>()
-        + 12 * size_of::<usize>()
-        + OWNED_ALLOCATION_PADDING;
     let side_scratch = all_slots
         .len()
         .checked_mul(2)
-        .and_then(|n| n.checked_mul(side_node))
+        .and_then(memory_size::<(u32, crate::attach::ProbeSide), ()>)
         .ok_or(BankRefusal::Budget)?;
     let metadata = fresh
         .len()
@@ -648,21 +645,6 @@ pub(super) fn counter_vec_peak_bytes<T>(items: usize) -> Option<usize> {
         .checked_add(3 * OWNED_ALLOCATION_PADDING)
 }
 
-pub(super) fn counter_tree_bytes<K, V>(items: usize) -> Option<usize> {
-    // Same pinned Rust1.101.0 B=6 internal-node bound as resources.rs. One
-    // whole internal node per entry also dominates a sparse root/leaf tree.
-    if std::mem::align_of::<K>() > 8 || std::mem::align_of::<V>() > 8 {
-        return None;
-    }
-    let node = size_of::<K>()
-        .checked_add(size_of::<V>())?
-        .checked_mul(11)?
-        .checked_add(16 + 12 * size_of::<usize>())?
-        .checked_next_multiple_of(8)?
-        .checked_add(OWNED_ALLOCATION_PADDING)?;
-    items.checked_mul(node)
-}
-
 /// Additional Multi storage, beyond the common Counts stage: retained registry
 /// backing, transient grouping/attach/rollback work, and retained leaf metadata.
 /// This borrows caller facts and performs no allocation or native operation.
@@ -701,7 +683,7 @@ pub(super) fn counter_multi_requirements(
         let groups = counter_vec_peak_bytes::<crate::attach::StaticGroup>(count)?;
         let paths = count
             .checked_mul(crate::attach::COUNTER_ATTACH_PATH_BYTES + OWNED_ALLOCATION_PADDING)?;
-        let build = counter_tree_bytes::<
+        let build = memory_size::<
             (std::path::PathBuf, &'static str),
             Vec<crate::attach::StaticGroupMember>,
         >(count)?
@@ -720,10 +702,10 @@ pub(super) fn counter_multi_requirements(
             groups,
             live_members,
             paths,
-            counter_tree_bytes::<u64, u32>(count)?,
-            counter_tree_bytes::<&'static str, ()>(2)?,
-            counter_tree_bytes::<&'static str, std::os::fd::RawFd>(2)?,
-            counter_tree_bytes::<usize, ()>(count)?,
+            memory_size::<u64, u32>(count)?,
+            memory_size::<&'static str, ()>(2)?,
+            memory_size::<&'static str, std::os::fd::RawFd>(2)?,
+            memory_size::<usize, ()>(count)?,
             counter_vec_peak_bytes::<(u64, u64)>(count.checked_mul(4)?)?,
             counter_vec_peak_bytes::<&crate::attach::StaticGroupMember>(count)?,
             counter_vec_peak_bytes::<usize>(count.checked_mul(3)?)?,
@@ -744,7 +726,7 @@ pub(super) fn counter_multi_requirements(
         let rollback = [
             counter_vec_peak_bytes::<crate::attach::RegisteredLink>(new_len.checked_mul(2)?)?,
             counter_vec_peak_bytes::<bool>(new_len)?,
-            counter_tree_bytes::<u32, ()>(leaves)?,
+            memory_size::<u32, ()>(leaves)?,
             counter_allocation_bytes::<crate::attach::RegisteredLink>(old_link_capacity)?,
         ]
         .into_iter()

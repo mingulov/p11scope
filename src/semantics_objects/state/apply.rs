@@ -60,7 +60,7 @@ impl ModelState {
         // contradicts, so it applies even to an unqualified end.
         if !completion.malformed && rv == CkRv::CRYPTOKI_NOT_INITIALIZED {
             let state = &self.domains[&call.domain];
-            if state.is_finalized() || state.finalized.is_some_and(|at| call.begin < at) {
+            if state.stopped || state.finalized.is_some_and(|at| call.begin < at) {
                 // The `C_Finalize` was seen: this is the answer to expect.
                 return;
             }
@@ -73,6 +73,7 @@ impl ModelState {
             );
             return;
         }
+        self.note_running(&call, &completion, outcome);
         // P4 Initialize era rule. Qualification here
         // is journal/seal qualification — a matched BEGIN/END pair with
         // owned cuts settled through a consistent prefix — not model
@@ -113,6 +114,25 @@ impl ModelState {
         // Device-loss escalation above may dispose sessions; flush their
         // queued releases so no dead charge denies later admissions.
         self.flush_deferred_releases(ledger);
+    }
+
+    /// An answer that only a running library gives, whether or not the call is
+    /// proven. A call from before the `C_Finalize` may have got its answer
+    /// before it too; only an OK of `C_Initialize` cannot.
+    fn note_running(&mut self, call: &PendingCall, completion: &Completion, outcome: Outcome) {
+        let state = self.domains.get_mut(&call.domain).expect("domain");
+        let began_after = state.finalized.is_none_or(|at| call.begin > at);
+        let initialize = call.kind == CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE);
+        let already =
+            !completion.malformed && CkRv(completion.rv) == CkRv::CRYPTOKI_ALREADY_INITIALIZED;
+        let runs = match outcome {
+            Outcome::Ok if initialize => true,
+            Outcome::Ok | Outcome::Partial | Outcome::Pending => began_after,
+            _ => already && began_after,
+        };
+        if runs {
+            state.stopped = false;
+        }
     }
 
     /// P4 Initialize era rule (merged P4-M1…M6).

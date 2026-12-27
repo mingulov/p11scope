@@ -262,6 +262,7 @@ impl ModelState {
         state.bootstrap = Some(cut);
         state.initialized = false;
         state.finalized = Some(cut);
+        state.stopped = true;
         self.flush_deferred_releases(ledger);
     }
 }

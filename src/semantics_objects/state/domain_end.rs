@@ -5,12 +5,10 @@
 use super::*;
 
 impl ModelState {
-    /// Whether the last use of the library in `domain` ended with a successful
-    /// `C_Finalize` and no `C_Initialize` followed. It may still follow.
+    /// Whether the library of `domain` is known to be finalized. The program
+    /// may still start it again.
     pub(in crate::semantics_objects) fn domain_completed(&self, domain: ObjectDomain) -> bool {
-        self.domains
-            .get(&domain)
-            .is_some_and(DomainState::is_finalized)
+        self.domains.get(&domain).is_some_and(|state| state.stopped)
     }
 
     // -----------------------------------------------------------------------
@@ -110,6 +108,7 @@ impl ModelState {
         let state = self.domains.get_mut(&domain).expect("domain");
         state.bootstrap = None;
         state.initialized = false;
+        state.stopped = false;
         state.fence_floor = max_opt(
             max_opt(state.fence_floor, state.covered),
             max_opt(state.applied, max_cut),

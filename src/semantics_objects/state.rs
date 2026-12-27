@@ -634,6 +634,9 @@ struct DomainState {
     ended: Option<ObjectGap>,
     /// Where the last successful `C_Finalize` returned.
     finalized: Option<u64>,
+    /// The library is known to stand still: that `C_Finalize` was seen, and
+    /// since then neither a sign that the library runs nor a hole in the record.
+    stopped: bool,
     /// Proof generation: every void increments it, so snapshots taken
     /// under an earlier proof can never publish.
     generation: u64,
@@ -650,13 +653,6 @@ struct DomainState {
     bindings: BTreeMap<(SessionIncarnation, ObjectHandle), Binding>,
     keys: BTreeMap<CallKey, CallToken>,
     cuts: BTreeSet<u64>,
-}
-
-impl DomainState {
-    /// The library was finalized and is not known to be started again.
-    fn is_finalized(&self) -> bool {
-        self.finalized.is_some() && !self.initialized
-    }
 }
 
 // Compile-time guard: records that carry raw reference cuts must never

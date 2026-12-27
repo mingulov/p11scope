@@ -88,6 +88,7 @@ impl<'a> ModelLeaves<'a> {
         let state = self.state.domains.get_mut(&domain).expect("held domain");
         state.bootstrap = None;
         state.initialized = false;
+        state.stopped = false;
         true
     }
 

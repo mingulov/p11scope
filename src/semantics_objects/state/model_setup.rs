@@ -310,9 +310,7 @@ impl ModelState {
         let ended: Vec<ObjectDomain> = self
             .domains
             .iter()
-            .filter(|(_, state)| {
-                (state.ended.is_some() || state.is_finalized()) && state.keys.is_empty()
-            })
+            .filter(|(_, state)| (state.ended.is_some() || state.stopped) && state.keys.is_empty())
             .map(|(domain, _)| *domain)
             .collect();
         for domain in ended {

@@ -57,18 +57,21 @@ impl Engine {
     /// says that calls can be missing.
     fn open_as_it_is_now(
         &mut self,
-        candidate: crate::fanotify::LearnedCandidate,
+        mut candidate: crate::fanotify::LearnedCandidate,
     ) -> Option<crate::fanotify::LearnedCandidate> {
         use std::os::unix::io::AsRawFd as _;
+        let before = candidate.opened_as();
+        // Read before the path is opened. If the pin has the same times, the
+        // path still led to this file then.
+        if let Ok(meta) = candidate.file.metadata() {
+            candidate.stamp = Stamp::of(&meta);
+        }
         if candidate.kernel.is_none() {
             let on_overlay = || fd_is_on_overlayfs(&candidate.file);
             if !can_ask() || !on_overlay() {
                 return Some(candidate);
             }
-            self.give_up_file(
-                candidate.opened_as(),
-                crate::render::LEARNED_UNNAMED_FILE_REASON,
-            );
+            self.give_up_file(before, crate::render::LEARNED_UNNAMED_FILE_REASON);
             return None;
         }
         let path = format!("/proc/self/fd/{}", candidate.file.as_raw_fd());
@@ -80,7 +83,6 @@ impl Engine {
             return Some(candidate);
         }
         let stamp = Stamp::of(&file.metadata().ok()?);
-        let before = candidate.opened_as();
         if let Some((file, below)) = self.member_stops.hold_for_file_below(&before) {
             self.note_learned_settled(before);
             let candidate = crate::fanotify::LearnedCandidate {
@@ -386,16 +388,13 @@ impl Engine {
             return;
         }
         // The container changed the file just now, so that another one was pinned
-        // than was meant. The next turn takes it as what it is.
-        let pinned = |input: &PrearmPinnedInput| {
-            let id = pinning.pins.id_for_prearm(input.key, &input.path)?;
-            pinning.pins.kernel_file(id)
+        // than was meant, or hooks would go into another one. The next turn takes
+        // it as what it is.
+        let is_other = |input: &PrearmPinnedInput| {
+            let id = pinning.pins.id_for_prearm(input.key, &input.path);
+            id.is_some_and(|id| pinning.pins.is_other_than(id, &identity))
         };
-        if pinning
-            .inputs
-            .iter()
-            .any(|input| are_apart(pinned(input), id.kernel))
-        {
+        if pinning.inputs.iter().any(is_other) {
             self.requeue_learned_candidate(candidate);
             return;
         }

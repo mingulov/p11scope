@@ -606,6 +606,48 @@
         assert_eq!(pinned.pinned().count(), 2);
     }
 
+    /// The times of the original were read after the touch, so they are those of
+    /// the copy. Then a scan meets the copy, under the numbers that `maps` shows
+    /// before Linux 6.8.
+    #[test]
+    fn an_original_with_the_times_of_its_copy_is_not_joined_with_it() {
+        let_kernel_say_for_test(ScriptedAnswer::Apart);
+        let dir = tempfile::tempdir().unwrap();
+        let _file = backing_file(&dir, "lib.so");
+        let key = overlay(67);
+        let named = |ino| {
+            kernel_key::let_kernel_name_files(move |_| {
+                let key = p11scope_ebpf_common::MemberFileKey { dev: 0x42, ino };
+                Some(kernel_key::KernelFile::new(key, 0xef53))
+            })
+        };
+        let opened = |mut pins: PinnedObjects| {
+            let file = std::fs::File::open(dir.path().join("lib.so")).unwrap();
+            reback(&mut pins, &Arc::new(file));
+            super::test_fixture::pin_as_opened(&mut pins);
+            for entry in pins.by_id.values_mut() {
+                entry.overlay = true;
+                entry.kernel_file().unwrap();
+            }
+            pins
+        };
+        let original = named(173);
+        let mut pinned = opened(super::test_fixture::prearm_pin(key, SHA, 1));
+        drop(original);
+        let _copy = named(181);
+        let shown = format!("{} (changed copy)", super::test_fixture::PATH);
+        let mut copy = super::test_fixture::prearm_pin(key, SHA, 1);
+        super::test_fixture::repath_single_pin(&mut copy, &shown);
+        pinned.absorb(opened(copy));
+        fold_same_kernel_files(&mut pinned);
+        assert_eq!(pinned.pinned().count(), 2);
+        let mut in_maps = overlay(66);
+        in_maps.inode = 181;
+        pinned.absorb(opened(super::test_fixture::split_scan_pin(in_maps, key, SHA, 1)));
+        fold_same_kernel_files(&mut pinned);
+        assert_eq!(pinned.pinned().count(), 2);
+    }
+
     /// The copy that a container changed has the numbers of the old file.
     #[test]
     fn a_changed_copy_at_a_named_path_is_told() {

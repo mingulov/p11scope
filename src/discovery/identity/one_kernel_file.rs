@@ -117,7 +117,9 @@ impl Name {
             file: &self.file,
             proof: &self.proof,
         };
-        opening.is_same_file(&Opening::from(entry))
+        // A file whose times were read after a touch has those of the copy.
+        !are_apart(self.kernel.get(&self.file), entry.kernel_file())
+            && opening.is_same_file(&Opening::from(entry))
     }
 
     fn keys(&self) -> impl Iterator<Item = ObjectKey> {

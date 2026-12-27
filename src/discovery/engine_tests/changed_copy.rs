@@ -48,6 +48,12 @@ fn below(library: &Path) -> PathBuf {
     library.with_extension("below")
 }
 
+fn change_the_time(library: &Path) {
+    let_the_change_time_move();
+    let mode = std::fs::metadata(library).unwrap().permissions();
+    std::fs::set_permissions(library, mode).unwrap();
+}
+
 /// A library in a container. `stat` shows one file before and after the touch;
 /// the kernel says which one was opened.
 struct InAContainer {
@@ -56,6 +62,8 @@ struct InAContainer {
     touched: Rc<Cell<bool>>,
     /// The touch comes after so many answers about the library.
     touch_after: Rc<Cell<Option<u32>>>,
+    /// So many answers after the touch are about files opened before it.
+    opened_before: Rc<Cell<u32>>,
     _kernel: Box<dyn std::any::Any>,
     engine: Engine,
     session: ScriptedSession,
@@ -72,6 +80,8 @@ impl InAContainer {
         let touch_after = Rc::new(Cell::new(None::<u32>));
         let (now, path) = (touched.clone(), library.clone());
         let answers = touch_after.clone();
+        let opened_before = Rc::new(Cell::new(0));
+        let late = opened_before.clone();
         let kernel = let_kernel_name_files(move |file| {
             let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
             let is_below = opened.as_ref().is_ok_and(|it| *it == below(&path));
@@ -80,11 +90,16 @@ impl InAContainer {
             }
             let is_library = opened.is_ok_and(|opened| opened == path);
             if is_library && let Some(left) = answers.get() {
-                now.set(now.get() || left == 0);
+                if left == 0 {
+                    change_the_time(&path);
+                    now.set(true);
+                }
                 answers.set(left.checked_sub(1));
             }
+            let is_late = is_library && now.get() && late.get() > 0;
+            late.set(late.get() - u32::from(is_late));
             let key = match is_library {
-                true if now.get() => COPY,
+                true if now.get() && !is_late => COPY,
                 true => BEFORE,
                 false => {
                     let meta = file.metadata().unwrap();
@@ -103,6 +118,7 @@ impl InAContainer {
             library,
             touched,
             touch_after,
+            opened_before,
             _kernel: Box::new(kernel),
             engine,
             session: attaching_session(),
@@ -126,9 +142,7 @@ impl InAContainer {
 
     /// The container changes the time of the library.
     fn touch(&self) {
-        let_the_change_time_move();
-        let mode = std::fs::metadata(&self.library).unwrap().permissions();
-        std::fs::set_permissions(&self.library, mode).unwrap();
+        change_the_time(&self.library);
         self.touched.set(true);
     }
 
@@ -337,4 +351,33 @@ fn a_program_that_comes_at_the_end_of_a_pass_waits_for_the_next_one() {
         assert!(member_resumed_for_test(pid));
         assert_eq!(files_the_first_use_row(&lab.engine), !has_time_later);
     }
+}
+
+/// The staging has opened the file from before when the touch comes, and reads its
+/// times after that: they are those of the copy already. A hook that goes by the
+/// path would be in the copy, and the calls of the stopped program lost without a
+/// word.
+#[test]
+fn a_touch_between_the_opening_and_the_reading_of_the_times_is_noticed() {
+    let mut lab = InAContainer::new();
+    let _below = lab.have_the_layer_below();
+    lab.touch_after.set(Some(1));
+    // The question at the staging, and the one of the pin.
+    lab.opened_before.set(2);
+    lab.load(1);
+    for at in 2..6 {
+        lab.pass(at);
+        lab.engine.service_learned_files();
+        lab.engine.apply_learned_staging(&mut lab.session);
+    }
+    assert!(lab.touched.get());
+    assert_eq!(lab.opened_before.get(), 0);
+    let staged = lab.engine.inputs.prearm_input.as_ref().unwrap();
+    let input = &staged.inputs[0];
+    let id = staged.pins.id_for_prearm(input.key, &input.path).unwrap();
+    let hooked = std::fs::read_link(staged.pins.hook_file(id).unwrap().path()).unwrap();
+    assert_eq!(hooked, below(&lab.library));
+    let stats = lab.engine.member_stop_stats_for_test();
+    assert_eq!(stats.attached_resumes, 1, "{stats:?}");
+    assert!(!files_the_first_use_row(&lab.engine));
 }

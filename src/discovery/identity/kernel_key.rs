@@ -130,6 +130,16 @@ impl KernelKey {
 }
 
 impl PinnedObjects {
+    /// Whether the object is not the file that was `meant`, or its path leads to
+    /// a copy already. An opened file on an overlay is the same one for ever, but
+    /// a touch of its path gives it the times of the copy.
+    pub(crate) fn is_other_than(&self, id: PinnedObjectId, meant: &OpenedAs) -> bool {
+        self.by_id.get(&id).is_some_and(|it| {
+            are_apart(it.kernel_file(), meant.kernel)
+                || it.overlay && Stamp::joined(it.fd_dev, it.pin) != meant.stamp
+        })
+    }
+
     /// Whether the object is the copy that a container made of a known one. Of
     /// two files that the overlay showed, the copy is the later one: the file
     /// from before cannot be opened by its path any more. That one can still be

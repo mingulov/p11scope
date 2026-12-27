@@ -96,6 +96,21 @@
                 // The old signature was cancelled when its library ended.
                 [1, 0, 1, 0],
             ),
+            (
+                "before the late end",
+                [
+                    vec![init(1, 2)],
+                    signs(1, 10).into(),
+                    signs(2, 12).into(),
+                    vec![init(52, 54)],
+                    signs(1, 60).into(),
+                    vec![late_part(), fin(40, 80), own_part()],
+                ]
+                .concat(),
+                // The first one lost its session to the new one, the second one
+                // was cancelled by the late end.
+                [1, 0, 1, 1],
+            ),
         ];
         let instance =
             crate::discovery::caller_registry::instance_input::RegistryInstanceId::from_raw(34);

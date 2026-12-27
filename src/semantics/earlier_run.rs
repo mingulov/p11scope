@@ -75,7 +75,11 @@ impl State {
     /// The operations and sessions of the earlier run were closed when it
     /// ended, so a late part of an operation is a part without an operation,
     /// and a session opened late is closed already.
-    pub(super) fn observe_earlier_run(&mut self, ev: &Event, meta: &SlotMeta) {
+    pub(super) fn observe_earlier_run(&mut self, process: ProcessKey, ev: &Event, meta: &SlotMeta) {
+        if meta.semantics.lifecycle == lifecycle::FINALIZE && ev.rv == CkRv::OK.0 {
+            self.end_earlier_run(process, meta.module);
+            return;
+        }
         let is_async = matches!(
             meta.semantics.lifecycle,
             lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN
@@ -98,6 +102,28 @@ impl State {
             && meta.semantics.direct == direct::NONE
         {
             self.orphan_ops += operation_bits(meta.semantics.operations).count() as u64;
+        }
+    }
+
+    /// The end of the run before returns only now, after the next start: the
+    /// sessions opened before that start ended with it.
+    fn end_earlier_run(&mut self, process: ProcessKey, module: ModuleId) {
+        self.note_run(process, module, LibraryRun::late_end_returned);
+        let run = self.run_of(process, module);
+        let owned = scoped(process, Some(module));
+        let sessions: Vec<SessionRef> = self
+            .open
+            .iter()
+            .filter(|((owner, open), info)| {
+                owned(owner, open) && run.is_over_for(info.opened.began, None, None)
+            })
+            .map(|((_, open), _)| *open)
+            .collect();
+        for session in sessions {
+            // A later run may give out the same async id again.
+            self.detached
+                .retain(|_, detached| detached.owner != Some((process, session)));
+            self.retire_session(process, session);
         }
     }
 }

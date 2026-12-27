@@ -96,6 +96,7 @@
                         }
                     }
                     RetirePeek::Subset(scope) => {
+                        budgeted_edge.note_end_of_run(&retiring);
                         let mut cursor = budgeted_edge.start_budgeted_retire(scope, &origin);
                         let mut polls = 0;
                         loop {

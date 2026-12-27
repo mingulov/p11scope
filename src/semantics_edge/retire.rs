@@ -34,6 +34,11 @@ impl EdgeSemantics {
             return RetirePeek::NoOp;
         }
         if self.belongs_to_earlier_run(call, &descriptor) {
+            if descriptor.lifecycle == lifecycle::FINALIZE && call.rv == CkRv::OK.0 {
+                return RetirePeek::Subset(EdgeRetireScope::EarlierRun {
+                    reach: self.run.reach_of_late_end(),
+                });
+            }
             return RetirePeek::Bounded;
         }
         if call.rv == CkRv::OPERATION_NOT_INITIALIZED.0 {
@@ -568,7 +573,7 @@ impl EdgeSemantics {
                     } => {
                         cursor.phase = EdgeRetirePhase::Done;
                     }
-                    EdgeRetireScope::Slot { .. } => {
+                    EdgeRetireScope::Slot { .. } | EdgeRetireScope::EarlierRun { .. } => {
                         if cursor.pending_open.is_none() {
                             if !budget.try_charge() {
                                 return false;
@@ -637,14 +642,16 @@ impl EdgeSemantics {
                     .next()
                     .map(|(key, _)| *key),
             },
-            EdgeRetireScope::Slot { .. } => match cursor.active_done_upto {
-                None => self.active.keys().next().copied(),
-                Some(done) => self
-                    .active
-                    .range((Excluded(done), Unbounded))
-                    .next()
-                    .map(|(key, _)| *key),
-            },
+            EdgeRetireScope::Slot { .. } | EdgeRetireScope::EarlierRun { .. } => {
+                match cursor.active_done_upto {
+                    None => self.active.keys().next().copied(),
+                    Some(done) => self
+                        .active
+                        .range((Excluded(done), Unbounded))
+                        .next()
+                        .map(|(key, _)| *key),
+                }
+            }
         }
     }
 
@@ -665,7 +672,7 @@ impl EdgeSemantics {
                     EndState::Cancelled
                 })
             }
-            EdgeRetireScope::Slot { .. } => {
+            EdgeRetireScope::Slot { .. } | EdgeRetireScope::EarlierRun { .. } => {
                 #[cfg(test)]
                 self.bump_edge_read_for_test();
                 let open = self.open.get(&session);
@@ -711,14 +718,16 @@ impl EdgeSemantics {
                     .map(|(key, _)| *key),
             },
             EdgeRetireScope::SessionMachines { .. } => None,
-            EdgeRetireScope::Slot { .. } => match cursor.pending_done_upto {
-                None => self.pending.keys().next().copied(),
-                Some(done) => self
-                    .pending
-                    .range((Excluded(done), Unbounded))
-                    .next()
-                    .map(|(key, _)| *key),
-            },
+            EdgeRetireScope::Slot { .. } | EdgeRetireScope::EarlierRun { .. } => {
+                match cursor.pending_done_upto {
+                    None => self.pending.keys().next().copied(),
+                    Some(done) => self
+                        .pending
+                        .range((Excluded(done), Unbounded))
+                        .next()
+                        .map(|(key, _)| *key),
+                }
+            }
         }
     }
 
@@ -731,7 +740,7 @@ impl EdgeSemantics {
         match &cursor.scope {
             EdgeRetireScope::Session { .. } => true,
             EdgeRetireScope::SessionMachines { .. } => false,
-            scope @ EdgeRetireScope::Slot { .. } => {
+            scope @ (EdgeRetireScope::Slot { .. } | EdgeRetireScope::EarlierRun { .. }) => {
                 #[cfg(test)]
                 self.bump_edge_read_for_test();
                 match self.open.get(&next.0) {
@@ -802,7 +811,7 @@ impl EdgeSemantics {
             EdgeRetireScope::SessionMachines { .. } => {
                 DetachedPreliminaryAction::Done(RetireDetachedAction::Keep)
             }
-            EdgeRetireScope::Slot { .. } => match owner {
+            EdgeRetireScope::Slot { .. } | EdgeRetireScope::EarlierRun { .. } => match owner {
                 Some(owner) => DetachedPreliminaryAction::NeedOpen { owner },
                 None => DetachedPreliminaryAction::Done(RetireDetachedAction::Keep),
             },
@@ -825,8 +834,8 @@ impl EdgeSemantics {
     }
 
     /// Detached action from a retained open read, for scopes that are found
-    /// by the open sessions: float owned (or close-all orphaned) ids, keep
-    /// the rest. Mirrors the synchronous arms.
+    /// by the open sessions: float owned (or close-all orphaned) ids, drop
+    /// those of an ended run, keep the rest. Mirrors the synchronous arms.
     pub(super) fn detached_slot_action(
         scope: &EdgeRetireScope,
         open: Option<OpenSession>,
@@ -834,6 +843,7 @@ impl EdgeSemantics {
         debug_assert!(scope.reads_open(), "other scopes do not read the open row");
         let covered = open.is_some_and(|open| scope.covers(&open));
         match scope {
+            EdgeRetireScope::EarlierRun { .. } if covered => RetireDetachedAction::Drop,
             EdgeRetireScope::Slot { close_all, .. }
                 if covered || (*close_all && open.is_none()) =>
             {

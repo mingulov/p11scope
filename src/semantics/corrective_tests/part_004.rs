@@ -71,6 +71,25 @@
         assert!(state.open.is_empty());
     }
 
+    /// The old run had three sessions, the new one opens one. The end of the
+    /// old run returns after the start and closes its own sessions only.
+    #[test]
+    fn a_late_end_closes_the_sessions_of_its_own_run() {
+        let p = plan(&["C_Initialize", "C_Finalize", "C_OpenSession"]);
+        let mut state = State::new(&p);
+        let call = |name| event(&p, name, SESSION_NONE, 0);
+        state.observe(&at(call("C_Initialize"), 10, 20));
+        for session in 1..=3 {
+            state.observe(&at(open(&p, session, 1), 20 + session, 30 + session));
+        }
+        state.observe(&at(call("C_Initialize"), 50, 60));
+        state.observe(&at(open(&p, 1, 1), 65, 70));
+        state.observe(&at(call("C_Finalize"), 40, 80));
+        let s = state.sessions();
+        assert_eq!((s.opened, s.closed), (4, 3));
+        assert_eq!(state.state_keys, state.retained_dynamic_keys());
+    }
+
     /// The start returns before the end that came first. A call of the old run
     /// that returns even before that end leaves the new session alone.
     #[test]

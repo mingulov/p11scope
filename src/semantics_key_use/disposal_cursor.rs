@@ -620,7 +620,8 @@ impl FeedDisposalCursor {
                         false
                     }
                     crate::semantics_edge::RetirePeek::Subset(scope) => {
-                        let throwaway = self.throwaway.as_ref().expect("joint keeps reducers");
+                        let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
+                        throwaway.note_end_of_run(&peeked.facts);
                         self.head_retire =
                             Some(throwaway.start_budgeted_retire(scope, &peeked.origin));
                         false

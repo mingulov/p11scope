@@ -59,8 +59,10 @@ pub(crate) struct LibraryRun {
     runs: bool,
     /// A successful start that began before this preceded an end already seen.
     late_starts: u64,
-    /// A successful end that began before this preceded a start already seen.
+    /// A successful end that began before this preceded a start already seen,
     late_ends: u64,
+    /// and this is where that start began.
+    restart_began: u64,
 }
 
 impl LibraryRun {
@@ -80,6 +82,7 @@ impl LibraryRun {
     pub(crate) fn started(&mut self, begin: u64, end: u64) {
         if self.runs {
             self.late_ends = end;
+            self.restart_began = begin;
         } else {
             self.from = self.from.max(begin);
         }
@@ -102,6 +105,17 @@ impl LibraryRun {
     /// The last thing seen is a successful start.
     pub(crate) fn runs(&self) -> bool {
         self.runs
+    }
+
+    /// The end for which [`Self::end_is_late`] holds has returned, so the start
+    /// after it did begin a new run: what began before that start is over.
+    pub(crate) fn late_end_returned(&mut self) {
+        self.from = self.reach_of_late_end();
+    }
+
+    /// Where the start began that a late end preceded.
+    pub(crate) fn reach_of_late_end(&self) -> u64 {
+        self.from.max(self.restart_began)
     }
 
     /// Whether a call that began at `begin` belongs to an earlier run. One that

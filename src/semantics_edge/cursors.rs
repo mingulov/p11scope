@@ -73,6 +73,9 @@ pub(crate) enum EdgeRetireScope {
         close_all: bool,
         reach: u64,
     },
+    /// Sessions on every slot that were opened before `reach`, with their
+    /// machines, pendings and async ids: a late end of the run before.
+    EarlierRun { reach: u64 },
     /// Selected machines/pendings/async on one session by cancel
     /// flags (SESSION_CANCEL OK / OPERATION_CANCEL_FAILED ambiguity
     /// when `ambiguous`).
@@ -86,13 +89,14 @@ pub(crate) enum EdgeRetireScope {
 impl EdgeRetireScope {
     /// Whether the scope is found by the rows of the open sessions.
     pub(super) fn reads_open(&self) -> bool {
-        matches!(self, Self::Slot { .. })
+        matches!(self, Self::Slot { .. } | Self::EarlierRun { .. })
     }
 
     /// Whether such a scope covers the session with this row.
     pub(super) fn covers(&self, open: &OpenSession) -> bool {
         match self {
             Self::Slot { slot, reach, .. } => open.slot == *slot && open.opened.began < *reach,
+            Self::EarlierRun { reach } => open.opened.began < *reach,
             _ => false,
         }
     }

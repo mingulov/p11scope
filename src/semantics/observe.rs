@@ -154,7 +154,7 @@ impl State {
             return false;
         }
         if self.belongs_to_earlier_run(process, ev, &meta) {
-            self.observe_earlier_run(ev, &meta);
+            self.observe_earlier_run(process, ev, &meta);
             return false;
         }
 

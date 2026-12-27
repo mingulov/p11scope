@@ -188,6 +188,9 @@ pub(crate) mod tests;
 #[path = "capture/stop_latch_tests.rs"]
 mod stop_latch_tests;
 
+#[cfg(test)]
+#[path = "capture/collection_end_tests.rs"]
+mod collection_end_tests;
 /// B1/B121: a wedged pass collection (the worker blocked in a read past a
 /// stop or deadline) must not hang the run. The wait abandons the worker
 /// after a bounded grace, publishes prior passes, and stages a named gap.

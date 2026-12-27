@@ -292,14 +292,38 @@ pub(super) fn collect_job_off_thread(
     }
 }
 
-/// Scoped jobs never run inline. The worker is owned (never scoped): past an
-/// operator stop or the run deadline plus `grace` still running, it detaches
-/// instead of joining, and the wait reports the abandonment so the run
-/// publishes prior passes with a named gap. A returning filesystem operation
-/// still determines the next checkpoint.
-#[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
-pub(crate) fn collect_cgroup_off_thread(
-    job: CgroupCollectJob,
+/// One end of an already-spawned collection worker: the value it sent (with
+/// its handle, still to reap), or a worker gone before it sent anything.
+/// The caller finishes it — the one difference the two waits keep: the
+/// legacy path reaps and passes a worker panic through; the cgroup path
+/// records the return in its stop observer and names a panic as its gap.
+/// The statically-unarmed inline fallback (no worker at all) completes the
+/// job itself and never builds one of these.
+enum WorkerEnd<T> {
+    Value(T, std::thread::JoinHandle<()>),
+    Gone(std::thread::JoinHandle<()>),
+}
+
+/// The one bounded collection wait: runs `job` on an owned worker thread
+/// (never scoped) and calls `service` every `tick` until its value crosses
+/// back over a channel; the worker owns everything it reads. Past an
+/// operator stop plus the short `grace`, or past the run deadline with no
+/// progress for `stall_window`, the worker detaches instead of joining, and
+/// the wait reports the abandonment so the run publishes prior passes with
+/// a named gap. A returning filesystem operation still determines the next
+/// checkpoint.
+///
+/// When the deadline passes while the worker still runs, the wait names the
+/// overrun once (stderr in production, recorded for tests) and keeps
+/// servicing while the worker publishes progress. When the worker cannot be
+/// spawned, the wait refuses with `SpawnFailed` instead of running the job
+/// inline (a trigger could land mid-run); only the statically-unarmed wait
+/// below keeps the inline fallback. `finish` turns the spawned worker's end
+/// into the caller's value (see [`WorkerEnd`]).
+#[allow(clippy::too_many_arguments)] // One bounded wait over the job, name, tick, triggers, bounds, sink and finish.
+fn wait_for_collection<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+    worker_name: &str,
     tick: Duration,
     service: &mut dyn FnMut(),
     deadline: Option<Instant>,
@@ -307,42 +331,87 @@ pub(crate) fn collect_cgroup_off_thread(
     grace: Duration,
     stall_window: Duration,
     progress: &CollectionProgress,
-) -> CollectionOutcome<Result<CgroupCollection, CgroupJobFailure>> {
+    // True only for the statically-unarmed wait (no deadline, never-true
+    // stop): no trigger can ever arrive there, so running inline on spawn
+    // failure is exactly a direct call. Armed waits always refuse instead.
+    inline_on_spawn_failure: bool,
+    finish: impl FnOnce(WorkerEnd<T>) -> T,
+) -> CollectionOutcome<T> {
     use std::sync::mpsc::{self, RecvTimeoutError};
+    // The job waits here until the worker takes it, so the unarmed wait can
+    // still run it inline on spawn failure (armed waits refuse instead).
+    // Shared (not scoped): the worker is owned, and on abandonment its
+    // handle drops and the wedged thread detaches.
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(job)));
     let (sender, results) = mpsc::sync_channel(1);
     let worker = if worker_spawn_test_failure() {
         Err(std::io::Error::other("injected collection spawn failure"))
     } else {
+        let slot = std::sync::Arc::clone(&slot);
         crate::threads::builder()
-            .name("p11scope-cgroup-collect".into())
+            .name(worker_name.into())
             .spawn(move || {
-                let _ = sender.send(job());
+                let job = slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                if let Some(job) = job {
+                    let _ = sender.send(job());
+                }
             })
     };
     let worker = match worker {
         Ok(worker) => worker,
-        Err(_) => return CollectionOutcome::Completed(Err(CgroupJobFailure::Spawn)),
+        Err(error) => {
+            if abandon_trigger(deadline, stop).is_none() && inline_on_spawn_failure {
+                // The statically-unarmed wait only (see the parameter): no
+                // trigger can ever arrive, so this is exactly a direct call.
+                let job = slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .expect("an unspawned worker never took the job");
+                return CollectionOutcome::Completed(job());
+            }
+            // No worker exists to detach, and a trigger already pends or
+            // could still land mid-run: refuse at once as a spawn failure
+            // (never a wedged worker: nothing ran and no bound elapsed)
+            // instead of running a possibly wedged read inline on the loop
+            // thread. The run loop publishes prior passes with the named
+            // spawn gap.
+            let line = spawn_failed_line(&error);
+            let _ = crate::sink::try_stderr_line(&line);
+            #[cfg(test)]
+            spawn_failure_line_test::record(line);
+            return CollectionOutcome::SpawnFailed;
+        }
     };
     let mut schedule = TickSchedule::starting(crate::clock::now(), tick);
+    let mut deadline_noted = false;
     let mut stop_grace_start: Option<Instant> = None;
     let mut stall = StallWatch::start(progress);
     loop {
         match results.recv_timeout(schedule.wait(crate::clock::now())) {
             Ok(value) => {
-                value.observe_worker_returned();
-                // The worker sent, so it is exiting; the join reaps it (a
-                // panic after the send is impossible — the send is last).
-                match worker.join() {
-                    Ok(()) => {
-                        value.observe_worker_joined();
-                        return CollectionOutcome::Completed(Ok(value));
-                    }
-                    Err(_) => return CollectionOutcome::Completed(Err(CgroupJobFailure::Panic)),
-                }
+                return CollectionOutcome::Completed(finish(WorkerEnd::Value(value, worker)));
             }
             Err(RecvTimeoutError::Timeout) => {
                 service();
                 schedule.advance(crate::clock::now());
+                // Name a passed run deadline once while the worker still
+                // runs, with the rule that now governs the wait: it holds
+                // while the worker publishes progress and abandons only
+                // after the no-progress window — the evidence is kept for
+                // a progressing pass, not unconditionally.
+                if !deadline_noted && deadline.is_some_and(|end| crate::clock::now() >= end) {
+                    deadline_noted = true;
+                    let _ = crate::sink::try_stderr_line(&format!(
+                        "p11scope: the run deadline passed while this pass was still collecting; \
+                         waiting while it progresses, abandoning after {stall_window:?} without progress"
+                    ));
+                    #[cfg(test)]
+                    collection_deadline_test::note();
+                }
                 // An operator stop abandons after the short grace (progress
                 // ignored — the operator wants out). A passed deadline
                 // abandons only after the no-progress window, so a
@@ -375,9 +444,66 @@ pub(crate) fn collect_cgroup_off_thread(
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
-                let _ = worker.join();
-                return CollectionOutcome::Completed(Err(CgroupJobFailure::Panic));
+                return CollectionOutcome::Completed(finish(WorkerEnd::Gone(worker)));
             }
+        }
+    }
+}
+
+/// Scoped jobs never run inline. The worker is owned (never scoped): past an
+/// operator stop or the run deadline without progress it detaches instead of
+/// joining, and the wait reports the abandonment so the run publishes prior
+/// passes with a named gap. This is the shared wait above with the scoped
+/// end: the return is recorded in the collection's stop observer, a worker
+/// panic becomes the named [`CgroupJobFailure::Panic`] gap, and a refused
+/// spawn becomes [`CgroupJobFailure::Spawn`] (the system's reason is printed
+/// by the wait itself).
+#[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
+pub(crate) fn collect_cgroup_off_thread(
+    job: CgroupCollectJob,
+    tick: Duration,
+    service: &mut dyn FnMut(),
+    deadline: Option<Instant>,
+    stop: &dyn Fn() -> bool,
+    grace: Duration,
+    stall_window: Duration,
+    progress: &CollectionProgress,
+) -> CollectionOutcome<Result<CgroupCollection, CgroupJobFailure>> {
+    match wait_for_collection(
+        || Ok(job()),
+        "p11scope-cgroup-collect",
+        tick,
+        service,
+        deadline,
+        stop,
+        grace,
+        stall_window,
+        progress,
+        false,
+        |end| match end {
+            WorkerEnd::Value(sent, worker) => {
+                let value = sent.expect("the scoped job always sends a collection");
+                value.observe_worker_returned();
+                // The worker sent, so it is exiting; the join reaps it (a
+                // panic after the send is impossible — the send is last).
+                match worker.join() {
+                    Ok(()) => {
+                        value.observe_worker_joined();
+                        Ok(value)
+                    }
+                    Err(_) => Err(CgroupJobFailure::Panic),
+                }
+            }
+            WorkerEnd::Gone(worker) => {
+                let _ = worker.join();
+                Err(CgroupJobFailure::Panic)
+            }
+        },
+    ) {
+        CollectionOutcome::Completed(collected) => CollectionOutcome::Completed(collected),
+        CollectionOutcome::Abandoned(cause) => CollectionOutcome::Abandoned(cause),
+        CollectionOutcome::SpawnFailed => {
+            CollectionOutcome::Completed(Err(CgroupJobFailure::Spawn))
         }
     }
 }
@@ -551,6 +677,26 @@ pub(crate) fn take_collection_deadline_noted_for_test() -> bool {
     collection_deadline_test::take_noted()
 }
 
+/// Test hook: records the refused-collection stderr line (cfg(test), like
+/// `collection_deadline_test` above: production still writes the line to
+/// stderr; tests read the record instead of the FD).
+#[cfg(test)]
+pub(crate) mod spawn_failure_line_test {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LINE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn record(line: String) {
+        LINE.with(|recorded| *recorded.borrow_mut() = Some(line));
+    }
+
+    pub(crate) fn take_recorded() -> Option<String> {
+        LINE.with(|recorded| recorded.borrow_mut().take())
+    }
+}
+
 /// Runs `job` on an owned worker thread and calls `service` every `tick`
 /// until its result arrives (C5.7, ruling D8): the lifecycle ring is
 /// serviced while the scope is collected, not only between passes. The
@@ -588,6 +734,10 @@ pub(crate) fn collect_off_thread<T: Send + 'static>(
     }
 }
 
+/// The shared wait above with the legacy end: the sent value is reaped as
+/// is, and a worker panic resumes on the waiter. `inline_on_spawn_failure`
+/// keeps the statically-unarmed wait's inline fallback (see the shared
+/// wait); armed waits refuse a failed spawn instead.
 #[allow(clippy::too_many_arguments)] // One bounded wait over the job, tick, triggers, bounds and sink.
 pub(super) fn collect_off_thread_inner<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
@@ -603,123 +753,29 @@ pub(super) fn collect_off_thread_inner<T: Send + 'static>(
     // failure is exactly a direct call. Armed waits always refuse instead.
     inline_on_spawn_failure: bool,
 ) -> CollectionOutcome<T> {
-    use std::sync::mpsc::{self, RecvTimeoutError};
-    // The job waits here until the worker takes it, so the unarmed wait can
-    // still run it inline on spawn failure (armed waits refuse instead).
-    // Shared (not scoped): the worker is owned, and on abandonment its
-    // handle drops and the wedged thread detaches.
-    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(job)));
-    let (sender, results) = mpsc::sync_channel(1);
-    let worker = if worker_spawn_test_failure() {
-        Err(std::io::Error::other("injected collection spawn failure"))
-    } else {
-        let slot = std::sync::Arc::clone(&slot);
-        crate::threads::builder()
-            .name("p11scope-collect".into())
-            .spawn(move || {
-                let job = slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take();
-                if let Some(job) = job {
-                    let _ = sender.send(job());
-                }
-            })
-    };
-    let worker = match worker {
-        Ok(worker) => worker,
-        Err(error) => {
-            if abandon_trigger(deadline, stop).is_some() {
-                // A stop or deadline already pends and no worker exists to
-                // detach: refuse at once as a spawn failure (never a wedged
-                // worker: nothing ran and no bound elapsed) instead of
-                // running a possibly wedged read inline on the loop thread.
-                let _ = crate::sink::try_stderr_line(&spawn_failed_line(&error));
-                return CollectionOutcome::SpawnFailed;
-            }
-            if !inline_on_spawn_failure {
-                // No trigger pends, but one could land mid-run: refuse
-                // instead of running a possibly wedged job inline on the
-                // loop thread. The run loop publishes prior passes with
-                // the named spawn gap.
-                let _ = crate::sink::try_stderr_line(&spawn_failed_line(&error));
-                return CollectionOutcome::SpawnFailed;
-            }
-            // The statically-unarmed wait only (see the parameter): no
-            // trigger can ever arrive, so this is exactly a direct call.
-            let job = slot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-                .expect("an unspawned worker never took the job");
-            return CollectionOutcome::Completed(job());
-        }
-    };
-    let mut schedule = TickSchedule::starting(crate::clock::now(), tick);
-    let mut deadline_noted = false;
-    let mut stop_grace_start: Option<Instant> = None;
-    let mut stall = StallWatch::start(progress);
-    loop {
-        match results.recv_timeout(schedule.wait(crate::clock::now())) {
-            Ok(value) => {
+    wait_for_collection(
+        job,
+        "p11scope-collect",
+        tick,
+        service,
+        deadline,
+        stop,
+        grace,
+        stall_window,
+        progress,
+        inline_on_spawn_failure,
+        |end| match end {
+            WorkerEnd::Value(value, worker) => {
                 // The worker sent, so it is exiting; the join reaps it.
                 let _ = worker.join();
-                return CollectionOutcome::Completed(value);
+                value
             }
-            Err(RecvTimeoutError::Timeout) => {
-                service();
-                schedule.advance(crate::clock::now());
-                // Name a passed run deadline once while the worker still
-                // runs, with the rule that now governs the wait: it holds
-                // while the worker publishes progress and abandons only
-                // after the no-progress window — the evidence is kept for
-                // a progressing pass, not unconditionally.
-                if !deadline_noted && deadline.is_some_and(|end| crate::clock::now() >= end) {
-                    deadline_noted = true;
-                    let _ = crate::sink::try_stderr_line(&format!(
-                        "p11scope: the run deadline passed while this pass was still collecting; \
-                         waiting while it progresses, abandoning after {stall_window:?} without progress"
-                    ));
-                    #[cfg(test)]
-                    collection_deadline_test::note();
-                }
-                // An operator stop abandons after the short grace (progress
-                // ignored — the operator wants out). A passed deadline
-                // abandons only after the no-progress window, so a
-                // slow-but-progressing pass completes and publishes.
-                let now = crate::clock::now();
-                let stalled = stall.stalled(now, stall_window);
-                if stop() {
-                    let start = *stop_grace_start.get_or_insert(now);
-                    if now.duration_since(start) >= grace {
-                        // Detach: dropping the handle frees the wait; the
-                        // wedged worker keeps running and its late send
-                        // fails silently once this receiver is gone.
-                        drop(worker);
-                        let _ = crate::sink::try_stderr_line(&abandon_collection_line(
-                            CollectionAbandonCause::OperatorStop,
-                            grace,
-                        ));
-                        return CollectionOutcome::Abandoned(CollectionAbandonCause::OperatorStop);
-                    }
-                } else {
-                    stop_grace_start = None;
-                    if deadline.is_some_and(|end| now >= end) && stalled {
-                        drop(worker);
-                        let _ = crate::sink::try_stderr_line(&abandon_collection_line(
-                            CollectionAbandonCause::Deadline,
-                            stall_window,
-                        ));
-                        return CollectionOutcome::Abandoned(CollectionAbandonCause::Deadline);
-                    }
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => match worker.join() {
+            WorkerEnd::Gone(worker) => match worker.join() {
                 Err(panic) => std::panic::resume_unwind(panic),
                 Ok(()) => unreachable!("the worker sends its result before it ends"),
             },
-        }
-    }
+        },
+    )
 }
 
 pub(super) fn worker_spawn_test_failure() -> bool {

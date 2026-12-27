@@ -154,7 +154,7 @@ impl PassDriver<WedgePin> for WedgeDriver {
 /// copied into the worker hook; it stays open while the worker may read
 /// (leaked at test end — one FD, test-only — since a detached worker's
 /// exit is not joinable).
-fn blocking_pipe() -> (i32, std::fs::File) {
+pub(super) fn blocking_pipe() -> (i32, std::fs::File) {
     let fds = crate::test_support::cloexec_pipe();
     let read_fd = fds[0];
     // SAFETY: `pipe` returned two owned FDs; the write end moves into the File.
@@ -162,7 +162,7 @@ fn blocking_pipe() -> (i32, std::fs::File) {
     (read_fd, write)
 }
 
-fn block_on_pipe(read_fd: i32) {
+pub(super) fn block_on_pipe(read_fd: i32) {
     let mut byte = [0u8; 1];
     // Blocks until the write end closes (EOF) — like a wedged read that
     // never returns data. EOF releases the worker for test cleanup;
@@ -172,7 +172,7 @@ fn block_on_pipe(read_fd: i32) {
 
 /// Runs a collection wait in a thread bounded by `timeout`: a regression
 /// to an unbounded wait fails here instead of hanging the suite.
-fn collect_with_timeout<T: Send + 'static>(
+pub(super) fn collect_with_timeout<T: Send + 'static>(
     timeout: Duration,
     run: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {

@@ -475,6 +475,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `inspect --system` no longer prints the JSON sentence about manifest
   corroboration in its text view for partly accepted and refused libraries;
   it uses the plain sentence the other lines use.
+- With `--cgroup`, a pass that was still collecting when the run time limit
+  passed ended with no word about it, and a pass whose worker thread could
+  not be started dropped the system's reason. Both messages are now printed,
+  as they already were without `--cgroup`.
 
 ## [0.8.2] - 2026-12-25
 

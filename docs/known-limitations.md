@@ -2108,6 +2108,9 @@ A legacy aggregate read
 that cannot read one slot's counters reports zero for that slot as unknown
 with a `legacy_collection` gap, and one unread kernel-evidence cell reads 0
 as unknown with its name; the rest stays exact and the report reads PARTIAL.
+This holds for the last record of a `trace` and for the report of a `run`
+whose startup failed too, and the coverage line names what was not read. A
+counter map that cannot be read at all is named in `snapshot_failure`.
 Per-call
 profile/trace capture stays fixed at 512 attach slots (2,112 only in
 the WIDE source build). A recognized forwarding layer (such as

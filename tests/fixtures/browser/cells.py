@@ -223,16 +223,14 @@ def _reown_report(report: Path) -> None:
                    capture_output=True, check=False)
 
 
-#: Pause policy per browser. The old note (Chromium aborts under `auto`,
-#: and about 3 in 4 launches under `never`) was not reproduced on
-#: 2026-11-09: with a TMPDIR short enough for Chromium's singleton socket
-#: (``child_tmpdir``), `about:blank` without a registered module completed
-#: 4/4 under `auto` (pause: partial, one deadline during engine apply per
-#: run) and 4/4 under `never`; a deep TMPDIR aborted both legs with
-#: "Socket path too long". Chromium keeps `never` until a module flow is
-#: rechecked under `auto`; v1 Chromium cells are attach-drive only.
-#: Firefox tolerates `auto`.
-PAUSE_POLICY = {"firefox": "auto", "chromium": "never"}
+#: Pause policy per browser. Both run under `auto`: `never` holds no process,
+#: the browser's children included, and Chromium reaches its provider calls in
+#: a child. On 2026-12-27 (6 runs of each `run` cell, kernel 7.0) `auto` did
+#: not abort and counted the client-cert sign in 12 of 12; `never` counted it
+#: in 5 of 6 with the spawn delay and 1 of 6 without. Under `auto` those runs
+#: attributed no mechanism and no session, so the cells that require a sign
+#: mechanism fail until that is repaired in the observer.
+PAUSE_POLICY = {"firefox": "auto", "chromium": "auto"}
 
 
 #: A Unix socket path holds at most 107 bytes plus its NUL (``sun_path``).

@@ -25,6 +25,7 @@ versioned separately and are opaque, exact dispatch keys.
   is not shown (read through a table that only looks standard, and not in the
   list of known mechanisms); it looked like a call without a mechanism.
   `inventory --json` has it as a `notes[]` row of kind `mechanism_not_shown`.
+  The `inventory` dashboard shows the count under its header.
 - The `inventory` dashboard says `last=1.2s ago` as the report does, not a
   raw clock number, and writes a gap with the same words and the same
   `(N times)` count as the report.

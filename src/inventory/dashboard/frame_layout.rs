@@ -47,27 +47,26 @@ pub(crate) fn render_frame(
     out
 }
 
-/// The folded-departed accounting line for both dashboard headers:
-/// `departed: N callers, M calls (folded)`. Present exactly while the
-/// run has retired caller rows — one pass after a caller exits its row
-/// leaves the live list, but its calls stay on screen here and in the
-/// folded header totals. Nouns stay invariant, like the totals lines.
-/// N counts every retired caller, including rows that exited without
-/// attributed calls (the concise snapshot splits those out instead);
-/// M folds only from rows that carried calls.
-pub(super) fn departed_line(
-    budgets: &crate::inventory_present::BudgetView,
-    width: usize,
-) -> Option<String> {
-    (budgets.callers_retired > 0).then(|| {
-        truncate_cell(
-            &format!(
-                "departed: {} callers, {} calls (folded)",
-                budgets.callers_retired, budgets.edges_folded_entries,
-            ),
-            width,
+/// The lines a header has only when there is something to say: the folded
+/// departed callers (N counts every retired caller, including rows that
+/// exited without attributed calls, which the concise snapshot splits out;
+/// M folds only from rows that carried calls) and the calls whose mechanism
+/// number is not shown.
+pub(super) fn extra_header_lines(presentation: &Presentation, width: usize) -> Vec<String> {
+    let budgets = &presentation.budgets;
+    let departed = (budgets.callers_retired > 0).then(|| {
+        format!(
+            "departed: {} callers, {} calls (folded)",
+            budgets.callers_retired, budgets.edges_folded_entries,
         )
-    })
+    });
+    let hidden = crate::inventory_present::hidden_mechanism_calls(&presentation.notes);
+    let hidden = (hidden > 0).then(|| crate::mechanism_names::hidden_mechanisms_line(hidden));
+    departed
+        .into_iter()
+        .chain(hidden)
+        .map(|line| truncate_cell(&line, width))
+        .collect()
 }
 
 /// Compact terminals prioritize identifiable associations over observer logs.
@@ -160,13 +159,11 @@ pub(super) fn render_minimal(
         ),
         truncate_cell(&coverage, width),
     ];
-    // The departed line takes its row from the association window,
-    // like the promotion line does.
-    let departed = departed_line(budgets, width);
-    let departed_room = usize::from(departed.is_some());
-    if let Some(line) = departed {
-        lines.push(line);
-    }
+    // These take their rows from the association window, like the
+    // promotion line does.
+    let extra = extra_header_lines(presentation, width);
+    let extra_room = extra.len();
+    lines.extend(extra);
     if width >= 30 && height >= 8 {
         let total = state.items_total(presentation);
         let scroll = state.scroll.min(total.saturating_sub(1));
@@ -180,7 +177,7 @@ pub(super) fn render_minimal(
         let promo_room = usize::from(promo_line.is_some());
         let room = height
             .saturating_sub(4)
-            .saturating_sub(departed_room)
+            .saturating_sub(extra_room)
             .saturating_sub(promo_room);
         // Disabled never marks: only an enabled control holds a cursor.
         let selected = state
@@ -472,13 +469,11 @@ pub(super) fn render_full(
             width,
         ),
     ];
-    // The departed line takes its row from the edge window, like the
-    // projection and promotion lines do.
-    let departed = departed_line(budgets, width);
-    let extra_departed = usize::from(departed.is_some());
-    if let Some(line) = departed {
-        lines.push(line);
-    }
+    // These take their rows from the edge window, like the projection
+    // and promotion lines do.
+    let said = extra_header_lines(presentation, width);
+    let extra_said = said.len();
+    lines.extend(said);
     if let Some(line) = object_line {
         lines.push(line);
     }
@@ -486,7 +481,7 @@ pub(super) fn render_full(
         lines.push(line);
     }
     let edge_room = detail_room(height)
-        .saturating_sub(extra_departed)
+        .saturating_sub(extra_said)
         .saturating_sub(extra)
         .saturating_sub(extra_promo);
     let log_rows = detail_log_rows(height);
@@ -519,9 +514,9 @@ pub(super) fn render_full(
     lines.append(&mut edge_lines);
     // Pad a short window so the log tail + footer stay pinned to the
     // bottom rows regardless of content. The target counts the
-    // departed, projection and promotion lines when shown, against
+    // extra header, projection and promotion lines when shown, against
     // the shrunken window.
-    while lines.len() < 3 + extra_departed + extra + extra_promo + 1 + edge_room {
+    while lines.len() < 3 + extra_said + extra + extra_promo + 1 + edge_room {
         lines.push(String::new());
     }
     let log_header = if frame.log.dropped_lines > 0 || frame.log.dropped_bytes > 0 {

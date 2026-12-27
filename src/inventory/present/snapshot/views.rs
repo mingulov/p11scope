@@ -432,6 +432,15 @@ pub(crate) struct NoteView {
     pub repeats: u64,
 }
 
+/// Calls of the run whose mechanism number is not shown, as `notes` count
+/// them.
+pub(crate) fn hidden_mechanism_calls(notes: &[NoteView]) -> u64 {
+    notes
+        .iter()
+        .filter(|note| note.kind == crate::discovery::caller_registry::NoteKind::MechanismNotShown)
+        .fold(0, |calls, note| calls.saturating_add(note.repeats))
+}
+
 /// One coverage gap, owned for rendering.
 #[derive(Debug, Clone)]
 pub(crate) struct GapView {

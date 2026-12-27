@@ -337,12 +337,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     if summary_only {
         return out;
     }
-    let hidden: u64 = presentation
-        .notes
-        .iter()
-        .filter(|note| note.kind == crate::discovery::caller_registry::NoteKind::MechanismNotShown)
-        .map(|note| note.repeats)
-        .sum();
+    let hidden = crate::inventory_present::hidden_mechanism_calls(&presentation.notes);
     if hidden > 0 {
         let line = crate::mechanism_names::hidden_mechanisms_line(hidden);
         let _ = writeln!(out, "{line}");

@@ -607,6 +607,30 @@ fn assert_bounded_frame(bytes: &[u8], viewport: Viewport) -> String {
 }
 
 #[test]
+fn dashboard_says_how_many_calls_had_a_mechanism_not_shown() {
+    let mut presentation = app_first_presentation();
+    presentation.notes.push(crate::inventory_present::NoteView {
+        kind: crate::discovery::caller_registry::NoteKind::MechanismNotShown,
+        caller: None,
+        module: None,
+        pid: None,
+        subject: "mechanism".into(),
+        reason: "not shown".into(),
+        repeats: 3,
+    });
+    let frame = frame_for(&presentation);
+    let line = crate::mechanism_names::hidden_mechanisms_line(3);
+    for (width, height) in [(80, 24), (60, 8)] {
+        let viewport = Viewport { width, height };
+        let text = assert_bounded_frame(
+            &render_frame(&frame, viewport, &DashboardState::new()),
+            viewport,
+        );
+        assert!(text.contains(&line[..40]), "{width}x{height}: {text}");
+    }
+}
+
+#[test]
 fn app_first_dashboard_reserves_both_identity_labels() {
     let presentation = app_first_presentation();
     let frame = frame_for(&presentation);

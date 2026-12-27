@@ -1646,7 +1646,13 @@ if name=='vng':
     out=pathlib.Path(args[args.index('--rwdir')+1])
     if os.environ.get('FAKE_BAD_HELPER')=='missing': (out/'guest-env.sh').unlink()
     if os.environ.get('FAKE_BAD_HELPER')=='bad': (out/'guest-env.sh').write_text('return 0\n')
-    sys.exit(subprocess.run(['/bin/sh','-c',command]).returncode)
+    run=subprocess.run(['/bin/sh','-c',command],capture_output=True,text=True)
+    for line in run.stdout.splitlines():
+        if os.environ.get('FAKE_GARBLE_BOOT') and 'boot-config' in line: line='-generic'
+        if os.environ.get('FAKE_DROP_READY') and line.startswith('guest-work-ready='): continue
+        print(line)
+    sys.stderr.write(run.stderr)
+    sys.exit(run.returncode)
 if name=='mkfs.ext4': sys.exit(0)
 if name=='id': print('0');sys.exit(0)
 if name=='uname': print('7.0.14-test');sys.exit(0)
@@ -1698,6 +1704,30 @@ raise SystemExit('unknown owned tool '+name)
                                 env=env, capture_output=True, text=True, timeout=30)
         events = [json.loads(line) for line in self.events.read_text().splitlines()] if self.events.exists() else []
         return result, events
+
+    def run_gate1(self, extra=None):
+        out = self.work / "gate1-out"
+        out.mkdir()
+        budgets = self.work / "gate1-budgets.json"
+        budgets.write_text(json.dumps({"limit": 1000000, "min_headroom_percent": 5,
+                                       "programs": {"detailed-gate1/p11_image_query": {"v7.0.14": 1000}}}))
+        env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
+                   XDG_CACHE_HOME=str(self.cache), FAKE_EVENTS=str(self.events),
+                   FAKE_WORK=str(self.work), **(extra or {}))
+        return subprocess.run(["sh", str(ROOT / "scripts/check-bpf-load-gate1.sh"),
+                               "--budgets", str(budgets), str(self.bin / "observer"),
+                               str(self.probe), str(out), "v7.0.14"],
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def test_gate1_does_not_gate_on_a_garbled_boot_config_line(self):
+        result = self.run_gate1({"FAKE_GARBLE_BOOT": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("# OVERALL: PASS", result.stdout)
+
+    def test_gate1_requires_the_guest_work_area(self):
+        result = self.run_gate1({"FAKE_DROP_READY": "1"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("guest work area never readied", result.stdout)
 
     def test_driver_runs_six_disk_scoped_guests_and_cleans_each(self):
         result, events = self.run_driver()

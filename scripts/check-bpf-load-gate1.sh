@@ -152,12 +152,15 @@ for KERNEL in "$@"; do
         FAILED=1
         continue
     fi
-    if ! grep -Eq '^(staged-boot-config|boot-config-present)-' "$VNG_LOG"; then
-        echo "# error: kernel config not staged on $KERNEL (see $VNG_LOG)"
+    # The boot-config line is printed, not gated: vng's console capture can
+    # garble it while the leg runs fine. The guest-work-ready line comes only
+    # after boot staging and the work area succeeded.
+    grep -aE '^(staged-boot-config|boot-config-present)-' "$VNG_LOG" | tail -1
+    if ! grep -aq '^guest-work-ready=ext4 uid-mode=0:700 TMPDIR=.' "$VNG_LOG"; then
+        echo "# error: guest work area never readied on $KERNEL (see $VNG_LOG)"
         FAILED=1
         continue
     fi
-    grep -E '^(staged-boot-config|boot-config-present)-' "$VNG_LOG" | tail -1
     GUEST_RELEASE=$(grep '^guest-release=' "$VNG_LOG" | tail -1 | cut -d= -f2)
     if release_ok "$KERNEL" "$GUEST_RELEASE"; then
         echo "# guest release $GUEST_RELEASE (expected $KERNEL)"

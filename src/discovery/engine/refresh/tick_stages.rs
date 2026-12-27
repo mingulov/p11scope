@@ -649,7 +649,10 @@ impl Engine {
 
     /// The tick completed without dropping: its requests are served, except the
     /// failed ones, and the chain of consecutive drops is broken.
-    #[cfg_attr(not(feature = "h6-reexec-diagnostic"), allow(unused_variables))]
+    #[cfg_attr(
+        not(feature = "h6-reexec-diagnostic"),
+        allow(unused_variables, reason = "read only by the diagnostic build")
+    )]
     pub(in crate::discovery::engine) fn finish_tick_requests(
         &mut self,
         session: &mut dyn EngineSession,

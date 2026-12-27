@@ -232,138 +232,115 @@ pub(super) fn classify_ecdsa(tag: EvidenceTag, length: u64) -> SizeOutcome {
     }
 }
 
+/// The evidence tags that carry a signature.
+const SIGNATURE_TAGS: [EvidenceTag; 2] = [EvidenceTag::SignOutput, EvidenceTag::VerifyInput];
+
+/// A mechanism whose lengths are fixed: `table` names each known length,
+/// `detail` says what the name means.
+fn classify_fixed_length(
+    tag: EvidenceTag,
+    measured: [EvidenceTag; 2],
+    length: u64,
+    table: &[(u64, &'static str)],
+    detail: fn(&'static str, u64) -> SizeDetail,
+) -> SizeOutcome {
+    if !measured.contains(&tag) {
+        return SizeOutcome::Unknown {
+            reason: REASON_NO_LENGTH_MAP,
+        };
+    }
+    match table.iter().find(|(known, _)| *known == length) {
+        Some(&(_, name)) => SizeOutcome::Inferred(detail(name, length)),
+        None => SizeOutcome::Unknown {
+            reason: REASON_UNMAPPED_LENGTH,
+        },
+    }
+}
+
+fn pqc_set(parameter_set: &'static str, octets: u64) -> SizeDetail {
+    SizeDetail::PqcSet {
+        parameter_set,
+        octets,
+    }
+}
+
 /// EdDSA fixed lengths determine the curve (RFC 8032: the mechanism
 /// carries no curve parameter).
 pub(super) fn classify_eddsa(tag: EvidenceTag, length: u64) -> SizeOutcome {
-    match tag {
-        EvidenceTag::SignOutput | EvidenceTag::VerifyInput => {}
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_NO_LENGTH_MAP,
-            };
-        }
-    }
-    let curve = match length {
-        64 => "ed25519",
-        114 => "ed448",
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_UNMAPPED_LENGTH,
-            };
-        }
-    };
-    SizeOutcome::Inferred(SizeDetail::Eddsa {
-        curve,
-        octets: length,
-    })
+    classify_fixed_length(
+        tag,
+        SIGNATURE_TAGS,
+        length,
+        &[(64, "ed25519"), (114, "ed448")],
+        |curve, octets| SizeDetail::Eddsa { curve, octets },
+    )
 }
 
 /// ML-KEM ciphertext lengths (FIPS 203 Table 2).
 pub(super) fn classify_ml_kem(tag: EvidenceTag, length: u64) -> SizeOutcome {
-    match tag {
-        EvidenceTag::EncapsulateOutput | EvidenceTag::DecapsulateInput => {}
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_NO_LENGTH_MAP,
-            };
-        }
-    }
-    let parameter_set = match length {
-        768 => "ml_kem_512",
-        1088 => "ml_kem_768",
-        1568 => "ml_kem_1024",
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_UNMAPPED_LENGTH,
-            };
-        }
-    };
-    SizeOutcome::Inferred(SizeDetail::PqcSet {
-        parameter_set,
-        octets: length,
-    })
+    classify_fixed_length(
+        tag,
+        [
+            EvidenceTag::EncapsulateOutput,
+            EvidenceTag::DecapsulateInput,
+        ],
+        length,
+        &[
+            (768, "ml_kem_512"),
+            (1088, "ml_kem_768"),
+            (1568, "ml_kem_1024"),
+        ],
+        pqc_set,
+    )
 }
 
 /// ML-DSA signature lengths (FIPS 204 Table 2).
 pub(super) fn classify_ml_dsa(tag: EvidenceTag, length: u64) -> SizeOutcome {
-    match tag {
-        EvidenceTag::SignOutput | EvidenceTag::VerifyInput => {}
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_NO_LENGTH_MAP,
-            };
-        }
-    }
-    let parameter_set = match length {
-        2420 => "ml_dsa_44",
-        3309 => "ml_dsa_65",
-        4627 => "ml_dsa_87",
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_UNMAPPED_LENGTH,
-            };
-        }
-    };
-    SizeOutcome::Inferred(SizeDetail::PqcSet {
-        parameter_set,
-        octets: length,
-    })
+    classify_fixed_length(
+        tag,
+        SIGNATURE_TAGS,
+        length,
+        &[
+            (2420, "ml_dsa_44"),
+            (3309, "ml_dsa_65"),
+            (4627, "ml_dsa_87"),
+        ],
+        pqc_set,
+    )
 }
 
 /// SLH-DSA signature lengths (FIPS 205 Table 2); SHA2-vs-SHAKE stays
 /// ambiguous on shared sizes and is said so in text.
 pub(super) fn classify_slh_dsa(tag: EvidenceTag, length: u64) -> SizeOutcome {
-    match tag {
-        EvidenceTag::SignOutput | EvidenceTag::VerifyInput => {}
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_NO_LENGTH_MAP,
-            };
-        }
-    }
-    let parameter_set = match length {
-        7856 => "slh_dsa_128s",
-        17088 => "slh_dsa_128f",
-        16224 => "slh_dsa_192s",
-        35664 => "slh_dsa_192f",
-        29792 => "slh_dsa_256s",
-        49856 => "slh_dsa_256f",
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_UNMAPPED_LENGTH,
-            };
-        }
-    };
-    SizeOutcome::Inferred(SizeDetail::PqcSet {
-        parameter_set,
-        octets: length,
-    })
+    classify_fixed_length(
+        tag,
+        SIGNATURE_TAGS,
+        length,
+        &[
+            (7856, "slh_dsa_128s"),
+            (17088, "slh_dsa_128f"),
+            (16224, "slh_dsa_192s"),
+            (35664, "slh_dsa_192f"),
+            (29792, "slh_dsa_256s"),
+            (49856, "slh_dsa_256f"),
+        ],
+        pqc_set,
+    )
 }
 
 /// DSA legacy classes (ambiguous classes said so).
 pub(super) fn classify_dsa(tag: EvidenceTag, length: u64) -> SizeOutcome {
-    match tag {
-        EvidenceTag::SignOutput | EvidenceTag::VerifyInput => {}
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_NO_LENGTH_MAP,
-            };
-        }
-    }
-    let label = match length {
-        40 => "dsa_1024",
-        56 => "dsa_2048_224",
-        64 => "dsa_2048_256_or_3072",
-        _ => {
-            return SizeOutcome::Unknown {
-                reason: REASON_UNMAPPED_LENGTH,
-            };
-        }
-    };
-    SizeOutcome::Inferred(SizeDetail::DsaClass {
-        label,
-        octets: length,
-    })
+    classify_fixed_length(
+        tag,
+        SIGNATURE_TAGS,
+        length,
+        &[
+            (40, "dsa_1024"),
+            (56, "dsa_2048_224"),
+            (64, "dsa_2048_256_or_3072"),
+        ],
+        |label, octets| SizeDetail::DsaClass { label, octets },
+    )
 }
 
 /// AES-KW output/input lengths size the wrapped key's material

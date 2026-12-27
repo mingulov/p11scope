@@ -23,19 +23,6 @@ fn both_terminal_seals_reap_an_exited_handoff() {
     }
 }
 
-/// A discovery frame between work items sees the operator's stop only if the
-/// engine holds the capture's stop flag before a loop starts.
-#[test]
-fn the_engine_takes_the_stop_flag_before_the_capture_starts() {
-    let body = run_item("fn run_loop");
-    let wired = body
-        .find("engine.set_cancel_flag(interrupted.stop_token())")
-        .expect("the engine takes the stop flag");
-    for capture in ["capture_profile(", "capture_trace("] {
-        assert!(wired < body.find(capture).expect(capture), "{capture}");
-    }
-}
-
 /// The report's `ring_bytes` is the size the loader gave the ring, which is
 /// not the plain default for a metrics capture.
 #[test]

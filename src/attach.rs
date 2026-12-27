@@ -581,7 +581,7 @@ fn detach_selected_with<T>(
     mut selected: Vec<(ProducerProgram, T)>,
     mut detach: impl FnMut(T) -> Result<()>,
 ) -> Vec<anyhow::Error> {
-    selected.sort_by_key(|(producer, _)| detach_producer_order(producer));
+    selected.sort_by_key(|(producer, _)| DetachOrder.rank(producer));
     selected
         .into_iter()
         .filter_map(|(_, link)| detach(link).err())

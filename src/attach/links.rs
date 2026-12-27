@@ -688,7 +688,7 @@ impl Session {
             .into_iter()
             .map(|link| (link.producer(), link))
             .collect();
-        selected.sort_by_key(|(producer, _)| detach_producer_order(producer));
+        selected.sort_by_key(|(producer, _)| DetachOrder.rank(producer));
         for (_, link) in selected {
             let keys = DetachQuarantine::of_link(&link);
             if let Err(error) = self.detach_link(link) {

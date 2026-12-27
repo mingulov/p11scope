@@ -244,24 +244,3 @@ pub(in crate::attach) fn revival_detached_from(
         })
         .collect()
 }
-
-/// Detaches each concrete registered link in producer order. A program can
-/// own many links (one per static or dynamic slot), so ordering the producers
-/// is not enough: every individual link must receive one best-effort attempt.
-/// Detach order shared by the test helper below and the production
-/// selective-detach loop: entries before returns, lifecycle hooks with
-/// the entries, raw tracepoints and instance hooks last.
-pub(in crate::attach) fn detach_producer_order(producer: &ProducerProgram) -> u8 {
-    match producer {
-        ProducerProgram::UProbe("p11_entry" | "p11_counter_bank_entry") => 0,
-        ProducerProgram::UProbe("p11_entry_ia32") => 1,
-        ProducerProgram::UProbe("p11_entry_template") => 2,
-        ProducerProgram::UProbe("p11_entry_template_types") => 3,
-        ProducerProgram::UProbe("p11_entry_template_pair") => 4,
-        ProducerProgram::BtfTracePoint("task_newtask") => 5,
-        ProducerProgram::UProbe("p11_return" | "p11_counter_bank_return") => 6,
-        ProducerProgram::RawTracePoint(_) => 8,
-        ProducerProgram::InstanceHook(_) => 9,
-        _ => 7,
-    }
-}

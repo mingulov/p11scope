@@ -1,3 +1,32 @@
+/// The order is a safety matter: an entry probe must go before the return
+/// probe that consumes its record, and the lifecycle hooks last.
+#[test]
+fn detach_order_is_entries_task_returns_others_raw_then_instance_hooks() {
+    let steps: [&[ProducerProgram]; 10] = [
+        &[
+            ProducerProgram::UProbe("p11_entry"),
+            ProducerProgram::UProbe("p11_counter_bank_entry"),
+        ],
+        &[ProducerProgram::UProbe("p11_entry_ia32")],
+        &[ProducerProgram::UProbe("p11_entry_template")],
+        &[ProducerProgram::UProbe("p11_entry_template_types")],
+        &[ProducerProgram::UProbe("p11_entry_template_pair")],
+        &[ProducerProgram::BtfTracePoint("task_newtask")],
+        &[
+            ProducerProgram::UProbe("p11_return"),
+            ProducerProgram::UProbe("p11_counter_bank_return"),
+        ],
+        &[ProducerProgram::UProbe("any_other_probe")],
+        &[ProducerProgram::RawTracePoint("sched_process_exit")],
+        &[ProducerProgram::InstanceHook("any_hook")],
+    ];
+    for (rank, step) in steps.iter().enumerate() {
+        for producer in *step {
+            assert_eq!(usize::from(DetachOrder.rank(producer)), rank, "{producer:?}");
+        }
+    }
+}
+
 
 #[test]
 fn counter_entry_closes_before_return() {

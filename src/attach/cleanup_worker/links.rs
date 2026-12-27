@@ -60,30 +60,25 @@ pub(super) fn count_single_links(links: &[(OwnedLink, ProducerProgram)]) -> usiz
     links.iter().filter(|(link, _)| link.is_single()).count()
 }
 
-/// The existing producer detach order from `detach_selected_with` as data:
-/// entries, then `task_newtask`, then `p11_return`, then dynamic/export,
-/// then raw exec/exit and the instance continuity hooks last.
+/// The order in which producers are detached, for every path that detaches:
+/// entries, then `task_newtask`, then the returns, then dynamic and export
+/// probes, then the raw exec and exit hooks, and the instance continuity
+/// hooks last. A program can own many links, so each link is ranked, not
+/// each program.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DetachOrder;
 
 impl DetachOrder {
-    /// Lower ranks close first. Mirrors `detach_selected_with` exactly.
+    /// Lower ranks close first.
     pub(crate) fn rank(&self, producer: &ProducerProgram) -> u8 {
-        const EARLY: &[(ProducerProgram, u8)] = &[
-            (ProducerProgram::UProbe("p11_entry"), 0),
-            (ProducerProgram::UProbe("p11_counter_bank_entry"), 0),
-            (ProducerProgram::UProbe("p11_entry_ia32"), 1),
-            (ProducerProgram::UProbe("p11_entry_template"), 2),
-            (ProducerProgram::UProbe("p11_entry_template_types"), 3),
-            (ProducerProgram::UProbe("p11_entry_template_pair"), 4),
-            (ProducerProgram::BtfTracePoint("task_newtask"), 5),
-            (ProducerProgram::UProbe("p11_return"), 6),
-            (ProducerProgram::UProbe("p11_counter_bank_return"), 6),
-        ];
-        if let Some((_, rank)) = EARLY.iter().find(|(named, _)| named == producer) {
-            return *rank;
-        }
         match producer {
+            ProducerProgram::UProbe("p11_entry" | "p11_counter_bank_entry") => 0,
+            ProducerProgram::UProbe("p11_entry_ia32") => 1,
+            ProducerProgram::UProbe("p11_entry_template") => 2,
+            ProducerProgram::UProbe("p11_entry_template_types") => 3,
+            ProducerProgram::UProbe("p11_entry_template_pair") => 4,
+            ProducerProgram::BtfTracePoint("task_newtask") => 5,
+            ProducerProgram::UProbe("p11_return" | "p11_counter_bank_return") => 6,
             ProducerProgram::RawTracePoint(_) => 8,
             ProducerProgram::InstanceHook(_) => 9,
             _ => 7,

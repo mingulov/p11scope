@@ -178,13 +178,3 @@ pub(super) fn complete_maps_snapshot(
 /// only by the next poll, and calls to it before then went unobserved. A poll
 /// that finds nothing lost nothing and publishes nothing.
 pub(crate) const POLLED_PROVIDER_LOSS: &str = "a polling rescan found a provider in a process that was not armed for loader events; calls to it before this rescan were not observed";
-
-pub(super) fn is_still_observed_module(found: &[ScannedModule], module: &ScannedModule) -> bool {
-    found.iter().any(|current| {
-        current.view == module.view
-            && current.mount_namespace == module.mount_namespace
-            && current.key == module.key
-            && current.path == module.path
-            && current.pre_copy_up == module.pre_copy_up
-    })
-}

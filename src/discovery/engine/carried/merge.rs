@@ -96,13 +96,10 @@ pub(in crate::discovery::engine) fn merge_scanned_module(
     modules: &mut Vec<ScannedModule>,
     mut incoming: ScannedModule,
 ) -> MergeOverflow {
-    let Some(position) = modules.iter().position(|module| {
-        module.view == incoming.view
-            && module.mount_namespace == incoming.mount_namespace
-            && module.key == incoming.key
-            && module.path == incoming.path
-            && module.pre_copy_up == incoming.pre_copy_up
-    }) else {
+    let Some(position) = modules
+        .iter()
+        .position(|module| module.same_module(&incoming))
+    else {
         let dropped = truncate_module_tables_to_cap(&mut incoming);
         modules.push(incoming);
         return dropped;

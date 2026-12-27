@@ -290,6 +290,9 @@ impl Engine {
         // The count comparison catches what the boolean cannot: a third
         // (or later) same-file load keeps `double_loaded` true on both
         // sides while moving the load count.
+        // Not `same_module`: the pre-copy-up mark is left out on purpose, so
+        // that a second file under one path leaves the hit unresolved rather
+        // than passing as no change.
         let double_load_transition = found.iter().any(|module| {
             retained_before
                 .iter()
@@ -315,7 +318,7 @@ impl Engine {
         }
         let vanished = retained_before
             .iter()
-            .any(|module| !is_still_observed_module(found, module));
+            .any(|module| !found.iter().any(|current| current.same_module(module)));
         let benign = match class {
             // An open/close notification whose scan shows no change yet:
             // the transaction's completion carries the verdict.

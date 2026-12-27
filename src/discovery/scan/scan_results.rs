@@ -248,6 +248,19 @@ pub struct ScannedModule {
 pub(crate) const MAX_MERGED_TABLES_PER_MODULE: usize = 64;
 
 impl ScannedModule {
+    /// Whether two scan results are one module: the same view, mount
+    /// namespace, object key, path and pre-copy-up mark. A pre-copy-up module
+    /// is never one with the plain module of the same key: they are different
+    /// files under one maps identity. The decoder ABI does not count (of an
+    /// ABI-mismatched twin, binding later drops the one it cannot use).
+    pub(crate) fn same_module(&self, other: &Self) -> bool {
+        self.view == other.view
+            && self.mount_namespace == other.mount_namespace
+            && self.key == other.key
+            && self.path == other.path
+            && self.pre_copy_up == other.pre_copy_up
+    }
+
     /// Stands for the mount namespace of a module that was read from its file
     /// and not from a process. No process has it. The pin of the learned or
     /// named file stands behind such a module, so it never says that a process

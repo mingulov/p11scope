@@ -227,16 +227,15 @@ impl Engine {
             table.address = 0;
         }
         // Mirrors `merge_scanned_module`'s push decision exactly
-        // (first 5-tuple match wins; a decoder-ABI mismatch against
+        // (the first match wins; a decoder-ABI mismatch against
         // it files beside, never into), so the cap below holds
         // without exceptions.
-        let will_push = match self.learn.run_learned_modules.iter().find(|known| {
-            known.view == module.view
-                && known.mount_namespace == module.mount_namespace
-                && known.key == module.key
-                && known.path == module.path
-                && known.pre_copy_up == module.pre_copy_up
-        }) {
+        let will_push = match self
+            .learn
+            .run_learned_modules
+            .iter()
+            .find(|known| known.same_module(&module))
+        {
             None => true,
             Some(existing) => matches!(
                 (existing.decoder_abi, module.decoder_abi),

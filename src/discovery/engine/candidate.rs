@@ -4,21 +4,9 @@
 
 use super::*;
 
-/// Whether `module` has no counterpart among already-retained modules:
-/// the same (view, mount namespace, object key, path, pre-copy-up mark)
-/// match `merge_scanned_module` unions on, ignoring decoder ABI (an
-/// ABI-mismatched twin keeps its raw pins; binding drops whichever twin it
-/// cannot use). A pre-copy-up module never unions with the plain module
-/// for the same key: they are different files under one maps identity.
-/// The retention tests keep this predicate in sync with that union.
+/// Whether `module` has no counterpart among already-retained modules.
 pub(super) fn is_newly_observed_module(retained: &[ScannedModule], module: &ScannedModule) -> bool {
-    !retained.iter().any(|known| {
-        known.view == module.view
-            && known.mount_namespace == module.mount_namespace
-            && known.key == module.key
-            && known.path == module.path
-            && known.pre_copy_up == module.pre_copy_up
-    })
+    !retained.iter().any(|known| known.same_module(module))
 }
 
 /// The stamp of a retained executable or loader, known to be a regular file.

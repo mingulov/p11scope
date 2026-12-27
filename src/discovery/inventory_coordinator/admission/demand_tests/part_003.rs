@@ -300,6 +300,7 @@ fn demand_intake_one_entry_per_caller_object_across_slots() {
     );
     assert_eq!(coordinator.admission.queue.len(), 2);
     // A later quantum's other slot folds into the same entry.
+    coordinator.settle_demand_after_binding(lane.domain());
     let later =
         RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(50, 11, 1, 1, 90)]);
     coordinator.admit_demand_sources(

@@ -10,6 +10,13 @@ mod joint_cells;
 #[path = "semantics/selected.rs"]
 pub(crate) mod selected;
 
+#[cfg(test)]
+pub(crate) use joint::{
+    CollectedBinding, JointMachineIo, JointNativeIo, JointOverloadCause, LiveJointMachine,
+    MAX_UNPAID_VOID_YIELDS, StagingDetail, bind_collected_semantic_callers,
+    scripted_finish_completes_posed_for_test, with_joint_commit_io_for_births_test,
+    with_joint_commit_io_for_test,
+};
 #[allow(unused_imports)]
 // Private Session service types; the ordinary driver remains inactive.
 pub(crate) use joint::{
@@ -20,12 +27,6 @@ pub(crate) use joint::{
 };
 pub(crate) use joint::{
     JointCommitIo, JointContinuationView, RetainedJointBirths, bind_semantic_callers_inner,
-};
-#[cfg(test)]
-pub(crate) use joint::{
-    JointMachineIo, JointNativeIo, JointOverloadCause, LiveJointMachine, MAX_UNPAID_VOID_YIELDS,
-    StagingDetail, bind_collected_semantic_callers, scripted_finish_completes_posed_for_test,
-    with_joint_commit_io_for_births_test, with_joint_commit_io_for_test,
 };
 
 use crate::attach::capture::NativeDomainId;

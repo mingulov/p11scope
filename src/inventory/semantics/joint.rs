@@ -10,7 +10,7 @@ use crate::attach::{AttachedSemanticSet, BirthObservationRefusal, Session, Sessi
 use crate::discovery::caller_registry::CallerId;
 use crate::discovery::caller_registry::instance_input::JointFeedTarget;
 use crate::discovery::engine::inventory_coordinator::admission::demand::{
-    DemandAllowance, DemandBindVerdict,
+    DEMAND_ADMISSIONS_PER_BINDING, DemandAllowance, DemandBindVerdict,
 };
 use crate::discovery::engine::inventory_coordinator::semantics::{
     SemanticCallerBinding, SemanticRefreshAttempt,
@@ -616,17 +616,30 @@ pub(crate) fn with_joint_commit_io_for_births_test<N: JointNativeIo, R>(
     )
 }
 
+/// Whether one step fixed the callers of a collected quantum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollectedBinding {
+    /// More callers wait than one step admits: the quantum keeps its calls
+    /// and comes back for the next step.
+    CallersWait,
+    Settled,
+}
+
 // One authority loop for the legacy caller and the inactive collected machine.
 pub(crate) fn bind_collected_semantic_callers(
     coordinator: &mut super::InventoryCoordinator<super::OsProcessSource>,
     lane: &mut AttestedSemanticLane,
     raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
     producers: &crate::attach::SessionDrainProducers,
-) -> Result<(), crate::semantics_objects::journal::joint_driver::RawQuantumRefusal> {
+) -> Result<CollectedBinding, crate::semantics_objects::journal::joint_driver::RawQuantumRefusal> {
     // No refresh selector/cursor or admission write precedes this preflight.
     raw.validate_refresh(coordinator.joint_capture().adapter(), producers)?;
-    bind_semantic_callers_inner(coordinator, lane, Some((raw, producers)));
-    Ok(())
+    Ok(bind_semantic_callers_with_q(
+        coordinator,
+        lane,
+        Some((raw, producers)),
+        None,
+    ))
 }
 
 pub(crate) fn bind_semantic_callers_inner(
@@ -637,7 +650,7 @@ pub(crate) fn bind_semantic_callers_inner(
         &crate::attach::SessionDrainProducers,
     )>,
 ) {
-    bind_semantic_callers_with_q(coordinator, lane, collected, None)
+    bind_semantic_callers_with_q(coordinator, lane, collected, None);
 }
 
 pub(crate) fn bind_collected_semantic_callers_at_q(
@@ -671,20 +684,23 @@ pub(crate) fn bind_collected_semantic_callers_at_q(
 /// path; Finish (terminal) never intakes. A failed clock skips the
 /// step: the quantum's calls take the ordinary rotation as if
 /// demand never ran.
+///
+/// Returns whether callers of this quantum still wait for their turn. Each
+/// step ends with one caller fewer or one try more, so the turns end.
 fn run_demand_binding_step(
     coordinator: &mut super::InventoryCoordinator<super::OsProcessSource>,
     lane: &mut AttestedSemanticLane,
     raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
     producers: &SessionDrainProducers,
-) {
+) -> bool {
     let Some(now_ns) = coordinator.demand_step_now() else {
-        return;
+        return false;
     };
     let mut allowance = DemandAllowance::production();
     let admission =
         coordinator.admit_demand_sources(lane, raw, now_ns, &mut || Some(now_ns), &mut allowance);
     if admission.attempted.is_empty() {
-        return;
+        return coordinator.demand_callers_wait();
     }
     let called: BTreeMap<CallerId, _> = admission
         .attempted
@@ -693,7 +709,9 @@ fn run_demand_binding_step(
         .collect();
     let eligible: BTreeSet<CallerId> = called.keys().copied().collect();
     let mut verdicts: BTreeMap<CallerId, DemandBindVerdict> = BTreeMap::new();
-    for attempt in coordinator.demand_refresh_attempts(lane, &eligible) {
+    let picks = coordinator.demand_refresh_attempts(lane, &eligible);
+    let used_up = picks.len() >= DEMAND_ADMISSIONS_PER_BINDING as usize;
+    for attempt in picks {
         let image = called.get(&attempt.caller).copied();
         let verdict = demand_attempt_verdict(coordinator, lane, raw, producers, &attempt, image);
         verdicts
@@ -701,8 +719,16 @@ fn run_demand_binding_step(
             .and_modify(|current| *current = merge_demand_verdict(*current, verdict))
             .or_insert(verdict);
     }
+    if used_up {
+        for caller in eligible {
+            verdicts
+                .entry(caller)
+                .or_insert(DemandBindVerdict::NotReached);
+        }
+    }
     let verdicts: Vec<(CallerId, DemandBindVerdict)> = verdicts.into_iter().collect();
     coordinator.note_demand_binder_verdicts(lane.domain(), admission.attempted, &verdicts);
+    coordinator.demand_callers_wait()
 }
 
 /// One restricted-rotation pick: the ordinary per-attempt admission
@@ -755,13 +781,14 @@ fn demand_attempt_verdict(
 /// refusal ends the image; a failed prepare retries before the pass
 /// fallback; no module falls back at once).
 fn merge_demand_verdict(current: DemandBindVerdict, next: DemandBindVerdict) -> DemandBindVerdict {
-    use DemandBindVerdict::{Bound, CustodyRefused, NoModule, PrepareFailed};
+    use DemandBindVerdict::{Bound, CustodyRefused, NoModule, NotReached, PrepareFailed};
     match (current, next) {
         (Bound, _) | (_, Bound) => Bound,
         (CustodyRefused, _) | (_, CustodyRefused) => CustodyRefused,
         (PrepareFailed { .. }, _) => current,
         (_, PrepareFailed { .. }) => next,
-        (NoModule, NoModule) => NoModule,
+        (NoModule, _) | (_, NoModule) => NoModule,
+        (NotReached, NotReached) => NotReached,
     }
 }
 
@@ -776,15 +803,19 @@ fn bind_semantic_callers_with_q(
         &crate::events::DiscoveryDomain,
         &crate::attach::CollectedFinishQ,
     )>,
-) {
+) -> CollectedBinding {
     if !lane.is_live() || lane.is_finished() {
-        return;
+        return CollectedBinding::Settled;
     }
-    if terminal.is_some() {
-        // Finish: no demand intake; whatever is still queued counts skipped.
-        coordinator.skip_demand_at_finish();
-    } else if let Some((raw, producers)) = collected.as_mut() {
-        run_demand_binding_step(coordinator, lane, raw, producers);
+    // Finish takes no new callers from the calls.
+    if terminal.is_none()
+        && let Some((raw, producers)) = collected.as_mut()
+    {
+        // Calls whose program is not bound when the quantum moves on
+        // expire, so it stays until each program had its turn.
+        if run_demand_binding_step(coordinator, lane, raw, producers) {
+            return CollectedBinding::CallersWait;
+        }
     }
     // With a cgroup a pass or a recorded call proves who is in it; the
     // others have nothing to be bound by here.
@@ -843,11 +874,16 @@ fn bind_semantic_callers_with_q(
             Err(reason) => coordinator.semantic_admission_prepare_failed(attempt.caller, reason),
         }
     }
-    if terminal.is_none() && collected.is_some() {
+    if collected.is_some() {
         // This quantum's binding set is final: demand entries still
         // unbound count their calls expired; bound ones leave.
         coordinator.settle_demand_after_binding(lane.domain());
     }
+    if terminal.is_some() {
+        // Whoever still waits is named as not identified before the end.
+        coordinator.skip_demand_at_finish();
+    }
+    CollectedBinding::Settled
 }
 
 #[cfg(test)]

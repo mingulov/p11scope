@@ -62,3 +62,53 @@ fn privileged_first_call_in_a_second_container_joins_the_hooked_library() {
         (hooked.device.major, hooked.device.minor, hooked.inode)
     );
 }
+
+/// The binder's picks of one step may not reach every caller, as one with
+/// several libraries takes several. Who was not reached comes first in the
+/// next step, with no try used up and no call given up. One that the binder
+/// refused had its turn: it waits for the next quantum.
+#[test]
+fn demand_callers_the_step_did_not_reach_keep_their_turn() {
+    let mut coordinator = coordinator_for_demand();
+    coordinator.admission.bindings = 1;
+    let attempted = |pid, cookie, caller| AttemptedDemand {
+        entry: entry_for(pid, cookie, 0, 1),
+        caller: CallerId(caller),
+    };
+    let outcomes = coordinator.note_demand_binder_verdicts(
+        NativeDomainId::mint(),
+        vec![attempted(50, 11, 0), attempted(51, 12, 1)],
+        &[
+            (
+                CallerId(0),
+                DemandBindVerdict::PrepareFailed { deferral: true },
+            ),
+            (CallerId(1), DemandBindVerdict::NotReached),
+        ],
+    );
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, DemandOutcome::Deferred { .. }))
+    );
+    let queue = &mut coordinator.admission.queue;
+    assert_eq!((queue[0].pid, queue[0].attempts), (51, 0));
+    assert_eq!((queue[1].pid, queue[1].attempts), (50, 1));
+    assert!(coordinator.demand_callers_wait());
+    coordinator.admission.queue.pop_front();
+    assert!(!coordinator.demand_callers_wait());
+    // Nobody is tried again in this quantum, and it can move on.
+    let lane = lane_for_demand();
+    let raw = RawJointQuantum::scripted_for_test(Vec::new());
+    coordinator.admission.binding = Some(raw.h0_identity());
+    let step =
+        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
+    assert_eq!(
+        step.outcomes,
+        [DemandOutcome::Deferred {
+            pid: 50,
+            slot: SLOT,
+            calls: 2,
+        }]
+    );
+}

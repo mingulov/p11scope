@@ -67,6 +67,7 @@ fn entry_for(pid: u32, cookie: u64, attempts: u8, seen: u64) -> DemandEntry {
         object: OBJECT,
         attempts,
         first_seen_binding: seen,
+        refused_binding: 0,
     }
 }
 
@@ -146,6 +147,7 @@ fn demand_intake_dedupes_folds_min_and_sums() {
             calls: 2,
         }]
     );
+    coordinator.settle_demand_after_binding(lane.domain());
     let two = RawJointQuantum::scripted_for_test(vec![
         decoded_record_for_test(50, 11, 1, SLOT, 300),
         decoded_record_for_test(50, 11, 1, SLOT, 50),

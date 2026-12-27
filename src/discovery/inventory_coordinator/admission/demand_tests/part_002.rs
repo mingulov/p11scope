@@ -579,6 +579,7 @@ fn a_call_into_one_library_does_not_date_the_first_call_into_another() {
             &mut allowance(4),
         );
         assert_eq!(admission.attempted.len(), 1);
+        coordinator.settle_demand_after_binding(lane.domain());
     }
     let caller = caller.expect("both calls name one caller");
     let owner = crate::process::ProcessViewId::for_test(9);
@@ -880,12 +881,12 @@ fn demand_admission_never_maps_the_provider() {
     }
 }
 
-/// T7: nine sources intaked in one quantum attempt 4 + 4 + 1
-/// over three quanta in first-seen order, with the unreached
-/// rest reported deferred each quantum. Dead pids keep it
+/// T7: nine sources of one quantum attempt 4 + 4 + 1 in three steps
+/// of its Binding, in first-seen order. The quantum waits for the last
+/// one, and its calls are counted once and none expired. Dead pids keep it
 /// unprivileged (every attempt ends `Exited`; the order is what
 /// matters). Mutation: pop from the back (or sort) and the
-/// second quantum's pids come out wrong.
+/// second step's pids come out wrong.
 #[test]
 fn demand_t7_nine_sources_attempt_in_first_seen_order() {
     let mut coordinator = coordinator_for_demand();
@@ -896,7 +897,6 @@ fn demand_t7_nine_sources_attempt_in_first_seen_order() {
         .map(|i| decoded_record_for_test(u32::MAX - 8 + i, 100 + i as u64, 1, SLOT, 100))
         .collect();
     let full = RawJointQuantum::scripted_for_test(records);
-    let empty = RawJointQuantum::scripted_for_test(Vec::new());
     let exited_pids = |outcomes: &[DemandOutcome]| -> Vec<u32> {
         outcomes
             .iter()
@@ -920,9 +920,10 @@ fn demand_t7_nine_sources_attempt_in_first_seen_order() {
         vec![base, base + 1, base + 2, base + 3]
     );
     assert_eq!(deferred(&first.outcomes), 5);
+    assert!(coordinator.demand_callers_wait());
     let second = coordinator.admit_demand_sources(
         &lane,
-        &empty,
+        &full,
         NOW,
         &mut detected_now(),
         &mut allowance(4),
@@ -932,14 +933,18 @@ fn demand_t7_nine_sources_attempt_in_first_seen_order() {
         vec![base + 4, base + 5, base + 6, base + 7]
     );
     assert_eq!(deferred(&second.outcomes), 1);
+    assert!(coordinator.demand_callers_wait());
+    let last = &coordinator.admission.queue[0];
+    assert_eq!((last.calls, last.shed), (1, 0));
     let third = coordinator.admit_demand_sources(
         &lane,
-        &empty,
+        &full,
         NOW,
         &mut detected_now(),
         &mut allowance(4),
     );
     assert_eq!(exited_pids(&third.outcomes), vec![base + 8]);
     assert_eq!(deferred(&third.outcomes), 0);
+    assert!(!coordinator.demand_callers_wait());
     assert!(coordinator.admission.queue.is_empty());
 }

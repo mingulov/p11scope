@@ -4,7 +4,7 @@
 //! This module retains originals and scheduling positions; all authority stays
 //! in Capture, prepared admissions, the canonical ledger and the real frame.
 
-use super::{JointCommitIo, RetainedJointBirths};
+use super::{CollectedBinding, JointCommitIo, RetainedJointBirths};
 use crate::attach::{BirthObservationRefusal, CollectedFinishQ, SessionDrainProducers};
 use crate::discovery::caller_registry::OsProcessSource;
 use crate::discovery::caller_registry::instance_input::AdmittedInstanceCall;

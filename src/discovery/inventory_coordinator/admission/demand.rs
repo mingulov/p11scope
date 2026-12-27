@@ -153,7 +153,12 @@ pub(crate) enum DemandBindVerdict {
     Bound,
     NoModule,
     CustodyRefused,
-    PrepareFailed { deferral: bool },
+    PrepareFailed {
+        deferral: bool,
+    },
+    /// The step's picks were used up by the other callers (one with several
+    /// libraries takes several): its turn is the next step.
+    NotReached,
 }
 
 /// A popped entry with its admitted caller, awaiting the restricted
@@ -222,74 +227,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         allowance: &mut DemandAllowance,
     ) -> DemandAdmission {
         crate::discovery::unbound_exe::begin_probe_pass();
-        self.admission.bindings = self.admission.bindings.saturating_add(1);
-        // A pass may have bound a queued image since the last Binding:
+        // A pass may have bound a queued image since the last step:
         // it needs no attempt and its calls are not lost.
         let mut outcomes = self.resolve_bound_demand_entries(lane.domain());
-        let mut queue_full = 0u64;
-        for source in raw.pending_call_sources() {
-            let Some(object) = Self::required_object(lane, source.slot) else {
-                // Not a lane-required slot (a count-only record among
-                // them): the binder would skip it too. Not a demand
-                // source, silently.
-                continue;
-            };
-            if let Some(known) = self
-                .admission
-                .queue
-                .iter_mut()
-                .find(|entry| Self::same_source(entry, &source, object))
-            {
-                known.first_call_ns = known.first_call_ns.min(source.first_call_ns);
-                known.calls = known.calls.saturating_add(source.calls);
-                continue;
-            }
-            if self
-                .semantic_bindings
-                .find_by_image(lane.domain(), source.image)
-                .is_some()
-            {
-                continue;
-            }
-            if self
-                .joint_capture()
-                .adapter()
-                .image_refused((source.image.task_cookie, source.image.exec_id))
-            {
-                continue;
-            }
-            if self.admission.queue.len() >= MAX_PENDING {
-                queue_full = queue_full.saturating_add(1);
-                self.admission
-                    .leave(source.image, source.calls, LeftUnbound::QueueFull);
-                outcomes.push(DemandOutcome::QueueFull {
-                    pid: source.pid,
-                    slot: source.slot,
-                    calls: source.calls,
-                });
-                continue;
-            }
-            let provider = self.provider_module(lane, object);
-            self.admission.queue.push_back(DemandEntry {
-                provider,
-                pid: source.pid,
-                image: source.image,
-                slot: source.slot,
-                first_call_ns: source.first_call_ns,
-                calls: source.calls,
-                shed: 0,
-                object,
-                attempts: 0,
-                first_seen_binding: self.admission.bindings,
-            });
-        }
-        if queue_full > 0 {
-            self.note_demand_overflow(queue_full);
+        let identity = raw.h0_identity();
+        if self.admission.binding != Some(identity) {
+            // Calls of a collection that ended without its settling are gone.
+            self.admission.expire_waiting_calls();
+            self.admission.binding = Some(identity);
+            self.admission.bindings = self.admission.bindings.saturating_add(1);
+            self.queue_demand_sources(lane, raw, &mut outcomes);
         }
         let mut attempted = Vec::new();
         let mut budget = CaptureWorkBudget::default();
         let mut probe = OsMemberProbe::default();
-        while allowance.attempts_left > 0 && crate::clock::now() < allowance.deadline {
+        while self.admission.caller_waits()
+            && allowance.attempts_left > 0
+            && crate::clock::now() < allowance.deadline
+        {
             let Some(entry) = self.admission.queue.pop_front() else {
                 break;
             };
@@ -351,6 +306,81 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
+    /// Queue the unbound sources of one collection, once.
+    fn queue_demand_sources(
+        &mut self,
+        lane: &AttestedSemanticLane,
+        raw: &RawJointQuantum,
+        outcomes: &mut Vec<DemandOutcome>,
+    ) {
+        let mut queue_full = 0u64;
+        for source in raw.pending_call_sources() {
+            let Some(object) = Self::required_object(lane, source.slot) else {
+                // Not a lane-required slot (a count-only record among
+                // them): the binder would skip it too. Not a demand
+                // source, silently.
+                continue;
+            };
+            if let Some(known) = self
+                .admission
+                .queue
+                .iter_mut()
+                .find(|entry| Self::same_source(entry, &source, object))
+            {
+                known.first_call_ns = known.first_call_ns.min(source.first_call_ns);
+                known.calls = known.calls.saturating_add(source.calls);
+                continue;
+            }
+            if self
+                .semantic_bindings
+                .find_by_image(lane.domain(), source.image)
+                .is_some()
+            {
+                continue;
+            }
+            if self
+                .joint_capture()
+                .adapter()
+                .image_refused((source.image.task_cookie, source.image.exec_id))
+            {
+                continue;
+            }
+            if self.admission.queue.len() >= MAX_PENDING {
+                queue_full = queue_full.saturating_add(1);
+                self.admission
+                    .leave(source.image, source.calls, LeftUnbound::QueueFull);
+                outcomes.push(DemandOutcome::QueueFull {
+                    pid: source.pid,
+                    slot: source.slot,
+                    calls: source.calls,
+                });
+                continue;
+            }
+            let provider = self.provider_module(lane, object);
+            self.admission.queue.push_back(DemandEntry {
+                provider,
+                pid: source.pid,
+                image: source.image,
+                slot: source.slot,
+                first_call_ns: source.first_call_ns,
+                calls: source.calls,
+                shed: 0,
+                object,
+                attempts: 0,
+                first_seen_binding: self.admission.bindings,
+                refused_binding: 0,
+            });
+        }
+        if queue_full > 0 {
+            self.note_demand_overflow(queue_full);
+        }
+    }
+
+    /// Whether callers of this quantum still wait for their turn.
+    pub(crate) fn demand_callers_wait(&self) -> bool {
+        self.admission.caller_waits()
+    }
+
     /// Map the restricted rotation's verdicts to outcomes. Attempted
     /// callers the binder bound report first/later by their queued
     /// wait; custody refusals stand (the binder filed); prepare
@@ -388,6 +418,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     slot: entry.slot,
                     calls: entry.calls,
                 });
+                continue;
+            }
+            if verdict == Some(DemandBindVerdict::NotReached) {
+                outcomes.push(DemandOutcome::Deferred {
+                    pid: entry.pid,
+                    slot: entry.slot,
+                    calls: entry.calls,
+                });
+                self.admission.queue.push_front(entry);
                 continue;
             }
             let requeued = matches!(verdict, Some(DemandBindVerdict::PrepareFailed { .. }))
@@ -442,7 +481,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         calls: entry.calls,
                     });
                 }
-                Some(DemandBindVerdict::NoModule) | None => {
+                Some(DemandBindVerdict::NoModule | DemandBindVerdict::NotReached) | None => {
                     fallback = fallback.saturating_add(1);
                     outcomes.push(DemandOutcome::FallbackToPass {
                         pid: entry.pid,
@@ -460,6 +499,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         });
                     } else {
                         entry.attempts += 1;
+                        entry.refused_binding = self.admission.bindings;
                         let outcome = DemandOutcome::Deferred {
                             pid: entry.pid,
                             slot: entry.slot,
@@ -506,9 +546,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         domain: NativeDomainId,
     ) -> Vec<DemandOutcome> {
         let outcomes = self.resolve_bound_demand_entries(domain);
-        for entry in &mut self.admission.queue {
-            entry.shed = entry.calls;
-        }
+        self.admission.expire_waiting_calls();
+        self.admission.binding = None;
         for left in std::mem::take(&mut self.admission.leaving) {
             if self
                 .semantic_bindings

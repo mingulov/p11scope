@@ -22,6 +22,7 @@ use crate::attach::capture::DomainCookie;
 use crate::discovery::identity::PinnedObjectId;
 use crate::discovery::instances::MAX_PENDING;
 use crate::inspect_system::ProcessRecord;
+use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity;
 use p11scope_ebpf_common::ImageIdentity;
 
 #[path = "admission/demand.rs"]
@@ -159,6 +160,9 @@ pub(crate) struct DemandEntry {
     provider: Option<ModuleId>,
     attempts: u8,
     first_seen_binding: u64,
+    /// The Binding in which the binder last failed to prepare it (0: never).
+    /// It has had its turn there and is tried again in the next one.
+    refused_binding: u64,
 }
 
 /// Why calls left the queue without a caller and without a row of
@@ -225,8 +229,12 @@ owned_state! {
     pub(crate) struct Admission {
         /// Callers seen calling and not bound yet, in first-seen order.
         queue: VecDeque<DemandEntry>,
-        /// Bindings run so far (the queue's waiting clock).
+        /// Bindings run so far (the queue's waiting clock). One Binding takes
+        /// as many steps as its callers need.
         bindings: u64,
+        /// The collection whose callers get their turn now. Its calls were
+        /// counted at the first step.
+        binding: Option<RawQuantumIdentity>,
         /// This Binding's calls whose source left the queue unbound.
         leaving: Vec<LeavingCalls>,
         unattributed: UnattributedCalls,
@@ -258,6 +266,22 @@ impl Admission {
     fn leave(&mut self, image: ImageIdentity, calls: u64, why: LeftUnbound) {
         if calls > 0 {
             self.leaving.push(LeavingCalls { image, calls, why });
+        }
+    }
+
+    /// Whether a queued caller still waits for its turn in this Binding. The
+    /// ones the binder refused in it wait at the end of the queue.
+    pub(super) fn caller_waits(&self) -> bool {
+        self.queue
+            .front()
+            .is_some_and(|entry| entry.refused_binding != self.bindings)
+    }
+
+    /// The collection of these calls is over: whoever is still queued
+    /// is bound too late for them.
+    fn expire_waiting_calls(&mut self) {
+        for entry in &mut self.queue {
+            entry.shed = entry.calls;
         }
     }
 

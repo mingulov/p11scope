@@ -39,6 +39,9 @@ impl LiveJointMachine {
             }
             Phase::Binding(mut original) => {
                 let reserve = coordinator.registry().semantic_storage_reserver();
+                // Measured anew at each step: it covers what the steps
+                // before left in the stash.
+                original.reports = None;
                 let reports = match CollectedReports::new(lane, &original.raw, &reserve) {
                     Ok(reports) => reports,
                     Err(reason) => return (Phase::Binding(original), Err(reason)),
@@ -58,6 +61,7 @@ impl LiveJointMachine {
                             &discovery,
                             q,
                         )
+                        .map(|()| CollectedBinding::Settled)
                     }
                     None => super::super::bind_collected_semantic_callers(
                         coordinator,
@@ -66,8 +70,11 @@ impl LiveJointMachine {
                         &self.producers,
                     ),
                 };
-                retain_on_refusal!(Phase::Binding(original), bound);
+                let bound = retain_on_refusal!(Phase::Binding(original), bound);
                 budget.spend(1);
+                if bound == CollectedBinding::CallersWait {
+                    return (Phase::Binding(original), Ok(Step::Continue));
+                }
                 (Phase::AwaitH0(original), Ok(Step::Continue))
             }
             Phase::AwaitH0(mut original) => {

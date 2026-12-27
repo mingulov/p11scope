@@ -295,7 +295,12 @@ pub(crate) fn bind_semantic_callers_for_test(
     raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
     producers: &crate::attach::SessionDrainProducers,
 ) -> Result<(), crate::semantics_objects::journal::joint_driver::RawQuantumRefusal> {
-    crate::inventory_semantics::bind_collected_semantic_callers(coordinator, lane, raw, producers)
+    use crate::inventory_semantics::{CollectedBinding, bind_collected_semantic_callers};
+    // As the machine does: step by step until each caller had its turn.
+    while bind_collected_semantic_callers(coordinator, lane, raw, producers)?
+        == CollectedBinding::CallersWait
+    {}
+    Ok(())
 }
 
 /// Exercise the production driver tick with substituted lane I/O.

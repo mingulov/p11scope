@@ -3,9 +3,7 @@
 //! The selected native owner stays private through admission and activation.
 
 use super::*;
-use crate::attach::selected_detailed::{
-    SelectedConstructionPermit, SelectedPreparationFailure,
-};
+use crate::attach::selected_detailed::{SelectedConstructionPermit, SelectedPreparationFailure};
 
 /// Only the concrete native conversion can supply the move-only construction
 /// permit. No raw Session, H0, current receipt or registration escapes this owner.

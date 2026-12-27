@@ -470,15 +470,23 @@ impl CallerRegistry {
     }
 
     /// Callers with calls that the next publication puts in a row or a gap.
-    pub(crate) fn callers_with_staged_counts(&self) -> HashSet<CallerId> {
-        let staged = self.intake.staged().iter();
-        staged
-            .filter_map(|mutation| match mutation {
-                Mutation::NoteCountedUse { caller, .. }
-                | Mutation::NotePendingCount { caller, .. } => Some(*caller),
-                _ => None,
-            })
-            .collect()
+    /// `None` when `unit`, asked once per staged change, says to stop.
+    pub(crate) fn callers_with_staged_counts(
+        &self,
+        mut unit: impl FnMut() -> bool,
+    ) -> Option<HashSet<CallerId>> {
+        let mut callers = HashSet::new();
+        for mutation in self.intake.staged() {
+            if let Mutation::NoteCountedUse { caller, .. }
+            | Mutation::NotePendingCount { caller, .. } = mutation
+            {
+                callers.insert(*caller);
+            }
+            if unit() {
+                return None;
+            }
+        }
+        Some(callers)
     }
 
     /// Drains the last publication's pending-count placements, in apply

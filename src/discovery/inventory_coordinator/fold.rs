@@ -345,6 +345,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut sizes = None;
         let mut folded: Option<FoldContext> = None;
         let mut pairs: Option<PairFoldWork> = None;
+        let mut staged = HashSet::new();
         if !candidates.is_empty() {
             let Some(plan) = self.binder.plan_retired_release(|| stride.unit(stop)) else {
                 return FoldReceipt::default();
@@ -358,12 +359,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let Some(work) = self.pair_fold_work(|| stride.unit(stop)) else {
                 return FoldReceipt::default();
             };
+            let Some(counted) = self
+                .registry
+                .callers_with_staged_counts(|| stride.unit(stop))
+            else {
+                return FoldReceipt::default();
+            };
+            staged = counted;
             release = Some(plan);
             sizes = Some(member_sizes);
             folded = Some(ctx);
             pairs = Some(work);
         }
-        let staged = self.registry.callers_with_staged_counts();
         let mut receipt = FoldReceipt::default();
         let mut credits = FOLD_CALLERS_PER_PUBLICATION;
         // Phase 3: folds with bounded credits and stop checks. Vetoed

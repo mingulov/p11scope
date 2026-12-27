@@ -589,3 +589,36 @@ fn close_drain_spends_one_stride_per_fold_credit() {
         "four credits close four strides"
     );
 }
+
+/// The fold reads every change staged for the next publication, so that walk
+/// asks for a stop once per stride like the other scans of the pass.
+#[test]
+fn fold_asks_for_a_stop_while_it_reads_the_staged_changes() {
+    let checks = |changes: u64| {
+        let (mut native, _live) = NativeScene::new();
+        let id = stage_exited_caller(&mut native, 5200, 100);
+        let waiting = stage_exited_caller(&mut native, 5201, 100);
+        let module = ModuleKey::physical(7, 7, 777, None, "/counted/provider.so");
+        for _ in 0..changes {
+            native
+                .scene
+                .coordinator
+                .registry
+                .note_counted_use(None, waiting, &module, 1, 10, 20, 0);
+        }
+        native.scene.coordinator.note_rendered_callers(&[id]);
+        let asked = std::cell::Cell::new(0u64);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let receipt = native
+            .scene
+            .coordinator
+            .retire_rendered_callers_with_stop(300, None, &stop);
+        assert_eq!(receipt.retired, 1, "the ended caller folds");
+        asked.get()
+    };
+    let stride = FOLD_PLAN_STRIDE;
+    assert!(checks(10 * stride) >= checks(0) + 10);
+}

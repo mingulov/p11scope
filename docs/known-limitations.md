@@ -4440,7 +4440,7 @@ a silent drop.
 - Kernels/conditions: all.
 - Disclosure: the report says that key tracking is unavailable
   (`bootstrap_unavailable`), without the size of the group.
-- Workaround: `--pid` for one program, or `--system`.
+- Workaround: none; calls are still counted.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)
 

@@ -6,7 +6,7 @@
 //! entries so callers keep their paths.
 use std::os::unix::fs::FileExt as _;
 
-use crate::elf_exports::{export_table_bytes, exports_matching_in_object};
+use crate::elf_exports::{export_table_bytes, exports_matching_in_object, prove_exports};
 use crate::elf_hash::ProofMeter;
 use crate::elf_snapshot::classified_validated_object;
 use crate::elf_tables::{
@@ -16,7 +16,6 @@ use crate::elf_tables::{
 };
 use crate::{
     DUPLICATE_FLOOD_REFUSAL, MAX_BOUNDED_PROOF_BYTES, MAX_SECTION_TABLE_BYTES, RawScanElfFacts,
-    exports_proof_within_prefix, found_exports_resolve_within_prefix,
 };
 use object::elf;
 use object::read::elf::{FileHeader as _, ProgramHeader as _, SectionHeader as _};
@@ -233,27 +232,7 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
                     got_checks = got_checks.saturating_add(1);
                 }
                 let got = kind == elf::SHT_PROGBITS && got_name_at(section.sh_name(endian));
-                let metadata = matches!(
-                    kind,
-                    elf::SHT_SYMTAB
-                        | elf::SHT_STRTAB
-                        | elf::SHT_RELA
-                        | elf::SHT_HASH
-                        | elf::SHT_DYNAMIC
-                        | elf::SHT_NOTE
-                        | elf::SHT_REL
-                        | elf::SHT_DYNSYM
-                        | elf::SHT_INIT_ARRAY
-                        | elf::SHT_FINI_ARRAY
-                        | elf::SHT_PREINIT_ARRAY
-                        | elf::SHT_GROUP
-                        | elf::SHT_SYMTAB_SHNDX
-                        | elf::SHT_RELR
-                        | elf::SHT_GNU_HASH
-                        | elf::SHT_GNU_VERDEF
-                        | elf::SHT_GNU_VERNEED
-                        | elf::SHT_GNU_VERSYM
-                );
+                let metadata = is_metadata_section(kind);
                 if !metadata && !got {
                     continue;
                 }
@@ -321,31 +300,8 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
     // below; its spend is charged by the meter's owner, never folded
     // into these facts, so the two arms mirror field for field.
     if !wanted.is_empty() {
-        if !exports_proof_within_prefix(data, meter) {
-            return Err(if meter.exhausted() {
-                "raw-scan facts unproven: the hash-work budget was exhausted; exports are unproven"
-                    .to_string()
-            } else {
-                "raw-scan facts unproven: the section and dynamic-segment views disagree; exports are unproven"
-                    .to_string()
-            });
-        }
-        let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-        if !found_exports_resolve_within_prefix(data, &found, meter) {
-            return Err(if meter.exhausted() {
-                "raw-scan facts unproven: the hash-work budget was exhausted; exports are unproven"
-                    .to_string()
-            } else {
-                "raw-scan facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-                    .to_string()
-            });
-        }
-        if walk.uncovered {
-            return Err(
-                "raw-scan facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-                    .to_string(),
-            );
-        }
+        prove_exports(data, &walk, meter)
+            .map_err(|reason| format!("raw-scan facts unproven: {reason}"))?;
     }
     Ok(RawScanElfFacts {
         abi,
@@ -360,6 +316,31 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
             .min(data.len() as u64),
         work_units,
     })
+}
+
+/// Sections of the file format itself: a table found in one is no function table.
+fn is_metadata_section(kind: u32) -> bool {
+    matches!(
+        kind,
+        elf::SHT_SYMTAB
+            | elf::SHT_STRTAB
+            | elf::SHT_RELA
+            | elf::SHT_HASH
+            | elf::SHT_DYNAMIC
+            | elf::SHT_NOTE
+            | elf::SHT_REL
+            | elf::SHT_DYNSYM
+            | elf::SHT_INIT_ARRAY
+            | elf::SHT_FINI_ARRAY
+            | elf::SHT_PREINIT_ARRAY
+            | elf::SHT_GROUP
+            | elf::SHT_SYMTAB_SHNDX
+            | elf::SHT_RELR
+            | elf::SHT_GNU_HASH
+            | elf::SHT_GNU_VERDEF
+            | elf::SHT_GNU_VERNEED
+            | elf::SHT_GNU_VERSYM
+    )
 }
 
 /// Raw-scan facts from a bracketed ranged proof: the fast path of
@@ -425,27 +406,7 @@ pub(crate) fn raw_scan_facts_from_ranged(
             && names
                 .get(section.name as usize..)
                 .is_some_and(|name| name.starts_with(b".got\0") || name.starts_with(b".got.plt\0"));
-        let metadata = matches!(
-            kind,
-            elf::SHT_SYMTAB
-                | elf::SHT_STRTAB
-                | elf::SHT_RELA
-                | elf::SHT_HASH
-                | elf::SHT_DYNAMIC
-                | elf::SHT_NOTE
-                | elf::SHT_REL
-                | elf::SHT_DYNSYM
-                | elf::SHT_INIT_ARRAY
-                | elf::SHT_FINI_ARRAY
-                | elf::SHT_PREINIT_ARRAY
-                | elf::SHT_GROUP
-                | elf::SHT_SYMTAB_SHNDX
-                | elf::SHT_RELR
-                | elf::SHT_GNU_HASH
-                | elf::SHT_GNU_VERDEF
-                | elf::SHT_GNU_VERNEED
-                | elf::SHT_GNU_VERSYM
-        );
+        let metadata = is_metadata_section(kind);
         if !metadata && !got {
             continue;
         }

@@ -5,6 +5,7 @@
 use super::*;
 use crate::ElfAbi;
 use crate::ranged::*;
+use crate::{MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES};
 use object::{Object as _, ObjectSymbol as _};
 use std::os::unix::fs::FileExt as _;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -382,13 +383,14 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
     assert_eq!(
         needed_libraries_in_ranged(
             &ranged(
-                [entry(0, 0), vec![0u8; 7]].concat(),
+                [entry(1, 1), entry(0, 0), vec![0u8; 7]].concat(),
                 b"\0libdep.so\0".to_vec()
             ),
             true
         )
-        .unwrap_err(),
-        "invalid ELF dynamic table"
+        .unwrap(),
+        ["libdep.so"],
+        "bytes after the terminator are not read by the loader either"
     );
 }
 

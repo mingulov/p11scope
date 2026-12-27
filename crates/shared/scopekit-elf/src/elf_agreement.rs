@@ -63,25 +63,12 @@ pub(crate) struct DynamicTags {
     pub syment: Option<u64>,
 }
 
-/// The dynamic array's loader-view tags: the array must terminate in
-/// `DT_NULL` inside the scan cap with `DT_SYMTAB`/`DT_STRTAB`/
-/// `DT_STRSZ` present, else the loader has no symbol view to agree
-/// with. No allocation scales with file content: the entry scan is a
-/// capped count over the fetched bytes.
-pub(crate) fn parse_dynamic_tags(dynamic: &[u8], class64: bool) -> Option<DynamicTags> {
+/// Tag and value of every whole entry. Bytes after the last whole entry are
+/// left out: the loader stops at `DT_NULL` and never looks at the length.
+pub(crate) fn dynamic_entries(dynamic: &[u8], class64: bool) -> impl Iterator<Item = (i64, u64)> {
     let entry_size = if class64 { 16usize } else { 8usize };
-    let mut symtab = None;
-    let mut strtab = None;
-    let mut strsz = None;
-    let mut hash = None;
-    let mut gnu_hash = None;
-    let mut syment = None;
-    let mut saw_null = false;
-    for index in 0..MAX_DYNAMIC_ENTRIES_SCANNED {
-        let Some(entry) = dynamic.get(index * entry_size..(index + 1) * entry_size) else {
-            break;
-        };
-        let (tag, value) = if class64 {
+    dynamic.chunks_exact(entry_size).map(move |entry| {
+        if class64 {
             (
                 i64::from_le_bytes(entry[0..8].try_into().unwrap()),
                 u64::from_le_bytes(entry[8..16].try_into().unwrap()),
@@ -91,7 +78,24 @@ pub(crate) fn parse_dynamic_tags(dynamic: &[u8], class64: bool) -> Option<Dynami
                 i32::from_le_bytes(entry[0..4].try_into().unwrap()) as i64,
                 u32::from_le_bytes(entry[4..8].try_into().unwrap()) as u64,
             )
-        };
+        }
+    })
+}
+
+/// The dynamic array's loader-view tags: the array must terminate in
+/// `DT_NULL` inside the scan cap with `DT_SYMTAB`/`DT_STRTAB`/
+/// `DT_STRSZ` present, else the loader has no symbol view to agree
+/// with. No allocation scales with file content: the entry scan is a
+/// capped count over the fetched bytes.
+pub(crate) fn parse_dynamic_tags(dynamic: &[u8], class64: bool) -> Option<DynamicTags> {
+    let mut symtab = None;
+    let mut strtab = None;
+    let mut strsz = None;
+    let mut hash = None;
+    let mut gnu_hash = None;
+    let mut syment = None;
+    let mut saw_null = false;
+    for (tag, value) in dynamic_entries(dynamic, class64).take(MAX_DYNAMIC_ENTRIES_SCANNED) {
         if tag == 0 {
             saw_null = true;
             break;

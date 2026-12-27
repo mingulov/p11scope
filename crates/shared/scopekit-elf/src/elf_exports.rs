@@ -477,36 +477,44 @@ fn export_facts_from_bytes(
                 .to_string(),
         );
     }
-    if !exports_proof_within_prefix(data, meter) {
-        return Err(if meter.exhausted() {
-            "export facts unproven: the hash-work budget was exhausted; exports are unproven"
-                .to_string()
-        } else {
-            "export facts unproven: the section and dynamic-segment views disagree; exports are unproven"
-                .to_string()
-        });
-    }
-    let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
-    if !found_exports_resolve_within_prefix(data, &found, meter) {
-        return Err(if meter.exhausted() {
-            "export facts unproven: the hash-work budget was exhausted; exports are unproven"
-                .to_string()
-        } else {
-            "export facts unproven: a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-                .to_string()
-        });
-    }
-    if walk.uncovered {
-        return Err(
-            "export facts unproven: a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-                .to_string(),
-        );
-    }
+    prove_exports(data, &walk, meter)
+        .map_err(|reason| format!("export facts unproven: {reason}"))?;
     Ok((
         abi,
         walk.exports,
         export_table_bytes(&object, data.len() as u64),
     ))
+}
+
+/// Why the exports that `walk` found in the whole file `data` are not proven.
+/// The hash work is spent from the open's one `meter`.
+pub(crate) fn prove_exports(
+    data: &[u8],
+    walk: &ExportWalk,
+    meter: &mut ProofMeter,
+) -> Result<(), &'static str> {
+    const EXHAUSTED: &str = "the hash-work budget was exhausted; exports are unproven";
+    if !exports_proof_within_prefix(data, meter) {
+        return Err(if meter.exhausted() {
+            EXHAUSTED
+        } else {
+            "the section and dynamic-segment views disagree; exports are unproven"
+        });
+    }
+    let found: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
+    if !found_exports_resolve_within_prefix(data, &found, meter) {
+        return Err(if meter.exhausted() {
+            EXHAUSTED
+        } else {
+            "a found export is not loader-resolvable through the loader's hash table; exports are unproven"
+        });
+    }
+    if walk.uncovered {
+        return Err(
+            "a wanted name matches a symbol outside the export whitelist; the miss is unproven",
+        );
+    }
+    Ok(())
 }
 
 /// `(abi, exports)` for `wanted` from ranged positional reads: whole

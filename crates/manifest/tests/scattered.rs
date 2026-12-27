@@ -326,6 +326,39 @@ fn needed_libraries_prove_past_the_retention() {
     );
 }
 
+/// The loader ignores the length of the dynamic segment and stops at its
+/// terminator, so an odd length must not hide the names, in no size of file.
+#[test]
+fn an_odd_dynamic_segment_length_names_the_same_libraries_in_every_size() {
+    let d = tmpdir("scattered-odd-dynamic");
+    let src = d.join("provider.c");
+    std::fs::write(&src, "int answer(void){return 42;}\n").unwrap();
+    let so = d.join("provider.so");
+    let mut gcc = Command::new("gcc");
+    gcc.args(["-shared", "-fPIC", "-Wl,--no-as-needed", "-lm", "-o"]);
+    assert!(gcc.arg(&so).arg(&src).status().unwrap().success());
+    let mut bytes = std::fs::read(&so).unwrap();
+    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let table = word(32) as usize;
+    let count = usize::from(u16::from_le_bytes(bytes[56..58].try_into().unwrap()));
+    let dynamic = (0..count)
+        .map(|index| table + index * 56)
+        .find(|at| bytes[*at..at + 4] == 2u32.to_le_bytes())
+        .unwrap();
+    bytes[dynamic + 32] += 7;
+    std::fs::write(&so, &bytes).unwrap();
+
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&so)
+        .unwrap();
+    let small = metered(|m| needed_libraries(&file, m)).unwrap();
+    assert!(small.iter().any(|name| name == "libm.so.6"), "{small:?}");
+    file.set_len(MAX_BOUNDED_PROOF_BYTES + 1).unwrap();
+    assert_eq!(metered(|m| needed_libraries(&file, m)), Ok(small));
+}
+
 #[test]
 fn raw_scan_facts_decline_past_tables_with_a_cacheable_gap() {
     let d = tmpdir("scattered-raw-scan-decline");

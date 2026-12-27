@@ -3,6 +3,7 @@
 //! DT_NEEDED answers: the section walk, the loader's PT_DYNAMIC
 //! view, and the agreement gate, whole-bytes and scattered.
 
+use crate::elf_agreement::dynamic_entries;
 use crate::elf_hash::ProofMeter;
 use crate::elf_snapshot::classified_validated_object;
 use crate::{
@@ -193,63 +194,7 @@ pub(crate) fn needed_libraries_loader_view(
             let Some(strings) = data.get(strtab_off..strings_end) else {
                 return Err("invalid DT_NEEDED string".to_string());
             };
-            let entry_size = if class64 { 16usize } else { 8usize };
-            let mut needed = Vec::new();
-            let mut scanned = 0usize;
-            let mut total_name_bytes = 0usize;
-            for chunk in dynamic.chunks_exact(entry_size) {
-                scanned += 1;
-                if scanned > MAX_DYNAMIC_ENTRIES_SCANNED {
-                    return Err(format!(
-                        "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
-                    ));
-                }
-                let (tag, value) = if class64 {
-                    (
-                        i64::from_le_bytes(chunk[0..8].try_into().unwrap()),
-                        u64::from_le_bytes(chunk[8..16].try_into().unwrap()),
-                    )
-                } else {
-                    (
-                        i32::from_le_bytes(chunk[0..4].try_into().unwrap()) as i64,
-                        u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64,
-                    )
-                };
-                if tag == 0 {
-                    break;
-                }
-                if tag != elf::DT_NEEDED {
-                    continue;
-                }
-                if needed.len() >= MAX_DT_NEEDED_ENTRIES {
-                    return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
-                }
-                let Ok(at) = usize::try_from(value) else {
-                    return Err("invalid DT_NEEDED string".to_string());
-                };
-                let Some(tail) = strings.get(at..) else {
-                    return Err("invalid DT_NEEDED string".to_string());
-                };
-                let Some(end) = tail.iter().position(|byte| *byte == 0) else {
-                    return Err("invalid DT_NEEDED string".to_string());
-                };
-                let bytes = &tail[..end];
-                if bytes.len() > MAX_DT_NEEDED_NAME_BYTES {
-                    return Err(format!(
-                        "DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes"
-                    ));
-                }
-                total_name_bytes = total_name_bytes.saturating_add(bytes.len());
-                if total_name_bytes > MAX_DT_NEEDED_TOTAL_BYTES {
-                    return Err(format!(
-                        "DT_NEEDED names exceed {MAX_DT_NEEDED_TOTAL_BYTES} bytes total"
-                    ));
-                }
-                let name = std::str::from_utf8(bytes)
-                    .map_err(|_| "DT_NEEDED name is not valid UTF-8".to_string())?;
-                needed.push(name.to_string());
-            }
-            return Ok(Some(needed));
+            return needed_names(dynamic, strings, class64).map(Some);
         }};
     }
     match object {
@@ -259,6 +204,57 @@ pub(crate) fn needed_libraries_loader_view(
     }
 }
 
+/// The `DT_NEEDED` names of the loader's dynamic array, whose strings are
+/// `strings`. Every allocation is capped before it grows.
+pub(crate) fn needed_names(
+    dynamic: &[u8],
+    strings: &[u8],
+    class64: bool,
+) -> Result<Vec<String>, String> {
+    let invalid_string = || "invalid DT_NEEDED string".to_string();
+    let mut needed = Vec::new();
+    let mut total_name_bytes = 0usize;
+    for (scanned, (tag, value)) in dynamic_entries(dynamic, class64).enumerate() {
+        if scanned >= MAX_DYNAMIC_ENTRIES_SCANNED {
+            return Err(format!(
+                "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
+            ));
+        }
+        // The loader stops at the terminator; entries past it name no
+        // dependency.
+        if tag == 0 {
+            break;
+        }
+        if tag != elf::DT_NEEDED {
+            continue;
+        }
+        if needed.len() >= MAX_DT_NEEDED_ENTRIES {
+            return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
+        }
+        let tail = usize::try_from(value).ok().and_then(|at| strings.get(at..));
+        let tail = tail.ok_or_else(invalid_string)?;
+        let end = tail.iter().position(|byte| *byte == 0);
+        let bytes = &tail[..end.ok_or_else(invalid_string)?];
+        if bytes.len() > MAX_DT_NEEDED_NAME_BYTES {
+            return Err(format!(
+                "DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes"
+            ));
+        }
+        total_name_bytes = total_name_bytes.saturating_add(bytes.len());
+        if total_name_bytes > MAX_DT_NEEDED_TOTAL_BYTES {
+            return Err(format!(
+                "DT_NEEDED names exceed {MAX_DT_NEEDED_TOTAL_BYTES} bytes total"
+            ));
+        }
+        let name = std::str::from_utf8(bytes)
+            .map_err(|_| "DT_NEEDED name is not valid UTF-8".to_string())?;
+        needed.push(name.to_string());
+    }
+    Ok(needed)
+}
+
+/// The names of the section view, read by the `object` crate and not by
+/// [`needed_names`] on purpose: the two answers check each other.
 pub(crate) fn needed_libraries_in_object(object: &object::File<'_>) -> Result<Vec<String>, String> {
     macro_rules! walk {
         ($elf:expr) => {{

@@ -15,9 +15,8 @@ use crate::ranged::{
     RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
 };
 use crate::{
-    MAX_DT_NEEDED_ENTRIES, MAX_DT_NEEDED_NAME_BYTES, MAX_DT_NEEDED_TOTAL_BYTES,
-    MAX_DYNAMIC_ENTRIES_SCANNED, MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans,
-    SymbolViews, dynamic_symbol_views_agree, found_names_resolve,
+    MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans, SymbolViews,
+    dynamic_symbol_views_agree, found_names_resolve,
 };
 use object::elf;
 
@@ -456,9 +455,7 @@ pub fn ranged_exports_authoritative(
 /// strings. Runs only when the section and dynamic views agree —
 /// the agreement establishes the fetched strings ARE the loader's
 /// `DT_STRTAB` — so a decoy string table refuses instead of naming
-/// decoy libraries. Every allocation mirrors the contiguous caps
-/// with the same messages: scanned entries, kept names, each name's
-/// length, and their total, plus UTF-8. Over-cap tables refuse with
+/// decoy libraries. Over-cap tables refuse with
 /// the table-cap family's named reasons; a short dynamic array never
 /// reaches here (the fetch refuses it as corrupt).
 pub(crate) fn needed_libraries_in_ranged(
@@ -512,67 +509,7 @@ pub(crate) fn needed_libraries_in_ranged(
             }
             _ => return Err("invalid DT_NEEDED string".to_string()),
         };
-    let entry_size = if ranged.class64 { 16usize } else { 8usize };
-    if !ranged.dynamic_bytes.len().is_multiple_of(entry_size) {
-        return Err("invalid ELF dynamic table".to_string());
-    }
-    let mut needed = Vec::new();
-    let mut scanned = 0usize;
-    let mut total_name_bytes = 0usize;
-    for chunk in ranged.dynamic_bytes.chunks_exact(entry_size) {
-        scanned += 1;
-        if scanned > MAX_DYNAMIC_ENTRIES_SCANNED {
-            return Err(format!(
-                "ELF dynamic table exceeds {MAX_DYNAMIC_ENTRIES_SCANNED} entries"
-            ));
-        }
-        let (tag, value) = if ranged.class64 {
-            (
-                i64::from_le_bytes(chunk[0..8].try_into().unwrap()),
-                u64::from_le_bytes(chunk[8..16].try_into().unwrap()),
-            )
-        } else {
-            (
-                i32::from_le_bytes(chunk[0..4].try_into().unwrap()) as i64,
-                u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64,
-            )
-        };
-        // The loader stops at the terminator; entries past it
-        // name no dependency.
-        if tag == 0 {
-            break;
-        }
-        if tag != elf::DT_NEEDED {
-            continue;
-        }
-        if needed.len() >= MAX_DT_NEEDED_ENTRIES {
-            return Err(format!("DT_NEEDED entries exceed {MAX_DT_NEEDED_ENTRIES}"));
-        }
-        let at = usize::try_from(value).map_err(|_| "invalid DT_NEEDED string".to_string())?;
-        let tail = loader_strings
-            .get(at..)
-            .ok_or_else(|| "invalid DT_NEEDED string".to_string())?;
-        let end = tail
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or_else(|| "invalid DT_NEEDED string".to_string())?;
-        let bytes = &tail[..end];
-        if bytes.len() > MAX_DT_NEEDED_NAME_BYTES {
-            return Err(format!(
-                "DT_NEEDED name exceeds {MAX_DT_NEEDED_NAME_BYTES} bytes"
-            ));
-        }
-        total_name_bytes = total_name_bytes.saturating_add(bytes.len());
-        if total_name_bytes > MAX_DT_NEEDED_TOTAL_BYTES {
-            return Err(format!(
-                "DT_NEEDED names exceed {MAX_DT_NEEDED_TOTAL_BYTES} bytes total"
-            ));
-        }
-        let name = std::str::from_utf8(bytes)
-            .map_err(|_| "DT_NEEDED name is not valid UTF-8".to_string())?;
-        needed.push(name.to_string());
-    }
-    Ok(needed)
+    crate::elf_needed::needed_names(&ranged.dynamic_bytes, loader_strings, ranged.class64)
 }
 
 #[cfg(test)]

@@ -10,7 +10,6 @@ system-scope-measure.py.
 
 import json
 import os
-import re
 import runpy
 import selectors
 import signal
@@ -25,107 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
-import splitsources
+from public_cli_fixtures import (  # noqa: E402
+    LOSS_COUNTERS, MIDFLIGHT_ROW, NAMES, OWNED, PROFILE_ONLY_FIELDS,
+    UNAVAILABLE_ROW, VERDICT_COUNTERS, assert_live_deferral_still_folds,
+    disclose, mt_rv_key, producer_exit_row, provider_pin,)
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
 _ORACLE_MOD = runpy.run_path(str(ORACLE))
-
-NAMES = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
-         "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal")
-OWNED = {"dev": [8, 1], "ino": 71, "sha256": "a" * 64}
-FOREIGN = {"dev": [8, 1], "ino": 72, "sha256": "b" * 64}
-LOSS_COUNTERS = ("start_insert_failures", "unmatched_returns", "rv_update_failures",
-                 "cgroup_scope_failures", "abi_refusals", "malformed_records",
-                 "discovery_ring_loss", "discovery_state_failures", "discovery_read_failures",
-                 "discovery_truncated", "task_uprobe_link_losses",
-                 # Live counting cover retired mid-capture (mirrors
-                 # check-capture-evidence.py COUNTERS; forces PARTIAL).
-                 "coverage_retired_slots",
-                 # Same-provider calls counted without nesting checks
-                 # (mirrors check-capture-evidence.py COUNTERS; forces
-                 # PARTIAL).
-                 "nest_untracked")
-VERDICT_COUNTERS = (
-    "semantic_capture_failures", "unregistered_mechanisms", "template_tail_failures",
-    "process_tracking_fallbacks", "process_tracking_failures", "process_tracking_evictions",
-    "state_reconciliations", "session_cancel_ambiguities", "session_cancel_unknown_flags",
-    "operation_state_imports", "auth_state_ambiguities", "async_target_failures", "async_orphans",
-    "async_duplicates", "async_evictions", "fork_state_ambiguities", "semantic_state_drops",
-    "mechanism_id_overflow",
-    "semantic_history_drops", "pending_at_end", "orphan_ops", "unmatched_closes",
-    "shape_decode_failures", "shape_decode_total_failures", "discovery_conflicts",
-    "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
-    "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
-    "unpublished_mechanisms", "vendor_interfaces",
-    # Same-object nested entries folded once at their outer call
-    # (informational, not a COUNTER; never forces PARTIAL).
-    "nest_suppressed")
-# v0.7.2 metrics disclosure: only selection state stays profile-only;
-# the gap, member-stop, rebuild and learned counts ride both lanes.
-PROFILE_ONLY_FIELDS = ("interface_selection", "attach_mechanisms")
-PROFILE_FIELDS = PROFILE_ONLY_FIELDS + (
-    "pid_descendant_gaps", "multi_rebuild_gaps",
-    "pid_descendant_gaps_admitted",
-    "member_stop_attached", "member_stop_unattached",
-    "learned_staged_files", "learned_event_loss",
-    "learned_cap_skipped", "learned_proof_gaps")
-
-
-def provider_pin():
-    return dict(OWNED,
-                file_identity={"dev": [0, 38], "ino": 71, "size": 8192,
-                               "mtime_ns": 123, "ctime_ns": 456},
-                mapping={"dev": [8, 1], "ino": 71, "file_offset": 0,
-                         "length": 4096, "permissions": "r--p"})
-
-
-# The engine's live stale-deferral mark (src/discovery/engine.rs
-# `queue_retirement_within`): filed when the retained pin re-reads
-# Current or unprovable — the process is still live — while the view
-# stays retained for the next pass.
-LIVE_DEFERRAL_INTERNAL_REASON = (
-    "a stale generation report was contradicted or unprovable on pin "
-    "recheck; retirement deferred")
-
-
-def producer_render_source():
-    return splitsources.read("src/render.rs")
-
-
-def producer_const(name):
-    """The exact string value of a `const NAME: &str = "..."` in render.rs."""
-    match = re.search(
-        r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
-        producer_render_source(),
-    )
-    assert match is not None, f"producer constant {name} missing from render.rs"
-    return match.group(1).replace('\\"', '"').replace("\\\\", "\\")
-
-
-def producer_exit_row():
-    """The public exit row as the producer defines it today.
-
-    Built from the render.rs constants, never a pasted copy, so the
-    rejection twins below always judge the row the producer emits.
-    """
-    return {"name": producer_const("DISCOVERY_SUBJECT"),
-            "reason": producer_const("MID_FLIGHT_REASON")}
-
-
-def assert_live_deferral_still_folds():
-    """Prove the live stale-deferral mark still folds to the exit row.
-
-    Fails loudly (never vacuously green) if the producer stops
-    filing the live mark or stops folding it: either change revisits
-    these twins, since the rejection below exists only because the
-    fold is ambiguous. The behavioral pin is
-    render::mid_flight_generation_pairs_project_to_one_public_reason.
-    """
-    engine = splitsources.read("src/discovery/engine.rs")
-    assert LIVE_DEFERRAL_INTERNAL_REASON in engine, \
-        "producer stopped filing the live stale-deferral mark"
-    fold = producer_render_source().split("fn is_mid_flight_pair", 1)[1].split("\n}", 1)[0]
-    assert LIVE_DEFERRAL_INTERNAL_REASON in fold, \
-        "producer stopped folding the live deferral to the exit row"
 
 
 def inputs(*, metrics=False, scope="pid", calls=None, cell="profile-pid"):
@@ -250,10 +154,6 @@ MT_BOGUS_RV = 0xB3  # CKR_SESSION_HANDLE_INVALID from a bogus session handle
 MT_SCAFFOLD_OPENS = {"mt-metrics": 8, "mt-errors": 8, "mt-shared": 1, "mt-churn": 64,
                      "mt-trace": 8, "counter-latency-mt": 8, "mt-system": 32}
 MT_SYSTEM_CHILDREN = (124, 125, 126, 127)
-
-
-def mt_rv_key(rv):
-    return "0x%016x" % rv
 
 
 def mt_row_ledger(name, calls, errors):
@@ -692,10 +592,7 @@ GAP_66_RECORD = {"name": "discovery subject", "reason": "discovery unavailable"}
 
 def gap_66(report, ledger, receipt):
     """The exact 6.6 transient shape: exact counts plus one named honest gap."""
-    report["evidence"]["gap_classes"]["observation"] = {
-        "status": "lossy", "causes": ["skipped"]}
-    report["evidence"]["skipped"] = [dict(GAP_66_RECORD)]
-    report["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+    disclose(report, GAP_66_RECORD)
 
 
 class SelectEndpoint66GapTests(unittest.TestCase):
@@ -798,14 +695,7 @@ class SelectEndpoint66GapTests(unittest.TestCase):
         # the 66 flag stays red at the gap gate (it is neither the
         # single-generic 66 transient nor the all-exit shape).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW, MIDFLIGHT_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="select-endpoint-system",
                                allow_66_discovery_gap=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -818,10 +708,7 @@ class SelectEndpoint66GapTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row), dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row, exit_row)
         result = self.run_case(mutate, cell="select-endpoint-system",
                                allow_66_discovery_gap=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -1703,6 +1590,15 @@ class MtOracleTests(unittest.TestCase):
         self.assertIn("SCAFFOLD", result["detail"])
 
 
+def disclose_named_skips(case, report, *, gaps, skips):
+    """``skips`` copies of the case's NAMED_SKIP beside ``gaps`` descendant
+    gaps, naming only the causes that are there."""
+    causes = [name for name, count in (("skipped", skips),
+                                       ("pid_descendant_gaps", gaps)) if count]
+    disclose(report, *[case.NAMED_SKIP] * skips, causes=causes,
+             pid_descendant_gaps=gaps)
+
+
 class MtSystemSkipFamilyTests(unittest.TestCase):
     """Ruling U1 (controller): mt-system discloses the named discovery-skip
     pair plus pid_descendant_gaps the same way CI-GAP-1 discloses runner
@@ -1714,18 +1610,7 @@ class MtSystemSkipFamilyTests(unittest.TestCase):
 
     NAMED_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
 
-    def disclose(self, report, *, gaps, skips):
-        report["evidence"].update(
-            completeness="PARTIAL", verdict_detail="concrete_gap",
-            pid_descendant_gaps=gaps,
-            skipped=[dict(self.NAMED_SKIP) for _ in range(skips)])
-        causes = []
-        if skips:
-            causes.append("skipped")
-        if gaps:
-            causes.append("pid_descendant_gaps")
-        report["evidence"]["gap_classes"]["observation"] = {
-            "status": "lossy", "causes": causes}
+    disclose = disclose_named_skips
 
     def test_named_skip_family_with_gaps_passes_when_allowed(self):
         # The ruled shape: descendant generations plus one named
@@ -1834,18 +1719,7 @@ class SystemAmbientGapTests(unittest.TestCase):
 
     NAMED_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
 
-    def disclose(self, report, *, gaps, skips):
-        report["evidence"].update(
-            completeness="PARTIAL", verdict_detail="concrete_gap",
-            pid_descendant_gaps=gaps,
-            skipped=[dict(self.NAMED_SKIP) for _ in range(skips)])
-        causes = []
-        if skips:
-            causes.append("skipped")
-        if gaps:
-            causes.append("pid_descendant_gaps")
-        report["evidence"]["gap_classes"]["observation"] = {
-            "status": "lossy", "causes": causes}
+    disclose = disclose_named_skips
 
     def test_healthy_exact_keeps_plain_qualification(self):
         # The new gate must not hijack exact shapes: a clean
@@ -2034,16 +1908,8 @@ class SystemAmbientGapTests(unittest.TestCase):
         # scope keeps the mixed shape red at the gap gate. Shape
         # mirrors the local 3-exit+2-generic reproduction.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW, MIDFLIGHT_ROW, MIDFLIGHT_ROW,
+                     UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="counter-counts-system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2055,11 +1921,7 @@ class SystemAmbientGapTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row), dict(exit_row),
-                                        dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row, exit_row, exit_row)
         result = self.run_case(mutate, cell="counter-counts-system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2143,12 +2005,8 @@ class PartialExactStrictSystemMetricsTests(unittest.TestCase):
     QUAL = "owned-provider-counts-with-partial-verdict"
 
     def disclose_partial(self, report):
-        report["evidence"].update(
-            completeness="PARTIAL", verdict_detail="concrete_gap",
-            pid_descendant_gaps=1,
-            skipped=[dict(self.ROW)])
-        report["evidence"]["gap_classes"]["observation"] = {
-            "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
+        disclose(report, self.ROW, causes=("skipped", "pid_descendant_gaps"),
+                 pid_descendant_gaps=1)
 
     def test_counter_counts_system_partial_row_passes(self):
         def mutate(d, l, r):

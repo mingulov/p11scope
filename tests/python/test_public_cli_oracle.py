@@ -25,58 +25,16 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
-import splitsources
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from public_cli_fixtures import (  # noqa: E402
+    FOREIGN, LEARNED_ROW, LOSS_COUNTERS, MIDFLIGHT_ROW, NAMES, OWNED,
+    PROFILE_FIELDS, PROFILE_ONLY_FIELDS, RETIRED_ROW, UNAVAILABLE_ROW,
+    VERDICT_COUNTERS, assert_live_deferral_still_folds, disclose, mt_rv_key,
+    producer_const, producer_exit_row, provider_pin,)
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
 _ORACLE_MOD = runpy.run_path(str(ORACLE))
 SHELL = ROOT / "scripts/qualify-public-cli.sh"
 PIN = ROOT / "scripts/mapped-provider-pin.py"
-NAMES = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
-         "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal")
-OWNED = {"dev": [8, 1], "ino": 71, "sha256": "a" * 64}
-FOREIGN = {"dev": [8, 1], "ino": 72, "sha256": "b" * 64}
-LOSS_COUNTERS = ("start_insert_failures", "unmatched_returns", "rv_update_failures",
-                 "cgroup_scope_failures", "abi_refusals", "malformed_records",
-                 "discovery_ring_loss", "discovery_state_failures", "discovery_read_failures",
-                 "discovery_truncated", "task_uprobe_link_losses",
-                 # Live counting cover retired mid-capture (mirrors
-                 # check-capture-evidence.py COUNTERS; forces PARTIAL).
-                 "coverage_retired_slots",
-                 # Same-provider calls counted without nesting checks
-                 # (mirrors check-capture-evidence.py COUNTERS; forces
-                 # PARTIAL).
-                 "nest_untracked")
-VERDICT_COUNTERS = (
-    "semantic_capture_failures", "unregistered_mechanisms", "template_tail_failures",
-    "process_tracking_fallbacks", "process_tracking_failures", "process_tracking_evictions",
-    "state_reconciliations", "session_cancel_ambiguities", "session_cancel_unknown_flags",
-    "operation_state_imports", "auth_state_ambiguities", "async_target_failures", "async_orphans",
-    "async_duplicates", "async_evictions", "fork_state_ambiguities", "semantic_state_drops",
-    "mechanism_id_overflow",
-    "semantic_history_drops", "pending_at_end", "orphan_ops", "unmatched_closes",
-    "shape_decode_failures", "shape_decode_total_failures", "discovery_conflicts",
-    "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
-    "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
-    "unpublished_mechanisms", "vendor_interfaces",
-    # Same-object nested entries folded once at their outer call
-    # (informational, not a COUNTER; never forces PARTIAL).
-    "nest_suppressed")
-# v0.7.2 metrics disclosure: only selection state stays profile-only;
-# the gap, member-stop, rebuild and learned counts ride both lanes.
-PROFILE_ONLY_FIELDS = ("interface_selection", "attach_mechanisms")
-PROFILE_FIELDS = PROFILE_ONLY_FIELDS + (
-    "pid_descendant_gaps", "multi_rebuild_gaps",
-    "pid_descendant_gaps_admitted",
-    "member_stop_attached", "member_stop_unattached",
-    "learned_staged_files", "learned_event_loss",
-    "learned_cap_skipped", "learned_proof_gaps")
-
-
-def provider_pin():
-    return dict(OWNED,
-                file_identity={"dev": [0, 38], "ino": 71, "size": 8192,
-                               "mtime_ns": 123, "ctime_ns": 456},
-                mapping={"dev": [8, 1], "ino": 71, "file_offset": 0,
-                         "length": 4096, "permissions": "r--p"})
 
 
 def independent_mapping_identity(path):
@@ -171,10 +129,6 @@ MT_NAMES = ("C_GenerateRandom", "C_DigestInit", "C_DigestUpdate", "C_DigestFinal
 MT_SYSTEM_CHILDREN = (124, 125, 126, 127)
 
 
-def mt_rv_key(rv):
-    return "0x%016x" % rv
-
-
 def mt_row_ledger(name, calls):
     return {"name": name, "attempts": calls, "successful": calls,
             "rv_counts": {mt_rv_key(0): calls}}
@@ -259,56 +213,6 @@ def replace_successful_totals(report, ledger, totals):
     ledger[-1] = "LEDGER " + json.dumps(payload)
     for row, total in zip(report["functions"], totals):
         row["calls"] = total
-
-
-# The engine's live stale-deferral mark (src/discovery/engine.rs
-# `queue_retirement_within`): filed when the retained pin re-reads
-# Current or unprovable — the process is still live — while the view
-# stays retained for the next pass.
-LIVE_DEFERRAL_INTERNAL_REASON = (
-    "a stale generation report was contradicted or unprovable on pin "
-    "recheck; retirement deferred")
-
-
-def producer_render_source():
-    return splitsources.read("src/render.rs")
-
-
-def producer_const(name):
-    """The exact string value of a `const NAME: &str = "..."` in render.rs."""
-    match = re.search(
-        r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
-        producer_render_source(),
-    )
-    assert match is not None, f"producer constant {name} missing from render.rs"
-    return match.group(1).replace('\\"', '"').replace("\\\\", "\\")
-
-
-def producer_exit_row():
-    """The public exit row as the producer defines it today.
-
-    Built from the render.rs constants, never a pasted copy, so the
-    rejection twins below always judge the row the producer emits.
-    """
-    return {"name": producer_const("DISCOVERY_SUBJECT"),
-            "reason": producer_const("MID_FLIGHT_REASON")}
-
-
-def assert_live_deferral_still_folds():
-    """Prove the live stale-deferral mark still folds to the exit row.
-
-    Fails loudly (never vacuously green) if the producer stops
-    filing the live mark or stops folding it: either change revisits
-    these twins, since the rejection below exists only because the
-    fold is ambiguous. The behavioral pin is
-    render::mid_flight_generation_pairs_project_to_one_public_reason.
-    """
-    engine = splitsources.read("src/discovery/engine.rs")
-    assert LIVE_DEFERRAL_INTERNAL_REASON in engine, \
-        "producer stopped filing the live stale-deferral mark"
-    fold = producer_render_source().split("fn is_mid_flight_pair", 1)[1].split("\n}", 1)[0]
-    assert LIVE_DEFERRAL_INTERNAL_REASON in fold, \
-        "producer stopped folding the live deferral to the exit row"
 
 
 class OracleTests(unittest.TestCase):
@@ -872,14 +776,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # row is a companion: the named discovery skip carries the
         # ambient evidence, as before.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 2
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                dict(self.METRICS_SCOPE_ROW),
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=2)
         result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
 
@@ -889,11 +788,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # discovery-skip or census evidence, so strict fails closed
         # instead of calling it an honest ambient gap.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 3
-            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=3)
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
@@ -901,11 +798,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # Fix1 twin of the reviewer's synthetic case: row-only with
         # 37 gaps must stay unexplained in strict mode.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 37
-            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=37)
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
@@ -915,11 +810,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # no admitted member -- and is never called ambient. The
         # ceiling stays exactly one.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=1)
         result = self.run_case_mt_system(mutate, cell="mt-system-metrics")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-partial-verdict")
         self.assertIn("disclosed PARTIAL gap", result["detail"])
@@ -929,11 +822,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # gap on a metrics cell carries no typed cause, so it fails
         # closed instead of qualifying as ambient.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"]["skipped"] = []
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, causes=("pid_descendant_gaps",), pid_descendant_gaps=1)
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
@@ -941,14 +830,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # Fix1 unrelated-gap twin (skip family): the row does not
         # excuse a mid-flight row, which fails closed in every mode.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 2
-            d["evidence"]["skipped"] = [
-                dict(self.METRICS_SCOPE_ROW),
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, self.METRICS_SCOPE_ROW, MIDFLIGHT_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=2)
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
@@ -957,30 +841,19 @@ class RunnerNoiseTests(unittest.TestCase):
         # excuse a loader-discovery gap; the cause set matches no
         # arm and stays unexplained.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 2
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                dict(self.METRICS_SCOPE_ROW),
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "pid_descendant_gaps", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps", "loader_discovery"),
+                     pid_descendant_gaps=2)
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
     def test_mt_system_metrics_scope_row_passes_relaxed(self):
         # The hosted runner-noise arm accepts the row the same way.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 5
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                dict(self.METRICS_SCOPE_ROW),
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=5)
         result = self.run_case_mt_system(
             mutate, cell="mt-system-metrics", allow_pid_descendant_gaps=True)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
@@ -991,11 +864,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # (like the pre-existing ok_noise skipless shape), not on
         # the row: the same shape fails strict above.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 3
-            d["evidence"]["skipped"] = [dict(self.METRICS_SCOPE_ROW)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=3)
         result = self.run_case_mt_system(
             mutate, cell="mt-system-metrics", allow_pid_descendant_gaps=True)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
@@ -1004,28 +875,18 @@ class RunnerNoiseTests(unittest.TestCase):
         # The row rides metrics documents only: a profile document
         # carrying it is a producer bug and fails closed.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 2
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                dict(self.METRICS_SCOPE_ROW),
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=2)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
     def test_mt_system_metrics_duplicate_scope_row_fails(self):
         # The producer files exactly one row: two identical rows fail.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 2
-            d["evidence"]["skipped"] = [
-                dict(self.METRICS_SCOPE_ROW),
-                dict(self.METRICS_SCOPE_ROW),
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, self.METRICS_SCOPE_ROW, self.METRICS_SCOPE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=2)
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
@@ -1044,14 +905,9 @@ class RunnerNoiseTests(unittest.TestCase):
 
     def test_mt_system_metrics_coverage_retired_fails(self):
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1, cell="mt-system-metrics")
         self.assertIn("lossy or unknown observation gap class", result["detail"])
 
@@ -1508,12 +1364,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # not the lone shape: the ambient arm (not the lone arm)
         # judges it, so a non-disclosable skip still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "something else"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d,
+                     {"name": "discovery subject", "reason": "something else"},
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=1)
         self.run_case(mutate, cell="system", want=1)
 
     def test_lone_gap_with_two_gaps_fails_in_strict_mode(self):
@@ -1698,16 +1552,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # mirrors the local counter-counts-system reproduction (lossy
         # [skipped], 3 exits + 2 generics, all functions exact).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW, MIDFLIGHT_ROW, MIDFLIGHT_ROW,
+                     UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -1722,13 +1568,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # baselined workload children are excluded, not counted);
         # the detail names the bound.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case_mt_system(mutate, census=ambient_census(5))
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("multi_skip_bound extra=1 ambient=5", result["detail"])
@@ -1742,13 +1582,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # bound that counts the children passes this cell and fails
         # this twin.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(0))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -1760,13 +1594,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # proves no bound. Counting the repeat would admit the extra
         # skip; failing closed refuses it.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = ambient_census(2) + json.dumps(
             {"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000,
              "session": 1000, "flags": 0, "starttime": 2}) + "\n"
@@ -1781,13 +1609,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # extra skip; the strict parser refuses the whole census and
         # strict rules fail the cell.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": -5, "ppid": 1, "pgrp": 5, '
@@ -1800,13 +1622,7 @@ class RunnerNoiseTests(unittest.TestCase):
     def test_multiskip_bound_zero_pid_refuses(self):
         # Malformed-shape twin: pid zero is never a live process.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 0, "ppid": 1, "pgrp": 0, '
@@ -1820,13 +1636,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # never negative. A negative starttime predates every root,
         # so an untyped bound always counts it.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
@@ -1840,13 +1650,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # negative. -2**22 keeps the kthread bit clear, so an
         # untyped bound counts the row.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
@@ -1860,13 +1664,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # corrupt. Plain JSON parsing silently keeps one winner and
         # the bound counts it; the strict parser refuses the row.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "pid": 1001, "ppid": 1, '
@@ -1880,13 +1678,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # refuses (this already held; the twin locks the incomplete
         # clause of the strict contract).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 1, "pgrp": 1000, '
@@ -1935,13 +1727,7 @@ class RunnerNoiseTests(unittest.TestCase):
         }
 
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         for name, census in cases.items():
             with self.subTest(name):
                 result = self.run_case_mt_system(mutate, want=1, census=census)
@@ -1954,13 +1740,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # untyped bound counts it and passes; the allowlist refuses
         # naming fact (b).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1073741825, "ppid": 1, "pgrp": 7, '
@@ -1974,13 +1754,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # Fact-(a) twin: a non-JSON census line proves no bound and
         # refuses naming fact (a).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(ambient_census(0), "not json")
         result = self.run_case_mt_system(mutate, want=1, census=census)
         self.assertIn("lossy or unknown observation gap class",
@@ -1992,13 +1766,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # member but never ambient, so it is excluded from the set;
         # with nothing admitted, the extra skip refuses (fact (e)).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         census = with_extra_row(
             ambient_census(0),
             '{"type": "baseline", "pid": 1000, "ppid": 2, "pgrp": 0, '
@@ -2012,14 +1780,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # Fact-(e) twin: two extra skips over a one-member ambient
         # set refuse naming fact (e).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(1))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2031,13 +1792,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # so even a garbage census passes and no allowlist fact is
         # named. Removing the not-relaxed gate raises here instead.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case_mt_system(
             mutate, census=with_extra_row(ambient_census(0), "not json"),
             allow_pid_descendant_gaps=True)
@@ -2180,13 +1935,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # late foreign row plus zero pre-existing ambient leaves no
         # room for a second skip.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(0, late=1))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2196,13 +1945,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # mid-flight companion never qualifies, however roomy the
         # ambient set is.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, MIDFLIGHT_ROW)
         result = self.run_case_mt_system(mutate, want=1, census=ambient_census(5))
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2213,13 +1956,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # the same baseline bound (its harness census starts with the
         # cell, like the profile lane's).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case_mt_system(mutate, census=ambient_census(5),
                                          cell="mt-system-metrics")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
@@ -2240,10 +1977,7 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2252,13 +1986,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # The exit arm names exactly two finite reasons: a mid-flight
         # exit bundled with any other skip reason still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "something else"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW,
+                     {"name": "discovery subject", "reason": "something else"})
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2269,13 +1998,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # one deferral, so two bare deferrals with no exit row are not
         # the exit-ambient shape and still fail.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2285,13 +2008,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # not the exit-ambient shape: a descendant gap alongside still
         # fails strict (the ambient arm needs all-disclosable skips).
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2304,10 +2023,7 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row), dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row, exit_row)
             d["functions"][0]["calls"] = 499
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2320,16 +2036,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # discovery row beside a named exit — the mixed shape stays
         # red at the gap gate in relaxed mode too.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW, MIDFLIGHT_ROW, MIDFLIGHT_ROW,
+                     UNAVAILABLE_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="system",
                                allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2343,10 +2051,7 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row)
         result = self.run_case(mutate, cell="system",
                                allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2363,11 +2068,7 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row), dict(exit_row),
-                                        dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row, exit_row, exit_row)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2379,11 +2080,7 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [dict(exit_row), dict(exit_row),
-                                        dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row, exit_row, exit_row)
         result = self.run_case(mutate, cell="system",
                                allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2399,10 +2096,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["capture"]["scope"] = "cgroup"
             r["scope"] = "cgroup"
             d["evidence"]["attach_backend"]["scope_filter"] = None
-            d["evidence"]["skipped"] = [dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row)
         result = self.run_case(mutate, cell="profile-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2415,13 +2109,7 @@ class RunnerNoiseTests(unittest.TestCase):
             d["capture"]["scope"] = "cgroup"
             r["scope"] = "cgroup"
             d["evidence"]["attach_backend"]["scope_filter"] = None
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="profile-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2431,13 +2119,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # arm names exactly the finite exit reason, so a mid-flight
         # exit bundled with any other skip reason still fails relaxed.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-                {"name": "discovery subject", "reason": "something else"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW,
+                     {"name": "discovery subject", "reason": "something else"})
         result = self.run_case(mutate, cell="system",
                                allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2449,13 +2132,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # relaxed gap cause never joins a skip row outside the ruled
         # mt-system family).
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "process exited mid-flight"},
-            ]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, MIDFLIGHT_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=1)
         result = self.run_case(mutate, cell="system",
                                allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2469,13 +2148,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # Shape mirrors v7.3.1 run 44081691677 (lossy
         # [skipped, loader_discovery], 1 skip, unavailable=1, hits=0).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery"))
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("pid_descendant_gaps=0", result["detail"])
@@ -2485,13 +2161,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # The loader-quiet ceiling is exactly one unbound context: two
         # unavailable strategies still fail strict, with exact counts.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery"))
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 2
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 2
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2501,14 +2174,11 @@ class RunnerNoiseTests(unittest.TestCase):
         # while a view was unbound, so the gap could hide calls and
         # still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery"))
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 1
             d["evidence"]["loader_discovery"]["hits"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2517,15 +2187,11 @@ class RunnerNoiseTests(unittest.TestCase):
         # The loader-quiet arm stays narrow: the transient gap bundled
         # with any other observation class still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "loader_discovery", "multi_rebuild_gaps"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery", "multi_rebuild_gaps"),
+                     multi_rebuild_gaps=1)
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 1
-            d["evidence"]["multi_rebuild_gaps"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2534,13 +2200,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # The loader arm never waives exact owned counts: the disclosed
         # gap with a 39/40 deficit still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery"))
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
             d["functions"][0]["calls"] = 39
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("owned target count differs", result["detail"])
@@ -2557,14 +2220,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # [skipped, coverage_retired_slots], 1 fixed R1 skip,
         # slots=68, gaps=0).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2578,14 +2236,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # runs mt-system with the runner-noise flag, and the fixed
         # retirement disclosure is not runner noise.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2594,14 +2247,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # The R1 pin is the full 68-slot provider cover: a partial
         # retirement count is a different phenomenon and still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 67
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=67)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2610,16 +2258,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # The R1 arm stays narrow: the retirement disclosure bundled
         # with any other observation class still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "coverage_retired_slots", "multi_rebuild_gaps"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"]["multi_rebuild_gaps"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots", "multi_rebuild_gaps"),
+                     coverage_retired_slots=68, multi_rebuild_gaps=1)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2628,13 +2269,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # Only the fixed R1 row discloses the retirement: the same
         # cause pair with any other skip reason still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "something else"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d,
+                     { "name": "counting coverage", "reason": "something else"},
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2644,14 +2282,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # disclosed retirement fails at the gap gate before the count
         # check; the 39/40 deficit stays a failure either way.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
             d["functions"][0]["calls"] = 39
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
@@ -2660,14 +2293,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # The R1 disjunct is mt-system-only (only its workload exits
         # mid-capture): the same shape on the system cell still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2683,16 +2311,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # run 44781310336 (lossy [skipped, coverage_retired_slots,
         # pid_descendant_gaps], 1 R1 skip, slots=68, gaps=1).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "coverage_retired_slots", "pid_descendant_gaps"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots", "pid_descendant_gaps"),
+                     coverage_retired_slots=68, pid_descendant_gaps=1)
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2705,16 +2326,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # Like every other relaxed runner-noise arm, any nonzero gap
         # count composes with the R1 disclosure on the flagged leg.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "coverage_retired_slots", "pid_descendant_gaps"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"]["pid_descendant_gaps"] = 2
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots", "pid_descendant_gaps"),
+                     coverage_retired_slots=68, pid_descendant_gaps=2)
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2723,16 +2337,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # Strict keeps the exact two-cause pin: a gap-plus-retirement
         # on an unflagged leg stays a new shape and still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "counting coverage",
-                "reason": "counting probes were retired mid-capture; "
-                          "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "coverage_retired_slots", "pid_descendant_gaps"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots", "pid_descendant_gaps"),
+                     coverage_retired_slots=68, pid_descendant_gaps=1)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2748,15 +2355,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # coverage_retired_slots], [discovery, R1] skips, slots=68,
         # gaps=0).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2769,15 +2370,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # Skip order is not load-bearing: the same pair in reverse
         # order qualifies strict too.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                {"name": "discovery subject", "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW, UNAVAILABLE_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2790,15 +2385,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # The quiet composition qualifies relaxed too (the host twin
         # is the same shape).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2807,17 +2396,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # A further descendant gap on top of the quiet composition
         # stays a new shape and still fails, strict and relaxed alike.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "coverage_retired_slots", "pid_descendant_gaps"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots", "pid_descendant_gaps"),
+                     coverage_retired_slots=68, pid_descendant_gaps=1)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2830,15 +2411,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # With the quiet R1 arm removed (retire-window lane) the disclosed
         # pair fails at the gap gate; the 39/40 deficit stays a failure.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"},
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
             d["functions"][0]["calls"] = 39
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class", result["detail"])
@@ -2853,15 +2428,9 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW, exit_row,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2872,15 +2441,9 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                dict(exit_row),
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, exit_row, RETIRED_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2891,15 +2454,9 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW, exit_row,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True,
                                          want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2910,15 +2467,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # row plus a sibling fold (scan-budget stop) stays a new shape
         # and still fails, strict and relaxed alike.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                {"name": "discovery subject", "reason": "scan budget exhausted"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW,
+                     {"name": "discovery subject", "reason": "scan budget exhausted"},
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2935,15 +2487,9 @@ class RunnerNoiseTests(unittest.TestCase):
         exit_row = producer_exit_row()
         assert_live_deferral_still_folds()
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                dict(exit_row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW, exit_row,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=68)
             d["functions"][0]["calls"] = 39
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2955,15 +2501,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # receipt with slots 67 stays a new shape and still fails at
         # the gap gate, strict and relaxed alike.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "coverage_retired_slots"]}
-            d["evidence"]["coverage_retired_slots"] = 67
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW, MIDFLIGHT_ROW,
+                     causes=("skipped", "coverage_retired_slots"),
+                     coverage_retired_slots=67)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2976,17 +2516,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # A further descendant gap on top of the exit composition
         # stays a new shape and still fails, strict and relaxed alike.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [
-                {"name": "counting coverage",
-                 "reason": "counting probes were retired mid-capture; "
-                           "calls in the retire window were not observed"},
-                {"name": "discovery subject", "reason": "process exited mid-flight"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "coverage_retired_slots", "pid_descendant_gaps"]}
-            d["evidence"]["coverage_retired_slots"] = 68
-            d["evidence"]["pid_descendant_gaps"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, RETIRED_ROW, MIDFLIGHT_ROW,
+                     causes=("skipped", "coverage_retired_slots", "pid_descendant_gaps"),
+                     coverage_retired_slots=68, pid_descendant_gaps=1)
         result = self.run_case_mt_system(mutate, want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3001,13 +2533,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # hits) qualifies on the system cell with exact owned counts.
         # Shape mirrors the mt-system pass twin with 500-call totals.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery"))
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case(mutate, cell="system")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("pid_descendant_gaps=0", result["detail"])
@@ -3020,13 +2549,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # owned counts); a strict-only lane would let the triaged
         # failure recur on the relaxed leg.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "loader_discovery"]}
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "loader_discovery"))
             d["evidence"]["loader_discovery"]["strategies"]["unavailable"] = 1
             d["evidence"]["loader_discovery"]["dlopen_timing"]["none"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
         self.assertIn("pid_descendant_gaps=0", result["detail"])
@@ -3040,15 +2566,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # the CI run 44950781943 recovery (lossy [skipped,
         # pid_descendant_gaps], 1 first-use skip, staged=1, gaps=60).
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case(mutate, cell="system")
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("pid_descendant_gaps=60", result["detail"])
@@ -3061,15 +2580,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # relaxed, so the first-use shape strict accepts must also
         # pass relaxed with exact owned counts.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case(mutate, cell="system", allow_pid_descendant_gaps=True)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
         self.assertIn("pid_descendant_gaps=60", result["detail"])
@@ -3080,15 +2592,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # The first-use cell disjunct covers mt-system too: the same
         # counted disclosure qualifies with exact owned counts.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case_mt_system(mutate)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-ambient-gap")
         self.assertIn("pid_descendant_gaps=60", result["detail"])
@@ -3098,15 +2603,8 @@ class RunnerNoiseTests(unittest.TestCase):
     def test_learned_first_use_passes_on_mt_system_when_allowed(self):
         # Relaxed parity for mt-system with exact owned counts.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case_mt_system(mutate, allow_pid_descendant_gaps=True)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
         self.assertIn("pid_descendant_gaps=60", result["detail"])
@@ -3148,12 +2646,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # prearm skip with zero stagings is a real loss, never the
         # counted first-use disclosure, and still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "prearm object unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d,
+                     {"name": "discovery subject", "reason": "prearm object unavailable"},
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3161,12 +2657,10 @@ class RunnerNoiseTests(unittest.TestCase):
     def test_learned_first_use_prearm_still_fails_when_allowed(self):
         # The original refusal stays loud relaxed too.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "prearm object unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d,
+                     {"name": "discovery subject", "reason": "prearm object unavailable"},
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60)
         result = self.run_case(mutate, cell="system", want=1,
                                allow_pid_descendant_gaps=True)
         self.assertIn("lossy or unknown observation gap class",
@@ -3176,15 +2670,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # A first-use row with zero stagings is inconsistent (the row
         # files only when a file stages) and still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 0
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=0)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3193,15 +2680,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # The arm pins exactly one staged file: two stagings behind
         # one row is a different phenomenon and still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 2
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=2)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3214,12 +2694,8 @@ class RunnerNoiseTests(unittest.TestCase):
                 "name": "learned provider file",
                 "reason": "a provider file was learned after its first use; "
                           "its earlier calls were not observed"}
-            d["evidence"]["skipped"] = [dict(row), dict(row)]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, row, row, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3228,16 +2704,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # Learning loss behind the row is not a clean disclosure and
         # still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"]["learned_event_loss"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1,
+                     learned_event_loss=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3246,16 +2715,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # A cap refusal behind the row is not a clean disclosure and
         # still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"]["learned_cap_skipped"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1,
+                     learned_cap_skipped=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3264,17 +2726,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # The first-use arm stays narrow: the disclosure bundled with
         # any other observation class still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy",
-                "causes": ["skipped", "pid_descendant_gaps", "multi_rebuild_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["multi_rebuild_gaps"] = 1
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW,
+                     causes=("skipped", "pid_descendant_gaps", "multi_rebuild_gaps"),
+                     pid_descendant_gaps=60, multi_rebuild_gaps=1,
+                     learned_staged_files=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3283,15 +2738,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # The first-use arm never waives exact owned counts: the
         # disclosure with a 499/500 deficit still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
             d["functions"][0]["calls"] = 499
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("owned target count differs", result["detail"])
@@ -3300,15 +2748,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # The first-use arm covers the system-scope count cells
         # only: the same disclosure on a pid cell still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case(mutate, cell="profile-pid", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3321,15 +2762,8 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             d["capture"]["scope"] = "cgroup"
             r["scope"] = "cgroup"
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case(mutate, cell="profile-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3340,15 +2774,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # inconsistent evidence (the producer derives causes from
         # counts) and still fails at the gap gate.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 0
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=0, learned_staged_files=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3358,15 +2785,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # cause) stays a new shape until observed: the arm pins
         # nonzero runner noise, so this still fails strict.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped"]}
-            d["evidence"]["pid_descendant_gaps"] = 0
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, pid_descendant_gaps=0,
+                     learned_staged_files=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3375,17 +2795,10 @@ class RunnerNoiseTests(unittest.TestCase):
         # The first-use arm requires no skipped modules: the
         # disclosure bundled with a skipped module still fails.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
             d["evidence"]["modules_skipped"] = [
                 {"name": "discovery subject", "reason": "discovery unavailable"}]
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3411,15 +2824,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # A boolean True gap count (True == 1 in Python) fails at the
         # gap gate instead of leaking through to the terminal check.
         def mutate(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = True
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=True, learned_staged_files=1)
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -3437,15 +2843,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # Fix5: the first-use accepts in both summary modes and
         # the strict refusal read identically under python3 -O.
         def positive(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         strict = self.run_case(positive, cell="system",
                                python_flags=("-O",))
         self.assertEqual(strict["qualification"],
@@ -3472,15 +2871,8 @@ class RunnerNoiseTests(unittest.TestCase):
         # integers — a boolean staged count or a false loss/cap
         # flag compares equal but stays malformed.
         def base(d, l, r):
-            d["evidence"]["skipped"] = [{
-                "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"]["pid_descendant_gaps"] = 60
-            d["evidence"]["learned_staged_files"] = 1
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=60, learned_staged_files=1)
         cases = (
             ("boolean staged count", {"learned_staged_files": True}),
             ("false event loss", {"learned_event_loss": False}),
@@ -3540,12 +2932,9 @@ class RunnerNoiseTests(unittest.TestCase):
         # exactly the named family; the flag keeps its runner-noise
         # qualification and now prints both counts.
         def mutate(d, l, r):
-            d["evidence"]["pid_descendant_gaps"] = 41
-            d["evidence"]["skipped"] = [{"name": "discovery subject",
-                                         "reason": "discovery unavailable"}]
-            d["evidence"]["gap_classes"]["observation"] = {
-                "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
-            d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+            disclose(d, UNAVAILABLE_ROW,
+                     causes=("skipped", "pid_descendant_gaps"),
+                     pid_descendant_gaps=41)
         result = self.run_case(mutate, cell="system", allow_pid_descendant_gaps=True)
         self.assertEqual(result["qualification"], "owned-provider-counts-with-runner-noise")
         self.assertIn("pid_descendant_gaps=41", result["detail"])
@@ -3724,13 +3113,7 @@ _MISSING = object()
 
 
 def multiskip_two_closed_mutate(d, l, r):
-    d["evidence"]["skipped"] = [
-        {"name": "discovery subject", "reason": "discovery unavailable"},
-        {"name": "discovery subject", "reason": "discovery unavailable"},
-    ]
-    d["evidence"]["gap_classes"]["observation"] = {
-        "status": "lossy", "causes": ["skipped"]}
-    d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
+    disclose(d, UNAVAILABLE_ROW, UNAVAILABLE_ROW)
 
 
 def domain_row(kind, field, value):
@@ -4826,11 +4209,7 @@ class RockyF1Tests(unittest.TestCase):
     @classmethod
     def graft_f1(cls, report):
         oracle = cls.oracle()
-        report["evidence"]["gap_classes"]["observation"] = {
-            "status": "lossy", "causes": ["skipped"]}
-        report["evidence"]["skipped"] = [dict(oracle["LEARNED_UNAVAILABLE_SKIP"])]
-        report["evidence"].update(completeness="PARTIAL",
-                                  verdict_detail="concrete_gap")
+        disclose(report, oracle["LEARNED_UNAVAILABLE_SKIP"])
         return report
 
     @classmethod

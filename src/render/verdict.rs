@@ -339,8 +339,6 @@ pub(super) const TABLE_UNAVAILABLE: &str = "function table unavailable in file-b
 pub(crate) const SHARED_OVERLAY_UNCERTAINTY: &str = "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing";
 pub(super) const PHYSICAL_IDENTITY_AMBIGUITY: &str =
     "physical identity is ambiguous; the collision group was not attached";
-pub(super) const UNSUPPORTED_TABLE_VERSION: &str =
-    "unsupported function-table version; the scanner does not walk this layout";
 pub(super) const STATIC_GAP_INCOMPLETE: &str = "static probe coverage gap incomplete";
 pub(super) const STATIC_GAP_RECOVERED: &str = "static probes detached and exact pairs reattached";
 pub(super) const PROCESS_VIEW_CAPACITY_EXHAUSTED: &str =

@@ -438,10 +438,6 @@ fn every_internal_skip_publishes_a_documented_reason() {
             PHYSICAL_IDENTITY_AMBIGUITY,
         ),
         (
-            "unsupported function-table version 9; the scanner does not walk this layout",
-            UNSUPPORTED_TABLE_VERSION,
-        ),
-        (
             "no function table was found in its file-backed data",
             TABLE_UNAVAILABLE,
         ),

@@ -239,8 +239,7 @@ fn non_utf8_hint_naming_a_replaced_copy_names_the_gap_not_a_miss() {
 // Owner-approved 2026-09-27: F-14's version skip is retired. Future
 // minors now walk as known prefixes (see the tests below), so a
 // version-shaped word that decodes nothing is data, not a refused
-// table — the sweep stays silent and the render vocabulary keeps the
-// legacy reason only so old captures still validate.
+// table — the sweep stays silent.
 #[test]
 fn short_future_minor_word_is_data_not_a_refused_table() {
     let maps = parse_maps(b"1000-3000 r-xp 00000000 08:01 7 /lib/provider.so\n").unwrap();
@@ -254,16 +253,6 @@ fn short_future_minor_word_is_data_not_a_refused_table() {
     assert!(
         skipped.is_empty(),
         "no version skip is emitted: {skipped:?}"
-    );
-    // The public mapping still renders the legacy reason, finite
-    // vocabulary: old captures validate unchanged.
-    let out = crate::render::capture_skipped_out(&Skipped {
-        subject: "discovery subject".into(),
-        reason: "unsupported function-table version; the scanner does not walk this layout".into(),
-    });
-    assert_eq!(
-        out.reason,
-        "unsupported function-table version; the scanner does not walk this layout"
     );
 }
 

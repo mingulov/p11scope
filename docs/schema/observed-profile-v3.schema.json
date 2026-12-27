@@ -659,7 +659,6 @@
                   "discovery unavailable",
                   "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing",
                   "physical identity is ambiguous; the collision group was not attached",
-                  "unsupported function-table version; the scanner does not walk this layout",
                   "static probe coverage gap incomplete",
                   "static probes detached and exact pairs reattached",
                   "capture process-view capacity was exhausted; remaining generations were not scanned",

@@ -1446,14 +1446,6 @@ SHARED_OVERLAY_UNCERTAINTY = (
 PHYSICAL_IDENTITY_AMBIGUITY = (
     "physical identity is ambiguous; the collision group was not attached"
 )
-# Retired (owner-approved 2026-09-27): render.rs `capture_skipped_out`
-# keeps this seventh reason so old captures still validate, but the
-# scanner no longer emits it — the known-prefix scan walks every 2.x/3.x
-# word it sees instead of refusing future minors at the `spans_for` gate.
-# Fixed string, never with version numbers attached.
-UNSUPPORTED_TABLE_VERSION = (
-    "unsupported function-table version; the scanner does not walk this layout"
-)
 # OD34: fixed product-limit skips name their limit instead of redacting to
 # `discovery unavailable` (render.rs `capture_skipped_out` allowlist). Each
 # is fixed product wording with no target-derived data; the view form
@@ -1867,7 +1859,6 @@ DISCOVERY_REASONS = {
     TABLE_UNAVAILABLE,
     SHARED_OVERLAY_UNCERTAINTY,
     PHYSICAL_IDENTITY_AMBIGUITY,
-    UNSUPPORTED_TABLE_VERSION,
     "static probe coverage gap incomplete",
     "static probes detached and exact pairs reattached",
     PROCESS_VIEW_CAPACITY_EXHAUSTED,
@@ -7755,11 +7746,6 @@ CANARY_DISCOVERY_SKIP = {
     "name": DISCOVERY_SUBJECT,
     "reason": DISCOVERY_UNAVAILABLE,
 }
-# Retired (owner-approved 2026-09-27): the F-14 future-minor disclosure
-# item (`{discovery subject, unsupported ...}`) is gone with the scanner
-# emission it mirrored. The reason string stays in DISCOVERY_REASONS so
-# old captures still validate, but no canary lane may publish it — the
-# categorical rule in `exact_canary_discovery_skips` fails it closed.
 
 
 def loader_discovery_fixture(**overrides):
@@ -11451,25 +11437,18 @@ def self_test():
     rejected(lambda: validate_canary("default-safe-profile", bad))
     print("canary retained-refusal skip shapes: OK")
 
-    # Retired version skip (RED-first, owner-approved 2026-09-27): the
-    # scanner walks every 2.x/3.x version word it can see as its known
-    # prefix and emits no version skip at all — the F-14 disclosure
-    # machinery is gone from the product. Any `{discovery subject,
-    # unsupported ...}` item on a canary lane is a resurrected emission
-    # and fails closed, even beside a manifest [3,9] table (which the
-    # LP64 scan never reaches: it lives past the file-backed page tail
-    # in anonymous .bss). Safe lanes carry no discovery skip at all;
-    # categorical bounds are unchanged.
-    retired = {"name": DISCOVERY_SUBJECT, "reason": UNSUPPORTED_TABLE_VERSION}
+    # Only the categorical skip may appear on a canary lane: any other
+    # discovery reason fails closed, even beside a manifest [3,9] table (which
+    # the LP64 scan never reaches: it lives past the file-backed page tail in
+    # anonymous .bss). Safe lanes carry no discovery skip at all.
     bare = copy.deepcopy(safe)
     bare["evidence"]["skipped"] = []
     settle_fixture_verdict(bare)
     validate_canary("default-safe-profile", bare)
     for skipped in (
-        [dict(retired)],
-        [dict(retired) for _ in range(2)],
-        [dict(retired), dict(DISCOVERY_SKIP)],
-        [dict(CANARY_DISCOVERY_SKIP), dict(retired)],
+        [dict(DISCOVERY_SKIP)],
+        [dict(DISCOVERY_SKIP) for _ in range(2)],
+        [dict(CANARY_DISCOVERY_SKIP), dict(DISCOVERY_SKIP)],
     ):
         bad = copy.deepcopy(safe)
         bad["evidence"]["skipped"] = skipped
@@ -11480,23 +11459,23 @@ def self_test():
         exact_canary_discovery_skips(bare_discovery) == 0,
         "a scanned [3,9] module with no skip is the clean shape",
     )
-    resurrected = {
-        "discovery": safe["evidence"]["discovery"], "skipped": [dict(retired)],
+    uncategorical = {
+        "discovery": safe["evidence"]["discovery"], "skipped": [dict(DISCOVERY_SKIP)],
     }
     rejected(
-        lambda resurrected=resurrected: exact_canary_discovery_skips(resurrected)
+        lambda uncategorical=uncategorical: exact_canary_discovery_skips(uncategorical)
     )
     for skipped in (
-        [dict(retired)],
-        [dict(CANARY_DISCOVERY_SKIP), dict(retired)],
-        [dict(CANARY_DISCOVERY_SKIP), dict(CANARY_DISCOVERY_SKIP), dict(retired)],
+        [dict(DISCOVERY_SKIP)],
+        [dict(CANARY_DISCOVERY_SKIP), dict(DISCOVERY_SKIP)],
+        [dict(CANARY_DISCOVERY_SKIP), dict(CANARY_DISCOVERY_SKIP), dict(DISCOVERY_SKIP)],
     ):
         bad = copy.deepcopy(owned_aggregate)
         bad["evidence"]["skipped"] = skipped
         settle_fixture_verdict(bad)
         for lane in ("owned-default-metrics", "owned-feature-metrics"):
             rejected(lambda bad=bad, lane=lane: validate_canary(lane, bad))
-    print("canary retired version skip fails closed: OK")
+    print("canary non-categorical skip fails closed: OK")
 
     induced = {}
     g1 = evidence_fixture(G1_SURFACES, sources=("scan", "manifest"))
@@ -12189,13 +12168,12 @@ def self_test():
     rejected(lambda: validate_induced("G5", bad))
     print("induced G5 exact 11 calls and 9 RV failures: OK")
 
-    retired_induced = {"name": DISCOVERY_SUBJECT, "reason": UNSUPPORTED_TABLE_VERSION}
     for lane in ("G4", "G5"):
         for skipped in (
-            [dict(retired_induced)],
-            [dict(retired_induced) for _ in range(2)],
+            [dict(DISCOVERY_SKIP)],
+            [dict(DISCOVERY_SKIP) for _ in range(2)],
             [dict(CANARY_DISCOVERY_SKIP)],
-            [dict(retired_induced), dict(CANARY_DISCOVERY_SKIP)],
+            [dict(DISCOVERY_SKIP), dict(CANARY_DISCOVERY_SKIP)],
         ):
             bad = copy.deepcopy(induced[lane])
             bad["evidence"]["skipped"] = skipped

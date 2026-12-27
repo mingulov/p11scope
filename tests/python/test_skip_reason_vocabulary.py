@@ -42,8 +42,6 @@ PRODUCER_CONSTANTS = (
     "TABLE_UNAVAILABLE",
     "SHARED_OVERLAY_UNCERTAINTY",
     "PHYSICAL_IDENTITY_AMBIGUITY",
-    # SYSPLAN residual F-14: refused future-minor table at the scan gate.
-    "UNSUPPORTED_TABLE_VERSION",
     "STATIC_GAP_INCOMPLETE",
     "STATIC_GAP_RECOVERED",
     # OD34: fixed product-limit skips name their limit.
@@ -192,7 +190,7 @@ def producer_reasons():
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
-    twenty-five discovery reasons; the run-tree scope renders one of its three
+    twenty-four discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
     of its eighteen reasons under its own subject, the metrics
     short-lived scope renders its one reason under its own subject,
@@ -218,7 +216,6 @@ def producer_reasons():
         const["TABLE_UNAVAILABLE"],
         const["SHARED_OVERLAY_UNCERTAINTY"],
         const["PHYSICAL_IDENTITY_AMBIGUITY"],
-        const["UNSUPPORTED_TABLE_VERSION"],
         const["STATIC_GAP_INCOMPLETE"],
         const["STATIC_GAP_RECOVERED"],
         const["PROCESS_VIEW_CAPACITY_EXHAUSTED"],
@@ -298,7 +295,7 @@ def producer_reasons():
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
-        and len(discovery) == 25
+        and len(discovery) == 24
         and len(run_tree) == 3
         and len(learned) == 22
         and len(metrics) == 1

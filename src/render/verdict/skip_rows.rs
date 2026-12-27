@@ -320,8 +320,6 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         SHARED_OVERLAY_UNCERTAINTY
     } else if s.reason.contains("physical identity is ambiguous") {
         PHYSICAL_IDENTITY_AMBIGUITY
-    } else if s.reason.contains("unsupported function-table version") {
-        UNSUPPORTED_TABLE_VERSION
     } else if crate::discovery::scan::names_unknown_tables(&s.reason) {
         TABLE_UNAVAILABLE
     } else if s.reason == crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON {

@@ -4265,10 +4265,6 @@ class OwnedMetricsOracleTests(unittest.TestCase):
     def test_owned_metrics_require_exact_30_and_closed_run_evidence(self):
         canary = load_subject(TARGET_BITS)
         capture, owned = owned_metrics_document(TARGET_BITS)
-        RETIRED_VERSION_SKIP = {
-            "name": capture.DISCOVERY_SUBJECT,
-            "reason": capture.UNSUPPORTED_TABLE_VERSION,
-        }
         for lane in ("owned-default-metrics", "owned-feature-metrics"):
             with self.subTest(lane=lane):
                 capture.validate_canary(lane, copy.deepcopy(owned), TARGET_BITS)
@@ -4313,19 +4309,10 @@ class OwnedMetricsOracleTests(unittest.TestCase):
                     # loader_discovery: a lane that reports it nowhere left
                     # its initial-set attempt unreported. Above the ceiling
                     # — a second categorical skip, or any non-categorical
-                    # item — still fails. The retired future-minor version
-                    # skip is such an item (owner-approved 2026-09-27: the
-                    # scan walks future minors as known prefixes and never
-                    # emits it), alone or beside a categorical skip.
+                    # item — still fails, alone or beside a categorical skip.
                     lambda d: d["evidence"]["loader_discovery"].update(
                         initial_set_capture={
                             "eligible": 0, "none": 0, "pause_protected": 0}),
-                    lambda d: d["evidence"].update(skipped=[
-                        dict(RETIRED_VERSION_SKIP)]),
-                    lambda d: d["evidence"].update(skipped=[
-                        {"name": capture.DISCOVERY_SUBJECT,
-                         "reason": capture.DISCOVERY_UNAVAILABLE},
-                        dict(RETIRED_VERSION_SKIP)]),
                     lambda d: d["evidence"].update(skipped=[{
                         "name": capture.DISCOVERY_SUBJECT,
                         "reason": capture.TABLE_UNAVAILABLE}]),

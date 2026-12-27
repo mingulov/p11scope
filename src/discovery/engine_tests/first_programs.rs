@@ -119,21 +119,50 @@ fn an_unreadable_ring_after_the_export_hooks_is_a_gap() {
     }
 }
 
-/// Another process of the capture is lost while the records are applied.
+/// Another process of the capture is lost: applying the next records fails.
+fn lose_another_process(engine: &mut Engine) {
+    let other = ProcessViewId::for_test(1);
+    engine.view_table.ids.set_next(2);
+    engine
+        .view_table
+        .views
+        .push(ProcessView::open(other, std::process::id()).unwrap());
+    engine.retire.intend(other, RetirementCause::GenerationLost);
+}
+
 #[test]
 fn an_error_in_the_first_records_is_a_gap() {
     both_ways_go_on(
         "the named process generation changed during live discovery",
-        |engine, _| {
-            let other = ProcessViewId::for_test(1);
-            engine.view_table.ids.set_next(2);
-            engine
-                .view_table
-                .views
-                .push(ProcessView::open(other, std::process::id()).unwrap());
-            engine.retire.intend(other, RetirementCause::GenerationLost);
-        },
+        |engine, _| lose_another_process(engine),
     );
+}
+
+/// The look right after the release fails. Without a pause the run goes on
+/// with a gap; with one the pause has to end first, so it gets the error.
+#[test]
+fn an_error_after_the_release_is_a_gap_unless_a_pause_waits() {
+    use crate::discovery::pause::{PauseIo, PauseRevalidationOutcome, SessionPauseIo};
+    for paused in [false, true] {
+        let (_fixture, child, mut engine) = held_program();
+        lose_another_process(&mut engine);
+        let mut session = scripted();
+        let no = || -> Result<bool, String> { Ok(false) };
+        let looked = SessionPauseIo::new(&mut engine, &mut session, &child, &no, &no)
+            .revalidate_after_release(paused);
+        let named = engine.publish.counters.object_skips.iter().any(|skip| {
+            skip.subject == "owned initial-set discovery"
+                && skip.reason.contains("the named process generation changed")
+        });
+        if paused {
+            assert!(looked.is_err());
+        } else {
+            assert!(
+                matches!(looked, Ok(PauseRevalidationOutcome::Complete(outcome)) if !outcome.required_complete)
+            );
+        }
+        assert_eq!(named, !paused);
+    }
 }
 
 #[test]

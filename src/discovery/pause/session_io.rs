@@ -388,8 +388,17 @@ impl PauseIo for SessionPauseIo<'_> {
                             terminal_batch: deferred.terminal_batch,
                         }));
                     }
-                    Err(error) => {
+                    Err(error) if pause_owned => {
                         return Err(format!("owned-child revalidation failed: {error:#}"));
+                    }
+                    // Without a pause no process can stay stopped by this. The
+                    // program runs and its hooks count, so the capture goes on.
+                    Err(error) => {
+                        self.engine.note_exec_look_failed(&error);
+                        return Ok(PauseRevalidationOutcome::Complete(PauseBatchOutcome {
+                            required_complete: false,
+                            diagnostic: None,
+                        }));
                     }
                 },
             };

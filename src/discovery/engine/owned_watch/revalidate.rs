@@ -5,6 +5,12 @@
 use super::*;
 
 impl Engine {
+    /// The look at the released program ended with an error; the ordinary
+    /// ticks go on looking.
+    pub(crate) fn note_exec_look_failed(&mut self, error: &anyhow::Error) {
+        self.mark_partial("owned initial-set discovery", &format!("{error:#}"));
+    }
+
     /// Task 8 calls this only after its coordinator armed the pause epoch and
     /// released the barrier. A changed direct target, shebang, or later exec
     /// chain retires the speculative pre-exec context and uses the ordinary

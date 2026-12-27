@@ -500,6 +500,19 @@ pub(super) fn mechanism_activity(reports: &[SlotReport]) -> bool {
     })
 }
 
+/// Details of calls (mechanism, session) that were seen and then lost. While
+/// there are any, an empty mechanism list does not say that none was used.
+pub(super) fn details_lost(ev: &Evidence) -> u64 {
+    [
+        ev.semantic_capture_failures,
+        ev.semantic_history_drops,
+        ev.semantic_state_drops,
+        ev.event_loss,
+    ]
+    .into_iter()
+    .fold(0, u64::saturating_add)
+}
+
 /// Plain-words companion to the `semantic_unverified_slots` verdict
 /// fragment: how many mapped providers have no manifest at all, by path.
 /// Prints only when unverified slots remain and at least one mapped

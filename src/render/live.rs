@@ -868,6 +868,12 @@ pub fn live_scoped_with_internal(
                     "s"
                 },
             ));
+        } else if mechanism_activity(reports) && details_lost(ev) > 0 {
+            let lost = details_lost(ev);
+            s.push_str(&format!(
+                "Mechanisms: not known - {lost} call detail{} not recorded; sessions may be missing too.\n",
+                if lost == 1 { " was" } else { "s were" },
+            ));
         } else if mechanism_activity(reports) {
             s.push_str("Mechanisms: none recorded for the observed calls.\n");
         } else {

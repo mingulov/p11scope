@@ -682,6 +682,39 @@ fn live_view_without_mechanisms_on_verified_slots_says_none_recorded() {
     assert!(!out.contains("--manifest"), "{out}");
 }
 
+/// Calls whose details were lost: an empty list proves nothing, so the note
+/// says that the mechanisms are not known and how many details are missing.
+#[test]
+fn live_view_with_lost_details_never_says_that_no_mechanism_was_recorded() {
+    type Loss = fn(&mut Evidence);
+    let lost: [(Loss, &str); 4] = [
+        (|ev| ev.semantic_capture_failures = 113, "113 call details were"),
+        (|ev| ev.semantic_history_drops = 1, "1 call detail was"),
+        (|ev| ev.semantic_state_drops = 2, "2 call details were"),
+        (|ev| ev.event_loss = 3, "3 call details were"),
+    ];
+    for (lose, said) in lost {
+        let mut ev = evidence();
+        lose(&mut ev);
+        ev.verdict();
+        let out = live_scoped(
+            &[report("C_SignInit", 1, 0, false)],
+            &ev,
+            Duration::ZERO,
+            "/opt/p11.so",
+            "profile",
+            CapturePolicy::Allowlisted,
+            "pid",
+            &BTreeMap::new(),
+        );
+        assert!(
+            out.contains(&format!("Mechanisms: not known - {said} not recorded")),
+            "{out}"
+        );
+        assert!(!out.contains("none recorded"), "{out}");
+    }
+}
+
 /// Owner window (2026-11-13): every observed call is on a proven
 /// slot and none carries a mechanism, while unrelated idle modules
 /// stay unverified. The note says plainly that no

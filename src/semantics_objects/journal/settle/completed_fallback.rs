@@ -113,99 +113,88 @@ impl JournalAdapter {
                 // Owned copy: stop-loss disposal below mutates the
                 // open table, which ends the shared iteration borrow.
                 let native_key = *native;
-                if !stop_loss {
-                    if self
-                        .completed_fallback_original(
-                            entry,
-                            audit,
-                            key,
-                            frontier,
-                            *staged_max,
-                            target,
-                            registry,
-                        )?
-                        .is_some()
-                    {
+                // r4 stop split: classify only (B4). Recording into
+                // the cursor is delivery-local; every journal
+                // mutation waits for the apply phase after the
+                // suffix is set, so a later refusal changes nothing.
+                let identity = identity_of_begin(&entry.begin);
+                match self.classify_stop_original(
+                    entry,
+                    audit,
+                    key,
+                    frontier,
+                    *staged_max,
+                    target,
+                    registry,
+                )? {
+                    // While running, a call that would be lost here
+                    // refuses, and an unclaimed one waits.
+                    StopOriginalOutcome::Loss { .. } | StopOriginalOutcome::Skip if !stop_loss => {
+                        return Err(RawQuantumRefusal::DispositionMismatch);
+                    }
+                    StopOriginalOutcome::UnclaimedAttributed
+                    | StopOriginalOutcome::UnclaimedImage
+                        if !stop_loss => {}
+                    StopOriginalOutcome::Complete(_) => {
                         batch.cursor.verified = batch
                             .cursor
                             .verified
                             .checked_add(1)
                             .ok_or(RawQuantumRefusal::Capacity)?;
                     }
-                } else {
-                    // r4 stop split: classify only (B4). Recording into
-                    // the cursor is delivery-local; every journal
-                    // mutation waits for the apply phase after the
-                    // suffix is set, so a later refusal changes nothing.
-                    let identity = identity_of_begin(&entry.begin);
-                    match self.classify_stop_original(
-                        entry,
-                        audit,
-                        key,
-                        frontier,
-                        *staged_max,
-                        target,
-                        registry,
-                    )? {
-                        StopOriginalOutcome::Complete(_) => {
+                    StopOriginalOutcome::Loss {
+                        admissions,
+                        ambiguous,
+                    } => {
+                        for admission in admissions {
+                            // Staged heads carry no native without
+                            // an END (and skipped-owner heads need
+                            // their identity even if the entry
+                            // vanishes), so head consumption reads
+                            // them back from here.
+                            let old = batch.cursor.stop_loss.insert(
+                                admission,
+                                StopLossHead {
+                                    native: native_key,
+                                    identity,
+                                    ambiguous,
+                                },
+                            );
+                            debug_assert!(old.is_none(), "one recorded head per staged admission");
                             batch.cursor.verified = batch
                                 .cursor
                                 .verified
                                 .checked_add(1)
                                 .ok_or(RawQuantumRefusal::Capacity)?;
                         }
-                        StopOriginalOutcome::Loss {
-                            admissions,
-                            ambiguous,
-                        } => {
-                            for admission in admissions {
-                                // Staged heads carry no native without
-                                // an END (and skipped-owner heads need
-                                // their identity even if the entry
-                                // vanishes), so head consumption reads
-                                // them back from here.
-                                let old = batch.cursor.stop_loss.insert(
-                                    admission,
-                                    StopLossHead {
-                                        native: native_key,
-                                        identity,
-                                        ambiguous,
-                                    },
-                                );
-                                debug_assert!(
-                                    old.is_none(),
-                                    "one recorded head per staged admission"
-                                );
-                                batch.cursor.verified = batch
-                                    .cursor
-                                    .verified
-                                    .checked_add(1)
-                                    .ok_or(RawQuantumRefusal::Capacity)?;
-                            }
-                        }
-                        StopOriginalOutcome::Stale => {
-                            batch.cursor.stop_loss_plan.push(PlannedStopRelease {
-                                native: native_key,
-                                identity,
-                                kind: PlannedStopReleaseKind::Stale,
-                            });
-                        }
-                        StopOriginalOutcome::UnclaimedAttributed => {
-                            batch.cursor.stop_loss_plan.push(PlannedStopRelease {
-                                native: native_key,
-                                identity,
-                                kind: PlannedStopReleaseKind::Attributed,
-                            });
-                        }
-                        StopOriginalOutcome::UnclaimedImage => {
-                            batch.cursor.stop_loss_plan.push(PlannedStopRelease {
-                                native: native_key,
-                                identity,
-                                kind: PlannedStopReleaseKind::Unattributed,
-                            });
-                        }
-                        StopOriginalOutcome::Outside | StopOriginalOutcome::Skip => {}
                     }
+                    // Also while running: a library can go away under
+                    // an open call. The key claims the call, but it was
+                    // told without a key and never came here. It stays
+                    // until released, so refusing it would refuse every
+                    // later batch too.
+                    StopOriginalOutcome::Stale => {
+                        batch.cursor.stop_loss_plan.push(PlannedStopRelease {
+                            native: native_key,
+                            identity,
+                            kind: PlannedStopReleaseKind::Stale,
+                        });
+                    }
+                    StopOriginalOutcome::UnclaimedAttributed => {
+                        batch.cursor.stop_loss_plan.push(PlannedStopRelease {
+                            native: native_key,
+                            identity,
+                            kind: PlannedStopReleaseKind::Attributed,
+                        });
+                    }
+                    StopOriginalOutcome::UnclaimedImage => {
+                        batch.cursor.stop_loss_plan.push(PlannedStopRelease {
+                            native: native_key,
+                            identity,
+                            kind: PlannedStopReleaseKind::Unattributed,
+                        });
+                    }
+                    StopOriginalOutcome::Outside | StopOriginalOutcome::Skip => {}
                 }
                 batch.cursor.after = Some(native_key);
             }
@@ -214,46 +203,42 @@ impl JournalAdapter {
         // the planned releases. `mem::take` runs them once across
         // slices. Counting happens only when `take_open` succeeds, so a
         // sibling delivery that applied first keeps every count
-        // exactly-once.
-        if stop_loss {
-            let plan = std::mem::take(&mut batch.cursor.stop_loss_plan);
-            for release in plan {
-                match release.kind {
-                    PlannedStopReleaseKind::Stale => {
-                        if let Some(entry) = self.staged.take_open(release.native) {
-                            let identity = identity_of_begin(&entry.begin);
-                            self.staged.retained_member_dec(
-                                identity,
-                                RetainedMember::Open(release.native),
-                            );
-                            self.ledger.release_h8open(entry.begin_ordinal);
-                            self.drain_my_claims(&identity, key);
-                        } else {
-                            // An ambiguous sibling consumed the shared
-                            // open first: my stale claim still releases.
-                            self.drain_my_claims(&release.identity, key);
-                        }
+        // exactly-once. While running, only stale calls are planned.
+        let plan = std::mem::take(&mut batch.cursor.stop_loss_plan);
+        for release in plan {
+            match release.kind {
+                PlannedStopReleaseKind::Stale => {
+                    if let Some(entry) = self.staged.take_open(release.native) {
+                        let identity = identity_of_begin(&entry.begin);
+                        self.staged
+                            .retained_member_dec(identity, RetainedMember::Open(release.native));
+                        self.ledger.release_h8open(entry.begin_ordinal);
+                        self.drain_my_claims(&identity, key);
+                    } else {
+                        // An ambiguous sibling consumed the shared
+                        // open first: my stale claim still releases.
+                        self.drain_my_claims(&release.identity, key);
                     }
-                    PlannedStopReleaseKind::Attributed => {
-                        if let Some(entry) = self.staged.take_open(release.native) {
-                            self.staged.retained_member_dec(
-                                identity_of_begin(&entry.begin),
-                                RetainedMember::Open(release.native),
-                            );
-                            self.ledger.release_h8open(entry.begin_ordinal);
-                            batch.note_head_disposed();
-                            registry.note_history_disposed(target);
-                        }
+                }
+                PlannedStopReleaseKind::Attributed => {
+                    if let Some(entry) = self.staged.take_open(release.native) {
+                        self.staged.retained_member_dec(
+                            identity_of_begin(&entry.begin),
+                            RetainedMember::Open(release.native),
+                        );
+                        self.ledger.release_h8open(entry.begin_ordinal);
+                        batch.note_head_disposed();
+                        registry.note_history_disposed(target);
                     }
-                    PlannedStopReleaseKind::Unattributed => {
-                        if let Some(entry) = self.staged.take_open(release.native) {
-                            self.staged.retained_member_dec(
-                                identity_of_begin(&entry.begin),
-                                RetainedMember::Open(release.native),
-                            );
-                            self.ledger.release_h8open(entry.begin_ordinal);
-                            batch.note_unattributed_stop_loss();
-                        }
+                }
+                PlannedStopReleaseKind::Unattributed => {
+                    if let Some(entry) = self.staged.take_open(release.native) {
+                        self.staged.retained_member_dec(
+                            identity_of_begin(&entry.begin),
+                            RetainedMember::Open(release.native),
+                        );
+                        self.ledger.release_h8open(entry.begin_ordinal);
+                        batch.note_unattributed_stop_loss();
                     }
                 }
             }

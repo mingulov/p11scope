@@ -5,6 +5,8 @@
 
 use super::*;
 
+#[path = "replaced_library.rs"]
+mod replaced_library;
 #[path = "restarted_library.rs"]
 mod restarted_library;
 

@@ -261,6 +261,9 @@ gets no per-key rows in that run. Broad inventory still records its
 calls, mechanisms and API results, within its own coverage (its gaps
 are listed in the report as usual).
 
+This includes the new file of a package update: programs that still use the
+old file keep their key rows, and those that load the new one get none.
+
 The report names each such provider once, under `key tracking pending`
 (under `semantic lane pending` when the key-tracking start was refused
 and only the ordinary semantic lane started). p11scope looks once per

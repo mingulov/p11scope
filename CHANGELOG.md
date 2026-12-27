@@ -88,6 +88,9 @@ versioned separately and are opaque, exact dispatch keys.
   meanwhile: such a call no longer ends a signature or a session of the new
   run, also in `profile`, `trace` and `run`, and the report no longer speaks of
   an unseen `C_Finalize` (`unseen_finalize`) that it saw.
+- `--key-operations`: when a program closed its PKCS#11 library straight after
+  a call, the key details of all programs could wait up to six seconds. They
+  no longer do.
 - An `inventory` gap that read `semantic input refused ... slot` now says in
   words that a call was left out of the key details, and why.
 - `doctor` and `inspect` no longer say "process generation changed": they say

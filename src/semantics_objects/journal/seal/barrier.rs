@@ -5,8 +5,8 @@
 use super::*;
 
 impl JournalAdapter {
-    /// Whether a staged record stands before every key history: no history
-    /// has it, and nobody can say which process made the call. A record of a
+    /// Whether a staged record stands before every key history: nobody can say
+    /// which process made the call, and no history can take it. A record of a
     /// known process is no part of another one's history: its call may still
     /// run, or its own history takes it later.
     pub(in crate::semantics_objects::journal) fn stands_before_all(
@@ -29,7 +29,7 @@ impl JournalAdapter {
                     && !Self::abandon_proves_frame_dead(reason)
             })
         });
-        if !self.refuse_other_caller_image(image) {
+        if !self.refuse_for_read_records(image) {
             return;
         }
         if goes_on {

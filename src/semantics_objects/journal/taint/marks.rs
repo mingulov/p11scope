@@ -233,6 +233,20 @@ impl JournalAdapter {
         true
     }
 
+    /// Refuse an image for records that are all read already. Returns whether
+    /// the image is refused.
+    pub(in crate::semantics_objects::journal) fn refuse_for_read_records(
+        &mut self,
+        image: (u64, u64),
+    ) -> bool {
+        if self.domains.image_keys().contains_key(&image) {
+            return false;
+        }
+        let evidence = Some(self.stream.consumed_through());
+        self.taint_image_at(image, TaintCause::OtherCallerRefused, evidence);
+        true
+    }
+
     /// Whether the journal ever began a key history of this process, under
     /// any program it ran. Without one, nothing the process did can leave a
     /// hole in a history.

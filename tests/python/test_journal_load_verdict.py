@@ -439,9 +439,13 @@ class RefusalFormTests(unittest.TestCase):
                 "container's seccomp profile is refusing BPF here. Run 'p11scope "
                 "doctor' for host readiness, or use 'p11scope inspect --pid N' for "
                 "a scan without capture.",
-                "live capture {}: the kernel refused to {operation}{reason}. Grant "
-                "the minimal set: {}, or use 'p11scope inspect --pid N' for a scan "
-                "without capture.",
+                "live capture {}: the kernel refused to {operation}{reason}. {}, or use "
+                "'p11scope inspect --pid N' for a scan without capture.",
+                "live capture refused: the kernel refused to {operation}{reason}, and our "
+                "capabilities could not be read (/proc/self/status CapEff): capturing "
+                "needs CAP_BPF and CAP_PERFMON. Run 'p11scope doctor' for host "
+                "readiness, or use 'p11scope inspect --pid N' for a scan without "
+                "capture.",
                 "MultiHostStage::Anchor => \"prepare p11scope's self-probe\"",
                 "MultiHostStage::ProgramLoad => \"load p11scope's BPF programs\"",
                 "MultiHostStage::SelfLink => \"attach p11scope's probes\"",
@@ -458,6 +462,13 @@ class RefusalFormTests(unittest.TestCase):
         caps = splitsources.read("src/caps.rs")
         self.assertIn('enables: "load BPF programs and attach probes"', caps)
         self.assertIn('enables: "load BPF programs alongside CAP_BPF"', caps)
+        rights = (ROOT / "src/caps/rights.rs").read_text()
+        for advice in ("Grant the minimal set: {}", "Run the container with {CONTAINER_FLAGS}",
+                       "Give them to the service or pod that starts p11scope, which removed them"):
+            with self.subTest(advice[:30]):
+                self.assertIn(advice, rights)
+        flags = re.search(r'CONTAINER_FLAGS: &str = "([^"]+)"', rights).group(1)
+        self.assertIn(re.escape(flags), verdict.LIVE_REFUSAL_FORMS["needs"].pattern)
         self.assertIn("cap_bpf,cap_checkpoint_restore,cap_dac_read_search,"
                       "cap_perfmon,cap_sys_ptrace=ep", caps)
 
@@ -465,7 +476,32 @@ class RefusalFormTests(unittest.TestCase):
         self.assertEqual(set(verdict.LIVE_REFUSAL_FORMS),
                          {"unavailable", "did not start",
                           "refused (user namespace)",
-                          "refused (capabilities held)", "needs"})
+                          "refused (capabilities held)",
+                          "refused (capabilities unread)", "needs"})
+
+    def test_each_advice_and_unread_capabilities_are_forms(self):
+        lead = "p11scope: inventory --system: "
+        needs = (lead + "live capture needs CAP_BPF (load BPF programs and attach "
+                 "probes): the kernel refused to load p11scope's BPF programs "
+                 "(Operation not permitted). {}, or use 'p11scope inspect --pid N' "
+                 "for a scan without capture.")
+        for advice in (
+                "Grant the minimal set: sudo setcap 'cap_bpf,cap_checkpoint_restore,"
+                "cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' /usr/bin/p11scope",
+                "Run the container with --cap-drop ALL --cap-add BPF --cap-add PERFMON "
+                "--cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add "
+                "DAC_READ_SEARCH",
+                "Give them to the service or pod that starts p11scope, which removed them"):
+            with self.subTest(advice[:20]):
+                self.assertEqual(verdict.live_refusal_form(needs.format(advice)), "needs")
+        self.assertIsNone(verdict.live_refusal_form(needs.format("Try again")))
+        self.assertEqual(verdict.live_refusal_form(
+            lead + "live capture refused: the kernel refused to load p11scope's BPF "
+            "programs (Operation not permitted), and our capabilities could not be "
+            "read (/proc/self/status CapEff): capturing needs CAP_BPF and "
+            "CAP_PERFMON. Run 'p11scope doctor' for host readiness, or use "
+            "'p11scope inspect --pid N' for a scan without capture."),
+            "refused (capabilities unread)")
 
     def test_invented_cause_is_not_a_form(self):
         self.assertIsNone(verdict.live_refusal_form(

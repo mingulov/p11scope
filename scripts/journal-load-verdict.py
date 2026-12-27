@@ -246,6 +246,21 @@ _SETCAP = re.escape(
     "sudo setcap 'cap_bpf,cap_checkpoint_restore,cap_dac_read_search,"
     "cap_perfmon,cap_sys_ptrace=ep' ")
 _BINARY = r"([A-Za-z0-9_@%+=:,./-]+|'([^']|'\\'')*')"
+# The advice `Rights::advice` (src/caps/rights.rs) gives outside a child
+# user namespace: a file capability, container flags, or the starter of a
+# root process.
+_CONTAINER = re.escape(
+    "Run the container with --cap-drop ALL --cap-add BPF --cap-add PERFMON "
+    "--cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add "
+    "DAC_READ_SEARCH")
+_STARTER = re.escape(
+    "Give them to the service or pod that starts p11scope, which removed them")
+_ADVICE = (rf"(Grant the minimal set: {_SETCAP}{_BINARY}|{_CONTAINER}"
+           rf"|{_STARTER})")
+_UNREAD_TAIL = re.escape(
+    ", and our capabilities could not be read (/proc/self/status CapEff): "
+    "capturing needs CAP_BPF and CAP_PERFMON. Run 'p11scope doctor' for host "
+    "readiness, or use 'p11scope inspect --pid N' for a scan without capture.")
 LIVE_REFUSAL_FORMS = {
     "unavailable": re.compile(
         rf"{_CONTEXT}live capture unavailable: {_DOING} is not supported on "
@@ -262,8 +277,11 @@ LIVE_REFUSAL_FORMS = {
         rf"{_ERRNO} with (CAP_BPF and CAP_PERFMON|CAP_SYS_ADMIN){_HELD_TAIL}"),
     "needs": re.compile(
         rf"{_CONTEXT}live capture {_NEEDS}: the kernel refused to {_OPERATION}"
-        rf"{_ERRNO}\. Grant the minimal set: {_SETCAP}{_BINARY}, or use "
+        rf"{_ERRNO}\. {_ADVICE}, or use "
         r"'p11scope inspect --pid N' for a scan without capture\."),
+    "refused (capabilities unread)": re.compile(
+        rf"{_CONTEXT}live capture refused: the kernel refused to {_OPERATION}"
+        rf"{_ERRNO}{_UNREAD_TAIL}"),
 }
 
 

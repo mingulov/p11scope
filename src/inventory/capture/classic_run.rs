@@ -125,6 +125,47 @@ where
     }
 }
 
+/// What settling a pending owned publication before new pass work concluded:
+/// the loop continues with its control back, or it ends (a latched stop or a
+/// failed publication) with the retained state already recorded.
+enum PendingPublicationGate {
+    Continue(Option<CollectionControl>),
+    Done(Result<()>),
+}
+
+/// Settles an owned publication left pending before new pass work: the three
+/// pre-pass gates (ahead of a new pass, and twice in the between-pass sleep)
+/// do the same job — resolve or return that owner before any fresh native
+/// work. Records the `BeforeCollection` retained state and reports whether
+/// the loop continues with its control back.
+fn settle_pending_publication_before_pass<Pin, D, L>(
+    driver: &mut D,
+    lane: &mut Option<NativeLane<L>>,
+    clock: &LoopClock<'_>,
+    control: Option<CollectionControl>,
+    stop_cause: &mut Option<ZeroPassCause>,
+    retained_pass: &mut Option<(RetainedPass, Option<CollectionControl>)>,
+    retained_block: &mut Option<RetainedBlock>,
+) -> PendingPublicationGate
+where
+    D: PassDriver<Pin>,
+    L: CaptureLane<Pin>,
+{
+    match wait_for_publication(driver, lane, clock, control.as_ref(), false, true) {
+        Ok(PublicationWait::Published) => PendingPublicationGate::Continue(control),
+        Ok(PublicationWait::Stopped(cause)) => {
+            stop_cause.get_or_insert(cause);
+            *retained_pass = Some((RetainedPass::BeforeCollection, control));
+            PendingPublicationGate::Done(Ok(()))
+        }
+        Err(error) => {
+            *retained_block = Some(RetainedBlock::Publication);
+            *retained_pass = Some((RetainedPass::BeforeCollection, control));
+            PendingPublicationGate::Done(Err(error))
+        }
+    }
+}
+
 /// Beside the rows of a first pass that a stop ended: its libraries and
 /// programs are shown, their calls were never counted. Only for a run with a
 /// native lane (a scan never counts), and only when there is something to show.
@@ -203,31 +244,23 @@ where
         None => (|| -> Result<()> {
             let mut rescan = false;
             loop {
-                let control = driver.collection_control();
+                let mut control = driver.collection_control();
                 // A previous service hook can leave an owned publication
                 // pending before a new pass exists. Resolve or return that
                 // owner before cancellation's diagnostic commit, recovery
                 // accounting, collector creation or any fresh native work.
                 if driver.publication_pending() {
-                    match wait_for_publication(
+                    match settle_pending_publication_before_pass(
                         driver,
                         &mut lane,
                         clock,
-                        control.as_ref(),
-                        false,
-                        true,
+                        control,
+                        &mut stop_cause,
+                        &mut retained_pass,
+                        &mut retained_block,
                     ) {
-                        Ok(PublicationWait::Published) => {}
-                        Ok(PublicationWait::Stopped(cause)) => {
-                            stop_cause.get_or_insert(cause);
-                            retained_pass = Some((RetainedPass::BeforeCollection, control));
-                            return Ok(());
-                        }
-                        Err(error) => {
-                            retained_block = Some(RetainedBlock::Publication);
-                            retained_pass = Some((RetainedPass::BeforeCollection, control));
-                            return Err(error);
-                        }
+                        PendingPublicationGate::Continue(restored) => control = restored,
+                        PendingPublicationGate::Done(outcome) => return outcome,
                     }
                 }
                 if let Some(control) = &control
@@ -590,25 +623,17 @@ where
                     // A pending publication also wins over deadline/stop
                     // escapes. There is no new report to own at this point.
                     if driver.publication_pending() {
-                        match wait_for_publication(
+                        match settle_pending_publication_before_pass(
                             driver,
                             &mut lane,
                             clock,
-                            control.as_ref(),
-                            false,
-                            true,
+                            control,
+                            &mut stop_cause,
+                            &mut retained_pass,
+                            &mut retained_block,
                         ) {
-                            Ok(PublicationWait::Published) => {}
-                            Ok(PublicationWait::Stopped(cause)) => {
-                                stop_cause.get_or_insert(cause);
-                                retained_pass = Some((RetainedPass::BeforeCollection, control));
-                                return Ok(());
-                            }
-                            Err(error) => {
-                                retained_block = Some(RetainedBlock::Publication);
-                                retained_pass = Some((RetainedPass::BeforeCollection, control));
-                                return Err(error);
-                            }
+                            PendingPublicationGate::Continue(restored) => control = restored,
+                            PendingPublicationGate::Done(outcome) => return outcome,
                         }
                     }
                     let now = crate::clock::now();
@@ -656,25 +681,17 @@ where
                     // Do not run another native staging tick or leave through
                     // a clock/control stop before returning its same owner.
                     if driver.publication_pending() {
-                        match wait_for_publication(
+                        match settle_pending_publication_before_pass(
                             driver,
                             &mut lane,
                             clock,
-                            control.as_ref(),
-                            false,
-                            true,
+                            control,
+                            &mut stop_cause,
+                            &mut retained_pass,
+                            &mut retained_block,
                         ) {
-                            Ok(PublicationWait::Published) => {}
-                            Ok(PublicationWait::Stopped(cause)) => {
-                                stop_cause.get_or_insert(cause);
-                                retained_pass = Some((RetainedPass::BeforeCollection, control));
-                                return Ok(());
-                            }
-                            Err(error) => {
-                                retained_block = Some(RetainedBlock::Publication);
-                                retained_pass = Some((RetainedPass::BeforeCollection, control));
-                                return Err(error);
-                            }
+                            PendingPublicationGate::Continue(restored) => control = restored,
+                            PendingPublicationGate::Done(outcome) => return outcome,
                         }
                     }
                     if let Some(control) = &control {

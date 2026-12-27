@@ -206,8 +206,10 @@ fn replay_freshen_marks_unadmitted_listing_pids_only() {
     // (getter-debt passes replay before the admission window marks), so
     // the carry gate sees successors spawned since the last window.
     // Admitted pids are never re-marked.
+    // No process can have a number above the kernel's limit.
+    let [first, second] = [0, 1].map(|n| FAKE_PID_FLOOR + n);
     let dir = tempfile::tempdir().expect("scope dir");
-    std::fs::write(dir.path().join("cgroup.procs"), "424241\n424242\n").expect("cgroup.procs");
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{first}\n{second}\n")).expect("cgroup.procs");
     let cgroup = crate::scope::cgroup(dir.path()).expect("scope");
     let (mut engine, _, _, _) = engine_with_overlay(82);
     engine.inputs.scope = cgroup;
@@ -217,11 +219,11 @@ fn replay_freshen_marks_unadmitted_listing_pids_only() {
     );
     engine.freshen_newcomer_marks();
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&424241),
+        engine.newcomer.newcomer_first_seen.contains_key(&first),
         "unadmitted listing pids mark"
     );
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&424242),
+        engine.newcomer.newcomer_first_seen.contains_key(&second),
         "unadmitted listing pids mark"
     );
 }
@@ -232,32 +234,35 @@ fn replay_freshen_skips_held_back_and_dead_tracked_pids() {
     // filter: held-back pids (still waiting for a retry pass) and pids
     // with no possible arrival (a tracked generation with no live
     // process here) are never re-marked — only true newcomers mark.
+    // No process can have a number above the kernel's limit, so these
+    // stay dead whatever the other tests start.
+    let [fresh, held, tracked] = [0, 1, 2].map(|n| FAKE_PID_FLOOR + n);
     let dir = tempfile::tempdir().expect("scope dir");
-    std::fs::write(dir.path().join("cgroup.procs"), "424241\n424242\n424243\n")
+    std::fs::write(dir.path().join("cgroup.procs"), format!("{fresh}\n{held}\n{tracked}\n"))
         .expect("cgroup.procs");
     let cgroup = crate::scope::cgroup(dir.path()).expect("scope");
     let (mut engine, _, _, _) = engine_with_overlay(82);
     engine.inputs.scope = cgroup;
     engine.newcomer.held_back.insert(
-        424242,
+        held,
         HeldBack {
             strikes: 1,
             retry_pass: u64::MAX,
             start_time: None,
         },
     );
-    engine.cgroup.admitted_cgroup_pid_counts.insert(424243, 1);
+    engine.cgroup.admitted_cgroup_pid_counts.insert(tracked, 1);
     engine.freshen_newcomer_marks();
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&424241),
+        engine.newcomer.newcomer_first_seen.contains_key(&fresh),
         "a true newcomer still marks"
     );
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&424242),
+        !engine.newcomer.newcomer_first_seen.contains_key(&held),
         "a held-back pid is never re-marked"
     );
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&424243),
+        !engine.newcomer.newcomer_first_seen.contains_key(&tracked),
         "a tracked pid with no live process is never re-marked"
     );
 }

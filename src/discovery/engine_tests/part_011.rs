@@ -758,7 +758,7 @@ fn tick_still_marks_running_newcomer_without_view() {
 /// be a genuinely new generation racing exit; its exit record decides the gap.
 #[test]
 fn tick_still_marks_unreadable_pid_without_view() {
-    let pid = 424242u32;
+    let pid = FAKE_PID_FLOOR;
     assert!(
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_err(),
         "test pid must stay absent"

@@ -387,7 +387,7 @@ fn owned_tree_watch_renotice_keeps_first_seen_time() {
     let me = std::process::id();
     // A fake pid that stays listed as live but never opens as a view:
     // every scan drops it from rotation, every watch re-notices it.
-    let ghost: u32 = 424242;
+    let ghost: u32 = FAKE_PID_FLOOR;
     assert!(
         ProcessView::open(ProcessViewId::for_test(99), ghost).is_err(),
         "the ghost pid must not open"

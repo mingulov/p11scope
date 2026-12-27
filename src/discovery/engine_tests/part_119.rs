@@ -13,19 +13,17 @@ fn late_holder_refresh_queues_past_departed_pending() {
     let args = e06_cgroup_args(scope_dir.path(), vec![], None);
     let mut engine = Engine::discover(&args, &scope, None).expect("a cgroup capture");
     engine.refresh_queue.remove_for_test(&holder);
-    let mut fake = 4_000_000u32;
+    // Numbers no process can have: one that was only unused at the moment of
+    // a look could be taken before the queue reads it.
+    let mut fake = FAKE_PID_FLOOR;
     let mut filled = 0;
     while filled < MAX_PENDING_REFRESH {
-        let proc = format!("/proc/{fake}");
-        if fake != holder && !std::path::Path::new(&proc).exists() {
-            assert!(
-                engine.request_refresh(fake, Some(1_000_000)),
-                "the queue accepts departed pid {fake} while filling"
-            );
-            filled += 1;
-        }
+        assert!(
+            engine.request_refresh(fake, Some(1_000_000)),
+            "the queue accepts departed pid {fake} while filling"
+        );
+        filled += 1;
         fake += 1;
-        assert!(fake < 4_200_000, "enough unused pids to fill the queue");
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
     let queued: BTreeSet<u32> = engine.refresh_queue.keys().copied().collect();
@@ -50,7 +48,7 @@ fn late_holder_refresh_queues_past_departed_pending() {
         "relief evicts exactly one departed entry: {evicted:?}"
     );
     assert!(
-        (4_000_000..4_200_000).contains(&evicted[0]) && evicted[0] != holder,
+        evicted[0] >= FAKE_PID_FLOOR && evicted[0] != holder,
         "the evicted entry is a departed filler pid: {evicted:?}"
     );
 }

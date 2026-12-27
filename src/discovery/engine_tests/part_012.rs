@@ -39,7 +39,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
 /// (or admit) as a newcomer, or its calls are missed silently.
 #[test]
 fn tick_still_marks_zombie_leader_with_live_threads() {
-    let pid = 424243u32;
+    let pid = FAKE_PID_FLOOR;
     assert!(
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_err(),
         "test pid must stay absent"

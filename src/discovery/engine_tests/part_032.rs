@@ -215,7 +215,7 @@ fn owned_tree_watch_telemetry_scans_keep_the_loader_plan_cache() {
 #[test]
 fn owned_tree_watch_charges_transient_view_opens() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
-    let ghost: u32 = 424242;
+    let ghost: u32 = FAKE_PID_FLOOR;
     assert!(
         ProcessView::open(ProcessViewId::for_test(99), ghost).is_err(),
         "the ghost pid must not open"
@@ -247,7 +247,7 @@ fn owned_tree_watch_charges_transient_view_opens() {
 #[test]
 fn owned_tree_watch_keeps_members_refused_by_a_stopped_budget() {
     let dir = tempfile::tempdir().expect("watch cgroup dir");
-    let ghost: u32 = 424242;
+    let ghost: u32 = FAKE_PID_FLOOR;
     assert!(
         ProcessView::open(ProcessViewId::for_test(99), ghost).is_err(),
         "the ghost pid must not open"

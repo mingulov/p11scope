@@ -730,59 +730,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         max_scan_pids: Option<usize>,
         progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
-        // The catalog lowers its admission under the Inventory policy and
-        // budget the attach set enforces, never the Detailed slot ceiling
-        // `inspect` reports.
-        let cgroup_requires_transaction =
-            matches!(self.engine.inputs.scope(), Scope::Cgroup { .. });
-        let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
-        let hints = self.engine.inputs.module_hints().to_vec();
-        let hooks = self.engine.inputs.hooks().clone();
-        let manifests = self.count_manifests.clone();
-        let (prior_objects, prior_bytes) = self.prearm_watch.charged();
-        let mut budget =
-            self.collector_budget(crate::discovery::scan::CaptureWorkBudget::default(), false);
-        budget.set_progress(progress);
-        let tiers = self.tiers_for_selection();
-        let priors = self.priors_for_collection();
-        let arrivals = self.newcomers.arrivals();
-        move || {
-            if cgroup_requires_transaction {
-                bail!("cgroup inventory requires the bounded scoped collection job");
-            }
-            let collected = match scope {
-                InventoryScope::Pid(pid) => {
-                    crate::inspect_system::collect_pid_with_count_manifests(
-                        pid,
-                        &hints,
-                        &hooks,
-                        policy,
-                        budget,
-                        &manifests,
-                        prior_objects,
-                        prior_bytes,
-                    )
-                }
-                InventoryScope::System => crate::inspect_system::collect_with_count_manifests(
-                    &hints,
-                    &hooks,
-                    max_scan_pids,
-                    policy,
-                    budget,
-                    &tiers,
-                    &manifests,
-                    prior_objects,
-                    prior_bytes,
-                    &priors,
-                    false,
-                ),
-            };
-            collected.map(|mut catalog| {
-                let ended = arrivals.load(std::sync::atomic::Ordering::SeqCst);
-                catalog.arrivals_seen = Some(ended);
-                catalog
-            })
-        }
+        self.collection_job(scope, max_scan_pids, None, false, progress)
     }
 
     /// The D3d System pass with capture-owned identity state: the job
@@ -797,6 +745,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         semantic_capture_live: bool,
         progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
+        self.collection_job(
+            scope,
+            max_scan_pids,
+            Some(shared),
+            semantic_capture_live,
+            progress,
+        )
+    }
+
+    /// The job behind both collectors; `shared` selects the System pass
+    /// with identity state.
+    fn collection_job(
+        &self,
+        scope: InventoryScope,
+        max_scan_pids: Option<usize>,
+        shared: Option<crate::inspect_system::IdentityShared>,
+        semantic_capture_live: bool,
+        progress: scopekit_cgroup::walk::CollectionProgress,
+    ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
+        // The catalog lowers its admission under the Inventory policy and
+        // budget the attach set enforces, never the Detailed slot ceiling
+        // `inspect` reports.
         let cgroup_requires_transaction =
             matches!(self.engine.inputs.scope(), Scope::Cgroup { .. });
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
@@ -829,19 +799,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         prior_bytes,
                     )
                 }
-                InventoryScope::System => crate::inspect_system::collect_system_with_identity(
-                    &hints,
-                    &hooks,
-                    max_scan_pids,
-                    policy,
-                    shared,
-                    budget,
-                    &tiers,
-                    &manifests,
-                    prior_objects,
-                    prior_bytes,
-                    &priors,
-                ),
+                InventoryScope::System => match shared {
+                    Some(shared) => crate::inspect_system::collect_system_with_identity(
+                        &hints,
+                        &hooks,
+                        max_scan_pids,
+                        policy,
+                        shared,
+                        budget,
+                        &tiers,
+                        &manifests,
+                        prior_objects,
+                        prior_bytes,
+                        &priors,
+                    ),
+                    None => crate::inspect_system::collect_with_count_manifests(
+                        &hints,
+                        &hooks,
+                        max_scan_pids,
+                        policy,
+                        budget,
+                        &tiers,
+                        &manifests,
+                        prior_objects,
+                        prior_bytes,
+                        &priors,
+                        false,
+                    ),
+                },
             };
             collected.map(|mut catalog| {
                 let ended = arrivals.load(std::sync::atomic::Ordering::SeqCst);

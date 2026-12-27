@@ -97,10 +97,14 @@ impl Engine {
         // writes the report about what was found.
         if session.stopped_before_attach() {
             self.prearm_watch.drop_live_witness();
-            const STOPPED: &str = "stopped before the probes were attached; no call was counted";
-            // The report's row has a closed list of reasons, without this one.
-            let _ = crate::sink::try_stderr_line(&format!("p11scope: {STOPPED}"));
-            self.mark_partial("capture start", STOPPED);
+            let _ = crate::sink::try_stderr_line(&format!(
+                "p11scope: {}",
+                crate::render::STOPPED_BEFORE_ATTACH_REASON
+            ));
+            self.mark_partial(
+                crate::render::CAPTURE_START_SUBJECT,
+                crate::render::STOPPED_BEFORE_ATTACH_REASON,
+            );
             return self.finish_start_capture_attempt(snapshot, Ok(session));
         }
         if let Some(budget) = counter_budget

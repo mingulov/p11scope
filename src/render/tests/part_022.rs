@@ -404,6 +404,9 @@ fn the_report_writes_the_fields_the_schema_names() {
 /// reason: every library that is loaded later has one.
 #[test]
 fn a_library_used_before_its_hooks_is_named_in_the_text() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let window = |reason| UnobservedWindow {
         start_ns: 10,
         end_ns: 20,
@@ -429,6 +432,9 @@ fn a_library_used_before_its_hooks_is_named_in_the_text() {
 /// capture may have missed a child's calls: never as a standing remark.
 #[test]
 fn pause_never_names_auto_only_where_a_child_may_have_been_missed() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let said = |ev: &Evidence| scope_summary("cgroup", &[], ev).contains("--pause auto");
     let mut ev = evidence();
     ev.facts.members_not_held = true;

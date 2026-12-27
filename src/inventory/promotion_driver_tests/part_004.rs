@@ -337,6 +337,9 @@ fn normal_first_stop_finish_refusal_returns_nonzero_without_retained_publication
 
 #[test]
 fn terminal_finish_refusal_completes_first_stop_without_second_signal_or_backstop() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     struct TerminalWriter {
         bytes: Vec<u8>,
         fail: bool,

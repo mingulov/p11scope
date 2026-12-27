@@ -331,6 +331,9 @@ fn provider_line_with_two_docker_containers_reads_multiple_origins() {
 /// real registry-to-presentation path, like the slow-host shape.
 #[test]
 fn snapshot_folds_repeated_ceiling_stops_into_one_counted_row() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::discovery::scan::WORK_CEILING_REASON;
     let (mut harness, _caller) = single_caller_harness("present-ceiling-fold", 1);
     let wordings = [
@@ -448,6 +451,9 @@ fn snapshot_folds_repeated_ceiling_stops_into_one_counted_row() {
 /// record with its identity and repeats.
 #[test]
 fn snapshot_ceiling_fold_sums_repeats_at_first_position_with_bare_singleton() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::discovery::scan::WORK_CEILING_REASON;
     let (mut harness, _caller) = single_caller_harness("present-ceiling-fold-repeats", 1);
     let record =
@@ -637,6 +643,9 @@ fn snapshot_ceiling_fold_sums_repeats_at_first_position_with_bare_singleton() {
 /// ordinary groups never takes the earlier group's slot.
 #[test]
 fn concise_ceiling_anchors_rank_ordinary_groups_within_their_interval() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::discovery::scan::WORK_CEILING_REASON;
     let ordinary = |harness: &mut Harness, subject: &str| {
         harness

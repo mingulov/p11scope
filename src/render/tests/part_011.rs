@@ -261,6 +261,9 @@ fn orphan_ops_and_unmatched_closes_do_not_affect_completeness() {
 
 #[test]
 fn live_view_shows_inflight_rows_and_marks_aliases() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut ev = evidence();
     ev.verdict();
     let out = live(
@@ -439,6 +442,9 @@ fn live_view_without_mechanisms_shows_no_table() {
 /// not a fixed width: short frames stay compact, long rows expand.
 #[test]
 fn live_table_name_field_sizes_to_longest_rendered_name() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut backend = discovered_fixture();
     backend.id = ModuleId(8);
     backend.admission_class = Some("corroborated");
@@ -508,6 +514,9 @@ fn live_table_name_field_sizes_to_longest_rendered_name() {
 /// its counts stay under their headings.
 #[test]
 fn live_table_provider_column_counts_terminal_columns() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use unicode_width::UnicodeWidthStr as _;
     let mut backend = discovered_fixture();
     backend.id = ModuleId(8);
@@ -627,6 +636,9 @@ fn concise_frame_mentions_manifest_once() {
 /// remedy would mislead, so the note records the bare fact.
 #[test]
 fn live_view_without_mechanisms_on_partial_coverage_says_none_recorded() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut attested = discovered_fixture();
     attested.sources = vec!["scan", "manifest"];
     let mut ev = evidence();
@@ -662,6 +674,9 @@ fn live_view_without_mechanisms_on_partial_coverage_says_none_recorded() {
 /// the note says exactly that and offers no manifest remedy.
 #[test]
 fn live_view_without_mechanisms_on_verified_slots_says_none_recorded() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut ev = evidence();
     ev.verdict();
     let mechanisms: BTreeMap<u64, crate::semantics::MechStat> = BTreeMap::new();
@@ -768,6 +783,9 @@ fn live_view_without_mechanism_carrying_calls_says_so_plainly() {
 /// same way.
 #[test]
 fn live_view_without_mechanism_carrying_calls_says_so_when_verified() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut ev = evidence();
     ev.verdict();
     let mechanisms: BTreeMap<u64, crate::semantics::MechStat> = BTreeMap::new();

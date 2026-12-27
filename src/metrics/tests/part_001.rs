@@ -300,6 +300,9 @@ fn empty_buckets_have_no_percentile() {
 /// never the positional guess as a name.
 #[test]
 fn unnamed_rows_carry_their_target_and_ordinals() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::discovery::identity::ReconciledModule;
     use crate::discovery::scan::{ScannedEntry, ScannedModule, ScannedTable, standard_ordinal};
     use crate::process::{MountNamespaceId, ProcessViewId};

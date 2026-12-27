@@ -668,6 +668,9 @@ fn text_escapes_interface_name_quotes_and_ascii_controls() {
 
 #[test]
 fn text_escapes_module_path_controls_while_json_preserves_them() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     const HOSTILE: &str = "/opt/p\u{1b}[2Jevil\r.so";
     let mut outcome = sample();
     let ScanOutcome::Scanned { modules, .. } = &mut outcome else {
@@ -870,6 +873,9 @@ fn assert_changed(json: &serde_json::Value, text: &str) {
 // ignoring live-pidfd exec, or discarding modules when naming is rejected.
 #[test]
 fn pid_inspect_exec_before_scan_with_live_pin_is_unknown() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let (json, text) = staged_diagnosis(
         &mut ImageStage::new(),
         |s| {
@@ -882,6 +888,9 @@ fn pid_inspect_exec_before_scan_with_live_pin_is_unknown() {
 }
 #[test]
 fn pid_inspect_exec_during_pin_is_unknown() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let (json, text) = staged_diagnosis(
         &mut ImageStage::new(),
         |_| {},

@@ -119,6 +119,9 @@ fn foreign_view_size_gap_renders_beside_the_foreign_fold() {
 /// counted line in text; JSON still lists every record.
 #[test]
 fn text_folds_repeated_skipped_gaps_to_one_counted_line() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut catalog = catalog_with(Vec::new());
     for pid in [639, 640] {
         for index in 0..10 {
@@ -192,6 +195,9 @@ fn text_lists_every_skipped_gap_in_verbose() {
 /// text, like skipped gaps; JSON still lists every record.
 #[test]
 fn text_folds_repeated_notes_to_one_counted_line() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut catalog = catalog_with(Vec::new());
     for pid in [639, 640] {
         for index in 0..5 {
@@ -329,6 +335,9 @@ fn quiet_system_inspect_keeps_header_and_coverage_only() {
 /// A lone skip keeps its pid and subject: there is nothing to fold.
 #[test]
 fn text_keeps_a_single_skipped_gap_verbatim() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut catalog = catalog_with(Vec::new());
     catalog.skipped.push(PidGap::member(
         7,

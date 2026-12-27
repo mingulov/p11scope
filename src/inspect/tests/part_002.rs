@@ -1,5 +1,8 @@
 #[test]
 fn pid_inspect_unchanged_executable_is_named() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let (json, text) = staged_diagnosis(&mut ImageStage::new(), |_| {}, |_| {});
     assert_eq!(json["application_status"], "observed");
     assert_eq!(json["application"]["path"], "/opt/alpha/python3");
@@ -106,6 +109,9 @@ fn pid_inspect_same_path_distinct_provider_inodes_remain_separate() {
 
 #[test]
 fn pid_inspect_final_mapping_failure_with_stable_exe_withholds_identity() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     for read_failure in [false, true] {
         let mut context = (

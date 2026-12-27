@@ -816,6 +816,9 @@ fn initialize_claim_covers_aliased_rows_by_row_outcomes() {
 /// and rows without completed calls carry no marker.
 #[test]
 fn live_view_marks_initialize_rows_with_outcome_and_potential() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use pkcs11_types::CkRv;
     let mut ok = report("C_Initialize", 2, 0, false);
     ok.rv_counts.insert(CkRv::OK.0, 2);

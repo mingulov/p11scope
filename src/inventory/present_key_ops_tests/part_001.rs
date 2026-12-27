@@ -333,6 +333,9 @@ fn dashboard_tallies(line: &str) -> Vec<(&str, u64, u64, u64)> {
 
 #[test]
 fn key_ops_line_unavailable_names_reason() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let presentation =
         key_ops_presentation(ObjectObservations::unavailable(7, "bootstrap_unavailable"));
     let snapshot = render_snapshot(&presentation);
@@ -446,6 +449,9 @@ fn key_ops_line_folded_without_rows_names_plain_counts() {
 
 #[test]
 fn key_ops_line_counts_not_attributed_beside_exact_rows() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     observations.status = ObsStatus::Partial;
     observations.reason = "authority_lost";
@@ -476,6 +482,9 @@ fn key_ops_line_counts_not_attributed_beside_exact_rows() {
 /// rows; the machine reason stays `authority_lost` (verbose only).
 #[test]
 fn key_ops_line_partial_authority_lost_with_rows_names_continuing_rows() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     for (label, mut observations) in [
         ("key row", {
             let mut observations = populated(9);
@@ -535,6 +544,9 @@ fn key_ops_line_partial_authority_lost_with_rows_names_continuing_rows() {
 /// unavailable section.
 #[test]
 fn key_ops_line_partial_authority_lost_without_rows_keeps_stopped() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     observations.status = ObsStatus::Partial;
     observations.reason = "authority_lost";
@@ -557,6 +569,9 @@ fn key_ops_line_partial_authority_lost_without_rows_keeps_stopped() {
 /// simply be unobserved).
 #[test]
 fn key_ops_line_names_unknown_type_not_established_while_observed() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     let mut row = key_row("sign", "key", 2, 0, 0, "operations");
     row.metadata_at_use = "unknown";
@@ -607,6 +622,9 @@ fn key_ops_verbose_names_truncated_creation_templates() {
 /// count); concise stays quiet.
 #[test]
 fn key_ops_verbose_names_unknown_row_mechanisms() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::key_operation_projection::UnknownMechCount;
     let mut observations = populated(9);
     let mut row = unknown_row("generate_key_pair", 2, 0, 0, "operations");
@@ -828,6 +846,9 @@ fn key_ops_line_manifest_path_refusal_names_check_remedy() {
 
 #[test]
 fn key_ops_line_requested_with_manifest_and_no_gap_stays_off() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     // Requested with a manifest but no start was recorded and no gap
     // exists (no start was refused): the conservative fallthrough is
     // "off", and only the manifest-less request names --manifest.

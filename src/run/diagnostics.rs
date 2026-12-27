@@ -68,6 +68,8 @@ mod tests {
     /// stays unwritten without diagnostics — routine quiet, not loss.
     #[test]
     fn default_cleanup_diagnostics_drop_the_instant_completed_line() {
+        // The level is shared by all tests: another one may have set it.
+        let _level = crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
         child();
         let output = command(
             "default_cleanup_diagnostics_drop_the_instant_completed_line",

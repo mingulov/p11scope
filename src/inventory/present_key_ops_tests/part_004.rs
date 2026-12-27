@@ -139,6 +139,9 @@ fn gaps_long_subject_truncates_line_to_100_chars() {
 /// `not attributed` / `type unknown` lines. No object identity anywhere.
 #[test]
 fn key_ops_line_spotlights_pqc_uses() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     let mut sign = key_row("sign", "key", 12, 0, 0, "operations");
     sign.metadata_at_use = "ml_dsa_65";
@@ -198,6 +201,9 @@ fn key_ops_line_spotlights_pqc_uses() {
 /// shows no spotlight at all.
 #[test]
 fn key_ops_line_without_pqc_rows_shows_no_spotlight() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     observations
         .key_operations
@@ -219,6 +225,9 @@ fn key_ops_line_without_pqc_rows_shows_no_spotlight() {
 /// segments, with the tallies' singular/plural nouns.
 #[test]
 fn key_ops_line_pqc_spotlight_verbose_adds_terminals() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     let mut sign = key_row("sign", "key", 12, 1, 0, "operations");
     sign.metadata_at_use = "ml_dsa_65";
@@ -284,6 +293,9 @@ fn pqc_display_label_covers_all_pqc_labels() {
 /// display bytes sort `1024` before `512` lexicographically.
 #[test]
 fn key_ops_line_pqc_spotlight_sorts_by_label() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     let mut wide = key_row("sign", "key", 4, 0, 0, "operations");
     wide.metadata_at_use = "ml_kem_1024";

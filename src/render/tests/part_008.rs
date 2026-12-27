@@ -125,6 +125,9 @@ fn concise_live_frame_keeps_tables_and_hint_without_evidence() {
 /// after that block instead of orphaned past the hint.
 #[test]
 fn concise_counter_frame_reads_counter_block_before_hint() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut fixture = crate::metrics::ConsumerFixture::new();
     let snapshot = fixture.fresh(CounterMode::Counts, 1, 5, None).unwrap();
     let mut ev = evidence();
@@ -456,6 +459,9 @@ fn scope_summary_with_unverified_carrying_calls_keeps_the_remedy() {
 /// Plural twin: two unattested providers read as "have", naming both.
 #[test]
 fn scope_summary_names_providers_without_manifests_plural() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut a = discovered_fixture();
     a.path = "/opt/a.so".into();
     a.sources = vec!["scan"];
@@ -497,6 +503,9 @@ fn scope_summary_for_pid_scope_omits_the_aggregate_note() {
 /// Wider scopes keep the aggregate note: counts are not per application.
 #[test]
 fn scope_summary_for_wider_scopes_keeps_the_aggregate_note() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut ev = evidence();
     ev.verdict();
     for scope in ["cgroup", "system", "selected"] {
@@ -515,6 +524,9 @@ fn scope_summary_for_wider_scopes_keeps_the_aggregate_note() {
 /// startup, and a narrower scope names the wider target to try.
 #[test]
 fn scope_summary_with_zero_calls_over_mapped_providers_suggests_startup_attach() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut ev = evidence();
     ev.discovery.modules = vec![discovered_fixture()];
     ev.verdict();
@@ -559,6 +571,9 @@ fn scope_summary_with_zero_calls_over_mapped_providers_suggests_startup_attach()
 /// calls through unattached tables were explicitly not counted.
 #[test]
 fn scope_summary_with_zero_calls_under_partial_coverage_withholds_the_startup_hint() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut ev = evidence();
     ev.discovery.modules = vec![discovered_fixture()];
     ev.discovery.modules_skipped.push(SkippedOut {

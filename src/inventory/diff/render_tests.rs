@@ -846,6 +846,8 @@ fn retained_input_descriptor_detects_alias_after_the_original_path_is_replaced()
 /// the per-record flood or raw limitation tokens.
 #[test]
 fn concise_diff_summarizes_counts_and_top_applications() {
+    // The level is shared by all tests: another one may have set it.
+    let _level = crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let before = document();
     let mut after = document();
     after["modules"][0]["paths"] = json!(["/changed/m0.so"]);

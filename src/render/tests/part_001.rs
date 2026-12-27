@@ -203,6 +203,9 @@ fn counter_timing_ignores_unavailable_fields_and_preserves_measured_zero() {
 }
 #[test]
 fn human_counter_percentiles_follow_capability_with_poisoned_buckets() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use p11scope_ebpf_common::bucket_of;
     for (mode, expected) in [
         (CounterMode::Counts, "-"),

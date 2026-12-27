@@ -158,6 +158,9 @@ fn key_ops_line_names_a_seal_that_no_provider_stayed_for() {
 
 #[test]
 fn key_ops_line_populated_counts_primary_once() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(3);
     observations.sessions.push(SessionRow {
         session: 7,
@@ -191,6 +194,9 @@ fn key_ops_line_populated_counts_primary_once() {
 
 #[test]
 fn key_ops_line_stale_shows_reason() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = ObjectObservations::unavailable(9, "bootstrap_unavailable");
     observations.status = ObsStatus::Stale;
     observations.reason = "publication_budget_exhausted";
@@ -209,6 +215,9 @@ fn key_ops_line_stale_shows_reason() {
 
 #[test]
 fn key_ops_line_lossless_large_values() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(5);
     observations.key_operations.push(key_row(
         "sign",
@@ -245,6 +254,9 @@ fn key_ops_line_lossless_large_values() {
 
 #[test]
 fn key_ops_line_matches_dashboard_tallies() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(11);
     observations.sessions.push(SessionRow {
         session: 7,

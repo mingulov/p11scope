@@ -195,6 +195,9 @@ fn a_complete_capture_is_complete_since_the_probes_attached() {
 /// The mechanism and session counts of two providers carry the sentence.
 #[test]
 fn mechanism_and_session_counts_of_two_providers_carry_the_sentence() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let ev = evidence();
     let rows = [provider_row(7, 49, 0, 0), provider_row(8, 49, 0, 0)];
     let mechanisms: BTreeMap<u64, crate::semantics::MechStat> =

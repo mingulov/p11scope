@@ -584,6 +584,9 @@ fn text_names_identities_states_and_totals() {
 /// full planner reason.
 #[test]
 fn text_folds_unpublished_closure_refusal_to_one_plain_line() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let reason = "a proxy closure array alone in the capture's first plan, or mapped during \
          the capture, attaches only its published tables, and none of its 67 lookalike \
          function tables is published yet, so calls through it are not counted \
@@ -623,6 +626,9 @@ fn text_folds_unpublished_closure_refusal_to_one_plain_line() {
 /// proxy name replaces the p11-kit one.
 #[test]
 fn text_folds_unpublished_closure_refusal_without_proxy_name() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let catalog = catalog_with(vec![object(
         "/opt/proxy.so",
         11,

@@ -413,6 +413,9 @@ fn key_ops_verbose_size_conflict_without_type_names_no_established_side() {
 /// each with its own row — never a merged never-established count.
 #[test]
 fn key_ops_line_splits_type_only_from_typeless_counts() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let mut observations = populated(9);
     let mut typed = key_row("sign", "key", 2, 0, 0, "operations");
     typed.object = 11;

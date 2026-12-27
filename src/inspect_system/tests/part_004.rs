@@ -574,6 +574,9 @@
 
     #[test]
     fn prefix_admitted_provider_reports_partial_state_with_counts() {
+        // The level is shared by all tests: another one may have set it.
+        let _level =
+            crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
         // A prefix-admitted object is partially covered, never
         // refused: JSON and text must agree on the partial state
         // and carry the attached-vs-needed counts.
@@ -818,6 +821,9 @@
 
     #[test]
     fn system_inspect_confirmed_maps_match_identity() {
+        // The level is shared by all tests: another one may have set it.
+        let _level =
+            crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
         let catalog = catalog_of(over_cap(&[]), HashMap::new(), false);
         let matched = catalog
             .processes

@@ -7,6 +7,9 @@
 /// groups everything fits.
 #[test]
 fn concise_cap_keeps_run_wide_and_terminal_progress_rows() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::discovery::scan::WORK_CEILING_REASON;
     let unfinished_facts = || {
         let file = std::fs::File::open("/bin/sh").unwrap();
@@ -143,6 +146,9 @@ fn concise_cap_keeps_run_wide_and_terminal_progress_rows() {
 /// cap in concise text and carries its count in JSON.
 #[test]
 fn concise_cap_keeps_the_resume_history_refusal() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     use crate::discovery::scan::WORK_CEILING_REASON;
     let (mut harness, _caller) = single_caller_harness("present-history-refusal", 1);
     for index in 0..19u32 {
@@ -207,6 +213,9 @@ fn concise_cap_keeps_the_resume_history_refusal() {
 /// group behind them folds into the remainder.
 #[test]
 fn concise_protected_tier_is_never_capped() {
+    // The level is shared by all tests: another one may have set it.
+    let _level =
+        crate::cli::VerbosityTestGuard::set(crate::cli::TextVerbosity::Concise);
     let (mut harness, _caller) = single_caller_harness("present-protected-tier", 1);
     for index in 0..22u32 {
         harness

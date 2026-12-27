@@ -3,7 +3,7 @@ use super::super::counter_collector::{
     ReadWindow,
 };
 use super::k0_fixtures::{
-    k0_clean, k0_stage, limits_consistent, limits_with_rvs, scripted_read_consistent,
+    BroadScene, k0_clean, k0_stage, limits_consistent, limits_with_rvs, scripted_read_consistent,
     scripted_read_with_rvs, stage_single_provider, window_of,
 };
 use super::*;
@@ -107,6 +107,83 @@ fn scripted_read(
 
 fn counts_for(plan: &AttachPlan, entered: u64, returned: u64) -> Vec<(u64, u64, u64)> {
     vec![(entered, returned, 0); plan.slots.len()]
+}
+
+/// The start most K0 window tests share: a four-slot toggle scene and
+/// one live name resolved on it.
+fn k0_selected(name: &str) -> (BroadScene, SelectionLedger, ResolvedSelection) {
+    let scene = stage_single_provider(test_pool(), 4);
+    let mut ledger = SelectionLedger::new();
+    let resolved =
+        k0_stage(&scene, name, &mut ledger).expect("live name resolves for the K0 window");
+    (scene, ledger, resolved)
+}
+
+/// A read with the same count on every slot and no return values.
+fn k0_counts(scene: &BroadScene, count: u64, window: Option<ReadWindow>) -> CounterRead {
+    scripted_read(
+        &scene.pool,
+        &scene.plan,
+        NonZeroU64::new(BROAD_GENERATION).unwrap(),
+        CounterMode::Counts,
+        &counts_for(&scene.plan, count, count),
+        window,
+    )
+}
+
+/// As `k0_counts`, with return-value totals that match the returns, so
+/// the torn-read guard stays quiet and the window can render.
+fn k0_paired_counts(scene: &BroadScene, count: u64, window: Option<ReadWindow>) -> CounterRead {
+    scripted_read_consistent(
+        &scene.pool,
+        &scene.plan,
+        NonZeroU64::new(BROAD_GENERATION).unwrap(),
+        CounterMode::Counts,
+        &counts_for(&scene.plan, count, count),
+        window,
+    )
+}
+
+/// Open the window on 100 calls a slot with a clean witness.
+fn k0_open(
+    scene: &BroadScene,
+    resolved: ResolvedSelection,
+    ledger: &mut SelectionLedger,
+) -> K0Window {
+    open_k0_window(
+        resolved,
+        limits_for(&scene.plan),
+        scene.pool.reserver(),
+        Ok(k0_counts(scene, 100, window_of(10, 20))),
+        k0_clean(),
+        ledger,
+    )
+    .expect("a healthy selection-time read opens the window")
+}
+
+fn k0_open_paired(
+    scene: &BroadScene,
+    resolved: ResolvedSelection,
+    ledger: &mut SelectionLedger,
+) -> K0Window {
+    open_k0_window(
+        resolved,
+        limits_consistent(&scene.plan),
+        scene.pool.reserver(),
+        Ok(k0_paired_counts(scene, 100, window_of(10, 20))),
+        k0_clean(),
+        ledger,
+    )
+    .expect("a healthy selection-time read opens the window")
+}
+
+/// The close read 10 calls a slot later.
+fn k0_after(scene: &BroadScene) -> CounterRead {
+    k0_counts(scene, 110, window_of(20, 30))
+}
+
+fn k0_after_paired(scene: &BroadScene) -> CounterRead {
+    k0_paired_counts(scene, 110, window_of(20, 30))
 }
 
 /// Two provider files in one shared pin store, each with the same

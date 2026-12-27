@@ -3,11 +3,7 @@
 fn k0_discovery_losses_unchanged_renders() {
     // Preservation: nonzero but unchanged losses render — the void
     // is growth inside the window, never an absolute count.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let before = scripted_read_consistent(
         &scene.pool,
@@ -27,14 +23,7 @@ fn k0_discovery_losses_unchanged_renders() {
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
-    let after = scripted_read_consistent(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 110, 110),
-        window_of(20, 30),
-    );
+    let after = k0_after_paired(&scene);
     close_k0_window_with_losses(
         window,
         &scene.plan,
@@ -101,11 +90,7 @@ fn k0_exit_only_truncation_growth_renders() {
     // truncation (a short `run` child that exited before its
     // provider load was processed), so the comparable losses are
     // unchanged and the detail renders.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let before = scripted_read_consistent(
         &scene.pool,
@@ -126,14 +111,7 @@ fn k0_exit_only_truncation_growth_renders() {
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
-    let after = scripted_read_consistent(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 110, 110),
-        window_of(20, 30),
-    );
+    let after = k0_after_paired(&scene);
     let after_facts = k0_facts(2, 2);
     assert!(
         after_facts.discovery_losses()[3] > before_facts.discovery_losses()[3],
@@ -167,11 +145,7 @@ fn k0_mixed_truncation_growth_voids_as_broad_stopping() {
     // The totals grew by an exit-ended truncation and a real one:
     // the comparable losses grew, so the window still voids as
     // `broad_stopping`.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let before = scripted_read(
         &scene.pool,
@@ -192,14 +166,7 @@ fn k0_mixed_truncation_growth_voids_as_broad_stopping() {
         &mut ledger,
     )
     .expect("a healthy selection-time read opens the window");
-    let after = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 110, 110),
-        window_of(20, 30),
-    );
+    let after = k0_after(&scene);
     let after_facts = k0_facts(3, 2);
     close_k0_window_with_losses(
         window,
@@ -229,11 +196,7 @@ fn k0_torn_return_value_window_refuses_as_broad_plan_topology() {
     // return adds exactly one return-value count, so the torn row
     // refuses as a topology mismatch instead of rendering rows
     // that disagree with themselves and the main report.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let limits = limits_with_rvs(&scene.plan, 4);
     let before = scripted_read_with_rvs(
@@ -298,11 +261,7 @@ fn k0_torn_unselected_row_refuses_as_broad_plan_topology() {
     // the same deltas. Only slot 0 tears here (entered/returned
     // 0 with `rv_counts {"0": 4}`); the selected slot 2 stays
     // consistent.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     assert_eq!(resolved.slot, 2);
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let limits = limits_with_rvs(&scene.plan, 4);
@@ -403,11 +362,7 @@ fn k0_consistent_return_value_window_renders() {
     // The guard fires only on torn reads: a window whose
     // `rv_counts` sums equal their `returned` deltas renders, with
     // the return-value counts carried into the detail row.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let limits = limits_with_rvs(&scene.plan, 4);
     let before = scripted_read_with_rvs(
@@ -473,40 +428,11 @@ fn k0_consistent_return_value_window_renders() {
 fn k0_truncation_and_retired_voids_as_broad_stopping() {
     // Precedence: truncation growth beats a retired slot —
     // contract step 1 wins over step 2, so the word pins the order.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
-    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-    let before = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 100, 100),
-        window_of(10, 20),
-    );
-    let window = open_k0_window_with_losses(
-        resolved,
-        limits_for(&scene.plan),
-        scene.pool.reserver(),
-        Ok(before),
-        k0_clean(),
-        [0, 0],
-        &mut ledger,
-    )
-    .expect("a healthy selection-time read opens the window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
+    let window = k0_open(&scene, resolved, &mut ledger);
     let mut retired = scene.plan.clone();
     retired.slots.retain(|slot| slot.index != 2);
-    let after = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 110, 110),
-        window_of(20, 30),
-    );
+    let after = k0_after(&scene);
     close_k0_window_with_losses(
         window,
         &retired,
@@ -531,30 +457,8 @@ fn k0_truncation_and_retired_voids_as_broad_stopping() {
 fn k0_ring_loss_and_failed_read_voids_as_caller_changed() {
     // Precedence: ring-loss growth beats a failed close read —
     // contract step 3 wins over step 4, so the word pins the order.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
-    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-    let before = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 100, 100),
-        window_of(10, 20),
-    );
-    let window = open_k0_window_with_losses(
-        resolved,
-        limits_for(&scene.plan),
-        scene.pool.reserver(),
-        Ok(before),
-        k0_clean(),
-        [0, 0],
-        &mut ledger,
-    )
-    .expect("a healthy selection-time read opens the window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
+    let window = k0_open(&scene, resolved, &mut ledger);
     close_k0_window_with_losses(
         window,
         &scene.plan,
@@ -590,38 +494,9 @@ fn k0_exec_before_selection_stamp_ignored() {
         ("inside", 15, true),
         ("after", 21, true),
     ] {
-        let pool = test_pool();
-        let scene = stage_single_provider(pool, 4);
-        let mut ledger = SelectionLedger::new();
-        let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-            .expect("live name resolves for the K0 window");
-        let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-        let before = scripted_read_consistent(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 100, 100),
-            window_of(10, 20),
-        );
-        let window = open_k0_window_with_losses(
-            resolved,
-            limits_consistent(&scene.plan),
-            scene.pool.reserver(),
-            Ok(before),
-            k0_clean(),
-            [0, 0],
-            &mut ledger,
-        )
-        .expect("a healthy selection-time read opens the window");
-        let after = scripted_read_consistent(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 110, 110),
-            window_of(20, 30),
-        );
+        let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
+        let window = k0_open_paired(&scene, resolved, &mut ledger);
+        let after = k0_after_paired(&scene);
         let exec = k0_facts_after(7, |tap| {
             tap.observe_record(&k0_exec_record(7, hook_ts));
         });
@@ -662,39 +537,10 @@ fn k0_tail_exec_before_selection_stamp_ignored() {
         ("inside", 15, true),
         ("after", 21, true),
     ] {
-        let pool = test_pool();
-        let scene = stage_single_provider(pool, 4);
-        let mut ledger = SelectionLedger::new();
-        let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-            .expect("live name resolves for the K0 window");
+        let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
         let pid = resolved.original.pid();
-        let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-        let before = scripted_read_consistent(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 100, 100),
-            window_of(10, 20),
-        );
-        let window = open_k0_window_with_losses(
-            resolved,
-            limits_consistent(&scene.plan),
-            scene.pool.reserver(),
-            Ok(before),
-            k0_clean(),
-            [0, 0],
-            &mut ledger,
-        )
-        .expect("a healthy selection-time read opens the window");
-        let after = scripted_read_consistent(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 110, 110),
-            window_of(20, 30),
-        );
+        let window = k0_open_paired(&scene, resolved, &mut ledger);
+        let after = k0_after_paired(&scene);
         let tail = vec![k0_exec_record(pid, hook_ts)];
         close_k0_window_with_tail_and_losses(
             window,
@@ -732,38 +578,10 @@ fn k0_tail_exit_then_exec_voids_as_changed() {
     // same PID execs. The exit ends cleanly (K0-4) but the later
     // exec still voids as caller-changed — any later record for
     // the PID after the exit voids.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let pid = resolved.original.pid();
-    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-    let before = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 100, 100),
-        window_of(10, 20),
-    );
-    let window = open_k0_window(
-        resolved,
-        limits_for(&scene.plan),
-        scene.pool.reserver(),
-        Ok(before),
-        k0_clean(),
-        &mut ledger,
-    )
-    .expect("a healthy selection-time read opens the window");
-    let after = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 110, 110),
-        window_of(20, 30),
-    );
+    let window = k0_open(&scene, resolved, &mut ledger);
+    let after = k0_after(&scene);
     let tail = vec![k0_exit_record(pid, 100), k0_exec_record(pid, 200)];
     close_k0_window_with_tail(
         window,
@@ -793,38 +611,10 @@ fn k0_tail_zero_ts_records_void_as_changed() {
     // zero-ts exec comes first and voids on its kind, so this twin
     // pins the exec arm; `k0_tail_lone_zero_ts_exit_voids_as_changed`
     // pins the zero-ts exit arm on its own.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     let pid = resolved.original.pid();
-    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-    let before = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 100, 100),
-        window_of(10, 20),
-    );
-    let window = open_k0_window(
-        resolved,
-        limits_for(&scene.plan),
-        scene.pool.reserver(),
-        Ok(before),
-        k0_clean(),
-        &mut ledger,
-    )
-    .expect("a healthy selection-time read opens the window");
-    let after = scripted_read(
-        &scene.pool,
-        &scene.plan,
-        generation,
-        CounterMode::Counts,
-        &counts_for(&scene.plan, 110, 110),
-        window_of(20, 30),
-    );
+    let window = k0_open(&scene, resolved, &mut ledger);
+    let after = k0_after(&scene);
     let tail = vec![k0_exec_record(pid, 0), k0_exit_record(pid, 0)];
     close_k0_window_with_tail(
         window,
@@ -854,38 +644,10 @@ fn k0_tail_lone_zero_ts_exit_voids_as_changed() {
     // it, carries the void. A stamped exit ends the window cleanly
     // (K0-4), so only the zero stamp separates the two.
     for (label, hook_ts, expect_void) in [("zero", 0, true), ("stamped", 25, false)] {
-        let pool = test_pool();
-        let scene = stage_single_provider(pool, 4);
-        let mut ledger = SelectionLedger::new();
-        let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-            .expect("live name resolves for the K0 window");
+        let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
         let pid = resolved.original.pid();
-        let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
-        let before = scripted_read_consistent(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 100, 100),
-            window_of(10, 20),
-        );
-        let window = open_k0_window(
-            resolved,
-            limits_consistent(&scene.plan),
-            scene.pool.reserver(),
-            Ok(before),
-            k0_clean(),
-            &mut ledger,
-        )
-        .expect("a healthy selection-time read opens the window");
-        let after = scripted_read_consistent(
-            &scene.pool,
-            &scene.plan,
-            generation,
-            CounterMode::Counts,
-            &counts_for(&scene.plan, 110, 110),
-            window_of(20, 30),
-        );
+        let window = k0_open_paired(&scene, resolved, &mut ledger);
+        let after = k0_after_paired(&scene);
         let tail = vec![k0_exit_record(pid, hook_ts)];
         close_k0_window_with_tail(
             window,

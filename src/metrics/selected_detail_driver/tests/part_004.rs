@@ -127,11 +127,7 @@ fn k0_detail_equals_broad_slot_delta_over_window() {
     // broad cells between the selection-time read and the close
     // read — (15, 12, 1) here — while other slots carry their own
     // (10, 10, 0). No refusal records on success.
-    let pool = test_pool();
-    let scene = stage_single_provider(pool, 4);
-    let mut ledger = SelectionLedger::new();
-    let resolved = k0_stage(&scene, "C_Toggle0002", &mut ledger)
-        .expect("live name resolves for the K0 window");
+    let (scene, mut ledger, resolved) = k0_selected("C_Toggle0002");
     assert_eq!(resolved.slot, 2);
     let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
     let before = scripted_read_consistent(

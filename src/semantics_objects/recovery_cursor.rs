@@ -12,7 +12,8 @@
 //! claim decision (and a decided verdict that awaits its unit), so one
 //! slice never needs more than one probe's worth of credit to progress.
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::semantics_objects::ordered::next_member_after;
+use std::collections::BTreeMap;
 
 use super::credit::Credit;
 use super::journal::leaves::{
@@ -377,7 +378,7 @@ fn preserve(
     credit: &mut Credit<'_>,
 ) -> bool {
     loop {
-        let Some(native) = next_member(&recovery.wiped_open, decided) else {
+        let Some(native) = next_member_after(&recovery.wiped_open, decided) else {
             recovery.phase = ScopedRecoveryPhase::PreserveTaint { after: None };
             return true;
         };
@@ -542,7 +543,7 @@ fn preserve_taint(
     credit: &mut Credit<'_>,
 ) -> bool {
     loop {
-        let Some(image) = next_member(&recovery.preserve_taint, after) else {
+        let Some(image) = next_member_after(&recovery.preserve_taint, after) else {
             recovery.phase = ScopedRecoveryPhase::PreserveDoom { after: None };
             return true;
         };
@@ -567,7 +568,7 @@ fn preserve_doom(
             recovery.phase = ScopedRecoveryPhase::PreserveDoom { after };
             return false;
         }
-        let Some(key) = next_member(&recovery.preserve_doomed, after) else {
+        let Some(key) = next_member_after(&recovery.preserve_doomed, after) else {
             recovery.phase = ScopedRecoveryPhase::OverflowDrain;
             return true;
         };
@@ -602,18 +603,6 @@ fn overflow_drain(
         ScopedRecoveryPhase::Fence { after: None }
     };
     true
-}
-
-/// The first member of an ordered cursor-owned set past `after` (cursor
-/// memory, not a journal leaf).
-fn next_member<T: Ord + Copy>(set: &BTreeSet<T>, after: Option<T>) -> Option<T> {
-    match after {
-        None => set.iter().next().copied(),
-        Some(last) => set
-            .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
-            .next()
-            .copied(),
-    }
 }
 
 /// Sorted unique insertion into the failure scope (prepaid at the key

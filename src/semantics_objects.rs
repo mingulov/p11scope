@@ -29,6 +29,7 @@
 
 mod credit;
 pub(crate) mod journal;
+mod ordered;
 mod recovery_cursor;
 mod state;
 

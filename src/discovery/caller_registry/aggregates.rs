@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry.rs
 
 use super::*;
+use crate::metrics::value_at_rank;
 
 /// Diagnostic settlement-latency histogram buckets: 1 ms linear
 /// buckets over [0, 10 s), plus overflow. The 1 ms resolution is the
@@ -113,16 +114,10 @@ impl SettlementLatencyHist {
             .saturating_add(denominator - 1)
             / denominator;
         let rank = rank.max(1);
-        let mut cumulative = 0u64;
-        for (ms, count) in self.buckets.iter().enumerate() {
-            cumulative = cumulative.saturating_add(*count);
-            if cumulative >= rank {
-                return Some(ms as u64);
-            }
-        }
-        // The rank falls in overflow: max_ms bounds it above, and
-        // the disclosed overflow count says the bound is loose.
-        Some(self.max_ms)
+        let millis = (0u64..).zip(self.buckets.iter().copied());
+        // A rank in overflow gets max_ms: it bounds it above, and the
+        // disclosed overflow count says the bound is loose.
+        value_at_rank(millis, rank, Some(self.max_ms))
     }
 
     pub(crate) fn summary(&self) -> SettlementLatencySummary {

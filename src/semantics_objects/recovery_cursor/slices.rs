@@ -94,7 +94,7 @@ pub(super) fn fence(
             recovery.phase = ScopedRecoveryPhase::Fence { after };
             return false;
         }
-        let Some(key) = next_member(&recovery.scope.domains, after) else {
+        let Some(key) = next_member_after(&recovery.scope.domains, after) else {
             recovery.phase = ScopedRecoveryPhase::WipeOpen { after: None };
             return true;
         };
@@ -153,7 +153,7 @@ pub(super) fn wipe_open(
     credit: &mut Credit<'_>,
 ) -> bool {
     loop {
-        let Some(native) = next_member(&recovery.wiped_open, after) else {
+        let Some(native) = next_member_after(&recovery.wiped_open, after) else {
             recovery.phase = ScopedRecoveryPhase::WipeRefused { read: 0, write: 0 };
             return true;
         };

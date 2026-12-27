@@ -33,6 +33,7 @@
 //!   ran publishes total `0` with `0` invocations (an exact empty sum, not a
 //!   missing sample).
 
+use crate::metrics::value_at_rank;
 use scopekit_procfs::stat::{parse_stat_cpu_ms, parse_statm_rss_kb};
 use scopekit_procfs::status::{parse_io_bytes, parse_status_hwm_kb};
 use std::collections::BTreeMap;
@@ -355,16 +356,13 @@ impl GapHistogram {
         // 1-based rank of the quantile, rounded up: the first sample whose
         // cumulative count reaches it decides the bucket.
         let rank = self.samples.saturating_mul(percent).div_ceil(100).max(1);
-        let mut cumulative = 0u64;
-        for (bucket, bound) in GAP_BUCKET_BOUNDS_MS.iter().enumerate() {
-            cumulative = cumulative.saturating_add(self.buckets[bucket]);
-            if cumulative >= rank {
-                return Some((*bound).min(self.max_ms));
-            }
-        }
-        // The quantile falls in the overflow bucket: above the bucketed
-        // range, reported missing (the exact maximum still publishes).
-        None
+        let bounds = GAP_BUCKET_BOUNDS_MS
+            .iter()
+            .zip(self.buckets)
+            .map(|(bound, count)| ((*bound).min(self.max_ms), count));
+        // A quantile in the overflow bucket is above the bucketed range:
+        // reported missing (the exact maximum still publishes).
+        value_at_rank(bounds, rank, None)
     }
 
     #[cfg(test)]

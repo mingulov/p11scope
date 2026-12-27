@@ -19,6 +19,7 @@ use super::{
 };
 use crate::semantics_objects::credit::Paid;
 use crate::semantics_objects::journal::StagingLedger;
+use crate::semantics_objects::ordered::next_after;
 use crate::semantics_objects::{
     CallKey, ObjectDomain, ObjectHandle, ObjectId, SessionHandle, SessionIncarnation,
 };
@@ -102,13 +103,7 @@ impl<'a> ModelLeaves<'a> {
     ) -> Option<(SessionIncarnation, ObjectHandle)> {
         self.charge(paid);
         let bindings = &self.state.domains[&retirement.domain].bindings;
-        let (key, binding) = match after {
-            None => bindings.iter().next(),
-            Some(last) => bindings
-                .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
-                .next(),
-        }
-        .map(|(key, binding)| (*key, *binding))?;
+        let (key, binding) = next_after(bindings, after).map(|(key, binding)| (key, *binding))?;
         if let Binding::View(id) = binding
             && self
                 .state
@@ -128,13 +123,7 @@ impl<'a> ModelLeaves<'a> {
     ) -> Option<(SessionHandle, SessionIncarnation)> {
         self.charge(paid);
         let live = &self.state.domains[&domain].live_sessions;
-        match after {
-            None => live.iter().next(),
-            Some(last) => live
-                .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
-                .next(),
-        }
-        .map(|(handle, session)| (*handle, *session))
+        next_after(live, after).map(|(handle, session)| (handle, *session))
     }
 
     /// Clear one remaining binding of a retiring session, or, when none
@@ -206,14 +195,7 @@ impl<'a> ModelLeaves<'a> {
     ) -> Option<PendingAfter> {
         self.charge(paid);
         let pending = &self.state.deferred_pending;
-        let key = match after.0 {
-            None => pending.keys().next(),
-            Some(last) => pending
-                .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
-                .next()
-                .map(|(key, _)| key),
-        }
-        .copied()?;
+        let (key, _) = next_after(pending, after.0)?;
         if retirement.ended.contains(&key.0) {
             let record = self
                 .state
@@ -240,14 +222,7 @@ impl<'a> ModelLeaves<'a> {
     ) -> Option<DetachedAfter> {
         self.charge(paid);
         let detached = &self.state.deferred_detached;
-        let key = match after.0 {
-            None => detached.keys().next(),
-            Some(last) => detached
-                .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
-                .next()
-                .map(|(key, _)| key),
-        }
-        .copied()?;
+        let (key, _) = next_after(detached, after.0)?;
         let record = self
             .state
             .deferred_detached
@@ -300,13 +275,7 @@ impl<'a> ModelLeaves<'a> {
         after: Option<CallKey>,
     ) -> Option<(CallKey, super::CallToken)> {
         let keys = &self.state.domains[&domain].keys;
-        match after {
-            None => keys.iter().next(),
-            Some(last) => keys
-                .range((std::ops::Bound::Excluded(last), std::ops::Bound::Unbounded))
-                .next(),
-        }
-        .map(|(key, token)| (*key, *token))
+        next_after(keys, after).map(|(key, token)| (key, *token))
     }
 
     /// Fence the domain's call after `after` (one unit).

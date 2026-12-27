@@ -858,15 +858,30 @@ pub fn percentile_ns(buckets: &[u64; LATENCY_BUCKETS], q: f64) -> Option<u64> {
         return None;
     }
     let target = ((total as f64) * q).ceil() as u64;
+    // Bucket i holds [2^(i-1), 2^i); bucket 0 holds exactly 0.
+    let lower_bounds = buckets
+        .iter()
+        .enumerate()
+        .map(|(i, count)| (if i == 0 { 0 } else { 1u64 << (i - 1) }, *count));
+    value_at_rank(lower_bounds, target, None)
+}
+
+/// The value of the bucket that holds the `rank`th observation (from 1),
+/// for `(value, count)` buckets in rising order. `above` is the answer when
+/// the buckets hold fewer than `rank`: `None` says the quantile is unknown.
+pub(crate) fn value_at_rank(
+    buckets: impl IntoIterator<Item = (u64, u64)>,
+    rank: u64,
+    above: Option<u64>,
+) -> Option<u64> {
     let mut seen = 0u64;
-    for (i, count) in buckets.iter().enumerate() {
-        seen = seen.saturating_add(*count);
-        if seen >= target {
-            // Bucket i holds [2^(i-1), 2^i); bucket 0 holds exactly 0.
-            return Some(if i == 0 { 0 } else { 1u64 << (i - 1) });
+    for (value, count) in buckets {
+        seen = seen.saturating_add(count);
+        if seen >= rank {
+            return Some(value);
         }
     }
-    None
+    above
 }
 
 #[cfg(test)]

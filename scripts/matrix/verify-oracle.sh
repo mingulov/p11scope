@@ -887,7 +887,8 @@ oracle_body() {
 }
 
 if [ -n "${P11SCOPE_ORACLE_SOURCE_ONLY-}" ]; then
-    return 0
+    # bash refuses `return` in a script that is run, not sourced.
+    return 0 2>/dev/null || exit 0
 fi
 
 receipt_receipt_run "$@"

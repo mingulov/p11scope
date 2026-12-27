@@ -2736,9 +2736,9 @@ Differences and unknown evidence exit 0; input, schema or output failures
 exit 1; usage errors exit 2. A broken stdout pipe exits 0 after any requested
 file succeeds. Another stdout error can exit 1 after that file was published.
 Malformed inputs and exceeded limits fail without a partial successful parse.
-Per input, limits are 64 MiB actually read, 250,000 combined caller/module/
+Per input, limits are 128 MiB actually read, 250,000 combined caller/module/
 edge/gap rows, 16,384 decoded UTF-8 bytes per string or key, nesting depth 64,
-and 2,000,000 JSON values plus object keys. All apply together. Legacy
+and 8,000,000 JSON values plus object keys. All apply together. Legacy
 additive omissions retain unknown states; unknown additive data is bounded
 and ignored rather than copied through. Unknown clock units retain raw values.
 See the [diff schema](schema/inventory-diff-v1.md) for exact fields,
@@ -2795,9 +2795,9 @@ Unknown evidence exits 0; input, schema or output failures exit 1;
 usage errors exit 2. A broken stdout pipe exits 0 after any requested
 file succeeds. Another stdout error can exit 1 after that file was
 published. Malformed inputs and exceeded limits fail without a partial
-successful parse. Input limits are exactly the diff reader's: 64 MiB
+successful parse. Input limits are exactly the diff reader's: 128 MiB
 actually read, 250,000 combined rows, 16,384 decoded UTF-8 bytes per
-string or key, nesting depth 64, and 2,000,000 JSON values plus object
+string or key, nesting depth 64, and 8,000,000 JSON values plus object
 keys. All apply together. Unknown additive data is bounded and
 ignored rather than copied through.
 

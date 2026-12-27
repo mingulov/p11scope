@@ -32,11 +32,11 @@ coverage, or inactivity. Clock/start-time units retain their original values.
 
 | Resource | Maximum per input |
 | --- | ---: |
-| Bytes actually read | 64 MiB (67,108,864) |
+| Bytes actually read | 128 MiB (134,217,728) |
 | Rows of all arrays together, nested ones included | 250,000 |
 | Decoded UTF-8 bytes per string or object key | 16,384 |
 | JSON nesting depth | 64 |
-| JSON values plus object keys | 2,000,000 |
+| JSON values plus object keys | 8,000,000 |
 
 Every limit applies; a document below the row limit may exceed the node or
 byte limit. Inputs must be regular files; symlinks to regular files are

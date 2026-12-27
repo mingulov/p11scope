@@ -302,11 +302,11 @@ fn scoped_help_is_offline_and_publishes_input_bounds() {
             "BEFORE",
             "AFTER",
             "--json",
-            "64 MiB",
+            "128 MiB",
             "250,000",
             "16,384",
             "64",
-            "2,000,000",
+            "8,000,000",
         ] {
             assert!(text.contains(expected), "missing {expected:?}: {text}");
         }

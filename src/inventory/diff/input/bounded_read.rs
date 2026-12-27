@@ -5,12 +5,13 @@
 use super::*;
 
 /// Default per-input bounds, also published in the diff help text: the
-/// help line is built from these constants, never a hard-coded copy.
-pub(crate) const DEFAULT_INPUT_BYTES: usize = 67_108_864;
+/// help line is built from these constants, never a hard-coded copy. They
+/// hold a report as full as `inventory` keeps by default.
+pub(crate) const DEFAULT_INPUT_BYTES: usize = 134_217_728;
 pub(crate) const DEFAULT_INPUT_ROWS: usize = 250_000;
 pub(crate) const DEFAULT_INPUT_STRING_BYTES: usize = 16_384;
 pub(crate) const DEFAULT_INPUT_DEPTH: usize = 64;
-pub(crate) const DEFAULT_INPUT_NODES: usize = 2_000_000;
+pub(crate) const DEFAULT_INPUT_NODES: usize = 8_000_000;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InputLimits {

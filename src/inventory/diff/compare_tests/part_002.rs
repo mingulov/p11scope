@@ -125,7 +125,6 @@ fn reader_admitted_5000_callers_5000_modules_25000_edges_is_useful() {
     let v = matrix_document(5000, 5000, 5);
     let raw = serde_json::to_vec(&v).unwrap();
     drop(v);
-    assert!(raw.len() < 67_108_864);
     let before = input::parse_snapshot(&raw).unwrap();
     drop(raw);
     let mut after = before.clone();
@@ -149,14 +148,30 @@ fn reader_admitted_5000_callers_5000_modules_25000_edges_is_useful() {
     assert_eq!(report.module_path_changes.len(), 2);
 }
 
+/// `inventory` writes its report indented, up to its own default limits. The
+/// comparison must read what it wrote, also with key details everywhere.
 #[test]
-fn exact_70000_row_json_exceeds_current_node_bound() {
-    let v = matrix_document(10000, 10000, 5);
-    let raw = serde_json::to_vec(&v).unwrap();
+fn a_report_as_full_as_inventory_keeps_by_default_is_read() {
+    use crate::discovery::caller_registry::{
+        DEFAULT_MAX_CALLERS, DEFAULT_MAX_EDGES, DEFAULT_MAX_MODULES,
+    };
+    let fanout = DEFAULT_MAX_EDGES / DEFAULT_MAX_CALLERS;
+    let mut v = matrix_document(DEFAULT_MAX_CALLERS, DEFAULT_MAX_MODULES, fanout);
+    let detailed: Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/cbom/inventory-with-crypto.json"
+    ))
+    .unwrap();
+    let mut detailed = detailed["edges"].as_array().unwrap().iter().cycle();
+    for edge in v["edges"].as_array_mut().unwrap() {
+        let mut full = detailed.next().unwrap().clone();
+        full["caller"] = edge["caller"].take();
+        full["module"] = edge["module"].take();
+        *edge = full;
+    }
+    let raw = serde_json::to_vec_pretty(&v).unwrap();
     drop(v);
-    assert!(raw.len() < 67_108_864);
-    let error = input::parse_snapshot(&raw).unwrap_err().to_string();
-    assert!(error.contains("node limit"), "{error}");
+    let report = input::parse_snapshot(&raw).unwrap();
+    assert_eq!(report.edges.len(), DEFAULT_MAX_EDGES);
 }
 
 /// Stops serialization before a regressed inline model could emit gigabytes.
@@ -271,7 +286,7 @@ fn admitted_shared_payload_fanout_serializes_once_per_side() {
         let v = shared_document(fanout);
         let raw = serde_json::to_vec(&v).unwrap();
         drop(v);
-        assert!(raw.len() < 67_108_864);
+        assert!(raw.len() < input::DEFAULT_INPUT_BYTES);
         let before = input::parse_snapshot(&raw).unwrap();
         drop(raw);
         assert_eq!(

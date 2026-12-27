@@ -398,6 +398,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `profile`, `trace`, `run` and `inventory` no longer write a file named after
   a flag: an output path beginning with a dash is refused, `-` alone keeps its
   meaning, and `./--quiet` still works.
+- `inventory diff` and `inventory cbom` refused large reports that `inventory`
+  itself had written, with key details from about 10,000 connections on
+  ("inventory node limit exceeded"). They now read up to 8,000,000 values and
+  128 MiB (0.8.2: 2,000,000 and 64 MiB).
 - `inventory diff` counts the same rows as `inventory cbom` against the limit
   of 250,000 rows, so both accept or refuse the same file.
 - `inspect --system` no longer prints the JSON sentence about manifest

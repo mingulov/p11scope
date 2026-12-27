@@ -279,26 +279,26 @@ impl CallerRegistry {
     /// upgrade, reseed allows calls before the birth: the closed
     /// segment's loss stays counted, and the fresh receipt (same
     /// incarnation, strictly newer cut, at/above the recorded fence)
-    /// starts a new Joint segment. Twin: [`Self::joint_doomed_awaiting`]
-    /// shares these key-level gates; change both together.
+    /// starts a new Joint segment.
     pub(super) fn joint_reseed_eligible(&self, key: &InstanceKey) -> bool {
-        let Some(id) = self.instance_state.by_key.get(key).copied() else {
-            return false;
-        };
-        let Some(record) = self.instance_state.records.get(&id) else {
-            return false;
-        };
+        self.joint_reseedable(key)
+            .is_some_and(|semantics| semantics.feed.reseed_eligible())
+    }
+
+    /// The key-level gates of a reseed: the semantics of a bound record that
+    /// may be proved again, unretired, unexhausted, with no blocking negative.
+    fn joint_reseedable(&self, key: &InstanceKey) -> Option<&InstanceSemanticRecord> {
+        let id = self.instance_state.by_key.get(key).copied()?;
+        let record = self.instance_state.records.get(&id)?;
         if !record.may_be_proved_again() {
-            return false;
+            return None;
         }
         if self.retired.contains(record.caller) {
-            return false;
+            return None;
         }
-        let Some(semantics) = self.instance_state.semantics.get(&id) else {
-            return false;
-        };
+        let semantics = self.instance_state.semantics.get(&id)?;
         if semantics.authority_exhausted {
-            return false;
+            return None;
         }
         for negative in self.negatives_matching(
             key.domain,
@@ -308,16 +308,15 @@ impl CallerRegistry {
             Some(semantics.module),
         ) {
             if negative.authority_exhausted || negative.retirement.is_some() {
-                return false;
+                return None;
             }
         }
-        semantics.feed.reseed_eligible()
+        Some(semantics)
     }
 
     /// Whether this key's feed awaits a mint although its staging never
-    /// drained: the same key-level gates as [`Self::joint_reseed_eligible`]
-    /// (Observed, unretired, unexhausted, negatives clear) with the
-    /// feed's doomed-awaiting arm instead of drained staging. Seals
+    /// drained: the key-level gates of [`Self::joint_reseed_eligible`] with
+    /// the feed's doomed-awaiting arm instead of drained staging. Seals
     /// never cover a receiptless feed, so a fallback-doomed feed's
     /// backlog cannot drain by sealing; without this arm the reserve
     /// bypass, the drain reseed and the reseed-acceptance probe all
@@ -325,36 +324,8 @@ impl CallerRegistry {
     /// The reseed that follows disposes the backlog first, counted
     /// under the segment's reason.
     pub(super) fn joint_doomed_awaiting(&self, key: &InstanceKey) -> bool {
-        let Some(id) = self.instance_state.by_key.get(key).copied() else {
-            return false;
-        };
-        let Some(record) = self.instance_state.records.get(&id) else {
-            return false;
-        };
-        if !record.may_be_proved_again() {
-            return false;
-        }
-        if self.retired.contains(record.caller) {
-            return false;
-        }
-        let Some(semantics) = self.instance_state.semantics.get(&id) else {
-            return false;
-        };
-        if semantics.authority_exhausted {
-            return false;
-        }
-        for negative in self.negatives_matching(
-            key.domain,
-            key.image.task_cookie,
-            key.image.exec_id,
-            Some(key.router.get()),
-            Some(semantics.module),
-        ) {
-            if negative.authority_exhausted || negative.retirement.is_some() {
-                return false;
-            }
-        }
-        semantics.feed.reseed_doomed_awaiting()
+        self.joint_reseedable(key)
+            .is_some_and(|semantics| semantics.feed.reseed_doomed_awaiting())
     }
 
     /// Whether this pass's pending grant for the admitted key would

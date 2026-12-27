@@ -697,34 +697,7 @@ impl Engine {
         let Some(initial) = self.owned_run.initial_exec_of(view) else {
             return false;
         };
-        initial.revalidated
-            && self.publish.counters().ring_loss == 0
-            && self.intake.is_lossless()
-            && self
-                .view_table
-                .view(view)
-                .is_some_and(|retained| retained.still_the_same())
-            && self
-                .loader_registry
-                .context(initial.context)
-                .is_some_and(|context| {
-                    // Loader-scoped pin condition: the ack relies on the
-                    // prearm loader's identity, not on capture-wide pin
-                    // stability (the capture-pristine counters above stay
-                    // capture-wide by design). A loader no longer in the
-                    // set keeps the old vacuous pass (custody was ended
-                    // by a proven retirement elsewhere).
-                    context.spec.view == view
-                        && context.spec.mapping.is_none()
-                        && context.was_attached
-                        && !self.loader_registry.is_tombstoned(initial.context)
-                        && (self.publish.pinned().summary(context.spec.loader).is_none()
-                            || self
-                                .publish
-                                .pinned()
-                                .check_object_unchanged(context.spec.loader)
-                                .unwrap_or(false))
-                })
+        self.initial_exec_acknowledges(view, initial)
     }
 
     pub(super) fn acknowledge_owned_initial_exec(&mut self, view: ProcessViewId) -> bool {
@@ -734,6 +707,12 @@ impl Engine {
         // Consume even a refused acknowledgment. A later identity recheck
         // cannot turn a later EXEC into the original barrier handoff.
         self.owned_run.doubt_initial_exec();
+        self.initial_exec_acknowledges(view, initial)
+    }
+
+    /// The conditions under which the prearm of `initial` stands for an EXEC
+    /// of `view`: one list for the preview and for the dispatch.
+    fn initial_exec_acknowledges(&self, view: ProcessViewId, initial: OwnedInitialExec) -> bool {
         initial.revalidated
             && self.publish.counters().ring_loss == 0
             && self.intake.is_lossless()

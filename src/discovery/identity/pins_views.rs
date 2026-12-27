@@ -335,42 +335,7 @@ impl PinnedObjects {
                 .extend(claim_ids.iter().filter(|id| self.by_id.contains_key(id)));
         }
 
-        let retained_raws: BTreeSet<_> = self
-            .raw_ownership
-            .values()
-            .flatten()
-            .cloned()
-            .chain(
-                self.raw_to_id
-                    .keys()
-                    .filter(|raw| raw.mount_namespace.is_none())
-                    .cloned(),
-            )
-            .collect();
-        self.raw_to_id
-            .retain(|raw, id| retained_raws.contains(raw) || preserved_present.contains(id));
-        let retained_ids: BTreeSet<_> = self.raw_to_id.values().copied().collect();
-        let dropped: BTreeSet<_> = self
-            .by_id
-            .keys()
-            .copied()
-            .filter(|id| !retained_ids.contains(id) && !preserved_present.contains(id))
-            .collect();
-        self.by_id
-            .retain(|id, _| retained_ids.contains(id) || preserved_present.contains(id));
-        // Dropping entries must not strand their claimants: scrub ownership
-        // claims and owned raws for the dropped ids, mirroring remove_view.
-        // A no-op whenever raw ownership is complete, as production scans
-        // always attach it at pin time.
-        if !dropped.is_empty() {
-            self.scrub_proven_targets(dropped.iter().copied());
-            for claims in self.ownership.values_mut() {
-                claims.remove(&dropped);
-            }
-            for raws in self.raw_ownership.values_mut() {
-                raws.retain(|raw| self.raw_to_id.contains_key(raw));
-            }
-        }
+        self.purge_unretained(&preserved_present);
         self.debug_assert_claims_imply_fresh_custody();
         skipped
     }
@@ -482,6 +447,14 @@ impl PinnedObjects {
             .collect();
         // Carried coverage (resolvable, claimless) survives every purge.
         let preserved_present: BTreeSet<_> = preserved_present.union(&carried).copied().collect();
+        self.purge_unretained(&preserved_present);
+    }
+
+    /// Reclaims the pins that nothing owns any more: a raw stays while some
+    /// view owns it or it has no mount namespace (manifest and pre-arm
+    /// aliases), and an id stays while such a raw names it or it is in
+    /// `preserved_present`.
+    fn purge_unretained(&mut self, preserved_present: &BTreeSet<PinnedObjectId>) {
         let retained_raws: BTreeSet<_> = self
             .raw_ownership
             .values()
@@ -507,6 +480,8 @@ impl PinnedObjects {
             .retain(|id, _| retained_ids.contains(id) || preserved_present.contains(id));
         // Dropping entries must not strand their claimants: scrub ownership
         // claims and owned raws for the dropped ids, mirroring remove_view.
+        // A no-op whenever raw ownership is complete, as production scans
+        // always attach it at pin time.
         if !dropped.is_empty() {
             self.scrub_proven_targets(dropped.iter().copied());
             for claims in self.ownership.values_mut() {

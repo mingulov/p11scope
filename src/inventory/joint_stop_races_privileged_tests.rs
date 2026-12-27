@@ -7,12 +7,10 @@
 //! stop is unreachable (collected ticks resolve waiters same tick), so
 //! the matrix stands as linked stop coverage; the last-waiter invariant
 //! is carried by the machine twins named on the test cell.
-//! The held-call fixture below
-//! is duplicated from `privileged_tests.rs` (same revision): that file is
-//! owned by another lane and its helpers are private, so this cell carries
-//! its own copies (each provenance-noted); crate-visible production APIs
-//! are shared, never copied.
+//! The held-call fixture below is a copy of the one in `privileged_tests.rs`;
+//! the lane and coordinator helpers are shared (`joint_live_fixture.rs`).
 
+use super::joint_live_fixture::*;
 use super::*;
 include!("joint_stop_races_privileged_tests/part_001.rs");
 include!("joint_stop_races_privileged_tests/part_002.rs");

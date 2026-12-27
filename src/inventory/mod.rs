@@ -389,6 +389,9 @@ pub(crate) fn render_text_with_verbosity<Source: ProcessSource>(
 mod privileged_tests;
 
 #[cfg(test)]
+mod joint_live_fixture;
+
+#[cfg(test)]
 mod joint_stop_races_privileged_tests;
 
 #[cfg(test)]

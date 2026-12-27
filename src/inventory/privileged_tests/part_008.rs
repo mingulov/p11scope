@@ -1,4 +1,3 @@
-
 /// Live discovery fault with coverage consequence: a malformed staged
 /// record faults the live pump with `Unavailable` on a running
 /// capture, without latching the machine; the next audited batch
@@ -163,11 +162,11 @@ fn privileged_key_operations_linked_fault_fails_coverage_without_latching() -> R
     // the fallback stop reason names Unavailable.
     let service_calls_before = lane.joint_service_calls_for_test();
     let mut driver = ClassicDriver::new(DriverSetup {
-scope: InventoryRunScope::System,
-scan_seal: ScanSeal::new(Scope::System, false, super::ScanSealSettle::default()),
-lane: Some(lane),
-..DriverSetup::for_test(&mut coordinator)
-});
+        scope: InventoryRunScope::System,
+        scan_seal: ScanSeal::new(Scope::System, false, super::ScanSealSettle::default()),
+        lane: Some(lane),
+        ..DriverSetup::for_test(&mut coordinator)
+    });
     driver.on_tick();
     let lane = driver.seat().lane().expect("lane stays seated");
     ensure!(
@@ -180,7 +179,8 @@ lane: Some(lane),
         lane.joint_disposition_reason()
     );
     ensure!(
-        driver.seat().tick_refusal() == Some(crate::inventory_semantics::SemanticRefusal::Unavailable),
+        driver.seat().tick_refusal()
+            == Some(crate::inventory_semantics::SemanticRefusal::Unavailable),
         "the fallback stop reason names Unavailable: {:?}",
         driver.seat().tick_refusal()
     );
@@ -747,35 +747,4 @@ fn privileged_key_sizes_journal_seals_with_length_pair() -> Result<()> {
             Ok(())
         }
     }
-}
-
-/// One JOINT_R16 drive-state line: the lane gates plus the machine's
-/// retained phase/demand, before every driven step (and after a
-/// refusal, where the retained phase names the exact failing step).
-fn joint_drive_line(
-    lane: &crate::inventory_semantics::AttestedSemanticLane,
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    tag: &str,
-    step: &str,
-) {
-    let (live, gated, finished, ticks, phase, demand, work, base, staging) =
-        lane.joint_drive_state_for_test();
-    let work = work.map_or_else(
-        || "-".to_string(),
-        |(attempted, pending)| format!("{attempted}/{pending}"),
-    );
-    let staging = staging.map_or_else(|| "-".to_string(), |detail| detail.to_string());
-    let stuck = lane.joint_stuck_diagnostic_for_test();
-    let stuck = stuck.as_deref().unwrap_or("-");
-    let trip = lane.joint_guard_trip_for_test().unwrap_or("-");
-    eprintln!(
-        "JOINT_R16 {tag} step={step} live={} gated={} finished={} ticks={ticks} \
-         phase={phase} demand={demand} work={work} base={base} staging={staging} \
-         revision={} feeds={} stuck={stuck} trip={trip}",
-        u8::from(live),
-        u8::from(gated),
-        u8::from(finished),
-        coordinator.registry().published_revision(),
-        coordinator.registry().joint_feeds(),
-    );
 }

@@ -1,4 +1,3 @@
-
 /// R1.4 live-machine joint-finish cell: a real semantic lane over a
 /// SoftHSM2 ledger target drives the T14 finish driver from begin
 /// to Published to WoundDown. The begin returning Ok (M1) and the
@@ -74,12 +73,16 @@ fn privileged_joint_driver_live_finish_begin_poll_wound_down_lp64() -> Result<()
         std::thread::sleep(Duration::from_millis(250));
     }
     let mut driver = ClassicDriver::new(DriverSetup {
-inventory_scope: Some(InventoryScope::Pid(target.pid())),
-scope: InventoryRunScope::Pid(target.pid()),
-scan_seal: ScanSeal::new(Scope::Pid(target.pid()), false, super::ScanSealSettle::default()),
-lane: Some(lane),
-..DriverSetup::for_test(&mut coordinator)
-});
+        inventory_scope: Some(InventoryScope::Pid(target.pid())),
+        scope: InventoryRunScope::Pid(target.pid()),
+        scan_seal: ScanSeal::new(
+            Scope::Pid(target.pid()),
+            false,
+            super::ScanSealSettle::default(),
+        ),
+        lane: Some(lane),
+        ..DriverSetup::for_test(&mut coordinator)
+    });
     driver.begin_final_joint_finish();
     ensure!(
         driver.seat().finish() == JointFinishDriver::Polling,
@@ -370,114 +373,6 @@ const JOINT_SOFT_FUNCTIONS: &[&str] = &[
     "C_GenerateKey",
 ];
 
-/// A Joint manifest for any owned provider: the live joint-finish cell's
-/// recipe (file identity + mapping key + ELF offsets for the named
-/// functions), parameterized by provider. That cell's helper is untouched.
-fn provider_joint_manifest(
-    dir: &Path,
-    provider: &Path,
-    functions: &[&str],
-    file_name: &str,
-) -> Result<PathBuf> {
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
-    use scopekit_heldfile::open_object;
-    use p11scope_manifest::manifest::*;
-    ensure!(
-        provider.exists(),
-        "provider {} is missing",
-        provider.display()
-    );
-    let file = open_object(provider).map_err(anyhow::Error::msg)?;
-    let inspected = inspect_file(&file).map_err(anyhow::Error::msg)?;
-    let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
-    let elf = std::fs::File::open(provider)?;
-    let snapshot = scopekit_elf::ElfSnapshot::read(&elf).map_err(anyhow::Error::msg)?;
-    let mut offsets = Vec::new();
-    for name in functions {
-        let fact = snapshot
-            .defined_symbol(name)
-            .map_err(anyhow::Error::msg)?
-            .with_context(|| format!("{} exports no {name}", provider.display()))?;
-        offsets.push(fact.file_offset);
-    }
-    let functions = match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
-        version: cryptoki_sys::CK_VERSION {
-            major: 2,
-            minor: 40,
-        },
-    }) {
-        pkcs11_module::TableSet::Walk(spans) => spans
-            .iter()
-            .flat_map(|span| span.fields())
-            .map(|field| {
-                let resolution = functions
-                    .iter()
-                    .position(|name| *name == field.name)
-                    .map_or(Resolution::NullPointer, |at| Resolution::Resolved {
-                        object: 0,
-                        file_offset: offsets[at],
-                    });
-                FunctionRecord {
-                    name: field.name.into(),
-                    resolution,
-                }
-            })
-            .collect(),
-        _ => anyhow::bail!("2.40 is a full standard table"),
-    };
-    let path = provider.to_str().context("provider path")?.to_string();
-    let manifest = Manifest {
-        schema: SCHEMA.into(),
-        module_path: path.clone(),
-        objects: vec![ObjectRecord {
-            id: 0,
-            path: path.clone(),
-            identity: inspected.identity.clone(),
-        }],
-        provenance_objects: vec![ProvenanceObject {
-            path,
-            device_major: mapping.device_major,
-            device_minor: mapping.device_minor,
-            inode: mapping.inode,
-            identity: inspected.identity,
-        }],
-        interface_list: Acquisition::Absent,
-        surfaces: vec![SurfaceRecord {
-            source: SurfaceSource::LegacyFunctionList,
-            acquisition: Acquisition::Ok,
-            version: Some(Version {
-                major: 2,
-                minor: 40,
-            }),
-            walk: WalkOutcome::Full,
-            functions,
-        }],
-        vendor_interfaces: Vec::new(),
-        alias_groups: Vec::new(),
-        selection_evidence: Default::default(),
-        getters: Vec::new(),
-    };
-    ensure!(
-        crate::manifest_input::validate_structure(&manifest).is_empty(),
-        "the {} manifest is well-formed",
-        provider.display()
-    );
-    let manifest_path = dir.join(file_name);
-    std::fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
-    Ok(manifest_path)
-}
-
-fn system_joint_coordinator(modules: &[PathBuf]) -> Result<InventoryCoordinator<OsProcessSource>> {
-    InventoryCoordinator::new(
-        Scope::System,
-        HookRegistry::builtin(),
-        modules.to_vec(),
-        vec![],
-        OsProcessSource,
-        RegistryLimits::default_limits(),
-    )
-}
-
 /// Native discovery passes until `done` says stop (adapter records and
 /// mapped edges for the owned processes, the Joint machine's binding
 /// input). The native lane stops afterwards; its records persist in the
@@ -527,69 +422,12 @@ fn drive_until_mapped(
     Ok(())
 }
 
-fn caller_of(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    pid: u32,
-) -> Result<crate::discovery::caller_registry::CallerId> {
-    coordinator
-        .adapter()
-        .live_id(pid)
-        .with_context(|| format!("pid {pid} was never admitted"))
-}
-
-fn module_of(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    substr: &str,
-) -> Result<crate::discovery::caller_registry::ModuleId> {
-    coordinator
-        .registry()
-        .modules()
-        .find(|module| module.paths.iter().any(|path| path.contains(substr)))
-        .map(|module| module.id)
-        .with_context(|| format!("no module matching {substr:?}"))
-}
-
-fn has_mapped_edge(coordinator: &InventoryCoordinator<OsProcessSource>, pid: u32) -> bool {
-    let Some(id) = coordinator.adapter().live_id(pid) else {
-        return false;
-    };
-    coordinator
-        .registry()
-        .edges_of(id)
-        .any(|edge| edge.mapping == crate::discovery::caller_registry::MappingState::Mapped)
-}
-
-/// Start the production semantic lane over the manifests and initialize
-/// its Joint machine, before any lane tick (initialization refuses once
-/// ticks or stashed refresh exist).
+/// The S1 lane: no journal request.
 fn start_joint_lane(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     manifests: Vec<PathBuf>,
 ) -> Result<crate::inventory_semantics::AttestedSemanticLane> {
-    coordinator.set_semantic_manifests(manifests);
-    let attach_subset = coordinator
-        .prepare_semantic_subset()
-        .subset
-        .context("the attach subset prepares")?;
-    let convert_subset = coordinator
-        .prepare_semantic_subset()
-        .subset
-        .context("the conversion subset prepares")?;
-    let scope = Scope::System;
-    let mut lane = crate::inventory_semantics::AttestedSemanticLane::start_live(
-        attach_subset,
-        convert_subset,
-        &scope,
-        crate::attach::BackendSelection::Auto,
-        None,
-    )
-    .map_err(|refusal| anyhow::anyhow!("live lane attaches: {refusal}"))?;
-    ensure!(lane.is_live(), "the lane owns its live session");
-    lane.initialize_joint(coordinator)
-        .map_err(|refusal| anyhow::anyhow!("the joint machine initializes: {refusal}"))?;
-    ensure!(lane.has_joint_machine(), "the machine initializes live");
-    joint_drive_line(&lane, coordinator, "r16-lane", "started");
-    Ok(lane)
+    start_live_joint_lane(coordinator, manifests, None)
 }
 
 /// Flag-on variant of [`start_joint_lane`]: the lane starts with a

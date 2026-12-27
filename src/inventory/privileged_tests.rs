@@ -8,6 +8,7 @@
 //! workload) against SoftHSM2 or the ledger's held provider, with its own
 //! independent stdout ledger; the observer is the production classic path.
 
+use super::joint_live_fixture::*;
 use super::*;
 use crate::discovery::identity::self_mapped_file;
 include!("privileged_tests/part_001.rs");

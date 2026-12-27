@@ -466,7 +466,10 @@ fn owned_detach_poll_writes_stop_estimate_once_and_progress_on_cadence() {
     );
     assert_eq!(
         String::from_utf8(out.clone()).expect("progress lines are UTF-8"),
-        "p11scope: closing 40 probe links one at a time (no batched uprobe detach on this kernel); about 2 s, progress follows\n",
+        format!(
+            "p11scope: closing 40 probe links one at a time (no batched uprobe detach on this kernel); up to about {} s, progress follows\n",
+            (40 * crate::attach::SINGLE_LINK_CLOSE_MS).div_ceil(1000)
+        ),
         "the first pending poll prints only the one-shot estimate"
     );
     // Half a second in: still no progress line.

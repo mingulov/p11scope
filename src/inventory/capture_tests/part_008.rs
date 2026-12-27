@@ -618,6 +618,11 @@ fn a_closed_retirement_reports_without_a_detach_phase() {
     assert_eq!(entries(&log), ["report", "armed", "drop"]);
 }
 
+/// The most links whose removal is estimated at `seconds`.
+fn links_for_seconds(seconds: usize) -> usize {
+    seconds * 1000 / crate::attach::SINGLE_LINK_CLOSE_MS as usize
+}
+
 /// The post-report progress lines for an unsettled retirement with
 /// `attached` endpoints on `backend`.
 fn detach_lines_for(backend: LaneBackend, attached: usize, stop_seen: bool) -> Vec<String> {
@@ -652,15 +657,16 @@ fn detach_lines_for(backend: LaneBackend, attached: usize, stop_seen: bool) -> V
 
 /// The unsettled Singles detach line states the remaining wait as an
 /// upper bound in plain English and offers the stop-waiting exit: the
-/// reference run's 4683 links read "up to about 6 minutes".
+/// removal of 375 s reads "up to about 6 minutes".
 #[test]
 fn unsettled_singles_detach_line_estimates_remaining_minutes() {
+    let links = links_for_seconds(375);
     assert_eq!(
-        detach_lines_for(LaneBackend::singles(), 4683, true),
+        detach_lines_for(LaneBackend::singles(), links, true),
         [
-            "p11scope: output attempts finished; detaching the remaining native probes of \
-             4683 endpoints, up to about 6 minutes remaining (press Ctrl-C again to stop waiting; \
-             the kernel may still take this long to release the probes)",
+            format!("p11scope: output attempts finished; detaching the remaining native probes of \
+             {links} endpoints, up to about 6 minutes remaining (press Ctrl-C again to stop waiting; \
+             the kernel may still take this long to release the probes)").as_str(),
             "p11scope: native probes detached",
         ]
     );
@@ -672,14 +678,15 @@ fn unsettled_singles_detach_line_estimates_remaining_minutes() {
 /// minutes == 1 and hours == 1 unreachable.
 #[test]
 fn unsettled_singles_detach_estimate_renders_plain_durations() {
-    for (attached, duration) in [
+    for (seconds, duration) in [
         (0, "about 0 seconds"),
         (1, "about 1 second"),
-        (1101, "about 89 seconds"),
-        (1125, "about 2 minutes"),
-        (4683, "about 6 minutes"),
-        (67125, "about 2 hours"),
+        (89, "about 89 seconds"),
+        (90, "about 2 minutes"),
+        (375, "about 6 minutes"),
+        (5370, "about 2 hours"),
     ] {
+        let attached = links_for_seconds(seconds);
         let lines = detach_lines_for(LaneBackend::singles(), attached, true);
         assert_eq!(lines.len(), 2, "attached={attached}: {lines:?}");
         assert!(
@@ -719,12 +726,13 @@ fn unsettled_multi_detach_line_carries_no_estimate() {
 /// counted. Both backends, exact lines.
 #[test]
 fn unsettled_detach_hint_names_again_or_twice() {
+    let links = links_for_seconds(375);
     assert_eq!(
-        detach_lines_for(LaneBackend::singles(), 4683, false),
+        detach_lines_for(LaneBackend::singles(), links, false),
         [
-            "p11scope: output attempts finished; detaching the remaining native probes of \
-             4683 endpoints, up to about 6 minutes remaining (press Ctrl-C twice to stop waiting; \
-             the kernel may still take this long to release the probes)",
+            format!("p11scope: output attempts finished; detaching the remaining native probes of \
+             {links} endpoints, up to about 6 minutes remaining (press Ctrl-C twice to stop waiting; \
+             the kernel may still take this long to release the probes)").as_str(),
             "p11scope: native probes detached",
         ]
     );

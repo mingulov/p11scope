@@ -179,7 +179,7 @@ fn quiet_cleanup_writer_keeps_progress_and_real_receipts() {
 fn quiet_cleanup_writer_keeps_the_receipt_after_cleanup_narrative() {
     for narrative in [
         "p11scope: cleanup 4/251 links released, 0 s\n",
-        "p11scope: closing 40 probe links one at a time (no batched uprobe detach on this kernel); about 2 s, progress follows\n",
+        "p11scope: closing 40 probe links one at a time (no batched uprobe detach on this kernel); up to about 2 s, progress follows\n",
     ] {
         let (writer, mut reader) = pair();
         let mut out = QuietCleanupWriter::new(bounded_writer_on_fd(writer.as_raw_fd()));

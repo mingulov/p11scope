@@ -112,7 +112,7 @@ fn cancel_budget_with_slow_stderr_still_interrupts_within_budget() {
 }
 
 /// Many single links print one up-front stop estimate before the
-/// first progress line. 40 singles at 50 ms each is exactly 2 s.
+/// first progress line.
 #[test]
 fn cleanup_estimate_line_for_many_single_links() {
     let worker = CleanupWorker::pre_start_with(
@@ -144,8 +144,11 @@ fn cleanup_estimate_line_for_many_single_links() {
         estimate[0]
     );
     assert!(
-        estimate[0].contains("about 2 s"),
-        "E=2, got: {}",
+        estimate[0].contains(&format!(
+            "up to about {} s",
+            (40 * SINGLE_LINK_CLOSE_MS).div_ceil(1000)
+        )),
+        "40 links at the measured rate, got: {}",
         estimate[0]
     );
     let first_progress = text
@@ -166,15 +169,17 @@ fn cleanup_estimate_line_for_many_single_links() {
     );
 }
 
-/// 39 singles (1.95 s) stay below the 2 s floor: no estimate line.
+/// The most singles that stay below the 2 s floor at the rate of one link:
+/// no estimate line.
 #[test]
 fn cleanup_estimate_line_absent_below_two_seconds() {
+    let links = (STOP_ESTIMATE_FLOOR_MS - 1) / SINGLE_LINK_CLOSE_MS;
     let worker = CleanupWorker::pre_start_with(
         legacy_test_closer(Box::new(|_link, _| Ok(()))),
         scripted_clock(Arc::new(Mutex::new(Duration::ZERO))),
     );
     worker.submit(
-        (0..39)
+        (0..links)
             .map(|_| single(ProducerProgram::UProbe("p11_entry")))
             .collect(),
         Arc::default(),
@@ -185,7 +190,9 @@ fn cleanup_estimate_line_absent_below_two_seconds() {
     assert!(matches!(exit, CleanupExit::Completed(_)));
     let text = String::from_utf8(out).unwrap();
     assert!(
-        text.contains("cleanup completed, 39/39 links released"),
+        text.contains(&format!(
+            "cleanup completed, {links}/{links} links released"
+        )),
         "got: {text}"
     );
     assert!(
@@ -238,8 +245,11 @@ fn cleanup_estimate_counts_through_counter_wrappers() {
         estimate[0]
     );
     assert!(
-        estimate[0].contains("about 2 s"),
-        "E=2, got: {}",
+        estimate[0].contains(&format!(
+            "up to about {} s",
+            (40 * SINGLE_LINK_CLOSE_MS).div_ceil(1000)
+        )),
+        "40 links at the measured rate, got: {}",
         estimate[0]
     );
 }

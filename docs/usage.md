@@ -1050,7 +1050,7 @@ once a second (`p11scope: cleanup 1200/4227 links released, 38 s`) and a final
 a close failed); with many attached functions this can take seconds. On kernels
 without batched uprobe detach, when closing the links is expected to take at
 least two seconds, one estimate line prints first (`p11scope: closing 4227 probe
-links one at a time (no batched uprobe detach on this kernel); about 212 s,
+links one at a time (no batched uprobe detach on this kernel); up to about 508 s,
 progress follows`). A second
 Ctrl-C while the links are closing stops waiting: p11scope prints the
 progress and `p11scope: cleanup incomplete`, exits with status 130, and the
@@ -2333,10 +2333,10 @@ Limits that matter in pods:
   still releases the remaining probes on process exit, which may take
   as long as the detach itself, so the shell may wait too. On
   Singles the first line states the remaining wait as an upper bound
-  (`… 4683 endpoints, up to about 6 minutes remaining (press Ctrl-C again to
+  (`… 4683 endpoints, up to about 9 minutes remaining (press Ctrl-C again to
   stop waiting; the kernel may still take this long to release the probes)`
   after a counted stop, `press Ctrl-C twice` after a `--duration` end),
-  computed at 80 ms per link (the top of the measured 18-83 ms/link range);
+  computed at 120 ms per link (the slowest measured rate, rounded up);
   the wait is host-dependent, so a fast host finishes well under the estimate.
   Every exec and process exit in scope sends a 920-byte record through
   the native lane's 2 MiB lifecycle ring (about 2,260 records). The lane

@@ -503,13 +503,13 @@ fn singles_stop_estimate_parser_reads_links_and_seconds() {
     // line from the detach tests.
     assert_eq!(
         parse_singles_stop_estimate(
-            "p11scope: closing 8192 probe links one at a time (no batched uprobe detach on this kernel); about 410 s, progress follows\n"
+            "p11scope: closing 8192 probe links one at a time (no batched uprobe detach on this kernel); up to about 410 s, progress follows\n"
         ),
         Some((8192, 410))
     );
     assert_eq!(
         parse_singles_stop_estimate(
-            "p11scope: closing 40 probe links one at a time (no batched uprobe detach on this kernel); about 2 s, progress follows\n"
+            "p11scope: closing 40 probe links one at a time (no batched uprobe detach on this kernel); up to about 2 s, progress follows\n"
         ),
         Some((40, 2))
     );

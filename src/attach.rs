@@ -171,12 +171,12 @@ mod retire;
 mod session;
 mod setup_facts;
 mod snapshot;
-pub use cleanup_worker::CleanupInterrupted;
-/// Test seams for the freed-slot two-clock bound live here so the
-/// privileged leg can name batch states and the measured close cost.
+/// Test seam for the freed-slot two-clock bound: the privileged leg
+/// names batch states, next to the measured close cost below.
 #[cfg(test)]
-pub(crate) use cleanup_worker::{BatchStatus, SINGLE_LINK_CLOSE_MS};
-pub(crate) use cleanup_worker::{CleanupWorker, DetachOrder, OwnedLink};
+pub(crate) use cleanup_worker::BatchStatus;
+pub use cleanup_worker::CleanupInterrupted;
+pub(crate) use cleanup_worker::{CleanupWorker, DetachOrder, OwnedLink, SINGLE_LINK_CLOSE_MS};
 #[cfg(test)]
 mod async_value_flags_tests;
 #[cfg(test)]

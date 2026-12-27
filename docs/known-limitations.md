@@ -3168,21 +3168,24 @@ probes closes the probe links one at a time: about 18 ms per link in a
 5.15 guest and tens of ms per link on newer hosts using single links
 (host-dependent; for example, 4,227 links take roughly 1.3–5 minutes).
 The stop stays correct and finite with no cap: once the estimate reaches
-2 s, p11scope prints one up-front estimate line (computed at 50 ms per
-link, so on 5.15 it can overstate the wait), then the usual per-second
+2 s, p11scope prints one up-front estimate line (`up to about N s`,
+computed at 120 ms per link, the slowest measured rate rounded up, so
+most hosts finish well before), then the usual per-second
 progress, and a second Ctrl-C stops waiting and leaves the kernel to
 finish the remaining closes after exit. Measured on Fedora 7.2.9
 (5 vCPU) with the release candidate at 8,194 per-offset links (the
 singles path; `--attach-backend singles` selects it where multi-attach
 is available): attach 41 s, stop (link release) 339 s, about 41 ms per
-link.
+link. Nearly all of the time is the kernel waiting, and it differs from
+kernel to kernel: 418 links took 6 s on 6.9.12, 14 s on 6.8.0-142, 20-22 s
+on 7.4.0, 23-24 s on 6.6.161 and on 6.12.111 (guests with 4 vCPU), and
+16,387 links took 1,770 s (108 ms per link) on an ARM64 host with
+6.12.0-207.
 
 The inventory post-report detach line (`output attempts finished;
 detaching the remaining native probes …`) states the remaining
-Singles wait as an upper bound at 80 ms per link, rounded from
-83 ms/link measured over 4683 links in 391 s on a loaded 7.0 host
-(the top of the measured 18-83 ms/link range); on a fast host the
-detach finishes well under the estimate. A second Ctrl-C (or
+Singles wait as an upper bound at the same 120 ms per link; on a fast
+host the detach finishes well under the estimate. A second Ctrl-C (or
 SIGTERM/SIGHUP) after the report stops the userspace wait (status
 128 + signal); the kernel still releases the remaining probes on
 process exit, which may take as long as the estimate, so the shell

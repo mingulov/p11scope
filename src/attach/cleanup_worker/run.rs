@@ -241,11 +241,16 @@ pub(crate) fn settle_cleanup_exit(exit: CleanupExit) -> Result<Vec<String>, Clea
     }
 }
 
-/// Serial close cost per single probe link on kernels without batched
-/// uprobe detach, rounded up from the ~49 ms measured per link. Tests
-/// use it to derive worker-pending wall bounds; the value is a
-/// measurement, never a budget to raise.
-pub(crate) const SINGLE_LINK_CLOSE_MS: u64 = 50;
+/// The most one probe link costs to close where the kernel has no batched
+/// uprobe detach: the slowest measured rate, rounded up. Nearly all of it
+/// is the kernel waiting for its grace periods, and neither the processor
+/// nor the clock tick alone tells how long that is: 14 ms on 6.9 and 55 ms
+/// on 6.12, both x86-64 at 1000 Hz; 56 ms on 6.6 at 250 Hz; 83 ms on a
+/// loaded 7.0; 108 ms and more on aarch64 6.12 at 250 Hz. So the lines that
+/// use it promise "up to", and a fast host ends well before. Tests derive
+/// worker-pending wall bounds from it; the value is a measurement, never a
+/// budget to raise.
+pub(crate) const SINGLE_LINK_CLOSE_MS: u64 = 120;
 
 /// The terminal stop estimate prints only once it reaches this floor: a
 /// shorter stop already reads as instant, and the line must not add
@@ -267,7 +272,7 @@ pub(super) fn write_progress_line(out: &mut dyn Write, progress: &CleanupProgres
 pub(super) fn write_stop_estimate_line(out: &mut dyn Write, singles: usize, estimate_secs: u64) {
     let _ = writeln!(
         out,
-        "p11scope: closing {singles} probe links one at a time (no batched uprobe detach on this kernel); about {estimate_secs} s, progress follows",
+        "p11scope: closing {singles} probe links one at a time (no batched uprobe detach on this kernel); up to about {estimate_secs} s, progress follows",
     );
 }
 

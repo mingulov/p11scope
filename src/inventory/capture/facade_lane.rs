@@ -289,15 +289,6 @@ pub(crate) enum ExitRelease {
     RetainedForExit,
 }
 
-/// Singles detach estimate, ms per link: rounded from the 83 ms/link
-/// measured detaching 4683 per-offset links in 391 s on a loaded 7.0
-/// host (one close per link). The top of the measured range (18 ms on
-/// 5.15, 32-35 ms idle on 6.12/7.x), so the line reads as an upper
-/// bound: a fast host finishes well under the estimate. Separate from
-/// the cleanup worker's 50 ms/link stop estimate, whose per-second
-/// progress lines correct it live; this line stands alone.
-pub(super) const DETACH_ESTIMATE_MS_PER_LINK: u64 = 80;
-
 /// A remaining duration in plain English: seconds below a minute and
 /// a half, minutes below an hour and a half, hours past that.
 pub(super) fn detach_duration_text(seconds: u64) -> String {
@@ -356,8 +347,8 @@ pub(crate) fn finish_native<L, T>(
         let presses = if stop_seen { "again" } else { "twice" };
         let (estimate, hint) = match stopped.summary.backend.backend {
             AttachBackend::Singles => {
-                let ms =
-                    (stopped.summary.attached as u64).saturating_mul(DETACH_ESTIMATE_MS_PER_LINK);
+                let ms = (stopped.summary.attached as u64)
+                    .saturating_mul(crate::attach::SINGLE_LINK_CLOSE_MS);
                 (
                     format!(
                         ", up to {} remaining",

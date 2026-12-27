@@ -43,9 +43,9 @@ use crate::events::CallsTaken;
 use crate::process::PidPin;
 use crate::run::{STOP_QUIESCE_BUDGET, StopState, TerminalQuiescence};
 use crate::semantic_capture::{
-    CoverageFailureCause, CurrentPartitionReceipt, CurrentReceiptRefusal, DroppedCalls, Endpoint,
-    InvalidationScope, PhysicalSemanticGap, ReloadNotExcludedReport, SemanticCapture, TickLimits,
-    TickOutcome, TickReport, union_reload_disclosures,
+    CoverageCauseCell, CoverageFailureCause, CurrentPartitionReceipt, CurrentReceiptRefusal,
+    DroppedCalls, Endpoint, InvalidationScope, PhysicalSemanticGap, ReloadNotExcludedReport,
+    SemanticCapture, TickLimits, TickOutcome, TickReport, union_reload_disclosures,
 };
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceRefusal,

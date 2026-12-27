@@ -274,23 +274,10 @@ impl AttestedSemanticLane {
             .map_err(|_| SemanticRefusal::Unavailable)
     }
 
-    /// Extend only the original collected quantum through this lane's real
-    /// physical-cut path. The shell cannot manufacture a collected report.
-    /// At its close (success or refusal) the latched cause, if any, is
-    /// synced into the shell stop cell.
+    /// Extend only the original collected quantum through this lane's
+    /// real physical-cut path. The shell cannot manufacture a collected
+    /// report.
     pub(crate) fn apply_physical_gaps_collected(
-        &mut self,
-        gaps: Vec<PhysicalSemanticGap>,
-        raw: &mut RawJointQuantum,
-    ) -> Result<SemanticBatch, SemanticRefusal> {
-        let outcome = self.apply_physical_gaps_collected_driving(gaps, raw);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// Collected-cut body: drives H0; the wrapper syncs the shell
-    /// stop cell at its close.
-    pub(super) fn apply_physical_gaps_collected_driving(
         &mut self,
         gaps: Vec<PhysicalSemanticGap>,
         raw: &mut RawJointQuantum,
@@ -333,21 +320,8 @@ impl AttestedSemanticLane {
         SemanticBatch::from_tick_report(self.domain, report, negatives, now_ns())
     }
 
-    /// Apply this lane's real physical-cut path. At its close
-    /// (success or refusal) the latched cause, if any, is synced
-    /// into the shell stop cell.
+    /// Apply this lane's real physical-cut path.
     pub(crate) fn apply_physical_gaps(
-        &mut self,
-        gaps: Vec<PhysicalSemanticGap>,
-    ) -> Result<SemanticBatch, SemanticRefusal> {
-        let outcome = self.apply_physical_gaps_driving(gaps);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// Cut body: drives H0; the wrapper syncs the shell stop cell
-    /// at its close.
-    pub(super) fn apply_physical_gaps_driving(
         &mut self,
         gaps: Vec<PhysicalSemanticGap>,
     ) -> Result<SemanticBatch, SemanticRefusal> {
@@ -451,21 +425,7 @@ impl AttestedSemanticLane {
     /// retained binding/router state through H0. The shell has no
     /// Session to re-prove through and refuses. In tests with
     /// substituted H0 I/O, the same H0 validation runs through it.
-    /// At its close (success or refusal) the latched cause, if any,
-    /// is synced into the shell stop cell.
     pub(crate) fn validate_current(
-        &mut self,
-        receipt: &CurrentPartitionReceipt,
-        report: &mut TickReport,
-    ) -> Result<LaneCoverage, CurrentReceiptRefusal> {
-        let outcome = self.validate_current_driving(receipt, report);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// Receipt-validation body: drives H0; the wrapper syncs the
-    /// shell stop cell at its close.
-    pub(super) fn validate_current_driving(
         &mut self,
         receipt: &CurrentPartitionReceipt,
         report: &mut TickReport,

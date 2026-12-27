@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! The lane shell's copy of the coverage cause, and whether the stop path
-//! already named it.
+//! The capture's latched coverage cause as the lane shell reads it, and
+//! whether the stop path already named it.
 
 use super::*;
 
@@ -15,32 +15,28 @@ owned_state! {
         /// cleared; the cause itself is first-wins, so a named latch
         /// never needs a second line.
         coverage_named: bool,
-        /// The lane shell's first-wins copy of the capture's latched
-        /// coverage cause, synced at every H0 entry's close (see
-        /// [`AttestedSemanticLane::sync_coverage_cell`]). The shell outlives
-        /// the capture: takes hand the live Session away, the reap
-        /// consumes the lane, and substituted test I/O drops with
-        /// the take, but the cell stays, so the stop-path owner
-        /// reads the cause from here, never from a carrier a take
-        /// may already have destroyed. Never cleared.
-        coverage_cell: Option<CoverageFailureCause>,
+        /// The cell the capture's latch writes. It was made with the
+        /// capture, so takes that hand the live Session away and the reap
+        /// that consumes the lane's capture cannot lose the cause.
+        coverage_cell: CoverageCauseCell,
     }
 }
 
 impl CoverageLatch {
-    /// No cause is latched yet.
-    pub(super) fn unlatched(&self) -> bool {
-        self.coverage_cell.is_none()
-    }
-
-    /// First wins: a filled cell never changes.
-    pub(super) fn latch(&mut self, cause: Option<CoverageFailureCause>) {
-        if self.coverage_cell.is_none() {
-            self.coverage_cell = cause;
+    /// The latch of a lane that drives `capture`.
+    pub(super) fn of(capture: &SemanticCapture) -> Self {
+        Self {
+            coverage_named: false,
+            coverage_cell: capture.coverage_cause_cell(),
         }
     }
 
     pub(super) fn cause(&self) -> Option<CoverageFailureCause> {
+        self.coverage_cell.get().cloned()
+    }
+
+    #[cfg(test)]
+    pub(super) fn cell(&self) -> CoverageCauseCell {
         self.coverage_cell.clone()
     }
 

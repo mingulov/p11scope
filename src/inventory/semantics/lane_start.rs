@@ -141,6 +141,7 @@ impl AttestedSemanticLane {
             Ok(capture) => capture,
             Err(_) => return Err((session, SemanticRefusal::Unavailable)),
         };
+        let coverage = CoverageLatch::of(&capture);
         Ok(Self {
             subset: convert_subset,
             domain,
@@ -158,7 +159,7 @@ impl AttestedSemanticLane {
             startup_failed: false,
             stop: StopRecord::new(),
             wind_down: WindDown::default(),
-            coverage: CoverageLatch::default(),
+            coverage,
             cadence: CommitCadence::default(),
             calls_taken,
             shed: CallShed::default(),
@@ -228,7 +229,8 @@ impl AttestedSemanticLane {
     /// exercise the production finalize path without a live Session.
     /// Production never installs it.
     #[cfg(test)]
-    pub(crate) fn install_test_io(&mut self, io: Box<dyn LaneTestIo>) {
+    pub(crate) fn install_test_io(&mut self, mut io: Box<dyn LaneTestIo>) {
+        io.adopt_coverage_cell(self.coverage.cell());
         self.sub.test_io = Some(io);
     }
 }

@@ -195,6 +195,8 @@ pub(crate) struct WindDownIo {
     /// Whether the scripted audit refusal above already latched.
     /// Shared so the test observes the latch past the hold.
     pub(crate) audit_latched: Rc<Cell<bool>>,
+    /// The lane's cause cell, where the scripted latch is written.
+    pub(crate) coverage_cell: crate::semantic_capture::CoverageCauseCell,
     /// The calls that stand in the event ring at a forced end, and whether
     /// its end can be reached.
     pub(crate) left_in_ring: (u64, bool),
@@ -228,6 +230,7 @@ impl WindDownIo {
             ring_loss: std::collections::VecDeque::new(),
             validate_audit_latch: None,
             audit_latched: Rc::new(Cell::new(false)),
+            coverage_cell: Default::default(),
             left_in_ring: (0, true),
         }
     }
@@ -254,6 +257,7 @@ impl WindDownIo {
             ring_loss: std::collections::VecDeque::new(),
             validate_audit_latch: None,
             audit_latched: Rc::new(Cell::new(false)),
+            coverage_cell: Default::default(),
             left_in_ring: (0, true),
         }
     }
@@ -339,6 +343,10 @@ impl crate::inventory_semantics::LaneTestIo for WindDownIo {
         }
     }
 
+    fn adopt_coverage_cell(&mut self, cell: crate::semantic_capture::CoverageCauseCell) {
+        self.coverage_cell = cell;
+    }
+
     fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
         // The scripted audit latch reads back only once validation
         // ran through it; unscripted lanes report none, as before.
@@ -359,6 +367,9 @@ impl crate::inventory_semantics::LaneTestIo for WindDownIo {
             // cause before the validation refuses; the scripted
             // twin latches its posed cause the same way.
             self.audit_latched.set(true);
+            if let Some(cause) = self.validate_audit_latch.clone() {
+                let _ = self.coverage_cell.set(cause);
+            }
             return Err(crate::semantic_capture::CurrentReceiptRefusal::Audit);
         }
         Err(crate::semantic_capture::CurrentReceiptRefusal::Attachment)

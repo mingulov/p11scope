@@ -201,22 +201,9 @@ impl AttestedSemanticLane {
     /// through the running lane. `Ok(true)` is a committed batch,
     /// `Ok(false)` a quiet tick, `Err` a quiesce refusal (the wait
     /// continues). In tests with substituted H0 I/O, the same
-    /// service-plus-commit runs through it, past the stop gate like
-    /// the live drain. At its close (success or refusal) the
-    /// latched cause, if any, is synced into the shell stop cell.
+    /// service-plus-commit runs through it, past the stop gate like the
+    /// live drain.
     pub(crate) fn service_terminal_quantum_committing(
-        &mut self,
-        coordinator: &mut InventoryCoordinator<OsProcessSource>,
-        pins: &[Arc<PidPin>],
-    ) -> Result<bool, SemanticRefusal> {
-        let outcome = self.service_terminal_quantum_committing_driving(coordinator, pins);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// Terminal-quantum body: drives H0; the wrapper syncs the
-    /// shell stop cell at its close.
-    pub(super) fn service_terminal_quantum_committing_driving(
         &mut self,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
         pins: &[Arc<PidPin>],

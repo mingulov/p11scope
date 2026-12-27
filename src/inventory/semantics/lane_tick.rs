@@ -149,23 +149,11 @@ impl AttestedSemanticLane {
             .is_some_and(|producers| producers.journal_linked())
     }
 
-    /// One H0 collect→audit→route quantum over the bound callers' stable
-    /// custody Arcs. The only producer of lane call batches; a gated,
-    /// finished or shell lane refuses instead of inventing calls. At
-    /// its close (success or refusal) the latched cause, if any, is
-    /// synced into the shell stop cell.
+    /// One H0 collect→audit→route quantum over the bound callers'
+    /// stable custody Arcs. The only producer of lane call batches; a
+    /// gated, finished or shell lane refuses instead of inventing
+    /// calls.
     pub(crate) fn tick(
-        &mut self,
-        bindings: &[SemanticCallerBinding],
-    ) -> Result<SemanticBatch, SemanticRefusal> {
-        let outcome = self.tick_driving(bindings);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// [`tick`](Self::tick) body: drives H0; the wrapper syncs the
-    /// shell stop cell at its close.
-    pub(super) fn tick_driving(
         &mut self,
         bindings: &[SemanticCallerBinding],
     ) -> Result<SemanticBatch, SemanticRefusal> {
@@ -251,18 +239,6 @@ impl AttestedSemanticLane {
         self.tick_collected_inner(bindings, raw, None)
     }
 
-    /// Test-only collected tick through substituted H0 I/O (see
-    /// [`refresh_candidate`](Self::refresh_candidate)): drives the
-    /// production wrapper without a live Session.
-    #[cfg(test)]
-    pub(crate) fn tick_collected_for_test(
-        &mut self,
-        bindings: &[SemanticCallerBinding],
-        raw: &mut RawJointQuantum,
-    ) -> Result<SemanticBatch, SemanticRefusal> {
-        self.tick_collected_inner(bindings, raw, None)
-    }
-
     pub(super) fn tick_collected_at_q(
         &mut self,
         bindings: &[SemanticCallerBinding],
@@ -273,19 +249,6 @@ impl AttestedSemanticLane {
     }
 
     pub(super) fn tick_collected_inner(
-        &mut self,
-        bindings: &[SemanticCallerBinding],
-        raw: &mut RawJointQuantum,
-        q: Option<&crate::attach::CollectedFinishQ>,
-    ) -> Result<SemanticBatch, SemanticRefusal> {
-        let outcome = self.tick_collected_driving(bindings, raw, q);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// Collected-tick body: drives H0; the `_inner` wrapper syncs
-    /// the shell stop cell at its close.
-    pub(super) fn tick_collected_driving(
         &mut self,
         bindings: &[SemanticCallerBinding],
         raw: &mut RawJointQuantum,
@@ -418,24 +381,6 @@ impl AttestedSemanticLane {
     }
 
     pub(super) fn refresh_candidate_with_custody_inner(
-        &mut self,
-        pin: Arc<PidPin>,
-        slot: u32,
-        collected: Option<(
-            &mut RawJointQuantum,
-            &JournalAdapter,
-            &crate::attach::SessionDrainProducers,
-        )>,
-        terminal: Option<&crate::attach::CollectedFinishQ>,
-    ) -> Result<(Vec<ImageIdentity>, Arc<PidPin>), AdmissionPreparationError> {
-        let outcome = self.refresh_candidate_with_custody_driving(pin, slot, collected, terminal);
-        self.sync_coverage_cell();
-        outcome
-    }
-
-    /// Refresh body: drives H0; the `_inner` wrapper syncs the shell
-    /// stop cell at its close.
-    pub(super) fn refresh_candidate_with_custody_driving(
         &mut self,
         pin: Arc<PidPin>,
         slot: u32,

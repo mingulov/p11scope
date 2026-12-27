@@ -114,6 +114,11 @@ pub(crate) struct CoverageFailureCause {
     pub(crate) at_ns: u64,
 }
 
+/// Where the first cause of a permanent coverage failure is written. The
+/// capture and the lane that drives it hold the same cell, so the cause
+/// stays readable after the capture is gone.
+pub(crate) type CoverageCauseCell = std::sync::Arc<std::sync::OnceLock<CoverageFailureCause>>;
+
 /// Finite code for one receipt refusal, shared by the receipt row
 /// and the coverage-cause rendering so the two never diverge.
 pub(crate) fn current_receipt_refusal_code(refusal: CurrentReceiptRefusal) -> &'static str {

@@ -10,7 +10,7 @@ owned_state! {
         /// First-cause record for the permanent coverage latch, set once
         /// by `fail_coverage` alongside `image_failed`. Naming only;
         /// routing never reads it.
-        coverage_cause: Option<CoverageFailureCause>,
+        coverage_cause: CoverageCauseCell,
         /// A scoped quantum failure failed this tick's batch: every call in it
         /// routes CoverageFault exactly as under `image_failed`, but the flag
         /// clears when the batch ends, so the next tick audits normally. Set
@@ -34,7 +34,7 @@ impl CoverageState {
     pub(super) fn new() -> Self {
         Self {
             image_failed: false,
-            coverage_cause: None,
+            coverage_cause: CoverageCauseCell::default(),
             batch_failed: false,
             #[cfg(test)]
             fail_batches_for_test: false,
@@ -48,7 +48,7 @@ impl CoverageState {
             return false;
         }
         self.image_failed = true;
-        self.coverage_cause = Some(CoverageFailureCause {
+        let _ = self.coverage_cause.set(CoverageFailureCause {
             trigger,
             at_ns: now_ns(),
         });
@@ -60,6 +60,10 @@ impl CoverageState {
     }
 
     pub(super) fn cause(&self) -> Option<CoverageFailureCause> {
+        self.coverage_cause.get().cloned()
+    }
+
+    pub(super) fn cause_cell(&self) -> CoverageCauseCell {
         self.coverage_cause.clone()
     }
 
@@ -87,5 +91,28 @@ impl CoverageState {
     #[cfg(test)]
     pub(super) fn pose_fail_batches(&mut self, on: bool) {
         self.fail_batches_for_test = on;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lane holds the cell from the capture's start; the capture may be
+    /// gone when the stop names the cause.
+    #[test]
+    fn the_first_latch_stays_in_the_cell_after_the_capture_is_gone() {
+        let mut coverage = CoverageState::new();
+        let cell = coverage.cause_cell();
+        assert!(cell.get().is_none());
+        assert!(coverage.latch(CoverageFailureTrigger::ReceiptRead {
+            refusal: CurrentReceiptRefusal::Audit
+        }));
+        let first = coverage.cause().expect("latched");
+        assert!(!coverage.latch(CoverageFailureTrigger::ReceiptRead {
+            refusal: CurrentReceiptRefusal::Audit
+        }));
+        drop(coverage);
+        assert_eq!(cell.get(), Some(&first));
     }
 }

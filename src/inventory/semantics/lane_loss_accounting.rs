@@ -530,25 +530,10 @@ impl AttestedSemanticLane {
         self.coverage.named()
     }
 
-    /// The lane shell's first-wins latched cause for the stop-path
-    /// owner: whatever the capture held at the last H0 entry's
-    /// close, surviving every later take, drop and reap of the
-    /// capture itself. `None` unless a latch was ever synced.
+    /// The first latched cause for the stop-path owner. It survives every
+    /// take, drop and reap of the capture itself.
     pub(crate) fn coverage_cell(&self) -> Option<CoverageFailureCause> {
         self.coverage.cause()
-    }
-
-    /// Copy the capture's currently latched coverage cause into the
-    /// shell cell, first-wins: a filled cell never changes, so the
-    /// first latch is the one the stop names. Every H0-driving lane
-    /// entry calls this at its close (success and failure alike),
-    /// so the cell holds the latch from the moment it lands, long
-    /// before any take, drop or reap can destroy the carrier.
-    pub(super) fn sync_coverage_cell(&mut self) {
-        if self.coverage.unlatched() {
-            let cause = self.coverage_failure_cause();
-            self.coverage.latch(cause);
-        }
     }
 
     /// Arm the named-gate after emitting the cause line. Only the

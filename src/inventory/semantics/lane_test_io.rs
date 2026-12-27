@@ -21,6 +21,9 @@ pub(crate) trait LaneTestIo {
     fn stash_pending_floor(&self) -> Option<u64> {
         None
     }
+    /// The lane's cause cell, at install: a substitute that poses a latch
+    /// writes it there, as the real capture does.
+    fn adopt_coverage_cell(&mut self, _cell: crate::semantic_capture::CoverageCauseCell) {}
     /// The substituted H0's latched coverage-failure cause, if any.
     /// Owners with a real H0 forward its first-cause record; scripted
     /// owners pose it. The default (no H0) reports none.

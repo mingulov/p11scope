@@ -38,6 +38,12 @@ impl SemanticCapture {
         self.coverage.cause()
     }
 
+    /// The cell that the latch writes, for the lane that outlives this
+    /// capture.
+    pub(crate) fn coverage_cause_cell(&self) -> CoverageCauseCell {
+        self.coverage.cause_cell()
+    }
+
     pub(super) fn fail_coverage(
         &mut self,
         io: &mut impl CaptureIo,

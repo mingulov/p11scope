@@ -1,26 +1,4 @@
 
-/// Script a coverage cause on a fresh shell lane for the
-/// stop-cell sync pins: the cause stays invisible until an H0
-/// entry drives through the I/O, like a production latch
-/// landing mid-call.
-fn latch_during_pin_lane() -> (
-    crate::inventory_semantics::AttestedSemanticLane,
-    crate::semantic_capture::CoverageFailureCause,
-    String,
-) {
-    let cause = owner_unit_cause();
-    let mut lane = coverage_stop_shell_lane();
-    let expected = format!(
-        "p11scope: semantic coverage failed: domain={:?} {cause}",
-        lane.domain()
-    );
-    lane.install_test_io(Box::new(LatchDuringIo {
-        scripted: Some(cause.clone()),
-        exposed: Cell::new(false),
-    }));
-    (lane, cause, expected)
-}
-
 /// Drop the cause carrier (reinstall healthy I/O over the
 /// latching one, the way a take drops the live capture), then
 /// prove the stop-path owner still names the synced cause
@@ -33,7 +11,7 @@ fn reinstall_carrier_and_expect_named(
     assert_eq!(
         lane.coverage_cell(),
         Some(cause.clone()),
-        "the H0 close synced the cause into the shell cell"
+        "the latch is in the lane's cell"
     );
     lane.install_test_io(Box::new(NoCauseOwner));
     assert_eq!(
@@ -59,178 +37,10 @@ fn reinstall_carrier_and_expect_named(
 }
 
 #[test]
-fn stop_cell_syncs_on_tick() {
-    // The tick wrapper syncs the capture's latch into the shell
-    // cell at its close: dropping the carrier after the tick
-    // still leaves the cause for the stop-path owner.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    let bindings: Vec<
-        crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
-    > = Vec::new();
-    lane.tick(&bindings).expect("the scripted tick succeeds");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-#[test]
-fn stop_cell_syncs_on_refresh() {
-    // The refresh wrapper syncs the capture's latch into the shell
-    // cell at its close: dropping the carrier after the refresh
-    // still leaves the cause for the stop-path owner.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    let pin = std::sync::Arc::new(PidPin::test_proc_only(std::process::id()));
-    lane.refresh_candidate(pin, 0)
-        .expect("the scripted refresh succeeds");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-#[test]
-fn stop_cell_syncs_on_physical_gaps() {
-    // The cut wrapper syncs the capture's latch into the shell
-    // cell at its close: dropping the carrier after the cut
-    // still leaves the cause for the stop-path owner.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    lane.apply_physical_gaps(Vec::new())
-        .expect("the scripted cut succeeds");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-#[test]
-fn stop_cell_syncs_on_validate_ok() {
-    // The validate wrapper syncs on its Ok exit too: a latch an
-    // earlier H0 set is still the stop's cause when this receipt
-    // validates cleanly.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    let receipt = scripted_current_receipt(lane.domain());
-    let mut report = crate::semantic_capture::TickReport::default();
-    lane.validate_current(&receipt, &mut report)
-        .expect("the posed validation succeeds");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-#[test]
-fn stop_cell_syncs_on_terminal_quantum() {
-    // The terminal-quantum wrapper syncs the capture's latch into
-    // the shell cell at its close, covering the drain backend's
-    // direct capture tick: dropping the carrier after the quantum
-    // still leaves the cause for the stop-path owner.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    let mut coordinator = coordinator();
-    lane.service_terminal_quantum_committing(&mut coordinator, &[])
-        .expect("the scripted quantum services");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-/// One real (empty) collected quantum for the collected-entry
-/// pins: built through the production collector over scripted
-/// records, like the joint-driver probe scenes. The pins only
-/// thread it through the production wrappers; the double
-/// answers without inspecting it. Never ingested or disposed,
-/// so the dropped setup ledger is fine.
-fn collected_quantum_for_test() -> crate::semantics_objects::journal::joint_driver::RawJointQuantum
-{
-    use crate::attach::SessionDrainProducers;
-    use crate::attach::capture::NativeDomainId;
-    use crate::events::{EventDrain, EventsDomain, ScriptedRecords};
-    use crate::semantics_edge::resources::SemanticResourcePool;
-    use crate::semantics_objects::journal::JournalLimits;
-    use crate::semantics_objects::journal::joint_driver::{JointCaptureOwner, RawJointQuantum};
-    use p11scope_ebpf_common::object_wire::publish_object_descriptors;
-    struct SteadyTestFault;
-    impl crate::semantics_objects::journal::FaultEpoch for SteadyTestFault {
-        fn fault_epoch(&self) -> Result<u64, crate::semantics_objects::journal::FaultReadError> {
-            Ok(0)
-        }
-    }
-    let events = EventsDomain::test_standin(0xC011);
-    let producers = SessionDrainProducers::test_pair(NativeDomainId::mint(), events.clone());
-    let pool = SemanticResourcePool::default();
-    let mut owner = JointCaptureOwner::new(JournalLimits::policy(), pool.reserver());
-    let mut drain = EventDrain::over_domain(ScriptedRecords::records([], 4), events);
-    RawJointQuantum::collect_with_adapter(
-        &mut drain,
-        &publish_object_descriptors(),
-        4,
-        &SteadyTestFault,
-        &producers,
-        |bytes| pool.reserve(bytes),
-        owner.adapter_mut(),
-    )
-    .expect("an empty quantum collects")
-}
-
-#[test]
-fn stop_cell_syncs_on_tick_collected() {
-    // The collected-tick wrapper syncs the capture's latch into
-    // the shell cell at its close: dropping the carrier after
-    // the tick still leaves the cause for the stop-path owner.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    let bindings: Vec<
-        crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
-    > = Vec::new();
-    let mut raw = collected_quantum_for_test();
-    lane.tick_collected_for_test(&bindings, &mut raw)
-        .expect("the scripted collected tick succeeds");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-#[test]
-fn stop_cell_syncs_on_physical_gaps_collected() {
-    // The collected-cut wrapper syncs the capture's latch into
-    // the shell cell at its close: dropping the carrier after
-    // the cut still leaves the cause for the stop-path owner.
-    take_warned_for_test();
-    let (mut lane, cause, expected) = latch_during_pin_lane();
-    assert_eq!(
-        lane.coverage_failure_cause(),
-        None,
-        "the scripted cause is invisible before driving"
-    );
-    let mut raw = collected_quantum_for_test();
-    lane.apply_physical_gaps_collected(Vec::new(), &mut raw)
-        .expect("the scripted collected cut succeeds");
-    reinstall_carrier_and_expect_named(&mut lane, &cause, &expected);
-}
-
-#[test]
 fn stop_cell_keeps_first_latch() {
-    // First-wins: a later H0 that observes a different cause must
-    // not overwrite the cell; the stop names the first latch.
+    // First-wins: a later latch with a different cause must not
+    // overwrite the cell, and the stop still names the first one
+    // after its carrier is gone.
     take_warned_for_test();
     let first = terminal_commit_latch_cause();
     let mut lane = coverage_stop_shell_lane();
@@ -245,18 +55,17 @@ fn stop_cell_keeps_first_latch() {
         ),
         "the twin latches through real validation"
     );
-    lane.install_test_io(Box::new(LatchDuringIo {
-        scripted: Some(owner_unit_cause()),
-        exposed: Cell::new(false),
-    }));
-    let bindings: Vec<
-        crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
-    > = Vec::new();
-    lane.tick(&bindings).expect("the scripted tick succeeds");
+    let mut later = WindDownIo::completing();
+    later.validate_audit_latch = Some(owner_unit_cause());
+    lane.install_test_io(Box::new(later));
+    assert!(
+        latch_lane_through_validate(&mut lane).is_err(),
+        "the second carrier latches too"
+    );
     assert_eq!(
         lane.coverage_cell(),
         Some(first.clone()),
-        "the later H0 leaves the first latch in place"
+        "the later latch leaves the first one in place"
     );
     reinstall_carrier_and_expect_named(&mut lane, &first, &expected);
 }

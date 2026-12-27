@@ -24,6 +24,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
+- `run --pause never` now stops nothing: neither the command nor any of its
+  child processes. Until now each child was still stopped (`SIGSTOP`) at its
+  first map of a file p11scope had not seen. With `never`, calls that
+  children make before their probes are attached are no longer counted and
+  the report reads `PARTIAL`; `--pause auto` (the default, unchanged, as is
+  `always`) counts them.
 - Builds use Rust 1.101.0. The container helper stays on 1.99.1 until the
   official Rust images for 1.101.0 are published.
 - A missing right now reads the same in every command, with advice that works

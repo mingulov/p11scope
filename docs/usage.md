@@ -719,11 +719,15 @@ hold phase accordingly. Keep the workload alive past attach (a sleep/hold phase,
 `LD_PRELOAD=<provider.so>` so the initial scan sees it, or long-lived
 daemons via `profile --pid`). `run` holds the child at each loader hit
 by default (`--pause auto`), and the release qualification captured
-every call of a child that `dlopen`s SoftHSM2. With `run --pause never`,
-expect the direct child's earliest post-load calls to be absent from
-the counts (its descendants still stop at their first map of an unseen
-executable until its provider attaches); pass it only for runs that
-must not delay the child itself.
+every call of a child that `dlopen`s SoftHSM2. With `run --pause never`
+neither the command nor any of its child processes is stopped, so expect
+their earliest post-load calls to be absent from the counts; pass it for
+runs that must not be disturbed.
+
+A stop can disturb a program: it can miss a time limit, another of its
+threads may see one `EINTR` from a blocking call, and a shell or
+supervisor that waits for it sees its child stopped. `profile`, `trace`
+and `inventory` never stop anybody, and neither does `run --pause never`.
 
 `p11scope-discover --module <provider.so> -o manifest.json` is that optional
 offline path. It executes provider code in its own unprivileged process; the
@@ -1085,8 +1089,8 @@ child is placed in a dedicated cgroup under the observer's own cgroup;
 that is the root only when the observer itself runs in the root cgroup,
 so every descendant — `fork`/`exec` children, `sh -c` and `env`
 wrappers, double forks — is born in the cgroup. The direct child is
-held by the pause chain. Descendants are stopped too, whatever the
-pause policy, but only briefly: the first time a member
+held by the pause chain. Under `--pause auto` and `--pause always`
+descendants are stopped too, but only briefly: the first time a member
 of the run cgroup maps an executable file the capture has not seen,
 the kernel stops it (`SIGSTOP`) before it runs that file's code. The
 observer proves the file, attaches a provider's probes, and resumes
@@ -1120,8 +1124,13 @@ stopped: a short-lived descendant that cold-loads the provider teaches
 the run its file for every later mapper, while the first mapper's own
 calls made before the attach stay missing and the run reports
 `PARTIAL` with `pid_descendant_gaps` plus the learned-file gap row.
-`--pause never` does not disable the stop: it leaves the direct child
-unpaused while descendants still stop at first map.
+`--pause never` stops no descendant either, and files no row for that:
+a member's calls made before its probes attached are missing, and the
+report names them as it does for any late attach (`PARTIAL`, the
+unobserved window of the module, `pid_descendant_gaps` for members that
+retired first). Use `--pause auto` to count them. The one wait that
+stays under every policy is before the command's own `exec`: the command
+starts only once the hooks are there.
 The run also learns the transient member's decoded provider tables,
 not just its file: when a short-lived descendant maps a getter-only
 provider (hidden table symbols, nothing to pre-arm), the owned-tree

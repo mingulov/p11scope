@@ -451,9 +451,9 @@ counter-slot replace — a second slot row for the endpoint, or a failed
 replacement — inside the calls before the last re-attach has that
 replace as its cause; timing the window exactly is follow-up work (see
 the [mid-load plan rebuild](#a-mid-load-plan-rebuild-can-lose-first-calls-in-its-replace-window)
-entry below). The never-pause short-lived cells passed strictly once
-descendants kept their first-map stop under `--pause never`. Workaround:
-none; the loss is counted and named.
+entry below). `--pause never` stops no child, so it loses more of their
+calls. Workaround: `--pause auto` (the default), which holds each child at
+its first map of a new file; the loss is counted and named.
 
 Since: measured in a new test shape; v0.7.1 was not tested in that shape.
 Fix: planned with the rework of discovery.
@@ -1188,7 +1188,7 @@ later mapper. Its `first_loaded_by.exe` is the same `/proc/<pid>/exe`
 link, read for the proving member through its retained pidfd (the
 scan view's, or a stopped member's own while it is stopped) at scan
 time and bracketed the same way; staging never re-resolves a bare
-pid. Whatever the pause policy, a run member
+pid. Unless `--pause never` is given, a run member
 is also stopped the first time it maps an executable file the
 capture has not seen yet: the observer proves the file, attaches a
 provider's probes, and resumes the member before it runs any of that
@@ -1250,8 +1250,9 @@ refused by the kernel) the first mapper's own calls
 may still be missed and the learned provider lists its missed first
 use as an unobserved window; the capture stays `PARTIAL` with the
 same fixed learned-file gap row plus descendant gaps for members
-that retired before admission. `--pause never` keeps the stop: it
-only leaves the direct child unpaused. Members too short-lived to scan at all
+that retired before admission. `--pause never` makes no stop at all, for
+the command or for a member, with the same possible misses and no
+gap row for the missing stop (the option is the reason). Members too short-lived to scan at all
 (a few milliseconds) stay counted in `pid_descendant_gaps` like the
 other never-admitted members. A job-control shell in the run tree
 can see its child briefly stopped (`CLD_STOPPED`). The stop and its
@@ -1955,9 +1956,8 @@ names the source SHA behind each check the release rounds re-measured.
   release, so fork/exec children, `sh -c` and `env` wrappers and
   double forks are born in the cgroup. The pause chain holds the
   direct child; descendants stop only briefly at their first map of
-  each new executable file (see the run first-map stop above),
-  whatever the pause policy (`--pause never` only leaves the direct
-  child unpaused). Killing the observer with SIGKILL while
+  each new executable file (see the run first-map stop above);
+  `--pause never` stops neither. Killing the observer with SIGKILL while
   the child is held stopped writes no final report (no handler can
   run); the child resumes when the observer dies, through its SIGCONT
   parent-death signal, and stopped descendants through the run's
@@ -4429,9 +4429,8 @@ a silent drop.
   cannot decode stays getter-only; both keep their existing named
   gaps.
 - Kernels/conditions: all kernels; short-lived descendants under
-  `run` when the first-map stop object is refused by the kernel
-  (`--pause never` keeps the stop; only a refused stop object leaves
-  the window open).
+  `run --pause never`, and under the other policies when the first-map
+  stop object is refused by the kernel.
 - Disclosure: the windows and gap counts above, in text and JSON;
   the learned-table store holds 32 modules beside the 32 learned
   files, and either cap refusal is named and counted

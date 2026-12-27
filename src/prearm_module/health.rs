@@ -65,23 +65,13 @@ pub(crate) const SCOPE_IDENTITY_UNKNOWN_CELLS: u64 = crate::metrics::LEGACY_UNKN
 /// discovery, call, scope, identity and link evidence.
 pub(crate) fn idle_health_clean(health: &PrearmHealth) -> bool {
     health.use_counts_known
-        && health.kernel.unknown_cells == 0
+        && health.kernel.clean()
         && health.discovery_ring_loss == 0
         && health.discovery_state_failures == 0
         && health.discovery_read_failures == 0
         && health.discovery_truncated == 0
         && health.malformed_discovery == 0
         && health.discovery_abi_refusals == 0
-        && health.kernel.ring_loss == 0
-        && health.kernel.start_insert_failures == 0
-        && health.kernel.unmatched_returns == 0
-        && health.kernel.rv_update_failures == 0
-        && health.kernel.cgroup_scope_failures == 0
-        && health.kernel.semantic_capture_failures == 0
-        && health.kernel.template_tail_failures == 0
-        && health.kernel.unregistered_mechanisms == 0
-        && health.kernel.abi_refusals == 0
-        && health.kernel.control.evidence().complete()
         && health.malformed_records == 0
         && !health.link_gap
         && !health.own_attach_failures
@@ -159,6 +149,18 @@ mod tests {
             assert_eq!(IdentityRecheck::proven(Some(&got)), proven, "{want:?}");
         }
         assert!(!IdentityRecheck::proven(None));
+    }
+
+    /// Calls entered without the nesting check may be counted twice, so the
+    /// wait before a capture is not quiet; suppressed nested calls are.
+    #[test]
+    fn untracked_nesting_refuses_idle_and_suppressed_nesting_does_not() {
+        let mut health = quiet();
+        health.kernel.nest_suppressed = 1;
+        assert!(idle_health_clean(&health));
+        health.kernel.nest_untracked = 1;
+        assert!(!idle_health_clean(&health));
+        assert_eq!(prearm_loss_cause(&health), PrearmWatchEnd::HealthLoss);
     }
 
     /// Unread cells: each scope/identity cell closes as scope uncertainty,

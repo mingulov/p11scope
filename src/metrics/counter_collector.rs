@@ -8,8 +8,8 @@
 //! Session collection generations must increase strictly on creation, using
 //! checked nonzero allocation; an old Session can never be revived as new.
 
-use super::KernelEvidence;
 use super::counter_reader::ReaderShapeCause;
+use super::{KernelControl, KernelEvidence};
 use crate::plan::{AttachKey, Slot};
 use crate::semantics_edge::resources::{ResourceLease, SemanticResourceReserver};
 use p11scope_ebpf_common::{
@@ -418,25 +418,51 @@ impl CounterRead {
 /// and the control counters live outside that map.
 pub(super) const COUNTER_LOSS_CELLS: usize = 14;
 
-/// Compare these cumulative counters at the two ends of the window.
-/// A change in `nest_untracked` makes the interval uncertain. A change
-/// in `nest_suppressed` records successful suppression and is harmless.
+/// Every kernel counter that says capture lost or missed something: the
+/// ends of a window compare them, and clean evidence has them all zero.
+/// Every field is named here, so a new counter does not compile until
+/// somebody decides about it. `nest_untracked` makes an interval uncertain;
+/// `nest_suppressed` records successful suppression and is harmless.
 pub(super) fn counter_loss_cells(kernel: &KernelEvidence) -> [u64; COUNTER_LOSS_CELLS] {
+    let KernelEvidence {
+        ring_loss,
+        start_insert_failures,
+        unmatched_returns,
+        rv_update_failures,
+        cgroup_scope_failures,
+        semantic_capture_failures,
+        template_tail_failures,
+        unregistered_mechanisms,
+        abi_refusals,
+        nest_suppressed: _,
+        nest_untracked,
+        control,
+        // Which cells were not read, not a count.
+        unknown_cells: _,
+    } = *kernel;
+    let KernelControl {
+        owner_poison,
+        owner_admission_failures,
+        identity_unavailable,
+        // The refusals it causes are counted in `identity_unavailable`.
+        identity_budget_exhausted: _,
+        root_failures,
+    } = control;
     [
-        kernel.ring_loss,
-        kernel.start_insert_failures,
-        kernel.unmatched_returns,
-        kernel.rv_update_failures,
-        kernel.cgroup_scope_failures,
-        kernel.semantic_capture_failures,
-        kernel.template_tail_failures,
-        kernel.unregistered_mechanisms,
-        kernel.abi_refusals,
-        kernel.control.owner_poison,
-        kernel.control.owner_admission_failures,
-        kernel.control.identity_unavailable,
-        kernel.control.root_failures,
-        kernel.nest_untracked,
+        ring_loss,
+        start_insert_failures,
+        unmatched_returns,
+        rv_update_failures,
+        cgroup_scope_failures,
+        semantic_capture_failures,
+        template_tail_failures,
+        unregistered_mechanisms,
+        abi_refusals,
+        owner_poison,
+        owner_admission_failures,
+        identity_unavailable,
+        root_failures,
+        nest_untracked,
     ]
 }
 

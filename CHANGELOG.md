@@ -108,6 +108,9 @@ versioned separately and are opaque, exact dispatch keys.
   skipped mapping hook are now released at once, not only at a later limit.
 - When `/proc/sys/kernel/ftrace_enabled` could not be read, p11scope spoke of
   ftrace as if it were off. It now says that the file could not be read, and why.
+- With `--prearm-module`, the wait for the first use of a library was still
+  called quiet when calls had been entered without the check for nested calls,
+  which may count a call twice. That wait now ends as a loss.
 - With different library files at one path, as in two containers, a report
   could say "complete" although the function table of one of them was never
   found and its program had ended. That gap now stays in the report.

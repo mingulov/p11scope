@@ -727,6 +727,14 @@ pub struct KernelEvidence {
 }
 
 impl KernelEvidence {
+    /// Every cell was read and none says that capture lost something.
+    pub(crate) fn clean(&self) -> bool {
+        self.unknown_cells == 0
+            && counter_collector::counter_loss_cells(self)
+                .iter()
+                .all(|&count| count == 0)
+    }
+
     /// A failed strict read leaves every evidence and control cell unread.
     pub(crate) fn unknown() -> Self {
         Self {

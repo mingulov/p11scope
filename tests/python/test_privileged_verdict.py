@@ -285,20 +285,48 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(stored["schema"], "privileged-verdict/v1")
 
-    def test_module_is_stdlib_only_and_locale_free(self):
-        text = VERDICT.read_text(encoding="utf-8")
-        self.assertNotIn("locale", text)
-        self.assertNotIn("setlocale", text)
-        self.assertNotIn("strxfrm", text)
-        self.assertNotIn(
-            "import ",
-            text.replace("import argparse", "")
-            .replace("import hashlib", "")
-            .replace("import json", "")
-            .replace("import os", "")
-            .replace("import re", "")
-            .replace("import sys", ""),
-        )
+    def test_verdict_runs_without_site_packages_and_under_a_foreign_locale(self):
+        # The verdict ships where only the stdlib exists and under any
+        # ambient locale: the same recorded inputs must judge the same
+        # with `python3 -I -S` under LC_ALL=C and under
+        # LC_ALL=en_AG.UTF-8. The curated names below collate
+        # differently there, so a locale-sensitive sort would reorder
+        # the refusal.
+        with tempfile.TemporaryDirectory() as temporary:
+            temp = Path(temporary)
+            out, err, status = write_record(
+                temp, "terse", b"cell::present: test\n", b"", 0
+            )
+            arrays = self.write_arrays(
+                temp, DEFAULT_TESTS=["Zebra", "apple", "a::b"],
+                ALTERNATIVE_TESTS=["cell::present"],
+            )
+            wide = self.write_wide(temp)
+            toolbin, hout, herr, hrc = tool_with_hash(temp)
+            argv = curation_argv(
+                (out, err, status), (toolbin, hout, herr, hrc), arrays, wide,
+            )
+            records = [temp / "record-a.json", temp / "record-b.json"]
+            base = dict(os.environ, PRIVILEGED_VERDICT_NONCE=TEST_NONCE)
+            first = subprocess.run(
+                [sys.executable, "-I", "-S", str(VERDICT), *argv,
+                 "--record", str(records[0])],
+                capture_output=True, text=True, timeout=60,
+                env=dict(base, LC_ALL="C", LANG="C"),
+            )
+            self.assertEqual(first.returncode, 1, first.stderr)
+            self.assertIn("curated but absent from the binary", first.stderr)
+            self.assertIn("  Zebra\n  a::b\n  apple\n", first.stderr)
+            foreign = dict(base, LC_ALL="en_AG.UTF-8", LANG="en_AG.UTF-8")
+            second = subprocess.run(
+                [sys.executable, "-I", "-S", str(VERDICT), *argv,
+                 "--record", str(records[1])],
+                capture_output=True, text=True, timeout=60, env=foreign,
+            )
+            self.assertEqual(second.returncode, first.returncode)
+            self.assertEqual(second.stdout, first.stdout)
+            self.assertEqual(second.stderr, first.stderr)
+            self.assertEqual(records[1].read_bytes(), records[0].read_bytes())
 
     def test_csorted_matches_c_locale_sort(self):
         sys.path.insert(0, str(ROOT / "scripts"))

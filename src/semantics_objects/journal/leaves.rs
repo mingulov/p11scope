@@ -368,7 +368,7 @@ impl<'a> JournalLeaves<'a> {
         let barrier = recovery.mode == RecoveryMode::Break
             && entry.converted_ticket.is_none()
             && entry.begin_ordinal <= recovery.upper
-            && self.adapter.stands_before_all(entry.image);
+            && JournalAdapter::stands_before_all(entry.image);
         if barrier {
             return Some((native, Classified::Wipe));
         }
@@ -399,7 +399,7 @@ impl<'a> JournalLeaves<'a> {
         }
         let barrier = recovery.mode == RecoveryMode::Break
             && refused.cut <= recovery.upper
-            && self.adapter.stands_before_all(refused.image);
+            && JournalAdapter::stands_before_all(refused.image);
         let class = if barrier {
             Classified::Wipe
         } else if recovery.scope.images.contains(&refused.image) {

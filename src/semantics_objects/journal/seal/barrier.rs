@@ -9,11 +9,8 @@ impl JournalAdapter {
     /// which process made the call, and no history can take it. A record of a
     /// known process is no part of another one's history: its call may still
     /// run, or its own history takes it later.
-    pub(in crate::semantics_objects::journal) fn stands_before_all(
-        &self,
-        image: (u64, u64),
-    ) -> bool {
-        image.0 == 0 && !self.domains.image_keys().contains_key(&image)
+    pub(in crate::semantics_objects::journal) fn stands_before_all(image: (u64, u64)) -> bool {
+        image.0 == 0
     }
 
     /// Refuse a process whose call is over and decided without a history that
@@ -158,7 +155,7 @@ impl JournalAdapter {
                     scan.open_after = Some(*key);
                     if entry.converted_ticket.is_none()
                         && entry.begin_ordinal <= frontier
-                        && self.stands_before_all(entry.image)
+                        && Self::stands_before_all(entry.image)
                     {
                         *budget = budget.saturating_sub(examined);
                         self.sealing.drop_barrier_scan();
@@ -176,7 +173,7 @@ impl JournalAdapter {
                     let refused = &self.staged.refused()[scan.refused_index];
                     scan.refused_index += 1;
                     examined += 1;
-                    if refused.cut <= frontier && self.stands_before_all(refused.image) {
+                    if refused.cut <= frontier && Self::stands_before_all(refused.image) {
                         *budget = budget.saturating_sub(examined);
                         self.sealing.drop_barrier_scan();
                         return BarrierCheck::Barrier;

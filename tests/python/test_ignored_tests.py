@@ -2503,7 +2503,7 @@ class IgnoredTestsTests(unittest.TestCase):
         for entry in INTEGRATION_EXPECTED:
             self.assertIn(entry, result.stdout)
         self.assertIn("verify: integration curation selects exactly one "
-                      "test per entry (40 entries)", result.stdout)
+                      "test per entry (41 entries)", result.stdout)
 
     def test_integration_list_mode_refuses_zero_selection(self):
         # The inventory_identity binary below is missing one of its two

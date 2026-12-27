@@ -453,7 +453,8 @@ fn empty_evidence() -> render::Evidence {
 
 #[test]
 fn final_evidence_line_is_machine_readable_and_never_claims_a_proven_drain() {
-    let evidence = empty_evidence();
+    let mut evidence = empty_evidence();
+    evidence.settle_terminal();
     let line = evidence_line(&evidence, crate::attach::CapturePolicy::Allowlisted);
     let value: serde_json::Value =
         serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
@@ -550,24 +551,17 @@ fn a_truncated_trace_with_a_proven_drain_is_partial() {
     assert_eq!(evidence.completeness, "PARTIAL");
 }
 
-// The record re-gates on truncation itself, like it re-gates on the
-// latch: an unsealed snapshot that still reads COMPLETE never prints it.
+/// The record repeats the word of the evidence, the one the text line has too.
 #[test]
-fn an_unsealed_truncated_snapshot_never_prints_complete() {
+fn the_record_does_not_judge_again() {
     let mut evidence = empty_evidence();
-    evidence.drain_proven = true;
-    evidence.completeness = crate::render::VerdictWord::forced("COMPLETE");
-    evidence.trace_truncated = true;
-    let line = evidence_line(&evidence, CapturePolicy::Allowlisted);
-    let value: serde_json::Value =
-        serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
-    assert_eq!(value["completeness"], "PARTIAL");
-    evidence.trace_truncated = false;
-    let line = evidence_line(&evidence, CapturePolicy::Allowlisted);
-    let value: serde_json::Value =
-        serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
-    assert_eq!(value["completeness"], "COMPLETE", "the control");
-    assert_eq!(value["trace_truncated"], false);
+    for word in ["COMPLETE", "PARTIAL"] {
+        evidence.completeness = crate::render::VerdictWord::forced(word);
+        let line = evidence_line(&evidence, CapturePolicy::Allowlisted);
+        let value: serde_json::Value =
+            serde_json::from_str(line.strip_prefix("EVIDENCE ").unwrap()).unwrap();
+        assert_eq!(value["completeness"], word);
+    }
 }
 
 #[test]

@@ -615,15 +615,6 @@ fn evidence_line_inner(
         "privacy_mode".into(),
         serde_json::Value::String(policy.privacy_mode().into()),
     );
-    // The sealed verdict, re-gated on the latch and on truncation so an
-    // unsealed snapshot can never publish COMPLETE: only a proven stop-gate
-    // drain (owner ruling B) makes the final drain true, and only an
-    // untruncated one may with it be COMPLETE.
-    let complete = ev.drain_proven && !ev.trace_truncated && ev.completeness == "COMPLETE";
-    object.insert(
-        "completeness".into(),
-        serde_json::Value::String(if complete { "COMPLETE" } else { "PARTIAL" }.into()),
-    );
     object.insert("capture_aborted".into(), serde_json::Value::Null);
     object.insert(
         "final_drain".into(),

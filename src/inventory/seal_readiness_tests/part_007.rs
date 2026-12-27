@@ -229,3 +229,49 @@ fn a_changed_manifest_provider_leaves_the_others_tracked() {
     let gaps = gaps_for_subject(&mut coordinator, "key operations unavailable");
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+/// 300 programs, and the only library is one of the last part. Key tracking
+/// that began before that part was looked at would run without the library.
+#[test]
+fn key_tracking_waits_until_every_program_of_a_large_cgroup_was_listed() {
+    use super::promotion_driver_tests::{driver_with_display, headless_display};
+    use crate::discovery::engine::inventory_coordinator::tests::{Sleepers, cgroup_provider_scene};
+    use scopekit_cgroup::walk::{
+        CgroupWalkLimits, CgroupWalkState, CollectionControl, CollectionProgress,
+    };
+    let (dir, child, mut coordinator) = cgroup_provider_scene();
+    let sleepers = Sleepers::new(299);
+    let listed = format!("{}{}\n", sleepers.listed(), child.id());
+    std::fs::write(dir.path().join("cgroup.procs"), listed).unwrap();
+    coordinator.note_scan_mint_requested();
+    let mut settle = ScanSealSettle::default();
+    let mut walk = CgroupWalkState::default();
+    let mut starts = Vec::new();
+    for _ in 0..16 {
+        let collection = coordinator
+            .cgroup_collector(
+                std::mem::take(&mut walk),
+                CgroupWalkLimits::default(),
+                CollectionControl::new(None),
+                None,
+                CollectionProgress::new(),
+            )
+            .unwrap()();
+        coordinator
+            .apply_cgroup_collection(collection, crate::discovery::caller_registry::now_ns())
+            .unwrap();
+        coordinator.commit_batch(false).unwrap();
+        walk = coordinator.take_cgroup_completion().unwrap().state;
+        let open = coordinator.first_round_open();
+        let headless = headless_display();
+        let mut driver = driver_with_display(&mut coordinator, headless.display);
+        *driver.scan_seal_mut().settle_mut() = settle;
+        let admission = driver.settle_scan_seal();
+        settle = std::mem::take(driver.scan_seal_mut().settle_mut());
+        starts.push((open, admission.is_some()));
+    }
+    let (first_round, later) = starts.split_at(2);
+    assert_eq!(first_round, [(true, false); 2], "{starts:?}");
+    assert!(later.iter().all(|(open, _)| !open), "{starts:?}");
+    assert!(later.contains(&(false, true)), "{starts:?}");
+}

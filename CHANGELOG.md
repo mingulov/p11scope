@@ -146,6 +146,12 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations` began to track a program only some
   passes after its first call, and often showed no keys for a program that was
   already running. It now begins at the first call, as with `--system`.
+- `inventory --key-operations` with `--cgroup` or `--system`: when many
+  programs began to sign together, only some of them got a key row, and each
+  with a part of its signatures. One step takes four programs, and the others
+  lost their turn. They now have it in the next step, before their calls are
+  counted. The report also no longer says "capacity" when no table was full: it
+  says that calls came before key tracking could start.
 - `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
   and Rocky Linux; it refused there with "unsealed or forged release
   environment".

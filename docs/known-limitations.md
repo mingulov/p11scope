@@ -4440,6 +4440,17 @@ a silent drop.
 
 ## Scopes (cgroup and pod)
 
+### Some hundred programs that sign together can miss a part of their keys
+
+- What the user sees: with `inventory --key-operations`, up to 40 programs
+  that begin to sign together have all signatures under their keys. With 200
+  programs each still has a key row, but for some a part of the signatures is
+  counted without a key, because the time to confirm all of them ran out.
+- Kernels/conditions: all; the number depends on the speed of the machine.
+- Disclosure: `calls missing from the key operations` and `calls counted
+  without key details` give the number of calls and the reason.
+- Workaround: `--pid` for one program, or a smaller cgroup.
+
 ### `inventory --cgroup` finds new libraries later in a cgroup of more than 128 programs (DR-03)
 
 - What the user sees: one pass takes at most 128 processes of the cgroup, so

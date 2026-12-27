@@ -140,9 +140,9 @@ fn hostile_snapshot_files_are_refused_naming_the_side() {
             );
         }
     }
-    // One input past the 64 MiB reader bound is refused without parsing.
+    // One input past the 128 MiB reader bound is refused without parsing.
     let oversize = dir.join("oversize.json");
-    std::fs::write(&oversize, vec![b'x'; 67_108_864 + 1]).unwrap();
+    std::fs::write(&oversize, vec![b'x'; 134_217_728 + 1]).unwrap();
     for (side, (before, after)) in above_below(&oversize, &valid) {
         let error = run(before, after, true, None).0.unwrap_err();
         assert!(

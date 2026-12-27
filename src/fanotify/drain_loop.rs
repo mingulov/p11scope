@@ -369,8 +369,7 @@ pub(super) fn drain_final_tail_with(
 
 /// Prints the drain's `-v` telemetry line: progress counts plus the
 /// per-source loss counters. Counts only, never paths, pids or bytes.
-pub(super) fn print_drain_telemetry(ctx: &DrainCtx<'_>, state: &LearnShutdownState) {
-    let stats = &ctx.stats;
+pub(super) fn print_drain_telemetry(stats: &DrainStats, state: &LearnShutdownState) {
     eprintln!(
         "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}, proof_bytes {}, proof_steps {}",
         stats.events,
@@ -404,26 +403,7 @@ pub(super) fn print_final_telemetry(state: &LearnShutdownState) {
         .ok()
         .map(|guard| *guard)
         .unwrap_or_default();
-    eprintln!(
-        "p11scope: file learning: {} events, {} checked, {} providers, {} staged, {} loads, {} overflows, {} unreadable, {} doubted, {} doubt_hits, shed {}, tail_deadline {}, read_error {}, send_deadline {}, join_timeout {}, other {}, proof_bytes {}, proof_steps {}",
-        stats.events,
-        stats.checked,
-        stats.proved,
-        stats.sent_candidates,
-        stats.sent_loads,
-        stats.overflows,
-        stats.unreadable,
-        stats.doubted,
-        stats.doubted_hits,
-        state.loss_shed.load(Ordering::Relaxed),
-        state.loss_tail_deadline.load(Ordering::Relaxed),
-        state.loss_read_error.load(Ordering::Relaxed),
-        state.loss_send_deadline.load(Ordering::Relaxed),
-        state.loss_join_timeout.load(Ordering::Relaxed),
-        state.loss_other.load(Ordering::Relaxed),
-        stats.proof.bytes,
-        stats.proof.steps,
-    );
+    print_drain_telemetry(&stats, state);
 }
 
 /// Stores the drain's counters for the join's final line: called at
@@ -584,7 +564,7 @@ pub(super) fn drain_loop(
             // store every period even when diagnostics are off now.
             store_final_stats(&state, &ctx.stats);
             if crate::run::capture_diagnostics_on() {
-                print_drain_telemetry(&ctx, &state);
+                print_drain_telemetry(&ctx.stats, &state);
             }
         }
         if ready == 0 {

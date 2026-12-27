@@ -85,30 +85,7 @@ pub(in crate::discovery::scan) fn record_pending_cursor(
     pending: &[PendingCursor],
     module_key: &ObjectKey,
 ) {
-    if let Some(staged) = pending
-        .iter()
-        .find(|staged| staged.module_key == *module_key)
-    {
-        record_module_cursor(
-            budget,
-            staged.key.clone(),
-            &staged.fingerprint,
-            staged.tables,
-            staged.ifaces,
-            staged.tables_reprove_below,
-            staged.relocations_refused,
-            &staged.anchors,
-            &staged.decoded_tables,
-            &staged.decoded_ifaces,
-            &staged.targets,
-            staged.swept_tables,
-            staged.swept_ifaces,
-            staged.data_len,
-            staged.complete,
-            &staged.unlinked,
-            true,
-        );
-    }
+    record_staged_cursor(budget, pending, module_key, None);
 }
 
 /// Record the staged cursor for one budget-starved-bracket module whose
@@ -122,6 +99,17 @@ pub(in crate::discovery::scan) fn record_pending_cursor_uncompleted(
     pending: &[PendingCursor],
     module_key: &ObjectKey,
     validated: bool,
+) {
+    record_staged_cursor(budget, pending, module_key, Some(validated));
+}
+
+/// `starved` is `None` for an accepted bracket (the staged completion stands,
+/// validated) and `Some(validated)` for a starved one (never complete).
+fn record_staged_cursor(
+    budget: &mut CaptureWorkBudget,
+    pending: &[PendingCursor],
+    module_key: &ObjectKey,
+    starved: Option<bool>,
 ) {
     if let Some(staged) = pending
         .iter()
@@ -142,9 +130,9 @@ pub(in crate::discovery::scan) fn record_pending_cursor_uncompleted(
             staged.swept_tables,
             staged.swept_ifaces,
             staged.data_len,
-            false,
+            starved.is_none() && staged.complete,
             &staged.unlinked,
-            validated,
+            starved.unwrap_or(true),
         );
     }
 }

@@ -401,75 +401,29 @@ fn count_only_growth_after_sharing_appears_is_withheld() {
     // seen row — rises ride as updates, never a second first
     // sight) preserves history while withholding attribution of
     // the now-ambiguous growth.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     // Sharing appears and commits: B's edge exists alongside A's.
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(edge_count(&native, "a.so"), Some(1), "history stands");
-    assert_eq!(edge_count(&native, "b.so"), Some(0), "B starts unused");
+        assert_eq!(native.edge_count(caller, "a.so"), Some(1), "history stands");
+    assert_eq!(native.edge_count(caller, "b.so"), Some(0), "B starts unused");
     // Production-shaped count-only growth: no rows (seen), only
     // the risen count — twice, so stickiness is pinned too.
     for count in [9u64, 20] {
-        let at = native.stamps.tick();
-        let mut batch = witness_batch();
-        batch.domain = native.domain;
-        batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-            image: p11scope_ebpf_common::ImageIdentity {
-                task_cookie: 41,
-                exec_id: 1,
-            },
-            object: shared.object,
-            count,
-        }];
-        batch.health.discovery_counters = Some([0; 5]);
-        batch.health_read_ns = at;
-        batch.rows_read_ns = at + 1;
-        batch.counts_read_ns = at + 1;
-        native.stage(NativeBatch::Witness(Box::new(batch)));
+        native.count_only_read(count);
         native.scene.coordinator.commit_batch(false).unwrap();
     }
     assert_eq!(
-        edge_count(&native, "a.so"),
+        native.edge_count(caller, "a.so"),
         Some(1),
         "history is preserved while ambiguous growth is withheld"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(0),
         "ambiguous growth never lands on B either"
     );
@@ -687,70 +641,24 @@ fn staged_but_unpublished_sharer_withholds_count_only_growth() {
     // the cached arm must NOT confirm — the growth withholds from
     // A and the publication (which commits B's mapping alongside)
     // resolves the pair ambiguous.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     // One staging window, no commit between: B's mapping stages
     // (admitted, uncommitted — the committed snapshot still sees A
     // only), then the risen count arrives.
     native.scene.project_paths(7, &[&a_path, &b], 200);
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 20,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(20);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(1),
         "staged-but-unpublished sharing withholds the window's growth from the cached edge"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(0),
         "the window's growth never lands on B either"
     );
@@ -766,7 +674,6 @@ fn ownership_transfer_forwards_only_post_demotion_growth() {
     // advance demotes: B must carry only post-demotion growth and
     // A keeps exactly its history — never `Placed`-elsewhere with
     // the absolute count (duplication plus backdated `first_ns`).
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
@@ -774,41 +681,14 @@ fn ownership_transfer_forwards_only_post_demotion_growth() {
     // History while A is the sole owner.
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     // Sharing appears and commits: B's edge exists alongside A's.
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
     // A's membership is removed (re-record memberless); B stays
     // the sole admitted member, edged.
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     let members: Vec<_> = native
         .scene
         .coordinator
@@ -821,22 +701,7 @@ fn ownership_transfer_forwards_only_post_demotion_growth() {
         "B is the sole admitted member after A's membership is removed: {members:?}"
     );
     // One advance past the history.
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 6,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    let at = native.count_only_read(6);
     native.scene.coordinator.commit_batch(false).unwrap();
     let edge_of = |native: &NativeScene, needle: &str| {
         let registry = &native.scene.coordinator.registry;

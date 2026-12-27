@@ -93,31 +93,13 @@ fn a_previously_placed_ambiguous_count_suspends_without_retirement_authority() {
     // P3 finalization (sol#2): a shared-endpoint use both edges hold
     // reads ambiguous. Its successfully placed prefix remains recoverable
     // only through private retirement authority, absent from this fixture.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
     // B shares A's first endpoint; both mappings commit up front,
     // so the committed snapshot itself reads ambiguous.
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();

@@ -8,70 +8,24 @@ fn demote_then_reject_discloses_the_unattributed_growth() {
     // witness gap covers this window), while history withholds on
     // the stale edge.
     use crate::discovery::caller_registry::DEMOTED_COUNT_REJECTED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     // Sharing appears and commits: B's edge exists alongside A's.
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
     // Production-shaped count-only growth, 1 -> 20.
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 20,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(20);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(1),
         "history is preserved while ambiguous growth is withheld"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(0),
         "ambiguous growth never lands on B either"
     );
@@ -90,7 +44,6 @@ fn demote_then_reject_discloses_the_unattributed_growth() {
         native.scene.coordinator.registry.gaps()
     );
     assert_eq!(gaps[0].units, Some(19));
-    let _ = at;
 }
 
 #[test]
@@ -100,48 +53,14 @@ fn demoted_rejection_discloses_without_inventing_witness_placements() {
     // rejection — must keep the placement census exact: the rejected
     // count has no witness row, so disclosing it must not account
     // another witness (`ambiguous` stays 0, the total stays 1).
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, _caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 20,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(20);
     native.scene.coordinator.commit_batch(false).unwrap();
     let registry = &native.scene.coordinator.registry;
     let placement = registry.witness_placement();
@@ -167,7 +86,6 @@ fn demoted_rejection_discloses_without_inventing_witness_placements() {
             .all(|module| module.unbound_use.is_none()),
         "a rejected count invents no module-level use row"
     );
-    let _ = at;
 }
 
 #[test]
@@ -176,44 +94,16 @@ fn demoted_no_edge_rejection_discloses_without_module_rows() {
     // sole admitted member but never projected (no edge), so the
     // demoted count rejects with no edge. Disclosing it must neither
     // account a witness placement nor invent a module-level use row.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, _caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, _) = native.add_second_provider();
     // A's membership is removed (re-record memberless); B stays the
     // sole admitted member but is never projected: no B edge exists.
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     let shared = native.scene.delta.endpoints[0];
     let members: Vec<_> = native
         .scene
@@ -226,22 +116,7 @@ fn demoted_no_edge_rejection_discloses_without_module_rows() {
         1,
         "B is the sole admitted member after A's membership is removed: {members:?}"
     );
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 6,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(6);
     native.scene.coordinator.commit_batch(false).unwrap();
     let registry = &native.scene.coordinator.registry;
     let placement = registry.witness_placement();
@@ -267,7 +142,6 @@ fn demoted_no_edge_rejection_discloses_without_module_rows() {
             .all(|module| module.unbound_use.is_none()),
         "a rejected count invents no module-level use row"
     );
-    let _ = at;
 }
 
 #[test]
@@ -277,7 +151,6 @@ fn demoted_rejection_discloses_despite_an_earlier_witness_gap() {
     // later demoted count rejecting Ambiguous must still disclose —
     // the witness memo must not swallow the count disclosure.
     use crate::discovery::caller_registry::DEMOTED_COUNT_REJECTED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, _caller) = NativeScene::new();
     native.answer(7, 500, 41);
     native.answer(8, 500, 42);
@@ -290,25 +163,7 @@ fn demoted_rejection_discloses_despite_an_earlier_witness_gap() {
         .unwrap();
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.project_paths(8, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
@@ -318,22 +173,7 @@ fn demoted_rejection_discloses_despite_an_earlier_witness_gap() {
     let row_wit = native.row(42, 1, 8, 100, 0);
     native.witness(vec![row_wit]);
     // The demoted count rejects Ambiguous on the same modules.
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 20,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(20);
     native.scene.coordinator.commit_batch(false).unwrap();
     let gaps: Vec<_> = native
         .scene
@@ -354,7 +194,6 @@ fn demoted_rejection_discloses_despite_an_earlier_witness_gap() {
         "count disclosures carry their own subject: {:?}",
         gaps.iter().map(|gap| &gap.subject).collect::<Vec<_>>()
     );
-    let _ = at;
 }
 
 #[test]
@@ -363,7 +202,6 @@ fn repeated_demoted_rejections_each_disclose() {
     // modules must each disclose — the first disclosure must not
     // memoize the second away.
     use crate::discovery::caller_registry::DEMOTED_COUNT_REJECTED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, _caller) = NativeScene::new();
     native.answer(7, 500, 41);
     native.answer(8, 500, 42);
@@ -381,24 +219,7 @@ fn repeated_demoted_rejections_each_disclose() {
     native.witness(vec![row_a]);
     let row_b = native.row(42, 1, 8, 100, 0);
     native.witness(vec![row_b]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.project_paths(8, &[&a_path, &b], 200);
@@ -454,7 +275,6 @@ fn repeated_demoted_rejections_each_disclose() {
         "count disclosures carry their own subject: {:?}",
         registry.gaps()
     );
-    let _ = at;
 }
 
 #[test]
@@ -463,7 +283,6 @@ fn demoted_rejection_leaves_later_witness_gaps_undisturbed() {
     // the witness subjects — a later first-sight ambiguous witness
     // over the same modules still records its own witness gaps.
     use crate::discovery::caller_registry::WITNESS_SHARED_ENDPOINT;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, _caller) = NativeScene::new();
     native.answer(7, 500, 41);
     native.answer(8, 500, 42);
@@ -476,45 +295,12 @@ fn demoted_rejection_leaves_later_witness_gaps_undisturbed() {
         .unwrap();
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.project_paths(8, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
     // The demoted count rejects first.
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 20,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(20);
     native.scene.coordinator.commit_batch(false).unwrap();
     // Then another caller's first-sight shared row fails closed
     // at the witness.
@@ -537,7 +323,6 @@ fn demoted_rejection_leaves_later_witness_gaps_undisturbed() {
         "the later witness records its own gaps: {:?}",
         native.scene.coordinator.registry.gaps()
     );
-    let _ = at;
 }
 
 #[test]
@@ -545,75 +330,35 @@ fn repeated_witness_row_after_demotion_keeps_the_base() {
     // Round 4, rebind (R4-N1 R1): A=5 transfers to B=1 at absolute 6;
     // a repeated witness row plus an advance to 7 must not reset the
     // demotion base — B reads 2 (its growth), never the absolute 7.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 6)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     // A repeated witness row plus an advance, in one read.
     let repeat = native.row(41, 1, 7, 100, 0);
     native.counts_read(vec![repeat], vec![(41, 1, 0, 7)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(5),
         "A keeps exactly its history"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(2),
         "a repeated row after demote+place stages growth, never the absolute"
     );
     assert_eq!(
-        edge_count(&native, "a.so").unwrap() + edge_count(&native, "b.so").unwrap(),
+        native.edge_count(caller, "a.so").unwrap() + native.edge_count(caller, "b.so").unwrap(),
         7,
         "no duplication: the edges sum to the pair's absolute count"
     );
@@ -627,46 +372,18 @@ fn dropped_pair_revival_rebases_past_the_drop() {
     // advance to 22 must stage only post-drop growth (B=2) — never
     // re-absorb the dropped absolute.
     use crate::discovery::caller_registry::DEMOTED_COUNT_REJECTED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
     native.counts_read(Vec::new(), vec![(41, 1, 0, 20)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     // Sharing resolves: A leaves, B stays the sole admitted member.
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     // A repeated witness row rebinds the dropped pair (its refresh
     // was skipped while dropped, so nothing stages yet).
     let repeat = native.row(41, 1, 7, 100, 0);
@@ -675,25 +392,13 @@ fn dropped_pair_revival_rebases_past_the_drop() {
     // The next advance stages only post-drop growth.
     native.counts_read(Vec::new(), vec![(41, 1, 0, 22)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(1),
         "A keeps exactly its history"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(2),
         "a revived pair stages post-drop growth, never the dropped absolute"
     );
@@ -721,46 +426,18 @@ fn pruned_dropped_pair_revival_rebases_past_the_pruned_base() {
     // advance to 22 must stage only post-drop growth (B=2) — never
     // re-absorb the dropped absolute.
     use crate::discovery::caller_registry::DEMOTED_COUNT_REJECTED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
     native.counts_read(Vec::new(), vec![(41, 1, 0, 20)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     // Sharing resolves: A leaves, B stays the sole admitted member.
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     // The drop's exact base moves to the bounded tombstone after the
     // grace; the dispatch and aggregate keep it available.
     native
@@ -775,25 +452,13 @@ fn pruned_dropped_pair_revival_rebases_past_the_pruned_base() {
     // The next advance stages only post-drop growth.
     native.counts_read(Vec::new(), vec![(41, 1, 0, 22)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(1),
         "A keeps exactly its history"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(2),
         "a revival past the pruned base stages post-drop growth, never the dropped absolute"
     );
@@ -821,31 +486,13 @@ fn same_owner_replace_accumulates_growth() {
     // time. The edge must accumulate (A=4), never freeze at `max`
     // of history against growth.
     use crate::discovery::caller_registry::DEMOTED_COUNT_REJECTED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
     // B joins the endpoint (admitted) but is never projected: no B
     // edge exists, so every re-resolution places back onto A.
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    native.add_second_provider();
     native.scene.coordinator.commit_batch(false).unwrap();
     for absolute in [2, 3, 4] {
         native.counts_read(Vec::new(), vec![(41, 1, 0, absolute)]);

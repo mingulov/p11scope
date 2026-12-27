@@ -146,30 +146,6 @@ pub(super) fn told_and_folded(groups: &[&[Step]]) -> (u64, u64, bool) {
     (told.rows, told.gaps, told.folded)
 }
 
-/// A second provider with the same place as the first. Gives both paths.
-fn add_second_provider(native: &mut NativeScene) -> (std::path::PathBuf, std::path::PathBuf) {
-    use crate::discovery::inventory_attach_set::tests as fx;
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed.verdicts);
-    (a, b)
-}
-
 fn module_info(path: &std::path::Path, key: ModuleKey, admission: AdmissionState) -> ModuleInfo {
     ModuleInfo {
         path: path.display().to_string(),
@@ -264,18 +240,18 @@ pub(super) fn report(groups: &[&[Step]], end: Option<Stop>) -> Told {
                 }
                 Step::TwoFiles => second = Some(add_second_file(&mut native)),
                 Step::Shared => {
-                    let (a, b) = add_second_provider(&mut native);
+                    let (a, b) = native.add_second_provider();
                     let at = native.stamps.tick();
                     native.scene.project_paths(8, &[&a, &b], at);
                 }
                 Step::OnlyB => {
-                    let (_, b) = add_second_provider(&mut native);
+                    let (_, b) = native.add_second_provider();
                     let at = native.stamps.tick();
                     native.scene.project_paths(8, &[&b], at);
                 }
                 Step::Swap | Step::SwapUnresolved => {
                     use crate::discovery::inventory_attach_set::tests as fx;
-                    let (a, b) = add_second_provider(&mut native);
+                    let (a, b) = native.add_second_provider();
                     let policy = crate::plan::AdmissionPolicy::Inventory(
                         native.scene.coordinator.attach_set.budget(),
                     );

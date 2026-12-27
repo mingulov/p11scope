@@ -5,7 +5,6 @@
 /// can. Fails while the latch ignores exec.
 #[test]
 fn sibling_exec_through_demotion_stages_its_growth() {
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     // Evict (41, exec 9) first; the demotion ceremony below runs
     // on (41, exec 1), a different generation of the same image.
@@ -61,54 +60,11 @@ fn sibling_exec_through_demotion_stages_its_growth() {
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 6,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.drop_membership(&a_path);
+    let at = native.count_only_read(6);
     native.scene.coordinator.commit_batch(false).unwrap();
     assert!(
         native

@@ -13,38 +13,11 @@ fn aba_ownership_return_keeps_every_call() {
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
     // A out, B sole owner: the transfer demotes onto B.
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 6)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     // B out, A sole owner again (A rejoins the endpoint).
@@ -84,30 +57,18 @@ fn aba_ownership_return_keeps_every_call() {
     );
     native.counts_read(Vec::new(), vec![(41, 1, 0, 7)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(6),
         "the return leg accumulates the new call onto A's history"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(1),
         "B's stale edge keeps exactly its history"
     );
     assert_eq!(
-        edge_count(&native, "a.so").unwrap() + edge_count(&native, "b.so").unwrap(),
+        native.edge_count(caller, "a.so").unwrap() + native.edge_count(caller, "b.so").unwrap(),
         7,
         "no duplication, no loss: the edges sum to the absolute"
     );
@@ -119,7 +80,6 @@ fn demoted_edge_windows_from_the_base_read() {
     // after the base read, so the demoted edge's coverage anchors
     // there — not at the demoting read (which would window genuine
     // growth out of its own ledger window).
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
@@ -142,55 +102,12 @@ fn demoted_edge_windows_from_the_base_read() {
     history.counts_read_ns = h + 1;
     native.stage(NativeBatch::Witness(Box::new(history)));
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     // One advance past the history, at a later read.
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 6,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    let at = native.count_only_read(6);
     native.scene.coordinator.commit_batch(false).unwrap();
     assert_ne!(h + 1, at + 1, "the base read predates the demoting read");
     let registry = &native.scene.coordinator.registry;
@@ -236,7 +153,6 @@ fn demoted_edge_windows_from_the_lookup_stamp() {
     // edge's coverage anchors at the lookup, so genuine growth
     // between the lookup and the late stamp lands at or after its
     // own anchor instead of strictly before it.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
@@ -260,55 +176,12 @@ fn demoted_edge_windows_from_the_lookup_stamp() {
     history.counts_read_ns = h;
     native.stage(NativeBatch::Witness(Box::new(history)));
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
-    let shared = native.scene.delta.endpoints[0];
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     // One advance past the history, at a later read.
-    let at = native.stamps.tick();
-    let mut batch = witness_batch();
-    batch.domain = native.domain;
-    batch.counts = vec![crate::attach::capture::CallerCountUpdate {
-        image: p11scope_ebpf_common::ImageIdentity {
-            task_cookie: 41,
-            exec_id: 1,
-        },
-        object: shared.object,
-        count: 6,
-    }];
-    batch.health.discovery_counters = Some([0; 5]);
-    batch.health_read_ns = at;
-    batch.rows_read_ns = at + 1;
-    batch.counts_read_ns = at + 1;
-    native.stage(NativeBatch::Witness(Box::new(batch)));
+    native.count_only_read(6);
     native.scene.coordinator.commit_batch(false).unwrap();
     let registry = &native.scene.coordinator.registry;
     let edge_of = |needle: &str| {
@@ -339,7 +212,6 @@ fn assert_demoted_read_brackets(initial_row: bool) {
     // A baseline lookup sees five calls; growth after that lookup
     // must transfer once. The pre-read anchor and post-read observation
     // bound are different instants on both first-row and refresh paths.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     if !initial_row {
@@ -382,38 +254,11 @@ fn assert_demoted_read_brackets(initial_row: bool) {
         native.read(Vec::new());
     }
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     // One advance past the history, at a later read.
     let at = native.stamps.tick();
     let mut batch = witness_batch();
@@ -502,44 +347,16 @@ fn demoted_place_marks_its_edge() {
     // module (one counted row per module), so the oracle judges the
     // segment-relative count upper-bound-only instead of exact.
     use crate::discovery::caller_registry::DEMOTED_COUNT_PLACED;
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 6)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     // A second demoted advance: the marker stands exactly once.
@@ -605,7 +422,6 @@ fn confirmed_then_demoted_growth_in_one_publish_accumulates() {
     // appears mid-publish, demoted growth (against the new base)
     // for the same pair onto the same edge. The two segments are
     // disjoint — both must accumulate (A=3), never `max` away.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
@@ -614,24 +430,7 @@ fn confirmed_then_demoted_growth_in_one_publish_accumulates() {
     native.counts_read(Vec::new(), vec![(41, 1, 0, 2)]);
     // Sharing appears mid-publish: B joins (admitted) but stays
     // unedged, so the demotion re-places onto A.
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    native.add_second_provider();
     // Second advance demotes — same publish, same edge.
     native.counts_read(Vec::new(), vec![(41, 1, 0, 3)]);
     native.scene.coordinator.commit_batch(false).unwrap();
@@ -696,45 +495,17 @@ fn rebound_pair_advance_conserves() {
     // scene (A=5 transfers to B=2 at absolute 7) advanced once
     // more — B reads 3 (its growth), A keeps 5, the edges sum to
     // the absolute 8.
-    use crate::discovery::inventory_attach_set::tests as fx;
     let (mut native, caller) = NativeScene::new();
     native.answer(7, 500, 41);
     let row_a = native.row(41, 1, 7, 100, 0);
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     let shared = native.scene.delta.endpoints[0];
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 6)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     let repeat = native.row(41, 1, 7, 100, 0);
@@ -743,30 +514,18 @@ fn rebound_pair_advance_conserves() {
     // The continuation: one more advancing refresh past the rebind.
     native.counts_read(Vec::new(), vec![(41, 1, 0, 8)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(5),
         "A keeps exactly its history"
     );
     assert_eq!(
-        edge_count(&native, "b.so"),
+        native.edge_count(caller, "b.so"),
         Some(3),
         "the post-rebind advance stages growth, never the absolute"
     );
     assert_eq!(
-        edge_count(&native, "a.so").unwrap() + edge_count(&native, "b.so").unwrap(),
+        native.edge_count(caller, "a.so").unwrap() + native.edge_count(caller, "b.so").unwrap(),
         8,
         "no duplication: the edges sum to the pair's absolute count"
     );
@@ -786,37 +545,10 @@ fn aba_return_advance_conserves() {
     native.witness(vec![row_a]);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 5)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let b = fx::provider(&native.scene._dir, "b.so", "provider-b");
-    let a_path = native.scene.path.clone();
-    native.scene.pins = fx::pass_pins(&[(&a_path, "sha-a"), (&b, "sha-b")]);
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let absorbed_b = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module_with_targets(
-                &native.scene.pins,
-                &b,
-                &[(&a_path, 0x1000)],
-            )),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(absorbed_b.verdicts);
+    let (a_path, b) = native.add_second_provider();
     native.scene.project_paths(7, &[&a_path, &b], 200);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let policy =
-        crate::plan::AdmissionPolicy::Inventory(native.scene.coordinator.attach_set.budget());
-    let relowered = native.scene.coordinator.attach_set.absorb(
-        &fx::lower_named(
-            std::slice::from_ref(&fx::module(&native.scene.pins, &a_path, &[])),
-            &native.scene.pins,
-            policy,
-        ),
-        &native.scene.pins,
-    );
-    native.scene.verdicts.extend(relowered.verdicts);
+    native.drop_membership(&a_path);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 6)]);
     native.scene.coordinator.commit_batch(false).unwrap();
     let policy =
@@ -843,20 +575,8 @@ fn aba_return_advance_conserves() {
     native.scene.verdicts.extend(relowered.verdicts);
     native.counts_read(Vec::new(), vec![(41, 1, 0, 7)]);
     native.scene.coordinator.commit_batch(false).unwrap();
-    let edge_count = |native: &NativeScene, needle: &str| {
-        let registry = &native.scene.coordinator.registry;
-        registry
-            .edges()
-            .find(|edge| {
-                edge.caller == caller
-                    && registry
-                        .module(edge.module)
-                        .is_some_and(|module| module.paths.iter().any(|path| path.contains(needle)))
-            })
-            .map(|edge| edge.entry_count)
-    };
-    assert_eq!(
-        edge_count(&native, "a.so"),
+        assert_eq!(
+        native.edge_count(caller, "a.so"),
         Some(6),
         "premise: the return leg accumulates the new call onto A's history"
     );
@@ -865,17 +585,17 @@ fn aba_return_advance_conserves() {
         native.counts_read(Vec::new(), vec![(41, 1, 0, absolute)]);
         native.scene.coordinator.commit_batch(false).unwrap();
         assert_eq!(
-            edge_count(&native, "a.so"),
+            native.edge_count(caller, "a.so"),
             Some(want_a),
             "the post-return advance stages growth at absolute {absolute}"
         );
         assert_eq!(
-            edge_count(&native, "b.so"),
+            native.edge_count(caller, "b.so"),
             Some(1),
             "B's stale edge keeps exactly its history at absolute {absolute}"
         );
         assert_eq!(
-            edge_count(&native, "a.so").unwrap() + edge_count(&native, "b.so").unwrap(),
+            native.edge_count(caller, "a.so").unwrap() + native.edge_count(caller, "b.so").unwrap(),
             absolute,
             "no duplication, no loss at absolute {absolute}"
         );

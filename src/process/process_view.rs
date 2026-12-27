@@ -533,3 +533,15 @@ pub fn stale_view_ids(views: &[ProcessView]) -> Vec<ProcessViewId> {
         .map(ProcessView::id)
         .collect()
 }
+
+/// Why a process did not pass as the same one, `when` saying at which step:
+/// it has ended, or that could not be told. An unreadable `/proc` is no end.
+pub(crate) fn not_same_words(life: &Life, when: &str) -> String {
+    match life {
+        Life::Ended(_) => format!("the process ended {when}"),
+        Life::Unknown(why) => {
+            format!("could not tell whether the process had ended {when}: {why}")
+        }
+        Life::Runs => format!("could not tell whether the process had ended {when}"),
+    }
+}

@@ -20,7 +20,7 @@ use crate::inspect_identity::{
     application_detail, application_executable, application_json, application_label,
     begin_application, finish_application,
 };
-use crate::process::{ProcessView, ProcessViewId};
+use crate::process::{Life, ProcessView, ProcessViewId};
 use anyhow::Result;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -617,21 +617,19 @@ fn with_extra_skips(outcome: ScanOutcome, extra: Vec<Skipped>) -> ScanOutcome {
 
 fn scan_and_pin_retained_with<C, S, P>(
     context: &mut C,
-    mut still_the_same: impl FnMut(&mut C) -> bool,
+    mut life: impl FnMut(&mut C) -> Life,
     scan: impl FnOnce(&mut C) -> Result<S, String>,
     pin: impl FnOnce(&mut C, &S) -> Result<P, String>,
 ) -> Result<(S, P), String> {
-    if !still_the_same(context) {
-        return Err("process generation changed before inspect".into());
-    }
+    let mut same = |context: &mut C, when: &str| match life(context) {
+        Life::Runs => Ok(()),
+        other => Err(crate::process::not_same_words(&other, when)),
+    };
+    same(context, "before inspect")?;
     let scanned = scan(context)?;
-    if !still_the_same(context) {
-        return Err("process generation changed while inspect was scanning".into());
-    }
+    same(context, "while inspect was scanning it")?;
     let pinned = pin(context, &scanned)?;
-    if !still_the_same(context) {
-        return Err("process generation changed while inspect was pinning".into());
-    }
+    same(context, "while inspect was opening its libraries")?;
     Ok((scanned, pinned))
 }
 
@@ -639,12 +637,12 @@ fn scan_and_pin_retained_with<C, S, P>(
 // not alter the physical scan's result, provider pins or refusal semantics.
 fn scan_and_pin_application_with<C: InspectImageReader, P>(
     context: &mut C,
-    still_the_same: impl FnMut(&mut C) -> bool,
+    life: impl FnMut(&mut C) -> Life,
     scan: impl FnOnce(&mut C) -> Result<ScanOutcome, String>,
     pin: impl FnOnce(&mut C, &ScanOutcome) -> Result<P, String>,
 ) -> Result<(ScanOutcome, P, InspectApplicationResult), String> {
     let pending = begin_application(context);
-    let (scanned, pinned) = scan_and_pin_retained_with(context, still_the_same, scan, pin)?;
+    let (scanned, pinned) = scan_and_pin_retained_with(context, life, scan, pin)?;
     let application = if scanned.mapping_scan_completed() {
         finish_application(pending, context)
     } else {
@@ -743,7 +741,7 @@ fn run_with_view(
     let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES);
     let result = scan_and_pin_application_with(
         &mut context,
-        |context| context.0.view().still_the_same(),
+        |context| context.0.view().life(),
         |context| {
             scan_process_view(
                 &ScanRequest { pid, hints, hooks },

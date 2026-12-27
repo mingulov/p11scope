@@ -191,7 +191,7 @@ fn soft_diagnosis_failure_with_json_prints_a_failure_document() {
         4242,
         true,
         &mut stdout,
-        Err("process generation changed while inspect was scanning".into()),
+        Err("the process ended while inspect was scanning it".into()),
     )
     .unwrap();
     assert_eq!(code, 1);
@@ -201,7 +201,7 @@ fn soft_diagnosis_failure_with_json_prints_a_failure_document() {
     assert_eq!(document["scan"]["status"], "failed");
     assert_eq!(
         document["scan"]["reason"],
-        "process generation changed while inspect was scanning"
+        "the process ended while inspect was scanning it"
     );
     assert_eq!(document["modules"], serde_json::json!([]));
     assert_eq!(document["skipped"], serde_json::json!([]));
@@ -335,14 +335,14 @@ fn soft_diagnosis_failure_without_json_keeps_the_text_line() {
         4242,
         false,
         &mut stdout,
-        Err("process generation changed while inspect was pinning".into()),
+        Err("the process ended while inspect was opening its libraries".into()),
     )
     .unwrap();
     assert_eq!(code, 1);
     assert_eq!(
         String::from_utf8(stdout).unwrap(),
-        "p11scope: cannot inspect pid 4242: process generation changed while inspect was \
-             pinning\n"
+        "p11scope: cannot inspect pid 4242: the process ended while inspect was \
+             opening its libraries\n"
     );
 }
 
@@ -438,7 +438,7 @@ fn inspect_uses_one_generation_through_its_final_target_operation() {
         &mut changed_after_scan,
         |state| {
             state.checks += 1;
-            state.checks < 2
+            crate::process::Life::for_test(state.checks < 2)
         },
         |state| {
             state.events.push("scan");
@@ -468,7 +468,7 @@ fn inspect_uses_one_generation_through_its_final_target_operation() {
         &mut changed_after_pin,
         |state| {
             state.checks += 1;
-            state.checks < 3
+            crate::process::Life::for_test(state.checks < 3)
         },
         |state| {
             state.events.push("scan");
@@ -807,7 +807,7 @@ fn staged_diagnosis(
 ) -> (serde_json::Value, String) {
     let result = scan_and_pin_application_with(
         state,
-        |state| state.alive,
+        |state| crate::process::Life::for_test(state.alive),
         |state| {
             before_scan(state);
             Ok(sample())
@@ -899,4 +899,26 @@ fn pid_inspect_final_exe_unreadable_is_unknown() {
     assert_eq!(json["application_status"], "unavailable");
     assert!(text.starts_with("Unknown executable (PID 4242)"));
     assert_eq!(json["modules"].as_array().unwrap().len(), 1);
+}
+
+/// A check that cannot tell must not read as an end of the process.
+#[test]
+fn a_process_that_cannot_be_checked_is_not_said_to_have_ended() {
+    let unknown = scan_and_pin_retained_with(
+        &mut (),
+        |_| crate::process::Life::Unknown("/proc cannot be read".into()),
+        |_| Ok(()),
+        |_, _| Ok(()),
+    );
+    assert_eq!(
+        unknown.unwrap_err(),
+        "could not tell whether the process had ended before inspect: /proc cannot be read"
+    );
+    let ended = scan_and_pin_retained_with(
+        &mut (),
+        |_| crate::process::Life::for_test(false),
+        |_| Ok(()),
+        |_, _| Ok(()),
+    );
+    assert_eq!(ended.unwrap_err(), "the process ended before inspect");
 }

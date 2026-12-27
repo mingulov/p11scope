@@ -55,7 +55,7 @@ fn pid_inspect_unavailable_memory_preserves_named_mapping() {
     let mut state = ImageStage::new();
     let result = scan_and_pin_application_with(
         &mut state,
-        |s| s.alive,
+        |s| crate::process::Life::for_test(s.alive),
         |_| {
             Ok(ScanOutcome::Unavailable {
                 reason: "ptrace",
@@ -87,7 +87,7 @@ fn pid_inspect_same_path_distinct_provider_inodes_remain_separate() {
     }
     let result = scan_and_pin_application_with(
         &mut state,
-        |s| s.alive,
+        |s| crate::process::Life::for_test(s.alive),
         |_| Ok(outcome),
         |_, _| Ok((PinnedObjects::empty(), Vec::new())),
     );
@@ -114,7 +114,7 @@ fn pid_inspect_final_mapping_failure_with_stable_exe_withholds_identity() {
         );
         let (outcome, (pins, skips), application) = scan_and_pin_application_with(
             &mut context,
-            |context| context.0.view().still_the_same(),
+            |context| context.0.view().life(),
             |context| {
                 Ok(crate::discovery::scan::final_maps_refusal_for_test(
                     context.0.view(),
@@ -195,7 +195,7 @@ fn pid_inspect_completed_empty_scans_retain_observed_identity() {
         );
         let (_, _, application) = scan_and_pin_application_with(
             &mut context,
-            |context| context.0.view().still_the_same(),
+            |context| context.0.view().life(),
             |_| Ok(outcome),
             |context, outcome| {
                 pin_scanned_view_objects(context.0.view(), outcome.modules(), &mut context.1)

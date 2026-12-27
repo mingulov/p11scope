@@ -93,7 +93,7 @@ fn doctor_summary_matches_requested_lane_verdict() {
         ),
         (
             "target readability",
-            "generation changed",
+            "the process ended during the check",
             "select a live target and rerun p11scope doctor --pid <PID>",
             "Next: grant",
         ),

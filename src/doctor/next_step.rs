@@ -198,7 +198,7 @@ pub(super) fn next_step_for(check: &Check, privileged: bool, caps_lacking: bool)
         if detail == "generation unavailable" {
             return "verify the target is live and readable, then rerun p11scope doctor --pid <PID>".into();
         }
-        if ["generation changed", "ESRCH", "ENOENT"]
+        if ["process ended", "generation changed", "ESRCH", "ENOENT"]
             .iter()
             .any(|cause| detail.contains(cause))
         {

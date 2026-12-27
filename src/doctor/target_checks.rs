@@ -3,6 +3,7 @@
 //! split-from: src/doctor.rs
 
 use super::*;
+use crate::process::Life;
 use scopekit_procfs::cgroup::{cgroup_v2_path, read_cgroup_path};
 use scopekit_procfs::maps_read::{MapsReadError, read_maps_file};
 
@@ -12,9 +13,14 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
     let view = crate::process::ProcessView::open(crate::process::ProcessViewId::ALONE, pid)
         .map_err(|_| "generation unavailable")?;
     let root = format!("/proc/{pid}/root");
+    // Whether it ended or could not be told are two different answers.
+    let lost = || match view.life() {
+        Life::Ended(_) => "the process ended during the check",
+        _ => "could not tell whether the process had ended during the check",
+    };
     let maps_opened = view
         .run_while_same(|| read_maps_file(format!("/proc/{pid}/maps")))
-        .map_err(|_| "generation changed")
+        .map_err(|_| lost())
         .and_then(|result| {
             result.map_err(|error| match error {
                 MapsReadError::Malformed(_) => "maps invalid",
@@ -25,12 +31,12 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
     let index = MapIndex::new(entries).map_err(|_| "maps invalid")?;
     let mem_opened = view
         .run_while_same(|| std::fs::File::open(format!("/proc/{pid}/mem")))
-        .map_err(|_| "generation changed")
+        .map_err(|_| lost())
         .and_then(|result| result.map_err(|_| "mem unavailable"));
     let _mem = mem_opened.as_ref().map_err(|reason| *reason)?;
     let root_opened = view
         .run_while_same(|| std::fs::File::open(&root))
-        .map_err(|_| "generation changed")
+        .map_err(|_| lost())
         .and_then(|result| result.map_err(|_| "root unavailable"));
     let _root = root_opened.as_ref().map_err(|reason| *reason)?;
 
@@ -108,10 +114,7 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
     let providers = *provider_identities_opened
         .as_ref()
         .map_err(|reason| *reason)?;
-    let generation_stable = view
-        .still_the_same()
-        .then_some(())
-        .ok_or("generation changed");
+    let generation_stable = view.still_the_same().then_some(()).ok_or_else(lost);
     if !target_readability_proven([
         generation_stable.as_ref().map(|_| ()).map_err(|_| ()),
         maps_opened.as_ref().map(|_| ()).map_err(|_| ()),
@@ -122,7 +125,7 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
             .map(|_| ())
             .map_err(|_| ()),
     ]) {
-        return Err("generation changed");
+        return Err(lost());
     }
     Ok(providers)
 }

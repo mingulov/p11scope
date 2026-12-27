@@ -77,6 +77,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `doctor` and `inspect` no longer say "process generation changed": they say
+  that the process ended, or that it could not be told whether it had.
 - `inspect --system` says how often a gap came, as `(N times)` in the text
   and `repeats` in the JSON, instead of dropping the repeats.
 - `inventory --provider-info`: the counts of lost or unmatched provider

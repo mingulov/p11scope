@@ -620,11 +620,12 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
     // One generation from the first check to the last pin read, mirroring
     // pid-inspect: a member that changes mid-scan is re-read as whatever
     // it is now (usually gone), never half of each generation.
-    if !view_handle.still_the_same() {
+    let life = view_handle.life();
+    if !matches!(life, Life::Runs) {
         return member_not_scanned(
             pid,
             view,
-            "the process generation changed before inspect",
+            &crate::process::not_same_words(&life, "before inspect"),
             noise,
             gaps,
         );
@@ -652,11 +653,12 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
             );
         }
     };
-    if !view_handle.still_the_same() {
+    let life = view_handle.life();
+    if !matches!(life, Life::Runs) {
         return member_not_scanned(
             pid,
             view,
-            "the process generation changed while inspect was scanning",
+            &crate::process::not_same_words(&life, "while inspect was scanning it"),
             noise,
             gaps,
         );
@@ -685,11 +687,12 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
             );
         }
     };
-    if !view_handle.still_the_same() {
+    let life = view_handle.life();
+    if !matches!(life, Life::Runs) {
         return member_not_scanned(
             pid,
             view,
-            "the process generation changed while inspect was pinning",
+            &crate::process::not_same_words(&life, "while inspect was opening its libraries"),
             noise,
             gaps,
         );

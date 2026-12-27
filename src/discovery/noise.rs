@@ -66,6 +66,7 @@ pub fn classify_discovery_noise(subject: &str, reason: &str) -> DiscoveryNoiseCl
         || reason.contains("exited before mutation")
         || reason.contains("exited during the snapshot")
         || reason.contains("generation changed")
+        || reason.contains("the process ended ")
         || reason.contains("ESRCH")
     {
         DiscoveryNoiseClass::ProcessEnded

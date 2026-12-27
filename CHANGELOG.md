@@ -225,9 +225,10 @@ versioned separately and are opaque, exact dispatch keys.
   ended. Now what is held for it stays until a later pass can tell.
 - Before Linux 7.0 and with full preemption (`preempt=full`), one program start
   at the wrong moment could end all mechanisms and keys for the rest of a
-  recording; the calls were still counted. The recording now goes on, and only
-  the calls that such a program makes in its parent's memory stay without
-  details. 0.8.2 has this fault too.
+  recording; the calls were still counted. The recording now goes on with its
+  details. 0.8.2 has this fault too. As before, a child that calls the library
+  while it still runs in its parent's memory (`vfork`) costs details of other
+  calls as well; the report counts them.
 - In rare cases `--key-operations` could count a use under the wrong key; 0.8.2
   can do so too. It took a skipped hook at the start of a call that may free a
   handle (`C_DestroyObject`, `C_CloseSession`, `C_CloseAllSessions`,

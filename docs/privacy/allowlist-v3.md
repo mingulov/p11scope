@@ -623,7 +623,9 @@ original scan deadline. All state dies with the owning Session.
 Kernel metadata read transiently by the hooks and never stored except as
 the counters above: `vm_file`, `f_inode`, `i_ino`, `i_sb->s_dev`, `vm_mm`,
 `mm_users`, `current->mm`, `current->flags` (the `PF_KTHREAD` bit only, to
-exclude mm borrowers from localization), `group_leader`, `clone_flags`. No
+exclude mm borrowers from localization), `group_leader`, `clone_flags`,
+`signal->live`, and the `tgid` and `start_boottime` of a started process,
+which only `UNMARKED_SHARER` keeps, as said above. No
 syscall argument, user address or length, target memory, or kernel pointer
 is captured or emitted. The birth marker's exec-hook read of the group
 leader's `self_exec_id` is covered separately in

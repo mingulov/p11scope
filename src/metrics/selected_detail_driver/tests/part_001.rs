@@ -1,8 +1,7 @@
 use super::super::counter_collector::{
-    CounterCell, CounterCollector, CounterHealth, CounterLimits, CounterObservation,
-    CounterRead, CounterRow, ReadReservation, ReadWindow,
+    CounterCell, CounterHealth, CounterLimits, CounterRead, CounterRow, ReadReservation,
+    ReadWindow,
 };
-use super::super::selected_detail::{BanksBroad, verify_reserve_inputs};
 use super::k0_fixtures::{
     k0_clean, k0_stage, limits_consistent, limits_with_rvs, scripted_read_consistent,
     scripted_read_with_rvs, stage_single_provider, window_of,
@@ -10,21 +9,10 @@ use super::k0_fixtures::{
 use super::*;
 use crate::attach::counter_banks::tests::{stage_toggle_banks, toggle_provider};
 use crate::discovery::identity::PinnedObjectId;
-use crate::inventory_promotion::lifecycle::{
-    SelectedActivationBinding, scripted_promotion_view_for_test,
-    scripted_promotion_view_with_baseline_for_test,
-};
-use crate::inventory_promotion::{
-    CaptureId, Promoter, PromotionCancel, PromotionEnd, PromotionRefusal, PromotionRequest,
-    PromotionRequestError, PromotionState, PromotionView, SelectedEndpointReceipt,
-    ViewRevision,
-};
 use crate::plan::Slot;
 use crate::semantics_edge::resources::SemanticResourcePool;
 use p11scope_ebpf_common::{CountStats, RvKey, SlotStats, TimestampStats};
-use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
-use std::time::{Duration, Instant};
 
 const BROAD_GENERATION: u64 = 7;
 
@@ -127,12 +115,9 @@ fn counts_for(plan: &AttachPlan, entered: u64, returned: u64) -> Vec<(u64, u64, 
 /// never assumed.
 struct MultiScene {
     _dir: tempfile::TempDir,
-    objects: PinnedObjects,
-    id_a: PinnedObjectId,
-    id_b: PinnedObjectId,
+    _objects: PinnedObjects,
     plan: AttachPlan,
-    banks: crate::attach::counter_banks::CounterBanks,
-    pool: SemanticResourcePool,
+    _banks: crate::attach::counter_banks::CounterBanks,
 }
 
 fn provider_slot(index: u32, object: PinnedObjectId, offset: u64, name: &str) -> Slot {
@@ -190,272 +175,10 @@ fn stage_two_providers(pool: SemanticResourcePool) -> MultiScene {
     let banks = stage_toggle_banks(&pool, &objects, &mut plan);
     MultiScene {
         _dir: dir,
-        objects,
-        id_a,
-        id_b,
+        _objects: objects,
         plan,
-        banks,
-        pool,
+        _banks: banks,
     }
-}
-
-/// A proved request plus its preparation bundle, through the real
-/// guards: `Promoter::request_with_endpoint` verifies the pair
-/// against the immutable viewed frame, the pre-view baseline
-/// batch genuinely derives the image baseline for the live
-/// original, and the bundle carries scripted attach/convert
-/// envelopes over the provider's real pinned subset.
-struct PromotionScene {
-    promoter: Promoter,
-    request: PromotionRequest,
-    bundle: crate::inventory_promotion::lifecycle::PreparationBundle,
-}
-
-fn promotion_scene(
-    convert_plan: AttachPlan,
-    convert_pins: PinnedObjects,
-    required: PinnedObjectId,
-    endpoint: Option<u64>,
-    cookie: u64,
-    exec_id: u64,
-) -> PromotionScene {
-    promotion_scene_with_required(
-        convert_plan,
-        convert_pins,
-        BTreeMap::from([(required, BTreeSet::from([0]))]),
-        endpoint,
-        cookie,
-        exec_id,
-    )
-}
-
-fn promotion_scene_with_required(
-    convert_plan: AttachPlan,
-    convert_pins: PinnedObjects,
-    required_map: BTreeMap<PinnedObjectId, BTreeSet<u32>>,
-    endpoint: Option<u64>,
-    cookie: u64,
-    exec_id: u64,
-) -> PromotionScene {
-    use crate::discovery::caller_registry::{CallerId, ModuleId};
-    let pin = Arc::new(crate::process::PidPin::open(std::process::id()).expect("self pins"));
-    let custody = crate::process::weak_custody_for_test(&pin);
-    let view = scripted_promotion_view_with_baseline_for_test(
-        pin.pid(),
-        pin.start_time(),
-        1,
-        custody,
-        cookie,
-        exec_id,
-    );
-    let mut promoter = Promoter::new();
-    assert!(promoter.enable(crate::inventory_promotion::CaptureId::new(11)));
-    match endpoint {
-        Some(offset) => {
-            let receipt = crate::inventory_promotion::SelectedEndpointReceipt::new(
-                view.revision(),
-                offset,
-            );
-            promoter
-                .request_with_endpoint(Arc::clone(&view), CallerId(3), ModuleId(5), receipt)
-                .expect("exact pair with endpoint receipt queues");
-        }
-        None => {
-            promoter
-                .request(Arc::clone(&view), CallerId(3), ModuleId(5))
-                .expect("exact legacy pair queues");
-        }
-    }
-    let request = promoter.take_request().expect("mailbox holds it");
-    let baseline = view
-        .baseline()
-        .expect("view carries its pre-view batch")
-        .for_request(&request, &pin, 1)
-        .expect("genuine baseline derivation");
-    let bundle = crate::inventory_promotion::lifecycle::PreparationBundle {
-        attach: crate::inventory_semantics::AttestedSubset::scripted(
-            convert_plan.clone(),
-            convert_pins.clone(),
-            required_map.clone(),
-        ),
-        convert: crate::inventory_semantics::AttestedSubset::scripted(
-            convert_plan,
-            convert_pins,
-            required_map,
-        ),
-        baseline,
-        original: Arc::clone(&pin),
-        parent: crate::attach::Scope::Pid(pin.pid()),
-        backend: crate::attach::BackendSelection::Auto,
-        window: crate::attach::capture::ReadWindow::new(
-            1,
-            Instant::now() + Duration::from_secs(30),
-        )
-        .expect("positive preparation window"),
-    };
-    PromotionScene {
-        promoter,
-        request,
-        bundle,
-    }
-}
-
-/// The convert envelope for one provider object: that provider's
-/// broad slots verbatim, reindexed dense.
-fn convert_for(plan: &AttachPlan, object: PinnedObjectId) -> AttachPlan {
-    let mut slots: Vec<Slot> = plan
-        .slots
-        .iter()
-        .filter(|slot| slot.object == object)
-        .cloned()
-        .collect();
-    for (index, slot) in slots.iter_mut().enumerate() {
-        slot.index = index as u32;
-    }
-    AttachPlan::from_slots(slots)
-}
-
-/// Counting inner activation source: records every CAS attempt
-/// through a shared counter. Production passes the genuine
-/// minter; twins assert zero attempts on every pre-CAS path.
-struct StubInner {
-    calls: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl crate::inventory_promotion::lifecycle::NativeActivationSource for StubInner {
-    fn activate(
-        &mut self,
-        _session: &crate::attach::Session,
-        expected: &SelectedActivationBinding,
-    ) -> Result<
-        crate::inventory_promotion::lifecycle::NativeCasReceipt,
-        crate::inventory_promotion::lifecycle::NativeActivationRefusal,
-    > {
-        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(crate::inventory_promotion::lifecycle::NativeCasReceipt::scripted(*expected))
-    }
-}
-
-fn stub_source() -> (Box<StubInner>, Arc<std::sync::atomic::AtomicUsize>) {
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    (
-        Box::new(StubInner {
-            calls: Arc::clone(&calls),
-        }),
-        calls,
-    )
-}
-
-/// Genuine install capacity from a real (empty) coordinator: the
-/// reservation/charge path is real; only the coordinator is
-/// test-built.
-fn capacity() -> PromotionInstallCapacity {
-    let coordinator =
-        crate::discovery::engine::inventory_coordinator::InventoryCoordinator::new(
-            crate::attach::Scope::Pid(std::process::id()),
-            crate::discovery::hooks::HookRegistry::builtin(),
-            Vec::new(),
-            vec![],
-            crate::discovery::caller_registry::OsProcessSource,
-            crate::discovery::caller_registry::RegistryLimits::default_limits(),
-        )
-        .expect("test coordinator builds");
-    coordinator
-        .reserve_promotion_install()
-        .expect("test capacity reserves")
-}
-
-/// Poll the driver until it emits an event or the bound lapses.
-/// Twins rendezvous on emitted events, never on naked sleeps.
-fn driver_poll_until(driver: &mut PromotionDriver, bound: Duration) -> Option<DriverEvent> {
-    let deadline = Instant::now() + bound;
-    let mut sink = std::io::sink();
-    loop {
-        if let Some(event) = driver.poll(&mut sink) {
-            return Some(event);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "driver emitted no event within the bound"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-fn broad_generation() -> NonZeroU64 {
-    NonZeroU64::new(BROAD_GENERATION).unwrap()
-}
-
-fn expected_binding(
-    domain: crate::attach::capture::NativeDomainId,
-    generation: u64,
-    cookie: u64,
-    exec_id: u64,
-) -> SelectedActivationBinding {
-    SelectedActivationBinding::new(
-        domain,
-        generation,
-        p11scope_ebpf_common::ImageIdentity {
-            task_cookie: cookie,
-            exec_id,
-        },
-    )
-}
-
-/// A scripted sealed lane over the scene's convert envelope plus
-/// a scripted permit: reclaim-path scenes only (I4) — the lane
-/// must dispose, never install.
-fn scripted_lane_for(
-    proved: &PromotionScene,
-    binding: SelectedActivationBinding,
-) -> crate::inventory_semantics::selected::ProvisionalSelectedLane {
-    let shell = crate::inventory_semantics::AttestedSemanticLane::start(
-        crate::inventory_semantics::AttestedSubset::scripted(
-            proved.bundle.convert_subset().plan().clone(),
-            proved.bundle.convert_subset().pins().clone(),
-            proved.bundle.convert_subset().required().clone(),
-        ),
-        &crate::attach::Scope::Pid(std::process::id()),
-        crate::attach::BackendSelection::Auto,
-    )
-    .expect("scripted subset forms a shell lane");
-    let permit =
-        crate::attach::selected_detailed::SelectedConstructionPermit::scripted_for_test(
-            crate::events::EventsDomain::test_standin(0x70),
-            Arc::clone(&proved.bundle.original),
-            crate::attach::Scope::Pid(proved.bundle.original.pid()),
-            binding.domain(),
-            binding.image(),
-            binding.generation(),
-            proved.bundle.baseline.clone(),
-        );
-    crate::inventory_semantics::selected::ProvisionalSelectedLane::scripted_for_test(
-        shell, permit,
-    )
-}
-
-/// A posed install handoff over the scene's sealed lane for the
-/// given binding: reclaim-path scenes only (I4) — the handoff
-/// must dispose, never install.
-fn scripted_pending_for(
-    proved: &PromotionScene,
-    binding: SelectedActivationBinding,
-) -> crate::inventory_promotion::lifecycle::PendingInstall {
-    use crate::inventory_promotion::lifecycle::{PendingInstall, SelectedActivationProof};
-    let lane = scripted_lane_for(proved, binding);
-    let proof = SelectedActivationProof::mint(
-        &proved.request,
-        binding,
-        crate::inventory_promotion::lifecycle::NativeCasReceipt::scripted(binding),
-    )
-    .expect("matching receipt mints");
-    PendingInstall::from_parts(proof, lane, capacity())
-}
-
-fn settled_failure() -> crate::inventory_promotion::lifecycle::PreparationOutcome {
-    crate::inventory_promotion::lifecycle::PreparationOutcome::Failed(
-        crate::attach::selected_detailed::SelectedPreparationFailure::scripted_settled(),
-    )
 }
 
 #[test]

@@ -1,73 +1,45 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! 6.15 driver packet: CLI endpoint selection plus live
-//! counter→detail promotion/demotion orchestration over the
-//! handoff→gate adapter (WF §D2.3 ordering as amended R2-D2-A…E).
+//! `--select-endpoint`: endpoint selection and the K0 window.
 //!
-//! Stage 0 ([`resolve_selection`]) is production-live in the metrics
-//! driver: the `--select-endpoint` name resolves against the live
-//! broad plan (exactly one slot, never first-match) and the scope
-//! resolves to one live original (`--pid`/owned only). The
-//! K0 window ([`open_k0_window`]/[`close_k0_window`]) details the
-//! selection from the broad banks' own cells between a
-//! selection-time read and the close read; an exec of the selected
-//! caller voids it via the broad exec witness. Unresolvable
-//! selections and voided windows record their named refusal and the
-//! aggregate capture continues untouched.
-//!
-//! The [`PromotionDriver`] runs the full D2.3 ordering over the real
-//! seams — adapter reserve, lifecycle start with the gated source,
-//! poll (cancel/stop/disposal/install), reclaim and close — with the
-//! window ledger and the additive report composer. Twins and root
-//! controls drive it end to end; the production metrics path reaches
-//! it once the host composition lands (STAGED below).
+//! [`resolve_selection`] resolves the name against the live broad plan
+//! (exactly one slot, never first-match) and the scope to one live original
+//! (`--pid`/owned only). The K0 window ([`k0`]) details the selection from
+//! the broad banks' own cells between a selection-time read and the close
+//! read; an exec of the selected caller voids it via the broad exec
+//! witness. Unresolvable selections and voided windows record their named
+//! refusal and the aggregate capture continues untouched.
 
 use super::counter_collector::{
-    CounterCollector, CounterDeltas, CounterLimits, CounterObservation, CounterRead, ReadStage,
+    CounterCollector, CounterLimits, CounterObservation, CounterRead, ReadStage,
 };
 use super::counter_reader::ReaderShapeCause;
-use super::selected_detail::{
-    AcceptedBracket, BoundWindow, BroadBracketCollector, BroadSession, DetailCloseRefusal,
-    DetailCloseReport, DetailWindowCustody, DetailWindowEvent, GatedActivationSource,
-    PreparedChildReceipt, ReserveRefusal, SelectedDetailRefusal,
-};
+use super::selected_detail::SelectedDetailRefusal;
 use crate::attach::Scope;
-use crate::attach::counter_banks::{BankRefusal, CounterDetailWindow, DetailToggleRefusal};
+use crate::attach::counter_banks::{BankRefusal, DetailToggleRefusal};
 use crate::attach::{LifecycleFacts, PidContinuityRefusal, Session, clock_origins_comparable};
-use crate::discovery::engine::inventory_coordinator::semantics::PromotionInstallCapacity;
 use crate::discovery::identity::PinnedObjects;
-use crate::inventory_promotion::lifecycle::{
-    LifecycleEvent, NativeActivationSource, PendingInstall, PreparationBundle, PreparationOutcome,
-    SelectedLifecycleService, validate_subset_shape,
-};
-use crate::inventory_promotion::{
-    PromotionEnd, PromotionOutcome, PromotionRefusal, PromotionRequest, PromotionStatusUpdate,
-    RequestId,
-};
+use crate::inventory_promotion::PromotionRefusal;
 use crate::plan::{AdmissionPolicy, AttachKey, AttachPlan, Slot};
 use crate::process::PidPin;
-use crate::semantics_edge::resources::{SemanticResourcePool, SemanticResourceReserver};
-use p11scope_ebpf_common::{
-    CounterMode, DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, DiscoveryRecord,
-};
+use crate::semantics_edge::resources::SemanticResourceReserver;
+use p11scope_ebpf_common::{DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, DiscoveryRecord};
 use std::sync::Arc;
 mod k0;
-mod promotion;
-mod refusal_rows;
-#[cfg_attr(not(test), allow(unused_imports))]
+#[cfg(test)]
+pub(crate) use self::k0::k0_owned_clock_refusal;
 pub(crate) use self::k0::{
-    K0Close, K0Facts, K0Window, close_k0_production, k0_comparable_losses, k0_owned_clock_refusal,
-    open_k0_production, with_selected_detail,
+    K0Close, K0Window, close_k0_production, k0_comparable_losses, open_k0_production,
+    with_selected_detail,
 };
-#[cfg_attr(not(test), allow(unused_imports))]
+#[cfg(test)]
 pub(super) use self::k0::{
-    close_k0_window, close_k0_window_with_losses, close_k0_window_with_tail,
+    K0Facts, close_k0_window, close_k0_window_with_losses, close_k0_window_with_tail,
     close_k0_window_with_tail_and_losses, k0_read_again_when_torn, open_k0_window,
     open_k0_window_with_losses,
 };
-#[cfg_attr(not(test), allow(unused_imports))]
-pub(crate) use self::promotion::{DriverCloseError, DriverEvent, PromotionDriver};
-use refusal_rows::{reserve_refused_row, start_refused_row};
+#[cfg(test)]
+use p11scope_ebpf_common::CounterMode;
 
 /// One resolved CLI selection: the unique broad slot plus the pinned
 /// live original the detail child would be prepared for. Resolution
@@ -224,16 +196,11 @@ pub(crate) struct SelectionRecord {
     pub(crate) refusal: Option<&'static str>,
 }
 
-/// The driver's window ledger: the selection record, the window and
-/// driver event rows in tick order, and the close products (lineage,
-/// aggregate bracket, staged detail rows) for the composer. Carries
-/// no combined totals: aggregate intervals render only from broad
-/// reads, detail only from the child's own stream, joined only
-/// through lineage.
+/// The window ledger: the selection record and the close products
+/// (aggregate bracket, detail rows) for the composer. Carries no combined
+/// totals: aggregate intervals render only from broad reads.
 pub(crate) struct SelectionLedger {
     selection: Option<SelectionRecord>,
-    events: Vec<serde_json::Value>,
-    lineage: Option<serde_json::Value>,
     aggregate: Option<serde_json::Value>,
     detail: Option<serde_json::Value>,
     /// The selected slot's entered and returned counts in the opening reading,
@@ -247,8 +214,6 @@ impl SelectionLedger {
     pub(crate) fn new() -> Self {
         Self {
             selection: None,
-            events: Vec::new(),
-            lineage: None,
             aggregate: None,
             detail: None,
             opened: None,
@@ -298,75 +263,6 @@ impl SelectionLedger {
     fn mark_selection_refused(&mut self, refusal: &'static str) {
         if let Some(selection) = self.selection.as_mut() {
             selection.refusal = Some(refusal);
-        }
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (6.15): called from the staged orchestration entries.
-    fn record_event(&mut self, row: serde_json::Value) {
-        self.events.push(row);
-    }
-
-    /// Record a delivered close: the lineage plus the aggregate
-    /// bracket over the window's true interval. A close without an
-    /// after receipt records lineage alone (no interval, never
-    /// fabricated zeros).
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (6.15): called from the staged orchestration entries.
-    fn record_close(
-        &mut self,
-        report: &DetailCloseReport,
-        request: &PromotionRequest,
-        mode: CounterMode,
-    ) {
-        use super::selected_detail::{render_aggregate_bracket, render_lineage_row};
-        if let Some(receipt) = request.endpoint() {
-            let lineage = render_lineage_row(request, receipt.file_offset(), report);
-            if let Some(inner) = lineage.get("selected_detail") {
-                self.lineage = Some(inner.clone());
-            }
-        }
-        if let Some(deltas) = report
-            .after_receipt
-            .as_ref()
-            .and_then(|receipt| receipt.deltas())
-        {
-            self.aggregate = Some(render_aggregate_bracket(
-                deltas,
-                mode,
-                report.seq_before,
-                report.seq_after,
-            ));
-        }
-    }
-
-    /// Record a refused close: the explicit close-refused row plus the
-    /// true close boundary's aggregate when the refusal carries one —
-    /// never a fabricated lineage.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (6.15): called from the staged orchestration entries.
-    fn record_close_refused(
-        &mut self,
-        refusal: &DetailCloseRefusal,
-        request: &PromotionRequest,
-        mode: CounterMode,
-    ) {
-        use super::selected_detail::{render_aggregate_bracket, render_close_refused_row};
-        if let Some(receipt) = request.endpoint() {
-            self.events.push(render_close_refused_row(
-                request,
-                receipt.file_offset(),
-                refusal.refusal,
-            ));
-        }
-        if let Some(deltas) = refusal
-            .after_receipt
-            .as_ref()
-            .and_then(|receipt| receipt.deltas())
-        {
-            self.aggregate = Some(render_aggregate_bracket(
-                deltas,
-                mode,
-                refusal.seq_before,
-                refusal.seq_after,
-            ));
         }
     }
 }

@@ -160,12 +160,10 @@ pub(in crate::metrics) fn limits_consistent(plan: &AttachPlan) -> CounterLimits 
 /// publication algorithm. The directory holds the scene alive.
 pub(in crate::metrics) struct BroadScene {
     pub(in crate::metrics) _dir: tempfile::TempDir,
-    #[allow(dead_code)]
-    pub(in crate::metrics) path: std::path::PathBuf,
-    pub(in crate::metrics) objects: PinnedObjects,
+    pub(in crate::metrics) _objects: PinnedObjects,
     pub(in crate::metrics) object: PinnedObjectId,
     pub(in crate::metrics) plan: AttachPlan,
-    pub(in crate::metrics) banks: crate::attach::counter_banks::CounterBanks,
+    pub(in crate::metrics) _banks: crate::attach::counter_banks::CounterBanks,
     pub(in crate::metrics) pool: SemanticResourcePool,
 }
 
@@ -182,11 +180,10 @@ pub(in crate::metrics) fn stage_single_provider(
     let banks = stage_toggle_banks(&pool, &objects, &mut plan);
     BroadScene {
         _dir: dir,
-        path,
-        objects,
+        _objects: objects,
         object,
         plan,
-        banks,
+        _banks: banks,
         pool,
     }
 }

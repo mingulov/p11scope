@@ -333,70 +333,21 @@ pub(super) fn counter_growth_ceiling_refusal(
     }
 }
 
-// ---- selected-detail toggle (A2.8, R5) ----
+// ---- selected-detail window ----
 
-/// Why a selected-detail window refused to open against a broad counter
-/// Session (parent contracts §2 toggle refusal row). Every refusal
-/// precedes any child native work: a refused open attaches no links and
-/// charges nothing, and broad keeps counting.
+/// Why a selected-detail window over a broad counter Session was refused
+/// or withheld. Broad keeps counting in every case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DetailToggleRefusal {
     /// The broad Session carries no counter banks.
     BroadNotCounter,
     /// The broad Session is stopping or detached.
     BroadStopping,
-    /// The child spec is not a Detailed child: no endpoints or more
-    /// than [`MAX_SLOTS`].
-    ChildShape,
     /// The selection is not a published broad row (out of range,
     /// pending, retired, or no longer naming its published key).
     NotPublished,
-    /// The child names another kernel file than the broad retained
-    /// provider, does not cover the selected endpoint, or names ids
-    /// unresolvable in the given store.
-    Foreign,
-    /// Whether the child names the broad retained file could not be told.
-    Unproven,
-    /// The retained provider changed under the pin (broad or child side).
-    Changed,
     /// Broad is quarantined (flag or poisoned locks).
     Quarantined,
-    /// The child start charge was refused (bytes or FD headroom).
+    /// The read was refused by the resource pool.
     Budget,
-}
-
-impl DetailToggleRefusal {
-    /// Why a child object is not the retained one: the same file with other
-    /// bytes, another file, or nobody knows.
-    pub(super) fn of_another(sameness: Sameness) -> Self {
-        match sameness {
-            Sameness::Same => Self::Changed,
-            Sameness::CannotTell => Self::Unproven,
-            Sameness::Different => Self::Foreign,
-        }
-    }
-}
-
-/// How a closed window's broad identity drifted from its open mark. Close
-/// always delivers the lineage; the drift names the first mismatch in
-/// generation/indices/bank-ids/transaction order, if any.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DetailToggleDrift {
-    Generation {
-        before: NonZeroU64,
-        after: NonZeroU64,
-    },
-    Indices {
-        before: Vec<u32>,
-        after: Vec<u32>,
-    },
-    BankIds {
-        bank: u32,
-        before: Option<u32>,
-        after: Option<u32>,
-    },
-    Transaction {
-        before: Option<NonZeroU64>,
-        after: Option<NonZeroU64>,
-    },
 }

@@ -4,7 +4,7 @@
 
 use super::{BpfLoopVerdict, CapturePolicy, Scope, Session};
 use crate::bpf_maps::Ebpf;
-use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
+use crate::discovery::identity::{PinnedObjects, RetainedInventoryTarget};
 use crate::plan::{AttachKey, AttachPlan, Slot};
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourcePool, SemanticResourceReserver,
@@ -12,14 +12,12 @@ use crate::semantics_edge::resources::{
 use anyhow::{Context, Result, ensure};
 use aya::maps::{HashMap, Map, MapData, MapError, MapType};
 use aya::programs::UProbe;
-use p11scope_ebpf_common::{
-    CallStart, CounterMode, MAX_SLOTS, RV_ENTRIES, START_ENTRIES, SlotStats,
-};
+use p11scope_ebpf_common::CounterMode;
 use scopekit_identity::file::Sameness;
 use std::collections::BTreeSet;
 use std::mem::size_of;
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod budgets;
@@ -145,6 +143,7 @@ impl CounterBanks {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)] // The size comes from a resolver in src/run; remove both together.
     pub(crate) fn detail_child_ring_bytes(&self) -> u32 {
         self.detail_child_ring_bytes
     }
@@ -269,68 +268,6 @@ impl CounterBanks {
                 .enumerate()
                 .all(|(offset, slot)| slot.index == first + offset as u32)
     }
-}
-
-/// First broad-identity mismatch between the open mark and a later mark,
-/// in generation/indices/bank-ids/transaction order. An appended index
-/// tail, appended banks, an advanced waterline and exhaustion past the
-/// open mark all verify clean: the prefix is what must hold.
-fn verify_broad_mark(before: &BroadReadMark, after: &BroadReadMark) -> Option<DetailToggleDrift> {
-    if before.generation != after.generation {
-        return Some(DetailToggleDrift::Generation {
-            before: before.generation,
-            after: after.generation,
-        });
-    }
-    if after.indices.len() < before.indices.len()
-        || after.indices[..before.indices.len()] != before.indices[..]
-    {
-        return Some(DetailToggleDrift::Indices {
-            before: before.indices.clone(),
-            after: after.indices.clone(),
-        });
-    }
-    for (bank, id) in &before.bank_ids {
-        let current = after
-            .bank_ids
-            .iter()
-            .find_map(|(other, other_id)| (*other == *bank).then_some(*other_id));
-        if current != Some(*id) {
-            return Some(DetailToggleDrift::BankIds {
-                bank: *bank,
-                before: Some(*id),
-                after: current,
-            });
-        }
-    }
-    let orders = match (before.transaction, after.transaction) {
-        (Some(first), Some(second)) => second >= first,
-        (Some(_), None) => true,
-        (None, None) => true,
-        (None, Some(_)) => false,
-    };
-    if !orders {
-        return Some(DetailToggleDrift::Transaction {
-            before: before.transaction,
-            after: after.transaction,
-        });
-    }
-    None
-}
-
-/// Whether a retained child target is the broad retained object:
-/// equal non-empty digest, equal pin, and the same kernel file behind
-/// both fds. The pin-store comparison's target-vs-target form (the
-/// store form additionally short-circuits on equal mappings, which
-/// implies the same kernel file; an fstat failure here refuses
-/// fail-closed instead).
-fn retained_same_object(child: &RetainedInventoryTarget, broad: &RetainedInventoryTarget) -> bool {
-    let (_, child_digest) = child.borrowed_file_and_digest();
-    let (_, broad_digest) = broad.borrowed_file_and_digest();
-    !broad_digest.is_empty()
-        && child_digest == broad_digest
-        && child.content_key() == broad.content_key()
-        && child.sameness(broad) == Sameness::Same
 }
 
 #[cfg(test)]

@@ -842,15 +842,6 @@ impl FdSnapshot {
     }
 }
 
-/// Admit the child start FDs against one snapshot: exact headroom passes,
-/// a short soft limit and unreadable state refuse with Budget.
-pub(super) fn admit_detail_child_fds(
-    file_descriptors: usize,
-    read: impl FnOnce() -> Result<FdSnapshot, BankRefusal>,
-) -> Result<(), DetailToggleRefusal> {
-    check_fd_headroom_with(file_descriptors, read).map_err(|_| DetailToggleRefusal::Budget)
-}
-
 #[cfg(test)]
 mod tests {
     use super::CounterMode;

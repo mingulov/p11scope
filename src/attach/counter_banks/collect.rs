@@ -5,10 +5,6 @@
 use super::*;
 use crate::bpf_maps::ReadMap;
 
-pub(crate) use self::detail_window::*;
-
-mod detail_window;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BankPublication {
     Published {
@@ -452,39 +448,5 @@ impl Session {
             .as_ref()
             .ok_or(BankRefusal::Shape(BankShapeCause::BanksMissingForView))?
             .budgets(rv_used)
-    }
-}
-
-impl Session {
-    /// Reserve a selected-detail window against this broad counter
-    /// Session (reads its banks and facts). `child_objects` is the
-    /// store the child slot ids resolve in — the convert subset's own
-    /// id space, never the broad store. STAGED (6.15): called by the
-    /// detail adapter's session-level reserve; unit coverage runs
-    /// banks-level.
-    pub(crate) fn reserve_gate_window(
-        &self,
-        broad_plan: &AttachPlan,
-        child_objects: &PinnedObjects,
-        selected: u32,
-        child_slots: &[Slot],
-        read_seq_before: u64,
-        reserve: &SemanticResourceReserver,
-    ) -> Result<DetailWindowReservation, DetailToggleRefusal> {
-        let Some(banks) = self.counter_banks.as_ref() else {
-            return Err(DetailToggleRefusal::BroadNotCounter);
-        };
-        banks.reserve_detail_window(
-            BroadToggleFacts {
-                generation: self.counter_collection_generation(),
-                stopped: self.mutation_stopped(),
-            },
-            broad_plan,
-            child_objects,
-            selected,
-            child_slots,
-            read_seq_before,
-            reserve,
-        )
     }
 }

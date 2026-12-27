@@ -86,7 +86,7 @@ fn k0_read_refusal(stage: ReadStage) -> SelectedDriverRefusal {
 /// refusal and opens nothing; aggregate capture is untouched.
 /// Metrics-internal like the reads it observes: production enters
 /// through [`open_k0_production`].
-#[cfg_attr(not(test), allow(dead_code))] // Zero-loss open for twins; production opens with its losses.
+#[cfg(test)]
 pub(in crate::metrics) fn open_k0_window(
     resolved: ResolvedSelection,
     limits: CounterLimits,
@@ -182,7 +182,7 @@ pub(in crate::metrics) fn open_k0_window_with_losses(
 /// `detail` stay absent and the main report's aggregate alone
 /// carries the capture. Metrics-internal like the reads it observes:
 /// production enters through [`close_k0_production`].
-#[cfg_attr(not(test), allow(dead_code))] // No-tail close for twins; production closes with its tail.
+#[cfg(test)]
 pub(in crate::metrics) fn close_k0_window(
     window: K0Window,
     close_plan: &AttachPlan,
@@ -206,7 +206,7 @@ pub(in crate::metrics) fn close_k0_window(
 
 /// Close the K0 window with explicit close-time discovery losses:
 /// twins script growth, production passes the live snapshot.
-#[cfg_attr(not(test), allow(dead_code))] // No-tail loss close for twins; production closes with its tail.
+#[cfg(test)]
 pub(in crate::metrics) fn close_k0_window_with_losses(
     window: K0Window,
     close_plan: &AttachPlan,
@@ -283,7 +283,7 @@ fn scan_k0_tail(
 /// contract position (after retirement, before loss); a tail exit ends
 /// cleanly. Twins stage the tail directly; production collects it from
 /// the terminal drains.
-#[cfg_attr(not(test), allow(dead_code))] // Zero-loss tail close for twins; production closes with its losses.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)] // One close over all retained inputs; twins drive it directly.
 pub(in crate::metrics) fn close_k0_window_with_tail(
     window: K0Window,
@@ -624,12 +624,10 @@ pub(crate) fn close_k0_production(
     );
 }
 
-/// Compose the additive `selected_detail` evidence object (M2
-/// additive-first: this one object, no existing key touched):
-/// `selection` (resolved slot or named refusal), `events` (window
-/// and driver rows in tick order), `lineage` + `aggregate` (the
-/// close products, absent without a close), `detail` (staged for
-/// the counter-child future; absent until detail deltas record).
+/// Compose the additive `selected_detail` evidence object (this one
+/// object, no existing key touched): `selection` (resolved slot or named
+/// refusal), `events` (always empty), `aggregate` and `detail` (the close
+/// products, absent without a clean close).
 pub(crate) fn with_selected_detail(
     mut document: serde_json::Value,
     ledger: &SelectionLedger,
@@ -655,15 +653,8 @@ pub(crate) fn with_selected_detail(
         }
         section.insert("selection".into(), serde_json::Value::Object(record));
     }
-    section.insert(
-        "events".into(),
-        serde_json::Value::Array(ledger.events.clone()),
-    );
-    for (key, fragment) in [
-        ("lineage", &ledger.lineage),
-        ("aggregate", &ledger.aggregate),
-        ("detail", &ledger.detail),
-    ] {
+    section.insert("events".into(), serde_json::Value::Array(Vec::new()));
+    for (key, fragment) in [("aggregate", &ledger.aggregate), ("detail", &ledger.detail)] {
         if let Some(fragment) = fragment {
             section.insert(key.into(), fragment.clone());
         }

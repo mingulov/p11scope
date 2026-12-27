@@ -192,13 +192,14 @@ pass_cell() {
     exit 0
 }
 
-# R4 lane from the kernel release (per-lane overlay outcome table: A = 6.1/6.6
-# maps keyed by backing inode, B = 6.8+/7.x keyed by overlay inode). Anything
-# else is UNRUN: the table names no row for it, so no verdict is possible.
+# R4 lane from the kernel release (per-lane overlay outcome table: A = 6.1/6.6,
+# overlay files keyed by the backing inode; B = 6.8/6.12/6.18/7.x, keyed by the
+# overlay inode, as every kernel since 6.8). A release the table does not name
+# is UNRUN: no row, so no verdict is possible.
 lane_for_kernel() {
     case ${1-$(uname -r)} in
         6.1.*|6.6.*) printf 'A\n' ;;
-        6.8.*|6.12.*|7.*) printf 'B\n' ;;
+        6.8.*|6.12.*|6.18.*|7.*) printf 'B\n' ;;
         *) return 1 ;;
     esac
 }
@@ -537,7 +538,7 @@ maps_provider() {
 # The callers set $stub (a fresh directory) where a function below uses it.
 
 st_kernel_lanes() {
-    for kernel in 6.1.188:A 6.6.157:A 6.8.0-142-generic:B 6.12.111:B \
+    for kernel in 6.1.188:A 6.6.157:A 6.8.0-142-generic:B 6.12.111:B 6.18.5:B \
                   7.0.0-34-generic:B 7.2.9:B 7.3.1:B; do
         release=${kernel%:*}
         want=${kernel#*:}

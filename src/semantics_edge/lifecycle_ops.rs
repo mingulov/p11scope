@@ -82,7 +82,11 @@ impl EdgeSemantics {
                 }
             }
             lifecycle::FINALIZE if call.rv == CkRv::OK.0 => {
+                self.run.ended(call.ts_ns);
                 self.retire_all(EndState::Cancelled, origin, sink);
+            }
+            lifecycle::CRYPTOKI_INITIALIZE if call.rv == CkRv::OK.0 => {
+                self.run.started(call.began_ns(), call.ts_ns);
             }
             lifecycle::LOGIN | lifecycle::LOGOUT => self.apply_auth(call, origin, sink),
             lifecycle::SESSION_CANCEL => self.apply_session_cancel(call, origin, sink),

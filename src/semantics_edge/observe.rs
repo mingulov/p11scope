@@ -77,7 +77,9 @@ impl EdgeSemantics {
         };
         self.calls = self.calls.saturating_add(1);
         self.last_seen_ns = self.last_seen_ns.max(call.ts_ns);
-        if matches!(
+        if self.belongs_to_earlier_run(call, &descriptor) {
+            self.observe_earlier_run(call, &descriptor, origin, keys, completion, internal, sink);
+        } else if matches!(
             descriptor.lifecycle,
             lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN
         ) {

@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics.rs
 
+use super::earlier_run::began_ns;
 use super::*;
 
 impl State {
@@ -288,7 +289,14 @@ impl State {
             lifecycle::FINALIZE if ev.rv == CkRv::OK.0 => {
                 // C_Finalize ends this module's Cryptoki. Another module in the
                 // same process keeps its own sessions and operations.
+                self.note_run(process, meta.module, |run| run.ended(ev.ts_ns));
                 self.retire_scope(process, Some(meta.module));
+                false
+            }
+            lifecycle::CRYPTOKI_INITIALIZE if ev.rv == CkRv::OK.0 => {
+                self.note_run(process, meta.module, |run| {
+                    run.started(began_ns(ev), ev.ts_ns);
+                });
                 false
             }
             lifecycle::LOGIN => {

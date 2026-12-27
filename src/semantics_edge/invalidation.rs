@@ -38,6 +38,7 @@ impl EdgeSemantics {
         let open_charge = self.open.len() * resources::OPEN_BINDING_CHARGE;
         self.open.clear();
         self.release_resource_charge(open_charge);
+        self.run.lose_track();
     }
 
     /// Start a resumable budgeted invalidation (disposal finalization

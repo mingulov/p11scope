@@ -142,3 +142,87 @@ fn a_worker_is_told_while_the_end_runs() {
     scene.one_call(pid, 0, "C_Initialize");
     scene.two_keys_and_nothing_unknown([5, 0]);
 }
+
+/// The `C_Initialize` of one thread returns before the `C_Finalize` of the
+/// other one that came first, and the new run signs in between.
+#[test]
+fn a_start_returns_before_the_end_that_preceded_it() {
+    let mut scene = SigningScene::settled_for_restarts(1);
+    let pid = scene.other.id();
+    scene.restart(pid, 0);
+    let end = scene.another_thread_begins(pid, "C_Finalize");
+    scene.one_call(pid, 0, "C_Initialize");
+    scene.one_call(pid, 0, "C_CreateObject");
+    for function in ["C_SignInit", "C_SignUpdate"] {
+        scene.one_call(pid, 0, function);
+    }
+    scene.it_returns(&end, 0);
+    scene.one_call(pid, 0, "C_SignFinal");
+    scene.two_keys_and_nothing_unknown([5, 1]);
+}
+
+/// The last part of a signature began before the restart and returns after the
+/// new run has begun a signature in a session of the same number. The new one
+/// is neither ended nor cancelled by it.
+#[test]
+fn a_late_part_of_an_old_signature_does_not_end_the_new_one() {
+    for rv in [
+        CkRv::OK,
+        CkRv::CRYPTOKI_NOT_INITIALIZED,
+        CkRv::SESSION_HANDLE_INVALID,
+        CkRv::OPERATION_NOT_INITIALIZED,
+    ] {
+        let mut scene = SigningScene::settled_for_restarts(1);
+        let pid = scene.other.id();
+        scene.one_call(pid, 0, "C_SignInit");
+        scene.one_call(pid, 0, "C_SignUpdate");
+        let old = scene.another_thread_begins(pid, "C_SignFinal");
+        scene.restart(pid, 0);
+        for function in ["C_CreateObject", "C_SignInit", "C_SignUpdate"] {
+            scene.one_call(pid, 0, function);
+        }
+        scene.it_returns(&old, rv.0);
+        let mut new_key = |last| {
+            scene.sign_once(std::process::id(), 0);
+            scene.publish();
+            scene.drain();
+            let uses = scene.sign_uses(pid);
+            let [(Some(_), old), (Some(_), new), (None, lost)] = uses[..] else {
+                panic!("{rv:?} {uses:?}");
+            };
+            assert_eq!(new, last, "{rv:?} the new key {uses:?}");
+            // The old one was cancelled when its library ended.
+            assert_eq!(old, [6, 5, 0, 0, 0], "{rv:?} the old key {uses:?}");
+            assert_eq!(lost, [0, 0, 0, 1, 0], "{rv:?} {uses:?}");
+            scene.one_call(pid, 0, "C_SignFinal");
+        };
+        new_key([1, 0, 0, 0, 0]);
+        new_key([1, 1, 0, 0, 0]);
+    }
+}
+
+/// A `C_SignInit` began before the restart and succeeds after it: nobody knows
+/// how that signature ends, and it is told so, not hidden and not given to the
+/// new key.
+#[test]
+fn a_late_begin_of_an_old_signature_is_told_as_unknown() {
+    let mut scene = SigningScene::settled_for_restarts(1);
+    let pid = scene.other.id();
+    let old = scene.another_thread_begins(pid, "C_SignInit");
+    scene.restart(pid, 0);
+    for function in ["C_CreateObject", "C_SignInit", "C_SignUpdate"] {
+        scene.one_call(pid, 0, function);
+    }
+    scene.it_returns(&old, 0);
+    scene.one_call(pid, 0, "C_SignFinal");
+    scene.sign_once(std::process::id(), 0);
+    scene.publish();
+    scene.drain();
+    let uses = scene.sign_uses(pid);
+    let [(Some(_), before), (Some(_), after), (None, lost)] = uses[..] else {
+        panic!("{uses:?}");
+    };
+    assert_eq!(before, [5, 5, 0, 0, 0]);
+    assert_eq!(after, [1, 1, 0, 0, 0]);
+    assert_eq!(lost, [0, 0, 0, 0, 1]);
+}

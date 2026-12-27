@@ -268,6 +268,20 @@ impl EdgeSemantics {
         sink: &mut S,
     ) {
         self.release_resource_charge(resources::ACTIVE_MACHINE_CHARGE);
+        self.tell_ended(machine, category, end, origin, completion, sink);
+    }
+
+    /// The counting and telling half of [`Self::report_ended`], also for an
+    /// operation that never was in `active`.
+    pub(super) fn tell_ended<S: OperationSink>(
+        &mut self,
+        machine: OpMachine,
+        category: &'static str,
+        end: EndState,
+        origin: &EffectOrigin,
+        completion: Option<&CompletionEvidence>,
+        sink: &mut S,
+    ) {
         let counter = match end {
             EndState::Completed => &mut self.completed,
             EndState::Cancelled => &mut self.cancelled,

@@ -33,6 +33,9 @@ impl EdgeSemantics {
         if descriptor == SlotSemantics::COUNT_ONLY {
             return RetirePeek::NoOp;
         }
+        if self.belongs_to_earlier_run(call, &descriptor) {
+            return RetirePeek::Bounded;
+        }
         if call.rv == CkRv::OPERATION_NOT_INITIALIZED.0 {
             return RetirePeek::Bounded;
         }

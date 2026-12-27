@@ -45,7 +45,7 @@ const _: () = {
     assert!(std::mem::align_of::<super::EdgeSemantics>() == 8);
     assert!(std::mem::align_of::<super::PendingCall>() == 8);
     assert!(std::mem::align_of::<super::AsyncId>() == 8);
-    assert!(std::mem::size_of::<super::SemanticCall>() == 96);
+    assert!(std::mem::size_of::<super::SemanticCall>() == 104);
     // H9 stores the machine's fixed key receipt (niche-filled
     // `Option<KeyReceipt>`, 64 bytes with the frozen key-type code);
     // the machine charge below still dominates the node plus entry.
@@ -55,8 +55,8 @@ const _: () = {
     assert!(std::mem::size_of::<super::OpMachine>() == 88);
     assert!(std::mem::size_of::<super::EdgeMechStat>() == 104);
     // Final lease-bearing layouts, rather than the earlier probe types.
-    assert!(std::mem::size_of::<super::PendingCall>() == 144);
-    assert!(std::mem::size_of::<super::AsyncId>() == 160);
+    assert!(std::mem::size_of::<super::PendingCall>() == 152);
+    assert!(std::mem::size_of::<super::AsyncId>() == 168);
     assert!(std::mem::size_of::<crate::semantics_objects::AsyncValue>() == 8);
     assert!(std::mem::size_of::<ResourceLease>() == 16);
     assert!(std::mem::align_of::<crate::inventory_semantics::SemanticProviderTarget>() <= 8);
@@ -65,8 +65,8 @@ const _: () = {
     assert!(std::mem::size_of::<String>() == 24);
     // The base charge below still dominates the struct plus empty
     // roots. Test builds add one `Cell<usize>` budgeted-read counter
-    // (+8); the production layout stays 360.
-    assert!(std::mem::size_of::<super::EdgeSemantics>() == if cfg!(test) { 368 } else { 360 });
+    // (+8); the production layout stays 400.
+    assert!(std::mem::size_of::<super::EdgeSemantics>() == if cfg!(test) { 408 } else { 400 });
     assert!(OPEN_NODE + 32 <= OPEN_BINDING_CHARGE);
     assert!(ACTIVE_NODE + 32 <= ACTIVE_MACHINE_CHARGE);
     assert!(MECHANISM_NODE + 32 <= MECHANISM_CHARGE);

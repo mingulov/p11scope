@@ -153,6 +153,10 @@ impl State {
         if meta.semantics == p11scope_ebpf_common::SlotSemantics::COUNT_ONLY {
             return false;
         }
+        if self.belongs_to_earlier_run(process, ev, &meta) {
+            self.observe_earlier_run(ev, &meta);
+            return false;
+        }
 
         if ev.session != SESSION_NONE
             && self
@@ -184,6 +188,22 @@ impl State {
         meta: &SlotMeta,
         was_pending: bool,
     ) -> bool {
+        self.record_request(ev, meta, was_pending);
+        if self.reconcile_conclusive(process, ev, meta) {
+            return false;
+        }
+        let opened = self.apply_lifecycle(process, ev, meta);
+        if meta.semantics.transition == transition::INITIALIZE {
+            self.apply_init(process, ev, meta);
+        } else if meta.semantics.direct == direct::NONE && meta.semantics.operations != 0 {
+            self.apply_operations(process, ev, meta);
+        }
+        opened
+    }
+
+    /// What the call asked for, whatever state it met: its templates, its
+    /// mechanism and the kind of login.
+    pub(super) fn record_request(&mut self, ev: &Event, meta: &SlotMeta, was_pending: bool) {
         self.observe_templates(ev, meta);
         if (meta.semantics.transition == transition::INITIALIZE
             || meta.semantics.direct != direct::NONE)
@@ -204,16 +224,6 @@ impl State {
                 *self.logins.entry(ev.user_type).or_default() += 1;
             }
         }
-        if self.reconcile_conclusive(process, ev, meta) {
-            return false;
-        }
-        let opened = self.apply_lifecycle(process, ev, meta);
-        if meta.semantics.transition == transition::INITIALIZE {
-            self.apply_init(process, ev, meta);
-        } else if meta.semantics.direct == direct::NONE && meta.semantics.operations != 0 {
-            self.apply_operations(process, ev, meta);
-        }
-        opened
     }
 
     pub(super) fn record_requested_mechanism(&mut self, ev: &Event, meta: &SlotMeta) {

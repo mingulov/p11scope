@@ -142,6 +142,7 @@ pub(crate) fn admit_call_from_evidence(
             count_only: false,
             attributable: true,
             ts_ns: evidence.event.ts_ns,
+            duration_ns: evidence.event.duration_ns,
         },
         permission,
         journal_invocation: JournalInvocationIdentity::from_event(&evidence.event),

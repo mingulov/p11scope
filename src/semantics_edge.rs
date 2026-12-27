@@ -60,6 +60,7 @@ use resources::{ResourceLease, ScratchLease, SemanticResourcePool, SemanticResou
 mod accounting;
 mod async_ops;
 mod cursors;
+mod earlier_run;
 mod invalidation;
 mod lifecycle_ops;
 mod machines;
@@ -130,8 +131,10 @@ pub(crate) struct SemanticCall {
     /// where two instances share every file identity and no call can
     /// name its instance.
     pub attributable: bool,
-    /// Observation time (the edge's clock, nanoseconds).
+    /// Observation time (the edge's clock, nanoseconds): the return.
     pub ts_ns: u64,
+    /// How long the call lasted.
+    pub duration_ns: u64,
 }
 
 impl std::fmt::Debug for SemanticCall {
@@ -158,6 +161,7 @@ impl Default for SemanticCall {
             count_only: false,
             attributable: true,
             ts_ns: 0,
+            duration_ns: 0,
         }
     }
 }
@@ -166,6 +170,10 @@ impl SemanticCall {
     /// The mechanism capture on this call (`capture::MECHANISM_*`).
     fn mechanism_capture(&self) -> u32 {
         self.capture & capture::MECHANISM_MASK
+    }
+
+    fn began_ns(&self) -> u64 {
+        self.ts_ns.saturating_sub(self.duration_ns)
     }
 }
 
@@ -624,6 +632,8 @@ pub(crate) struct EdgeSemantics {
     /// New keys refused past the per-edge bounds.
     dropped: u64,
     last_seen_ns: u64,
+    /// Tells a call of this run of the library from one of a run before.
+    run: crate::library_run::LibraryRun,
     evidence: EdgeEvidence,
     /// Downgrade memory for the unknown-reason derivation: counts of
     /// calls that carried no usable semantic content, by cause.

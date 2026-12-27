@@ -18,6 +18,7 @@ use pkcs11_types::CkRv;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod async_ops;
+mod earlier_run;
 mod observe;
 mod operations;
 mod queries;
@@ -580,6 +581,9 @@ pub struct State {
     active_ops: BTreeMap<(ProcessKey, SessionRef, u16), Binding>,
     find_active: BTreeSet<(ProcessKey, SessionRef)>,
     inherited_ambiguous: BTreeSet<(ProcessKey, SessionRef)>,
+    /// Each library a process started or ended: tells its calls of this run
+    /// from those of a run before.
+    runs: BTreeMap<(ProcessKey, ModuleId), crate::library_run::LibraryRun>,
     pending: BTreeMap<(ProcessKey, SessionRef, u32), Pending>,
     /// Async ids are only unique within one module's PKCS#11 slot, so the
     /// issuing module and loaded-object domain are part of the key here too.

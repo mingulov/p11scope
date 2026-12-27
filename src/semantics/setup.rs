@@ -50,6 +50,7 @@ impl State {
             active_ops: BTreeMap::new(),
             find_active: BTreeSet::new(),
             inherited_ambiguous: BTreeSet::new(),
+            runs: BTreeMap::new(),
             pending: BTreeMap::new(),
             detached: BTreeMap::new(),
             sequence: 0,
@@ -157,6 +158,7 @@ impl State {
                 changed |= self.clear_scope(process, Some(*module), false) != 0;
             }
         }
+        self.forget_runs(|_, module| modules.contains(module));
         // Tombstones are per-session facts like the open rows: drop the
         // purged modules' share (a post-purge close must not match a
         // pre-purge tombstone once the aggregates below reset).
@@ -240,6 +242,7 @@ impl State {
             + self.active_ops.len()
             + self.find_active.len()
             + self.inherited_ambiguous.len()
+            + self.runs.len()
             + self.mechanisms.len()
             + self
                 .mechanisms

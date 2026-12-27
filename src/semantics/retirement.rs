@@ -184,6 +184,7 @@ impl State {
         self.exit_retired_pending = self.exit_retired_pending.saturating_add(
             (pending_before - self.pending.len() + detached_before - self.detached.len()) as u64,
         );
+        self.forget_runs(|owner, _| processes.contains(owner));
         for process in processes {
             if self.next_pseudonym.remove(process).is_some() {
                 self.release_keys(1);
@@ -267,6 +268,7 @@ impl State {
             if self.next_pseudonym.remove(&process).is_some() {
                 self.release_keys(1);
             }
+            self.forget_runs(|owner, _| *owner == process);
         }
         u64::from(had_state)
     }

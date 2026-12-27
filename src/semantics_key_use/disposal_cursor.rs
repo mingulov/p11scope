@@ -610,7 +610,8 @@ impl FeedDisposalCursor {
                     crate::semantics_edge::RetirePeek::All {
                         count_reconciliations,
                     } => {
-                        let throwaway = self.throwaway.as_ref().expect("joint keeps reducers");
+                        let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
+                        throwaway.note_end_of_run(&peeked.facts);
                         self.head_retire_all = Some(throwaway.start_budgeted_invalidation(
                             false,
                             Some(&peeked.origin),

@@ -475,6 +475,15 @@ raise SystemExit('unknown owned tool '+name)
 '''
 
 
+# One healthy run of each guest path: name, kernel, fake guest mode and
+# --expect-journal value.
+HEALTHY_LEGS = (
+    ("linked", KERNEL, "linked", None),
+    ("control", CONTROL_KERNEL, "refusal-515", None),
+    ("omitted", KERNEL, "refused-noseal", "0"),
+)
+
+
 class JournalGateTests(unittest.TestCase):
     """Run the real script with owned fake guests."""
 
@@ -741,6 +750,12 @@ class JournalGateTests(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True,
                                 timeout=300, env=env)
         return result, out
+
+    def run_key_sizes(self, mode, extra=None):
+        """The --key-sizes leg: its object, and budgets that name it."""
+        return self.run_gate(KERNEL, mode=mode, extra=extra,
+                             budgets=self.owned_key_sizes_budgets(),
+                             object_name="journal-gate1", key_sizes="1")
 
     def read_rows(self, out):
         rows = (out / "results.jsonl").read_text(encoding="ascii").splitlines()
@@ -1028,11 +1043,7 @@ class JournalGateTests(unittest.TestCase):
         # The --key-sizes leg passes the flag to the linked command,
         # requires all four roots, and scores the length pair against
         # the gate-1 length cells.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("# OVERALL: PASS", result.stdout)
         argv = self.observer_argv()
@@ -1050,11 +1061,7 @@ class JournalGateTests(unittest.TestCase):
         # Non-vacuity: a --key-sizes leg whose probe file lacks the
         # length pair fails naming both missing roots (the budgeted-
         # but-missing shape), even though the flag was passed.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("--key-sizes", self.observer_argv())
         for root in ("journal-gate1/p11_entry_journal_length",
@@ -1068,11 +1075,7 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_without_rendered_rows_fails(self):
         # Non-vacuity: a --key-sizes leg whose observer never
         # rendered key rows fails, even with the length pair loaded.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-norows",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-norows")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("key rows never rendered under --key-sizes",
                       result.stdout)
@@ -1083,11 +1086,7 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_without_classified_size_fails(self):
         # Non-vacuity: rendered rows without a classified RSA size
         # fail the --key-sizes leg (the joined-size proof is missing).
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-norsa",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-norsa")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no classified RSA-2048 size under --key-sizes",
                       result.stdout)
@@ -1098,11 +1097,7 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_malformed_records_fails(self):
         # Non-vacuity: malformed END decodes fail the --key-sizes leg
         # even when a classified size rendered.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-malformed",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-malformed")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("malformed journal records under --key-sizes",
                       result.stdout)
@@ -1115,11 +1110,7 @@ class JournalGateTests(unittest.TestCase):
         # FaultChanged cause leaves audit_malformed=0, but the raw
         # decoder count is positive: the gate must fail on the raw
         # count even though a healthy RSA row rendered.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-mixed",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-mixed")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("malformed journal records under --key-sizes",
                       result.stdout)
@@ -1131,11 +1122,7 @@ class JournalGateTests(unittest.TestCase):
         # Non-vacuity: a missing terminal raw count refuses the
         # --key-sizes leg even with a classified size and a clean
         # audit split.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-no-decoder",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-no-decoder")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1146,11 +1133,7 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_unprovable_decoder_fails(self):
         # Non-vacuity: an unprovable terminal raw count refuses the
         # --key-sizes leg even with a classified size.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-unprovable",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-unprovable")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1162,11 +1145,7 @@ class JournalGateTests(unittest.TestCase):
         # Non-vacuity: an RSA token outside any per-key sign row
         # (a provider tally) does not satisfy the classified-size
         # proof: the per-key row still reads size unknown.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-rsa-elsewhere",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-rsa-elsewhere")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no classified RSA-2048 size under --key-sizes",
                       result.stdout)
@@ -1179,11 +1158,7 @@ class JournalGateTests(unittest.TestCase):
         # misleading earlier zero ahead of the mixed-cause terminal
         # positive must not qualify: the gate reads one exact
         # decoder record, so the duplicate refuses as unprovable.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-earlier-zero",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-earlier-zero")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1195,11 +1170,7 @@ class JournalGateTests(unittest.TestCase):
         # Non-vacuity (codex fix1 residual, exact transcript): an
         # unrelated diagnostic carrying raw_malformed=0 past the
         # mixed-cause terminal positive must not mask it.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-unrelated-zero",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-unrelated-zero")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("malformed journal records under --key-sizes",
                       result.stdout)
@@ -1211,11 +1182,7 @@ class JournalGateTests(unittest.TestCase):
         # Non-vacuity (codex fix1 residual, exact transcript): both
         # tokens on an unrelated diagnostic do not satisfy the
         # decoder proof when the terminal decoder line is absent.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-lookalike",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-lookalike")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1228,11 +1195,7 @@ class JournalGateTests(unittest.TestCase):
         # text elsewhere names raw_malformed=unknown: only the exact
         # decoder record counts (codex fix1 residual, exact
         # transcript).
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-unrelated-unknown",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-unrelated-unknown")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("# OVERALL: PASS", result.stdout)
         (row,) = self.read_rows(out)
@@ -1245,11 +1208,7 @@ class JournalGateTests(unittest.TestCase):
         # decoder:` line must refuse as unprovable: the bare label
         # is a second label-anchored candidate, so no single record
         # is provable.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-bare-label",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-bare-label")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1263,11 +1222,7 @@ class JournalGateTests(unittest.TestCase):
         # decoder:raw_malformed=3 ...` line (missing the space after
         # the label) must refuse as unprovable: the malformed second
         # record must not vanish from the count.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-nospace",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-nospace")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1281,11 +1236,7 @@ class JournalGateTests(unittest.TestCase):
         # and trailing bytes must refuse as unprovable: without
         # text matching the `$` anchor matches at the NUL and the
         # gate qualifies the malformed line as the exact record.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-nul-decoder",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-nul-decoder")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1298,11 +1249,7 @@ class JournalGateTests(unittest.TestCase):
         # carrying the canonical zero plus a non-NUL control byte
         # and trailing bytes must refuse as unprovable: any byte
         # outside the exact grammar refuses, not just NUL.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-control-decoder",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-control-decoder")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1315,11 +1262,7 @@ class JournalGateTests(unittest.TestCase):
         # carrying the canonical zero plus printable trailing bytes
         # must refuse as unprovable: the exact record ends at the
         # newline.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-trailing-decoder",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-trailing-decoder")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("raw malformed count absent or unprovable",
                       result.stdout)
@@ -1330,10 +1273,8 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_bare_work_ready_fails(self):
         # A bare guest-work-ready marker proves no staged work area:
         # the complete proof refuses as infrastructure.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "work-ready-bare"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1344,10 +1285,8 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_token_ok_suffix_fails(self):
         # A token-ok stage with trailing bytes is not the exact
         # marker: the complete proof refuses as infrastructure.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "token-ok-suffix"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1358,10 +1297,8 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_workload_ready_bel_fails(self):
         # A workload-ready stage with a trailing BEL is not the exact
         # marker: the complete proof refuses as infrastructure.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "workload-ready-bel"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1372,10 +1309,8 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_release_suffix_fails(self):
         # A guest release with a second equals section is not the
         # exact record: the extractor must not discard it.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "release-suffix"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1386,10 +1321,8 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_journal_rc_suffix_fails(self):
         # A guest exit record with a second equals section is not the
         # exact record: the extractor must not discard it.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "journal-rc-suffix"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1400,10 +1333,8 @@ class JournalGateTests(unittest.TestCase):
         # A healthy exit line plus a corrupt terminal duplicate must
         # refuse as infrastructure: the older well-shaped record
         # cannot stand in for the corrupt terminal line.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "journal-rc-append-corrupt"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1415,10 +1346,8 @@ class JournalGateTests(unittest.TestCase):
         # A malformed token-failure stage beside healthy positives
         # must refuse as infrastructure: it is a corrupt stage
         # record, not an ignored line.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "token-failed-append-malformed"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1430,10 +1359,8 @@ class JournalGateTests(unittest.TestCase):
         # A work-ready TMPDIR with a subpath is not the emitted
         # mktemp basename shape: the complete proof must refuse as
         # infrastructure.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(
-            KERNEL, mode="linked-key-sizes", budgets=budgets,
-            object_name="journal-gate1", key_sizes="1",
+        result, out = self.run_key_sizes(
+            "linked-key-sizes",
             extra={"FAKE_VNG_MANGLE": "work-ready-subpath"})
         self.assertEqual(result.returncode, 1, result.stdout)
         (row,) = self.read_rows(out)
@@ -1444,11 +1371,7 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_seal_nul_fails(self):
         # A seal line with NUL after the marker still contains the
         # fragment, but the complete proof must refuse.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-seal-nul",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-seal-nul")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("semantic lane never sealed", result.stdout)
         (row,) = self.read_rows(out)
@@ -1459,11 +1382,7 @@ class JournalGateTests(unittest.TestCase):
         # An activity line with arbitrary text after the bindings
         # count still contains the prefix, but the complete proof
         # must refuse as idle.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-activity-mangled",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-activity-mangled")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("linked lane idle", result.stdout)
         (row,) = self.read_rows(out)
@@ -1474,11 +1393,7 @@ class JournalGateTests(unittest.TestCase):
         # A key summary with a trailing BEL still contains the
         # fragment, but the complete proof must refuse as never
         # rendered.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-summary-bel",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-summary-bel")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("key rows never rendered under --key-sizes",
                       result.stdout)
@@ -1489,11 +1404,7 @@ class JournalGateTests(unittest.TestCase):
     def test_key_sizes_run_with_rsa_bel_fails(self):
         # A classified RSA per-key row with a trailing BEL still
         # contains the fragment, but the complete proof must refuse.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-rsa-bel",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-rsa-bel")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no classified RSA-2048 size under --key-sizes",
                       result.stdout)
@@ -1505,11 +1416,7 @@ class JournalGateTests(unittest.TestCase):
         # A classified RSA per-key row with trailing printable text
         # still contains the fragment, but the complete proof must
         # refuse: the classified-size item ends at the newline.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-rsa-printable",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-rsa-printable")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no classified RSA-2048 size under --key-sizes",
                       result.stdout)
@@ -1521,11 +1428,7 @@ class JournalGateTests(unittest.TestCase):
         # A classified RSA per-key row whose metadata label carries a
         # space is outside the producer's underscore vocabulary: the
         # complete proof must refuse.
-        budgets = self.owned_key_sizes_budgets()
-        result, out = self.run_gate(KERNEL, mode="linked-key-sizes-rsa-metadata-space",
-                                    budgets=budgets,
-                                    object_name="journal-gate1",
-                                    key_sizes="1")
+        result, out = self.run_key_sizes("linked-key-sizes-rsa-metadata-space")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no classified RSA-2048 size under --key-sizes",
                       result.stdout)
@@ -1842,10 +1745,7 @@ class JournalGateTests(unittest.TestCase):
     def test_observer_exit_disagreeing_with_the_leg_is_nonqualifying(self):
         # The observer stage reports a timeout while the leg's exit is
         # the healthy status of each path: the guest records disagree.
-        for name, kernel, mode, expect in (
-                ("linked", KERNEL, "linked", None),
-                ("control", CONTROL_KERNEL, "refusal-515", None),
-                ("omitted", KERNEL, "refused-noseal", "0")):
+        for name, kernel, mode, expect in HEALTHY_LEGS:
             with self.subTest(name):
                 self.setUp()
                 result, out = self.run_gate(
@@ -1855,10 +1755,7 @@ class JournalGateTests(unittest.TestCase):
                 self.observer_argv()
 
     def test_bare_duplicate_journal_rc_is_nonqualifying(self):
-        for name, kernel, mode, expect in (
-                ("linked", KERNEL, "linked", None),
-                ("control", CONTROL_KERNEL, "refusal-515", None),
-                ("omitted", KERNEL, "refused-noseal", "0")):
+        for name, kernel, mode, expect in HEALTHY_LEGS:
             with self.subTest(name):
                 self.setUp()
                 result, out = self.run_gate(
@@ -2064,41 +1961,36 @@ class JournalGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("fresh output directory", result.stderr)
 
+    def run_with_path_of(self, *fakes):
+        """Run the gate with only dirname (for the script's own path
+        setup) and the named fake tools on PATH."""
+        minbin = self.work / "minbin"
+        minbin.mkdir()
+        for fake in fakes:
+            (minbin / fake).symlink_to(self.bin / "tool")
+        real_dirname = shutil.which("dirname")
+        self.assertIsNotNone(real_dirname)
+        (minbin / "dirname").symlink_to(real_dirname)
+        out = self.work / "out"
+        out.mkdir()
+        return subprocess.run(
+            [str(SCRIPT), str(self.bin / "observer"), str(self.probe),
+             str(self.manifest), str(out), KERNEL],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PATH": str(minbin)})
+
     def test_missing_compiler_exits_77(self):
         # Only the fake vng (plus dirname for the script's own path
         # setup) is on PATH: the gate reaches the cc prerequisite
         # check with no compiler and exits 77.
-        out = self.work / "out"
-        out.mkdir()
-        minbin = self.work / "minbin"
-        minbin.mkdir()
-        (minbin / "vng").symlink_to(self.bin / "tool")
-        real_dirname = shutil.which("dirname")
-        self.assertIsNotNone(real_dirname)
-        (minbin / "dirname").symlink_to(real_dirname)
-        env = {**os.environ, "PATH": str(minbin)}
-        result = subprocess.run(
-            [str(SCRIPT), str(self.bin / "observer"), str(self.probe),
-             str(self.manifest), str(out), KERNEL],
-            capture_output=True, text=True, timeout=60, env=env)
+        result = self.run_with_path_of("vng")
         self.assertEqual(result.returncode, 77, result.stdout)
         self.assertIn("cc not on PATH", result.stderr)
 
     def test_missing_vng_exits_77(self):
         # vng is a prerequisite like cc: only dirname is on PATH,
         # so the gate reaches the vng check first and exits 77.
-        out = self.work / "out"
-        out.mkdir()
-        minbin = self.work / "minbin"
-        minbin.mkdir()
-        real_dirname = shutil.which("dirname")
-        self.assertIsNotNone(real_dirname)
-        (minbin / "dirname").symlink_to(real_dirname)
-        env = {**os.environ, "PATH": str(minbin)}
-        result = subprocess.run(
-            [str(SCRIPT), str(self.bin / "observer"), str(self.probe),
-             str(self.manifest), str(out), KERNEL],
-            capture_output=True, text=True, timeout=60, env=env)
+        result = self.run_with_path_of()
         self.assertEqual(result.returncode, 77, result.stdout)
         self.assertIn("vng not on PATH", result.stderr)
 

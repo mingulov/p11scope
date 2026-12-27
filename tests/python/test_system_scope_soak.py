@@ -148,8 +148,8 @@ class SoakVehicleTests(unittest.TestCase):
         code = [line for line in source.splitlines()
                 if not line.lstrip().startswith("#")]
         text = "\n".join(code)
-        # Live mode requires an ancestor holding the privileged lock.
-        self.assertIn("/proc/locks", text)
+        # Live mode requires an ancestor holding the privileged lock; the
+        # check itself is run by test_shared_script_parts.py.
         self.assertIn("no ancestor holds the privileged lock", text)
         # The pre-free rule: refuse when the cargo lane is busy at start,
         # and never invoke cargo in-script.

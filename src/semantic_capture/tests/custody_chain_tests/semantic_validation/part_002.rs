@@ -103,16 +103,15 @@ impl HeldProviders {
             let file = open_object(path).unwrap();
             let inspected = inspect_file(&file).unwrap();
             let mapping = mapping_file_key(&file).unwrap();
-            let executable = inspected
+            let room = (resolved.len() as u64 + 1) * 0x100;
+            let (start, end) = *inspected
                 .executable_ranges
                 .iter()
-                .find(|(start, end)| {
-                    end.saturating_sub((*start).max(0x1000)) > (resolved.len() as u64 + 1) * 0x100
-                })
+                .find(|(start, end)| end - start > room)
                 .unwrap();
-            // Past the ELF headers: a host's `true` can begin its code segment
-            // at file offset 0, and no function lies among the headers.
-            let code = executable.0.max(0x1000);
+            // On Fedora a code segment begins at file offset 0 with the ELF
+            // headers, where no function lies, and ends with the code.
+            let code = if start == 0 { end - room } else { start };
             let functions = match pkcs11_module::tables_for(surface) {
                 pkcs11_module::TableSet::Walk(spans) => spans
                     .iter()

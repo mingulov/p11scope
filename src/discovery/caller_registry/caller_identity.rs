@@ -84,6 +84,18 @@ impl ExeIdentity {
         (!self.file_refused()).then_some(self)
     }
 
+    /// The `exe` object of the inventory documents; `path` as the caller
+    /// bounds it.
+    pub(crate) fn report_json(&self, path: Option<&str>) -> serde_json::Value {
+        serde_json::json!({
+            "dev": self.dev,
+            "ino": self.ino,
+            "mtime_secs": self.mtime_secs,
+            "mtime_nanos": self.mtime_nanos,
+            "path": path,
+        })
+    }
+
     /// A `/proc/<pid>/exe` link text without the marker the kernel appends
     /// once the file has no name left.
     pub(crate) fn display_path(mut link: String) -> String {

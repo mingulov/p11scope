@@ -76,12 +76,7 @@ pub(super) fn render_edge_block(
         } else {
             format!(
                 "active {}",
-                operations
-                    .active
-                    .iter()
-                    .map(|op| format!("{}:{}x{}", op.category, op.state, op.count))
-                    .collect::<Vec<_>>()
-                    .join(",")
+                crate::inventory_present::active_list(&operations.active)
             )
         };
         items.push(active);
@@ -135,11 +130,7 @@ pub(super) fn render_edge_block(
                 if ops.active.is_empty() {
                     "none".into()
                 } else {
-                    ops.active
-                        .iter()
-                        .map(|op| format!("{}:{}x{}", op.category, op.state, op.count))
-                        .collect::<Vec<_>>()
-                        .join(",")
+                    crate::inventory_present::active_list(&ops.active)
                 }
             ));
             if budget.show_evidence {

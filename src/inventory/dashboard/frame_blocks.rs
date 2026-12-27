@@ -273,32 +273,14 @@ pub(super) fn semantic_mech_items(
 
 /// The nine operation-evidence counters as compact `ev {short}={n}`
 /// items — one item per counter so narrow viewports wrap instead of
-/// truncating. Short keys (legend; full JSON key → dashboard key):
-/// `state_reconciliations` → `reconc`,
-/// `session_cancel_ambiguities` → `cancel_amb`,
-/// `session_cancel_unknown_flags` → `cancel_flags`,
-/// `operation_state_imports` → `op_imports`,
-/// `auth_state_ambiguities` → `auth_amb`,
-/// `semantic_capture_failures` → `cap_fail`,
-/// `async_duplicates` → `async_dup`,
-/// `async_evictions` → `async_evict`,
-/// `unmatched_closes` → `unmatch_close`.
+/// truncating.
 pub(super) fn evidence_items(operations: &crate::inventory_present::OperationsView) -> Vec<String> {
-    let evidence = operations.evidence;
-    [
-        ("reconc", evidence.state_reconciliations),
-        ("cancel_amb", evidence.session_cancel_ambiguities),
-        ("cancel_flags", evidence.session_cancel_unknown_flags),
-        ("op_imports", evidence.operation_state_imports),
-        ("auth_amb", evidence.auth_state_ambiguities),
-        ("cap_fail", evidence.semantic_capture_failures),
-        ("async_dup", evidence.async_duplicates),
-        ("async_evict", evidence.async_evictions),
-        ("unmatch_close", evidence.unmatched_closes),
-    ]
-    .iter()
-    .map(|(short, value)| format!("ev {short}={value}"))
-    .collect()
+    operations
+        .evidence
+        .counters()
+        .iter()
+        .map(|(_, short, value)| format!("ev {short}={value}"))
+        .collect()
 }
 
 /// Gaps that name this edge: global gaps (no caller/module) ride

@@ -94,16 +94,7 @@ impl<'a> IdentityIndex<'a> {
         let (executable, status) = match &caller.exe {
             Some(exe) => {
                 let (path, status) = identity_path(exe.path.as_deref());
-                (
-                    json!({
-                        "dev": exe.dev,
-                        "ino": exe.ino,
-                        "mtime_secs": exe.mtime_secs,
-                        "mtime_nanos": exe.mtime_nanos,
-                        "path": path,
-                    }),
-                    status,
-                )
+                (exe.report_json(path), status)
             }
             None => (Value::Null, IdentityStatus::Unavailable),
         };

@@ -17,7 +17,8 @@ pub(in crate::render) use cgroups::{
 };
 pub(crate) use profile_parts::evidence_envelope;
 pub(in crate::render) use profile_parts::{
-    profile_logins_out, profile_mechanisms_out, profile_sessions_out, profile_templates_value,
+    attribution_basis, profile_logins_out, profile_mechanisms_out, profile_sessions_out,
+    profile_templates_value,
 };
 #[cfg(test)]
 pub(in crate::render) use sections::{

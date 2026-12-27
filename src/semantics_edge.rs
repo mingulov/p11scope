@@ -528,7 +528,7 @@ pub(crate) struct EdgeMechStat {
 
 /// Small ambiguity evidence, mirroring the capture-wide
 /// `SemanticEvidence` names where the semantics match.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct EdgeEvidence {
     pub state_reconciliations: u64,
     pub session_cancel_ambiguities: u64,
@@ -539,6 +539,48 @@ pub(crate) struct EdgeEvidence {
     pub async_duplicates: u64,
     pub async_evictions: u64,
     pub unmatched_closes: u64,
+}
+
+impl EdgeEvidence {
+    /// Every counter with its name in the JSON and its short name in the
+    /// dashboard, in the order the text views list them.
+    pub(crate) fn counters(&self) -> [(&'static str, &'static str, u64); 9] {
+        [
+            (
+                "state_reconciliations",
+                "reconc",
+                self.state_reconciliations,
+            ),
+            (
+                "session_cancel_ambiguities",
+                "cancel_amb",
+                self.session_cancel_ambiguities,
+            ),
+            (
+                "session_cancel_unknown_flags",
+                "cancel_flags",
+                self.session_cancel_unknown_flags,
+            ),
+            (
+                "operation_state_imports",
+                "op_imports",
+                self.operation_state_imports,
+            ),
+            (
+                "auth_state_ambiguities",
+                "auth_amb",
+                self.auth_state_ambiguities,
+            ),
+            (
+                "semantic_capture_failures",
+                "cap_fail",
+                self.semantic_capture_failures,
+            ),
+            ("async_duplicates", "async_dup", self.async_duplicates),
+            ("async_evictions", "async_evict", self.async_evictions),
+            ("unmatched_closes", "unmatch_close", self.unmatched_closes),
+        ]
+    }
 }
 
 /// The per-edge semantic reducer. Not `Clone`: edges own theirs.

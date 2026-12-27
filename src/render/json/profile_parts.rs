@@ -79,11 +79,10 @@ pub(in crate::render) fn profile_mechanisms_out(
                 mechanism_hex: format!("0x{id:x}"),
                 name: mechanism_name(*id),
                 registered: !m.unregistered,
-                attribution_basis: if m.attributed_standard_layout && !m.attributed_confirmed {
-                    "standard_layout"
-                } else {
-                    "manifest"
-                },
+                attribution_basis: attribution_basis(
+                    m.attributed_standard_layout,
+                    m.attributed_confirmed,
+                ),
                 ops: m.ops.iter().cloned().collect(),
                 calls: m.calls,
                 errors: m.errors,
@@ -95,6 +94,16 @@ pub(in crate::render) fn profile_mechanisms_out(
             }
         })
         .collect()
+}
+
+/// What a mechanism's rows were attributed through: a layout that only looks
+/// standard, unless a confirmed slot saw it too.
+pub(in crate::render) fn attribution_basis(standard_layout: bool, confirmed: bool) -> &'static str {
+    if standard_layout && !confirmed {
+        "standard_layout"
+    } else {
+        "manifest"
+    }
 }
 
 /// B2: the profile `sessions` section. Shared by tree and streamer.

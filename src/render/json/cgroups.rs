@@ -145,13 +145,10 @@ pub(in crate::render) fn cgroups_out_with_live_root(
                         mechanism_hex: format!("0x{mechanism:x}"),
                         name: mechanism_name(mechanism),
                         registered: !m.unregistered,
-                        attribution_basis: if m.attributed_standard_layout
-                            && !m.attributed_confirmed
-                        {
-                            "standard_layout"
-                        } else {
-                            "manifest"
-                        },
+                        attribution_basis: attribution_basis(
+                            m.attributed_standard_layout,
+                            m.attributed_confirmed,
+                        ),
                         calls: m.calls,
                         errors: m.errors,
                     })

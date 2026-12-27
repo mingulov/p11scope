@@ -138,15 +138,14 @@ pub(in crate::inventory_present) fn snapshot_semantics_view_at(
         .iter()
         .map(|mech| format!("[{}]", mechanism_fields(mech, now_ns)))
         .collect();
-    let active = operations
-        .active
-        .iter()
-        .map(|op| format!("{}:{}x{}", op.category, op.state, op.count))
-        .collect::<Vec<_>>()
-        .join(",");
-    let evidence = operations.evidence;
+    let active = active_list(&operations.active);
+    let evidence = operations
+        .evidence
+        .counters()
+        .map(|(name, _, value)| format!("{name}={value}"))
+        .join(" ");
     format!(
-        "{} mechs {} ops [calls={} started={} completed={} cancelled={} failed={} unknown={} orphans={} dropped={} last={} ago] active [{active}] evidence [state_reconciliations={} session_cancel_ambiguities={} session_cancel_unknown_flags={} operation_state_imports={} auth_state_ambiguities={} semantic_capture_failures={} async_duplicates={} async_evictions={} unmatched_closes={}]",
+        "{} mechs {} ops [calls={} started={} completed={} cancelled={} failed={} unknown={} orphans={} dropped={} last={} ago] active [{active}] evidence [{evidence}]",
         semantics.label,
         mechs.join(" "),
         operations.calls,
@@ -158,16 +157,16 @@ pub(in crate::inventory_present) fn snapshot_semantics_view_at(
         operations.orphans,
         operations.dropped,
         age(operations.last_seen_ns, now_ns),
-        evidence.state_reconciliations,
-        evidence.session_cancel_ambiguities,
-        evidence.session_cancel_unknown_flags,
-        evidence.operation_state_imports,
-        evidence.auth_state_ambiguities,
-        evidence.semantic_capture_failures,
-        evidence.async_duplicates,
-        evidence.async_evictions,
-        evidence.unmatched_closes,
     )
+}
+
+/// The operations still open, as `category:statexcount` joined by commas.
+pub(crate) fn active_list(active: &[ActiveOpView]) -> String {
+    active
+        .iter()
+        .map(|op| format!("{}:{}x{}", op.category, op.state, op.count))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The subject every Joint birth refusal discloses under

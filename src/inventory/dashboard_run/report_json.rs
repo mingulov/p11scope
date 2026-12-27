@@ -17,15 +17,10 @@ pub(in crate::inventory) fn caller_json(
             (serde_json::Value::Null, serde_json::Value::Null)
         }
     };
-    let exe = record.exe.as_ref().map(|exe| {
-        serde_json::json!({
-            "dev": exe.dev,
-            "ino": exe.ino,
-            "mtime_secs": exe.mtime_secs,
-            "mtime_nanos": exe.mtime_nanos,
-            "path": exe.path,
-        })
-    });
+    let exe = record
+        .exe
+        .as_ref()
+        .map(|exe| exe.report_json(exe.path.as_deref()));
     let launched_by: Vec<serde_json::Value> = collapse_launcher_chain(&record.launched_by)
         .iter()
         .map(|(ancestor, folded)| {
@@ -258,7 +253,7 @@ pub(in crate::inventory) fn departed_use_json(
             "dropped": ops.dropped,
             "last_seen_ns": ops.last_seen_ns,
             "active": [],
-            "evidence": evidence_json(&ops.evidence),
+            "evidence": ops.evidence,
             "settled_machines": ops.settled_machines,
             "settled_pending": ops.settled_pending,
             "settled_detached": ops.settled_detached,
@@ -347,15 +342,10 @@ pub(in crate::inventory) fn departed_use_json(
             "loss_reasons": departed.instance_loss_reasons.iter().map(|(reason, count)| (reason.to_string(), serde_json::Value::from(*count))).collect::<serde_json::Map<_, _>>(),
         },
         "identities": departed.identities.values().map(|identity| {
-            let exe = identity.exe.as_ref().map(|exe| {
-                serde_json::json!({
-                    "dev": exe.dev,
-                    "ino": exe.ino,
-                    "mtime_secs": exe.mtime_secs,
-                    "mtime_nanos": exe.mtime_nanos,
-                    "path": exe.path,
-                })
-            });
+            let exe = identity
+                .exe
+                .as_ref()
+                .map(|exe| exe.report_json(exe.path.as_deref()));
             serde_json::json!({
                 "caller": identity.caller.label(),
                 "pid": identity.pid,
@@ -536,21 +526,6 @@ pub(in crate::inventory) fn mechanisms_json(
     )
 }
 
-/// The evidence counters of an edge or of folded edges.
-fn evidence_json(evidence: &crate::semantics_edge::EdgeEvidence) -> serde_json::Value {
-    serde_json::json!({
-        "state_reconciliations": evidence.state_reconciliations,
-        "session_cancel_ambiguities": evidence.session_cancel_ambiguities,
-        "session_cancel_unknown_flags": evidence.session_cancel_unknown_flags,
-        "operation_state_imports": evidence.operation_state_imports,
-        "auth_state_ambiguities": evidence.auth_state_ambiguities,
-        "semantic_capture_failures": evidence.semantic_capture_failures,
-        "async_duplicates": evidence.async_duplicates,
-        "async_evictions": evidence.async_evictions,
-        "unmatched_closes": evidence.unmatched_closes,
-    })
-}
-
 /// S1 operation aggregates: separate API-call and operation counts,
 /// explicit end states, unknown-origin orphans, bound refusals, and
 /// the live machines. `null` exactly when the edge holds no claims.
@@ -575,7 +550,7 @@ pub(in crate::inventory) fn operations_json(
             "state": op.state,
             "count": op.count,
         })).collect::<Vec<_>>(),
-        "evidence": evidence_json(&operations.evidence),
+        "evidence": operations.evidence,
     })
 }
 

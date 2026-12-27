@@ -529,16 +529,20 @@ impl JournalAdapter {
     /// The fence a key's births and seals resume at: its own fence,
     /// the global void fence, and — for a successor minted past a
     /// proof-destroying fallback close — that close's frontier, so no
-    /// successor birth certifies history at or below the close.
+    /// successor birth certifies history at or below the close. A
+    /// predecessor that a void fenced hands that fence on as well: its
+    /// calls up to there have ended, for the successor too.
     pub(in crate::semantics_objects::journal) fn key_resume_fence(
         &self,
         key: JournalDomainKey,
     ) -> u64 {
-        let own = self
-            .domains
-            .key_states()
-            .get(&key)
-            .map_or(0, |state| state.void_fence);
+        let voided = |key: &JournalDomainKey| {
+            let state = self.domains.key_states().get(key);
+            state.map_or(0, |state| state.void_fence)
+        };
+        let before = key.incarnation.checked_sub(1);
+        let before = before.map(|incarnation| JournalDomainKey { incarnation, ..key });
+        let own = voided(&key).max(before.as_ref().map_or(0, voided));
         let inherited = self.inherited_fallback_fence(key).unwrap_or(0);
         own.max(self.stream.voided_through()).max(inherited)
     }

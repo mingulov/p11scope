@@ -4471,7 +4471,7 @@ a silent drop.
 - Kernels/conditions: all; the number depends on the speed of the machine.
 - Disclosure: `calls missing from the key operations` and `calls counted
   without key details` give the number of calls and the reason.
-- Workaround: `--pid` for one program, or a smaller cgroup.
+- Workaround: none.
 
 ### `inventory --cgroup` finds new libraries later in a cgroup of more than 128 programs (DR-03)
 
@@ -4495,7 +4495,7 @@ a silent drop.
   ended and those that were moved while a pass looked at them; `cgroup scope
   transaction incomplete` names a pass that failed; and a gap counts the calls
   without a proven provider load.
-- Workaround: `--pid` for one program, or `--system`.
+- Workaround: none.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)
 

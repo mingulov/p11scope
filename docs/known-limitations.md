@@ -969,7 +969,7 @@ such files, so a library of usual size is told apart even when it is touched
 all the time. Only a very large file, or one touched again every few
 hundredths of a second, is not read to its end; its calls then stay held back
 until the end of the capture. The end waits up to two and a half seconds for
-all such files together, and a second Ctrl-C ends that wait at once. Then the
+all such files together, and a second stop signal ends that wait at once. Then the
 calls are put in a gap, which names the process and says that the file could
 not be read again in time. The gap of a file that cannot be read at all says
 so. If the content is changed and changed back between two looks at the file,
@@ -3171,7 +3171,7 @@ The stop stays correct and finite with no cap: once the estimate reaches
 2 s, p11scope prints one up-front estimate line (`up to about N s`,
 computed at 120 ms per link, the slowest measured rate rounded up, so
 most hosts finish well before), then the usual per-second
-progress, and a second Ctrl-C stops waiting and leaves the kernel to
+progress, and a second stop signal stops waiting and leaves the kernel to
 finish the remaining closes after exit. Measured on Fedora 7.2.9
 (5 vCPU) with the release candidate at 8,194 per-offset links (the
 singles path; `--attach-backend singles` selects it where multi-attach
@@ -3185,11 +3185,10 @@ on 7.4.0, 23-24 s on 6.6.161 and on 6.12.111 (guests with 4 vCPU), and
 The inventory post-report detach line (`output attempts finished;
 detaching the remaining native probes …`) states the remaining
 Singles wait as an upper bound at the same 120 ms per link; on a fast
-host the detach finishes well under the estimate. A second Ctrl-C (or
-SIGTERM/SIGHUP) after the report stops the userspace wait (status
-128 + signal); the kernel still releases the remaining probes on
-process exit, which may take as long as the estimate, so the shell
-may wait too.
+host the detach finishes well under the estimate. A second stop signal
+after the report stops the userspace wait (status 128 + signal); the
+kernel still releases the remaining probes on process exit, which may
+take as long as the estimate, so the shell may wait too.
 
 ### 5.15: physical-identity controls and non-leader exec unqualified
 

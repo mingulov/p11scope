@@ -1050,7 +1050,7 @@ without batched uprobe detach, when closing the links is expected to take at
 least two seconds, one estimate line prints first (`p11scope: closing 4227 probe
 links one at a time (no batched uprobe detach on this kernel); up to about 508 s,
 progress follows`). A second
-Ctrl-C while the links are closing stops waiting: p11scope prints the
+stop signal while the links are closing stops waiting: p11scope prints the
 progress and `p11scope: cleanup incomplete`, exits with status 130, and the
 kernel finishes the remaining closes as the process exits — the `-o` report
 is already written and stays intact (stdout delivery stays bounded as
@@ -1067,7 +1067,8 @@ and `inventory`:
   they say so and exit with 1. Stopped while the probes are loaded, they load no
   further program, say "stopped before the probes were attached; no call was
   counted" on stderr and write a report without calls; one program is always
-  loaded to its end, which takes up to about 1 s.
+  loaded to its end, so the command ends in about 1 to 2 s, longer on a busy
+  machine.
 - A second one, of any of the three, cuts the rest short, also the writing of
   the report to a slow reader. It does not shorten the removal of the hooks of
   an `inventory`, which takes at most 10 s.

@@ -65,25 +65,38 @@ impl SigningScene {
     }
 
     /// The other signer makes two calls. Of the second only the return is seen,
-    /// by a hook that is gone when it is read.
+    /// by a hook that nobody knows.
     fn the_other_loses_a_call(&mut self) {
         let pid = self.other.id();
         self.sequence += 2;
         let sequence = self.sequence;
         let scene = &mut self.machine.scene;
         scene.push(pid, 0, "C_SignInit", sequence - 1);
-        let (_, end) = scene.encoded(pid, 0, "C_SignFinal", sequence);
+        let (_, mut end) = scene.encoded(pid, 0, "C_SignFinal", sequence);
+        let slot = 24 + std::mem::offset_of!(p11scope_ebpf_common::Event, slot);
+        end[slot..slot + 4].copy_from_slice(&60_000u32.to_le_bytes());
         self.record(&end[24..392]);
-        let hooks = {
-            let mut h0 = self.machine.scene.real.h0.0.borrow_mut();
-            let slot = h0.io.slot(0, "C_SignFinal");
-            let hooks = h0.io.endpoints.clone();
-            h0.io.endpoints.retain(|(index, _, _)| *index != slot);
-            hooks
-        };
-        self.publish();
-        self.drain();
-        self.machine.scene.real.h0.0.borrow_mut().io.endpoints = hooks;
+    }
+
+    /// The next frame is audited, then thrown away before it is told.
+    #[track_caller]
+    fn throw_away_the_frame(&mut self) {
+        self.machine.reach_phase("Audited");
+        self.machine.native.fail_native_once = Some(SemanticRefusal::Unavailable);
+        let refused = self.machine.service(1024);
+        assert_eq!(refused, Err(SemanticRefusal::Unavailable));
+        assert!(self.machine.rearm("semantic_unavailable").is_some());
+    }
+
+    /// Both sign once between two scan passes, `count` times.
+    fn sign_with_passes(&mut self, count: usize) {
+        for _ in 0..count {
+            self.sign(1);
+            self.publish();
+            self.drain();
+            let coordinator = &mut self.machine.scene.real.scene.coordinator;
+            coordinator.pass_for_test();
+        }
     }
 
     fn claims(&self) -> usize {
@@ -152,6 +165,8 @@ fn a_process_that_loses_a_call_ends_only_its_own_keys() {
     assert_eq!(scene.signer_keys(), [[5], [5]]);
     for lost in 1..=3 {
         scene.the_other_loses_a_call();
+        scene.publish();
+        scene.drain();
         assert_eq!(scene.claims(), 0, "its old claims are gone");
         let fate = scene.batch();
         assert_eq!(fate, scene.all_of(5), "{:#?}", scene.rows());
@@ -162,4 +177,78 @@ fn a_process_that_loses_a_call_ends_only_its_own_keys() {
     ends.retain(|row| row.contains("history_loss"));
     assert!(!ends.is_empty(), "its loss is named");
     assert!(ends.iter().all(|row| row.starts_with("Some")), "{ends:?}");
+}
+
+/// The frame that would tell of a lost call is thrown away, with more records
+/// waiting than one step of work takes. The keys end all the same, nothing is
+/// signed under them again, and the process gets a new one.
+#[test]
+fn a_thrown_away_frame_does_not_undo_the_end_of_the_keys() {
+    for rows in [0, 97] {
+        let mut scene = SigningScene::settled(1);
+        let tool = scene.tool_starts(true);
+        let (begin, _) = scene.tool_call(&tool);
+        scene.record(&begin);
+        scene.signers_keep_their_keys();
+        if rows > 0 {
+            let coordinator = &mut scene.machine.scene.real.scene.coordinator;
+            let adapter = coordinator.joint_capture_mut().adapter_mut();
+            adapter.populate_foreign_open_rows_for_test(rows);
+        }
+        scene.the_other_loses_a_call();
+        scene.throw_away_the_frame();
+        scene.sign_with_passes(15);
+        let [mine, other] = scene.signer_keys();
+        assert_eq!(mine, [25], "{:#?}", scene.rows());
+        assert_eq!(other[0], 10, "{other:?}");
+        assert!(
+            other.len() == 2 && other[1] > 0,
+            "{other:?} {:#?}",
+            scene.rows()
+        );
+    }
+}
+
+/// A tool is cut off in its first call and goes on: its later calls get a key.
+#[test]
+fn a_process_cut_off_in_its_first_call_gets_a_key_later() {
+    let mut scene = SigningScene::settled(1);
+    let tool = scene.tool_starts(true);
+    let (begin, _) = scene.tool_call(&tool);
+    scene.record(&begin);
+    scene.signers_keep_their_keys();
+    scene.killed_in(&begin);
+    scene.signers_keep_their_keys();
+    for _ in 0..10 {
+        for function in ["C_SignInit", "C_SignUpdate", "C_SignFinal"] {
+            scene.sequence += 1;
+            let sequence = scene.sequence;
+            scene.machine.scene.push(tool.id(), 0, function, sequence);
+        }
+        scene.sign(1);
+        scene.publish();
+        scene.drain();
+    }
+    assert_eq!(scene.keys_of(tool.id()), [10], "{:#?}", scene.rows());
+    assert_eq!(scene.signer_keys(), [[25], [25]]);
+}
+
+/// The same with a skipped hook, which ends the keys of all.
+#[test]
+fn a_thrown_away_frame_keeps_the_end_at_a_skipped_hook() {
+    let mut scene = SigningScene::settled(1);
+    scene.quiet();
+    scene.skip(1);
+    scene.check();
+    scene.sign(1);
+    scene.throw_away_the_frame();
+    scene.sign_with_passes(15);
+    for keys in scene.signer_keys() {
+        assert_eq!(keys[0], 5, "{keys:?} {:#?}", scene.rows());
+        assert!(
+            keys.len() == 2 && keys[1] > 0,
+            "{keys:?} {:#?}",
+            scene.rows()
+        );
+    }
 }

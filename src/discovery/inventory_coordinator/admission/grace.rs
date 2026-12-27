@@ -67,6 +67,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .retain(|_, first| pass.saturating_sub(*first) < LATE_BIND_PASSES);
     }
 
+    /// Test-only: one scan pass goes by.
+    #[cfg(test)]
+    pub(crate) fn pass_for_test(&mut self) {
+        self.advance_pass_clock();
+    }
+
     /// Images just refused in the Joint journal for lost calls: each may
     /// still bind within the grace, or is bound and waits for its next batch.
     pub(in super::super) fn await_acceptance(

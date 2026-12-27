@@ -328,6 +328,37 @@ fn a_bound_process_enters_key_tracking_behind_its_lost_call() {
     assert!(!refused(&coordinator), "its history may begin");
 }
 
+/// A scan binds the process between the refusal and the reading of its lost
+/// call: the record of that call must still find it refused.
+#[test]
+fn a_binding_does_not_accept_a_process_before_its_lost_call_is_read() {
+    let (mut coordinator, mut lane, domain) = drop_test_lanes();
+    let tool = ImageIdentity {
+        task_cookie: 77,
+        exec_id: 3,
+    };
+    let refused = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+        coordinator.joint_capture.adapter().image_refused((77, 3))
+    };
+    let signer = ImageIdentity {
+        task_cookie: 41,
+        exec_id: 1,
+    };
+    bind_image(&mut coordinator, domain, 9, signer);
+    let coverage = |position| {
+        let failed = crate::semantic_capture::InvalidationScope::CoverageFailed;
+        invalidation_at(domain, failed, position)
+    };
+    let lost = vec![coverage(1), unrouted_call(domain, 77, 2)];
+    stage_outcomes(&mut coordinator, &mut lane, domain, lost);
+    assert!(refused(&coordinator));
+    bind_image(&mut coordinator, domain, 10, tool);
+    assert!(refused(&coordinator), "its call is still to be read");
+    coordinator.joint_capture.adapter_mut().read_records_for_test(2);
+    commit_outcomes(&mut coordinator, &mut lane, domain, vec![coverage(3)]);
+    assert!(!refused(&coordinator), "its history may begin");
+}
+
 /// Without another call there is no next batch: the passes let it in.
 #[test]
 fn a_quiet_bound_process_is_not_refused_for_good() {

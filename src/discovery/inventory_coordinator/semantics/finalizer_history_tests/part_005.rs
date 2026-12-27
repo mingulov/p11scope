@@ -357,16 +357,26 @@ fn commit_outcomes(
     outcomes: Vec<TickOutcome>,
 ) -> crate::semantics_objects::journal::H3DispositionEvidence {
     let records = outcomes.len();
+    stage_outcomes(coordinator, lane, domain, outcomes);
+    // The journal reads the records of a batch after its calls are judged.
+    let journal = coordinator.joint_capture.adapter_mut();
+    journal.read_records_for_test(records);
+    coordinator.take_h3_disposition()
+}
+
+/// The calls of a batch are judged; the journal has not read its records.
+fn stage_outcomes(
+    coordinator: &mut InventoryCoordinator<OsProcessSource>,
+    lane: &mut AttestedSemanticLane,
+    domain: NativeDomainId,
+    outcomes: Vec<TickOutcome>,
+) {
     let report = TickReport::scripted_with_disposition(outcomes, Vec::new(), None, None, false);
     let batch = SemanticBatch::from_tick_report(domain, report, Vec::new(), 130).unwrap();
     coordinator.stage_semantic_batch(batch);
     coordinator
         .commit_batch_with_semantics(false, Some(lane))
         .unwrap();
-    // The journal reads the records of a batch after its calls are judged.
-    let journal = coordinator.joint_capture.adapter_mut();
-    journal.read_records_for_test(records);
-    coordinator.take_h3_disposition()
 }
 
 fn invalidation_at(

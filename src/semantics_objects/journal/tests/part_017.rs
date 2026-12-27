@@ -639,6 +639,146 @@ fn a_scoped_void_leaves_the_abandoned_call_of_another_process() {
     let kept = records.next().expect("the record stays");
     assert_eq!(kept.image, (COOKIE, EXEC));
     assert!(kept.abandon.is_some(), "with its abandonment");
+    // The next audit finds a record that nobody can ask for any more.
+    let adapter = harness.owner.adapter_mut();
+    adapter.refuse_left_over((COOKIE, EXEC));
+    let admitted = harness.fixture.admit();
+    assert_eq!(
+        harness.owner.adapter_mut().attest_key(&admitted),
+        Err(AttestationRefusal::ImageTainted),
+        "the abandoned image never begins a history"
+    );
+}
+
+/// The same process gains its key before that audit: the abandoned call is
+/// older than the history, and the seal refuses.
+#[test]
+fn a_history_begun_over_an_abandoned_call_never_seals() {
+    use p11scope_ebpf_common::object_journal::JOURNAL_REASON_ENTRY_COLLISION;
+    let mut scene = Scene::new(image_default());
+    let begin = begin_bytes(1, 1, function_id("C_CreateObject"), 0);
+    scene.ingest(&begin);
+    let abandon = abandon_bytes(1, 1, JOURNAL_REASON_ENTRY_COLLISION, (COOKIE, EXEC));
+    scene.ingest(&abandon);
+    let proof = scene.attest();
+    let bootstrap = scene.bootstrap(proof, 2);
+    let outcome = scene.seal(&bootstrap);
+    outcome.expect_err("no key is told over the abandoned call");
+}
+
+/// One process with keys under two of its programs, and another process.
+struct LostCallHarness {
+    harness: OwnerHarness,
+    own: [JournalDomainProof; 2],
+    other: JournalDomainProof,
+    _fixtures: Vec<AttestationFixture>,
+}
+
+impl LostCallHarness {
+    fn new() -> Self {
+        let mut harness = OwnerHarness::new(image_default());
+        let mut fixtures = Vec::new();
+        let mut attest = |task_cookie, exec_id| {
+            let mut fixture = AttestationFixture::new(ImageIdentity {
+                task_cookie,
+                exec_id,
+            });
+            let admitted = fixture.admit_session_function(SESSION, "C_CreateObject");
+            fixtures.push(fixture);
+            let adapter = harness.owner.adapter_mut();
+            let proof = adapter.attest_key(&admitted).expect("key attests");
+            adapter.domains.keys.edit().get_mut(&proof.key).unwrap().model_registered = true;
+            proof
+        };
+        let own = attest(COOKIE, EXEC);
+        let other = attest(COOKIE + 1, EXEC);
+        // The program it ran after its exec.
+        let mut second = own;
+        second.key.exec += 1;
+        second.key.router += 1;
+        let adapter = harness.owner.adapter_mut();
+        assert!(adapter.domains.insert_key(second.key));
+        let keys = adapter.domains.keys.edit();
+        keys.get_mut(&second.key).unwrap().model_registered = true;
+        let own = [own, second];
+        Self {
+            harness,
+            own,
+            other,
+            _fixtures: fixtures,
+        }
+    }
+
+    fn fence(&self, proof: &JournalDomainProof) -> u64 {
+        self.harness.owner.adapter().domains.keys.get(&proof.key).unwrap().void_fence
+    }
+
+    /// The process loses a call; one unit of work at a time.
+    fn lose_a_call(&mut self) {
+        let owner = &mut self.harness.owner;
+        owner.adapter_mut().end_histories_of(COOKIE);
+        for _ in 0..1_000 {
+            assert!(owner.lost_calls_open());
+            let (done, spent) = owner.poll_lost_call_ends(1).unwrap();
+            assert!(spent <= 1);
+            if done {
+                assert!(!owner.lost_calls_open());
+                return;
+            }
+        }
+        panic!("the ends stand still");
+    }
+}
+
+/// The lost call may have run in any program of its process, and its record is
+/// the last one read. A record nobody can name stays: it still bars.
+#[test]
+fn a_lost_call_ends_all_keys_of_its_process_at_the_last_record_read() {
+    let mut scene = LostCallHarness::new();
+    let create = function_id("C_CreateObject");
+    for sequence in 1..=3 {
+        let image = (NAMELESS, EXEC + 2);
+        scene.harness.ingest(&begin_bytes_image(1, sequence, create, 0, image));
+    }
+    scene.lose_a_call();
+    let adapter = scene.harness.owner.adapter();
+    let read = adapter.stream.consumed_through();
+    assert_eq!(read, 3);
+    assert!(adapter.has_seal_barrier(), "the nameless record still bars");
+    assert_eq!(scene.own.each_ref().map(|proof| scene.fence(proof)), [read; 2]);
+    assert_eq!(scene.fence(&scene.other), 0);
+}
+
+/// Another process was voided and no frame has told that yet. Both ends are
+/// told by the next frame.
+#[test]
+fn a_lost_call_keeps_the_untold_end_of_another_process() {
+    let mut scene = LostCallHarness::new();
+    let create = function_id("C_CreateObject");
+    let key = scene.other.key;
+    let owner = &mut scene.harness.owner;
+    owner.break_scoped_after_running_abandon(&[(
+        key.caller,
+        key.domain_tag,
+        (key.cookie, key.exec),
+        key.router,
+    )]);
+    assert_eq!(owner.void_ingest_break(), Ok(true));
+    let told = owner.pending_void_for_test().unwrap();
+    let (first, ended) = (told.fence, told.effects.effects.len());
+    let of_the_other = SealFailureScope::AffectedDomains(vec![scene.other.domain()]);
+    assert_eq!(told.scope, of_the_other);
+    let nameless = begin_bytes_image(1, 1, create, 0, (NAMELESS, EXEC + 2));
+    scene.harness.ingest(&nameless);
+    scene.lose_a_call();
+    let told = scene.harness.owner.pending_void_for_test().unwrap();
+    let all = scene.own.iter().chain([&scene.other]);
+    let mut all: Vec<_> = all.map(JournalDomainProof::domain).collect();
+    all.sort();
+    assert_eq!(told.scope, SealFailureScope::AffectedDomains(all));
+    assert_eq!(told.gap, JournalGap::H3Loss);
+    assert!(told.fence > first);
+    assert!(told.effects.effects.len() >= ended);
 }
 
 #[test]

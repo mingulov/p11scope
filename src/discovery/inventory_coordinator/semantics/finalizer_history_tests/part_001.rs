@@ -423,6 +423,10 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
         task_cookie: 7,
         exec_id: 1,
     };
+    // The journal follows this process and another one.
+    let journal = coordinator.joint_capture.adapter_mut();
+    journal.begin_history_for_test((7, 1));
+    journal.begin_history_for_test((41, 1));
     coordinator
         .semantic_bindings_mut()
         .insert(SemanticCallerBinding::scripted(
@@ -561,8 +565,25 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
             (0, 0, 1),
             "the one raw joined call is conserved as custody refusal, with no semantic positive"
         );
+        // Its keys end there. The other process has no part in it.
+        let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+        assert_eq!(ending, [7]);
+        let evidence = coordinator.take_h3_disposition();
+        use crate::semantics_objects::journal::H3DispositionEvidence;
+        assert!(
+            matches!(
+                evidence,
+                H3DispositionEvidence::Clean {
+                    staged_max: 1,
+                    pending_floor: None
+                }
+            ),
+            "{evidence:?}"
+        );
         return;
     }
+    let ending = coordinator.joint_capture.adapter().ending_histories_for_test();
+    assert_eq!(ending, [0; 0], "no call was lost");
     let gaps: Vec<(String, String)> = coordinator
         .registry()
         .gaps()

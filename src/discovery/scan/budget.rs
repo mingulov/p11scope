@@ -469,6 +469,8 @@ impl CaptureWorkBudget {
     }
 
     pub fn begin_window(&mut self, id: WindowId, deadline_ns: u64) -> Result<WindowToken, String> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("window")?;
         self.pass.begin_window(id, deadline_ns)
     }
 
@@ -483,15 +485,23 @@ impl CaptureWorkBudget {
     }
 
     pub fn checkpoint(&mut self, token: WindowToken) -> Result<ScanCheckpoint, String> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("checkpoint")?;
         self.pass.checkpoint(token)
     }
 
     pub fn finish_scan(&mut self, checkpoint: ScanCheckpoint) -> Result<(), String> {
-        self.pass.finish_scan(checkpoint)
+        let done = self.pass.finish_scan(checkpoint);
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("finish_scan")?;
+        done
     }
 
     pub fn finish_window(&mut self, token: WindowToken) -> Result<WindowReceipt, String> {
-        self.pass.finish_window(token)
+        let done = self.pass.finish_window(token);
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("finish_window")?;
+        done
     }
 
     pub(super) fn may_mutate_retained_state(&self) -> bool {

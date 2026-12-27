@@ -6,6 +6,7 @@
 //! containing cgroup.procs is not a mounted cgroupv2 qualification.
 
 use super::super::inventory::image_guard::{ImageAcquisition, ScriptedAcquisition};
+use super::step_trace_test;
 use super::*;
 use crate::attach::capture::{AttachedEndpoint, ExecCoverage};
 use crate::discovery::caller_registry::OsProcessSource;
@@ -25,3 +26,4 @@ include!("cgroup_native_owner_tests/part_004.rs");
 include!("cgroup_native_owner_tests/part_005.rs");
 include!("cgroup_native_owner_tests/part_006.rs");
 include!("cgroup_native_owner_tests/part_007.rs");
+include!("cgroup_native_owner_tests/part_008.rs");

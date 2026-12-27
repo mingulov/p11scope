@@ -69,7 +69,10 @@ impl<'a, S: ImageAcquisition + ?Sized> FreshImageGuard<'a, S> {
 
     /// End the guard's borrows after a check round. The guard holds no
     /// state across checks, so releasing only ends the borrows.
-    pub(crate) fn release(self) {}
+    pub(crate) fn release(self) {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::note("guard_release");
+    }
 }
 
 impl<S: ImageAcquisition + ?Sized> ImageGuard for FreshImageGuard<'_, S> {

@@ -265,6 +265,11 @@ impl CallerRegistry {
     }
 
     pub(crate) fn record_gap(&mut self, gap: RegistryGap) {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::note(format!(
+            "gap {}: {}",
+            gap.subject, gap.reason
+        ));
         let terminal = self.gap_log.terminal_phase;
         self.intake.stage(Mutation::RecordGap {
             gap,

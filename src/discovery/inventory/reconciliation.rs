@@ -13,6 +13,9 @@ impl Engine {
         lease: &ScanLease,
         guard: &mut dyn ImageGuard,
     ) -> Result<ScanReceipt> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("scan")
+            .map_err(anyhow::Error::msg)?;
         self.note_graph_inputs_mutated();
         self.scan_inventory_owner_with(lease, guard, scan_process_view)
     }
@@ -110,6 +113,9 @@ impl Engine {
         receipt: ScanReceipt,
         guard: &mut dyn ImageGuard,
     ) -> Result<PreparedReconciliation> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("reconcile")
+            .map_err(anyhow::Error::msg)?;
         let (facts, complete) = match receipt {
             ScanReceipt::Complete(VerifiedAbsence(facts)) => (facts, true),
             ScanReceipt::AdditionsOnly(facts) => (facts, false),
@@ -292,6 +298,9 @@ impl Engine {
     pub(crate) fn preflight_scoped_reconciliation(
         prepared: PreparedReconciliation,
     ) -> Result<PreflightedReconciliation> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("preflight")
+            .map_err(anyhow::Error::msg)?;
         if !prepared
             .candidate
             .pinned

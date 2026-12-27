@@ -339,6 +339,9 @@ impl Engine {
     }
 
     pub(crate) fn acquire_inventory_scan(&mut self, owner: ProcessViewId) -> Result<ScanLease> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("lease")
+            .map_err(anyhow::Error::msg)?;
         let state = self.inventory_state()?;
         state.require_reserved_or_retained(owner)?;
         if state
@@ -376,6 +379,9 @@ impl Engine {
             .expect("checked Inventory state")
             .leases
             .remove(&lease.owner);
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("release_lease")
+            .map_err(anyhow::Error::msg)?;
         Ok(())
     }
 
@@ -394,6 +400,9 @@ impl Engine {
         owner: ProcessViewId,
         cause: RefreshCause,
     ) -> Result<()> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("request_refresh")
+            .map_err(anyhow::Error::msg)?;
         self.note_graph_inputs_mutated();
         self.inventory_state()?;
         // A natively proven image transition invalidates the proved old

@@ -72,6 +72,9 @@ impl Engine {
         pid: u32,
         image: BoundImage,
     ) -> Result<(ProcessViewId, Arc<PidPin>)> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("provision")
+            .map_err(anyhow::Error::msg)?;
         self.note_graph_inputs_mutated();
         self.inventory_state()?;
         // No scope gate here: the staged record is provisional and
@@ -186,6 +189,9 @@ impl Engine {
         state.owners.remove(&owner);
         self.view_table.drop_inventory_owner(owner);
         self.release_view_id(owner);
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("release_owner")
+            .map_err(anyhow::Error::msg)?;
         Ok(())
     }
 
@@ -215,6 +221,9 @@ impl Engine {
         &mut self,
         owner: ProcessViewId,
     ) -> Result<(BoundImage, Arc<PidPin>)> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::step("begin_refresh")
+            .map_err(anyhow::Error::msg)?;
         self.note_graph_inputs_mutated();
         let state = self.inventory_state()?;
         let record = state
@@ -260,6 +269,8 @@ impl Engine {
         owner: ProcessViewId,
         lease: Option<&ScanLease>,
     ) -> Result<()> {
+        #[cfg(test)]
+        crate::discovery::engine::inventory_coordinator::step_trace_test::note("abandon_refresh");
         if let Some(state) = self.inventory.as_mut()
             && let Some(record) = state.owners.get_mut(&owner)
         {
@@ -427,6 +438,12 @@ impl Engine {
     /// the coordinator routes such owners to suspend instead of any
     /// further scan.
     pub(crate) fn inventory_owner_image_changed(&self, owner: ProcessViewId) -> Result<bool> {
+        #[cfg(test)]
+        if crate::discovery::engine::inventory_coordinator::step_trace_test::step("image_changed")
+            .is_err()
+        {
+            return Ok(true);
+        }
         Ok(self
             .inventory_state()?
             .owners

@@ -262,6 +262,9 @@ pub(crate) use join_refusals::JoinRefusalPose;
 #[cfg(test)]
 #[path = "inventory_coordinator/scoped_commit_gate_test.rs"]
 pub(crate) mod scoped_commit_gate_test;
+#[cfg(test)]
+#[path = "inventory_coordinator/step_trace_test.rs"]
+pub(crate) mod step_trace_test;
 
 #[cfg(test)]
 #[path = "inventory_coordinator/holder_scan_state_tests.rs"]

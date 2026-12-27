@@ -171,7 +171,7 @@ fn doctor_summary_matches_requested_lane_verdict() {
     let mut build_limit = ready_checks();
     build_limit.push(row(
         "loader timing (dlopen)",
-        Status::Warn("unproven".into()),
+        Status::NotApplicable("not in this build".into()),
     ));
     assert_eq!(doctor::verdict_extra_strict(&build_limit), 0);
     assert_eq!(

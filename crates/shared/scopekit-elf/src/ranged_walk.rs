@@ -8,15 +8,16 @@
 
 // The defined-side walkers stay unit-tested until the defined-side
 // dispatch lands.
-#![allow(dead_code)]
 
+#[cfg(test)]
+use crate::SymbolFact;
 use crate::elf_hash::HashReads;
-use crate::ranged::{
-    RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedLoad, RangedTable,
-};
+#[cfg(test)]
+use crate::ranged::RangedLoad;
+use crate::ranged::{RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedTable};
 use crate::{
-    MAX_EXPORT_DUPLICATES_PER_NAME, SymbolFact, SymbolViewSpans, SymbolViews,
-    dynamic_symbol_views_agree, found_names_resolve,
+    MAX_EXPORT_DUPLICATES_PER_NAME, SymbolViewSpans, SymbolViews, dynamic_symbol_views_agree,
+    found_names_resolve,
 };
 use object::elf;
 
@@ -62,6 +63,7 @@ pub(crate) fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> 
 /// local untyped) do not — with an unreadable name counting as a
 /// definition, exactly as the original (the caller faults the name
 /// separately).
+#[cfg(test)]
 pub(crate) fn ranged_is_definition(symbol: &RangedSymbol, strings: &[u8]) -> bool {
     if symbol.shndx == elf::SHN_UNDEF
         || (symbol.shndx >= elf::SHN_LORESERVE && symbol.shndx != elf::SHN_XINDEX)
@@ -140,6 +142,7 @@ fn ranged_name(name_off: u32, strings: &[u8]) -> Result<&str, ()> {
 
 /// `load_memory_contains` over ranged loads: a PT_LOAD memory range
 /// covering the whole `[address, end)`.
+#[cfg(test)]
 fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> bool {
     loads.iter().any(|load| {
         load.vaddr <= address
@@ -229,6 +232,7 @@ pub(crate) fn ranged_export_walk(
 /// in table order, first file-offset translation wins, differing
 /// duplicates refuse. A truncated static table walks what's there;
 /// the caller doubts the miss through `defined_complete`.
+#[cfg(test)]
 pub(crate) fn ranged_defined_symbol(
     ranged: &RangedElf,
     name: &str,
@@ -273,6 +277,7 @@ pub(crate) fn ranged_defined_symbol(
 /// `defined_symbol_virtual_address` over fetched bytes: like
 /// `ranged_defined_symbol` but the complete value must lie in
 /// `PT_LOAD` memory (zero-filled BSS accepted).
+#[cfg(test)]
 pub(crate) fn ranged_defined_symbol_virtual_address(
     ranged: &RangedElf,
     name: &str,
@@ -406,6 +411,7 @@ pub(crate) fn ranged_found_exports_resolve(
 /// Whether defined-symbol answers over these ranges are complete:
 /// every present table fetched whole. Absent tables are complete
 /// (nothing to see); truncated ones are not.
+#[cfg(test)]
 pub(crate) fn ranged_defined_complete(ranged: &RangedElf) -> bool {
     for table in [
         ranged.dynsym_table,

@@ -15,7 +15,6 @@
 // The scattered exports dispatch wires the fetch, the export walk
 // and the agreement up; the defined-side walkers and the snapshot
 // fields stay unit-tested until the defined-side dispatch lands.
-#![allow(dead_code)]
 
 use crate::elf_hash::{HashReads, ProofMeter};
 use crate::processor::admitted_abi;
@@ -148,8 +147,29 @@ pub struct RangedElf {
     pub(crate) dynstr_table: RangedTable,
     pub(crate) symtab: Vec<u8>,
     pub(crate) symtab_table: RangedTable,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "fetched and checked; only the tests' walkers read it"
+        )
+    )]
     pub(crate) symtab_strtab: Vec<u8>,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "fetched and checked; only the tests' walkers read it"
+        )
+    )]
     pub(crate) symtab_strtab_table: RangedTable,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "fetched and checked; only the tests' walkers read it"
+        )
+    )]
     pub(crate) interp: Vec<u8>,
     pub executable_ranges: Vec<(u64, u64)>,
     /// The section-name string table for the raw-scan GOT checks:

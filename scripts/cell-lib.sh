@@ -457,8 +457,17 @@ lower_stack_of_pid() {
     printf '%s\n' "$depth"
 }
 
+# A sudo that fails must not read as an absent file: a gate that wants the
+# file absent would pass without having looked. Call it from the cell's own
+# shell, so that fail_cell ends the run.
 upper_has() {
-    sudo -n test -e "$1$PROVIDER_PATH"
+    upper_answer=$(sudo -n sh -c 'if test -e "$1"; then echo there; else echo absent; fi' \
+        sh "$1$PROVIDER_PATH") || upper_answer=
+    case $upper_answer in
+        there) return 0 ;;
+        absent) return 1 ;;
+        *) fail_cell "cannot look for the provider in the upper layer $1" ;;
+    esac
 }
 
 upper_stat() {

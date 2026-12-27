@@ -62,5 +62,23 @@ class ContainerCells(unittest.TestCase):
         self.assertEqual((made.returncode, made.stdout), (77, "KEPT\n"), made.stderr)
 
 
+    def test_a_failing_sudo_is_not_an_absent_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            upper = Path(work) / "upper"
+            upper.mkdir()
+            sudo = Path(work) / "sudo"
+            sudo.write_text('#!/bin/sh\n[ -z "${SUDO_BROKEN-}" ] || exit 1\nshift\nexec "$@"\n')
+            sudo.chmod(0o755)
+            env = {"PATH": f"{work}:{os.environ['PATH']}"}
+            look = CELL + (f"cell_label() {{ echo t; }}; PROVIDER_PATH=/p.so; "
+                           f"if upper_has {shlex.quote(str(upper))}; then echo there; else echo absent; fi")
+            self.assertEqual(shell(look, env=env).stdout, "absent\n")
+            (upper / "p.so").touch()
+            self.assertEqual(shell(look, env=env).stdout, "there\n")
+            broken = shell(look, env=dict(env, SUDO_BROKEN="1"))
+            self.assertNotEqual(broken.returncode, 0, broken.stdout)
+            self.assertNotIn("absent", broken.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

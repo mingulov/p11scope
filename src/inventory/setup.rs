@@ -23,7 +23,7 @@ pub(crate) use semantic_lane::*;
 mod native_lane;
 pub(in crate::inventory) use native_lane::*;
 
-pub(super) const DOC_ID: &str = "p11scope/inventory/v1";
+pub(super) const DOC_ID: &str = crate::render::SCHEMA_INVENTORY_V1;
 
 /// Rescan interval inside a `--duration` observation window.
 pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(1);

@@ -163,7 +163,7 @@ pub(super) fn convert_snapshot(value: &Value, limits: InputLimits) -> Result<Sna
     let root = Object::new(value, "root")?;
     let schema = root.text("schema")?;
     ensure!(
-        schema == "p11scope/inventory/v1",
+        schema == crate::render::SCHEMA_INVENTORY_V1,
         "root.schema: unsupported schema {}; {}",
         crate::render::render_found_schema(&schema),
         diff_schema_remedy(&schema),
@@ -274,7 +274,7 @@ pub(super) fn convert_snapshot(value: &Value, limits: InputLimits) -> Result<Sna
 /// `inventory cbom`, while metrics output has no inventory rows at all
 /// and needs fresh inventory captures for both sides.
 pub(super) fn diff_schema_remedy(schema: &str) -> &'static str {
-    if schema == "p11scope/observed-profile/v3-metrics" {
+    if schema == crate::render::SCHEMA_PROFILE_V3_METRICS {
         "metrics output has no inventory rows; capture an inventory for each side instead"
     } else {
         "inventory diff compares inventories; use `inventory cbom` for profiles"

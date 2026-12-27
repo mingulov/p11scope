@@ -233,7 +233,7 @@ pub(crate) fn masked_rsa_class(octets: u64) -> String {
 
 /// Thousands-grouped decimal rendering (no locale, no allocation
 /// beyond the string).
-pub(super) fn grouped_thousands(value: u64) -> String {
+pub(crate) fn grouped_thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

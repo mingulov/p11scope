@@ -156,9 +156,7 @@ pub(in crate::render) fn profile_section_value(
             serde_json::to_value(profile_mechanisms_out(state, ev, capture.policy))
                 .expect("mechanisms serialize")
         }
-        ProfileSection::Schema => {
-            serde_json::Value::String("p11scope/observed-profile/v3".to_string())
-        }
+        ProfileSection::Schema => serde_json::Value::String(SCHEMA_PROFILE_V3.to_string()),
         ProfileSection::Sessions => {
             serde_json::to_value(profile_sessions_out(state)).expect("sessions serialize")
         }
@@ -186,9 +184,7 @@ pub(in crate::render) fn metrics_section_value(
         MetricsSection::LayerTotals => {
             layer_totals_json(reports, &ev.discovery.modules, count_internal)
         }
-        MetricsSection::Schema => {
-            serde_json::Value::String("p11scope/observed-profile/v3-metrics".to_string())
-        }
+        MetricsSection::Schema => serde_json::Value::String(SCHEMA_PROFILE_V3_METRICS.to_string()),
     }
 }
 

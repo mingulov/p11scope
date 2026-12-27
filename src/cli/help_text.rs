@@ -370,24 +370,7 @@ pub(super) fn trace_help() -> String {
 
 /// A count with thousands separators (`10000000` -> `10,000,000`), for
 /// help lines built from constants.
-pub(super) fn grouped_count(mut value: u64) -> String {
-    if value == 0 {
-        return "0".to_string();
-    }
-    let mut groups = Vec::new();
-    while value > 0 {
-        groups.push(format!("{:03}", value % 1000));
-        value /= 1000;
-    }
-    if let Some(most) = groups.last_mut() {
-        *most = most.trim_start_matches('0').to_string();
-        if most.is_empty() {
-            *most = "0".to_string();
-        }
-    }
-    groups.reverse();
-    groups.join(",")
-}
+pub(super) use crate::keymeta::grouped_thousands as grouped_count;
 
 /// A byte bound as whole MiB when exact (`67108864` -> `64 MiB`),
 /// otherwise as raw bytes so help never rounds.

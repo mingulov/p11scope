@@ -19,6 +19,11 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+/// The names of the report documents, for their writers and their readers.
+pub(crate) const SCHEMA_INVENTORY_V1: &str = "p11scope/inventory/v1";
+pub(crate) const SCHEMA_PROFILE_V3: &str = "p11scope/observed-profile/v3";
+pub(crate) const SCHEMA_PROFILE_V3_METRICS: &str = "p11scope/observed-profile/v3-metrics";
+
 /// How every view calls a program whose executable is not known.
 pub(crate) const UNKNOWN_EXECUTABLE: &str = "Unknown executable";
 

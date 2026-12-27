@@ -531,18 +531,13 @@ pub fn read_resource_sample() -> ResourceSample {
     }
     #[cfg(target_os = "linux")]
     {
+        let page_kb = scopekit_hostenv::kernel::page_size() as u64 / 1024;
         // SAFETY: `sysconf` with a valid name is memory-safe; a -1 return is
         // reported as a failed read (missing sample), never zero.
-        let page_kb = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }
-            .try_into()
-            .ok()
-            .and_then(|bytes: u64| bytes.checked_div(1024));
-        // SAFETY: same contract as above.
         let ticks_per_sec: Option<u64> =
             unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.try_into().ok();
-        let rss_kb = page_kb.and_then(|page| {
-            read_proc_file("/proc/self/statm").and_then(|text| parse_statm_rss_kb(&text, page))
-        });
+        let rss_kb =
+            read_proc_file("/proc/self/statm").and_then(|text| parse_statm_rss_kb(&text, page_kb));
         let (utime_ms, stime_ms) = ticks_per_sec
             .and_then(|tps| {
                 read_proc_file("/proc/self/stat").and_then(|text| parse_stat_cpu_ms(&text, tps))

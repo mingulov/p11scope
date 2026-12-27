@@ -112,9 +112,11 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
     crate::attach::checked_embedded_flavor()?;
     // Loaded exactly as a capture loads it (J-DOSSIER#28), at the default
     // ring sizes of a `--pid` capture.
-    let btf = aya::Btf::from_sys_fs().context("loading required vmlinux BTF")?;
+    let btf = crate::attach::host_btf::shared()
+        .context("loading required vmlinux BTF")?
+        .btf();
     let mut ebpf = crate::attach::load_capture_object(
-        &btf,
+        btf,
         crate::run::resolve_ring_bytes(None),
         p11scope_ebpf_common::DISCOVERY_BYTES,
     )

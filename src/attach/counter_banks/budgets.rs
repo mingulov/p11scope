@@ -518,16 +518,10 @@ pub(super) fn read_fd_snapshot() -> Result<FdSnapshot, BankRefusal> {
     } else {
         FdLimit::Finite(soft)
     };
-    let entries = std::fs::read_dir("/proc/self/fd").map_err(|_| BankRefusal::Native)?;
-    let mut observed_open = 0u64;
-    for entry in entries {
-        entry.map_err(|_| BankRefusal::Native)?;
-        observed_open = observed_open.checked_add(1).ok_or(BankRefusal::Budget)?;
-    }
-    // The enumeration FD was counted conservatively and has now closed.
+    let open = scopekit_hostenv::fd::count_open().map_err(|_| BankRefusal::Native)?;
     Ok(FdSnapshot {
         soft_limit,
-        observed_open,
+        observed_open: u64::try_from(open).map_err(|_| BankRefusal::Budget)?,
     })
 }
 

@@ -37,6 +37,8 @@ class LiveFreezePreparedTests(unittest.TestCase):
             "crates/ebpf-common/src/lib.rs", "src/discovery/engine.rs",
             "src/discovery/loader.rs", "docs/privacy/allowlist-v1.md",
             "tests/fixtures/live-discovery-provider.c", "tests/fixtures/live-discovery-driver.c",
+            # The shared types both fixtures above include.
+            "tests/fixtures/pkcs11-types.h",
         ):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -144,6 +144,10 @@ fn build_fixtures(dir: &Path, corroborated: bool) -> FixtureSet {
                 "-fPIC",
                 "-shared",
                 "-Wl,-z,defs",
+                // `-I tests/fixtures` serves the shared `pkcs11-types.h`
+                // the wrapper fixture includes.
+                "-I",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"),
                 "-o",
             ])
             .arg(&bin)

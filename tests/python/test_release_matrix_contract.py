@@ -622,7 +622,12 @@ class MatrixContract(unittest.TestCase):
         # Both staged runners use the checker, which imports the shared
         # row validator through a sys.path insert the text scan cannot
         # see (the declaration itself is read, never walked).
-        "scripts/qualify-public-cli.sh": {"scripts/ci/result_row.py"},
+        # The converted public-cli fixtures include the shared
+        # pkcs11-types.h, which the suffix-limited scan cannot see
+        # (LITERAL stops at .c).
+        "scripts/qualify-public-cli.sh": {"scripts/ci/result_row.py",
+                                          "tests/fixtures/pkcs11-types.h"},
+        "scripts/qualify-inventory-native.sh": {"tests/fixtures/pkcs11-types.h"},
         # The e16 fixtures include their shared protocol header, which
         # the suffix-limited scan cannot see (LITERAL stops at .c).
         "scripts/qualify-e16-surfaces.py": {"tests/fixtures/e16/e16_protocol.h"},

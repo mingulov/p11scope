@@ -25,7 +25,12 @@ fn tmp(name: &str) -> PathBuf {
 fn gcc(dir: &Path, out: &str, source: &Path, args: &[&str], libs: &[&str]) -> PathBuf {
     let bin = dir.join(out);
     let mut cmd = Command::new("gcc");
-    cmd.args(args).arg("-o").arg(&bin).arg(source).args(libs);
+    // `-I tests/fixtures` serves the shared `pkcs11-types.h` the catalog
+    // fixtures include.
+    cmd.args(args);
+    cmd.arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"));
+    cmd.arg("-o").arg(&bin).arg(source).args(libs);
     assert!(
         cmd.status().unwrap().success(),
         "gcc failed for {out}: {cmd:?}"

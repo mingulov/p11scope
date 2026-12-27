@@ -1150,7 +1150,10 @@ class MtFixtureTests(unittest.TestCase):
                         "-o", str(cls.tmp / "mt_mixed"),
                         str(ROOT / "tests/fixtures/public-cli/mt_mixed.c"),
                         "-ldl", "-lpthread"], check=True)
-        subprocess.run(["gcc", *flags, "-o", str(cls.tmp / "mt_fork"),
+        # -I serves the shared pkcs11-types.h that the included
+        # mt_mixed.c needs.
+        subprocess.run(["gcc", *flags, "-I", str(ROOT / "tests/fixtures"),
+                        "-o", str(cls.tmp / "mt_fork"),
                         str(ROOT / "tests/fixtures/public-cli/mt_fork.c"),
                         "-ldl", "-lpthread"], check=True)
         cls.gate = cls.tmp / "gate"

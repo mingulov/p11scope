@@ -1245,7 +1245,8 @@ else
   gcc -O1 -o "$FIX/chain-parent" "$SRC/chain-parent.c" || exit 65
 fi
 gcc -O2 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/mt_mixed" "$SRC/mt_mixed.c" -ldl -lpthread || exit 65
-gcc -O2 -Wall -Wextra -Werror -o "$FIX/mt_fork" "$SRC/mt_fork.c" -ldl -lpthread || exit 65
+# -I serves the shared pkcs11-types.h that the included mt_mixed.c needs.
+gcc -O2 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/mt_fork" "$SRC/mt_fork.c" -ldl -lpthread || exit 65
 gcc -O2 -Wall -Wextra -Werror -I "$SRC/.." -o "$FIX/provider_info" "$SRC/provider_info.c" -ldl || exit 65
 GATED=$FIX/gated; MT=$FIX/mt; PREARM_LOADER=$FIX/prearm-first-use; CFORK=$FIX/cgroup-fork
 CHAIN_PARENT=$FIX/chain-parent

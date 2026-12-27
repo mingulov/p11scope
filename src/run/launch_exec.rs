@@ -73,18 +73,13 @@ impl PreparedExecutable {
         }))
     }
 
-    #[allow(dead_code)] // asserted by this module's own resolution tests
+    #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
     pub(crate) fn interpreter(&self) -> &Path {
         &self.interpreter
-    }
-
-    #[allow(dead_code)] // asserted by this module's own resolution tests
-    pub(crate) fn file(&self) -> &File {
-        &self.file
     }
 
     pub(crate) fn interpreter_file(&self) -> &File {

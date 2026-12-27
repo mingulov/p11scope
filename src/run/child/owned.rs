@@ -49,12 +49,11 @@ pub(in crate::run) struct Owned {
     /// removed best-effort. A nonempty directory (handed-back
     /// survivors) survives the removal and is disclosed, never forced.
     pub(in crate::run) run_cgroup: Option<crate::scope::RunCgroup>,
+    #[expect(dead_code, reason = "held: its Drop removes the group")]
     /// A degraded run's retired group, held for cleanup-only: it still
     /// holds the placed child, so it drops after the reap (when the
     /// directory is empty again) instead of leaking. Never a scope and
     /// never a survivor source; the active group above reports those.
-    /// Never read: the `Drop` removal is the whole point.
-    #[allow(dead_code)]
     pub(in crate::run) run_cgroup_retired: Option<crate::scope::RunCgroup>,
     /// Run-tree first-map stop (`None` unless the run holds its own
     /// cgroup scope): members stop at their first map of an uncleared

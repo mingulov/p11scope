@@ -7,7 +7,6 @@ use super::*;
 /// Stop-gate quiescence state for the Detailed terminal path: the capture
 /// runs, requests the stop, then either observes quiescence (Q) or exhausts
 /// its owner budget without proof.
-#[allow(dead_code)] // Running/StopRequested name the pre-poll phases for later stop-gate tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StopState {
     Running,

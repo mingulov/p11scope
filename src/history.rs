@@ -3,14 +3,13 @@
 //! Producer-owned historical state. Control/liveness is a separate authority.
 use crate::semantics::ProcessKey;
 use p11scope_ebpf_common::ImageIdentity;
-use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    os::fd::OwnedFd,
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+#[cfg(test)]
+use std::{os::fd::OwnedFd, sync::Arc};
 
-// Optional control seam retained for the separate preseed/cursor integration.
-#[allow(dead_code)]
+/// Tests still hand a membership adapter to the tracker, which never asks it.
+#[cfg(test)]
+#[expect(dead_code, reason = "the tracker only holds the adapter")]
 #[derive(Clone, Copy)]
 pub(crate) enum Membership {
     Live { domain: u64, cookie: u64 },
@@ -21,7 +20,8 @@ pub(crate) enum Membership {
 /// The adapter retains authenticated original pidfds. Candidate selection is
 /// an external task-membership decision, not authority granted by a PID/event.
 /// `sample` must operate on this SAME descriptor; it supplies no exec counter.
-#[allow(dead_code)]
+#[cfg(test)]
+#[expect(dead_code, reason = "the tracker only holds the adapter")]
 pub(crate) trait TaskMembership {
     fn candidate(&mut self, pid: u32) -> Option<Arc<OwnedFd>>;
     fn sample(&mut self, original: &OwnedFd) -> Membership;

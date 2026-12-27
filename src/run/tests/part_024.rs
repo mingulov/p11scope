@@ -936,6 +936,13 @@ fn an_unknown_table_is_no_verified_absence() {
     }
 }
 
+/// A stop without a time of its own is an old one: nothing may go on after it.
+#[test]
+fn a_stop_without_a_time_was_asked_long_ago() {
+    let stop = mint_test_stop_token(true);
+    assert_eq!(stop.asked_ago(), Duration::MAX);
+}
+
 /// While one program loads, a stop waits instead of breaking the kernel's
 /// check off, and it is counted as soon as the hold ends, on errors too.
 #[test]

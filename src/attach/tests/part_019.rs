@@ -395,6 +395,32 @@ fn a_stopped_load_gives_a_session_without_programs() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whichever loading step the stop arrives in, no hook stays in the kernel.
+#[ignore = "privileged: loads the capture object"]
+#[test]
+fn a_stop_in_any_loading_step_attaches_nothing() -> anyhow::Result<()> {
+    let links = || -> anyhow::Result<usize> {
+        Ok(std::fs::read_dir("/proc/self/fd")?
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|target| target.to_string_lossy().ends_with("bpf_link"))
+            .count())
+    };
+    let before = links()?;
+    for step in 1.. {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        super::TEST_STOP_IN_LOADING_STEP.set(step);
+        let session = start_own_session(Some(&stop))?;
+        // A stop in the last step is not looked at any more.
+        if !session.stopped_before_attach() {
+            anyhow::ensure!(step > 10 && links()? > before, "ended at step {step}");
+            break;
+        }
+        anyhow::ensure!(links()? == before, "a stop in loading step {step} left hooks");
+    }
+    super::TEST_STOP_IN_LOADING_STEP.set(0);
+    Ok(())
+}
+
 /// Stop signals that arrive all the time do not make a load fail or repeat.
 #[ignore = "privileged: loads the capture object"]
 #[test]

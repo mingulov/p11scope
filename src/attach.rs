@@ -208,6 +208,10 @@ thread_local! {
     /// prove a halted capture is disclosed end to end. Per thread, so it
     /// cannot leak into concurrently starting sessions.
     pub(crate) static TEST_OWNER_POISON: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Test-only: the user's stop arrives during this loading step, counted
+    /// from 1; 0 = never.
+    pub(crate) static TEST_STOP_IN_LOADING_STEP: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// Which processes the capture covers. Scope is always explicit.

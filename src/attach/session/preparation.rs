@@ -212,6 +212,14 @@ impl Session {
                     if stopped_before_attach {
                         return Ok(());
                     }
+                    #[cfg(test)]
+                    if let Some(stop) = stop
+                        && crate::attach::TEST_STOP_IN_LOADING_STEP
+                            .with(|left| left.replace(left.get().wrapping_sub(1)))
+                            == 1
+                    {
+                        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
                 }
                 match step {
                     SessionPreparation::ValidatePolicy => {

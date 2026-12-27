@@ -443,6 +443,11 @@ attach::tests::revival_probe_never_clears_a_singles_slot_lp64
 attach::tests::revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64
 attach::tests::stopped_session_rebuilds_no_group_lp64
 attach::tests::stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64
+# A stop while the programs load: no program after it, no hook, and
+# signals that arrive all the time break no load off.
+attach::tests::a_stopped_load_gives_a_session_without_programs
+attach::tests::a_stop_in_any_loading_step_attaches_nothing
+attach::tests::stop_signals_do_not_break_a_program_load_off
 # Nesting-cell lifecycle (v0.8.2): the attach funnel publishes the
 # slot's provider object, a live detach clears the cell to unknown,
 # and a same-index recycle republishes; stale middle or disagreeing
@@ -1432,6 +1437,9 @@ tests/run_tree.rs:privileged_run_tree_unprearmed_shortlived_parallel_never_pause
 tests/run_tree.rs:privileged_run_tree_arming_exhaustion_still_stages_and_counts
 tests/run_tree.rs:privileged_run_tree_non_member_provider_is_never_staged
 tests/trace_pid_target.rs:privileged_trace_pid_names_target_on_stderr
+tests/stop_while_loading.rs:privileged_profile_stopped_while_loading_ends_cleanly
+tests/stop_while_loading.rs:privileged_profile_counters_stopped_while_loading_ends_cleanly
+tests/stop_while_loading.rs:privileged_run_stopped_while_loading_never_starts_the_command
 )
 
 usage() {

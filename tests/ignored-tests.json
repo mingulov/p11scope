@@ -2501,6 +2501,24 @@
       "cell": "live-kernel"
     },
     {
+      "file": "tests/stop_while_loading.rs",
+      "path": "privileged_profile_stopped_while_loading_ends_cleanly",
+      "reason": "privileged: loads BPF; run as root with --ignored --test-threads=1",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/stop_while_loading.rs",
+      "path": "privileged_profile_counters_stopped_while_loading_ends_cleanly",
+      "reason": "privileged: loads BPF; run as root with --ignored --test-threads=1",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/stop_while_loading.rs",
+      "path": "privileged_run_stopped_while_loading_never_starts_the_command",
+      "reason": "privileged: loads BPF; run as root with --ignored --test-threads=1",
+      "cell": "live-kernel"
+    },
+    {
       "file": "tests/trace_pid_target.rs",
       "path": "privileged_trace_pid_names_target_on_stderr",
       "reason": "privileged: loads BPF; run as root with --ignored --test-threads=1",
@@ -2534,6 +2552,24 @@
       "file": "src/attach/tests.rs",
       "path": "attach::tests::stopped_session_lets_a_whole_group_go_and_replaces_nothing_lp64",
       "reason": "privileged: real Detailed Session group rebuild",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/tests.rs",
+      "path": "attach::tests::a_stopped_load_gives_a_session_without_programs",
+      "reason": "privileged: loads the capture object",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/tests.rs",
+      "path": "attach::tests::a_stop_in_any_loading_step_attaches_nothing",
+      "reason": "privileged: loads the capture object",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/tests.rs",
+      "path": "attach::tests::stop_signals_do_not_break_a_program_load_off",
+      "reason": "privileged: loads the capture object",
       "cell": "privileged"
     },
     {

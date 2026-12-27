@@ -64,6 +64,10 @@ struct InAContainer {
     touch_after: Rc<Cell<Option<u32>>>,
     /// So many answers after the touch are about files opened before it.
     opened_before: Rc<Cell<u32>>,
+    /// The file that lies in the layer below.
+    file_below: Rc<Cell<MemberFileKey>>,
+    /// The time of the pass is over with the next question to the kernel.
+    ends_with_question: Rc<Cell<bool>>,
     _kernel: Box<dyn std::any::Any>,
     engine: Engine,
     session: ScriptedSession,
@@ -82,11 +86,19 @@ impl InAContainer {
         let answers = touch_after.clone();
         let opened_before = Rc::new(Cell::new(0));
         let late = opened_before.clone();
+        let file_below = Rc::new(Cell::new(BEFORE));
+        let in_layer = file_below.clone();
+        let ends_with_question = Rc::new(Cell::new(false));
+        let ends = ends_with_question.clone();
         let kernel = let_kernel_name_files(move |file| {
             let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
             let is_below = opened.as_ref().is_ok_and(|it| *it == below(&path));
             if is_below {
-                return Some(KernelFile::new(BEFORE, EXT4));
+                return Some(KernelFile::new(in_layer.get(), EXT4));
+            }
+            if ends.take() {
+                crate::clock::sleep(std::time::Duration::from_secs(60));
+                return None;
             }
             let is_library = opened.is_ok_and(|opened| opened == path);
             if is_library && let Some(left) = answers.get() {
@@ -119,6 +131,8 @@ impl InAContainer {
             touched,
             touch_after,
             opened_before,
+            file_below,
+            ends_with_question,
             _kernel: Box::new(kernel),
             engine,
             session: attaching_session(),
@@ -186,6 +200,14 @@ impl InAContainer {
     fn staged(&self) -> Vec<String> {
         let staged = self.engine.inputs.prearm_input.as_ref().unwrap();
         staged.inputs.iter().map(|it| it.path.clone()).collect()
+    }
+
+    /// The file into which the hooks of the first staged library go.
+    fn opened_for_hooks(&self) -> PathBuf {
+        let staged = self.engine.inputs.prearm_input.as_ref().unwrap();
+        let input = &staged.inputs[0];
+        let id = staged.pins.id_for_prearm(input.key, &input.path).unwrap();
+        std::fs::read_link(staged.pins.hook_file(id).unwrap().path()).unwrap()
     }
 
     /// Both files have hooks, and nobody was let go without them.
@@ -329,6 +351,44 @@ fn the_file_from_before_is_hooked_in_the_layer_below() {
     }
 }
 
+/// The storage can hold another file under the path of the library. It is not
+/// hooked for the old one.
+#[test]
+fn another_file_in_the_layer_below_is_not_taken() {
+    let mut lab = InAContainer::new();
+    let _below = lab.have_the_layer_below();
+    lab.file_below.set(MemberFileKey { dev: 0x43, ino: 7 });
+    lab.touch_after.set(Some(0));
+    lab.load(1);
+    lab.pass(2);
+    lab.pass(3);
+    // The copy is hooked, which the path leads to now.
+    assert_eq!(lab.opened_for_hooks(), lab.library);
+    assert!(files_the_first_use_row(&lab.engine));
+}
+
+/// The time of the pass can end while the kernel is asked about the library. That
+/// is no answer, so the program waits for the next pass here too.
+#[test]
+fn a_pass_that_ends_with_the_question_to_the_kernel_is_not_the_last_one() {
+    let _posed = crate::clock::posed::pose();
+    let mut lab = InAContainer::new();
+    // Long enough for a busy machine: the maps are read in real time.
+    let budget = Some(std::time::Duration::from_secs(30));
+    lab.engine.member_stops.member_budget = budget;
+    lab.engine.member_stops.pass_budget = budget;
+    let pid = lab.load(1);
+    lab.ends_with_question.set(true);
+    lab.pass(2);
+    assert!(!lab.ends_with_question.get());
+    assert!(member_still_stopped_for_test(pid));
+    assert!(!files_the_first_use_row(&lab.engine));
+    lab.pass(3);
+    lab.pass(4);
+    assert_eq!(lab.engine.member_stop_stats_for_test().attached_resumes, 1);
+    assert!(!files_the_first_use_row(&lab.engine));
+}
+
 /// Its turn can come when the pass has no time left. It is not let go for that:
 /// the next pass looks at it, and only the end of its hold ends the waiting.
 #[test]
@@ -372,11 +432,7 @@ fn a_touch_between_the_opening_and_the_reading_of_the_times_is_noticed() {
     }
     assert!(lab.touched.get());
     assert_eq!(lab.opened_before.get(), 0);
-    let staged = lab.engine.inputs.prearm_input.as_ref().unwrap();
-    let input = &staged.inputs[0];
-    let id = staged.pins.id_for_prearm(input.key, &input.path).unwrap();
-    let hooked = std::fs::read_link(staged.pins.hook_file(id).unwrap().path()).unwrap();
-    assert_eq!(hooked, below(&lab.library));
+    assert_eq!(lab.opened_for_hooks(), below(&lab.library));
     let stats = lab.engine.member_stop_stats_for_test();
     assert_eq!(stats.attached_resumes, 1, "{stats:?}");
     assert!(!files_the_first_use_row(&lab.engine));

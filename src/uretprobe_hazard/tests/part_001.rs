@@ -223,7 +223,7 @@ fn the_self_probe_and_the_capture_share_one_object_loader() {
             )?,
             &[
                 "crate::attach::load_capture_object(",
-                "Btf::from_sys_fs()",
+                "host_btf::shared()",
                 "resolve_ring_bytes(None)",
             ],
             "self-probe",

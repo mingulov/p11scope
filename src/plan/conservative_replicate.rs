@@ -9,14 +9,11 @@ impl ConservativePlanCursor {
     /// converted to owned form. Piece lowering is O(piece) per unit (one
     /// view's single-object decode); every per-row step downstream is
     /// strided.
-    pub(super) fn lower_one(
-        &mut self,
-        source: &ConservativePlanSources<'_>,
-    ) -> Result<bool, GraphRefusal> {
+    pub(super) fn lower_one(&mut self, source: &ConservativePlanSources<'_>) -> bool {
         if let Some(module) = source.modules.get(self.lower_source) {
             self.push_piece(own_piece(lower_scanned(module)));
             self.lower_source += 1;
-            return Ok(false);
+            return false;
         }
         if let Some(manifest) = source.manifests.get(self.lower_manifest) {
             let (pinned_id, compatible) = pinned_manifest_lookups(source.pins);
@@ -28,10 +25,10 @@ impl ConservativePlanCursor {
             // to the plan tail after the group skips, in manifest order.
             self.manifest_orphaned.extend(orphaned);
             self.lower_manifest += 1;
-            return Ok(false);
+            return false;
         }
         self.phase = ConservativePlanPhase::DrainKeys;
-        Ok(false)
+        false
     }
 
     pub(super) fn push_piece(&mut self, piece: OwnedPiece) {
@@ -48,7 +45,7 @@ impl ConservativePlanCursor {
     }
 
     /// One live-key unit: one lowered row into the live set.
-    pub(super) fn drain_one_key(&mut self) -> Result<bool, GraphRefusal> {
+    pub(super) fn drain_one_key(&mut self) -> bool {
         while let Some(piece) = self.pieces.get(self.drain_piece) {
             let next =
                 piece
@@ -62,7 +59,7 @@ impl ConservativePlanCursor {
                 Some(key) => {
                     self.live.insert(key);
                     self.drain_target += 1;
-                    return Ok(false);
+                    return false;
                 }
                 None => {
                     self.drain_piece += 1;
@@ -71,15 +68,15 @@ impl ConservativePlanCursor {
             }
         }
         self.phase = ConservativePlanPhase::RecordModules;
-        Ok(false)
+        false
     }
 
     /// One remap-cache unit: one old module's identity triple plus its index
     /// and attribution entries.
-    pub(super) fn record_one_module(&mut self, old: &AttachPlan) -> Result<bool, GraphRefusal> {
+    pub(super) fn record_one_module(&mut self, old: &AttachPlan) -> bool {
         let Some(module) = old.modules.get(self.record_module) else {
             self.phase = ConservativePlanPhase::Replicate;
-            return Ok(false);
+            return false;
         };
         self.old_modules.push(OldModuleInfo {
             id: module.id,
@@ -91,7 +88,7 @@ impl ConservativePlanCursor {
         self.old_objects.insert(module.object);
         self.old_paths.insert(module.path.clone());
         self.record_module += 1;
-        Ok(false)
+        false
     }
 
     /// One replication unit within the current group. Groups replicate in
@@ -442,72 +439,72 @@ impl ConservativePlanCursor {
     /// old maps carry over whole; provisionals and refusals survive exactly
     /// when their object does; historical module skips drop only entries
     /// provably tied to retired modules.
-    pub(super) fn copy_one_map_entry(&mut self, old: &AttachPlan) -> Result<bool, GraphRefusal> {
+    pub(super) fn copy_one_map_entry(&mut self, old: &AttachPlan) -> bool {
         match self.copy_stage {
             0 => {
                 let next = next_after(&old.slot_ordinals, &self.copy_key);
                 let Some((key, ordinals)) = next else {
                     self.copy_stage = 1;
                     self.copy_key = None;
-                    return Ok(false);
+                    return false;
                 };
                 self.copy_key = Some(key);
                 self.output_ordinals.insert(key, ordinals);
-                Ok(false)
+                false
             }
             1 => {
                 let next = next_after(&old.object_identities, &self.copy_object);
                 let Some((object, identity)) = next else {
                     self.copy_stage = 2;
                     self.copy_object = None;
-                    return Ok(false);
+                    return false;
                 };
                 self.copy_object = Some(object);
                 self.output_identities.insert(object, identity);
-                Ok(false)
+                false
             }
             2 => {
                 let next = next_after(&old.provisional_get_function_list, &self.copy_provisional);
                 let Some((key, object)) = next else {
                     self.copy_stage = 3;
                     self.copy_provisional = None;
-                    return Ok(false);
+                    return false;
                 };
                 self.copy_provisional = Some(key);
                 if self.stable_ids.contains_key(&object) {
                     self.output_provisional.insert(key, object);
                 }
-                Ok(false)
+                false
             }
             3 => {
                 let Some((object, skip, kind)) = old.refused_module_objects.get(self.copy_index)
                 else {
                     self.copy_stage = 4;
                     self.copy_index = 0;
-                    return Ok(false);
+                    return false;
                 };
                 if self.stable_ids.contains_key(object) {
                     self.output_refused.push((*object, skip.clone(), *kind));
                 }
                 self.copy_index += 1;
-                Ok(false)
+                false
             }
             4 => {
                 let next = next_after(&old.slot_unnamed_reasons, &self.copy_reasons);
                 let Some((key, reasons)) = next else {
                     self.copy_stage = 5;
                     self.copy_reasons = None;
-                    return Ok(false);
+                    return false;
                 };
                 self.copy_reasons = Some(key);
                 self.output_reasons.insert(key, reasons);
-                Ok(false)
+                false
             }
             _ => {
                 let Some(skip) = old.modules_skipped.get(self.copy_index) else {
                     self.phase = ConservativePlanPhase::Retire;
                     self.copy_index = 0;
-                    return Ok(false);
+                    return false;
                 };
                 // Only refusals attributable to a retired module drop;
                 // unattributed entries are evidence and stay.
@@ -517,7 +514,7 @@ impl ConservativePlanCursor {
                     self.output_modules_skipped.push(skip.clone());
                 }
                 self.copy_index += 1;
-                Ok(false)
+                false
             }
         }
     }

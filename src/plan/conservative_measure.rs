@@ -45,12 +45,12 @@ impl ConservativePlanCursor {
             }
             ConservativePlanPhase::Measure => self.measure_one(old, source),
             ConservativePlanPhase::Measured => self.reserve_one(reserve),
-            ConservativePlanPhase::Lower => self.lower_one(source),
-            ConservativePlanPhase::DrainKeys => self.drain_one_key(),
-            ConservativePlanPhase::RecordModules => self.record_one_module(old),
+            ConservativePlanPhase::Lower => Ok(self.lower_one(source)),
+            ConservativePlanPhase::DrainKeys => Ok(self.drain_one_key()),
+            ConservativePlanPhase::RecordModules => Ok(self.record_one_module(old)),
             ConservativePlanPhase::Replicate => self.replicate_one(stable_id),
             ConservativePlanPhase::Derive => self.derive_one_slot(old),
-            ConservativePlanPhase::CopyMaps => self.copy_one_map_entry(old),
+            ConservativePlanPhase::CopyMaps => Ok(self.copy_one_map_entry(old)),
             ConservativePlanPhase::Retire => self.retire_one(old),
             ConservativePlanPhase::Ready
             | ConservativePlanPhase::Installed

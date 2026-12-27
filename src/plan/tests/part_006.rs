@@ -374,7 +374,7 @@ fn conservative_cursor_copies_unnamed_reasons() {
         if cursor.phase == ConservativePlanPhase::Retire {
             break;
         }
-        cursor.copy_one_map_entry(&old).unwrap();
+        cursor.copy_one_map_entry(&old);
     }
     assert_eq!(cursor.phase, ConservativePlanPhase::Retire);
     cursor.assemble(&old);

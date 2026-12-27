@@ -562,6 +562,7 @@ impl InstanceTracking {
     }
 
     /// The per-object refusal, when calibration or slot allocation failed.
+    #[cfg(test)]
     pub(crate) fn watch_refusal(&self, object: PinnedObjectId) -> Option<&str> {
         self.watched
             .get(&object)

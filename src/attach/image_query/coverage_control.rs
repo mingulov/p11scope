@@ -13,6 +13,7 @@ pub(super) const VISIT_LIMIT: u64 = 65_536;
 /// `IMAGE_QUERY_CTL.failed` values, mirroring `IMG_FAIL_*` in
 /// `crates/ebpf/native/image_identity_query.h`. Zero is success;
 /// any other unlisted value refuses like generic.
+#[cfg(test)]
 pub(super) const QUERY_FAILED_GENERIC: u64 = 1;
 
 pub(super) const QUERY_FAILED_VISITS: u64 = 2;

@@ -406,7 +406,9 @@ const MULTI_PREFIX_TOTAL_BUDGET: Duration = Duration::from_secs(1800);
 struct MultiPrefixPopulation {
     a: OwnedFixture,
     b: Option<OwnedFixture>,
+    #[expect(dead_code, reason = "held for the life of the fixture")]
     pins: PinnedObjects,
+    #[expect(dead_code, reason = "held for the life of the fixture")]
     plan: AttachPlan,
     set: InventoryAttachSet,
     outcome: AbsorbOutcome,

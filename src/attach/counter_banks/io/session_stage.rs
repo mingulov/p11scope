@@ -6,6 +6,7 @@ use super::*;
 
 impl Session {
     /// A new private Session only, with its backend fixed before root loading.
+    #[cfg(test)]
     pub(crate) fn prepare_counter_banks_with_backend(
         scope: &Scope,
         object: &[u8],
@@ -82,6 +83,7 @@ impl Session {
     }
 
     /// Private, explicit proof constructor; no Engine/run/selector calls it.
+    #[cfg(test)]
     pub(crate) fn prepare_counter_banks(
         scope: &Scope,
         object: &[u8],

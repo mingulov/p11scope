@@ -30,7 +30,7 @@ impl<'a> ConservativePlanSources<'a> {
 }
 
 // consumed by T4: stored in the graph backing until the old canonical is reclaimed.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "held: the leases refund when the backing drops")]
 pub(crate) struct InstalledPlanBacking {
     pub(super) output: Option<ResourceLease>,
     pub(super) header: Option<ResourceLease>,
@@ -41,7 +41,6 @@ pub(crate) struct InstalledPlanBacking {
 /// only as occurrence-count triples plus their keys: names feed the
 /// occurrence recount, keys feed the live set.
 // consumed by T4: read only inside the cursor derivation.
-#[allow(dead_code)]
 pub(super) struct OwnedPiece {
     pub(super) object: PinnedObjectId,
     pub(super) key: ObjectKey,
@@ -50,6 +49,7 @@ pub(super) struct OwnedPiece {
     /// input, carried from [`Discovered::module_named`]. Kept for copy
     /// fidelity; the removal-only cursor never re-admits, so no admission
     /// pass reads it back.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     pub(super) module_named: bool,
     pub(super) source: &'static str,
     pub(super) tables: Vec<TableSummary>,
@@ -82,11 +82,8 @@ pub(super) fn own_piece(piece: Discovered<'_>) -> OwnedPiece {
 /// One old plan module, cached for the slot remap, refusal attribution
 /// and its deciding admission class (which survives with the module).
 // consumed by T4: read only inside the cursor derivation.
-#[allow(dead_code)]
 pub(super) struct OldModuleInfo {
-    pub(super) id: ModuleId,
     pub(super) object: PinnedObjectId,
-    pub(super) path: String,
     pub(super) admission_class: Option<&'static str>,
 }
 

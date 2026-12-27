@@ -300,12 +300,18 @@ pub fn iter_create(link_fd: BorrowedFd<'_>) -> io::Result<OwnedFd> {
 /// here and never come back.
 ///
 /// The fields are intentionally never read (I6: no read API exists, and
-/// the kernel refuses reads through these fds). The `dead_code` allow is
-/// that invariant, not tidiness: any future read must go through a new
-/// audited API, which the I6 exact-API test will flag.
-#[allow(dead_code)]
+/// the kernel refuses reads through these fds). Any future read must go
+/// through a new audited API, which the I6 exact-API test will flag.
 pub struct AnchorMaps {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held open; no read API exists on purpose")
+    )]
     pub(super) hash: OwnedFd,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held open; no read API exists on purpose")
+    )]
     pub(super) slots: OwnedFd,
 }
 

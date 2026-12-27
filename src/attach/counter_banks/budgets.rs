@@ -166,6 +166,7 @@ pub(crate) fn counter_affordable_endpoints(
 /// Growth-gate check for a total bank count: fixed plus banks times
 /// per-bank must fit the cap, else an atomic `BudgetExhausted` refusal
 /// naming the `counter-memory-limit` token with needed and available bytes.
+#[cfg(test)]
 pub(crate) fn check_counter_map_memory(
     mode: CounterMode,
     cpus: usize,
@@ -342,6 +343,7 @@ pub(crate) fn counter_terminal_reserve_bytes(
 /// Endpoints come from the directory, RV/START limits from the geometry,
 /// RV used from the reader's bounded iteration, FD soft from the OS, memory
 /// from the fixed precharge plus allocated banks.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CounterEndpointBudgets {
     pub published: usize,
@@ -349,29 +351,34 @@ pub(crate) struct CounterEndpointBudgets {
     pub ceiling: usize,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CounterRvBudgets {
     pub used: usize,
     pub limit: usize,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CounterStartBudgets {
     pub limit: u32,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CounterFdBudgets {
     pub projected: usize,
     pub soft: Option<u64>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CounterMemoryBudgets {
     pub charged: usize,
     pub limit: usize,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CounterBudgets {
     pub endpoints: CounterEndpointBudgets,
@@ -824,23 +831,7 @@ pub(crate) fn estimate_counter_stage_reservation(
     })
 }
 
-impl FdSnapshot {
-    #[cfg(test)]
-    pub(super) fn scripted(soft: u64, observed: u64) -> Self {
-        Self {
-            soft_limit: FdLimit::Finite(soft),
-            observed_open: observed,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn scripted_unlimited(observed: u64) -> Self {
-        Self {
-            soft_limit: FdLimit::Unlimited,
-            observed_open: observed,
-        }
-    }
-}
+impl FdSnapshot {}
 
 #[cfg(test)]
 mod tests {

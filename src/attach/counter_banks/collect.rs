@@ -35,6 +35,10 @@ pub(crate) struct CounterBanks {
     pub(super) backend: crate::attach::AttachBackend,
     // Immutable geometry avoids reentering the Directory lock during stage.
     pub(super) link_staging: Arc<AtomicU64>,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held: the lease refunds when this drops")
+    )]
     pub(super) terminal: Option<ResourceLease>,
     /// EVENTS ring each detail-window child is charged (and must load):
     /// Name of the check behind the last staging that refused a bare
@@ -136,6 +140,7 @@ impl<'s> CounterReaderBinding<'s> {
     pub(crate) fn generation(&self) -> NonZeroU64 {
         self.session.counter_collection_generation()
     }
+    #[cfg(test)]
     pub(crate) fn logical_slots(&self) -> usize {
         self.profile.logical_slots()
     }
@@ -212,6 +217,7 @@ impl CounterPublishedSnapshot {
     pub(crate) fn rv_keys(&self) -> usize {
         self.profile.rv_keys()
     }
+    #[cfg(test)]
     pub(crate) fn start_rows(&self) -> u32 {
         self.profile.start_rows()
     }
@@ -441,6 +447,7 @@ impl Session {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn counter_budgets(&self, rv_used: usize) -> Result<CounterBudgets, BankRefusal> {
         self.counter_banks
             .as_ref()

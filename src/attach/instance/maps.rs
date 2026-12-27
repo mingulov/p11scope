@@ -150,6 +150,7 @@ pub(crate) fn raise_mmapped_fault(fd: BorrowedFd<'_>) -> Result<(u64, bool)> {
     raise_fault_cell_won(MappedWords::of_used_map(fd, 1, "INSTANCE_GEN")?.word(0))
 }
 
+#[cfg(test)]
 pub(in crate::attach) fn raise_fault_cell(cell: &std::sync::atomic::AtomicU64) -> Result<u64> {
     raise_fault_cell_won(cell).map(|(raised, _)| raised)
 }
@@ -168,6 +169,7 @@ pub(in crate::attach) fn raise_fault_cell_won(
 
 /// The bounded raise over one compare-and-swap seam (the real atomic cell
 /// in production; a scripted swap in the contention twins).
+#[cfg(test)]
 pub(super) fn raise_fault_with(
     seen: u64,
     swap: impl FnMut(u64, u64) -> std::result::Result<u64, u64>,

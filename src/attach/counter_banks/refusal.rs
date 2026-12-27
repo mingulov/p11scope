@@ -60,9 +60,13 @@ pub(crate) enum BankShapeCause {
     StagedWithoutBanks,
     StartShape,
     StatsShape,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     TestArtifactUnknown,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     TestLegacyIndexInvalid,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     TestNonLegacyMask,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     TestReaderMetadataUnknown,
     TokenNotEmitted,
     UnknownMapShape,
@@ -71,6 +75,7 @@ pub(crate) enum BankShapeCause {
 }
 
 impl BankShapeCause {
+    #[cfg(test)]
     pub(crate) const ALL: [Self; 58] = [
         Self::AttachEndOverflow,
         Self::AttachWithoutBanks,

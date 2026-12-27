@@ -294,7 +294,7 @@ impl Session {
     }
 
     /// The continuity hooks' run/miss statistics.
-    #[allow(dead_code)] // Task 6 native seam (DR-T3A-1); privileged gates today.
+    #[cfg(test)]
     pub(crate) fn instance_hook_stats(&self) -> Result<Vec<(&'static str, HookStats)>> {
         self.proofs.instance().hook_stats(&self.ebpf)
     }

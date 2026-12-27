@@ -23,8 +23,8 @@ use super::*;
 /// a completion past its Session's lifetime — the retained FD pins the
 /// kernel map ID against reuse only while that history survives, and
 /// only within that lifetime is the binding meaningful.
-#[allow(dead_code)] // The completion minter consumes the mint; per-field evidence reads stay test-pinned.
 #[derive(Debug)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
 pub(crate) struct SessionNativeCompletion {
     pub(in crate::attach) terminal_events: u64,
     pub(in crate::attach) terminal_malformed: u64,
@@ -34,7 +34,6 @@ pub(crate) struct SessionNativeCompletion {
     pub(in crate::attach) events_id: u64,
 }
 
-#[allow(dead_code)] // The completion minter consumes the mint; the evidence getters stay test-pinned.
 impl SessionNativeCompletion {
     /// The join gates both ends of the mint enforce: the fail-fast at the
     /// top of [`Session::mint_native_completion`] (before the terminal
@@ -89,32 +88,38 @@ impl SessionNativeCompletion {
     /// EVENTS records the mint's own bounded terminal poll consumed:
     /// post-semantic-drain leftovers and post-Q arrivals, never the
     /// semantic lane's routed batches.
+    #[cfg(test)]
     pub(crate) fn terminal_events(&self) -> u64 {
         self.terminal_events
     }
 
     /// Malformed records met by the mint's own terminal poll.
+    #[cfg(test)]
     pub(crate) fn terminal_malformed(&self) -> u64 {
         self.terminal_malformed
     }
 
     /// OBJECT_START rows the mint's scrub zeroed and removed.
+    #[cfg(test)]
     pub(crate) fn scrubbed_objects(&self) -> usize {
         self.scrubbed_objects
     }
 
     /// Wall time the joined producer detach took, in whole milliseconds.
+    #[cfg(test)]
     pub(crate) fn detach_wall_ms(&self) -> u64 {
         self.detach_wall_ms
     }
 
     /// True only when a native selection existed and read back TERMINAL
     /// at mint. Ordinary sessions mint with false.
+    #[cfg(test)]
     pub(crate) fn selected_terminal(&self) -> bool {
         self.selected_terminal
     }
 
     /// The minting Session's retained EVENTS identity.
+    #[cfg(test)]
     pub(crate) fn events_id(&self) -> u64 {
         self.events_id
     }
@@ -123,6 +128,7 @@ impl SessionNativeCompletion {
     /// from. The joint promotion lane checks this at consumption: a
     /// completion never promotes a foreign session (see the struct
     /// contract).
+    #[cfg(test)]
     pub(crate) fn binds_events(&self, domain: &events::EventsDomain) -> bool {
         self.events_id == domain.id()
     }

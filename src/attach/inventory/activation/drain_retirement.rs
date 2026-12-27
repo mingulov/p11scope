@@ -340,10 +340,12 @@ impl ActiveInventory {
         &mut self.state
     }
 
+    #[cfg(test)]
     pub(super) fn usage_snapshot(&mut self, window: InventoryReadWindow) -> InventoryUsageSnapshot {
         self.state.usage_snapshot(window, false)
     }
 
+    #[cfg(test)]
     pub(super) fn discovery_dequeue(&mut self) -> Result<Option<DiscoveryRecord>> {
         self.state.discovery_dequeue()
     }
@@ -362,6 +364,7 @@ impl RetiredInventory {
         &mut self.state
     }
 
+    #[cfg(test)]
     pub(super) fn usage_snapshot(&mut self, window: InventoryReadWindow) -> InventoryUsageSnapshot {
         self.state.usage_snapshot(window, true)
     }

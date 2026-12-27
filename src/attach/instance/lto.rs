@@ -126,6 +126,7 @@ impl LtoConfigRoot {
 /// then `/boot/config-{release}`, then the modules `.config` only with a
 /// release proof. Nothing verifiable refuses with every attempt named;
 /// LTO-off is never assumed.
+#[cfg(test)]
 pub(super) fn lto_refusal_for_release(
     release: &str,
     boot_path: &Path,
@@ -150,6 +151,7 @@ pub(super) fn lto_refusal_for_release(
 /// each root's sources in order (`/boot` file, then the release-proven
 /// modules `.config`). The first verifiable source decides; nothing
 /// verifiable refuses with every attempt named. LTO-off is never assumed.
+#[cfg(test)]
 pub(super) fn lto_refusal_for_roots(
     release: &str,
     proc_gz_path: &Path,

@@ -4,7 +4,6 @@
 
 use super::*;
 
-#[allow(dead_code)]
 impl ConservativePlanCursor {
     pub(crate) fn new() -> Self {
         Self {
@@ -102,6 +101,7 @@ impl ConservativePlanCursor {
         self.output.as_ref()
     }
 
+    #[cfg(test)]
     pub(crate) fn delta(&self) -> Option<&AttachDelta> {
         self.delta.as_ref()
     }

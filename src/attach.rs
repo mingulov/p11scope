@@ -9,7 +9,9 @@ use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
 use crate::discovery::loader::LoaderContextId;
 use crate::discovery::pause::PauseCell;
 use crate::events;
-use crate::plan::{AttachPlan, ObjectSlotEligibility, Slot};
+#[cfg(test)]
+use crate::plan::ObjectSlotEligibility;
+use crate::plan::{AttachPlan, Slot};
 use crate::run::OwnedChild;
 use anyhow::{Context as _, Result, anyhow, bail};
 use aya::maps::{Array, HashMap, Map, MapType, PerCpuArray, ProgramArray};
@@ -52,7 +54,6 @@ use std::sync::OnceLock;
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[allow(dead_code)] // Unselected Counts bank transaction; no public loader/selector.
 pub(crate) mod counter_banks;
 mod counter_generation;
 pub(crate) mod detailed_identity;
@@ -60,7 +61,6 @@ mod ended_pid_retirement;
 mod global_retirement;
 pub(crate) mod journal;
 mod multi_host;
-#[allow(dead_code)] // Collected carrier is staged before its coordinator activation.
 mod native_retirement;
 #[cfg(test)]
 pub(crate) use multi_host::denied_line;
@@ -70,14 +70,11 @@ pub(crate) use multi_host::{MultiHostRefusal, MultiHostVerdict, require_multi_ca
 mod object_stop;
 #[cfg(test)]
 pub(crate) use native_retirement::fixture::RetirementFixture;
-#[allow(unused_imports)] // Shared crate-private ports consumed by the next Engine packet.
 pub(crate) use native_retirement::{
-    CollectedGroupDeferral, CollectedRetirementState, CollectedRetirementTicket, DeferralProgress,
-    RetainedInputMeasure, RetainedRetirementInput, RetainedRetirementInputRefusal,
-    RetirementProgress,
+    CollectedRetirementState, CollectedRetirementTicket, DeferralProgress, RetainedInputMeasure,
+    RetainedRetirementInput, RetirementProgress,
 };
 pub(crate) use native_retirement::{RetirementPoll, RetirementTicket};
-#[allow(dead_code)] // B2 records private facts; B3 supplies request-bound validation.
 mod pid_continuity;
 pub(crate) use ended_pid_retirement::EndedPidRetirement;
 #[cfg(test)]
@@ -95,13 +92,11 @@ pub(crate) use pid_continuity::{
 };
 
 // I3 will consume this preparation capability; I2b installs no callers or links.
-#[allow(dead_code)]
 mod inventory;
 pub(crate) use inventory::EXPECTED_INVENTORY_DISCOVERY_BYTES;
 pub(crate) use inventory::PreparedInventory;
 pub(crate) use inventory::capture;
 mod mapped_words;
-#[allow(dead_code)] // Closed preparation; activation CAS is native, its promotion proof is joint.
 pub(crate) mod selected_detailed;
 pub(crate) use mapped_words::MappedWords;
 mod stop_gate;
@@ -109,9 +104,7 @@ pub(crate) use stop_gate::{FirstStop, HooksQuiet, StopGate, validate_stop_gate};
 // Task 3 Stage A: the readers are consumed by the Task 6 native seam
 // (`stage_native`, DR-T3A-1) and today by the privileged instance gates.
 pub(crate) mod host_btf;
-#[allow(dead_code)]
 pub(crate) mod image_query;
-#[allow(dead_code)]
 mod instance;
 #[cfg(test)]
 pub(crate) use instance::CheckedEvents;
@@ -127,13 +120,15 @@ pub(crate) mod member_stop;
 pub(crate) mod prearm_witness;
 #[cfg(test)]
 pub(crate) use instance::{AbsenceBirthSource, observe_absence_birth};
-#[allow(unused_imports)]
 pub(crate) use instance::{
     BirthAdmissionBinding, BirthObservationRefusal, BirthRowError, BirthRowReader,
-    COPY_VMA_RET_PROGRAM, CopyVmaTarget, EXEC_RELEASE_MMAP_PROGRAM, ExecBirthSource,
-    ExecReleaseTarget, HookStats, HookTargets, INSTANCE_PROGRAMS, InstanceMaps, InstanceTracking,
-    LiveBirthRows, SessionGrantToken, WatchedFile, active_instance_programs, observe_ended_birth,
-    observe_exec_birth, observe_retained_birth,
+    INSTANCE_PROGRAMS, InstanceMaps, InstanceTracking, LiveBirthRows, SessionGrantToken,
+    WatchedFile, observe_ended_birth, observe_retained_birth,
+};
+#[cfg(test)]
+pub(crate) use instance::{
+    COPY_VMA_RET_PROGRAM, CopyVmaTarget, ExecBirthSource, ExecReleaseTarget, HookStats,
+    HookTargets, active_instance_programs, observe_exec_birth,
 };
 pub(crate) mod bpf_sys;
 mod cleanup_worker;
@@ -718,10 +713,10 @@ fn reattach_rebuilt_groups_with<T>(
     )
 }
 
-#[cfg(test)]
 /// Attach scheduling and retention over injected link I/O: production
 /// passes the live linker, host tests a scripted one. The scheduling,
 /// pairing and completion rules are identical either way.
+#[cfg(test)]
 pub(crate) fn attach_targets_with(
     slots: &[Slot],
     policy: CapturePolicy,

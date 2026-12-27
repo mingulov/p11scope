@@ -23,6 +23,7 @@ pub(crate) enum BirthRowError {
     Absent,
     /// The row bytes are shorter than the native row (fixture
     /// corruption; native rows are always complete).
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     Short,
 }
 
@@ -106,6 +107,7 @@ pub(crate) enum BirthObservationRefusal {
     AppearanceNotAdvanced,
     /// The real router refused the appearance (already observed at
     /// these epochs, stale era, retired): no accepted mapping.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     AppearanceRejected,
     /// The negative witness is not current and consistent with the
     /// appearance: its retained publication fence is not the
@@ -119,6 +121,7 @@ pub(crate) enum BirthObservationRefusal {
     /// on every retry, so this is a definitive negative about that
     /// witness, not a contended attempt: delivery falls back
     /// promptly instead of retrying through the watchdog delay.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     RetainedWitnessMismatch,
     /// The capture stopped (Finish detached the native probes): no
     /// later take can ever succeed, so this is final, never the
@@ -177,6 +180,7 @@ impl BirthAdmissionBinding {
 /// control row's latch and spent bound. Every word is read or derived
 /// here; nothing is supplied. The control row is passed in after the
 /// caller read it through the birth-row reader.
+#[cfg(test)]
 pub(super) fn common_birth_words(
     control: &p11scope_ebpf_common::JournalAdmissionControl,
     binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
@@ -370,6 +374,7 @@ pub(crate) fn observe_ended_birth(
 ///
 /// Live map reads stay UNRUN: production wires [`LiveBirthRows`];
 /// host tests read fixture bytes the real native leaves published.
+#[cfg(test)]
 pub(crate) fn observe_exec_birth(
     rows: &mut impl BirthRowReader,
     binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
@@ -655,7 +660,7 @@ impl BirthRowReader for LiveBirthRows<'_> {
 /// in `semantic_capture`. Live exec-marker births can succeed in opted-in
 /// `--key-operations` sessions, where the journal object publishes both
 /// the generation and the READY writer.
-#[allow(dead_code)] // Production-compiled, test-constructed (see above).
+#[cfg(test)]
 pub(crate) struct ExecBirthSource<'a, R> {
     pub(super) rows: R,
     pub(super) binding:
@@ -665,8 +670,9 @@ pub(crate) struct ExecBirthSource<'a, R> {
         &'a crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
 }
 
-#[allow(dead_code)] // As above.
+#[cfg(test)]
 impl<'a, R: BirthRowReader> ExecBirthSource<'a, R> {
+    #[cfg(test)]
     pub(crate) fn over(
         rows: R,
         binding: &'a crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
@@ -682,6 +688,7 @@ impl<'a, R: BirthRowReader> ExecBirthSource<'a, R> {
     }
 }
 
+#[cfg(test)]
 impl<R: BirthRowReader> crate::semantics_objects::journal::BirthEvidenceSource
     for ExecBirthSource<'_, R>
 {

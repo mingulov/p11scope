@@ -47,6 +47,10 @@ pub(crate) struct PreparedInventory {
     /// programs load (and their ring opens at activation) only
     /// when set, so the default path verifies exactly the usage
     /// set.
+    #[cfg_attr(
+        all(not(test), feature = "stub-object-attributes"),
+        expect(dead_code, reason = "the P0 build has no info lane")
+    )]
     provider_info: bool,
     /// The INFO lane's load-stage failure, when the lane was
     /// requested but one of its programs refused to load. The
@@ -79,6 +83,7 @@ impl PreparedInventory {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_callers(
         scope: Scope,
         endpoint_budget: InventoryBudget,
@@ -121,6 +126,7 @@ impl PreparedInventory {
     }
 
     /// Whether `--provider-info` rides this preparation.
+    #[cfg(test)]
     pub(crate) fn provider_info(&self) -> bool {
         self.provider_info
     }
@@ -143,10 +149,12 @@ impl PreparedInventory {
             .count()
     }
 
+    #[cfg(test)]
     pub(crate) fn endpoint_capacity(&self) -> NonZeroU32 {
         self.capacity
     }
 
+    #[cfg(test)]
     pub(crate) fn budget(&self) -> InventoryBudget {
         self.budget
     }
@@ -574,6 +582,10 @@ thread_local! {
 
 /// Test-only: run `run` with a pre-load fault armed for `program`.
 #[cfg(test)]
+#[cfg_attr(
+    feature = "stub-object-attributes",
+    expect(dead_code, reason = "the P0 build has no info lane")
+)]
 fn with_load_program_fault<R>(program: &str, reason: &str, run: impl FnOnce() -> R) -> R {
     struct Restore(Option<(String, String)>);
     impl Drop for Restore {

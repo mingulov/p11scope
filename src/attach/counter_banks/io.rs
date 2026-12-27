@@ -48,6 +48,7 @@ fn no_keys<K: aya::Pod, V: aya::Pod>(map: HashMap<&MapData, K, V>) -> bool {
 }
 
 impl<'a> CounterPreparation<'a> {
+    #[cfg(test)]
     pub(super) fn new(
         object: &'a [u8],
         envelope: BankReservation,
@@ -61,6 +62,7 @@ impl<'a> CounterPreparation<'a> {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn new_with_backend(
         object: &'a [u8],
         envelope: BankReservation,
@@ -76,6 +78,7 @@ impl<'a> CounterPreparation<'a> {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn new_with_backend_and_probe(
         object: &'a [u8],
         envelope: BankReservation,

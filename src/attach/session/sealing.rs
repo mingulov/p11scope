@@ -431,7 +431,7 @@ impl AttachedSemanticSet {
     /// domain must match, the receipt revalidates against fresh facts, and
     /// every required slot records its object eligibility plus retained ABI.
     /// Inactive in slice A.
-    #[cfg_attr(not(test), allow(dead_code))] // Slice B/C call the freeze path.
+    #[cfg(test)]
     pub(in crate::attach) fn freeze_object_table_with<S>(
         self,
         frozen: FrozenObjectDescriptors<S>,

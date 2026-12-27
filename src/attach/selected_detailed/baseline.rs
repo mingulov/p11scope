@@ -64,12 +64,14 @@ struct ImageRow {
     caller: CallerId,
     incarnation: u32,
     original: WeakProcessCustody,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     cookie: u64,
     exec_id: u64,
 }
 /// Constructed only after the actual native iterator and original-pidfd checks.
 /// No public numeric constructor, Clone, raw image getter or serialization.
 struct KernelBaselineBatch {
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     domain: NativeDomainId,
     generation: u64,
     rows: Vec<ImageRow>,

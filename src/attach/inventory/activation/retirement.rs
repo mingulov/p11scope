@@ -358,6 +358,7 @@ struct RetirementFallbackCounters {
     worker_failures: AtomicU64,
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct RetirementFallbackSnapshot {
     pub(super) abandoned: bool,
@@ -393,6 +394,7 @@ impl RetirementFallbackEvidence {
             });
     }
 
+    #[cfg(test)]
     pub(super) fn snapshot(&self) -> RetirementFallbackSnapshot {
         RetirementFallbackSnapshot {
             abandoned: self.0.abandoned.load(Ordering::Acquire),

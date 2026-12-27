@@ -132,6 +132,7 @@ impl InventoryCapture {
     }
 
     /// The backend this capture attaches entries with.
+    #[cfg(test)]
     pub(crate) fn backend(&self) -> AttachBackend {
         self.book.backend
     }
@@ -174,6 +175,7 @@ impl InventoryCapture {
     }
 
     /// Polls the pidfd and the leader thread, then reports custody.
+    #[cfg(test)]
     pub(crate) fn custody(&mut self) -> ScopeCustody {
         self.poll_custody();
         self.book.custody()
@@ -220,6 +222,7 @@ pub(super) fn pid_pin_of(state: &CaptureState) -> Option<&PidPin> {
 }
 
 impl InventoryCapture {
+    #[cfg(test)]
     pub(crate) fn phase(&self) -> CapturePhase {
         match self.state {
             CaptureState::Prepared(_) => CapturePhase::Prepared,
@@ -229,6 +232,7 @@ impl InventoryCapture {
     }
 
     /// Why the capture failed, once it has.
+    #[cfg(test)]
     pub(crate) fn failure(&self) -> Option<&str> {
         match &self.state {
             CaptureState::Failed { error, .. } => Some(error),

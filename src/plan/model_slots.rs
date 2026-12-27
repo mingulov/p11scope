@@ -38,7 +38,7 @@ pub struct Slot {
 /// Per-slot object authority computed from the sealed plan: either the
 /// frozen cookie stays eligible, or the claim is refused with its reason
 /// and fresh alias verdict. Inactive in slice A.
-#[cfg_attr(not(test), allow(dead_code))] // Slices B/C admit markers from this.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObjectSlotEligibility {
     Eligible {

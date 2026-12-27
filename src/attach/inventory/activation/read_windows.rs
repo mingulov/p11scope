@@ -5,12 +5,15 @@
 use super::*;
 use crate::bpf_maps::map_key;
 
+#[cfg(test)]
 pub(in crate::attach::inventory) struct InventoryReadWindow {
     pub(super) max_cells: usize,
     pub(super) deadline: Instant,
 }
 
+#[cfg(test)]
 impl InventoryReadWindow {
+    #[cfg(test)]
     pub(in crate::attach::inventory) fn new(max_cells: usize, deadline: Instant) -> Result<Self> {
         if max_cells == 0 {
             bail!("Inventory read window must permit a positive number of cells");
@@ -22,6 +25,7 @@ impl InventoryReadWindow {
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
 pub(super) struct InventoryUsageHistory {
     pub(super) allocated: Vec<u32>,
     pub(super) cursor: usize,
@@ -41,10 +45,12 @@ impl InventoryUsageHistory {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn is_positive(&self, id: u32) -> bool {
         self.positive.contains(&id)
     }
 
+    #[cfg(test)]
     pub(super) fn read_with(
         &mut self,
         window: InventoryReadWindow,
@@ -83,6 +89,7 @@ impl InventoryUsageHistory {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub(super) struct InventoryUsageRead {
     pub(super) newly_positive: Vec<u32>,
@@ -97,12 +104,15 @@ pub(super) struct InventoryUsageRead {
 /// lifecycle root) or a raw uprobe-multi link (one attach group's leaf).
 /// Closing either is dropping it.
 pub(in crate::attach::inventory) enum InventoryFd {
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     Aya(FdLink),
+    #[expect(dead_code, reason = "held: dropping it detaches the link")]
     Multi(OwnedFd),
 }
 
 impl InventoryFd {
     /// The Aya link, for link-info inspection (Singles and roots).
+    #[cfg(test)]
     pub(in crate::attach::inventory) fn as_aya(&self) -> Option<&FdLink> {
         match self {
             InventoryFd::Aya(link) => Some(link),
@@ -123,6 +133,7 @@ pub(in crate::attach::inventory) struct InventoryHealthSnapshot {
     pub(in crate::attach::inventory) failures: Vec<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 pub(super) struct InventoryUsageSnapshot {
     pub(super) usage: InventoryUsageRead,
@@ -139,6 +150,7 @@ pub(super) struct InventoryUsageSnapshot {
     pub(super) terminal_unsettled: bool,
 }
 
+#[cfg(test)]
 pub(super) fn read_inventory_health(ebpf: &Ebpf, deadline: Instant) -> InventoryHealthSnapshot {
     read_inventory_health_flavor(ebpf, deadline, InventoryFlavor::Global)
 }

@@ -376,6 +376,7 @@ impl InfoScrubPhase {
     /// The teardown outcome for the operator right now: a carried
     /// concrete failure (even while retries continue), else the
     /// running progress.
+    #[cfg(test)]
     pub(super) fn status(&self) -> InfoTeardown {
         match &self.error {
             Some(error) => InfoTeardown::Failed {
@@ -397,6 +398,18 @@ impl InfoScrubPhase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InfoTeardown {
     Proven,
-    Pending { cleared: u64 },
-    Failed { error: String },
+    #[cfg_attr(
+        all(not(test), feature = "stub-object-attributes"),
+        expect(dead_code, reason = "the P0 build has no info lane")
+    )]
+    Pending {
+        cleared: u64,
+    },
+    #[cfg_attr(
+        all(not(test), feature = "stub-object-attributes"),
+        expect(dead_code, reason = "the P0 build has no info lane")
+    )]
+    Failed {
+        error: String,
+    },
 }

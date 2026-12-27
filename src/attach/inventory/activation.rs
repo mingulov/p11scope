@@ -7,10 +7,11 @@
 
 use super::{AttachBackend, InventoryBudget, InventoryFlavor, PreparedInventory, Scope, callers};
 use crate::bpf_maps::Ebpf;
-use crate::discovery::identity::{
-    FileAnswer, PinnedObjectId, PinnedObjects, RetainedInventoryTarget, answers_by,
-};
+#[cfg(test)]
+use crate::discovery::identity::PinnedObjects;
+use crate::discovery::identity::{FileAnswer, PinnedObjectId, RetainedInventoryTarget, answers_by};
 use crate::events::{DiscoveryItem, OwnedDiscoveryDrain};
+#[cfg(test)]
 use crate::plan::{AdmissionPolicy, AttachPlan};
 use crate::process::PidPin;
 use anyhow::{Context as _, Result, bail, ensure};
@@ -73,6 +74,7 @@ pub(super) struct InventoryEndpoint {
 }
 
 impl InventoryTargets {
+    #[cfg(test)]
     fn from_plan(plan: &AttachPlan, objects: &PinnedObjects) -> Result<Self> {
         let AdmissionPolicy::Inventory(budget) = plan.admission_policy() else {
             bail!("Inventory activation requires an Inventory attach plan");
@@ -200,11 +202,13 @@ impl InventoryTargets {
         }
     }
 
+    #[cfg(test)]
     fn provider_changed(&self) -> bool {
         self.changed.get()
     }
 }
 
+#[cfg(test)]
 fn validate_activation(
     scope: &Scope,
     backend: AttachBackend,
@@ -310,6 +314,7 @@ impl fmt::Debug for InventoryActivationFailure {
 }
 
 impl PreparedInventory {
+    #[cfg(test)]
     fn activate(
         self,
         targets: InventoryTargets,
@@ -321,6 +326,7 @@ impl PreparedInventory {
         )
     }
 
+    #[cfg(test)]
     fn activate_inner(
         self,
         targets: InventoryTargets,

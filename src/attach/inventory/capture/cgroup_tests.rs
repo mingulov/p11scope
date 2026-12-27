@@ -150,7 +150,6 @@ pub(crate) struct HostExitObservation {
     pub(crate) gate: Arc<crate::attach::cleanup_worker::concurrency_tests::CloseGate>,
     pub(crate) root: Weak<std::fs::File>,
     pub(crate) pin: Weak<std::fs::File>,
-    pub(crate) raw_fd: std::os::fd::RawFd,
     pub(crate) calls: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) counts: (usize, usize, usize),
 }
@@ -165,7 +164,6 @@ impl HostCaptureExitCase {
             gate: Arc::clone(&self.gate),
             root: self.root.clone(),
             pin: self.pin.clone(),
-            raw_fd: self.raw_fd,
             calls: Arc::clone(&self.calls),
             counts: self.counts,
         }

@@ -109,6 +109,7 @@ pub(crate) enum TimeNsRead<T> {
 }
 
 impl<T> TimeNsRead<T> {
+    #[cfg(test)]
     pub(super) fn map<U>(self, f: impl FnOnce(T) -> U) -> TimeNsRead<U> {
         match self {
             TimeNsRead::Absent => TimeNsRead::Absent,

@@ -25,6 +25,10 @@ pub(in crate::attach::inventory) struct OwnedInfoDrain {
 
 /// Test-only: run `run` with the INFO ring open faulted.
 #[cfg(test)]
+#[cfg_attr(
+    feature = "stub-object-attributes",
+    expect(dead_code, reason = "the P0 build has no info lane")
+)]
 pub(in crate::attach::inventory) fn with_info_open_fault<R>(
     reason: &str,
     run: impl FnOnce() -> R,
@@ -42,11 +46,19 @@ pub(in crate::attach::inventory) fn with_info_open_fault<R>(
 
 /// Test-only: take the armed ring-open fault, if any.
 #[cfg(test)]
+#[cfg_attr(
+    feature = "stub-object-attributes",
+    expect(dead_code, reason = "the P0 build has no info lane")
+)]
 pub(super) fn take_info_open_fault() -> Option<String> {
     INFO_OPEN_FAULT.with(|slot| slot.borrow_mut().take())
 }
 
 impl OwnedInfoDrain {
+    #[cfg_attr(
+        feature = "stub-object-attributes",
+        expect(dead_code, reason = "the P0 build has no info lane")
+    )]
     pub(in crate::attach::inventory) fn for_session(ebpf: &Ebpf) -> Result<Self> {
         // Test-only open fault (see `with_info_open_fault`):
         // fails before any descriptor or mapping work.

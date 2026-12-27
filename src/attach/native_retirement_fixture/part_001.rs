@@ -5,6 +5,7 @@ pub(crate) type Closer = Box<
 
 struct CollectedLeaf {
     observer: super::super::CollectedFinishQObserverForTest,
+    #[expect(dead_code, reason = "held for the life of the fixture")]
     producers: super::super::SessionDrainProducers,
     events: crate::events::EventDrain<crate::events::ScriptedRecords>,
     reads: std::cell::Cell<(usize, usize)>,

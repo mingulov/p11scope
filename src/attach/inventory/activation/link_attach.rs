@@ -130,6 +130,7 @@ pub(in crate::attach::inventory) struct InventoryCleanupReceipt {
     pub(in crate::attach::inventory) attempted: usize,
     pub(in crate::attach::inventory) closed: usize,
     pub(in crate::attach::inventory) failures: Vec<InventoryDetachFailure>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     pub(super) callback_quiescence_proven: bool,
     /// Keymeta Task 7 (spec §17.4): the INFO_START scrub did not
     /// prove an empty stash (retained links refused it). Explicitly
@@ -164,18 +165,21 @@ pub(in crate::attach::inventory) struct InventoryLinked<L> {
     pub(in crate::attach::inventory) handle: L,
 }
 
+#[cfg(test)]
 pub(super) struct InventoryAttachFailure<L> {
     pub(super) error: anyhow::Error,
     pub(super) cleanup: InventoryCleanupReceipt,
     pub(super) links: Vec<InventoryLinked<L>>,
 }
 
+#[cfg(test)]
 impl<L> fmt::Display for InventoryAttachFailure<L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:#}", self.error)
     }
 }
 
+#[cfg(test)]
 pub(super) fn attach_inventory_with<I: InventoryLinkIo>(
     io: &mut I,
     targets: &InventoryTargets,
@@ -350,6 +354,7 @@ fn attach_published_site_with<I: InventoryLinkIo>(
         .with_context(|| format!("during Inventory {noun} {} attachment", entry.id))
 }
 
+#[cfg(test)]
 pub(super) fn stop_inventory_links_with<I: InventoryLinkIo>(
     io: &mut I,
     links: &mut Vec<InventoryLinked<I::Link>>,
@@ -382,6 +387,7 @@ pub(super) fn stop_inventory_links_with<I: InventoryLinkIo>(
 /// representation or registry-transfer error owned and explicitly quarantined.
 pub(in crate::attach::inventory) enum KernelInventoryLink {
     Fds(Vec<InventoryFd>),
+    #[expect(dead_code, reason = "held: dropping it detaches the link")]
     UnexpectedUProbe(UProbeLink),
     RegistryUncertain {
         program: &'static str,

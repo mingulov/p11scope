@@ -23,6 +23,10 @@ pub(crate) struct RetirementProgress {
 pub(crate) enum CollectedRetirementState {
     Yielded,
     Preparing,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held: kept alive until this is dropped")
+    )]
     Prepared(CollectedRetirementTicket),
     Transferring,
     Pending,
@@ -42,6 +46,10 @@ pub(in crate::attach) const DEFER_ENTRY_REFUSAL: &str =
 /// Session's terminal detach. The receipt is intentionally not `Clone`:
 /// the recorded slots leave through exactly one terminal submission.
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "held: kept alive until this is dropped")
+)]
 pub(crate) struct CollectedGroupDeferral {
     pub(super) owner: Arc<()>,
     pub(super) q: usize,

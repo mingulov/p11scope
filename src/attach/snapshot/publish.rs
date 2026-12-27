@@ -10,18 +10,19 @@ use crate::bpf_maps::{Shape, Variant};
 /// An object table frozen against one attested receipt: the published rows,
 /// the consumed receipt and per-required-slot eligibility plus retained ABI.
 /// Inactive in slice A: no production path builds this yet.
-#[cfg_attr(not(test), allow(dead_code))] // Slice B/C admit markers from this.
+#[cfg(test)]
 pub(crate) struct FrozenObjectTable<S> {
     pub(in crate::attach) descriptors: FrozenObjectDescriptors<S>,
     pub(in crate::attach) attached: AttachedSemanticSet,
     pub(in crate::attach) slots: BTreeMap<u32, (ObjectSlotEligibility, ElfAbi)>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Slice B/C admit markers from this.
+#[cfg(test)]
 impl<S> FrozenObjectTable<S> {
     /// Revalidate the receipt against fresh facts, then serve the stored
     /// eligibility: the frozen cookie plus retained ABI, or the recorded
     /// refusal. Slots outside the frozen binding refuse.
+    #[cfg(test)]
     pub(in crate::attach) fn eligible_slot_with(
         &self,
         slot: u32,
@@ -52,6 +53,7 @@ impl<S> FrozenObjectTable<S> {
     }
 
     /// The attested receipt this table is frozen against.
+    #[cfg(test)]
     pub(crate) fn semantic_set(&self) -> &AttachedSemanticSet {
         &self.attached
     }
@@ -166,6 +168,7 @@ pub(in crate::attach) fn publish_descriptors<S>(
 
 pub(in crate::attach) type ObjectRows = [ObjectDescriptorWire; MAX_DESCRIPTORS as usize];
 
+#[cfg(test)]
 pub(in crate::attach) type ObjectResult<T> =
     std::result::Result<T, crate::inventory_semantics::SemanticRefusal>;
 
@@ -223,7 +226,7 @@ pub(in crate::attach) fn freeze_object_decode_table(ebpf: &Ebpf) -> Result<Objec
 /// Exact inputs for one attested-receipt validation, bundled so the object
 /// freeze and later eligibility checks revalidate against the same facts.
 /// Inactive in slice A.
-#[cfg_attr(not(test), allow(dead_code))] // Slice B/C call the freeze path.
+#[cfg(test)]
 pub(in crate::attach) struct SemanticAttachmentReadback<'a> {
     pub(in crate::attach) domain: capture::NativeDomainId,
     pub(in crate::attach) policy: CapturePolicy,
@@ -234,7 +237,7 @@ pub(in crate::attach) struct SemanticAttachmentReadback<'a> {
 
 /// Object rows published, read back and frozen on one state for one domain.
 /// Inactive in slice A: no production map exists yet.
-#[cfg_attr(not(test), allow(dead_code))] // Slice B/C call the freeze path.
+#[cfg(test)]
 pub(in crate::attach) struct FrozenObjectDescriptors<S> {
     pub(in crate::attach) state: S,
     pub(in crate::attach) domain: capture::NativeDomainId,
@@ -244,7 +247,7 @@ pub(in crate::attach) struct FrozenObjectDescriptors<S> {
 /// Publish the canonical 105 rows in order, require an exact readback,
 /// freeze the same resource, then require an exact post-freeze readback.
 /// Any I/O failure or inexact table refuses; only a proven table freezes.
-#[cfg_attr(not(test), allow(dead_code))] // Slice B/C call the freeze path.
+#[cfg(test)]
 pub(in crate::attach) fn publish_and_freeze_object_descriptors_with<S>(
     state: S,
     domain: capture::NativeDomainId,

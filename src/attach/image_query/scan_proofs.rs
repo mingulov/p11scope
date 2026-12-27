@@ -203,6 +203,7 @@ pub(crate) struct ImageAbsenceProof {
     pub(super) file_slot: u32,
     pub(super) epochs: CompleteEpochs,
     pub(super) attach_generation: u64,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     pub(super) total_entries: usize,
     pub(super) fence: u64,
 }
@@ -223,6 +224,7 @@ impl ImageAbsenceProof {
     pub(crate) fn attach_generation(&self) -> u64 {
         self.attach_generation
     }
+    #[cfg(test)]
     pub(crate) fn total_entries(&self) -> usize {
         self.total_entries
     }

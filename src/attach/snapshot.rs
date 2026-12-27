@@ -418,7 +418,7 @@ impl Session {
 
     /// The loader gate's owner, which takes the gate's maps out of this
     /// session. `None` when the gate is not built in.
-    #[allow(dead_code)] // staged: the acknowledgement wiring is the first caller
+    #[cfg(test)]
     pub(crate) fn open_loader_gate(
         &mut self,
         descriptor_ceiling: u64,

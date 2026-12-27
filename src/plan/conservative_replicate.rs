@@ -79,9 +79,7 @@ impl ConservativePlanCursor {
             return false;
         };
         self.old_modules.push(OldModuleInfo {
-            id: module.id,
             object: module.object,
-            path: module.path.clone(),
             admission_class: module.admission_class,
         });
         self.old_id_objects.insert(module.id, module.object);

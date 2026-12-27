@@ -1,8 +1,4 @@
 impl OwnedCaller {
-    fn spawn(path: &Path) -> Result<Self> {
-        Self::spawn_inner(path, false)
-    }
-
     fn spawn_inner(path: &Path, gated: bool) -> Result<Self> {
         let mut command = Command::new(path);
         if gated {

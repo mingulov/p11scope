@@ -410,6 +410,7 @@ fn info_stop_scrubs_real_info_live_and_leaves_the_map_empty() -> Result<()> {
 /// The map image of a `StartKey`: the struct is `#[repr(C)]`
 /// without padding, so the transmute follows its layout instead of
 /// freezing a byte pattern that could drift.
+#[cfg_attr(feature = "stub-object-attributes", expect(dead_code, reason = "the P0 build has no info lane"))]
 fn start_key_bytes(pid_tgid: u64, slot: u32) -> [u8; 16] {
     const _: () = assert!(core::mem::size_of::<StartKey>() == 16);
     let key = StartKey {
@@ -424,6 +425,7 @@ fn start_key_bytes(pid_tgid: u64, slot: u32) -> [u8; 16] {
 
 /// The map image of an `InfoLiveSet`: same layout-following
 /// transmute as the keys.
+#[cfg_attr(feature = "stub-object-attributes", expect(dead_code, reason = "the P0 build has no info lane"))]
 fn live_set_bytes(set: &InfoLiveSet) -> [u8; 32] {
     const _: () = assert!(core::mem::size_of::<InfoLiveSet>() == 32);
     // SAFETY: `InfoLiveSet` is 32 bytes with no padding and any byte
@@ -433,6 +435,7 @@ fn live_set_bytes(set: &InfoLiveSet) -> [u8; 32] {
 
 /// Rows of `map` owned by one thread: keys whose `pid_tgid` leg
 /// matches, so a keyed drain and a map wipe are distinguishable.
+#[cfg_attr(feature = "stub-object-attributes", expect(dead_code, reason = "the P0 build has no info lane"))]
 fn info_thread_rows(ebpf: &mut crate::bpf_maps::Ebpf, map: &'static str, thread: u64) -> Result<usize> {
     let table: HashMap<_, [u8; 16], [u8; 32]> = HashMap::try_from(ebpf.map_mut_for_test(map).context(map)?)?;
     let leg = thread.to_ne_bytes();
@@ -446,6 +449,7 @@ fn info_thread_rows(ebpf: &mut crate::bpf_maps::Ebpf, map: &'static str, thread:
 
 /// The abandoned in-flight call count now: the production group
 /// read, so the cell observes the same sample the quanta carry.
+#[cfg_attr(feature = "stub-object-attributes", expect(dead_code, reason = "the P0 build has no info lane"))]
 fn read_abandoned_calls(ebpf: &crate::bpf_maps::Ebpf) -> Result<u64> {
     use p11scope_ebpf_common::INFO_EVIDENCE_ABANDONED_CALLS;
     let read = super::read_info_evidence(

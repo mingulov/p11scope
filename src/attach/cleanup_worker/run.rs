@@ -207,9 +207,9 @@ pub(super) fn finish_retained_release(
 
 /// The `Interrupted` payload carries the printed progress for tests;
 /// production already printed it before returning.
-#[allow(dead_code)]
 pub(crate) enum CleanupExit {
     Completed(CleanupReceipt),
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     Interrupted(CleanupProgress),
 }
 

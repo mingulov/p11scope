@@ -139,6 +139,7 @@ impl CounterBanks {
         self.geometry.mode()
     }
 
+    #[cfg(test)]
     fn budgets(&self, rv_used: usize) -> Result<CounterBudgets, BankRefusal> {
         let directory = self
             .directory
@@ -214,6 +215,7 @@ impl CounterBanks {
         }
     }
 
+    #[cfg(test)]
     fn validate_unlinked_backend(
         &self,
         backend: crate::attach::AttachBackend,

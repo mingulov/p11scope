@@ -25,6 +25,7 @@ pub(in crate::attach::inventory) struct InventoryState {
     /// entries under this named cause and usage capture continues.
     pub(super) info_gap: Option<String>,
     pub(super) prepared: PreparedInventory,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     pub(super) history: InventoryUsageHistory,
     pub(super) malformed_discovery: u64,
     pub(super) health_read_failures: u64,
@@ -158,6 +159,7 @@ impl InventoryState {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn usage_snapshot(
         &mut self,
         window: InventoryReadWindow,

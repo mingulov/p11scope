@@ -36,7 +36,7 @@ impl AttachPlan {
     /// its names must freshly agree, and its frozen cookie must name a
     /// canonical non-NONE object protocol whose function remains among the
     /// slot's names. The frozen cookie is preserved, never reselected.
-    #[cfg_attr(not(test), allow(dead_code))] // Slices B/C admit markers from this.
+    #[cfg(test)]
     pub(crate) fn object_slot_eligibility(&self, slot: u32) -> ObjectSlotEligibility {
         let Some(entry) = self.slots.get(slot as usize) else {
             let (_, agreement) = crate::kinds::descriptor_index_with_object_agreement(&[]);

@@ -256,6 +256,7 @@ impl BankDirectory {
         check_counter_stage_reservation(reservation, (retained, transient, metadata, fds))
     }
 
+    #[cfg(test)]
     pub(super) fn stage_with(
         &mut self,
         io: &mut impl BankIo,

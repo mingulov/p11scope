@@ -9,10 +9,15 @@ use super::*;
 /// the existing fds for multi group links).
 /// Detach is drop: closing the last fd detaches the kernel link. The
 /// payloads are never inspected, only closed.
-#[allow(dead_code)]
 pub(crate) enum OwnedLink {
+    #[expect(dead_code, reason = "held: dropping it detaches the link")]
     Fd(FdLink),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "held: dropping it detaches the link")
+    )]
     Multi(Vec<OwnedFd>),
+    #[expect(dead_code, reason = "held: dropping it detaches the link")]
     /// Aya's owning legacy perf representation; moved intact, never reopened.
     Probe(UProbeLink),
     /// Payload closes before its counter ownership guard. The entire value
@@ -96,7 +101,7 @@ pub(crate) enum CleanupPhase {
 /// The plan names every field; `drive_cleanup` renders a subset per
 /// line while tests pin the rest.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
 pub(crate) struct CleanupProgress {
     pub total: usize,
     pub attempted: usize,

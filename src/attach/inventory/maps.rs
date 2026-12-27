@@ -29,6 +29,10 @@ pub(crate) const EXPECTED_INVENTORY_DISCOVERY_BYTES: u32 = 4_096;
 
 /// Keymeta Task 7 (spec §17.4): the expected INFO ring bytes (64
 /// KiB, both flavors, every build).
+#[cfg_attr(
+    all(not(test), feature = "stub-object-attributes"),
+    expect(dead_code, reason = "the P0 build has no info lane")
+)]
 pub(crate) const EXPECTED_INVENTORY_INFO_BYTES: u32 = INVENTORY_INFO_BYTES;
 
 pub(super) fn inventory_maps(

@@ -171,6 +171,7 @@ impl RetiringCapture {
 
     /// Give up reclamation for process exit: keep every native owner
     /// alive without joining the retirement job.
+    #[cfg(test)]
     pub(crate) fn abandon_for_process_exit(self) {
         crate::inventory_capture::ExitRetention::hold(self)
     }
@@ -183,6 +184,7 @@ pub(crate) struct RetiredCapture {
     pub(super) unactivated_pin: Option<PidPin>,
     pub(super) book: CaptureBook,
     pub(super) cleanup: CleanupSummary,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     pub(super) failure: Option<String>,
 }
 
@@ -195,6 +197,7 @@ impl RetiredCapture {
         &self.cleanup
     }
 
+    #[cfg(test)]
     pub(crate) fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
@@ -249,6 +252,7 @@ impl RetiredCapture {
 
     /// Give up reclamation for process exit: keep the retired owners
     /// alive instead of dropping them.
+    #[cfg(test)]
     pub(crate) fn abandon_for_process_exit(self) {
         crate::inventory_capture::ExitRetention::hold(self)
     }

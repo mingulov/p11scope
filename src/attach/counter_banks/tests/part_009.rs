@@ -543,10 +543,3 @@ pub(crate) fn stage_toggle_banks(
     banks
 }
 
-fn poison_toggle_mutex<T>(mutex: &Mutex<T>) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _guard = mutex.lock().unwrap();
-        panic!("intentional toggle-test poison");
-    }));
-    assert!(mutex.is_poisoned(), "the mutex stays poisoned");
-}

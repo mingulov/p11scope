@@ -103,6 +103,7 @@ impl CounterSpec {
         ))
     }
 
+    #[cfg(test)]
     pub(crate) fn mode(self) -> CounterMode {
         self.mode
     }

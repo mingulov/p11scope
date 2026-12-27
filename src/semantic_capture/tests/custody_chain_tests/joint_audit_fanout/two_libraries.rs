@@ -9,7 +9,7 @@ use super::*;
 mod restarted_library;
 
 impl SigningScene {
-    fn sign_once(&mut self, pid: u32, module: u32) {
+    pub(super) fn sign_once(&mut self, pid: u32, module: u32) {
         for function in ["C_SignInit", "C_SignUpdate", "C_SignFinal"] {
             self.sequence += 1;
             let sequence = self.sequence;
@@ -70,8 +70,8 @@ fn a_library_used_later_has_a_key_beside_the_first() {
 
 /// The same while other programs sign too: there are more libraries in use
 /// than one pass proves again, so the first call of the second library also
-/// comes when it is not its turn. A signature made between two turns counts
-/// for its library, but not under a key.
+/// comes when it is not its turn. It is proved in the next step then, and so
+/// every signature counts under its key.
 #[test]
 fn a_library_used_later_has_a_key_on_a_busy_machine() {
     for before in 3..6 {
@@ -88,18 +88,7 @@ fn a_library_used_later_has_a_key_on_a_busy_machine() {
             }
         }
         let keys = scene.keys_by_library(tool.id());
-        let coordinator = &scene.machine.scene.real.scene.coordinator;
-        let caller = coordinator.adapter().live_id(tool.id());
-        let edges = coordinator.registry().instance_semantic_edges();
-        let own = edges.filter(|edge| Some(edge.caller) == caller);
-        let unproven: Vec<_> = own.map(|edge| edge.historical_only_returns / 3).collect();
-        for (library, signed) in [before + 7, 7].into_iter().enumerate() {
-            let [with_key] = keys[library][..] else {
-                panic!("one key for library {library} after {before}: {keys:?}");
-            };
-            assert!(with_key > signed / 2, "{keys:?}");
-            assert_eq!(with_key + unproven[library], signed, "{unproven:?}");
-        }
+        assert_eq!(keys, [[before + 7], [7]], "after {before}");
     }
 }
 

@@ -108,6 +108,7 @@ impl SemanticCapture {
     pub(super) fn stamp_disposition(&self, report: &mut TickReport) {
         report.allocated_below = self.positions.next();
         report.awaiting_floor = self.work.calls().keys().next().copied();
+        report.scans_left = self.scans_left.left();
         report.exhausted = report.exhausted || self.positions.exhausted();
     }
 

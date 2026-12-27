@@ -452,7 +452,7 @@ impl CollectedReports {
                 awaiting_floor: None,
                 shed_floor: None,
                 exhausted: false,
-                has_pending_scans: false,
+                scans: AwaitedScans::None,
                 awaited_jobs_pending: false,
                 awaited_hold_pending: false,
                 reload_not_excluded,
@@ -510,7 +510,7 @@ impl CollectedReports {
                 awaiting_floor: None,
                 shed_floor: None,
                 exhausted: false,
-                has_pending_scans: false,
+                scans: AwaitedScans::None,
                 awaited_jobs_pending: false,
                 awaited_hold_pending: false,
                 reload_not_excluded,
@@ -624,13 +624,14 @@ impl CollectedReports {
         batch.observed_ns = batch.observed_ns.max(incoming.observed_ns);
         // A resolved old floor must not strand its own collection forever.
         batch.awaiting_floor = incoming.awaiting_floor;
+        batch.scans = incoming.scans;
         batch.shed_floor = batch
             .shed_floor
             .into_iter()
             .chain(incoming.shed_floor)
             .min();
         batch.exhausted |= incoming.exhausted;
-        Ok(batch.awaiting_floor.is_none())
+        Ok(batch.awaiting_floor.is_none() && !batch.scans_left())
     }
 
     /// Refuse before taking any produced field. The accumulator's original
@@ -673,6 +674,12 @@ impl CollectedReports {
         }
         self.nested_used = nested_total.expect("the merge checks measured this same total");
         batch.awaiting_floor = incoming.awaiting_floor();
+        // The programs left are scanned by the ordinary tick at Q, next.
+        batch.scans = if incoming.scans_left() {
+            AwaitedScans::Left
+        } else {
+            AwaitedScans::None
+        };
         batch.shed_floor = batch
             .shed_floor
             .into_iter()
@@ -712,6 +719,6 @@ impl CollectedReports {
         batch.current.append(&mut current);
         drop(outcomes);
         drop(current);
-        Ok(batch.awaiting_floor.is_none())
+        Ok(batch.awaiting_floor.is_none() && !batch.scans_left())
     }
 }

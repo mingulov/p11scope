@@ -4,6 +4,8 @@
 
 use super::*;
 
+#[path = "many_programs.rs"]
+mod many_programs;
 #[path = "two_libraries.rs"]
 mod two_libraries;
 

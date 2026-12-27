@@ -131,8 +131,8 @@ pub(crate) struct SemanticBatch {
     pub(super) exhausted: bool,
     /// Guard signals carried from the tick report: whether any scan was
     /// attempted for an awaited key, and whether any awaited job or hold
-    /// is still pending. Bools only, so the pinned batch size is unchanged.
-    pub(super) has_pending_scans: bool,
+    /// is still pending. One byte each, so the pinned batch size is unchanged.
+    pub(super) scans: AwaitedScans,
     pub(super) awaited_jobs_pending: bool,
     pub(super) awaited_hold_pending: bool,
     /// B17 W2 disclosure quadrant carried from the tick report: the
@@ -160,6 +160,15 @@ pub(crate) struct SemanticBatch {
     /// aggregate note accumulator, disclosed as one row at settle.
     /// Never a refused endpoint.
     pub(super) take_refresh_stale: u32,
+}
+
+/// The scans of one tick for programs whose calls wait for them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AwaitedScans {
+    None,
+    Tried,
+    /// A program still needs its scan in this same collection.
+    Left,
 }
 
 /// Lane negatives per batch: one cut barrier plus bounded collection
@@ -264,7 +273,13 @@ impl SemanticBatch {
         let awaiting_floor = report.awaiting_floor();
         let shed_floor = report.shed_floor();
         let exhausted = report.exhausted();
-        let has_pending_scans = report.pending_scans > 0;
+        let scans = if report.scans_left() {
+            AwaitedScans::Left
+        } else if report.pending_scans > 0 {
+            AwaitedScans::Tried
+        } else {
+            AwaitedScans::None
+        };
         let awaited_jobs_pending = report.awaited_jobs_pending;
         let awaited_hold_pending = report.awaited_hold_pending;
         let reload_not_excluded = std::mem::take(&mut report.reload_not_excluded);
@@ -290,7 +305,7 @@ impl SemanticBatch {
             awaiting_floor,
             shed_floor,
             exhausted,
-            has_pending_scans,
+            scans,
             awaited_jobs_pending,
             awaited_hold_pending,
             reload_not_excluded,
@@ -333,7 +348,10 @@ impl SemanticBatch {
 
     /// Guard signals for the Joint no-progress tripwire.
     pub(crate) fn has_pending_scans(&self) -> bool {
-        self.has_pending_scans
+        self.scans != AwaitedScans::None
+    }
+    pub(crate) fn scans_left(&self) -> bool {
+        self.scans == AwaitedScans::Left
     }
     pub(crate) fn awaited_jobs_pending(&self) -> bool {
         self.awaited_jobs_pending

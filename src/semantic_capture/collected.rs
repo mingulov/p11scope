@@ -310,7 +310,7 @@ impl SemanticCapture {
                     native: self.router.domain(),
                     owner: CollectedH0Owner(self.identity),
                     allocated_below: report.allocated_below(),
-                    pending: report.awaiting_floor().is_some(),
+                    pending: report.needs_another_tick(),
                 },
                 position,
             },

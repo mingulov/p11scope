@@ -55,6 +55,7 @@ mod refresh_queue;
 mod report;
 mod retention;
 mod revised;
+mod scans_left;
 mod skipped_hooks;
 mod stop_latch;
 mod take_refresh;
@@ -79,6 +80,7 @@ pub(crate) use refresh_queue::*;
 pub(crate) use report::*;
 use retention::Retention;
 use revised::Revised;
+use scans_left::ScansLeft;
 use skipped_hooks::SkippedHooks;
 use stop_latch::StopLatch;
 use tallies::Tallies;
@@ -246,6 +248,7 @@ pub(crate) struct SemanticCapture {
     discovery: DiscoveryStatus,
     work: WaitingCalls,
     joined: JoinedRotation,
+    scans_left: ScansLeft,
     retention: Retention,
     tasks: TaskTable,
     refresh: RefreshAdmission,

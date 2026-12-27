@@ -107,6 +107,7 @@ impl LiveJointMachine {
                 budget.spend(1);
                 let before = original.h0_accumulated();
                 let has_pending_scans = batch.has_pending_scans();
+                let scans_left = batch.scans_left();
                 let has_future_job = batch.awaited_jobs_pending();
                 let has_hold = batch.awaited_hold_pending();
                 let complete = match original
@@ -156,7 +157,14 @@ impl LiveJointMachine {
                         coordinator.stage_semantic_batch(batch);
                         return (Phase::Preparing(original), Ok(Step::Continue));
                     }
-                    return (Phase::AwaitH0(original), Ok(Step::Yield));
+                    // A call that waits needs time; a program that waits for
+                    // its scan only needs the next tick.
+                    let step = if scans_left {
+                        Step::Continue
+                    } else {
+                        Step::Yield
+                    };
+                    return (Phase::AwaitH0(original), Ok(step));
                 }
                 let batch = original
                     .reports

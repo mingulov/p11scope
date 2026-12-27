@@ -21,7 +21,7 @@ use crate::events::{DiscoveryDomain, DispatchPoll};
 #[cfg(test)]
 use crate::inventory_semantics::FinishSite;
 use crate::inventory_semantics::{
-    AttachmentSite, AttestedSemanticLane, JOINT_FINISH_NO_PROGRESS_LIMIT,
+    AttachmentSite, AttestedSemanticLane, AwaitedScans, JOINT_FINISH_NO_PROGRESS_LIMIT,
     JOINT_FINISH_STORAGE_RETRIES, LaneDrainOutcome, LaneNegative, MAX_LANE_NEGATIVES,
     SemanticBatch, SemanticRefusal, finish_grant_admissible,
 };

@@ -340,7 +340,7 @@ impl RawJointQuantum {
             || !self.ordinary.is_empty()
             || report.allocated_below() == 0
             || report.allocated_below() != self.audit.h0_allocated_below
-            || self.h0_pending != report.awaiting_floor().is_some()
+            || self.h0_pending != report.needs_another_tick()
             || !report.current().is_empty()
             || report.outcomes().is_empty()
         {

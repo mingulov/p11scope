@@ -84,7 +84,9 @@ impl SemanticCapture {
         // Joined calls already have a route, but later publications need a
         // fresh owner proof. These interests are bounded by this collection
         // and never enter the Pending queue or renew its original deadlines.
-        let mut joined_interests = BTreeMap::new();
+        // Those that the last tick of this same collection did not reach are
+        // part of it again.
+        let mut joined_interests = self.scans_left.take(self.tick_quantum);
         // A malformed/read-error prefix still contains genuine consumed
         // records. Keep their positions, then forbid every positive route.
         // A collected delivery whose audit proves a bounded loss fails
@@ -435,14 +437,27 @@ impl SemanticCapture {
             self.router
                 .birth_needs_scan_now(image, key.2, self.tick_quantum)
         });
+        // A program with calls in this collection is scanned once in it: its
+        // calls have their key only with a scan behind them. (A refresh that
+        // was asked for has its own queue.)
+        let mut left: BTreeMap<_, _> = first_used
+            .iter()
+            .chain(&others)
+            .filter(|key| !refresh_keys.contains(*key))
+            .map(|key| (*key, joined_interests[key]))
+            .collect();
         for key in first_used.into_iter().chain(others) {
-            if report.scans >= self.limits.scans
-                || self.coverage.failed()
-                || self.positions.exhausted()
-                || self.fault.sticky() != 0
-            {
+            if self.coverage.failed() || self.positions.exhausted() || self.fault.sticky() != 0 {
+                // No later tick could scan them either.
+                left.clear();
                 break;
             }
+            if report.scans >= self.limits.scans {
+                break;
+            }
+            // One turn each, also when the scan is refused: a program that
+            // cannot be read does not hold the collection.
+            left.remove(&key);
             // Reached: the scan (or its refusal) disposes of the key.
             drained.remove(&key);
             // One per-key scan (the cadence stages its own); the
@@ -459,9 +474,13 @@ impl SemanticCapture {
                     self.joined.scanned(key);
                 }
                 JoinedScanOutcome::Skipped => {}
-                JoinedScanOutcome::Break => break,
+                JoinedScanOutcome::Break => {
+                    left.clear();
+                    break;
+                }
             }
         }
+        self.scans_left.keep(self.tick_quantum, left);
         // Unreached refreshes wait for a later tick (a scanned pending
         // job of the same key already re-observed it); a full or
         // contended queue makes the loss a counted gap.
@@ -493,7 +512,7 @@ impl SemanticCapture {
             self.expire(image, &mut report);
             self.retention.forget(image);
         }
-        report.pending_scans = attempted_keys.len();
+        report.pending_scans = attempted_keys.len() + self.scans_left.left();
         let now = io.now();
         report.awaited_jobs_pending = self.work.jobs().iter().any(|job| {
             now < job.deadline

@@ -408,6 +408,8 @@ pub(crate) struct TickReport {
     /// merge-shed position; exhaustion marks a dead allocator.
     pub(super) allocated_below: u64,
     pub(super) awaiting_floor: Option<u64>,
+    /// Programs that still need their scan in this same collection.
+    pub(super) scans_left: usize,
     pub(super) shed_floor: Option<u64>,
     pub(super) exhausted: bool,
     /// This tick's collection stopped at its record quantum with more
@@ -651,6 +653,14 @@ impl TickReport {
     }
     pub(crate) fn awaiting_floor(&self) -> Option<u64> {
         self.awaiting_floor
+    }
+    pub(crate) fn scans_left(&self) -> bool {
+        self.scans_left != 0
+    }
+    /// Whether the collection needs another tick: a call waits for its
+    /// route, or a program for its scan.
+    pub(crate) fn needs_another_tick(&self) -> bool {
+        self.awaiting_floor.is_some() || self.scans_left()
     }
     pub(crate) fn shed_floor(&self) -> Option<u64> {
         self.shed_floor

@@ -80,5 +80,64 @@ class ContainerCells(unittest.TestCase):
             self.assertNotIn("absent", broken.stdout)
 
 
+class ContainerCaptures(unittest.TestCase):
+    """The observer of a container cell runs under sudo, which forwards no
+    signal that comes from its own process group. The stand-in does the same."""
+
+    def run_cell(self, ending, observer_on_term="exit 0", before=""):
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw)
+            (work / "sudo").write_text(
+                '#!/bin/sh\nshift\n[ "$1" != kill ] || exec "$@"\n'
+                'trap : TERM\n"$@" &\nchild=$!\n'
+                'while kill -0 "$child" 2>/dev/null; do wait "$child"; done\n')
+            (work / "p11scope").write_text(
+                f'#!/bin/sh\ntrap "echo TERM >>{work}/signals; {observer_on_term}" TERM\n'
+                f'echo $$ >{work}/observer.pid\nwhile :; do sleep 0.05; done\n')
+            for name in ("sudo", "p11scope"):
+                (work / name).chmod(0o755)
+            script = (CELL + f"OBSERVER={work}/p11scope; WORK={work}; CAPTURE_STOP_TICKS=10; "
+                      "cleanup_owned() { :; }; cleanup() { container_cleanup; }; "
+                      f". scripts/cleanup-traps.sh; {before}"
+                      f"start_profile c /cg 60 {work}/o.json; "
+                      f"while [ ! -s {work}/observer.pid ]; do sleep 0.05; done; {ending}")
+            pid = None
+            try:
+                run = shell(script, env={"PATH": f"{work}:{os.environ['PATH']}"})
+                pid = int((work / "observer.pid").read_text())
+                try:
+                    state = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0]
+                except OSError:
+                    state = "gone"
+                signals = (work / "signals").read_text() if (work / "signals").exists() else ""
+                return run, state in ("gone", "Z", "X"), signals
+            finally:
+                if pid and Path(f"/proc/{pid}/cmdline").exists() and str(work).encode() in (
+                        Path(f"/proc/{pid}/cmdline").read_bytes()):
+                    os.kill(pid, 9)
+
+    def test_a_failure_ends_the_observer_with_one_signal(self):
+        run, ended, signals = self.run_cell("exit 1")
+        self.assertEqual((run.returncode, ended, signals), (1, True, "TERM\n"), run.stderr)
+
+    def test_a_signal_ends_the_observer(self):
+        run, ended, signals = self.run_cell("kill -TERM $$; sleep 1")
+        self.assertEqual((run.returncode, ended, signals), (143, True, "TERM\n"), run.stderr)
+
+    def test_an_observer_that_stays_is_killed(self):
+        run, ended, signals = self.run_cell("exit 1", observer_on_term=":")
+        self.assertEqual((run.returncode, ended, signals), (1, True, "TERM\n"), run.stderr)
+
+    def test_a_process_that_is_not_the_scripts_child_is_left_alone(self):
+        # A finished capture's number may belong to somebody else by now.
+        stranger = subprocess.Popen(["sleep", "60"])
+        try:
+            run, ended, _ = self.run_cell(f'CAPTURE_PIDS="$CAPTURE_PIDS {stranger.pid}"; exit 1')
+            self.assertEqual((run.returncode, ended, stranger.poll()), (1, True, None), run.stderr)
+        finally:
+            stranger.kill()
+            stranger.wait()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -352,15 +352,103 @@ start_private_daemon() {
     return 1
 }
 
+# What the capture that this script started as PID is made of. Prints nothing
+# unless PID is still this script's child (a finished capture's number may be
+# somebody else's by now); else "own", then "observer PID STARTTIME" for the
+# observer behind it, or "starting" while sudo has not run the observer yet.
+capture_parts() {
+    python3 -I - "$1" "$$" "$OBSERVER" <<'EOF'
+import os, sys
+root, shell, observer = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+name = os.fsencode(os.path.basename(observer))[:15]
+table, children = {}, {}
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        with open(f"/proc/{entry}/stat", "rb") as handle:
+            head, tail = handle.read().rsplit(b") ", 1)
+    except OSError:
+        continue
+    fields = tail.split()
+    table[int(entry)] = (head.split(b" (", 1)[1], int(fields[1]), int(fields[19]))
+    children.setdefault(int(fields[1]), []).append(int(entry))
+if root not in table or table[root][1] != shell:
+    raise SystemExit(0)
+print("own")
+pending, found, starting = [root], False, False
+while pending:
+    pid = pending.pop()
+    if table[pid][0] == name:
+        print("observer", pid, table[pid][2])
+        found = True
+        continue
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            starting |= os.fsencode(observer) in handle.read().split(b"\0")
+    except OSError:
+        pass
+    pending.extend(children.get(pid, []))
+if starting and not found:
+    print("starting")
+EOF
+}
+
+# End every capture this script still has. The observer runs as root behind
+# sudo, and sudo forwards no signal that comes from its own process group, so
+# ending what the shell started leaves the observer running until its
+# --duration is over. It gets one TERM of its own, a bounded wait and then
+# KILL, each only while it is the process that was found (start time).
+end_captures() {
+    running=
+    started=
+    for capture_pid in ${CAPTURE_PIDS-}; do
+        tries=0
+        parts=$(capture_parts "$capture_pid")
+        while [ "$tries" -lt 50 ]; do
+            case $parts in *starting*) ;; *) break ;; esac
+            sleep 0.1
+            tries=$((tries + 1))
+            parts=$(capture_parts "$capture_pid")
+        done
+        case $parts in own*) started="$started $capture_pid" ;; esac
+        running="$running $(printf '%s\n' "$parts" | awk '$1 == "observer" { print $2 ":" $3 }')"
+    done
+    for one in $running; do
+        if process_matches_starttime "${one%:*}" "${one#*:}"; then
+            sudo -n kill -TERM "${one%:*}" 2>/dev/null || true
+        fi
+    done
+    for one in $running; do
+        end_wait "${one%:*}" "${one#*:}" "${CAPTURE_STOP_TICKS:-300}" && continue
+        echo "observer ${one%:*} did not end on TERM; killing it" >&2
+        sudo -n kill -KILL "${one%:*}" 2>/dev/null || true
+        end_wait "${one%:*}" "${one#*:}" 50 \
+            || echo "observer ${one%:*} survived SIGKILL" >&2
+    done
+    for capture_pid in $started; do
+        kill "$capture_pid" 2>/dev/null
+    done
+}
+
+# end_wait PID STARTTIME TICKS: true once that process has ended, within TICKS
+# tenths of a second.
+end_wait() {
+    ticks=0
+    while process_matches_starttime "$1" "$2" && pid_alive "$1"; do
+        [ "$ticks" -lt "$3" ] || return 1
+        sleep 0.1
+        ticks=$((ticks + 1))
+    done
+}
+
 # The EXIT trap of a container cell, called first thing from its cleanup(). The
 # cell says in keep_message what --keep left and in cleanup_owned what it made.
 container_cleanup() {
     CLEANUP_STATUS=$?
     trap - EXIT INT TERM
     set +e
-    for capture_pid in ${CAPTURE_PIDS-}; do
-        kill "$capture_pid" 2>/dev/null
-    done
+    end_captures
     # A run that refused before it owned its names made nothing: it neither
     # removes nor offers for removal what carries those names.
     if [ -n "${OWNED-}" ]; then

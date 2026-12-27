@@ -613,79 +613,11 @@ fn startup_arming_line_names_counts_and_zero_views() {
     );
 }
 
-/// Startup T3 twin 1a: a non-owned `start_session_with` returns with loader
-/// arming pending instead of arming. The start needs a live session, so the
-/// deferral is pinned statically: no arm call remains in the start, and the
-/// pending flag is set on the non-owned early return only. The live
-/// acceptance proves the behavior end to end (zero arms at ready time).
-#[test]
-fn non_owned_start_defers_loader_arming_past_session_return() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let route = source
-        .split_once("fn start_session_with(")
-        .expect("start_session_with exists")
-        .1
-        .split_once("fn complete_initial_arming(")
-        .expect("completion bounds the start")
-        .0;
-    assert!(
-        !route.contains("self.arm_initial_views("),
-        "no loader arm runs inside the start"
-    );
-    let gate = route
-        .find("owned_child.is_none()")
-        .expect("the non-owned early return exists");
-    let pend = route
-        .find("self.loader.defer_initial_arming()")
-        .expect("the start pends initial arming");
-    let prearm = route
-        .find("self.arm_owned_loader_before_release(")
-        .expect("the owned pre-arm stays in the start");
-    assert!(
-        gate < pend && pend < prearm,
-        "only the non-owned early return pends arming"
-    );
-}
-
-/// Startup T3 twin 4: an owned start never pends initial arming — the whole
-/// pre-exec arming block stays inside the start behind the barrier. Owned
-/// neighbours (`arm_owned_loader_before_release` direct twins, the owned
-/// prearm order test) keep their signatures and stay green untouched.
-#[test]
-fn owned_start_never_pends_initial_arming() {
-    let source = crate::test_support::split_sources::read("src/discovery/engine.rs");
-    let route = source
-        .split_once("fn start_session_with(")
-        .expect("start_session_with exists")
-        .1
-        .split_once("fn complete_initial_arming(")
-        .expect("completion bounds the start")
-        .0;
-    // Exactly one pending set, on the non-owned early return above the
-    // owned block: the owned path reaches its pre-arm with no flag set.
-    assert_eq!(
-        route.matches("self.loader.defer_initial_arming()").count(),
-        1,
-        "one pending set in the start"
-    );
-    let pend = route.find("self.loader.defer_initial_arming()").unwrap();
-    let prearm = route
-        .find("self.arm_owned_loader_before_release(")
-        .expect("the owned pre-arm stays in the start");
-    let early_return = route[pend..]
-        .find("return Ok(session)")
-        .expect("the pending set returns before the owned block");
-    assert!(
-        pend + early_return < prearm,
-        "the owned block runs with arming unpended"
-    );
-}
-
 /// Startup T3 twin 1b: the completion arms every scripted view exactly once
 /// (dynamic loader attach calls recorded by the fixture) and clears the
 /// pending flag; a second completion is a no-op. The flag itself is set by
-/// the non-owned start (pinned statically above and proven live); the test
-/// sets it directly to drive the completion half.
+/// the start of a capture of running programs; the test sets it directly to
+/// drive the completion half.
 #[test]
 fn complete_initial_arming_arms_the_scripted_views() {
     let views: Vec<_> = (0..3)

@@ -228,6 +228,9 @@ mod learned_allowance;
 #[path = "engine_tests/settled_members.rs"]
 mod settled_members;
 
+#[path = "engine_tests/first_programs.rs"]
+mod first_programs;
+
 #[path = "engine_tests/returned_tables.rs"]
 mod returned_tables;
 

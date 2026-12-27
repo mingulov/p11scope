@@ -176,7 +176,7 @@ impl PublishState {
     /// Stages the committed plan's fresh slots into the counter banks.
     pub(in crate::discovery::engine) fn stage_counter_growth(
         &mut self,
-        session: &mut Session,
+        session: &mut dyn EngineSession,
         reserve: &SemanticResourceReserver,
     ) -> BankPublication {
         session.stage_counter_growth(&mut self.plan, &self.pinned, reserve)

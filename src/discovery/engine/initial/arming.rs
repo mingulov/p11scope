@@ -31,6 +31,33 @@ pub(in crate::discovery::engine) struct InitialArmCounts {
     pub(in crate::discovery::engine) attached: u64,
 }
 
+/// The programs whose loader hooks are set at the start.
+pub(in crate::discovery::engine) enum FirstPrograms<'a> {
+    /// They run already; a stop ends the pass between two of them.
+    Running {
+        stop_requested: &'a dyn Fn() -> bool,
+    },
+    /// The one program of `run`, held before its exec until its hooks are set.
+    Held(&'a OwnedChild),
+}
+
+impl<'a> FirstPrograms<'a> {
+    pub(in crate::discovery::engine) fn held(&self) -> Option<&'a OwnedChild> {
+        match self {
+            Self::Running { .. } => None,
+            Self::Held(child) => Some(child),
+        }
+    }
+}
+
+/// Whole milliseconds between two clock readings; `None` when one is missing.
+pub(in crate::discovery::engine) fn elapsed_ms(
+    start: Option<u64>,
+    end: Option<u64>,
+) -> Option<u64> {
+    Some(end?.saturating_sub(start?) / 1_000_000)
+}
+
 impl Engine {
     pub fn start_session(
         &mut self,
@@ -193,6 +220,44 @@ impl Engine {
         )
     }
 
+    /// Sets the loader hook of the program that `run` holds before its exec.
+    /// Returns the error that stopped it, like [`Self::arm_initial_views`].
+    pub(in crate::discovery::engine) fn arm_held_program(
+        &mut self,
+        child: &OwnedChild,
+        session: &mut dyn EngineSession,
+        additions_allowed: &mut bool,
+        pending_views: &mut PendingViewRetirements,
+    ) -> (Option<anyhow::Error>, InitialArmCounts) {
+        let outcome =
+            self.arm_owned_loader_before_release(child, session, additions_allowed, pending_views);
+        let gated = self.module_only_active();
+        // Only this program was presented to the arming; the export attach
+        // asks for a later arming of every other one.
+        self.getter.begin_arming();
+        let view = self
+            .view_table
+            .views()
+            .iter()
+            .find(|view| view.pid() == child.pid())
+            .map(ProcessView::id);
+        if let Some(view) = view {
+            // Counted once per run, armed or not. With `--module-only` no
+            // loader hook is wanted, so there is nothing to count.
+            if !gated {
+                self.record_loader_arm(view, true);
+            }
+            self.getter.note_arm_presented(view);
+        }
+        let counts = InitialArmCounts {
+            views: 1,
+            gated: u64::from(gated),
+            attempted: u64::from(!gated),
+            attached: u64::from(matches!(outcome, Ok(OwnedLoaderPrearmOutcome::Armed))),
+        };
+        (outcome.err(), counts)
+    }
+
     /// One ordinary discovery batch serviced between initial loader arms:
     /// pull one bounded quantum within the shared allowance and apply it
     /// exactly like a live frame batch (dispatch, deferred loader scans,
@@ -263,6 +328,22 @@ impl Engine {
         match elapsed_ms {
             Some(ms) => format!("p11scope: timing: startup {segment}={ms}ms"),
             None => format!("p11scope: timing: startup {segment}=n/a"),
+        }
+    }
+
+    /// Prints the segment that began at `start` and ends now, with `-v` only.
+    pub(in crate::discovery::engine) fn print_startup_segment(
+        segment: &'static str,
+        start: Option<u64>,
+    ) {
+        if crate::run::capture_diagnostics_on() {
+            eprintln!(
+                "{}",
+                Self::startup_segment_line(
+                    segment,
+                    elapsed_ms(start, crate::attach::monotonic_ns())
+                )
+            );
         }
     }
 

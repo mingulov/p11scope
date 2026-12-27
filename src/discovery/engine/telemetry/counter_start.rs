@@ -87,7 +87,7 @@ impl Engine {
     /// session and its links.
     pub(in crate::discovery::engine) fn stage_counter_initial(
         &mut self,
-        session: &mut Session,
+        session: &mut dyn EngineSession,
     ) -> Result<()> {
         if self.publish.plan().counter_consumed_end() as usize == self.publish.plan().slots.len() {
             // Nothing fresh: an empty capture proceeds unstaged.

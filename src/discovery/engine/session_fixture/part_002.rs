@@ -186,6 +186,9 @@ impl EngineSession for ScriptedSession {
     ) -> Result<crate::attach::DiscoveryStageOutcome> {
         self.stage_calls += 1;
         self.call_order.push("stage");
+        if self.failing_stage_calls.contains(&self.stage_calls) {
+            bail!("scripted ring error");
+        }
         let shared_cap = crate::attach::DiscoveryStage::CAPACITY.saturating_sub(engine_held);
         let mut staged = 0;
         let mut capacity_blocked = false;

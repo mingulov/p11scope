@@ -160,6 +160,8 @@ pub(crate) struct ScriptedSession {
     pub(crate) preflight_targets: RefCell<Vec<Vec<(u32, PinnedObjectId, u64)>>>,
     /// How many times the Engine staged DISCOVERY off the ring.
     pub(crate) stage_calls: usize,
+    /// The `stage_discovery` calls that fail, counted from one.
+    pub(crate) failing_stage_calls: BTreeSet<usize>,
 }
 
 /// SIGKILL plus `waitpid`, so the retained generation is provably gone

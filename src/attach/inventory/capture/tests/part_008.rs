@@ -198,7 +198,7 @@ impl super::InfoQuantumSource for CountingInfoSource {
     fn dequeue_info(&mut self) -> Result<Option<super::super::activation::InfoItem>> {
         self.dequeues += 1;
         if self.dequeues == 1 && !self.sleep_on_first_dequeue.is_zero() {
-            std::thread::sleep(self.sleep_on_first_dequeue);
+            crate::clock::sleep(self.sleep_on_first_dequeue);
         }
         Ok(None)
     }
@@ -253,10 +253,10 @@ fn info_quantum_with_an_expired_window_reads_no_counters() {
 #[test]
 fn info_quantum_with_a_deadline_crossed_during_dequeue_reads_no_counters() {
     let mut book = test_book(8, 16, None);
-    // A generous window (no plausible scheduling stall trips the
-    // pre-drain check) with a far longer first dequeue, so the
-    // deadline crossing is established by construction.
-    let window = ReadWindow::new(16, Instant::now() + Duration::from_millis(100)).unwrap();
+    // Posed: only the first dequeue's sleep passes time, so the deadline
+    // is crossed there and nowhere else, on any machine.
+    let _clock = crate::clock::posed::pose();
+    let window = ReadWindow::new(16, crate::clock::now() + Duration::from_millis(100)).unwrap();
     let mut source = CountingInfoSource {
         sleep_on_first_dequeue: Duration::from_millis(300),
         ..CountingInfoSource::idle()
@@ -303,12 +303,12 @@ impl super::InfoQuantumSource for CellCrossingInfoSource {
         // on the window; this mimic records the same shape so the
         // twin pins the per-cell gating.
         for cell in 0..5 {
-            if Instant::now() >= deadline {
+            if crate::clock::now() >= deadline {
                 return Some(super::super::activation::InfoEvidenceRead::Yielded);
             }
             self.cell_starts.borrow_mut().push(cell);
             if cell == 0 {
-                std::thread::sleep(self.sleep_in_first_cell);
+                crate::clock::sleep(self.sleep_in_first_cell);
             }
         }
         Some(super::super::activation::InfoEvidenceRead::Done(Ok([
@@ -325,10 +325,9 @@ impl super::InfoQuantumSource for CellCrossingInfoSource {
 #[test]
 fn info_evidence_deadline_crossed_mid_first_cell_starts_no_further_cell() {
     let mut book = test_book(8, 16, None);
-    // A generous window (no plausible scheduling stall trips the
-    // pre-evidence check) with a far longer first cell, so the
-    // crossing is established by construction.
-    let window = ReadWindow::new(16, Instant::now() + Duration::from_millis(100)).unwrap();
+    // Posed: only the first cell's sleep passes time.
+    let _clock = crate::clock::posed::pose();
+    let window = ReadWindow::new(16, crate::clock::now() + Duration::from_millis(100)).unwrap();
     let mut source = CellCrossingInfoSource {
         cell_starts: std::cell::RefCell::new(Vec::new()),
         sleep_in_first_cell: Duration::from_millis(300),

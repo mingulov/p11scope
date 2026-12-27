@@ -160,7 +160,7 @@ fn uncertain_native_stop_exits_with_first_error_without_mint() {
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     // The I2 trigger fires on the first retained hook after the
     // verdict: one poll abandons, holds and keeps the first error.
@@ -189,9 +189,10 @@ fn uncertain_native_stop_exits_with_first_error_without_mint() {
     let stop = Cell::new(false);
     let stop_now = || stop.get();
     let clock = consume_clock(&stop_now);
+    let _clock = crate::clock::posed::pose();
     let mut budget = RetainedWorkBudget {
         remaining_actions: 1024,
-        deadline: Instant::now() + Duration::from_millis(10),
+        deadline: crate::clock::now() + Duration::from_millis(10),
     };
     let outcome = crate::inventory_capture::poll_retained_classic(
         &mut driver,
@@ -447,7 +448,7 @@ fn untouched_graph_refusal_exits_finitely_with_its_reason() {
 #[test]
 fn zero_pass_stop_cause_reaches_presentation_once() {
     use std::cell::Cell;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     // A deadline-retained run reports its cause once: the sampled
     // cause survives a later stop signal unchanged.
@@ -466,14 +467,15 @@ fn zero_pass_stop_cause_reaches_presentation_once() {
         deadline: None,
         stop: &stop_now,
         second_stop: &|| false,
-        now: &std::time::Instant::now,
+        now: &crate::clock::now,
         interval: super::inventory_test_poll_interval(),
         tick: crate::inventory_capture::SERVICE_TICK,
         collection_tick: crate::inventory_capture::SERVICE_TICK,
     };
+    let _clock = crate::clock::posed::pose();
     let mut budget = RetainedWorkBudget {
         remaining_actions: 1024,
-        deadline: Instant::now() + Duration::from_millis(10),
+        deadline: crate::clock::now() + Duration::from_millis(10),
     };
     let outcome = crate::inventory_capture::poll_retained_classic(
         &mut driver,
@@ -600,7 +602,7 @@ fn consumer_keeps_mixed_outcome_and_reports() {
 #[test]
 fn dispose_retained_native_waits_in_table_without_stop() {
     use crate::inventory_capture::{RetainedPass, RetainedTerminalPhase};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     // A planted Native block beside no stop: the driver resolves
     // (it owns no native step) and the table holds the uncovered
@@ -617,13 +619,16 @@ fn dispose_retained_native_waits_in_table_without_stop() {
     run.block = Some(RetainedBlock::Native);
     let mut run = Some(run);
     let mut error = error;
+    // Posed for the whole test: each poll budget of 10 ms passes only when the
+    // poll sleeps, so a busy machine cannot spend it.
+    let _clock = crate::clock::posed::pose();
     for hook in 1..=3 {
         let stop = std::cell::Cell::new(false);
         let stop_now = || stop.get();
         let clock = consume_clock(&stop_now);
         let mut budget = RetainedWorkBudget {
             remaining_actions: 1024,
-            deadline: Instant::now() + Duration::from_millis(10),
+            deadline: crate::clock::now() + Duration::from_millis(10),
         };
         let outcome = crate::inventory_capture::poll_retained_classic(
             &mut driver,
@@ -670,7 +675,7 @@ fn dispose_retained_native_waits_in_table_without_stop() {
         let clock = consume_clock(&stop_now);
         let mut budget = RetainedWorkBudget {
             remaining_actions: 1024,
-            deadline: Instant::now() + Duration::from_millis(10),
+            deadline: crate::clock::now() + Duration::from_millis(10),
         };
         let outcome = crate::inventory_capture::poll_retained_classic(
             &mut driver,

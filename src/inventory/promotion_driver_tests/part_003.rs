@@ -627,9 +627,10 @@ fn poll_one_retained_action(
     let (run, error) = super::tests::retained_run_of(outcome);
     let stop = || false;
     let clock = super::tests::consume_clock(&stop);
+    let _clock = crate::clock::posed::pose();
     let mut budget = RetainedWorkBudget {
         remaining_actions: 1,
-        deadline: Instant::now() + Duration::from_millis(10),
+        deadline: crate::clock::now() + Duration::from_millis(10),
     };
     poll_retained_classic(driver, run, error, &clock, &mut budget, &mut |_, _| Ok(()))
 }

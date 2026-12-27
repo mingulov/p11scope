@@ -22,7 +22,7 @@ pub(crate) fn consume_clock(stop_now: &dyn Fn() -> bool) -> LoopClock<'_> {
         deadline: None,
         stop: stop_now,
         second_stop: &|| false,
-        now: &std::time::Instant::now,
+        now: &crate::clock::now,
         interval: super::inventory_test_poll_interval(),
         tick: crate::inventory_capture::SERVICE_TICK,
         collection_tick: crate::inventory_capture::SERVICE_TICK,

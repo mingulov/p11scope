@@ -57,6 +57,8 @@ owned_state! {
         /// cursor; each run continues after it (wrapping). `None` before
         /// the first scan.
         owned_watch_cursor: Option<u32>,
+        /// Last settled member a run looked at: the next one goes on after it.
+        owned_watch_look_cursor: Option<u32>,
         /// Per-run wall-time budget for the owned-tree watch, in
         /// nanoseconds: `OWNED_WATCH_RUN_BUDGET_NS` in production. Tests
         /// that pin exact per-run scan counts set `u64::MAX` (a wall
@@ -174,6 +176,7 @@ impl OwnedWatchState {
             owned_watch_seen: BTreeMap::new(),
             owned_watch_last_ns: None,
             owned_watch_cursor: None,
+            owned_watch_look_cursor: None,
             owned_watch_run_budget_ns: OWNED_WATCH_RUN_BUDGET_NS,
             owned_watch_cheap_scan_bytes: OWNED_WATCH_CHEAP_SCAN_BYTES,
         }
@@ -457,7 +460,12 @@ impl Engine {
                 just_inserted.push(pid);
             }
         }
-        self.look_at_settled_members(now_ns);
+        // The run's time budget pays for the looks and then for the scans.
+        // It measures its own wall interval, never the run's logical clock
+        // (tests drive that clock synthetically).
+        let wall_start = crate::attach::monotonic_ns();
+        let budget_ns = self.owned_watch.owned_watch_run_budget_ns;
+        self.look_at_settled_members(now_ns, wall_start, budget_ns);
         // Scan up to two members per run: just-noticed members first
         // (promptness for newborns, whose dlopen may be milliseconds
         // away), then fair rotation after the cursor over
@@ -513,12 +521,8 @@ impl Engine {
         }
         // At least one eligible member scans per run (progress); the
         // rest stop at the run's time/I-O budget, keeping their slots
-        // for the next run. The time budget measures its own wall
-        // interval, never the run's logical clock (tests drive that
-        // clock synthetically).
+        // for the next run.
         let io_start = self.budget.attempted_io_bytes();
-        let wall_start = crate::attach::monotonic_ns();
-        let budget_ns = self.owned_watch.owned_watch_run_budget_ns;
         // One shared teardown-deferral budget for this watch run.
         self.begin_teardown_pass();
         for (index, pid) in picks.into_iter().enumerate() {
@@ -542,13 +546,32 @@ impl Engine {
     /// Returns settled members to the rotation when their state differs: a
     /// new or gone file mapping of code, an exec, or another process under
     /// the number. A look costs one maps read and no discovery allowance.
-    fn look_at_settled_members(&mut self, now_ns: u64) {
+    /// The due ones take turns, and a run stops looking when its time is up.
+    fn look_at_settled_members(&mut self, now_ns: u64, wall_start: Option<u64>, budget_ns: u64) {
         let proc_root = self.inputs.proc_root();
-        let due = (self.owned_watch.owned_watch_members.iter_mut())
-            .filter(|(_, entry)| entry.next_eligible_ns <= now_ns)
-            .filter_map(|(pid, entry)| Some((*pid, entry.settled?, entry)))
-            .take(OWNED_WATCH_SETTLED_LOOKS);
-        for (pid, was, entry) in due {
+        let due: Vec<u32> = crate::discovery::scheduler::wrapping_after(
+            &self.owned_watch.owned_watch_members,
+            self.owned_watch.owned_watch_look_cursor,
+        )
+        .filter(|(_, entry)| entry.settled.is_some() && entry.next_eligible_ns <= now_ns)
+        .map(|(pid, _)| *pid)
+        .take(OWNED_WATCH_SETTLED_LOOKS)
+        .collect();
+        for (index, pid) in due.into_iter().enumerate() {
+            // One look runs whatever the budget says, so that they all get one.
+            let spent = wall_start
+                .zip(crate::attach::monotonic_ns())
+                .is_some_and(|(start, now)| now.saturating_sub(start) >= budget_ns);
+            if index > 0 && spent {
+                break;
+            }
+            self.owned_watch.owned_watch_look_cursor = Some(pid);
+            let Some(entry) = self.owned_watch.owned_watch_members.get_mut(&pid) else {
+                continue;
+            };
+            let Some(was) = entry.settled else {
+                continue;
+            };
             let is = owned_watch_member_state(proc_root, pid);
             if is == Some(was) {
                 entry.unproductive = entry.unproductive.saturating_add(1).min(4);
@@ -763,7 +786,9 @@ pub(super) struct MemberState {
     maps: u64,
 }
 
-/// How many settled members one watch run looks at.
+/// How many settled members one watch run looks at. A member is due again
+/// 100 ms after its last look; with more than 80 settled members the turns
+/// come round more slowly (300 of them: every 375 ms).
 const OWNED_WATCH_SETTLED_LOOKS: usize = 8;
 
 /// The state of member `pid`, or `None` when it cannot be read.

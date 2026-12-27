@@ -357,15 +357,17 @@ impl Engine {
     /// attached: the plan holds at least one active slot on a pinned object
     /// of that file, and every such slot carries a real attach-complete
     /// stamp from the session (current, or its attach key's first) and is
-    /// covered by a live session link (a stamp outlives a detach).
+    /// covered by a live session link (a stamp outlives a detach). Where the
+    /// kernel named the file, one such object is enough: a scan finds the file
+    /// from before a change in the layer below, as another object.
     pub(super) fn provider_object_attached(
         &self,
         identity: &FileId,
         session: &dyn EngineSession,
     ) -> bool {
-        let mut objects: BTreeMap<crate::discovery::identity::PinnedObjectId, bool> =
+        // The objects of the file, with whether all their slots are hooked.
+        let mut objects: BTreeMap<crate::discovery::identity::PinnedObjectId, Option<bool>> =
             BTreeMap::new();
-        let mut any = false;
         for slot in self
             .publish
             .plan()
@@ -373,22 +375,27 @@ impl Engine {
             .iter()
             .filter(|slot| self.publish.plan().is_active(slot.index))
         {
-            let of_file = *objects
-                .entry(slot.object)
-                .or_insert_with(|| self.publish.pinned().is_file(slot.object, identity));
-            if !of_file {
+            let of_file = objects.entry(slot.object).or_insert_with(|| {
+                let same = self.publish.pinned().is_file(slot.object, identity);
+                same.then_some(true)
+            });
+            let Some(hooked) = of_file else {
                 continue;
-            }
-            any = true;
+            };
             let stamped = session.slot_attached_at(slot.index).is_some()
                 || session
                     .key_first_attach(crate::plan::AttachKey::of(slot))
                     .is_some();
-            if !stamped || !session.has_slot_link(slot.index) {
-                return false;
-            }
+            *hooked &= stamped && session.has_slot_link(slot.index);
         }
-        any
+        let mut objects = objects.into_values().flatten();
+        if identity.kernel.is_some() {
+            objects.any(|hooked| hooked)
+        } else {
+            objects
+                .next()
+                .is_some_and(|first| first && objects.all(|hooked| hooked))
+        }
     }
 
     /// The watchdog was lost: no new stops, and every held and pending

@@ -78,10 +78,14 @@ impl Engine {
             return Some(candidate);
         }
         let stamp = Stamp::of(&file.metadata().ok()?);
-        self.give_up_file(
-            candidate.opened_as(),
-            crate::render::LEARNED_FIRST_RUN_REASON,
-        );
+        let before = candidate.opened_as();
+        if self.member_stops.is_held_for(&before) {
+            // A scan can still find the old file in the layer below. The program
+            // waits for that to the end of its hold, which reports what is missing.
+            self.note_learned_settled(before);
+        } else {
+            self.give_up_file(before, crate::render::LEARNED_FIRST_RUN_REASON);
+        }
         let copy = crate::fanotify::LearnedCandidate {
             file,
             stamp,

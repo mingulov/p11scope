@@ -48,6 +48,8 @@ struct InAContainer {
     dir: tempfile::TempDir,
     library: PathBuf,
     touched: Rc<Cell<bool>>,
+    /// The touch comes after so many answers about the library.
+    touch_after: Rc<Cell<Option<u32>>>,
     _kernel: Box<dyn std::any::Any>,
     engine: Engine,
     session: ScriptedSession,
@@ -61,10 +63,17 @@ impl InAContainer {
         let library = full_provider(dir.path(), "0x2802", "", "exported");
         let_folder_be_an_overlay(dir.path());
         let touched = Rc::new(Cell::new(false));
+        let touch_after = Rc::new(Cell::new(None::<u32>));
         let (now, path) = (touched.clone(), library.clone());
+        let answers = touch_after.clone();
         let kernel = let_kernel_name_files(move |file| {
             let opened = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
-            let key = match opened.is_ok_and(|opened| opened == path) {
+            let is_library = opened.is_ok_and(|opened| opened == path);
+            if is_library && let Some(left) = answers.get() {
+                now.set(now.get() || left == 0);
+                answers.set(left.checked_sub(1));
+            }
+            let key = match is_library {
                 true if now.get() => COPY,
                 true => BEFORE,
                 false => {
@@ -83,6 +92,7 @@ impl InAContainer {
             dir,
             library,
             touched,
+            touch_after,
             _kernel: Box::new(kernel),
             engine,
             session: attaching_session(),
@@ -237,4 +247,23 @@ fn a_file_that_the_kernel_does_not_name_is_not_hooked_and_the_report_says_so() {
     let unnamed = crate::render::LEARNED_UNNAMED_FILE_REASON;
     let rows = &lab.engine.publish.counters.object_skips;
     assert!(rows.iter().any(|row| row.reason == unnamed), "{rows:?}");
+}
+
+/// The touch comes between the look at the stopped program and the staging. The
+/// program is not let go at once: until the end of its hold a scan can find the
+/// old file in the layer below. The copy is hooked meanwhile.
+#[test]
+fn a_program_with_the_file_from_before_waits_for_a_scan_to_the_end_of_its_hold() {
+    let mut lab = InAContainer::new();
+    lab.touch_after.set(Some(1));
+    lab.load(1);
+    lab.pass(2);
+    assert!(lab.touched.get());
+    assert_eq!(lab.staged().len(), 1);
+    assert!(lab.engine.member_stops_held());
+    assert!(!files_the_first_use_row(&lab.engine));
+    lab.pass(2 + super::member_stop::MEMBER_STOP_HOLD_NS);
+    assert!(!lab.engine.member_stops_held());
+    assert!(files_the_first_use_row(&lab.engine));
+    assert_eq!(lab.engine.member_stop_stats_for_test().timed_out, 1);
 }

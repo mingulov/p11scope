@@ -57,12 +57,16 @@ impl HookFiles {
             .check()
     }
 
-    /// Sets a hook and closes it again if the file changed meanwhile.
+    /// Sets a hook and closes it again if the file changed meanwhile. A file that
+    /// changed before gets none: after a refusal each function is tried alone, and
+    /// setting and closing a hook for each took seconds, in which programs stood
+    /// still.
     pub(super) fn hook(
         &self,
         path: &Path,
         attach: impl FnOnce() -> io::Result<OwnedFd>,
     ) -> io::Result<OwnedFd> {
+        self.check(path)?;
         let link = attach()?;
         self.check(path).map(|()| link)
     }

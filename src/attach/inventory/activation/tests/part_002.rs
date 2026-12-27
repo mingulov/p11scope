@@ -682,6 +682,9 @@ fn a_hook_set_while_its_file_changed_is_taken_back() {
             Err(error) => {
                 assert!(changed);
                 assert_eq!(error.to_string(), "the file changed while attaching");
+                // Each function is tried alone after this: no hook is set again.
+                let again = files.hook(&path, || panic!("the file is another one"));
+                assert!(again.is_err());
             }
         }
 

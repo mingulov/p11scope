@@ -188,6 +188,12 @@ impl MemberStopState {
         self.stop_staged.contains(identity)
     }
 
+    /// Whether a stopped program waits for the hooks of this file.
+    pub(crate) fn is_held_for(&self, file: &OpenedAs) -> bool {
+        let mut waited = self.held.values().flat_map(|held| &held.providers);
+        waited.any(|provider| provider == file)
+    }
+
     /// Records a provider identity staged by a stop, bounded: past the
     /// cap an identity is not retained and the overflow counts. Its
     /// staging then files the first-use row (one redundant row at worst,

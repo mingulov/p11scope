@@ -267,6 +267,10 @@ impl Session {
                         .get(&slot.index)
                         .expect("every selected target has retained pinned facts")
                         .0;
+                    // Before the hook, too: to set one and close it again is slow.
+                    hook_files
+                        .check(path)
+                        .with_context(|| format!("slot {}", slot.index))?;
                     let prog: &mut UProbe = ebpf
                         .program_mut(program)
                         .with_context(|| format!("program {program} missing from object"))?

@@ -14,15 +14,7 @@ use super::*;
 /// a reaped pid, a refused maps read, a malformed stat — answers
 /// false and the caller keeps counting.
 pub(crate) fn pid_is_kernel_thread(proc_root: &Path, pid: u32) -> bool {
-    let stat = scopekit_procfs::stat::read_stat_path(proc_root.join(pid.to_string()).join("stat"));
-    let flagged = stat.is_ok_and(|text| {
-        scopekit_procfs::stat::stat_flags_from_stat_text(&text)
-            .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
-    });
-    if !flagged {
-        return false;
-    }
-    maps_is_empty(proc_root, pid)
+    crate::process::process_is_kthread_under(proc_root, pid) && maps_is_empty(proc_root, pid)
 }
 
 /// The `discovery[]` record: what was found, where it was found, and how well

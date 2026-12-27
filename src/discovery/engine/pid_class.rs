@@ -110,14 +110,13 @@ impl Engine {
             dir.push("stat");
             match scopekit_procfs::stat::read_stat_path(&dir) {
                 Ok(text) => {
-                    let flags = scopekit_procfs::stat::stat_flags_from_stat_text(&text);
-                    let is_user =
-                        !flags.is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0);
+                    let kthread = crate::process::stat_is_kthread(&text);
+                    let is_user = kthread != Some(true);
                     // Cache only parsed classes: an unparsable stat
                     // stays eligible but uncached, like an unreadable
                     // one, and is re-read on the next refresh.
                     if let Some((ino, mtime)) = guard
-                        && flags.is_some()
+                        && kthread.is_some()
                     {
                         self.pid_class.pid_class_cache.insert(
                             *pid,

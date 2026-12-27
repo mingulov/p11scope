@@ -16,12 +16,7 @@ pub(crate) fn kernel_thread_exclusions_with(
         if !entries.is_empty() || unavailable.contains(pid) {
             continue;
         }
-        let stat = read_stat(*pid);
-        let is_kthread = stat.is_ok_and(|text| {
-            scopekit_procfs::stat::stat_flags_from_stat_text(&text)
-                .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
-        });
-        if is_kthread {
+        if crate::process::read_shows_kthread(read_stat(*pid)) {
             excluded.insert(*pid);
         }
     }
@@ -49,12 +44,7 @@ pub(crate) fn user_process_pids(pids: &[u32], proc_root: &Path) -> Vec<u32> {
 /// lazily and stop once its rotation room fills, instead of reading every
 /// unseen pid's stat to admit zero when full.
 pub(crate) fn pid_is_user_process(proc_root: &Path, pid: u32) -> bool {
-    !scopekit_procfs::stat::read_stat_path(proc_root.join(pid.to_string()).join("stat")).is_ok_and(
-        |text| {
-            scopekit_procfs::stat::stat_flags_from_stat_text(&text)
-                .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
-        },
-    )
+    !crate::process::process_is_kthread_under(proc_root, pid)
 }
 
 /// True when `pid` may arrive as a newcomer this tick: its task is provably

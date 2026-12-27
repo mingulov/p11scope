@@ -33,7 +33,8 @@ pub use self::tracker::*;
 pub(crate) use scopekit_process::{
     At, ClosingProof, Life, Look, ProcPin, StatRefusal, TaskStat, WeakProcessCustody, leader_exit,
     life_by_start, life_by_start_metered, look, number_is_free, process_is_kthread,
-    process_start_time, process_stat_pair, relative_proc_open, runs_no_more,
+    process_is_kthread_under, process_start_time, process_stat_pair, read_shows_kthread,
+    relative_proc_open, runs_no_more, stat_is_kthread,
 };
 pub use scopekit_process::{MissingNamedProcess, PidPin};
 pub(crate) use scopekit_process::{

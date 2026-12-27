@@ -224,3 +224,10 @@ pub(super) fn an_exec_of_another_file_still_makes_a_second_caller() {
     );
     assert_eq!(adapter.records().count(), 2);
 }
+
+/// The walk up the parents stops at a kernel thread, so the OS source must
+/// not call a user process one.
+#[test]
+fn the_os_source_does_not_call_a_user_process_a_kernel_thread() {
+    assert!(!OsProcessSource.is_kthread(std::process::id()));
+}

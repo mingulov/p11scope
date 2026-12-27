@@ -42,6 +42,10 @@ impl CaptureCollection {
         profile: bool,
         terminal: bool,
     ) -> anyhow::Result<CaptureSnapshot> {
+        // Stopped while loading: the counters were never set up.
+        if self.counter.is_some() && session.stopped_before_attach() {
+            return Ok(CaptureSnapshot::empty());
+        }
         // A new scoped, opaque binding comes only from actual preparation.
         let binding = session.counter_reader_binding();
         let legacy = || -> anyhow::Result<(Vec<SlotReport>, KernelEvidence, LegacyReadGaps)> {

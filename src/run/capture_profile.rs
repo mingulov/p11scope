@@ -195,6 +195,9 @@ pub(super) fn capture_profile(
             ));
         },
         |engine, session| {
+            if session.stopped_before_attach() {
+                return;
+            }
             if let Some(name) = select_endpoint
                 && let Some(resolved) = metrics::selected_detail_driver::run_metrics_selection_stage(
                     name,

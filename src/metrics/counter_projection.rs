@@ -227,8 +227,8 @@ impl Clone for CaptureSnapshot {
 }
 
 impl CaptureSnapshot {
-    /// No aggregate or kernel sample exists. The caller files the gap and
-    /// keeps the error for the nonzero exit.
+    /// No aggregate or kernel sample exists. After a failed read the caller
+    /// files the gap and keeps the error for the nonzero exit.
     pub(crate) fn empty() -> Self {
         Self {
             data: CaptureData::EventsOnly,

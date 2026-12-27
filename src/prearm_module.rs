@@ -449,6 +449,49 @@ impl PrearmState {
         self.watches.get_mut(&id)
     }
 
+    /// Ends the watch of each object whose recheck found it changed, with the
+    /// `bracket` of its pin, and returns those that ended just now. Under an
+    /// unknown stop the change was found in the blind tail, so the bracket
+    /// stays exact and the coverage end stays unknown.
+    pub(crate) fn end_changed_watches(
+        &mut self,
+        checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
+        unknown_stop: bool,
+        bracket: impl Fn(PinnedObjectId) -> Option<PrearmObjectChange>,
+    ) -> Vec<PinnedObjectId> {
+        let mut newly = Vec::new();
+        for (id, check) in checks {
+            if *check != IdentityRecheck::Changed {
+                continue;
+            }
+            let id = *id;
+            let bracket = bracket(id);
+            let Some(watch) = self.watches.get_mut(&id) else {
+                continue;
+            };
+            let was_ended = watch.is_ended();
+            match bracket {
+                Some(bracket) if unknown_stop => watch.note_object_changed_unknown_stop(bracket),
+                Some(bracket) => watch.note_object_changed(bracket),
+                // Detected but the clock never yielded the bounds: the end is
+                // still disclosed, only its instants are not. Never a bound
+                // sampled past an unknown stop.
+                None => {
+                    let bound = if unknown_stop {
+                        None
+                    } else {
+                        crate::attach::monotonic_ns()
+                    };
+                    watch.end(PrearmWatchEnd::ObjectChanged, bound)
+                }
+            }
+            if !was_ended {
+                newly.push(id);
+            }
+        }
+        newly
+    }
+
     /// Records the capture's scope start (discover entry; the `run` path
     /// overrides with its pre-spawn instant so the window's outer bound
     /// cannot understate the gap).

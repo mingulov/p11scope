@@ -40,49 +40,20 @@ impl Engine {
         }
     }
 
-    /// Publishes the changes a recheck detected. Under an unknown terminal
-    /// stop (`unknown_stop`) a newly detected change still ends the watch
-    /// with its exact bracket, but the coverage end stays unknown: the
-    /// detection ran in the blind tail after the stop (packet 6.13 round-4,
-    /// re-audit finding 1). Watches already closed before the stop keep
-    /// their first end either way.
+    /// Publishes the changes a recheck detected: an ended watch loses its
+    /// slots and every record shows the new state. The capture-wide notice is
+    /// not filed here: the recheck latched `provider_changed`, which the
+    /// verdict reports.
     pub(in crate::discovery::engine) fn apply_prearm_object_changes(
         &mut self,
         checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
         unknown_stop: bool,
     ) -> Vec<PinnedObjectId> {
-        let mut newly = Vec::new();
-        for (id, check) in checks {
-            if *check != IdentityRecheck::Changed {
-                continue;
-            }
-            let id = *id;
-            let bracket = self.publish.pinned().change_bracket(id);
-            if let Some(watch) = self.prearm_watch.prearm.get_mut(id) {
-                let was_ended = watch.is_ended();
-                match bracket {
-                    Some(bracket) if unknown_stop => {
-                        watch.note_object_changed_unknown_stop(bracket)
-                    }
-                    Some(bracket) => watch.note_object_changed(bracket),
-                    // Detected but the clock never yielded the bounds: the
-                    // end is still disclosed, only its instants are not.
-                    // Under an unknown stop the terminal detection ran in
-                    // the blind tail: never a bound sampled past it.
-                    None => {
-                        let bound = if unknown_stop {
-                            None
-                        } else {
-                            crate::attach::monotonic_ns()
-                        };
-                        watch.end(crate::render::PrearmWatchEnd::ObjectChanged, bound)
-                    }
-                }
-                if !was_ended {
-                    newly.push(id);
-                }
-            }
-        }
+        let pinned = self.publish.pinned();
+        let newly = self
+            .prearm_watch
+            .prearm
+            .end_changed_watches(checks, unknown_stop, |id| pinned.change_bracket(id));
         if !newly.is_empty() {
             self.retire_prematurely_ended_watch_slots();
             self.rerender_prearm_watches();

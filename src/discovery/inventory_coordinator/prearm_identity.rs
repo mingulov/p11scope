@@ -126,9 +126,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Publishes the changes a recheck detected. Under an unknown stop
-    /// (`unknown_stop`) the detection ran in the blind tail after the
-    /// stop, so the bracket stays exact but the coverage end stays unknown.
+    /// Publishes the changes a recheck detected, each newly ended watch with a
+    /// gap: inventory has no verdict that would otherwise name the change.
     fn apply_prearm_object_changes(
         &mut self,
         checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
@@ -137,40 +136,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Some((prearm, watches)) = self.prearm_watch.pins_and_watches() else {
             return Vec::new();
         };
-        let mut newly = Vec::new();
-        let mut gap_reasons = Vec::new();
-        for (id, check) in checks {
-            if *check != IdentityRecheck::Changed {
-                continue;
-            }
-            let id = *id;
-            let bracket = prearm.pins.change_bracket(id);
-            if let Some(watch) = watches.get_mut(id) {
-                let was_ended = watch.is_ended();
-                match bracket {
-                    Some(bracket) if unknown_stop => {
-                        watch.note_object_changed_unknown_stop(bracket)
-                    }
-                    Some(bracket) => watch.note_object_changed(bracket),
-                    // Detected but the clock never yielded the bounds: the
-                    // end is still disclosed, only its instants are not.
-                    // Under an unknown stop the terminal detection ran in
-                    // the blind tail: disclose the end, never a bound past it.
-                    None => watch.end(
-                        crate::render::PrearmWatchEnd::ObjectChanged,
-                        if unknown_stop {
-                            None
-                        } else {
-                            crate::attach::monotonic_ns()
-                        },
-                    ),
-                }
-                if !was_ended {
-                    newly.push(id);
-                    gap_reasons.push(Self::changed_prearm_gap_reason(&prearm.pins, id));
-                }
-            }
-        }
+        let newly =
+            watches.end_changed_watches(checks, unknown_stop, |id| prearm.pins.change_bracket(id));
+        let gap_reasons: Vec<String> = newly
+            .iter()
+            .map(|id| Self::changed_prearm_gap_reason(&prearm.pins, *id))
+            .collect();
         for reason in gap_reasons {
             self.note_scope_gap(
                 crate::discovery::inventory_attach_set::CHANGED_SUBJECT.to_string(),

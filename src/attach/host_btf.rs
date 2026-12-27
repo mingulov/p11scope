@@ -27,6 +27,7 @@
 //! local cells with injected loaders and never touch the production cell.
 
 pub(crate) mod decode;
+pub(in crate::attach) mod proto;
 
 #[cfg(test)]
 use std::error::Error as _;

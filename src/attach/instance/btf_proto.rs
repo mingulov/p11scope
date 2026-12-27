@@ -3,9 +3,8 @@
 //! split-from: src/attach/instance.rs
 
 use super::*;
-use crate::attach::host_btf::decode::{
-    BTF_KIND_FUNC_PROTO, BTF_KIND_INT, BTF_KIND_PTR, Types, kind, word,
-};
+use crate::attach::host_btf::decode::{BTF_KIND_FUNC_PROTO, Types, kind, word};
+use crate::attach::host_btf::proto::{IntShape, Value, proto_is_exact, proto_matches};
 use crate::bpf_maps::map_key;
 use scopekit_identity::file::map_files::OwnPage;
 
@@ -43,43 +42,34 @@ pub(super) fn validate_copy_vma_proto(
 }
 
 pub(in crate::attach) fn exec_release_proto_is_exact(raw: &[u8]) -> bool {
-    let checked = || -> Option<bool> {
-        let types = Types::parse(raw)?;
-        let proto = types.function_proto(b"exec_mm_release")?;
-        if word(proto, 4)? != (BTF_KIND_FUNC_PROTO << 24 | 2) || word(proto, 8)? != 0 {
-            return Some(false);
-        }
-        Some(
-            types.is_struct_pointer(word(proto, 16)?, b"task_struct")
-                && types.is_struct_pointer(word(proto, 24)?, b"mm_struct"),
-        )
-    };
-    checked().unwrap_or(false)
+    proto_is_exact(
+        raw,
+        b"exec_mm_release",
+        Value::Void,
+        &[
+            Value::StructPointer("task_struct"),
+            Value::StructPointer("mm_struct"),
+        ],
+    )
 }
 
 /// Whether the host BTF carries exactly one `exec_mmap` with the exact
 /// int(linux_binprm *) prototype the 7.3+ hook needs: one argument, so the
 /// fexit return slot is ctx[1], and an integer return, so zero means the new
-/// mm installed. Mirrors [`exec_release_proto_is_exact`].
+/// mm installed.
 pub(super) fn exec_mmap_proto_is_exact(raw: &[u8]) -> bool {
-    let checked = || -> Option<bool> {
-        let types = Types::parse(raw)?;
-        let proto = types.function_proto(b"exec_mmap")?;
-        if word(proto, 4)? != (BTF_KIND_FUNC_PROTO << 24 | 1) {
-            return Some(false);
-        }
-        let ret = types.resolve(word(proto, 8)?)?;
-        if kind(ret)? != BTF_KIND_INT {
-            return Some(false);
-        }
-        // exec_mmap returns int: a 4-byte signed INT, so the hook's
-        // (int)ctx[1] success check reads the whole return and nothing else.
-        if word(ret, 8)? != 4 || word(ret, 12)? != 0x0100_0020 {
-            return Some(false);
-        }
-        Some(types.is_struct_pointer(word(proto, 16)?, b"linux_binprm"))
+    // exec_mmap returns int: a 4-byte signed INT, so the hook's (int)ctx[1]
+    // success check reads the whole return and nothing else.
+    let int = IntShape {
+        bytes: 4,
+        data: 0x0100_0020,
     };
-    checked().unwrap_or(false)
+    proto_is_exact(
+        raw,
+        b"exec_mmap",
+        Value::Int(int),
+        &[Value::StructPointer("linux_binprm")],
+    )
 }
 
 /// Which exact `copy_vma` prototype the host BTF carries, if any: the
@@ -91,90 +81,47 @@ pub(super) fn exec_mmap_proto_is_exact(raw: &[u8]) -> bool {
 /// offsets as 8-byte unsigned (`pgoff_t`), `need_rmap_locks` as `bool *`
 /// and `keep_source` as `bool`.
 pub(super) fn copy_vma_proto_kind(raw: &[u8]) -> Option<CopyVmaTarget> {
-    let checked = || -> Option<Option<CopyVmaTarget>> {
-        let types = Types::parse(raw)?;
-        // An 8-byte unsigned offset (`pgoff_t`): INT, no encoding, 64 bits.
-        let ulong = |id: u32| -> Option<bool> {
-            let node = types.resolve(id)?;
-            Some(
-                kind(node)? == BTF_KIND_INT
-                    && word(node, 8)? == 8
-                    && word(node, 12)? == 0x0000_0040,
-            )
-        };
-        // A kernel `bool` (through the `bool` typedef or spelled `_Bool`
-        // directly): 1-byte BOOL-encoded INT, never a plain char.
-        let boolean = |id: u32| -> Option<bool> {
-            let node = types.resolve(id)?;
-            Some(
-                kind(node)? == BTF_KIND_INT
-                    && word(node, 8)? == 1
-                    && word(node, 12)? == 0x0400_0008,
-            )
-        };
-        let vma_double_pointee = |id: u32| -> Option<bool> {
-            let outer = types.resolve(id)?;
-            if kind(outer)? != BTF_KIND_PTR {
-                return Some(false);
-            }
-            Some(types.is_struct_pointer(word(outer, 8)?, b"vm_area_struct"))
-        };
-        let bool_pointee = |id: u32| -> Option<bool> {
-            let pointer = types.resolve(id)?;
-            if kind(pointer)? != BTF_KIND_PTR {
-                return Some(false);
-            }
-            boolean(word(pointer, 8)?)
-        };
-        let proto = types.function_proto(b"copy_vma")?;
-        let arity = word(proto, 4)?;
-        let count = (arity & 65535) as usize;
-        if kind(proto)? != BTF_KIND_FUNC_PROTO || !matches!(count, 5..=7) {
-            return Some(None);
-        }
-        if !types.is_struct_pointer(word(proto, 8)?, b"vm_area_struct") {
-            return Some(None);
-        }
-        let arg = |index: usize| -> Option<u32> { word(proto, 16 + index.checked_mul(8)?) };
-        if !vma_double_pointee(arg(0)?)? {
-            return Some(None);
-        }
-        // (addr, len, pgoff) are always next; the 7-argument shape adds
-        // anon_pgoff, then need_rmap_locks, then the by-value keep_source
-        // on the extended shapes only.
-        let mut next = 1;
-        for _ in 0..3 {
-            if !ulong(arg(next)?)? {
-                return Some(None);
-            }
-            next += 1;
-        }
-        if count == 7 {
-            if !ulong(arg(next)?)? {
-                return Some(None);
-            }
-            next += 1;
-        }
-        if !bool_pointee(arg(next)?)? {
-            return Some(None);
-        }
-        next += 1;
-        if count >= 6 {
-            if !boolean(arg(next)?)? {
-                return Some(None);
-            }
-            next += 1;
-        }
-        if next != count {
-            return Some(None);
-        }
-        Some(if count == 5 {
-            Some(CopyVmaTarget::Legacy)
-        } else {
-            Some(CopyVmaTarget::FuncRet)
-        })
+    let types = Types::parse(raw)?;
+    let proto = types.function_proto(b"copy_vma")?;
+    let count = (word(proto, 4)? & 65535) as usize;
+    if kind(proto)? != BTF_KIND_FUNC_PROTO || !matches!(count, 5..=7) {
+        return None;
+    }
+    let args = copy_vma_args(count);
+    let ret = Value::StructPointer("vm_area_struct");
+    proto_matches(&types, proto, ret, &args).then_some(if count == 5 {
+        CopyVmaTarget::Legacy
+    } else {
+        CopyVmaTarget::FuncRet
+    })
+}
+
+/// The arguments of the `copy_vma` shape that has `count` (5 to 7) of them.
+fn copy_vma_args(count: usize) -> Vec<Value> {
+    // An 8-byte unsigned offset (`pgoff_t`): INT, no encoding, 64 bits.
+    let ulong = Value::Int(IntShape {
+        bytes: 8,
+        data: 0x0000_0040,
+    });
+    // A kernel `bool` (through the `bool` typedef or spelled `_Bool`
+    // directly): 1-byte BOOL-encoded INT, never a plain char.
+    let boolean = IntShape {
+        bytes: 1,
+        data: 0x0400_0008,
     };
-    checked().unwrap_or(None)
+    // (vmap, addr, len, pgoff) first; the 7-argument shape adds anon_pgoff,
+    // then need_rmap_locks, then the by-value keep_source on the extended
+    // shapes only.
+    let mut args = vec![Value::StructDoublePointer("vm_area_struct")];
+    args.extend([ulong; 3]);
+    if count == 7 {
+        args.push(ulong);
+    }
+    args.push(Value::IntPointer(boolean));
+    if count >= 6 {
+        args.push(Value::Int(boolean));
+    }
+    args
 }
 
 /// The calibration protocol: arm `INSTANCE_CALIB` with this thread, map one

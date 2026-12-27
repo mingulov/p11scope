@@ -3,7 +3,7 @@
 //! split-from: src/attach/prearm_witness.rs
 
 use super::*;
-use crate::attach::host_btf::decode::{BTF_KIND_FUNC_PROTO, BTF_KIND_INT, Types, kind, word};
+use crate::attach::host_btf::proto::{Value, proto_is_exact};
 
 /// Departure family resolved from kernel BTF.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,98 +14,31 @@ pub(crate) enum DepartFamily {
     Single,
 }
 
-/// Raw BTF prototype checker following the `instance.rs` precedent: exact
-/// FUNC name (exactly one), arity, return void/int, and for pointer params
-/// the pointee struct name; scalar params must be integers (typedefs
-/// resolved, so `bool` passes as Int).
-pub(super) fn btf_proto_is_exact(raw: &[u8], func: &[u8], ret_int: bool, params: &[Param]) -> bool {
-    let checked = || -> Option<bool> {
-        let types = Types::parse(raw)?;
-        let proto = types.function_proto(func)?;
-        if kind(proto)? != BTF_KIND_FUNC_PROTO {
-            return Some(false);
-        }
-        let vlen = (word(proto, 4)? & 65535) as usize;
-        if vlen != params.len() {
-            return Some(false);
-        }
-        let ret_id = word(proto, 8)?;
-        if ret_int {
-            let ret = types.resolve(ret_id)?;
-            if kind(ret)? != BTF_KIND_INT {
-                return Some(false);
-            }
-        } else if ret_id != 0 {
-            return Some(false);
-        }
-        for (index, want) in params.iter().enumerate() {
-            let param_id = word(proto, 16 + index * 8)?;
-            match want {
-                Param::Int => {
-                    if kind(types.resolve(param_id)?)? != BTF_KIND_INT {
-                        return Some(false);
-                    }
-                }
-                Param::Ptr(struct_name) => {
-                    if !types.is_struct_pointer(param_id, struct_name.as_bytes()) {
-                        return Some(false);
-                    }
-                }
-            }
-        }
-        Some(true)
-    };
-    checked().unwrap_or(false)
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Param {
-    Int,
-    Ptr(&'static str),
-}
+const TASK: Value = Value::StructPointer("task_struct");
+const MM: Value = Value::StructPointer("mm_struct");
+// The witness hooks read only pointers, so no integer's width matters here.
+const INT: Value = Value::AnyInt;
 
 pub(super) fn exit_mm_proto_is_exact(raw: &[u8]) -> bool {
-    btf_proto_is_exact(
-        raw,
-        b"exit_mm_release",
-        false,
-        &[Param::Ptr("task_struct"), Param::Ptr("mm_struct")],
-    )
+    proto_is_exact(raw, b"exit_mm_release", Value::Void, &[TASK, MM])
 }
 
 pub(super) fn mm_exit_exec_proto_is_exact(raw: &[u8]) -> bool {
-    btf_proto_is_exact(
-        raw,
-        b"mm_exit_exec_release",
-        false,
-        &[Param::Ptr("task_struct"), Param::Ptr("mm_struct")],
-    )
+    proto_is_exact(raw, b"mm_exit_exec_release", Value::Void, &[TASK, MM])
 }
 
 pub(super) fn unmap_proto_is_exact(raw: &[u8]) -> bool {
-    btf_proto_is_exact(
-        raw,
-        b"uprobe_munmap",
-        false,
-        &[Param::Ptr("vm_area_struct"), Param::Int, Param::Int],
-    )
+    let vma = Value::StructPointer("vm_area_struct");
+    proto_is_exact(raw, b"uprobe_munmap", Value::Void, &[vma, INT, INT])
 }
 
 pub(super) fn exit_mmap_proto_is_exact(raw: &[u8]) -> bool {
-    btf_proto_is_exact(raw, b"exit_mmap", false, &[Param::Ptr("mm_struct")])
+    proto_is_exact(raw, b"exit_mmap", Value::Void, &[MM])
 }
 
 pub(super) fn migrate_proto_is_exact(raw: &[u8]) -> bool {
-    btf_proto_is_exact(
-        raw,
-        b"cgroup_migrate",
-        true,
-        &[
-            Param::Ptr("task_struct"),
-            Param::Int,
-            Param::Ptr("cgroup_mgctx"),
-        ],
-    )
+    let context = Value::StructPointer("cgroup_mgctx");
+    proto_is_exact(raw, b"cgroup_migrate", INT, &[TASK, INT, context])
 }
 
 /// Resolve the departure family from raw host BTF: exactly one of the

@@ -102,7 +102,7 @@ fn profile(mode: &[&str]) {
     ));
     let _ = target.child.kill();
     let json = check(&output, &report, 0);
-    assert!(!json["functions"].as_array().unwrap().is_empty(), "{json}");
+    assert_ne!(json["evidence"]["slots"], 0, "nothing was planned: {json}");
 }
 
 #[test]

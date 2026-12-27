@@ -414,7 +414,6 @@ _AUDIT_CURATOR_PINS = {
 # the journal suite; journal-only keys derive there, skipped
 # here. Drift fails loudly on both sides.
 _AUDIT_MAIN_ONLY = frozenset({
-    "_RINv_20p11scope_ebpf_common14object_capture25classify_derive_mechanismNt_13p11scope_ebpf9BpfReaderEB1n_",
     "_RINv_13p11scope_ebpf18decode_params_implKb0_EB2_",
     "_RINv_13p11scope_ebpf18decode_params_implKb1_EB2_",
     "_RNv_13p11scope_ebpf20capture_async_target",

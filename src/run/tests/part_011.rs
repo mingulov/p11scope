@@ -572,7 +572,8 @@ fn successful_preflight_passes_the_coordinator_through() {
 #[test]
 fn member_stop_start_refusal_files_the_named_gap_without_counts() {
     let mut engine = crate::discovery::engine::Engine::empty_for_test();
-    let out = start_run_member_stops_with(&mut engine, || {
+    let auto = crate::cli::PausePolicy::Auto;
+    let out = start_run_member_stops_with(&mut engine, auto, || {
         Err(anyhow::anyhow!("loading the member-stop object failed"))
     });
     assert!(out.is_none());
@@ -585,9 +586,36 @@ fn member_stop_start_refusal_files_the_named_gap_without_counts() {
     );
     // Repeat filings dedupe to the one row.
     let out =
-        start_run_member_stops_with(&mut engine, || Err(anyhow::anyhow!("still unavailable")));
+        start_run_member_stops_with(&mut engine, auto, || Err(anyhow::anyhow!("still unavailable")));
     assert!(out.is_none());
     assert_eq!(engine.object_skips_for_test().len(), 1);
+}
+
+/// `--pause never` stops nobody: the member-stop hooks never start and
+/// no unavailable gap files (the option is the reason, not a failure).
+/// `auto` and `always` start them.
+#[test]
+fn only_pause_never_skips_the_member_stop_start() {
+    use crate::cli::PausePolicy;
+    for (policy, starts) in [
+        (PausePolicy::Never, false),
+        (PausePolicy::Auto, true),
+        (PausePolicy::Always, true),
+    ] {
+        let mut engine = crate::discovery::engine::Engine::empty_for_test();
+        let started = std::cell::Cell::new(false);
+        let out = start_run_member_stops_with(&mut engine, policy, || {
+            started.set(true);
+            Err(anyhow::anyhow!("scripted refusal"))
+        });
+        assert!(out.is_none());
+        assert_eq!(started.get(), starts, "{policy:?}");
+        assert_eq!(
+            engine.object_skips_for_test().len(),
+            usize::from(starts),
+            "{policy:?}"
+        );
+    }
 }
 
 /// Module-only never starts the run-tree member-stop hooks: the start
@@ -598,7 +626,7 @@ fn module_only_member_stop_start_never_runs() {
     let mut engine = crate::discovery::engine::Engine::empty_for_test();
     engine.set_module_only_for_test(vec![std::path::PathBuf::from("/opt/p.so")]);
     let started = std::cell::Cell::new(false);
-    let out = start_run_member_stops_with(&mut engine, || {
+    let out = start_run_member_stops_with(&mut engine, crate::cli::PausePolicy::Auto, || {
         started.set(true);
         Err(anyhow::anyhow!("must never run in module-only mode"))
     });

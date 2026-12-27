@@ -346,16 +346,13 @@ pub(in crate::run) fn run_owned_inner_with_host(
     // a short-lived member's provider attaches before its first call.
     // Started before the barrier release, so no member predates it. A
     // load refusal keeps the run (learning still covers later mappers).
-    // Independent of the pause policy: `--pause never` leaves the owned
-    // child unpaused, but descendants still stop at first map — without
-    // this a never-pause tree reaches its provider calls before the
-    // probes attach.
+    // `--pause never` starts none of it.
     if let Some(group) = owned.run_cgroup.as_ref()
         && let Scope::Cgroup { dir, .. } = &scope
         && !stop.interrupted()
     {
         let tree = crate::attach::member_stop::RunTree::of(group);
-        owned.member_stops = start_run_member_stops(&mut engine, dir, tree, pid);
+        owned.member_stops = start_run_member_stops(&mut engine, args.pause, dir, tree, pid);
     }
 
     let release = owned

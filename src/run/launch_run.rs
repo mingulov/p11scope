@@ -591,17 +591,19 @@ pub(super) fn settle_pause_preflight(
     }
 }
 
-/// Starts the run-tree first-map stop hooks on the run's cgroup scope.
+/// Starts the run-tree first-map stop hooks on the run's cgroup scope,
+/// unless the run must stop nobody (`--pause never`, module-only).
 /// A load refusal keeps the run (learning still covers later mappers)
 /// and files the named backstop-unavailable gap: descendants ran
 /// without first-map protection, with no call count claimed.
 pub(super) fn start_run_member_stops(
     engine: &mut Engine,
+    policy: cli::PausePolicy,
     dir: &File,
     tree: crate::attach::member_stop::RunTree,
     owned_tgid: u32,
 ) -> Option<crate::attach::member_stop::MemberStopHooks> {
-    start_run_member_stops_with(engine, || {
+    start_run_member_stops_with(engine, policy, || {
         crate::attach::member_stop::MemberStopHooks::start(
             dir,
             tree,
@@ -613,12 +615,13 @@ pub(super) fn start_run_member_stops(
 
 pub(super) fn start_run_member_stops_with(
     engine: &mut Engine,
+    policy: cli::PausePolicy,
     start: impl FnOnce() -> anyhow::Result<crate::attach::member_stop::MemberStopHooks>,
 ) -> Option<crate::attach::member_stop::MemberStopHooks> {
-    if engine.module_only_active() {
-        // Module-only starts no member-stop hooks: descendants are never
-        // stopped, scanned or staged for learning. No unavailable gap
-        // files — the mode, not a load failure, is the reason.
+    if policy == cli::PausePolicy::Never || engine.module_only_active() {
+        // No member-stop hooks: descendants are never stopped, scanned or
+        // staged for learning. No unavailable gap files: the option or the
+        // mode is the reason, not a load failure.
         return None;
     }
     match start() {

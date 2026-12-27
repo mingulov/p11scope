@@ -26,12 +26,69 @@ impl Engine {
         DiscoveryRecordOutcome::applied(false, false)
     }
 
+    /// Pins the observed modules that no retained module of the view already
+    /// stands for, and adds the pins to `candidate_pins`. A failure ends the
+    /// transaction, so the rows gathered so far are filed here.
+    fn pin_new_modules(
+        &mut self,
+        position: usize,
+        retained: &[ScannedModule],
+        observed: &[ScannedModule],
+        skipped: &mut Vec<Skipped>,
+        candidate_pins: &mut PinnedObjects,
+    ) -> Result<(), LoaderStepError> {
+        let new_modules: Vec<ScannedModule> = observed
+            .iter()
+            .filter(|module| is_newly_observed_module(retained, module))
+            .cloned()
+            .collect();
+        #[cfg(test)]
+        if let Some(pid) = self
+            .loader
+            .kill_pid_between_revalidate_and_repin_for_test
+            .take()
+        {
+            Self::reap_pid_for_test_hook(pid);
+        }
+        let pin_start = crate::attach::monotonic_ns();
+        let pinned = pin_scanned_view_objects_with_table(
+            &self.view_table.views()[position],
+            &new_modules,
+            &mut self.budget,
+            None,
+            self.handles.filer(),
+            DeferredReason::Live,
+        );
+        self.stage_timings.span(
+            crate::timing::StageKind::Pin,
+            "pin_new_modules",
+            pin_start,
+            crate::attach::monotonic_ns(),
+        );
+        let (new_pins, pin_skips) = match pinned {
+            Ok(value) => value,
+            Err(error) => {
+                for skip in skipped.drain(..) {
+                    self.mark_partial(&skip.subject, &skip.reason);
+                }
+                return Err(classify_loader_step_error(
+                    LoaderStep::Pin,
+                    LoaderHelper::PinRevalidate,
+                    error,
+                ));
+            }
+        };
+        skipped.extend(pin_skips);
+        skipped.extend(candidate_pins.absorb(new_pins));
+        Ok(())
+    }
+
     /// Loader transaction choke (fix2): every fallible step routes through
     /// [`classify_loader_step_error`]. Per-process failures return
     /// `Err(LoaderStepError::PerProcess)` for the caller to file as that
     /// path's counted gap; only observer-wide/internal failures return
-    /// `Err(LoaderStepError::Fatal)`. There is deliberately no `?` in this
-    /// body (pinned by `loader_transaction_has_no_bare_propagate`).
+    /// `Err(LoaderStepError::Fatal)`. A `?` in this body may only pass on an
+    /// error that a step has already classified.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::discovery::engine) fn process_validated_loader_scan(
         &mut self,
@@ -470,52 +527,13 @@ impl Engine {
                 .filter(|module| module.scanned.view == view_id)
                 .map(|module| module.scanned.clone())
                 .collect();
-            let new_modules: Vec<ScannedModule> = found
-                .iter()
-                .filter(|module| is_newly_observed_module(&retained, module))
-                .cloned()
-                .collect();
-            #[cfg(test)]
-            if let Some(pid) = self
-                .loader
-                .kill_pid_between_revalidate_and_repin_for_test
-                .take()
-            {
-                Self::reap_pid_for_test_hook(pid);
-            }
-            let pin_start = crate::attach::monotonic_ns();
-            let pinned = pin_scanned_view_objects_with_table(
-                &self.view_table.views()[position],
-                &new_modules,
-                &mut self.budget,
-                None,
-                self.handles.filer(),
-                DeferredReason::Live,
-            );
-            self.stage_timings.span(
-                crate::timing::StageKind::Pin,
-                "pin_new_modules",
-                pin_start,
-                crate::attach::monotonic_ns(),
-            );
-            let (new_pins, pin_skips) = match pinned {
-                Ok(value) => value,
-                Err(error) => {
-                    // The absorbed rows still file first (kept evidence):
-                    // the re-pin failure ends the transaction, so no later
-                    // step files them.
-                    for skip in skipped {
-                        self.mark_partial(&skip.subject, &skip.reason);
-                    }
-                    return Err(classify_loader_step_error(
-                        LoaderStep::Pin,
-                        LoaderHelper::PinRevalidate,
-                        error,
-                    ));
-                }
-            };
-            skipped.extend(pin_skips);
-            skipped.extend(candidate_pins.absorb(new_pins));
+            self.pin_new_modules(
+                position,
+                &retained,
+                &found,
+                &mut skipped,
+                &mut candidate_pins,
+            )?;
             let mut raw_modules: Vec<_> = self
                 .publish
                 .modules()
@@ -591,52 +609,13 @@ impl Engine {
                         && scanned_module_objects_unchanged(self.publish.pinned(), module)
                 });
             let mut candidate_pins = self.publish.pinned().clone();
-            let new_modules: Vec<ScannedModule> = kept_found
-                .iter()
-                .filter(|module| is_newly_observed_module(&retained, module))
-                .cloned()
-                .collect();
-            #[cfg(test)]
-            if let Some(pid) = self
-                .loader
-                .kill_pid_between_revalidate_and_repin_for_test
-                .take()
-            {
-                Self::reap_pid_for_test_hook(pid);
-            }
-            let pin_start = crate::attach::monotonic_ns();
-            let pinned = pin_scanned_view_objects_with_table(
-                &self.view_table.views()[position],
-                &new_modules,
-                &mut self.budget,
-                None,
-                self.handles.filer(),
-                DeferredReason::Live,
-            );
-            self.stage_timings.span(
-                crate::timing::StageKind::Pin,
-                "pin_new_modules",
-                pin_start,
-                crate::attach::monotonic_ns(),
-            );
-            let (new_pins, pin_skips) = match pinned {
-                Ok(value) => value,
-                Err(error) => {
-                    // The absorbed rows still file first (kept evidence):
-                    // the re-pin failure ends the transaction, so no later
-                    // step files them.
-                    for skip in skipped {
-                        self.mark_partial(&skip.subject, &skip.reason);
-                    }
-                    return Err(classify_loader_step_error(
-                        LoaderStep::Pin,
-                        LoaderHelper::PinRevalidate,
-                        error,
-                    ));
-                }
-            };
-            skipped.extend(pin_skips);
-            skipped.extend(candidate_pins.absorb(new_pins));
+            self.pin_new_modules(
+                position,
+                &retained,
+                &kept_found,
+                &mut skipped,
+                &mut candidate_pins,
+            )?;
             let mut raw_modules: Vec<_> = self
                 .publish
                 .modules()

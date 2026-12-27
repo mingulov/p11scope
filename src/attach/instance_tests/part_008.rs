@@ -31,7 +31,11 @@ impl OverlayMount {
 
 impl Drop for OverlayMount {
     fn drop(&mut self) {
+        // Detach, do not ask: the kernel lets go of the probes and their
+        // files a moment after they are closed, so a plain umount at the end
+        // of the test is refused as busy and the mount stays behind.
         let _ = Command::new("umount")
+            .arg("--lazy")
             .arg(self.directory.path().join("merged"))
             .status();
     }

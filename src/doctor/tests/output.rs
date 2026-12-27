@@ -824,17 +824,6 @@ fn build_limit_rows_read_na_and_stay_exempt_in_extra_strict() {
             JOURNAL_PAIR_ROW,
             Status::NotApplicable("not in this build".into()),
         ),
-        // The legacy warning shapes stay exempt too.
-        ("loader timing (dlopen)", Status::Warn("unproven".into())),
-        ("run initial-set capture", Status::Warn("none".into())),
-        (
-            "object-attribute capture",
-            Status::Warn(OBJECT_CAPTURE_P0.into()),
-        ),
-        (
-            JOURNAL_PAIR_ROW,
-            Status::Warn(JOURNAL_UNAVAILABLE_IN_BUILD.into()),
-        ),
     ] {
         let check = Check {
             name: name.into(),

@@ -34,10 +34,9 @@ use crate::caps::{
     CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT, CONTAINER_FLAGS, with_admin_cover,
 };
 use bpf_checks::{
-    INVENTORY_PREFLIGHT_ROW, JOURNAL_PAIR_ROW, JOURNAL_UNAVAILABLE_IN_BUILD,
-    UPROBE_ATTACH_SELF_ROW, UPROBE_MULTI_ROW, attach_preflight_checks, bpf_checks,
-    capture_loads_assessed, journal_pair_check, loader_facts, premulti_bpf_checks,
-    premulti_preflight_checks,
+    INVENTORY_PREFLIGHT_ROW, JOURNAL_PAIR_ROW, UPROBE_ATTACH_SELF_ROW, UPROBE_MULTI_ROW,
+    attach_preflight_checks, bpf_checks, capture_loads_assessed, journal_pair_check, loader_facts,
+    premulti_bpf_checks, premulti_preflight_checks,
 };
 #[cfg(test)]
 use bpf_checks::{
@@ -45,8 +44,8 @@ use bpf_checks::{
 };
 use capability_checks::{
     BUILD_LIMIT_NOT_IN_BUILD, EFFECTIVE_CAPS_ROW, FILE_LEARNING_NEEDS_ADMIN, FILE_LEARNING_ROW,
-    MINIMAL_SETCAP_ROW, OBJECT_CAPTURE_P0, capabilities_check, file_learning_check,
-    object_capture_check, process_access_check, setcap_check,
+    MINIMAL_SETCAP_ROW, capabilities_check, file_learning_check, object_capture_check,
+    process_access_check, setcap_check,
 };
 #[cfg(test)]
 use capability_checks::{

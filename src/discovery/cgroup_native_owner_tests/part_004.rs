@@ -367,10 +367,7 @@ fn cgroup_native_owner_handleless_pass_keeps_standing_deferral_disclosure() {
     // Coordinated replacement: without an acquisition handle, the
     // coordinator emits the precise unavailable disclosure the H6
     // consumer now recognizes under its controlled proof, with its
-    // exact reason and caller-less shape, recorded every pass. The
-    // superseded deferral subject never emits from current code (old
-    // reports keep their own recognition). RED while the producer
-    // still emits the superseded subject.
+    // exact reason and caller-less shape, recorded every pass.
     const OLD_SUBJECT: &str = "native owner activation unavailable";
     const OLD_REASON: &str =
         "no image acquisition handle is installed; scan-pinned fallback retained";
@@ -406,14 +403,6 @@ fn cgroup_native_owner_handleless_pass_keeps_standing_deferral_disclosure() {
         scene.coordinator.registry().gap_repeats()[index],
         repeats_before + 2,
         "the disclosure carries matching publication records"
-    );
-    assert!(
-        gaps.iter()
-            .all(|gap| gap.subject != "scoped native owner admission deferred"),
-        "the superseded deferral subject never emits from current code: {:?}",
-        gaps.iter()
-            .map(|gap| gap.subject.clone())
-            .collect::<Vec<_>>()
     );
 }
 

@@ -29,8 +29,8 @@
 //!
 //! Explicit off omits the field: consumers wrap this value as
 //! `Option<CallerMetadata>` with `skip_serializing_if`, so mode `none`
-//! emits no `callers[].metadata` key. Omission in an older document means
-//! not recorded. The per-capture mode declaration itself is owned by the
+//! emits no `callers[].metadata` key.
+//! The per-capture mode declaration itself is owned by the
 //! CLI/coordinator integration and is not constructed here.
 //!
 //! Every sample carries [`MetadataValidity::EndpointSampleOnly`]: equal

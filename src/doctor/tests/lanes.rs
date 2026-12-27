@@ -865,9 +865,7 @@ fn extra_strict_passes_all_ok_and_not_applicable() {
     assert!(extra_strict_violations(&checks).is_empty());
 }
 // T2 extra-strict (RED): the render names every violating row.
-// HIGH-5: `loader timing (dlopen): unproven` used to be the sample warn
-// here; it is a by-design limit of this build now listed as not counted,
-// so a genuine host warning stands in for it.
+// HIGH-5: a by-design limit of this build is listed as not counted.
 #[test]
 fn extra_strict_render_names_violating_rows() {
     let checks = vec![
@@ -881,7 +879,7 @@ fn extra_strict_render_names_violating_rows() {
         },
         Check {
             name: "loader timing (dlopen)".into(),
-            status: Status::Warn("unproven".into()),
+            status: Status::NotApplicable("not in this build".into()),
         },
     ];
     let out = render_extra_strict(&checks);

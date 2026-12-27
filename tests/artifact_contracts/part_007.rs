@@ -334,7 +334,7 @@ mkdir "$root/copy"
 : > "$root/copy/dep.so"
 : > "$root/escape.so"
 manifest() {
-    printf '{"schema":"p11scope-manifest/5","module_path":"%s","objects":[{"id":0,"path":"%s"},{"id":1,"path":"%s"}]}\n' \
+    printf '{"schema":"p11scope-manifest/5","module_path":"%s","objects":[{"id":0,"path":"%s"},{"id":1,"path":"%s"}],"provenance_objects":[]}\n' \
         "$root/copy/provider.so" "$root/copy/provider.so" "$1" > "$root/in.json"
 }
 manifest "$root/copy/dep.so"

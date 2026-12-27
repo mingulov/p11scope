@@ -36,8 +36,10 @@ describing an old CI run as an exact-new-commit result.
 - Report schema identifiers are versioned separately from the product. They
   are opaque, exact dispatch keys: the apparent major/minor spelling grants
   no compatibility, and a consumer dispatches on the exact string. A release
-  never renames a schema in place; an incompatible change ships under a new
-  identifier with its schema document beside it.
+  never renames a schema in place.
+- A change of a report format raises its version (a new identifier, or the
+  `version` number of the section), and changes the one schema document of
+  that report. No reader, field, test or document is kept for the old form.
 - The current identifiers are `p11scope/observed-profile/v3` and
   `p11scope/observed-profile/v3-metrics` (profile lanes),
   `p11scope-manifest/5` (optional discovery input),

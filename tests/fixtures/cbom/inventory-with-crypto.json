@@ -48,7 +48,10 @@
     "callers": {
       "limit": 4096,
       "occupied": 2,
-      "refused": 0
+      "refused": 0,
+      "late_refused": 0,
+      "retired": 0,
+      "retired_with_calls": 0
     },
     "modules": {
       "limit": 4096,
@@ -58,7 +61,9 @@
     "edges": {
       "limit": 32768,
       "occupied": 2,
-      "refused": 0
+      "refused": 0,
+      "folded": 0,
+      "folded_entries": 0
     },
     "endpoints": {
       "limit": 1048576,
@@ -140,6 +145,17 @@
         "provenance_functions": 0,
         "provenance_returns": 0
       }
+    },
+    "departed_use": {
+      "identities_dropped": 0,
+      "mech_overflow": 0
+    },
+    "native_departed": {
+      "exec_prune_overflow": 0,
+      "pair_dropped_base": 0,
+      "pair_dropped_rows": 0,
+      "pair_fold_memory_overflow": 0,
+      "pair_prune_overflow": 0
     }
   },
   "callers": [
@@ -236,7 +252,8 @@
         "last_error_rv": null,
         "status": "unknown",
         "detail": "semantic lane unavailable"
-      }
+      },
+      "departed_use": null
     },
     {
       "id": "m1",
@@ -271,7 +288,8 @@
         "last_error_rv": null,
         "status": "unknown",
         "detail": "semantic lane unavailable"
-      }
+      },
+      "departed_use": null
     }
   ],
   "edges": [
@@ -301,7 +319,9 @@
           "first_ns": null,
           "lossy": false,
           "reason": null,
-          "detail": null
+          "detail": null,
+          "uncounted_before_ns": null,
+          "maybe_uncounted_before_ns": null
         }
       },
       "semantics": "observed",
@@ -464,7 +484,9 @@
           "first_ns": null,
           "lossy": false,
           "reason": null,
-          "detail": null
+          "detail": null,
+          "uncounted_before_ns": null,
+          "maybe_uncounted_before_ns": null
         }
       },
       "semantics": "observed",

@@ -117,8 +117,7 @@ impl ActivationDelay {
 /// committed without an active image-acquisition handle, with no
 /// caller, module, pid, or budget. The installed consumer
 /// recognizes exactly this subject and reason under its controlled
-/// scope/event proof; the superseded deferral subject remains
-/// recognized for old reports only and never emits here.
+/// scope/event proof.
 pub(super) const NATIVE_OWNER_UNAVAILABLE_SUBJECT: &str = "native owner activation unavailable";
 
 pub(super) const NATIVE_OWNER_UNAVAILABLE_REASON: &str =

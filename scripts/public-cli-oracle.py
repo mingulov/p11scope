@@ -375,9 +375,6 @@ def terminal(evidence, *, profile):
                 "invalid verdict loader authority: " + group)
     for key in VERDICT["LOADER_DISCOVERY_COUNTERS"]:
         require(integer(loader.get(key)), "invalid verdict loader counter: " + key)
-    for key in VERDICT["LOADER_DISCOVERY_OPTIONAL_COUNTERS"]:
-        if key in loader:
-            require(integer(loader.get(key)), "invalid verdict loader counter: " + key)
     require(loader["benign_hits"] <= loader["hits"],
             "loader_discovery benign_hits above hits")
     VERDICT["exact_stop_quiescence"](evidence)

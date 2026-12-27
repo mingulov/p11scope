@@ -248,7 +248,7 @@ Every line carries the same envelope plus its `kind`-specific `event`:
     Records and the snapshot do carry `entries.last_seen_ns` (the
     edge's last observed rise, exactly as serialized) — the trailing
     window over it is display-only, never the recorded signal.
-  - Since v0.3.0 (C7), a count change that is not a class change emits
+  - A count change that is not a class change emits
     at most once per edge per 10 s, with the latest count: an edge whose
     exact count drifted past its last carried count becomes due again
     once 10 s passed since that record. Every record carries the latest
@@ -382,9 +382,7 @@ The context belongs to the same immutable revision as its record, including
 old/new caller retirement. It names a retained observation without depending
 on an earlier dictionary record. Production does not replay full caller/module
 dictionaries. A retained old edge cannot describe a later exit whose turnover
-was evicted. Contextless earlier v1 records require their matching snapshot
-for names; updated consumers must show unavailable rather than guessing, and
-older additive consumers may ignore the new context.
+was evicted.
 
 A suffix with missing `started`/`ended`, evictions, a partial final line or
 nonzero `edges_unretained` does not prove complete history or final state.

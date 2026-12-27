@@ -149,7 +149,7 @@ pub(in crate::inventory) fn module_json(
             } else {
                 crate::inspect_system::SCAN_ONLY_NOTE
             },
-            // Additive (v1): admission-state changes after the first
+            // Admission-state changes after the first
             // verdict, in order; `[]` while the first verdict stands.
             "history": record.admission_history.iter().map(|change| serde_json::json!({
                 "from": change.from.label(),
@@ -192,7 +192,7 @@ pub(in crate::inventory) fn module_json(
                 }).collect::<Vec<_>>(),
             })
         }),
-        // Additive (v1): observed `C_Initialize` returns since the
+        // Observed `C_Initialize` returns since the
         // semantic lane sealed, with the judged verdict.
         "initialize": {
             "calls": record.init.calls,
@@ -206,12 +206,12 @@ pub(in crate::inventory) fn module_json(
             "status": record.init.status,
             "detail": record.init.detail,
         },
-        // Additive (v1, v0.8.0): this module's folded departed
+        // This module's folded departed
         // callers (their edges and instances left the snapshot).
         // `null` until the first fold.
         "departed_use": record.departed_use.as_ref().map(departed_use_json),
     });
-    // Additive (v1, Task 7 section version 8): completed `C_GetInfo`
+    // Completed `C_GetInfo`
     // facts for this module. Absent without a completed call.
     if let Some(info) = &record.provider_info {
         value["provider_info"] = crate::inventory_provider_info::provider_info_json(info);
@@ -460,7 +460,7 @@ pub(crate) fn instance_semantic_json(
     })
 }
 
-/// Additive (v1) per-edge usage coverage: the state, its instants
+/// Usage coverage: the state, its instants
 /// (`since_ns` for counted and watched, `until_ns` for a watch that
 /// ended — the last proven-clean instant — and `first_ns` for
 /// witnessed), the lossy flag (counted only; `null` otherwise), and —

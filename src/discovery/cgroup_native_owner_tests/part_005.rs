@@ -455,11 +455,6 @@ fn cgroup_native_owner_handle_transition_replaces_standing_disclosure() {
         (None, None, None, None),
         "the standing disclosure names no caller, module, pid, or budget"
     );
-    assert!(
-        gaps.iter()
-            .all(|gap| gap.subject != "scoped native owner admission deferred"),
-        "the superseded deferral subject never emits"
-    );
     let repeats_before = scene.coordinator.registry().gap_repeats()[index];
     let completion = scene.commit_membership_pass(false);
     assert_eq!(completion.outcome, ScopedCollectionOutcome::Complete);

@@ -353,41 +353,6 @@ class ScriptOracleTests(unittest.TestCase):
                 self.assertIn("error", payload)
                 self.assertFalse(payload["run_json_ok"])
 
-    def write_stub_observer(self):
-        stub = self.work / "noscope.sh"
-        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        stub.chmod(0o755)
-        return str(stub)
-
-    def key_ops_rows(self, outdir, extra_env):
-        env = dict(os.environ)
-        env.update(extra_env)
-        proc = run_ok([str(SCRIPT), self.write_stub_observer(),
-                       str(outdir)], env=env)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        rows = [json.loads(line) for line in
-                (outdir / "results.jsonl").read_text(
-                    encoding="utf-8").splitlines()]
-        for row in rows:
-            self.assertFalse(row["pass"], row)
-            self.assertEqual(row["qualification"], "nonqualifying", row)
-        return rows
-
-    def test_key_ops_unlinked_reports_nonqualifying(self):
-        rows = self.key_ops_rows(self.work / "linked-short",
-                                 {"KEY_OPS": "1"})
-        self.assertEqual([row["cell"] for row in rows],
-                         ["stall-short-stops-linked",
-                          "wedge-no-abandon-linked"])
-
-    def test_key_ops_unlinked_long_reports_three_rows(self):
-        rows = self.key_ops_rows(self.work / "linked-long",
-                                 {"KEY_OPS": "1", "LONG": "1800"})
-        self.assertEqual([row["cell"] for row in rows],
-                         ["stall-short-stops-linked",
-                          "wedge-no-abandon-linked",
-                          "stall-long-1800-linked"])
-
     def test_summarize_counts_lane_stop_and_finish_runs(self):
         runs = self.work / "runs"
         runs.mkdir()
@@ -396,12 +361,12 @@ class ScriptOracleTests(unittest.TestCase):
              "subjects": [], "abandons": 0, "no_progress": False,
              "wall": 35, "duration": 30, "lane_stop": False}),
             encoding="utf-8")
-        # Old-format lane-stop check (no lane_stop key): the subjects
-        # alone must still exclude it from the finish claim.
+        # A second lane stop: it too is out of the finish claim.
         (runs / "run-002.check.json").write_text(json.dumps(
             {"stall_ok": True, "wedge_ok": True, "run_json_ok": True,
              "subjects": list(LANE_STOP_SUBJECTS), "abandons": 0,
-             "no_progress": False, "wall": 36, "duration": 30}),
+             "no_progress": False, "wall": 36, "duration": 30,
+             "lane_stop": True}),
             encoding="utf-8")
         # A tripped run still executed a joint finish: it stays in the
         # finish count even though both cells fail on it.

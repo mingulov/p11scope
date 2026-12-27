@@ -4,9 +4,8 @@
 
 `p11scope inspect --pid PID --json` retains document ID
 `p11scope/inspect/v1`. Existing `pid`, `scan`, `modules` and `skipped` fields
-keep their meanings. The additive root fields are `application`,
-`application_status`, `excluded_modules` and `unmatched_excludes`;
-consumers that ignore unknown fields remain compatible. The exclusion
+keep their meanings. The root also has `application`, `application_status`,
+`excluded_modules` and `unmatched_excludes`. The exclusion
 fields appear only when `--exclude-module` is passed: `excluded_modules`
 lists one row per distinct excluded file (`path`, `dev`, `ino`,
 `processes`), and `unmatched_excludes` lists the inputs that matched no

@@ -6985,7 +6985,7 @@ def self_test():
         # nonzero triple exactly when an EXEC joined, and the identity
         # pair mirroring the resolver (sorted distinct candidates, present
         # exactly when a path shows with the shown path among them, the
-        # flag past one candidate). Absent in old captures.
+        # flag past one candidate).
         def _exes(s, d, **kw):
             exes = [{"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99, "resolution": "system_index",
                      "identity_ambiguous": False, "identity_candidates": ["/usr/bin/tool"],

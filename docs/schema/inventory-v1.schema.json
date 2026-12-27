@@ -56,7 +56,10 @@
           "required": [
             "limit",
             "occupied",
-            "refused"
+            "refused",
+            "late_refused",
+            "retired",
+            "retired_with_calls"
           ]
         },
         "counters": {
@@ -124,7 +127,9 @@
           "required": [
             "limit",
             "occupied",
-            "refused"
+            "refused",
+            "folded",
+            "folded_entries"
           ]
         },
         "endpoints": {
@@ -319,7 +324,8 @@
           "required": [
             "limit",
             "occupied",
-            "refused"
+            "refused",
+            "folded"
           ]
         },
         "inventory_attach_modules": {
@@ -415,7 +421,8 @@
             "exec_prune_overflow",
             "pair_dropped_base",
             "pair_dropped_rows",
-            "pair_prune_overflow"
+            "pair_prune_overflow",
+            "pair_fold_memory_overflow"
           ]
         },
         "native_preadmission": {
@@ -525,7 +532,9 @@
         "modules",
         "native_preadmission",
         "retained_history",
-        "semantic_state"
+        "semantic_state",
+        "departed_use",
+        "native_departed"
       ]
     },
     "caller_metadata": {
@@ -1262,7 +1271,9 @@
                       "reason",
                       "since_ns",
                       "state",
-                      "until_ns"
+                      "until_ns",
+                      "uncounted_before_ns",
+                      "maybe_uncounted_before_ns"
                     ]
                   },
                   {
@@ -1986,7 +1997,12 @@
                           "unknown",
                           "until_max_ns",
                           "watched_no_use",
-                          "witnessed"
+                          "witnessed",
+                          "mapped_before_watch",
+                          "maybe_mapped_before_watch",
+                          "uncounted_before_max_ns",
+                          "maybe_uncounted_before_max_ns",
+                          "until_min_ns"
                         ]
                       },
                       "first_min_ns": {
@@ -3013,7 +3029,8 @@
           "lifecycle",
           "paths",
           "unbound_use",
-          "unloaded_observed"
+          "unloaded_observed",
+          "departed_use"
         ]
       }
     },
@@ -3544,7 +3561,11 @@
             "refused_endpoints",
             "status",
             "stop_quiescence",
-            "unrouted_returns"
+            "unrouted_returns",
+            "continued_across_misses",
+            "hook_misses",
+            "length_insert_failures",
+            "length_stash_mismatches"
           ]
         },
         "settlement": {

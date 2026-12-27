@@ -23,7 +23,6 @@ pub struct Manifest {
     /// Complete file-backed executable mapping closure after acquisition.
     /// Device/inode are pass-local stabilization facts; whole-file identity
     /// is the path-independent evidence used by later provenance comparison.
-    #[serde(default)]
     pub provenance_objects: Vec<ProvenanceObject>,
     /// Outcome of the C_GetInterfaceList enumeration as a whole (the
     /// legacy surface records its own acquisition inside its record).

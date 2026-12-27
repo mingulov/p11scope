@@ -318,8 +318,8 @@ and never proves an app identity. See the app identity rows of
   proven nor counted, so a process that maps a provider file only
   without `x` (a scanner `mmap`-ing it read-only, or a loader between
   its first `r--` mapping and the text) is not its caller, and is no
-  loss and no coverage gap (since v0.3.0 for maps matches; a deep scan
-  has always examined only objects its process maps executable). The
+  loss and no coverage gap (a deep scan examines only objects its process
+  maps executable). The
   cap bounds only how many processes are deep-scanned, i.e. the
   discovery of objects no process seen so far maps. A collected member's
   mappings project onto a caller only when its generation joins the
@@ -446,8 +446,7 @@ and never proves an app identity. See the app identity rows of
   controls escaped, counts unchanged); the verbose per-module line
   names every collected executable with its host pid, `dev
   major:minor`/`ino`, resolution source, first-call time, and — when
-  ambiguous — every other verified spelling. Absent in captures that
-  predate exe naming.
+  ambiguous — every other verified spelling.
   The first binder-reason row of a module records one `used by an
   unidentified caller image` gap; a `no_mapping_edge` row records
   instead a `native witness without mapping evidence` gap naming the
@@ -663,9 +662,7 @@ and never proves an app identity. See the app identity rows of
   set. Both are `null` when the program started later, or replaced another
   one in its process later. The text says "mapped before the watch started,
   earlier calls are not counted" and "calls before the watch started may be
-  missing". In v0.2.0 the producer emits `witnessed`, `watched_no_use`
-  and `unknown` only; since v0.3.0 the native lane also emits `counted`
-  (C7). `state` is:
+  missing". `state` is:
   - `counted`: a counting feed (actual call observations) covers the
     edge since `since_ns`; `count` and `last_seen_ns` are meaningful.
     `count` is a saturating lower bound of entries on the module's
@@ -700,11 +697,11 @@ and never proves an app identity. See the app identity rows of
     reading after the end shows are in a gap for the program, also the few
     from before the end that the last reading did not have.
   - `witnessed`: use was witnessed (first at `first_ns`) but nothing
-    counts it — `count` stays 0 for old consumers, `observation` reads
+    counts it — `count` stays 0, `observation` reads
     `unknown (count unavailable; use witnessed)`, and the dashboard
-    activity reads `used (recency unknown)`, never quiet. Since v0.3.0
-    the native lane counts every bound row, so it emits `counted`
-    instead; `witnessed` remains for scan-lane and Detailed-subset
+    activity reads `used (recency unknown)`, never quiet. The native
+    lane counts every bound row, so it emits `counted` instead; `witnessed`
+    remains for scan-lane and Detailed-subset
     witnesses. A native
     `CALLER_USE` row witnesses an edge only when the binder binds it
     to this caller incarnation (see `observation.native_witnesses`);
@@ -748,9 +745,9 @@ and never proves an app identity. See the app identity rows of
     `identity_unavailable`, `capacity_limited` (`detail` names the
     resource), `loss` (`detail` says what was lost),
     `retired_before_coverage`, `use_before_admission`,
-    `caller_exited_before_match` (since v0.7.0: a post-admission exit
+    `caller_exited_before_match` (a post-admission exit
     left the row unbound),
-    `pending_first_use`, or `uncounted` (since v0.3.0, C7: a
+    `pending_first_use`, or `uncounted` (a
     CALLER_USE pair insert failed, so some pair has use but no row
     and absence proves nothing — `detail` names the
     `PairInsertFailure` evidence, `observation` reads `unknown (usage
@@ -815,7 +812,7 @@ and never proves an app identity. See the app identity rows of
     `unknown` (`activity unknown`, `entries ?`) on the dashboard and in
     mid-run `edge_observed` records, and the watch's proven-clean
     instant is not extended over it. Once the row binds the edge reads
-    `counted` (since v0.3.0 the native lane counts every bound row), or
+    `counted` (the native lane counts every bound row), or
     the unbound reason when it does not; the staged watch resumes when
     the row binds elsewhere. The finish flush
     decides every row, so the `-o` snapshot and the final sweep never
@@ -1690,8 +1687,8 @@ Metadata contributes no admission, scope, provider identity or counter authority
 
 The top-level option declaration is
 `caller_metadata.mode`: `"none"` (default, explicit off) or `"cgroup"`.
-Off omits `callers[].metadata` entirely; omission in an older document
-means not recorded. On carries one optional object per caller even
+Off omits `callers[].metadata` entirely. On carries one optional object
+per caller even
 while pending/unknown, with exactly the keys `status`, `reason`,
 `revision`, `sample_started_ns`, `sample_ended_ns`, `validity`,
 `cgroup`, `container`, `pod`. Top `status` is `pending`, `sampled`,

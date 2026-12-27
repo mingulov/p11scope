@@ -47,7 +47,10 @@
     "callers": {
       "limit": 4096,
       "occupied": 1,
-      "refused": 0
+      "refused": 0,
+      "late_refused": 0,
+      "retired": 0,
+      "retired_with_calls": 0
     },
     "modules": {
       "limit": 4096,
@@ -57,7 +60,9 @@
     "edges": {
       "limit": 32768,
       "occupied": 1,
-      "refused": 0
+      "refused": 0,
+      "folded": 0,
+      "folded_entries": 0
     },
     "endpoints": {
       "limit": 1048576,
@@ -134,6 +139,17 @@
         "provenance_functions": 0,
         "provenance_returns": 0
       }
+    },
+    "departed_use": {
+      "identities_dropped": 0,
+      "mech_overflow": 0
+    },
+    "native_departed": {
+      "exec_prune_overflow": 0,
+      "pair_dropped_base": 0,
+      "pair_dropped_rows": 0,
+      "pair_fold_memory_overflow": 0,
+      "pair_prune_overflow": 0
     }
   },
   "callers": [
@@ -232,7 +248,9 @@
           "first_ns": null,
           "lossy": null,
           "reason": "scan_only",
-          "detail": null
+          "detail": null,
+          "uncounted_before_ns": null,
+          "maybe_uncounted_before_ns": null
         }
       },
       "semantics": "unknown (semantic capture withheld)",

@@ -156,7 +156,7 @@ def inputs(*, metrics=False, scope="pid", calls=None, cell="profile-pid"):
                           "initial_set_timing": {"qualified_pre_constructor": 0, "known_pre_relocation": 0,
                                                  "unproven": 0, "none": 0, "pause_protected": 0},
                           "initial_set_capture": {"eligible": 0, "none": 0, "pause_protected": 0},
-                          "state_read_failures": 0, "hits": 0},
+                          "state_read_failures": 0, "hits": 0, "benign_hits": 0},
         pid_namespace={"observer": "initial", "kernel_pids": "initial", "proc_pids": "observer"},
         drain_proven=True, stop_quiescence={"state": "proven", "post_q_events": False, "post_q_discovery": False})
     report["evidence"]["gap_classes"] = {
@@ -293,7 +293,7 @@ def inputs_mt(*, metrics=False, scope="pid", calls=24, errors=0, cell):
                           "initial_set_timing": {"qualified_pre_constructor": 0, "known_pre_relocation": 0,
                                                  "unproven": 0, "none": 0, "pause_protected": 0},
                           "initial_set_capture": {"eligible": 0, "none": 0, "pause_protected": 0},
-                          "state_read_failures": 0, "hits": 0},
+                          "state_read_failures": 0, "hits": 0, "benign_hits": 0},
         pid_namespace={"observer": "initial", "kernel_pids": "initial", "proc_pids": "observer"},
         drain_proven=True, stop_quiescence={"state": "proven", "post_q_events": False, "post_q_discovery": False})
     report["evidence"]["gap_classes"] = {

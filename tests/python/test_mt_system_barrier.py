@@ -174,7 +174,7 @@ def mt_report_template():
                 "initial_set_timing": {"qualified_pre_constructor": 0, "known_pre_relocation": 0,
                                        "unproven": 0, "none": 0, "pause_protected": 0},
                 "initial_set_capture": {"eligible": 0, "none": 0, "pause_protected": 0},
-                "state_read_failures": 0, "hits": 0},
+                "state_read_failures": 0, "hits": 0, "benign_hits": 0},
             "pid_namespace": {"observer": "initial", "kernel_pids": "initial",
                               "proc_pids": "observer"},
             "drain_proven": True,

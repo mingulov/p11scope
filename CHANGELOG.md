@@ -8,6 +8,20 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Removed
+
+- Reports now have one form each, the current one. `inventory diff` and
+  `inventory cbom` are made for reports of this version: they refuse an older
+  report that lacks a field every report now has, `inventory cbom` also a v2
+  profile and a key section that is not version 9. To compare or convert such a
+  report, use the p11scope that wrote it, or capture again. In the JSON of
+  `inventory`, `inventory diff`, the event stream and `profile`, the forwarding
+  fields that were always zero or false are gone (`made_by_recorded` stays in
+  the profile). The key section of `inventory` is always version 9 with all
+  its keys, so event files with key rows hold fewer rows. The option
+  `--forwarding-module`, which did nothing, is now an unknown argument, and
+  the removed options of earlier versions are no longer named in errors.
+
 ### Changed
 
 - Builds use Rust 1.101.0. The container helper stays on 1.99.1 until the

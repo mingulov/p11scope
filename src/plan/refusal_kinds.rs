@@ -63,8 +63,7 @@ pub(super) const CLOSURE_UNPUBLISHED: &str = "is published yet";
 /// still starts on it, PARTIAL, and admits the providers below it as
 /// they load.
 ///
-/// Text oracle: the wording pins above stay byte-stable for stored
-/// captures. Pause-seed completeness and the awaiting-replacement history
+/// Text oracle: the wording above is matched as text. Pause-seed completeness and the awaiting-replacement history
 /// leg read [`RefusalKind`], set once at merge time beside the reason (a
 /// reworded reason keeps its kind); the named-capture start gate and the
 /// whole/prefix/growth ranking still read the reason text.
@@ -87,7 +86,7 @@ pub(crate) use p11scope_model::RefusalKind;
 
 /// The stable head of an at-capacity semantic-lowering record: the module
 /// attached, but its semantic endpoints were lowered to count-only for
-/// capacity. Stored captures keep classifying under it. The tail (past the
+/// capacity. Reports are classified by it. The tail (past the
 /// endpoint count) is the stable part: the count phrase itself inflects.
 pub(super) const CAPACITY_LOWERING_HEAD: &str = "attached count-only for capacity";
 

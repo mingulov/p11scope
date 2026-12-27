@@ -135,37 +135,27 @@ pub fn verdict(checks: &[Check]) -> i32 {
 /// an owned `run` can never prove it captured its child's initial
 /// provider set (which keeps `run` reports `PARTIAL`). No host can clear
 /// them, so `--extra-strict` — a host qualification — lists them without
-/// counting them (HIGH-5). Only these exact by-design values are exempt:
-/// any other value (a future catalog) counts as usual.
-pub(super) const BUILD_LIMIT_ROWS: [(&str, &[&str]); 5] = [
-    ("loader timing (initial_set)", &["unproven", "none"]),
-    ("loader timing (dlopen)", &["unproven", "none"]),
-    ("run initial-set capture", &["none"]),
-    ("object-attribute capture", &[OBJECT_CAPTURE_P0]),
+/// counting them (HIGH-5). Only the `n/a` build-limit shape is exempt: any
+/// other value of these rows (a future catalog) counts as usual.
+pub(super) const BUILD_LIMIT_ROWS: [&str; 5] = [
+    "loader timing (initial_set)",
+    "loader timing (dlopen)",
+    "run initial-set capture",
+    "object-attribute capture",
     // A build that omits the production journal object (`P11SCOPE_JOURNAL=0`,
-    // or a SMALL or unsafe build) reports this one token on every
-    // host; only this exact value is exempt.
-    (JOURNAL_PAIR_ROW, &[JOURNAL_UNAVAILABLE_IN_BUILD]),
+    // or a SMALL or unsafe build) has no journal pair to probe.
+    JOURNAL_PAIR_ROW,
 ];
 
-/// Whether a row is a by-design build limit: today's `n/a` shape, or the
-/// legacy warning shapes the same rows used to carry (kept exempt so
-/// synthetic checks and older harnesses keep their meaning).
+/// Whether a row is a by-design build limit.
 pub(super) fn is_build_limit(check: &Check) -> bool {
-    match &check.status {
-        Status::NotApplicable(detail) if detail == BUILD_LIMIT_NOT_IN_BUILD => {
-            BUILD_LIMIT_ROWS.iter().any(|(name, _)| check.name == *name)
-        }
-        Status::Warn(detail) => BUILD_LIMIT_ROWS
-            .iter()
-            .any(|(name, values)| check.name == *name && values.contains(&detail.as_str())),
-        _ => false,
-    }
+    matches!(&check.status, Status::NotApplicable(detail) if detail == BUILD_LIMIT_NOT_IN_BUILD)
+        && BUILD_LIMIT_ROWS.contains(&check.name.as_str())
 }
 
 /// Extra-strict qualification (T2): every `Warn` or `Fail` row is a
 /// qualification violation, in any lane — not just the gated rows — except
-/// the by-design [`BUILD_LIMIT_ROWS`] values, which no host can clear.
+/// the by-design [`BUILD_LIMIT_ROWS`], which no host can clear.
 /// `NotApplicable` rows (lanes nobody requested) never violate.
 pub fn extra_strict_violations(checks: &[Check]) -> Vec<&Check> {
     checks

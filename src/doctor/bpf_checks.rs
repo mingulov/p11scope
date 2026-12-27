@@ -72,11 +72,6 @@ pub(super) const INVENTORY_PREFLIGHT_ROW: &str = "inventory program preflight";
 /// loaded pair, not from doctor).
 pub(super) const JOURNAL_PAIR_ROW: &str = "journal pair preflight";
 
-/// The one build-limit detail for the journal row: a build that omits
-/// the production journal object reports exactly this token on every
-/// host, so extra-strict qualification lists it without counting it.
-pub(super) const JOURNAL_UNAVAILABLE_IN_BUILD: &str = "unavailable-in-build";
-
 /// Render the attach-derived pair fact as one doctor row. Only a
 /// present, flavor-clean pair reads "available"; every other shape
 /// reads "unavailable" with its finite reason and warns, because the

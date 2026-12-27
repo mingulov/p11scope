@@ -63,11 +63,11 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         "object_observations": crate::key_operation_projection::object_observations_json(&presentation.object_observations),
         "gaps": gaps,
         "gaps_suppressed": presentation.gaps_suppressed,
-        // Additive (v1, DR-K8S-2): caller PIDs are this observer's /proc
+        // Caller PIDs are this observer's /proc
         // numbering; the kernel's are the initial namespace's.
         "pid_namespace": crate::pidns::PidNamespaceEvidence::of(crate::pidns::numbering()),
     });
-    // Additive (v1, Task 7 section version 8): the joined
+    // The joined
     // provider/token/mechanism projection. Emitted exactly when Task 7
     // content is present.
     if let Some(observations) = &presentation.provider_observations
@@ -76,7 +76,7 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
         document["provider_observations"] =
             crate::inventory_provider_info::provider_observations_json(observations);
     }
-    // Additive (v1, v0.7.2): typed non-loss rows (a recovered activation
+    // Typed non-loss rows (a recovered activation
     // delay, a scheduling demotion, an oversized fold kept unfolded).
     // They never count toward PARTIAL; `gaps` keeps every loss row.
     // Omitted when there are none.
@@ -98,7 +98,7 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
             .collect::<serde_json::Value>();
         document["notes_suppressed"] = presentation.notes_suppressed.into();
     }
-    // Additive (v0.6.0): files skipped by `--exclude-module`, a declared
+    // Files skipped by `--exclude-module`, a declared
     // operator choice, never a loss. Omitted when empty.
     if !presentation.excluded_modules.is_empty() {
         document["excluded_modules"] =
@@ -135,7 +135,7 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
             "refusals_after_first_rearm": subjects.refusals_after_first_rearm,
         });
     }
-    // Additive (B17 leg 2): the staged reload disclosure, absent without
+    // The staged reload disclosure, absent without
     // a producer. One call site; the helper owns the shape.
     crate::inventory_present::reload_disclosure::insert_reload_disclosure_json(
         &mut document,
@@ -198,16 +198,16 @@ pub(in crate::inventory) fn budgets_json(
             "limit": budgets.callers_limit,
             "occupied": budgets.callers_occupied,
             "refused": budgets.callers_refused,
-            // Additive (v1, v0.8.0): proven-exited caller rows retired
+            // Proven-exited caller rows retired
             // after a presentation rendered them. Their counts are in
             // the aggregate, not silently lost; the rows no longer
             // appear in `callers[]`.
             "retired": budgets.callers_retired,
-            // Additive (v1, v0.8.0): of those, rows that folded
+            // Of those, rows that folded
             // attributed calls, counted once per caller. The
             // remainder exited without attributed calls.
             "retired_with_calls": budgets.callers_retired_with_calls,
-            // Additive (v1, v0.8.0): late mapping notes refused for a
+            // Late mapping notes refused for a
             // retired caller incarnation. Counted, never silently
             // merged into a fresh caller row.
             "late_refused": budgets.callers_late_refused,
@@ -221,7 +221,7 @@ pub(in crate::inventory) fn budgets_json(
             "limit": budgets.edges_limit,
             "occupied": budgets.edges_occupied,
             "refused": budgets.edges_refused,
-            // Additive (v1, v0.8.0): edge rows folded into the
+            // Edge rows folded into the
             // per-module departed aggregate with their entries.
             "folded": budgets.edges_folded,
             "folded_entries": budgets.edges_folded_entries,
@@ -231,7 +231,7 @@ pub(in crate::inventory) fn budgets_json(
             "occupied": budgets.endpoints_occupied,
             "refused": budgets.endpoints_refused,
         },
-        // Additive (v1): the run's Inventory attach set — the
+        // The run's Inventory attach set — the
         // capture-lifetime endpoint budget its admission verdicts are
         // judged against, and the endpoints it holds.
         "inventory_endpoints": {
@@ -259,7 +259,7 @@ pub(in crate::inventory) fn budgets_json(
         "instances": {
             "limit": budgets.instances_limit, "occupied": budgets.instances_occupied,
             "refused": budgets.instances_refused,
-            // Additive (v1, v0.8.0): instance rows folded into the
+            // Instance rows folded into the
             // per-module departed aggregate.
             "folded": budgets.instances_folded,
         },
@@ -303,7 +303,7 @@ pub(in crate::inventory) fn budgets_json(
             "retained": budgets.retained,
             "suppressed": budgets.retained_suppressed,
         },
-        // Additive (v1, R-C51-5): the native lane's pre-admission stash;
+        // The native lane's pre-admission stash;
         // absent in the scan lane.
         "native_preadmission": budgets.preadmission.map(|stash| serde_json::json!({
             "limit": stash.limit,
@@ -311,7 +311,7 @@ pub(in crate::inventory) fn budgets_json(
             "refused": stash.refused,
             "pruned": stash.pruned,
         })),
-        // Additive (v1, v0.8.0): departed native retention accounting.
+        // Departed native retention accounting.
         // `pair_dropped_*` is the exact aggregate of pruned dropped-pair
         // rows (bases folded per key class, never forgotten silently);
         // `pair_prune_overflow` counts the rows folded past the exact
@@ -332,7 +332,7 @@ pub(in crate::inventory) fn budgets_json(
             "pair_fold_memory_overflow": budgets.native_pair_fold_memory_overflow,
             "exec_prune_overflow": budgets.native_exec_prune_overflow,
         },
-        // Additive (v1, v0.8.0): run-wide departed-fold overflow
+        // Run-wide departed-fold overflow
         // totals (the per-module rows carry the detail): mechanism
         // rows past the row bounds and identities past the sets.
         "departed_use": {

@@ -53,8 +53,7 @@
 #   back-to-back C_GenerateRandom) that overflows small rings; inventory
 #   has no --ring-bytes knob, so loss is recorded from
 #   observation.lifecycle and loss gaps rather than gated.
-# - KEY_OPS=1 adds --key-operations; on a binary that predates the flag
-#   the linked cells are nonqualifying, not failed.
+# - KEY_OPS=1 adds --key-operations.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 REPO=$(cd "$HERE/../.." && pwd) || exit 2
@@ -383,22 +382,6 @@ assert d["error"] == "run.json is not an object", d
 assert not d["run_json_ok"], d
 PY
     then pass=$((pass + 1)); else fail=$((fail + 1)); echo "self-test FAIL: nonobject fields"; fi
-    cat > "$work/noscope.sh" <<'EOF'
-#!/bin/sh
-exit 0
-EOF
-    chmod +x "$work/noscope.sh"
-    if KEY_OPS=1 LONG=1800 "$0" "$work/noscope.sh" "$work/early" > "$work/early.log" 2>&1; then rc=0; else rc=$?; fi
-    if [ "$rc" = 0 ] && python3 -I - "$work/early/results.jsonl" <<'PY'
-import json, sys
-rows = [json.loads(line) for line in open(sys.argv[1])]
-assert [r["cell"] for r in rows] == ["stall-short-stops-linked",
-                                     "wedge-no-abandon-linked",
-                                     "stall-long-1800-linked"], rows
-assert all(r["pass"] is False for r in rows), rows
-assert all(r["qualification"] == "nonqualifying" for r in rows), rows
-PY
-    then pass=$((pass + 1)); else fail=$((fail + 1)); echo "self-test FAIL: key-ops-early"; cat "$work/early.log"; fi
     outdir=$work/reused
     mkdir -p "$outdir/runs"
     echo '{"stale": true}' > "$outdir/runs/run-001.check.json"
@@ -457,13 +440,8 @@ if len(sys.argv) != 14:
     sys.exit(2)
 runs_dir, results_path, suffix, host, kernel, seed = sys.argv[1:7]
 runs, long_d, key_ops, wall, passed, failed, long_rc = sys.argv[7:14]
-LANE_STOP_SUBJECTS = ("joint finish abandoned for lane stop",
-                      "semantic lane stopped")
 def lane_stopped(check):
-    if check.get("lane_stop"):
-        return True
-    subjects = check.get("subjects")
-    return isinstance(subjects, list) and any(s in LANE_STOP_SUBJECTS for s in subjects)
+    return bool(check.get("lane_stop"))
 def finished_joint(check):
     return bool(check.get("run_json_ok")) and not lane_stopped(check)
 checks = []
@@ -552,29 +530,7 @@ P11SCOPE=$(realpath -e -- "$P11SCOPE") || exit 77
 SUFFIX=""; KEY_FLAG=()
 if [ "$KEY_OPS" = 1 ]; then
     SUFFIX="-linked"
-    if "$P11SCOPE" inventory --help 2>&1 | grep -q -- --key-operations; then
-        KEY_FLAG=(--key-operations)
-    else
-        # Unlinked binary: the linked cells are nonqualifying, not
-        # failed. This needs only an executable P11SCOPE and OUTDIR,
-        # so it runs ahead of the live-run prerequisites below (gcc,
-        # softhsm, root); --help/--self-test/--check-run/--summarize
-        # already exit above, so live behavior is unchanged.
-        umask 022
-        mkdir -p "$OUTDIR" || exit 2
-        OUTDIR=$(realpath -e -- "$OUTDIR") || exit 2
-        : > "$OUTDIR/results.jsonl" || exit 2
-        for base in stall-short-stops wedge-no-abandon; do
-            printf '{"cell": "%s", "pass": false, "qualification": "nonqualifying", "detail": "binary predates --key-operations (KEY_OPS=1 on unlinked binary)"}\n' \
-                "$base$SUFFIX" >> "$OUTDIR/results.jsonl"
-        done
-        if [ "$LONG" = 1800 ]; then
-            printf '{"cell": "%s", "pass": false, "qualification": "nonqualifying", "detail": "binary predates --key-operations (KEY_OPS=1 on unlinked binary)"}\n' \
-                "stall-long-1800$SUFFIX" >> "$OUTDIR/results.jsonl"
-        fi
-        echo "joint-stall-live: binary predates --key-operations; linked cells are nonqualifying"
-        exit 0
-    fi
+    KEY_FLAG=(--key-operations)
 fi
 
 command -v gcc >/dev/null || { echo "joint-stall-live: gcc required" >&2; exit 77; }

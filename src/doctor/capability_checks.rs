@@ -4,9 +4,6 @@
 
 use super::*;
 
-/// The object-capture row's by-design detail in P0 (stub) builds.
-pub(super) const OBJECT_CAPTURE_P0: &str = "not enabled in this P0 build";
-
 /// The detail every by-design build-limit row carries: the row reads
 /// `n/a` because this build cannot assess it on any host.
 pub(super) const BUILD_LIMIT_NOT_IN_BUILD: &str = "not in this build";

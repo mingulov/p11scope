@@ -77,6 +77,8 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- An `inventory` gap that read `semantic input refused ... slot` now says in
+  words that a call was left out of the key details, and why.
 - `doctor` and `inspect` no longer say "process generation changed": they say
   that the process ended, or that it could not be told whether it had.
 - `inspect --system` says how often a gap came, as `(N times)` in the text

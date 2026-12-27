@@ -177,6 +177,10 @@ pub(crate) const JOINT_BIRTH_UNAVAILABLE_SUBJECT: &str = "Joint birth unavailabl
 /// under: per-call losses name their caller, capture-wide voids do not.
 pub(crate) const JOINT_RETAINED_S1_SUBJECT: &str = "Joint key operations unavailable; retained S1";
 
+/// The subject of one call that could not become a key detail; its reason is
+/// the refusal's machine code.
+pub(crate) const SEMANTIC_INPUT_REFUSED_SUBJECT: &str = "semantic input refused";
+
 /// The subject one Joint re-entry discloses under when a voided feed
 /// reseeds onto a fresh birth: per-key tracking resumes for the
 /// process while the voided window stays counted beside it.

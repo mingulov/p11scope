@@ -784,6 +784,25 @@ fn gap_plain_reason_keeps_unprefixed_marker_text_verbatim() {
     );
 }
 
+/// The one refused call a run of p11-kit-like programs leaves says what
+/// happened, with the machine tokens beside the words.
+#[test]
+fn a_refused_call_gap_reads_in_plain_words() {
+    assert_eq!(
+        gap_plain_subject("semantic input refused", "slot"),
+        "A call was left out of the key details"
+    );
+    assert_eq!(
+        gap_plain_reason("semantic input refused", "slot"),
+        "the function it called gives no key details (C_GetFunctionList is one)"
+    );
+    for code in ["custody", "module", "coverage", "position", "domain"] {
+        assert_ne!(gap_plain_reason("semantic input refused", code), code);
+    }
+    // The same codes under another subject are not these.
+    assert_eq!(gap_plain_reason("/lib/live.so", "module"), "module");
+}
+
 /// A typed unproven site keeps the bare code's concise plain words for
 /// every site; a malformed suffix passes through verbatim.
 #[test]

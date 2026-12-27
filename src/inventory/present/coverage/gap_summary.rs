@@ -551,6 +551,7 @@ pub(in crate::inventory_present) fn gap_plain_subject<'a>(
         }
     }
     match subject {
+        SEMANTIC_INPUT_REFUSED_SUBJECT => "A call was left out of the key details",
         JOINT_RETAINED_S1_SUBJECT | JOINT_BIRTH_UNAVAILABLE_SUBJECT => {
             "Per-key tracking did not start for this process; function counts above are unaffected"
         }

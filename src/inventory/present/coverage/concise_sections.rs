@@ -23,6 +23,18 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
     {
         return "replaced file unavailable for pinning; calls not counted";
     }
+    // One call that could not be turned into a key detail, by why.
+    if subject == SEMANTIC_INPUT_REFUSED_SUBJECT {
+        return match reason {
+            "slot" => "the function it called gives no key details (C_GetFunctionList is one)",
+            "custody" => "the program that made it could not be confirmed",
+            "module" => "the provider library it used could not be identified",
+            "coverage" => "it was not proven that the library was watched at that time",
+            "position" => "its place among the program's calls is not known",
+            "domain" => "it came from another recording than the program's",
+            _ => reason,
+        };
+    }
     if let Some(_suffix) = reason.strip_prefix("joint_seal_") {
         return "per-key tracking ended early";
     }

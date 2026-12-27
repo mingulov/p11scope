@@ -3,9 +3,9 @@
 name: split-proof
 # The config build matrix: the ci.yml lint commands plus one cargo check
 # per Cargo feature. Pushes to split/** and task/** run only this
-# workflow; ci.yml, privileged-tests.yml and bpf-kernels.yml exclude
-# split/**. Pull requests still run the full matrix via pull_request. A branch's first run starts cold, so the
-# timeout is generous.
+# workflow; ci.yml and privileged-tests.yml do not run on them. Pull
+# requests still run the full matrix via pull_request. A branch's first run
+# starts cold, so the timeout is generous.
 on:
   # Weekly independent full audit; GitHub activates schedules only once the
   # workflow is on the default branch. The current task branch is not main.

@@ -146,11 +146,6 @@ impl PauseCoordinator {
     }
 
     #[allow(dead_code)] // Introspection accessor; exercised only by the pause tests.
-    pub(crate) fn is_armed(&self) -> bool {
-        self.armed
-    }
-
-    #[allow(dead_code)] // Introspection accessor; exercised only by the pause tests.
     pub(crate) fn rearming_enabled(&self) -> bool {
         self.rearming_enabled
     }

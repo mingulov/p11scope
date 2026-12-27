@@ -226,6 +226,35 @@ fn streamed_request_alias_inexact_neighbor_and_peer_never_read_values() {
     }
 }
 
+// Mutation caught: any peer slot read through another slot's index.
+#[test]
+fn streamed_request_alias_in_the_last_peer_slot_is_found() {
+    for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
+        let w = layout.word_bytes() as u64;
+        let target = fresh(w);
+        prog_attr(&target, 0x4000, 0, w, SEL_CLASS, 0x8000, w);
+        for i in 0..7 {
+            prog_attr(&target, 0x6000, i, w, SEL_CLASS, 0x9000 + i * 8, w);
+        }
+        prog_attr(&target, 0x6000, 7, w, SEL_CLASS, 0x8000, w);
+        target.borrow_mut().set_word(0x8000, 3);
+        let mut out = crate::object_wire::ObjectAttributeListWire::default();
+        let (r, b) = readers(&target);
+        let flags = crate::object_flow::production_inspect_request_template(
+            0x4000,
+            1,
+            Some((0x6000, 8)),
+            layout,
+            &mut out,
+            r,
+            b,
+        );
+        assert_eq!(out.cells[0].status, ast::ALIAS, "{layout:?}");
+        assert_ne!(flags & ofl::ALIAS, 0);
+        assert_no_read_of(&target, 0x8000);
+    }
+}
+
 #[test]
 fn streamed_request_header_recheck_discards_classified_value() {
     for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {

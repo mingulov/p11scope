@@ -267,8 +267,8 @@ fn joint_machine_rearm_fences_spanned_key_tracking_for_rebirth() {
             .coordinator
             .registry()
             .joint_feeds(),
-        0,
-        "the fenced key never resumes Joint past rebirth either"
+        1,
+        "the rebirth tracks keys again, from behind the fence"
     );
     assert!(
         watchdog_scope_gaps(&fixture)

@@ -3,7 +3,6 @@
 //! Offline comparison of saved inventory evidence.
 
 // parse_snapshot and reduced-limit entry points are retained reader test seams.
-#[allow(dead_code)]
 pub(crate) mod input;
 
 mod compare;

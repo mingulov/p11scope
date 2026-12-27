@@ -251,7 +251,7 @@ pub(in crate::inventory_present) fn render_ranked_exe_groups(
 /// Up to five groups and five pids per group; the rest counts.
 /// Test-facing (the grouping twins pin it); production renders
 /// merged summaries through [`render_merged_exe_groups`].
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(in crate::inventory_present) fn render_unidentified_executables(
     pids: &[UnboundPid],
     dropped: u64,

@@ -152,9 +152,11 @@ pub(in crate::inventory_diff) fn read_bounded(source: impl Read, limit: usize) -
     );
     Ok(bytes)
 }
+#[cfg(test)]
 pub(in crate::inventory_diff) fn parse_snapshot(bytes: &[u8]) -> Result<Snapshot> {
     parse_with_limits(bytes, InputLimits::default())
 }
+#[cfg(test)]
 pub(in crate::inventory_diff) fn parse_with_limits(
     bytes: &[u8],
     limits: InputLimits,

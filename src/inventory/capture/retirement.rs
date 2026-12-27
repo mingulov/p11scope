@@ -181,6 +181,5 @@ pub(crate) struct Stopped<L> {
     pub events: Vec<CallerEvent>,
     pub summary: LaneSummary,
     /// Held only so the caller drops it after the output.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub capture: L,
 }

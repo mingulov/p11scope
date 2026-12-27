@@ -48,7 +48,7 @@ impl AdmissionRefusalLedger {
     }
 
     /// Endpoints currently tracked for settling.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn tracked_endpoints(&self) -> usize {
         self.unsettled.len()
     }

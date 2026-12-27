@@ -100,7 +100,7 @@ pub(super) enum FinishDiscovery {
 pub(super) struct FinishControl {
     pub(super) q: Option<Box<CollectedFinishQ>>,
     // Held only: the Q-box lease refunds when the Finish control drops.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "held: the Q box lease refunds when this drops")]
     pub(super) q_storage: Option<ResourceLease>,
     pub(super) discovery: FinishDiscovery,
 }

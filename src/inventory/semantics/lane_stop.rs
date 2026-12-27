@@ -295,7 +295,7 @@ impl AttestedSemanticLane {
     /// later wound-down and take refuse forever and the Session never
     /// begins owned detach. A second call refuses: the first abandon
     /// already exit-retained the lane.
-    #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
+    #[cfg(test)]
     pub(crate) fn abandon_finish_for_exit(
         &mut self,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,

@@ -57,7 +57,7 @@ impl RequestId {
     /// can take a serial. Compared, never issued.
     pub(crate) const EXHAUSTED: u64 = u64::MAX;
 
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): tests mint serials directly; the runtime reads them from taken requests.
+    #[cfg(test)]
     pub(crate) fn new(raw: u64) -> Self {
         Self(raw)
     }
@@ -94,7 +94,6 @@ impl PromotionPair {
 /// produced by [`PromotionControl::request`]; the runtime-side variants
 /// arrive through status updates once the runtime owner integrates.
 /// Every variant renders as plain static words plus numeric IDs only.
-#[cfg_attr(not(test), allow(dead_code))]
 // STAGED (DR37): runtime-side variants are constructed by the runtime owner via status updates; labels render today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromotionRefusal {
@@ -110,6 +109,7 @@ pub(crate) enum PromotionRefusal {
     /// The per-run request serial counter is exhausted.
     Exhausted,
     /// The request names a foreign capture run.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     ForeignCapture,
     /// The bound view expired before preparation finished.
     StaleView,
@@ -128,6 +128,7 @@ pub(crate) enum PromotionRefusal {
     /// The selected endpoints are ambiguous.
     EndpointAmbiguous,
     /// The selection needs dependency endpoints outside the closure.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     EndpointDependency,
     /// The parent scope ended before activation.
     ScopeEnded,
@@ -171,7 +172,6 @@ impl PromotionRefusal {
 }
 
 /// How a promotion lane ended (as distinct from refused).
-#[cfg_attr(not(test), allow(dead_code))]
 // STAGED (DR37): LaneClosed is reported by the runtime owner; Cancelled/RunStopped are produced here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromotionEnd {
@@ -180,6 +180,7 @@ pub(crate) enum PromotionEnd {
     /// The run stopped with promotion work outstanding.
     RunStopped,
     /// The runtime closed an active lane (scope leave, exec, exit).
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     LaneClosed,
 }
 
@@ -222,10 +223,10 @@ pub(crate) enum PromotionState {
 /// A runtime outcome for the outstanding request. Consumed by
 /// [`PromotionControl::set_status`]; an accepted update consumes the
 /// mailbox (the runtime evidently holds the request).
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): constructed by the runtime owner; consumed by set_status today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromotionOutcome {
     Preparing,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     Validating,
     /// Activation is genuine only for the outstanding pair; a
     /// mismatched pair is rejected, never recorded.

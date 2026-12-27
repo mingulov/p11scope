@@ -35,11 +35,14 @@ pub(crate) use machine::JointMachineIo;
 pub(crate) use machine::JointOverloadCause;
 #[cfg(test)]
 pub(crate) use machine::MAX_UNPAID_VOID_YIELDS;
+#[cfg(test)]
 pub(crate) use machine::{
-    EVENTS_STAGE_SATURATED_REASON, EVENTS_STAGE_SATURATED_SUBJECT,
-    JOINT_FINISH_NO_PROGRESS_TIMEOUT, JOINT_FINISH_SETTLE_TIMEOUT, JointCommitRefusal,
-    JointServiceMode, JointServiceProgress, JointWorkBudget, LiveJointMachine, RUNNING_REARM_LIMIT,
-    RUNNING_REARM_SUBJECT, RUNNING_REARM_WINDOW, RunningRearmRefusal,
+    EVENTS_STAGE_SATURATED_REASON, EVENTS_STAGE_SATURATED_SUBJECT, RUNNING_REARM_WINDOW,
+};
+pub(crate) use machine::{
+    JOINT_FINISH_SETTLE_TIMEOUT, JointCommitRefusal, JointServiceMode, JointServiceProgress,
+    JointWorkBudget, LiveJointMachine, RUNNING_REARM_LIMIT, RUNNING_REARM_SUBJECT,
+    RunningRearmRefusal,
 };
 #[cfg(test)]
 pub(crate) use machine::{StagingDetail, scripted_finish_completes_posed_for_test};
@@ -55,7 +58,7 @@ enum RetainedBirth {
 pub(crate) struct RetainedJointBirth {
     birth: RetainedBirth,
     // Read by the tests' storage check.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
     nested_bytes: usize,
     _storage: ResourceLease,
 }

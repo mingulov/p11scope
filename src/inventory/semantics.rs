@@ -17,13 +17,14 @@ pub(crate) use joint::{
     scripted_finish_completes_posed_for_test, with_joint_commit_io_for_births_test,
     with_joint_commit_io_for_test,
 };
-#[allow(unused_imports)]
 // Private Session service types; the ordinary driver remains inactive.
+#[cfg(test)]
 pub(crate) use joint::{
-    EVENTS_STAGE_SATURATED_REASON, EVENTS_STAGE_SATURATED_SUBJECT,
-    JOINT_FINISH_NO_PROGRESS_TIMEOUT, JOINT_FINISH_SETTLE_TIMEOUT, JointCommitRefusal,
-    JointServiceMode, JointServiceProgress, JointWorkBudget, RUNNING_REARM_LIMIT,
-    RUNNING_REARM_SUBJECT, RUNNING_REARM_WINDOW, RunningRearmRefusal,
+    EVENTS_STAGE_SATURATED_REASON, EVENTS_STAGE_SATURATED_SUBJECT, RUNNING_REARM_WINDOW,
+};
+pub(crate) use joint::{
+    JOINT_FINISH_SETTLE_TIMEOUT, JointCommitRefusal, JointServiceMode, JointServiceProgress,
+    JointWorkBudget, RUNNING_REARM_LIMIT, RUNNING_REARM_SUBJECT, RunningRearmRefusal,
 };
 pub(crate) use joint::{
     JointCommitIo, JointContinuationView, RetainedJointBirths, bind_semantic_callers_inner,

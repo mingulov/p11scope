@@ -49,8 +49,10 @@ pub(crate) enum AttachmentSite {
     /// A retained attach path disagrees with the subset pins.
     SealPath,
     /// An object table froze against a foreign domain.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     FreezeDomain,
     /// An eligibility query fell outside the frozen binding.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     FrozenSlot,
     /// The attested start refused its journal preparation.
     SessionJournalPrepare,
@@ -75,7 +77,7 @@ pub(crate) enum AttachmentSite {
     /// The selected preparation failed retaining its session.
     SelectedRetaining,
     /// A scripted unproved selected failure. Tests only.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     SelectedScripted,
 }
 
@@ -214,7 +216,7 @@ impl SemanticRefusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdmissionUnavailableSite {
     /// The test H0 seam refused (gate or scripted refusal). Tests only.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     RefreshTestSeam,
     /// The lane holds no live H0 owner.
     RefreshNoLive,
@@ -263,7 +265,7 @@ pub(crate) struct AdmissionPreparationError {
 impl AdmissionPreparationError {
     /// Total constructor: every production prepare leg is `Unavailable`;
     /// only the test seam passes other refusals through.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn refused(refusal: SemanticRefusal) -> Self {
         Self {
             refusal,
@@ -277,7 +279,7 @@ impl AdmissionPreparationError {
         }
     }
     /// The plain refusal, for the compatibility wrapper below.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn refusal(self) -> SemanticRefusal {
         self.refusal
     }

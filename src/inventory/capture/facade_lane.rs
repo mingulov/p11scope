@@ -284,7 +284,7 @@ impl ExitRetention {
 /// How the run's end released the stopped native owner.
 #[derive(Clone, Copy)]
 pub(crate) enum ExitRelease {
-    #[cfg_attr(not(test), allow(dead_code))] // Production reclaims once disposal proves a close.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     Reclaimed,
     RetainedForExit,
 }

@@ -511,7 +511,6 @@ pub(crate) fn collect_cgroup_off_thread(
 /// Whether the same owned publication reached its actual boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PassCommitProgress {
-    #[cfg_attr(not(test), allow(dead_code))]
     // No production poll_commit reports Pending yet; tests script it.
     Pending,
     Published,

@@ -370,7 +370,7 @@ impl AttestedSemanticLane {
     /// Compatibility wrapper: the plain refusal without the firing
     /// site. Production admission calls the inner function directly;
     /// the test seam keeps this signature.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn refresh_candidate_with_custody(
         &mut self,
         pin: Arc<PidPin>,

@@ -16,7 +16,7 @@ pub(crate) struct SelectedActivationBinding {
 }
 
 impl SelectedActivationBinding {
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by tests and the native minter.
+    #[cfg(test)]
     pub(crate) fn new(domain: NativeDomainId, generation: u64, image: ImageIdentity) -> Self {
         Self {
             domain,
@@ -40,7 +40,7 @@ impl SelectedActivationBinding {
         self.domain
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by tests and the native minter.
+    #[cfg(test)]
     pub(crate) fn generation(self) -> u64 {
         self.generation
     }

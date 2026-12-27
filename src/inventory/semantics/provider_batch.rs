@@ -89,19 +89,20 @@ impl PreparedSemanticAdmission {
 /// (allocated by H0's checked counter after all issued positions), never
 /// caller-selected; tests script it exactly as H2 scripts positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Task5 lane stages negatives.
 pub(crate) enum LaneNegative {
     /// One coalesced physical cut applied before every unpublished call.
     CutBarrier { ordinal: u64 },
     /// A refused collection, recorded through the audited path.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     CollectionRefused { reason: LaneCollectionRefusal },
 }
 
 /// Finite lane-collection refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Task5 lane stages negatives.
 pub(crate) enum LaneCollectionRefusal {
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     Backpressure,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     CollectionFailed,
 }
 

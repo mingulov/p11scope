@@ -91,7 +91,7 @@ vocabulary!(CaptureOutcome {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CaptureSettlement {
     // Reserved schema value. Current capture cannot prove application quiescence.
-    #[cfg_attr(not(test), expect(dead_code, reason = "reserved settlement contract"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
     Settled,
     Unsettled,
     Unavailable,

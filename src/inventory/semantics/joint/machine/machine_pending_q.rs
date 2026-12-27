@@ -7,7 +7,7 @@ use super::*;
 impl LiveJointMachine {
     /// Resolve this live Capture's pending originals at actual Q, then transfer
     /// the retained report once. A refused receiver retries only that transfer.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // Preserve disjoint original owners, Q and explicit work.
     pub(crate) fn resolve_pending_h0_at_q_with_io<I: JointMachineIo>(
         &mut self,

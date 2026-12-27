@@ -24,9 +24,6 @@ end to end beside independent TLS-layer ground truth.
   strategies and bounded timeouts.
 - `oracle.py` — report assertions: schema pin, module identity by SHA-256,
   per-function minimum counts, zero event loss, earned verdicts.
-- `register-suite.patch` — wiring patch (NOT applied): adds the suite plus
-  its `run-python-suites.py` entry. The controller applies it at
-  integration; this worktree never registers the suite itself.
 - `ff-mari-only.py` — standalone diagnosis script (not a cell): NSS-level
   token login via Marionette chrome js-ctypes, then plain and
   client-cert navigations with no Playwright. Reproduces the post-login
@@ -172,20 +169,12 @@ What the catalog proves:
 
 ## Registration
 
-The controller wires the suite at integration (this worktree holds the
-harness only):
-
-```sh
-git apply tests/fixtures/browser/register-suite.patch
-python3 -I scripts/run-python-suites.py --check
-```
-
-The patch proposes `RUN` with self-skip: on hosts without `P11SCOPE_BIN`,
-passwordless sudo, Playwright browsers, or SoftHSM tooling, every test
-skips with its missing prerequisite named. Single-browser hosts run
-their subset. T11 runs the positives on a qualified installed host with
-`TMPDIR` on big disk and strict mode (missing prerequisites fail
-instead of skipping, so the expected cells must execute):
+The suite is in the `RUN` list of `scripts/run-python-suites.py`, and
+`.github/workflows/privileged-installed.yml` runs it on the installed gate.
+Without `P11SCOPE_BIN`, passwordless sudo, Playwright browsers or the
+SoftHSM tools a test skips and names what is missing; a host with one
+browser runs that part. In strict mode a missing part is a failure. A
+complete run, with `TMPDIR` on a big disk:
 
 ```sh
 TMPDIR=/var/tmp/p11scope-ws-tmp P11SCOPE_BROWSER_STRICT=1 python3 -I scripts/run-python-suites.py test_browser_cells.py

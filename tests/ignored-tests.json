@@ -838,6 +838,12 @@
     },
     {
       "file": "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs",
+      "path": "semantic_capture::tests::custody_chain_tests::semantic_validation::owner_admission::privileged_owner_admission_cgroup_call_from_before_a_known_leave_binds_nobody",
+      "reason": "privileged: a call from before a cgroup program left, the maps proof needs map_files",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs",
       "path": "semantic_capture::tests::custody_chain_tests::semantic_validation::owner_admission::privileged_owner_admission_cgroup_member_matched_by_its_maps_keeps_its_history",
       "reason": "privileged: a cgroup member attributed by exact maps identity, needs map_files",
       "cell": "privileged"

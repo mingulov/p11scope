@@ -452,9 +452,14 @@ fn privileged_owner_admission_cgroup_binds_at_the_first_recorded_call() {
     assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
     assert_eq!(refusals(&mut scene), before, "nobody called, nobody is refused");
 
-    let (scene, _) = called(&[image(8)]);
+    let (mut scene, _) = called(&[image(8)]);
     let bound = scene.coordinator.semantic_bindings().len();
     assert_eq!(bound, 0, "the call of another image proves nothing");
+    scene.pass();
+    let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+    assert!(binding.unwrap().scope_current());
+    let cuts = scene.h0.0.borrow().capture.continuity_cuts();
+    assert_eq!(cuts, 0, "and it is no loss either");
 
     let (mut scene, _) = called(&[image(7)]);
     let binding = scene.coordinator.semantic_bindings().get(scene.caller());
@@ -463,6 +468,29 @@ fn privileged_owner_admission_cgroup_binds_at_the_first_recorded_call() {
     scene.pass();
     let binding = scene.coordinator.semantic_bindings().get(scene.caller());
     assert!(!binding.unwrap().scope_current(), "it left the cgroup");
+}
+
+#[test]
+#[ignore = "privileged: a call from before a cgroup program left, the maps proof needs map_files"]
+fn privileged_owner_admission_cgroup_call_from_before_a_known_leave_binds_nobody() {
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    let members = scene.dir.path().join("cgroup.procs");
+    let listed = std::fs::read(&members).unwrap();
+    // It leaves while a pass looks at it, before anything bound it.
+    let collected = scene.collect();
+    std::fs::write(&members, "").unwrap();
+    scene.apply(collected);
+    drain_calls(&mut scene, &[image(7)]);
+    assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
+    // Passes that see it in the cgroup again do.
+    std::fs::write(&members, listed).unwrap();
+    for _ in 0..3 {
+        scene.pass();
+    }
+    let binding = scene.coordinator.semantic_bindings().get(scene.caller());
+    assert!(binding.unwrap().scope_current());
 }
 
 /// Six passes that each scan one of the scene's program and `other`: its key

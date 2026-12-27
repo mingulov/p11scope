@@ -495,7 +495,9 @@ fn consume_in_storage<Source: ProcessSource>(
             (AdmissionScope::Pid(pid), None) if pid != candidate.pin.pid() => false,
             (AdmissionScope::CgroupCall(image), None)
                 if image != receipt.image()
-                    // The call may be older than the loss of the scope.
+                    // The call may be older than the loss of the scope, which
+                    // the history alone knows of a caller not bound yet.
+                    || (storage.history(caller)).is_some_and(|known| known.initial_scope_cut)
                     || (storage.binding(caller)).is_some_and(|known| !known.scope_current()) =>
             {
                 false
@@ -517,7 +519,10 @@ fn consume_in_storage<Source: ProcessSource>(
             // even though no coordinator binding exists yet. A genuine
             // final-scope refusal must fence that association before old
             // unread returns can meet a later fresh coverage receipt.
-            if candidate.scope.is_cgroup() && storage.binding(caller).is_none() {
+            // A call that proves nothing is no such loss.
+            if matches!(candidate.scope, AdmissionScope::Cgroup)
+                && storage.binding(caller).is_none()
+            {
                 let history = storage
                     .history_mut(caller)
                     .expect("the accepted owner scan was recorded above");

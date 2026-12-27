@@ -124,6 +124,40 @@ pub(in crate::attach) struct CurrentPairs<'a> {
     pub(in crate::attach) retained: &'a BTreeMap<u32, RetainedStaticTarget>,
 }
 
+/// Which statement a receipt makes about the hooks of one EXEC.
+#[derive(Clone, Copy)]
+enum ReceiptRule {
+    /// The pairs were in place before the EXEC and stayed through it.
+    AttachedBeforeExec,
+    /// The pairs were attached again after the EXEC and before the empty read.
+    ReattachedAfterExec,
+}
+
+impl ReceiptRule {
+    fn admits(self, binding: &ExecBinding) -> bool {
+        match self {
+            Self::AttachedBeforeExec => binding.key.class == ExecClass::SameTaskCandidate,
+            Self::ReattachedAfterExec => {
+                matches!(
+                    binding.key.class,
+                    ExecClass::SameTaskCandidate | ExecClass::TaskReplaced
+                ) && binding.key.hook_ts_ns != 0
+            }
+        }
+    }
+
+    /// Whether a pair's attach, from start to completion, lies where the
+    /// statement needs it.
+    fn orders(self, (started, completed): (u64, u64), exec: u64, empty_read: u64) -> bool {
+        match self {
+            Self::AttachedBeforeExec => completed < exec,
+            Self::ReattachedAfterExec => {
+                started > exec && completed > started && completed < empty_read
+            }
+        }
+    }
+}
+
 impl CurrentPairs<'_> {
     #[allow(clippy::too_many_arguments)] // Exact Session-owned facts for one completed request.
     pub(in crate::attach) fn prepare_completed_rearm(
@@ -138,65 +172,19 @@ impl CurrentPairs<'_> {
         objects: &PinnedObjects,
         loss: u64,
     ) -> Option<CompletedRearmReceipt> {
-        if !binding.matches(tap, domain, view, serial)
-            || !matches!(
-                binding.key.class,
-                ExecClass::SameTaskCandidate | ExecClass::TaskReplaced
-            )
-            || binding.key.hook_ts_ns == 0
-            || slots.is_empty()
-            || !clock_origins_comparable()
-        {
-            return None;
-        }
-        let facts = tap.facts().ok()?;
-        let empty = facts.empty?;
-        if empty.read_started_ns <= binding.key.hook_ts_ns
-            || empty.observation_serial != facts.observation_serial
-        {
-            return None;
-        }
-        let requested: BTreeSet<_> = ordinary.iter().map(|slot| slot.index).collect();
-        let affected =
-            super::super::plan_group_rebuild(self.links, &requested).unwrap_or(requested);
-        let mut seen = BTreeSet::new();
-        let pairs: Option<Vec<_>> = slots
-            .iter()
-            .map(|slot| {
-                if !seen.insert(slot.index) || affected.contains(&slot.index) {
-                    return None;
-                }
-                let stamp =
-                    self.book
-                        .stamp_for(slot, objects, self.links, self.sides, self.retained)?;
-                if stamp.started_ns <= binding.key.hook_ts_ns
-                    || stamp.completed_ns <= stamp.started_ns
-                    || stamp.completed_ns >= empty.read_started_ns
-                    || facts
-                        .greatest_break_ns
-                        .is_some_and(|time| time >= stamp.started_ns)
-                    || stamp.baseline.loss != loss
-                    || stamp.baseline.fault != facts.fault_serial
-                {
-                    return None;
-                }
-                Some(ReceiptPair {
-                    slot: slot.clone(),
-                    generation: stamp.generation,
-                    entry: stamp.entry,
-                    return_: stamp.return_,
-                })
-            })
-            .collect();
-        Some(CompletedRearmReceipt {
-            proof: PreservationReceipt {
-                binding: binding.clone(),
-                empty,
-                pairs: pairs?,
-                loss,
-                fault: facts.fault_serial,
-            },
-        })
+        self.receipt(
+            ReceiptRule::ReattachedAfterExec,
+            binding,
+            tap,
+            domain,
+            view,
+            serial,
+            slots,
+            ordinary,
+            objects,
+            loss,
+        )
+        .map(|proof| CompletedRearmReceipt { proof })
     }
 
     #[allow(clippy::too_many_arguments)] // Reuse exact registrations, held files, and the sole frontier.
@@ -268,8 +256,38 @@ impl CurrentPairs<'_> {
         objects: &PinnedObjects,
         loss: u64,
     ) -> Option<PreservationReceipt> {
+        self.receipt(
+            ReceiptRule::AttachedBeforeExec,
+            binding,
+            tap,
+            domain,
+            view,
+            serial,
+            slots,
+            ordinary,
+            objects,
+            loss,
+        )
+    }
+
+    /// The receipt for one exact request: every slot's pair is the current one,
+    /// unbroken and unaffected, and ordered around the EXEC as `rule` says.
+    #[allow(clippy::too_many_arguments)] // The two callers' facts, unchanged.
+    fn receipt(
+        &self,
+        rule: ReceiptRule,
+        binding: &ExecBinding,
+        tap: &PidLifecycleTap,
+        domain: &DiscoveryDomain,
+        view: &crate::process::ProcessView,
+        serial: u64,
+        slots: &[Slot],
+        ordinary: &[Slot],
+        objects: &PinnedObjects,
+        loss: u64,
+    ) -> Option<PreservationReceipt> {
         if !binding.matches(tap, domain, view, serial)
-            || binding.key.class != ExecClass::SameTaskCandidate
+            || !rule.admits(binding)
             || slots.is_empty()
             || !clock_origins_comparable()
         {
@@ -295,10 +313,13 @@ impl CurrentPairs<'_> {
                 let stamp =
                     self.book
                         .stamp_for(slot, objects, self.links, self.sides, self.retained)?;
-                if stamp.completed_ns >= binding.key.hook_ts_ns
-                    || facts
-                        .greatest_break_ns
-                        .is_some_and(|time| time >= stamp.started_ns)
+                if !rule.orders(
+                    (stamp.started_ns, stamp.completed_ns),
+                    binding.key.hook_ts_ns,
+                    empty.read_started_ns,
+                ) || facts
+                    .greatest_break_ns
+                    .is_some_and(|time| time >= stamp.started_ns)
                     || stamp.baseline.loss != loss
                     || stamp.baseline.fault != facts.fault_serial
                 {

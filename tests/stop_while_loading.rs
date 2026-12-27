@@ -56,7 +56,7 @@ fn stop_while_loading(mut child: Child) -> Output {
 }
 
 /// The report's claims, the same for every command.
-fn check(output: &Output, report: &Path, exit: i32) {
+fn check(output: &Output, report: &Path, exit: i32) -> serde_json::Value {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(exit), "{stderr}");
@@ -83,13 +83,16 @@ fn check(output: &Output, report: &Path, exit: i32) {
         .map(|row| row["calls"].as_u64().unwrap())
         .sum();
     assert_eq!(calls, 0);
+    json
 }
 
 fn profile(mode: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let report = dir.path().join("report.json");
+    // The target has the provider loaded, so there are functions to watch.
     let mut target = Command::new("sleep");
-    let mut target = support::ChildGuard::new(spawn(target.arg("600")));
+    target.arg("600").env("LD_PRELOAD", softhsm());
+    let mut target = support::ChildGuard::new(spawn(&mut target));
     let output = stop_while_loading(spawn(
         Command::new(env!("CARGO_BIN_EXE_p11scope"))
             .args(["profile", "--pid", &target.child.id().to_string()])
@@ -98,7 +101,8 @@ fn profile(mode: &[&str]) {
             .args(mode),
     ));
     let _ = target.child.kill();
-    check(&output, &report, 0);
+    let json = check(&output, &report, 0);
+    assert!(!json["functions"].as_array().unwrap().is_empty(), "{json}");
 }
 
 #[test]

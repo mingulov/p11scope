@@ -61,8 +61,8 @@ versioned separately and are opaque, exact dispatch keys.
   looked at until then and names how many were not, in one row. On a large
   machine that report was empty.
 - A stop while `profile`, `trace` or `run` loads its probes ends the command
-  after the program being loaded, with a report without calls and the line
-  "stopped before the probes were attached" on stderr. Until now all programs
+  after the program being loaded, with a report without calls that says, as
+  stderr does, that it was stopped before the probes were attached. Until now all programs
   were loaded first, more slowly than without the signal, which could take
   longer than the 10 s that `docker stop` waits before it kills p11scope.
 - The first stop of an `inventory` that is already ending by itself no longer

@@ -796,7 +796,9 @@ pub fn scope_summary_with_verbosity_and_internal(
             // observation/semantics gaps claim "coverage incomplete".
             let counts_complete =
                 ev.completeness == "COMPLETE" || ev.verdict_detail == VERDICT_ATTRIBUTION_ONLY;
-            text.push_str(if counts_complete {
+            text.push_str(if ev.facts.stopped_before_attach {
+                "Stopped before the probes were attached; no call was counted.\n"
+            } else if counts_complete {
                 "No completed calls observed during this window.\n"
             } else {
                 "No completed calls observed; coverage incomplete.\n"

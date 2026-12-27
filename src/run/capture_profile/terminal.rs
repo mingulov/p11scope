@@ -230,6 +230,7 @@ pub(super) fn run_terminal(
         // A stale report goes up to the reading it took its counts from.
         counted_until(stop_ns, snapshot.read_started_ns()),
     );
+    ev.facts.stopped_before_attach = context.1.stopped_before_attach();
     // An unsettled child, a failed terminal snapshot (sealed stale above,
     // or events-only when no snapshot was ever acquired) and a failed
     // pinned-object revalidation each force PARTIAL via the `skipped` cause

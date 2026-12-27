@@ -54,6 +54,8 @@ pub struct VerdictFacts {
     sealed: bool,
     counter_gap: bool,
     legacy_gap: bool,
+    /// The user's stop came while the programs were loaded.
+    pub(crate) stopped_before_attach: bool,
 }
 
 impl Evidence {

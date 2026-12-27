@@ -81,7 +81,9 @@ observer_control_self_test() {
     # a signal-zero probe is denied there. Simulate only its refusal in
     # a subshell while pid_alive still has to read the live process.
     (
-        kill() { return 1; }
+        # eval: a function of this name in plain sight makes shellcheck
+        # suspect every real kill in every script that reads this file.
+        eval 'kill() { return 1; }'
         pid_alive "$$"
     ) || { echo "self-test FAIL: signal refusal hid a live process" >&2; return 1; }
     # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.

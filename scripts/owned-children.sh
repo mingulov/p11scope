@@ -5,6 +5,8 @@
 # process, so that a later signal cannot reach a process that reused the number.
 # Source it, register "$!" after each start; LAST_EXIT holds what terminate and
 # finish saw. All waits and reads use shell builtins where it matters.
+# The scripts that source it read LAST_EXIT.
+# shellcheck disable=SC2034
 
 # PID generations limit cleanup to children created in this invocation.
 declare -A CHILDREN

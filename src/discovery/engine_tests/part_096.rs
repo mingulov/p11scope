@@ -655,11 +655,16 @@ fn assert_completed_rearm_held_identity_changes_refuse_prepare_and_apply(recover
                 .is_none()
         );
     }
+    // Other bytes of the same length: a file that was only touched is read
+    // again and then accepted.
     let path = fixture.dir.path().join("tabled-provider.so");
-    let file = std::fs::File::open(&path).unwrap();
-    let changed = file.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(1);
-    file.set_times(std::fs::FileTimes::new().set_modified(changed))
-        .unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    {
+        use std::os::unix::fs::FileExt as _;
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all_at(&bytes, 0).unwrap();
+    }
     assert!(engine.view_table.views[0].still_the_same());
     assert!(
         session

@@ -294,6 +294,9 @@ fn journal_proof_private_elf_retains_real_producer_and_loss_dependencies() {
         "JOURNAL_CLASSES",
         // v0.8.0 keymeta Task 2: the length stash (spec section 8.2).
         "EVIDENCE_START",
+        // The PID target's start time: the ordinary object of this build has
+        // no birth marker and so no such map.
+        "PID_START_TICK",
     ]);
     assert_eq!(
         object
@@ -302,7 +305,7 @@ fn journal_proof_private_elf_retains_real_producer_and_loss_dependencies() {
             .map(String::as_str)
             .collect::<BTreeSet<_>>(),
         expected_maps,
-        "private map inventory must be ordinary Detailed plus the five journal maps"
+        "private map inventory must be ordinary Detailed plus the journal maps"
     );
     for (name, baseline) in &ordinary.maps {
         let map = &object.maps[name];

@@ -323,13 +323,13 @@ oracle_cleanup() {
 }
 
 receipt_sibling_snapshot() {
-    {
-        git -C "$PKCS11_CHECK_DIR" rev-parse HEAD
-        git -C "$PKCS11_CHECK_DIR" rev-parse 'HEAD^{tree}'
-        git -C "$PKCS11_CHECK_DIR" status --porcelain=v1 --untracked-files=no
-        receipt_digest "$PKCS11_CHECK_BIN"
+    # One failed query must fail the snapshot: two equally short ledgers
+    # would compare as unchanged.
+    git -C "$PKCS11_CHECK_DIR" rev-parse HEAD &&
+        git -C "$PKCS11_CHECK_DIR" rev-parse 'HEAD^{tree}' &&
+        git -C "$PKCS11_CHECK_DIR" status --porcelain=v1 --untracked-files=no &&
+        receipt_digest "$PKCS11_CHECK_BIN" &&
         "$PKCS11_CHECK_DIR/.venv/bin/python" -m pip freeze
-    }
 }
 
 receipt_terminal_checks() {
@@ -360,9 +360,8 @@ receipt_validate_receipt() {
     if [ "${RECEIPT_INITIAL_STATUS-1}" -ne 77 ]; then
         [ "$(git rev-parse HEAD 2>/dev/null)" = "$RECEIPT_HEAD" ] || tvr_result=1
         [ "$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" = "$RECEIPT_TREE" ] || tvr_result=1
-        [ -z "$(git status --porcelain=v1 --untracked-files=all 2>/dev/null)" ] || tvr_result=1
-        [ "$(receipt_digest "$RECEIPT_DRIVER" 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || tvr_result=1
-        [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || tvr_result=1
+        receipt_tree_clean 2>/dev/null || tvr_result=1
+        receipt_check_sources || tvr_result=1
         [ "$(receipt_digest scripts/check-subset-oracle.py 2>/dev/null)" = "$RECEIPT_SUBSET_HASH" ] || tvr_result=1
         [ "$(receipt_digest "$ORACLE_WORKLOAD" 2>/dev/null)" = "$RECEIPT_WORKLOAD_HASH" ] || tvr_result=1
         [ "$(receipt_digest "$ORACLE_CGROUP_HELPER" 2>/dev/null)" = "$RECEIPT_CGROUP_HELPER_HASH" ] || tvr_result=1
@@ -374,29 +373,6 @@ receipt_validate_receipt() {
     receipt_fact ended_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || tvr_result=1
     sync -f "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log" 2>/dev/null || tvr_result=1
     return "$tvr_result"
-}
-
-receipt_publish_status() {
-    tps_result=$1
-    tps_pending=$RECEIPT_ROOT/.status.pending
-    [ ! -e "$RECEIPT_ROOT/status" ] && [ ! -L "$RECEIPT_ROOT/status" ] \
-        && [ ! -e "$tps_pending" ] && [ ! -L "$tps_pending" ] || return 1
-    ( set -C; umask 077; printf '%s\n' "$tps_result" > "$tps_pending" ) || return 1
-    chmod 600 "$tps_pending" || { rm -f -- "$tps_pending"; return 1; }
-    sync -f "$tps_pending" 2>/dev/null || { rm -f -- "$tps_pending"; return 1; }
-    receipt_fact terminal_status "$tps_result" || {
-        rm -f -- "$tps_pending"
-        return 1
-    }
-    sync -f "$RECEIPT_FACTS" 2>/dev/null || {
-        rm -f -- "$tps_pending"
-        return 1
-    }
-    mv "$tps_pending" "$RECEIPT_ROOT/status" || { rm -f -- "$tps_pending"; return 1; }
-    sync -f "$RECEIPT_ROOT/status" "$RECEIPT_ROOT" 2>/dev/null || {
-        rm -f -- "$RECEIPT_ROOT/status" "$tps_pending"
-        return 1
-    }
 }
 
 receipt_finalize() {
@@ -415,13 +391,6 @@ receipt_finalize() {
         t4_result=1
     fi
     exit "$t4_result"
-}
-
-receipt_install_traps() {
-    trap receipt_finalize EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    trap 'exit 129' HUP
 }
 
 receipt_receipt_run() {
@@ -457,16 +426,15 @@ receipt_receipt_run() {
     RECEIPT_RECEIPT_GID=$(id -g)
     receipt_lock
     RECEIPT_HEAD=$(git rev-parse HEAD) || exit 77; RECEIPT_TREE=$(git rev-parse 'HEAD^{tree}') || exit 77
-    [ -z "$(git status --porcelain=v1 --untracked-files=all)" ] || exit 77
-    RECEIPT_DRIVER_HASH=$(receipt_digest "$RECEIPT_DRIVER")
-    RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py)
-    RECEIPT_SUBSET_HASH=$(receipt_digest scripts/check-subset-oracle.py)
-    RECEIPT_WORKLOAD_HASH=$(receipt_digest "$ORACLE_WORKLOAD")
-    RECEIPT_CGROUP_HELPER_HASH=$(receipt_digest "$ORACLE_CGROUP_HELPER")
-    RECEIPT_LIFECYCLE_FIXTURE_HASH=$(receipt_digest "$ORACLE_LIFECYCLE_FIXTURE")
-    RECEIPT_SUDO_FIXTURE_HASH=$(receipt_digest "$ORACLE_SUDO_FIXTURE")
+    receipt_tree_clean || exit 77
+    receipt_hash_sources
+    RECEIPT_SUBSET_HASH=$(receipt_digest scripts/check-subset-oracle.py) || exit 77
+    RECEIPT_WORKLOAD_HASH=$(receipt_digest "$ORACLE_WORKLOAD") || exit 77
+    RECEIPT_CGROUP_HELPER_HASH=$(receipt_digest "$ORACLE_CGROUP_HELPER") || exit 77
+    RECEIPT_LIFECYCLE_FIXTURE_HASH=$(receipt_digest "$ORACLE_LIFECYCLE_FIXTURE") || exit 77
+    RECEIPT_SUDO_FIXTURE_HASH=$(receipt_digest "$ORACLE_SUDO_FIXTURE") || exit 77
     receipt_record_start "$1"
-    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"
+    receipt_record_sources
     receipt_fact subset_oracle_sha256 "$RECEIPT_SUBSET_HASH"
     receipt_fact workload_sha256 "$RECEIPT_WORKLOAD_HASH"
     receipt_fact cgroup_helper_sha256 "$RECEIPT_CGROUP_HELPER_HASH"

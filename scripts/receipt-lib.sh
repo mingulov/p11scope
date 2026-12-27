@@ -27,7 +27,12 @@ receipt_prepare_root() {
     RECEIPT_ROOT_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT") || return 1
 }
 
-receipt_digest() { sha256sum "$1" | awk '{print $1}'; }
+# Fails when the file cannot be read: an empty digest would otherwise
+# equal the empty digest recorded for the same missing file.
+receipt_digest() {
+    rd_line=$(sha256sum "$1") || return 1
+    printf '%s\n' "${rd_line%% *}"
+}
 receipt_snapshot() {
     [ "$#" -eq 1 ] || return 2
     case $1 in initial|final) ;; *) return 2 ;; esac
@@ -60,6 +65,29 @@ receipt_lock() {
     [ "$(stat -Lc %u:%a:%h /proc/$$/fd/9)" = "$(id -u):600:1" ] || exit 77
     flock -n 9 || exit 77
     RECEIPT_LOCK_ID=$(stat -Lc %d:%i "$RECEIPT_CAMPAIGN/.receipt.lock")
+}
+
+# The source is what HEAD records: nothing modified, staged or untracked.
+receipt_tree_clean() {
+    rtc_status=$(git status --porcelain=v1 --untracked-files=all) || return 1
+    [ -z "$rtc_status" ]
+}
+
+# The driver itself and the evidence checker with its source reader.
+receipt_hash_sources() {
+    RECEIPT_DRIVER_HASH=$(receipt_digest "$RECEIPT_DRIVER") || exit 77
+    RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py) || exit 77
+    RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py) || exit 77
+}
+receipt_record_sources() {
+    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"; receipt_fact splitsources_sha256 "$RECEIPT_SPLITSOURCES_HASH"
+}
+receipt_check_sources() {
+    rcs_result=0
+    [ "$(receipt_digest "$RECEIPT_DRIVER" 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || rcs_result=1
+    [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || rcs_result=1
+    [ "$(receipt_digest scripts/lib/splitsources.py 2>/dev/null)" = "$RECEIPT_SPLITSOURCES_HASH" ] || rcs_result=1
+    return "$rcs_result"
 }
 
 # receipt_record_start EVIDENCE_ROOT_ARGUMENT
@@ -95,13 +123,13 @@ receipt_begin() {
     t4_argument=$1
     shift
     receipt_open "$t4_argument"
-    trap receipt_finalize EXIT INT TERM HUP
+    receipt_install_traps
     receipt_lock
     RECEIPT_HEAD=$(git rev-parse HEAD) || exit 77; RECEIPT_TREE=$(git rev-parse 'HEAD^{tree}') || exit 77
     git diff --quiet && git diff --cached --quiet || exit 77
-    RECEIPT_DRIVER_HASH=$(receipt_digest "$RECEIPT_DRIVER"); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
+    receipt_hash_sources
     receipt_record_start "$t4_argument"
-    receipt_fact driver_sha256 "$RECEIPT_DRIVER_HASH"; receipt_fact checker_sha256 "$RECEIPT_CHECKER_HASH"; receipt_fact splitsources_sha256 "$RECEIPT_SPLITSOURCES_HASH"
+    receipt_record_sources
     receipt_admit_inputs "$@"
     sudo -n true >/dev/null 2>&1 || exit 77
 }
@@ -163,27 +191,56 @@ PY
     return "$rst_result"
 }
 
+receipt_publish_status() {
+    tps_result=$1
+    tps_pending=$RECEIPT_ROOT/.status.pending
+    [ ! -e "$RECEIPT_ROOT/status" ] && [ ! -L "$RECEIPT_ROOT/status" ] \
+        && [ ! -e "$tps_pending" ] && [ ! -L "$tps_pending" ] || return 1
+    ( set -C; umask 077; printf '%s\n' "$tps_result" > "$tps_pending" ) || return 1
+    chmod 600 "$tps_pending" || { rm -f -- "$tps_pending"; return 1; }
+    sync -f "$tps_pending" 2>/dev/null || { rm -f -- "$tps_pending"; return 1; }
+    receipt_fact terminal_status "$tps_result" || {
+        rm -f -- "$tps_pending"
+        return 1
+    }
+    sync -f "$RECEIPT_FACTS" 2>/dev/null || {
+        rm -f -- "$tps_pending"
+        return 1
+    }
+    mv "$tps_pending" "$RECEIPT_ROOT/status" || { rm -f -- "$tps_pending"; return 1; }
+    sync -f "$RECEIPT_ROOT/status" "$RECEIPT_ROOT" 2>/dev/null || {
+        rm -f -- "$RECEIPT_ROOT/status" "$tps_pending"
+        return 1
+    }
+}
+
+# A signal ends the run with its own status, through the finalizer once.
+receipt_install_traps() {
+    trap receipt_finalize EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+}
+
+# The finalizer of the fork, shared-layer and induced-gaps receipts.
 receipt_finalize() {
     t4_result=$?
-    trap - EXIT INT TERM HUP
+    trap - EXIT
+    trap '' INT TERM HUP
     set +e
     receipt_check_identities || t4_result=1
     if [ "$t4_result" -ne 77 ]; then
         [ "$(git rev-parse HEAD 2>/dev/null)" = "$RECEIPT_HEAD" ] || t4_result=1
         [ "$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" = "$RECEIPT_TREE" ] || t4_result=1
         git diff --quiet && git diff --cached --quiet || t4_result=1
-        [ "$(receipt_digest "$RECEIPT_DRIVER" 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || t4_result=1
-        [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || t4_result=1
-        [ "$(receipt_digest scripts/lib/splitsources.py 2>/dev/null)" = "$RECEIPT_SPLITSOURCES_HASH" ] || t4_result=1
+        receipt_check_sources || t4_result=1
         receipt_check_inputs || t4_result=1
     fi
     receipt_seal_tree || t4_result=1
     receipt_fact ended_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || t4_result=1
-    receipt_fact terminal_status "$t4_result" || t4_result=1
     sync -f "$RECEIPT_FACTS" "$RECEIPT_ROOT/stdout.log" "$RECEIPT_ROOT/stderr.log" 2>/dev/null || t4_result=1
-    if [ ! -e "$RECEIPT_ROOT/status" ] && [ ! -L "$RECEIPT_ROOT/status" ]; then
-        printf '%s\n' "$t4_result" > "$RECEIPT_ROOT/status"; chmod 600 "$RECEIPT_ROOT/status"; sync -f "$RECEIPT_ROOT/status" 2>/dev/null || t4_result=1
-    else
+    if ! receipt_publish_status "$t4_result"; then
+        rm -f -- "$RECEIPT_ROOT/status" "$RECEIPT_ROOT/.status.pending" 2>/dev/null
         t4_result=1
     fi
     exit "$t4_result"

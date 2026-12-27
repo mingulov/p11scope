@@ -337,6 +337,7 @@ class PreparedFourCallersTests(unittest.TestCase):
                     "scripts/prepared-dependency-snapshot.sh",
                     "scripts/merge-checksum-ledgers.py",
                     "scripts/check-capture-evidence.py", "scripts/receipt-lib.sh",
+                    "scripts/lib/splitsources.py",
                 )
                 relative_caller = caller.relative_to(REPOSITORY).as_posix()
                 extra = ()
@@ -472,6 +473,7 @@ class PreparedFourCallersTests(unittest.TestCase):
                 "scripts/merge-checksum-ledgers.py",
                 "scripts/matrix/matrix-lib.sh",
                 "scripts/matrix/verify-shared-layer.sh", "scripts/receipt-lib.sh",
+                "scripts/check-capture-evidence.py", "scripts/lib/splitsources.py",
             ):
                 destination = root / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)

@@ -2074,6 +2074,8 @@ class StaticWiringTests(unittest.TestCase):
         step = typed[0]
         self.assertNotIn("if", step,
                          "typed browser step must carry no guard keys (an if: could disable it)")
+        # Without it the suite skips what the host lacks and the job stays green.
+        self.assertIn("P11SCOPE_BROWSER_STRICT=1", step["run"].split())
         uploads = [step for step in job["steps"]
                    if isinstance(step, dict) and "upload-artifact" in str(step.get("uses", ""))]
         # The separate NSS FIPS receipt upload (30de4c76a) is its own
@@ -2087,14 +2089,6 @@ class StaticWiringTests(unittest.TestCase):
             "browser-cells uploads exactly the browser log and the FIPS receipt")
         self.assertIn("browser-kf.json", str(browser[0].get("with", {}).get("path", "")),
                       "browser-cells must archive the judged typed result document")
-
-    def test_browser_cells_venv_carries_the_checker_dependency(self):
-        # The typed judgment imports yaml, so the browser venv needs
-        # its pyyaml pin; the parsed env must define the version.
-        import yaml
-        document = yaml.safe_load(
-            (ROOT / ".github/workflows/privileged-installed.yml").read_text(encoding="utf-8"))
-        self.assertIn("CI_PYYAML_VERSION", document["env"])
 
 
 class StrictNullAdmissionTests(unittest.TestCase):

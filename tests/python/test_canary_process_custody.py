@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Isolated Linux process-custody probes; every probe has an external watchdog."""
 import ctypes
+import faulthandler
 import os
 from pathlib import Path
 import select
@@ -1582,7 +1583,11 @@ class ProcessCustodyTests(unittest.TestCase):
         try:
             if name == 'traced_refusal':
                 until(lambda: state(children[1].pid) == 't')
-            result = subprocess.run(['timeout', '--kill-after=1s', '8s', sys.executable, '-I', __file__, '--probe', name, *[str(p.pid) for p in children]], capture_output=True, text=True, timeout=10)
+            try:
+                result = subprocess.run(['timeout', '--kill-after=1s', '8s', sys.executable, '-I', __file__, '--probe', name, *[str(p.pid) for p in children]], capture_output=True, text=True, timeout=10)
+            except subprocess.TimeoutExpired as late:
+                # A child of the probe can hold the pipe open after its end.
+                self.fail(f'{name} hung: {late.stdout!r} {late.stderr!r}')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(select.select(handles, [], [], 0)[0], 'an outside child was killed')
             # Orphans escaping a probe are adopted by this watchdog owner. Their
@@ -1696,6 +1701,10 @@ for kind in ('watchdog_second_census',):
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--probe':
+        # Before the time limit of ProcessCustodyTests.probe: say where it
+        # hangs. By a signal, because custody refuses a second thread.
+        faulthandler.register(signal.SIGALRM)
+        signal.alarm(7)
         globals()[sys.argv[2]](*map(int, sys.argv[3:]))
     else:
         unittest.main()

@@ -9,7 +9,6 @@ owned_state! {
         /// Set by the I2 abandon: the lane finished without a published
         /// Finish and stays retained for process exit. Wound-down and take
         /// refuse forever; the Session never begins owned detach.
-        #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
         exit_retained: bool,
         /// Set by the wound-down poll that first reports drained
         /// (§8.3): the recorded wound-down the take requires. Never

@@ -22,7 +22,6 @@ impl NativeBinder {
     /// domain ends; the active-domain check is a separate veto at use
     /// time. This is not a proof factory for `Exact`: cached bindings
     /// deliberately keep attributing historical rows after retirement.
-    #[cfg_attr(not(test), allow(dead_code))] // Packet 2 preparation consumes this.
     pub(crate) fn expected_owner_image<Pin>(
         &self,
         domain: NativeDomainId,

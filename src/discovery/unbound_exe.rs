@@ -194,10 +194,8 @@ pub(crate) struct ExeResolver {
     slice: (Duration, Duration),
     /// Builds so far (test-observed; production keeps the count so
     /// the lazy-build policy stays measurable).
-    #[allow(dead_code)]
     builds: u64,
     /// Entries shed past the cap, sticky (test-observed).
-    #[allow(dead_code)]
     shed: u64,
     clock: fn() -> Option<u64>,
     #[cfg(test)]

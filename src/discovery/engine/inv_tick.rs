@@ -4,7 +4,6 @@
 //! Owner of the inventory tick's own marks.
 
 // The moved state struct uses the engine's imports.
-#[allow(unused_imports)]
 use super::*;
 
 /// Passes in which one process may use up the scan allowance before its scan

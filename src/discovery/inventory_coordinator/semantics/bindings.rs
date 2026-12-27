@@ -182,7 +182,6 @@ impl SemanticBindingSet {
     /// install. Successor maps are not swapped (retire clears the old
     /// domain's; other domains' are preserved in place). Zero
     /// allocations: field moves only.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by install_selected_lane.
     #[allow(clippy::result_large_err)] // DR37: cold path returning the refused capacity for genuine disposal.
     pub(crate) fn install_capacity(
         &mut self,
@@ -220,7 +219,6 @@ impl SemanticBindingSet {
     /// saturation: its overflow uncertainty is proven drained, so a
     /// newly bound domain proves healthy tickets again. Every other
     /// domain's saturation is preserved.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by retire_joint_domain.
     pub(crate) fn retire_domain(&mut self, domain: NativeDomainId) -> Vec<CallerId> {
         let mut removed = BTreeSet::new();
         for binding in &self.bindings {

@@ -19,7 +19,6 @@ pub(in crate::discovery::engine) struct DroppedPassAggregate {
     pub(in crate::discovery::engine) count: u64,
     #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::discovery::engine) first_pass: u64,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::discovery::engine) last_pass: u64,
 }
 

@@ -52,29 +52,6 @@ fn counter_map<'a>(ebpf: &'a crate::bpf_maps::Ebpf, name: &str) -> Option<ReadMa
     ebpf.map(own).map(ReadMap::from)
 }
 
-/// Real Session identity only; legacy sessions refuse (no counter shape).
-#[allow(dead_code)] // Staged Session bridge; no counter loader/selector is active.
-pub(super) fn read(
-    session: &Session,
-    plan: &AttachPlan,
-    mode: CounterMode,
-    limits: CounterLimits,
-    reserve: &SemanticResourceReserver,
-) -> Result<CounterRead, ReadStage> {
-    let source = NativeSource::new(
-        |name| counter_map(&session.ebpf, name),
-        mode,
-        session.slot_object_failures(),
-    )?;
-    acquire(
-        &source,
-        session.counter_collection_generation(),
-        plan,
-        limits,
-        reserve,
-    )
-}
-
 /// Private bank bridge for every prepared counter mode (shared handles).
 #[allow(dead_code)] // Private validated bank bridge; no public/runtime reader activation.
 pub(super) fn read_banked(

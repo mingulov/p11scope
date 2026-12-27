@@ -707,7 +707,6 @@ struct DeferredOrigin {
     ticket: CallToken,
     /// Origin catalog function (F1).
     /// First production reader lands with the Q2 seal path.
-    #[cfg_attr(not(test), allow(dead_code))]
     function: u32,
     /// Origin domain (F2).
     domain: ObjectDomain,

@@ -196,7 +196,6 @@ pub(crate) enum ForcePrepareRefusal {
     CapacityBytes,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Staged ports; no Joint lane uses them yet.
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Test-only arm for the prepare gates whose triggers no fixture
     /// can pose (a duplicated association needs two receipts sharing

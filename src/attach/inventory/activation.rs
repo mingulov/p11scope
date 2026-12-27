@@ -131,10 +131,6 @@ impl InventoryTargets {
         }
     }
 
-    pub(super) fn budget(&self) -> InventoryBudget {
-        self.budget
-    }
-
     pub(super) fn holds_object(&self, object: PinnedObjectId) -> bool {
         self.pins.contains_key(&object)
     }
@@ -147,10 +143,6 @@ impl InventoryTargets {
     ) -> Option<crate::discovery::identity::HookFile> {
         let pin = self.pins.get(&object)?;
         Some(pin.renewed().hook_file().clone())
-    }
-
-    pub(super) fn object_abi(&self, object: PinnedObjectId) -> Option<ElfAbi> {
-        self.pins.get(&object).map(RetainedInventoryTarget::abi)
     }
 
     /// Takes custody of one object's retained pin (a shared clone of the

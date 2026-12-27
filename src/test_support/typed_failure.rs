@@ -14,7 +14,6 @@
 //! its cell and run id equal the result row's, so a stale sidecar from a
 //! reused output directory can never authenticate another run's row.
 
-#[allow(dead_code)] // active once the first privileged known-failing row lands
 pub(crate) const TYPED_FAILURE_PATH_ENV: &str = "P11SCOPE_TYPED_FAILURE_PATH";
 
 /// The run id the cell runner binds typed failure envelopes to.
@@ -23,31 +22,6 @@ pub const TYPED_FAILURE_RUN_ID_ENV: &str = "P11SCOPE_TYPED_FAILURE_RUN_ID";
 fn write_failure_to_path(signature: &serde_json::Value, path: &std::ffi::OsStr) {
     let encoded = serde_json::to_string(signature).expect("typed signature serializes");
     std::fs::write(path, encoded + "\n").expect("typed failure sidecar must be writable");
-}
-
-/// Records the exact typed failure branch for the current cell when the
-/// runner supplied a sidecar path. Without the runner there is no typed
-/// result stream, so local assertion behavior is unchanged.
-#[allow(dead_code)] // active once the first privileged known-failing row lands
-pub(crate) fn record_failure(signature: &serde_json::Value) {
-    assert!(
-        signature
-            .as_object()
-            .is_some_and(|object| !object.is_empty())
-    );
-    let Some(path) = std::env::var_os(TYPED_FAILURE_PATH_ENV) else {
-        return;
-    };
-    write_failure_to_path(signature, &path);
-}
-
-/// Records `signature` and fails the test without putting semantic state in
-/// the panic text. The panic is only the libtest failure trigger; the typed
-/// sidecar is the oracle record.
-#[allow(dead_code)] // active once the first privileged known-failing row lands
-pub(crate) fn fail(signature: serde_json::Value) -> ! {
-    record_failure(&signature);
-    panic!("typed known-failing oracle fired")
 }
 
 /// Whether the runner supplied a sidecar path: without it there is no

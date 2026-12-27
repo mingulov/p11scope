@@ -664,7 +664,6 @@ impl CallerRegistry {
     /// Why edges no producer covered read unknown. The scan lane leaves
     /// `ScanOnly`; the native lane (Task 6 C5) sets `NotAttached`. This
     /// only names the reason — it never makes a zero read observed.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 native lane.
     pub(crate) fn set_uncovered_reason(&mut self, reason: UnknownReason) {
         self.gap_log.uncovered_reason = reason;
     }

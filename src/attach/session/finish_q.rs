@@ -33,7 +33,6 @@ pub(crate) struct CollectedFinishQ {
     pub(in crate::attach) grant: Option<crate::semantics_objects::journal::SessionDrainGrant>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Staged Q API; no machine/terminal consumer is active.
 impl CollectedFinishQ {
     pub(crate) fn matches_owner(
         &self,
@@ -217,7 +216,6 @@ impl SessionDrainProducers {
 impl Session {
     /// Observe this Session's actual producer Q without consuming either
     /// retained ring. A pending result retains all Session ownership.
-    #[allow(dead_code)] // No machine/terminal activation in this slice.
     pub(crate) fn observe_collected_finish_q(
         &mut self,
         expected: &SessionDrainProducers,
@@ -268,7 +266,6 @@ impl Session {
 
     /// Same retained Session and current native Q only. This is not evidence
     /// of completed drain, clean prefix, process death or detach permission.
-    #[allow(dead_code)] // Pending-at-Q forwarding remains inactive in the ordinary driver.
     pub(crate) fn matches_collected_finish_q(&self, q: &CollectedFinishQ) -> bool {
         !self.detach.job().started()
             && self.stop_gate.quiescent()

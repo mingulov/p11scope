@@ -50,7 +50,6 @@ impl<Pin> NativeIdentity<Pin> for OwnerImages {
 }
 
 // The capture-facade impls below are C5's; newer compilers see them unused.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn foreign_domain() -> CookieQuery {
     CookieQuery::Unavailable("the cookie query names another native domain".into())
 }

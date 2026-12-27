@@ -180,7 +180,6 @@ impl AttestedSemanticLane {
     /// exit-retained lane refuses; the first error stays owned.
     /// Pending polls print the stop estimate and progress through
     /// `out`, same text as the blocking drive.
-    #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn poll_wound_down(
         &mut self,
         coordinator: &mut InventoryCoordinator<OsProcessSource>,
@@ -240,7 +239,6 @@ impl AttestedSemanticLane {
     /// unfinished or framed lane yields `None`; a finished frameless
     /// lane without a recorded wound-down refuses, enforcing the
     /// poll-before-take order in-API. An exit-retained lane refuses.
-    #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn take_joined_session(&mut self) -> Result<Option<Session>, SemanticRefusal> {
         if self.wind_down.exit_retained() {
             return Err(SemanticRefusal::Unavailable);
@@ -417,7 +415,6 @@ impl AttestedSemanticLane {
     }
 
     /// Mark the lane finished and exit-retained: nothing else moves.
-    #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(super) fn finish_for_exit(&mut self) {
         if let Some(live) = self.live.as_mut() {
             live.gate.finish();

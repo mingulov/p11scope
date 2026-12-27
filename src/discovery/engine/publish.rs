@@ -4,7 +4,6 @@
 //! Owner of what the capture has published.
 
 // The moved state struct uses the engine's imports.
-#[allow(unused_imports)]
 use super::*;
 
 mod commit;

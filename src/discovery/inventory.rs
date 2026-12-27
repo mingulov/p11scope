@@ -107,7 +107,6 @@ impl ImageGuard for UnavailableImageGuard {
 /// exe-identity comparison instead.
 ///
 /// [`ExecTransition`]: crate::discovery::native_binding::ExecTransition
-#[allow(dead_code)] // The fields are evidence for the native lifecycle adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ExecProof {
     owner: ProcessViewId,
@@ -133,7 +132,6 @@ pub(crate) enum RefreshCause {
     TransportRecovery(u64),
     ScopeRecheck,
     /// A natively proven exact image transition (see `ExecProof`).
-    #[allow(dead_code)] // The proof is evidence for the native lifecycle adapter.
     ValidatedExec(ExecProof),
 }
 

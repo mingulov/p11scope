@@ -356,7 +356,6 @@ impl super::super::Session {
     /// exactly; the consumer must still compare it to its real
     /// current router fence. UNRUN: live acquisition stays out of
     /// tests; the birth tests seal through `acquire_test_absence`.
-    #[allow(dead_code)] // No Session-loop wire until live activation.
     pub(crate) fn prove_image_absence(
         &mut self,
         pin: &crate::process::PidPin,

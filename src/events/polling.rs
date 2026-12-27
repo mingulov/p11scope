@@ -36,7 +36,6 @@ pub(crate) fn event_drain_positions<S: BoundedRecordSource>(
 /// poll it between transactions: on a staged drain the logical consumer
 /// moves only on consumption, so staged-but-undelivered records still
 /// read pending.)
-#[allow(dead_code)] // Only tests and the unwired completion mint consume it so far.
 pub(crate) fn events_head_pending<S: BoundedRecordSource>(drain: &EventDrain<S>) -> bool {
     let positions = drain.source.positions();
     positions.producer != positions.consumer

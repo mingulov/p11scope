@@ -35,7 +35,6 @@ pub(in crate::discovery::scan) fn scan_process_view_with_io_mode(
 
 /// Opt-in inventory identity scan. Custody receives the already opened file,
 /// never a pathname to reconstruct after the scan has completed.
-#[allow(dead_code)]
 pub(crate) fn scan_process_view_held(
     request: &ScanRequest<'_>,
     view: &ProcessView,

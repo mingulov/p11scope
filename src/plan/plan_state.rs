@@ -29,7 +29,6 @@ impl MutationCount {
 /// whole-plan replacement can replay an old fence. Transparent to plan
 /// equality; prints nothing.
 // consumed by T4: read only by the plan fence until the graph polls it.
-#[allow(dead_code)]
 pub(super) struct PlanToken(pub(super) u64);
 
 /// Token value the plan fence always refuses: minted only when the token
@@ -176,7 +175,6 @@ pub struct AttachDelta {
 
 /// Refusal before counter history is consumed; no native authority is implied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // The counter staging adapter is a separate slice.
 pub(crate) enum CounterHistoryError {
     Policy,
     Extent,

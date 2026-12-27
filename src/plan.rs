@@ -322,7 +322,6 @@ fn build(m: &Manifest) -> AttachPlan {
 /// Upper-bound label bytes for one manifest surface summary, read from the
 /// source records without allocating.
 // consumed by T4: used only by the cursor measure phase.
-#[allow(dead_code)]
 fn manifest_surface_label_bytes(
     surface: &p11scope_manifest::manifest::SurfaceRecord,
 ) -> (usize, usize, usize) {

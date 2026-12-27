@@ -339,7 +339,6 @@ impl KnownKeyIndex {
 
     /// A backend installs only complete, validated per-pass anchor alias
     /// classes. An empty class clears expectations and fails kernel proof.
-    #[allow(dead_code)] // D3a tests the seam; D3b/D3c install real anchors.
     pub(crate) fn set_kernel_slots(
         &mut self,
         key: ObjectKey,

@@ -17,7 +17,6 @@ impl CallerRegistry {
     /// Borrow both original failures before the feed can change mode. The
     /// bounded dispatcher consumes at most one head, allowing the journal to
     /// commit only that exact completed H8 original after successful fallback.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn deliver_joint_failure(
         &mut self,
         id: RegistryInstanceId,

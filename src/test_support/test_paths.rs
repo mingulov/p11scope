@@ -9,7 +9,6 @@
 //!
 //! Integration tests include this file via `#[path]`; unused
 //! functions must not warn.
-#![allow(dead_code)]
 
 use std::collections::HashSet;
 use std::sync::OnceLock;

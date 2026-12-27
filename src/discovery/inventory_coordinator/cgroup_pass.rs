@@ -374,7 +374,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.name_pruned_unfinished_scans(outcome.unfinished_generations);
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn take_cgroup_completion(&mut self) -> Option<CgroupCompletion> {
         self.cgroup_pass.completed_cgroup.take()
     }
@@ -584,7 +583,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Store custody until commit, reconcile old lifecycle only, and withhold
     /// all new facts. The final grouped sample runs inside commit_batch.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn apply_cgroup_collection(
         &mut self,
         mut collection: CgroupCollection,

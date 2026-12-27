@@ -218,7 +218,6 @@ pub(super) fn birth_reoffer_keys(
     keys
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Staged ports; no Joint lane uses them yet.
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The process of a caller, also after it ended.
     fn caller_pid(&self, caller: Option<CallerId>) -> Option<u32> {

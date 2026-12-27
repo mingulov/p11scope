@@ -38,11 +38,6 @@ impl RetiringCapture {
         self.book.domain
     }
 
-    /// The failure that preceded stop, when the capture had failed.
-    pub(crate) fn failure(&self) -> Option<&str> {
-        self.failure.as_deref()
-    }
-
     /// True once every link has had its close attempt.
     pub(crate) fn poll_completion(&mut self, deadline: Instant) -> Result<bool> {
         match &mut self.inner {

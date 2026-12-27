@@ -38,7 +38,6 @@ pub(crate) struct PlanFence {
 }
 
 // consumed by T4: the fence runs only inside the cursor poll.
-#[allow(dead_code)]
 impl PlanFence {
     /// Snapshots the fenced members. A poisoned token refuses at once, before
     /// any derivation step runs.
@@ -68,7 +67,6 @@ impl PlanFence {
 /// accounting, which is private to that module: every owned allocation below
 /// is covered by the one measured reservation before it happens.
 // consumed by T4: used only by the cursor measure phase.
-#[allow(dead_code)]
 pub(super) fn plan_bytes_for<T>(count: usize) -> Result<usize, GraphRefusal> {
     count
         .checked_mul(std::mem::size_of::<T>())
@@ -77,33 +75,28 @@ pub(super) fn plan_bytes_for<T>(count: usize) -> Result<usize, GraphRefusal> {
 }
 
 // consumed by T4: used only by the cursor measure phase.
-#[allow(dead_code)]
 pub(super) fn plan_byte_len(len: usize) -> Result<usize, GraphRefusal> {
     len.checked_add(OWNED_ALLOCATION_PADDING)
         .ok_or(GraphRefusal::Overflow)
 }
 
 // consumed by T4: used only by the cursor measure phase.
-#[allow(dead_code)]
 pub(super) fn plan_text_bytes(text: &str) -> Result<usize, GraphRefusal> {
     plan_byte_len(text.len())
 }
 
 // consumed by T4: used only by the cursor measure phase.
-#[allow(dead_code)]
 pub(super) fn plan_tree_bytes<K, V>(entries: usize) -> Result<usize, GraphRefusal> {
     scopekit_credit::memory_size::<K, V>(entries).ok_or(GraphRefusal::Overflow)
 }
 
 // consumed by T4: used only by the cursor measure phase.
-#[allow(dead_code)]
 pub(super) fn plan_add(total: &mut usize, bytes: usize) -> Result<(), GraphRefusal> {
     *total = total.checked_add(bytes).ok_or(GraphRefusal::Overflow)?;
     Ok(())
 }
 
 // consumed by T4: used only by the cursor copy/retire phases.
-#[allow(dead_code)]
 pub(super) fn next_after<K: Ord + Clone, V: Clone>(
     map: &BTreeMap<K, V>,
     after: &Option<K>,

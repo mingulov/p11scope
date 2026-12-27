@@ -12,7 +12,6 @@ pub(crate) const WITNESS_WALK_DEADLINE: std::time::Duration = std::time::Duratio
 
 pub(crate) struct LiveBackend {
     pub(super) ebpf: crate::bpf_maps::Ebpf,
-    #[allow(dead_code)]
     pub(super) links: Vec<Box<dyn std::any::Any>>,
     pub(super) last_cfg: PwCfg,
     pub(super) pidfd: Option<std::os::fd::OwnedFd>,

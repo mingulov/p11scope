@@ -41,7 +41,6 @@ impl JointCaptureOwner {
     /// calls against the adapter's mutable ledger. Splitting through
     /// the owner keeps the one-ledger/one-model identity that separate
     /// whole-owner borrows cannot lend simultaneously.
-    #[cfg_attr(not(test), allow(dead_code))] // Seal-tick/H9 wiring borrows the owner once those lanes land.
     pub(crate) fn parts(&mut self) -> (&mut JournalAdapter, &mut ObjectSemantics) {
         (&mut self.adapter, &mut self.model)
     }
@@ -53,20 +52,17 @@ impl JointCaptureOwner {
 
     /// The capture's one journal adapter (read side): raw collection
     /// binds producers and ingests through this identity.
-    #[cfg_attr(not(test), allow(dead_code))] // Raw collection through the owner arrives with the capture lane.
     pub(crate) fn adapter(&self) -> &JournalAdapter {
         &self.adapter
     }
 
     /// The capture's one journal adapter (collection side).
-    #[cfg_attr(not(test), allow(dead_code))] // Raw collection through the owner arrives with the capture lane.
     pub(crate) fn adapter_mut(&mut self) -> &mut JournalAdapter {
         &mut self.adapter
     }
 
     /// The capture's one reservation ledger (read side): the adapter's
     /// ledger, which every ledger-bearing publication shares.
-    #[cfg_attr(not(test), allow(dead_code))] // Projection-side reads arrive with the seal tick.
     pub(crate) fn ledger(&self) -> &StagingLedger {
         self.adapter.ledger()
     }
@@ -642,7 +638,6 @@ impl JointCaptureOwner {
 
     /// The capture's one object model, with its retained history (read
     /// side): seal delivery and projection borrow this identity.
-    #[cfg_attr(not(test), allow(dead_code))] // Seal delivery borrows the owner once the tick lands.
     pub(crate) fn model(&self) -> &ObjectSemantics {
         &self.model
     }

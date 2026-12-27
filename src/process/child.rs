@@ -65,13 +65,6 @@ pub(crate) fn exit_child(code: libc::c_int) -> ! {
     unsafe { libc::_exit(code) }
 }
 
-/// Ends this process without running destructors.
-#[allow(dead_code)] // No library caller today; `main.rs` exits for itself.
-#[inline]
-pub(crate) fn exit(code: i32) -> ! {
-    std::process::exit(code)
-}
-
 /// Polls `step` every `interval` until it answers, or `None` once `deadline`
 /// has passed. `step` runs at least once; the caller says what a missed
 /// deadline means.

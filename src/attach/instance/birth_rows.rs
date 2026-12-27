@@ -682,7 +682,6 @@ impl<'a, R: BirthRowReader> ExecBirthSource<'a, R> {
     }
 }
 
-#[allow(dead_code)] // As above.
 impl<R: BirthRowReader> crate::semantics_objects::journal::BirthEvidenceSource
     for ExecBirthSource<'_, R>
 {

@@ -116,11 +116,6 @@ impl MetadataLane {
             active.stop();
         }
     }
-    pub(crate) fn invalidate(&mut self) {
-        if let Some(active) = self.active.as_mut() {
-            active.invalidate();
-        }
-    }
     pub(crate) fn idle(&self) -> bool {
         self.active.as_ref().is_none_or(ActiveMetadataLane::idle)
     }
@@ -359,9 +354,6 @@ impl ActiveMetadataLane {
         self.stopped = true;
         self.runtime.stop();
         self.worker.cancel();
-    }
-    pub(crate) fn invalidate(&mut self) {
-        self.runtime.invalidate();
     }
     pub(crate) fn idle(&self) -> bool {
         self.worker.idle() && self.active.is_none()

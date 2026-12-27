@@ -4,7 +4,6 @@
 
 use super::*;
 
-#[allow(dead_code)]
 impl AttachPlan {
     /// Removal-only rebuild of this plan from surviving sources, one bounded
     /// step per credit. See the [`ConservativePlanCursor`] docs for the

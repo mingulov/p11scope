@@ -115,7 +115,6 @@ impl ScriptedSource {
         }
     }
 
-    #[allow(dead_code)] // E1: reserved scripted seam for exec scripts; churn respawns via `spawn` today.
     pub(crate) fn exec(&self, pid: u32, ino: u64, path: &str) {
         if let Some(process) = self.state.borrow_mut().get_mut(&pid) {
             process.exe = Some(ExeIdentity {
@@ -129,7 +128,6 @@ impl ScriptedSource {
     }
 
     /// Blind one pid's identity reads (liveness still answers).
-    #[allow(dead_code)] // E1: reserved scripted seam for blind-identity scripts; no workload blinds today.
     pub(crate) fn blind(&self, pid: u32) {
         if let Some(process) = self.state.borrow_mut().get_mut(&pid) {
             process.readable = false;

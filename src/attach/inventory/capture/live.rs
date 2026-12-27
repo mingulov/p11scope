@@ -136,11 +136,6 @@ impl InventoryCapture {
         self.book.backend
     }
 
-    /// The attach groups created so far (Multi; empty under Singles).
-    pub(crate) fn groups(&self) -> &[AttachGroup] {
-        &self.book.groups
-    }
-
     /// The kernel links this capture holds now: the lifecycle roots plus
     /// every entry link (one per endpoint under Singles, one per group
     /// leaf under Multi). Zero before activation.
@@ -182,10 +177,6 @@ impl InventoryCapture {
     pub(crate) fn custody(&mut self) -> ScopeCustody {
         self.poll_custody();
         self.book.custody()
-    }
-
-    pub(super) fn pid_pin(&self) -> Option<&PidPin> {
-        pid_pin_of(&self.state)
     }
 
     pub(super) fn poll_custody(&mut self) {

@@ -69,7 +69,6 @@ impl CleanupWorker {
 
     /// Test seam: injected closer and scripted clock. Production uses
     /// [`CleanupWorker::pre_start`].
-    #[allow(dead_code)]
     pub(crate) fn pre_start_with(closer: BoxCloser, clock: BoxClock) -> Self {
         Self::pre_start_with_spawn(closer, clock, |task| {
             crate::threads::builder()
@@ -287,7 +286,6 @@ impl CleanupWorker {
     /// time and asks the worker to exit, then this reports pending
     /// until the worker thread has actually finished. Completion is
     /// decided only by the reaped thread, never by `is_done`.
-    #[allow(dead_code)] // Awaiting its production caller: the non-consuming owned-detach poll.
     pub(crate) fn try_join(&mut self) -> Option<CleanupReceipt> {
         if !self.shutdown_sent {
             self.shutdown_sent = true;

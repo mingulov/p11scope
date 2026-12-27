@@ -69,7 +69,6 @@ struct HelperExec {
     #[allow(dead_code)]
     argv_bytes: Vec<u8>,
     argv: Vec<*const libc::c_char>,
-    #[allow(dead_code)]
     env: Vec<std::ffi::CString>,
     envp: Vec<*const libc::c_char>,
 }

@@ -36,7 +36,6 @@ impl SelectedActivationBinding {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by tests and the native minter.
     pub(crate) fn domain(self) -> NativeDomainId {
         self.domain
     }
@@ -46,7 +45,6 @@ impl SelectedActivationBinding {
         self.generation
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by tests and the native minter.
     pub(crate) fn image(self) -> ImageIdentity {
         self.image
     }
@@ -217,7 +215,6 @@ pub(crate) struct SelectedActivationProof {
     // current reader: the single-flight Installing state already
     // holds the request, so no keying is needed. The unification
     // wave records this link in finalizer history at install.
-    #[allow(dead_code)]
     pub(super) request: RequestId,
     pub(super) pair: PromotionPair,
     pub(super) binding: SelectedActivationBinding,

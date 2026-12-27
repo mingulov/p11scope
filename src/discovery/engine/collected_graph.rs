@@ -42,7 +42,6 @@ pub(super) enum GraphPhase {
 }
 
 /// Terminal-graph verdicts (§1.9). `Closed` is set by T4b's native flow.
-#[allow(dead_code)] // Closed is consumed by T4b.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Verdict {
     Closed,
@@ -61,7 +60,6 @@ pub(super) struct GraphService {
 /// The bounded terminal graph over the Engine's retained originals (§1.6).
 /// T4 owns the skeleton, Intake and the I1 error rows of the native phases;
 /// the cursor bodies are T4a (Freeze..Plan), T4b (Handoff..Done) and T5.
-#[allow(dead_code)] // Cursor fields consumed by T4a/T4b.
 pub(super) struct CollectedGraph {
     pub(super) phase: GraphPhase,
     pub(super) _storage: ResourceLease,
@@ -123,7 +121,6 @@ pub(super) struct CollectedGraph {
     pub(super) reclaim_forgotten: bool,
     pub(super) verdict: Option<Verdict>,
     pub(super) first_error: Option<String>,
-    pub(super) partial_noted: bool,
     pub(super) retained_error: Option<anyhow::Error>,
 }
 
@@ -190,7 +187,6 @@ impl CollectedGraph {
             reclaim_forgotten: false,
             verdict: None,
             first_error: None,
-            partial_noted: false,
             retained_error: None,
         }
     }

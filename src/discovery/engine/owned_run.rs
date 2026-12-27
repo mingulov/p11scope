@@ -4,7 +4,6 @@
 //! Owner of what the engine knows about the child that `run` started.
 
 // The moved state struct uses the engine's imports.
-#[allow(unused_imports)]
 use super::*;
 
 owned_state! {

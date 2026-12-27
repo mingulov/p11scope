@@ -270,16 +270,6 @@ impl AttestedSemanticLane {
         None
     }
 
-    /// Whether this lane's machine began a Finish that still owns control.
-    #[allow(dead_code)] // Staged Finish query; the driver reads the latched failure instead.
-    pub(crate) fn joint_finish_begun(&self) -> bool {
-        self.live.as_deref().is_some_and(|live| {
-            live.joint_machine
-                .as_ref()
-                .is_some_and(|machine| machine.finish_begun())
-        })
-    }
-
     /// Latch a terminal Finish refusal noted by the driver. Keeps the first.
     pub(crate) fn note_joint_finish_failure(&mut self, reason: SemanticRefusal) {
         self.stop.note_finish_failure(reason);

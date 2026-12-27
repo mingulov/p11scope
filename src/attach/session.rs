@@ -283,13 +283,11 @@ impl Session {
     }
 
     /// Task 3 Stage A instance tracking state (hooks, watched files).
-    #[allow(dead_code)] // Task 6 native seam (DR-T3A-1); privileged gates today.
     pub(crate) fn instance_tracking(&self) -> &InstanceTracking {
         self.proofs.instance()
     }
 
     /// Readers over the continuity maps.
-    #[allow(dead_code)] // Task 6 native seam (DR-T3A-1); privileged gates today.
     pub(crate) fn instance_maps(&self) -> InstanceMaps<'_> {
         InstanceMaps { ebpf: &self.ebpf }
     }

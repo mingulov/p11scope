@@ -224,9 +224,6 @@ impl NativeSelection {
         );
         self.state.activate()
     }
-    pub(super) fn require_active(&self) -> Result<()> {
-        self.state.active()
-    }
     pub(super) fn require_terminal(&self) -> Result<()> {
         self.state.terminal()
     }
@@ -447,11 +444,6 @@ fn bootstrap(
 /// owner's Arc allocation; cloning it allocates no new Arc or descriptor.
 #[derive(Clone)]
 pub(crate) struct SelectedSessionIdentity(crate::events::EventsDomain);
-impl SelectedSessionIdentity {
-    pub(crate) fn same_owner(&self, other: &Self) -> bool {
-        self.0.same_allocation(&other.0)
-    }
-}
 impl std::fmt::Debug for SelectedSessionIdentity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("SelectedSessionIdentity(<retained>)")
@@ -496,15 +488,6 @@ impl SelectedConstructionPermit {
         }
     }
 
-    pub(crate) fn identity(&self) -> &SelectedSessionIdentity {
-        &self.owner
-    }
-    pub(crate) fn original(&self) -> &std::sync::Arc<crate::process::PidPin> {
-        &self.original
-    }
-    pub(crate) fn parent(&self) -> &super::Scope {
-        &self.parent
-    }
     pub(crate) fn domain(&self) -> super::capture::NativeDomainId {
         self.domain
     }
@@ -513,9 +496,6 @@ impl SelectedConstructionPermit {
     }
     pub(crate) fn generation(&self) -> u64 {
         self.generation
-    }
-    pub(crate) fn baseline(&self) -> &baseline::PromotionImageBaseline {
-        &self.baseline
     }
     pub(crate) fn validate_conversion(
         &self,
@@ -707,9 +687,6 @@ impl PreparedSelectedSession {
             }),
             Err(error) => Err(SelectedPreparationFailure::retaining(session, error)),
         }
-    }
-    pub(crate) fn identity(&self) -> &SelectedSessionIdentity {
-        self.permit.identity()
     }
 
     /// Concrete one-way handoff. This is deliberately not into_parts or a

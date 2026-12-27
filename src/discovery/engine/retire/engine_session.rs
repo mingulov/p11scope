@@ -194,7 +194,6 @@ pub(crate) trait EngineSession {
         bail!("this native leaf has no collected carrier")
     }
     // T3's carrier predicate; consumed by T4b (G24).
-    #[allow(dead_code)]
     fn collected_retirement_is_physical(&self) -> bool {
         true
     }

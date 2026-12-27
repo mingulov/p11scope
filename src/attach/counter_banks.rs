@@ -143,7 +143,6 @@ impl CounterBanks {
     }
 
     #[cfg(test)]
-    #[allow(dead_code)] // The size comes from a resolver in src/run; remove both together.
     pub(crate) fn detail_child_ring_bytes(&self) -> u32 {
         self.detail_child_ring_bytes
     }

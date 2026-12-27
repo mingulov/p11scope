@@ -12,9 +12,7 @@ pub(crate) struct AcceptedRequest<'a> {
     pub(super) pid: u32,
     pub(super) ranges: &'a [(u64, u64)],
     pub(super) entries: &'a [MapEntry],
-    #[allow(dead_code)] // The D3c promotion packet uses this original fd.
     pub(super) pidfd: Option<std::os::fd::BorrowedFd<'a>>,
-    #[allow(dead_code)] // The central segment hook also includes idle plans.
     pub(super) kind: AcceptedKind,
     /// The validated survivor for a zombie-group confirm, borrowed from
     /// the preparation that minted it. `Some` exactly for zombie-group
@@ -25,7 +23,6 @@ pub(crate) struct AcceptedRequest<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum AcceptedKind {
     Confirm,
-    #[allow(dead_code)]
     Idle,
 }
 
@@ -39,11 +36,9 @@ impl AcceptedRequest<'_> {
     pub(crate) fn entries(&self) -> &[MapEntry] {
         self.entries
     }
-    #[allow(dead_code)]
     pub(crate) fn pidfd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
         self.pidfd
     }
-    #[allow(dead_code)]
     pub(crate) fn kind(&self) -> AcceptedKind {
         self.kind
     }

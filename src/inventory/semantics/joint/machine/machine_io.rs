@@ -53,14 +53,12 @@ pub(crate) trait JointMachineIo {
     /// The Session override admits the live Finish request against the
     /// owning lane; the default refuses. A test may forward only the
     /// existing immediate admission gate.
-    #[allow(dead_code)] // Default refuses; the Session override serves the live Finish.
     fn request_finish_stop(
         &mut self,
         _lane: &mut AttestedSemanticLane,
     ) -> Result<(), SemanticRefusal> {
         Err(SemanticRefusal::Unavailable)
     }
-    #[allow(dead_code)] // Default observes no Q; the Session override serves the live Finish.
     fn observe_finish_q(
         &mut self,
         _lane: &mut AttestedSemanticLane,
@@ -76,11 +74,9 @@ pub(crate) trait JointMachineIo {
     fn stands_at_skipped_hooks(&mut self, _lane: &mut AttestedSemanticLane) -> bool {
         false
     }
-    #[allow(dead_code)] // No terminal native-owner bridge is active yet.
     fn finish_discovery_domain(&self) -> Result<&DiscoveryDomain, SemanticRefusal> {
         Err(SemanticRefusal::Unavailable)
     }
-    #[allow(dead_code)] // The inert port never allocates or polls a Raw.
     fn collect_raw_at_q(
         &mut self,
         _lane: &mut AttestedSemanticLane,
@@ -92,7 +88,6 @@ pub(crate) trait JointMachineIo {
     ) -> Result<(RawJointQuantum, Option<DispatchPoll>), RawQuantumRefusal> {
         Err(RawQuantumRefusal::DispositionMismatch)
     }
-    #[allow(dead_code)] // The inert port never advances the original cursor.
     fn continue_raw_at_q(
         &mut self,
         _lane: &mut AttestedSemanticLane,
@@ -103,7 +98,6 @@ pub(crate) trait JointMachineIo {
     ) -> Result<DispatchPoll, RawQuantumRefusal> {
         Err(RawQuantumRefusal::DispositionMismatch)
     }
-    #[allow(dead_code)] // Bounded real Engine service is not implemented yet.
     fn service_finish_discovery(
         &mut self,
         _lane: &mut AttestedSemanticLane,
@@ -117,14 +111,12 @@ pub(crate) trait JointMachineIo {
     /// without moving records. The discovery loop yields only after 64
     /// consecutive credits without progress, so graph work is not capped
     /// by the record count.
-    #[allow(dead_code)] // Observed once the discovery loop spends graph credits.
     fn finish_discovery_progressed(
         &self,
         coordinator: &InventoryCoordinator<OsProcessSource>,
     ) -> bool {
         coordinator.collected_finish_progressed()
     }
-    #[allow(dead_code)] // No Stop output allowance is invented by this scaffold.
     fn finish_h0_storage_bytes(
         &self,
         _lane: &AttestedSemanticLane,
@@ -134,7 +126,6 @@ pub(crate) trait JointMachineIo {
     ) -> Result<usize, SemanticRefusal> {
         Err(SemanticRefusal::ProviderStorage)
     }
-    #[allow(dead_code)] // Capture.stop and its report remain inactive.
     fn finish_h0_at_q(
         &mut self,
         _lane: &mut AttestedSemanticLane,

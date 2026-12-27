@@ -52,7 +52,6 @@ impl Session {
     /// Borrow the one retained cursor, its frozen decode rows and live fault
     /// maps together. These disjoint borrows add no drain or admission authority.
     /// The selected Joint caller must refuse a missing attested decode table.
-    #[allow(dead_code)] // N1 collection bridge is staged until its real grants exist.
     pub(crate) fn joint_collection_io(
         &mut self,
     ) -> Result<(

@@ -4,7 +4,6 @@
 
 use super::*;
 
-#[allow(dead_code)]
 impl ConservativePlanCursor {
     /// One lowering unit: one source piece through the shared lowering,
     /// converted to owned form. Piece lowering is O(piece) per unit (one

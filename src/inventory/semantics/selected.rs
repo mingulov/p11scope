@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::attach::selected_detailed::{
-    SelectedConstructionPermit, SelectedPreparationFailure, SelectedSessionIdentity,
+    SelectedConstructionPermit, SelectedPreparationFailure,
 };
 
 /// Only the concrete native conversion can supply the move-only construction
@@ -16,7 +16,6 @@ pub(crate) struct ProvisionalSelectedLane {
     /// live Session into a real failure owner and polls the exact
     /// joined-cleanup path. `Some` forbids installation: a lane that
     /// started disposal never installs, and vice versa.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by the lifecycle service.
     disposing: Option<SelectedPreparationFailure>,
 }
 
@@ -58,16 +57,10 @@ impl ProvisionalSelectedLane {
         })
     }
 
-    #[allow(dead_code)] // STAGED: sealed-lane identity accessor for the lifecycle service, like its siblings; no test covers it yet.
-    pub(crate) fn identity(&self) -> &SelectedSessionIdentity {
-        self.permit.identity()
-    }
-
     /// The activation binding this sealed lane carries (D3/D10): the
     /// permit's exact domain, generation and image. The CAS receipt
     /// and the install entry match against this; values only, never
     /// authority.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the lifecycle service.
     pub(crate) fn activation_binding(
         &self,
     ) -> crate::inventory_promotion::lifecycle::SelectedActivationBinding {
@@ -76,7 +69,6 @@ impl ProvisionalSelectedLane {
 
     /// The sealed live Session for the native activation CAS only.
     /// Borrowed, never moved: the CAS runs against this owner.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the lifecycle service.
     pub(crate) fn live_session(&self) -> Option<&Session> {
         self.lane.live.as_ref().map(|live| &live.session)
     }
@@ -87,7 +79,6 @@ impl ProvisionalSelectedLane {
     /// the exact `SelectedPreparationFailure` joined-cleanup path, so
     /// a settled receipt here proves as much as a settled
     /// preparation failure. Never fabricates settlement.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the lifecycle service.
     pub(crate) fn poll_dispose(
         &mut self,
         out: &mut dyn std::io::Write,
@@ -135,7 +126,6 @@ impl ProvisionalSelectedLane {
     /// lane's binding. A mismatched proof (or a lane that started
     /// disposal) returns the lane uninstalled for genuine disposal;
     /// nothing half-installs.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the lifecycle service.
     #[allow(clippy::result_large_err)] // DR37: cold path returning the refused lane for genuine disposal.
     pub(crate) fn into_live_lane(
         self,

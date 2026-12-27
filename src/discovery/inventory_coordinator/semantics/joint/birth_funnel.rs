@@ -266,7 +266,6 @@ pub(super) fn disclose_s1_birth_deferred(
     });
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Staged ports; no Joint lane uses them yet.
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Diagnostic-only birth funnel for the stop disclosure.
     pub(crate) fn joint_birth_funnel(&self) -> &JointBirthFunnel {

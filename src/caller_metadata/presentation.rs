@@ -275,20 +275,6 @@ impl MountContext {
     }
 }
 
-/// Proof of mount-root coordinate agreement for numeric provenance.
-///
-/// Only the future mount resolver — holding the verified cgroup2 root FD
-/// and proving the observer cgroup-namespace coordinate system matches the
-/// proc presentation — may mint a production implementor. This packet
-/// provides none; [`CallerMetadata::sampled`] withholds numerics and
-/// [`CallerMetadata::sampled_with_proof`] stays uncalled in production.
-pub(crate) trait DirectoryProof {
-    /// The resolved caller's cgroup directory inode (not a scope-root ID).
-    fn directory_inode(&self) -> u64;
-    /// The held lookup context for this capture.
-    fn mount_context(&self) -> MountContext;
-}
-
 /// Canonical container runtime label for the actual parser hint.
 /// Shared with workload labels so the two cannot drift.
 pub(crate) fn runtime_label(runtime: RuntimeHint) -> &'static str {
@@ -557,26 +543,6 @@ impl CallerMetadata {
                 }
             }
         }
-    }
-
-    /// Project one sample plus mount-proofed numeric identity. The proof
-    /// upgrades only a stable (cgroup-`Sampled`) membership; refused
-    /// membership stays `Unknown` regardless of proof. No production
-    /// implementor of [`DirectoryProof`] exists in this packet.
-    pub(crate) fn sampled_with_proof<P: DirectoryProof>(
-        revision: u64,
-        started_ns: u64,
-        ended_ns: u64,
-        sample: &UncommittedSample,
-        proof: &P,
-    ) -> Self {
-        let mut base = Self::sampled(revision, started_ns, ended_ns, sample);
-        if base.cgroup.status == CgroupStatus::Sampled {
-            base.cgroup.directory_inode = Some(proof.directory_inode());
-            base.cgroup.mount_context = Some(proof.mount_context());
-            base.cgroup.reason = None;
-        }
-        base
     }
 
     /// Failed refresh with no new read: clears every current claim

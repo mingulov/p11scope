@@ -4,7 +4,6 @@
 
 use super::*;
 
-#[allow(dead_code)]
 impl ConservativePlanCursor {
     /// One bounded derivation step. Returns `true` exactly when the step
     /// reached `Ready`.

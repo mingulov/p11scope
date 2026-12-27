@@ -9,7 +9,6 @@ owned_state! {
     pub(super) struct Tallies {
         /// Diagnostic close-reason counts for pre-grant linked quanta
         /// (F4). Read by tests and the debug taint line.
-        #[cfg_attr(not(any(test, debug_assertions)), allow(dead_code))]
         pregrant_close_counts: PregrantCloseCounts,
         /// Diagnostic-only birth-funnel drops: birth-bearing receipts in
         /// collected batches refused at the accumulator merge. Saturating;

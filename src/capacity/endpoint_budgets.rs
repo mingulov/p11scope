@@ -149,7 +149,6 @@ pub(crate) struct CallerBudget {
 impl CallerBudget {
     // The private constructor becomes a production call site when caller
     // activation is selected; the current public CLI remains global-only.
-    #[allow(dead_code)]
     pub(crate) fn new(
         endpoint_budget: InventoryBudget,
         pair_limit: u64,

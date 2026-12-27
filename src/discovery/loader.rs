@@ -36,7 +36,6 @@ pub(crate) const LOADER_CHILD_RESERVE_REASON: &str = "loader contexts 249-256 ar
 /// issues each context exactly once and never recycles storage, so every
 /// allocated context is its slot's first incarnation.
 // Staged until reuse activation wires the adapter; only tests use it now.
-#[allow(dead_code)]
 pub(crate) const LOADER_ADAPTER_GENERATION: u32 = 1;
 const MIN_STATE_DELTA: i64 = -(1_i64 << 54);
 const MAX_STATE_DELTA: i64 = (1_i64 << 54) - 1;

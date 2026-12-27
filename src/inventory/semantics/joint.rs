@@ -526,19 +526,6 @@ fn with_native<N: JointNativeIo, W: ReadyBirthLookup + ?Sized, R>(
 }
 
 impl AttestedSemanticLane {
-    /// Borrow the actual Session sequentially, while birth and pending
-    /// checks share the same immutable Capture. H0 mutations run outside
-    /// this scope; the callback cannot return a reader or owner borrow.
-    #[allow(dead_code)] // The following machine slice calls the actual Session entrypoint.
-    pub(crate) fn with_joint_commit_io<W: Borrow<RetainedBirthWitness>, R>(
-        &mut self,
-        witnesses: &[W],
-        inspect: impl for<'io> FnOnce(JointCommitIo<'io>) -> R,
-    ) -> Result<R, SemanticRefusal> {
-        self.with_joint_native(witnesses, inspect)
-    }
-
-    #[cfg_attr(test, allow(dead_code))] // Test I/O substitutes the native leaf; the actual Session uses this entrypoint.
     pub(crate) fn with_joint_commit_io_for_births<R>(
         &mut self,
         witnesses: &RetainedJointBirths,
@@ -626,7 +613,6 @@ pub(crate) fn with_joint_commit_io_for_births_test<N: JointNativeIo, R>(
 }
 
 // One authority loop for the legacy caller and the inactive collected machine.
-#[allow(dead_code)] // The collected runtime calls this path after its AwaitH0 state lands.
 pub(crate) fn bind_collected_semantic_callers(
     coordinator: &mut super::InventoryCoordinator<super::OsProcessSource>,
     lane: &mut AttestedSemanticLane,

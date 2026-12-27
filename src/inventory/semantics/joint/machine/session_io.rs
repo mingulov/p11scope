@@ -19,13 +19,11 @@ fn stop_before_q(
 
 /// No Session borrow survives a leaf call. The retained producer allocation
 /// is captured once; every operation checks it against the same live owner.
-#[allow(dead_code)] // The actual Session bridge is staged until ordinary driver selection.
 pub(in crate::inventory_semantics::joint) struct SessionMachineIo {
     pub(in crate::inventory_semantics::joint) producers: SessionDrainProducers,
     pub(super) discovery: Option<DiscoveryDomain>,
 }
 
-#[allow(dead_code)] // Paired with the inactive actual Session entrypoints below.
 impl SessionMachineIo {
     pub(super) fn live_owner<'a>(
         &self,

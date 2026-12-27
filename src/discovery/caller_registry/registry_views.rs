@@ -55,7 +55,6 @@ impl CallerRegistry {
         self.records.module(id)
     }
 
-    #[allow(dead_code)] // Key lookup for the privileged entry feed; unit tests pin it.
     pub(crate) fn module_id_for(&self, key: &ModuleKey) -> Option<ModuleId> {
         self.records.module_id(key)
     }

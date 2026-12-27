@@ -14,7 +14,6 @@ pub(crate) struct Slot(pub u32);
 /// Evidence answers a requested range only; keys, permissions and paths
 /// continue to come from the pinned maps snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // D3a is userspace-only; D3c supplies kernel evidence.
 pub(crate) enum RangeProof {
     MapFiles(StatFileId),
     Kernel(Slot),

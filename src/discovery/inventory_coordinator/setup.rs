@@ -218,7 +218,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Test read of the Engine's graph-input generation (§1.3).
     #[cfg(test)]
-    #[allow(dead_code)] // Consumed by T14.
     pub(crate) fn graph_inputs_epoch_for_test(&self) -> u64 {
         self.engine.graph_inputs_epoch_for_test()
     }
@@ -406,7 +405,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Borrow the canonical capture owner for raw custody and publication,
     /// preserving its model history and reservation ledger.
-    #[cfg_attr(not(test), allow(dead_code))] // Staged collection port; ordinary Joint is inactive.
     pub(crate) fn joint_capture_mut(
         &mut self,
     ) -> &mut crate::semantics_objects::journal::joint_driver::JointCaptureOwner {

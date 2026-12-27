@@ -137,7 +137,6 @@ pub(crate) use self::native_identity::*;
 /// serde form, `Default`, ordering, or production conversion from wire
 /// identity.
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Packet 2 preparation consumes this.
 pub(crate) struct BoundImage {
     ticket: DomainCookie,
     full_exec_id: u64,
@@ -149,7 +148,6 @@ impl std::fmt::Debug for BoundImage {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Packet 2 preparation consumes this.
 impl BoundImage {
     /// The settled binder association only: the production factory below.
     fn from_settled(ticket: DomainCookie, full_exec_id: u64) -> Self {

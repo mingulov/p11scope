@@ -201,7 +201,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// One real Session/Q continuation. Acquiring transport and dispatching
     /// retained Engine work are separate bounded opportunities.
-    #[allow(dead_code)] // The private collected machine is not selected by ordinary inventory.
     pub(crate) fn service_collected_finish_session(
         &mut self,
         session: &mut Session,
@@ -364,7 +363,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Arms or disarms the promotion-Finish drain (OD-11). Set for exactly
     /// one coordinator before its Finish; the coordinator is consumed after.
-    #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn set_promotion_finish(&mut self, on: bool) {
         self.finish_drain.promotion_finish = on;
     }
@@ -377,7 +375,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Calls into `service_collected_finish_records_with` (test count).
     #[cfg(test)]
-    #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn engine_collected_finish_calls(&self) -> u64 {
         self.finish_drain.engine_collected_finish_calls
     }
@@ -385,7 +382,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Test seam seeding one retirement intent plus one pending leader-exit
     /// assessment in the coordinator's Engine (R-26 N2 twin, T12c).
     #[cfg(test)]
-    #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn seed_collected_finish_work_for_test(&mut self, view: ProcessViewId) {
         self.engine.seed_collected_finish_work_for_test(view);
     }
@@ -457,7 +453,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// chain is empty. The lane calls this while opening the next graph
     /// batch so no synchronous close joins a graph credit.
     // consumed by T12a: called when the next graph batch opens.
-    #[allow(dead_code)]
     pub(crate) fn close_retired_graph_files(&mut self, max: usize) -> bool {
         self.engine.close_retired_files(max)
     }

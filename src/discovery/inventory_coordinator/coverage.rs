@@ -271,7 +271,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// `scope` is explicitly System, Cgroup, or the capture's PID incarnation:
     /// only a caller of that pid whose start time matches, and the first
     /// such caller (image) only, is in scope — a reused pid never is.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 starts native capture.
     pub(crate) fn begin_capture_coverage(&mut self, scope: CaptureScopeCoverage) {
         self.coverage.capture = Some(CaptureCoverage {
             scope,
@@ -381,7 +380,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// installs still land, now `lossy`), the loss is a gap, and no
     /// watch starts after. After stop it stages nothing: ended
     /// intervals are frozen facts.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards custody.
     pub(crate) fn note_capture_custody(&mut self, custody: &ScopeCustody) {
         let Some(capture) = self.coverage.capture.as_mut() else {
             return;
@@ -526,7 +524,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// (`WatchedNoUse{since, until}`). A watch no clean read proved after
     /// its start reads unknown. A terminal read with unproven health is
     /// not clean, so it never extends an interval.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 stops native capture.
     pub(crate) fn end_capture_coverage(&mut self, at_ns: u64) {
         if self
             .coverage

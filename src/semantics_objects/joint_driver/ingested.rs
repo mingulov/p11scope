@@ -131,7 +131,6 @@ impl S1OriginalDisposition<'_, '_> {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Prepared-claim/audit ports; the ordinary Joint lane remains inactive.
 impl IngestedRaw {
     pub(crate) fn frontier(&self) -> ConsumptionOrdinal {
         self.frontier

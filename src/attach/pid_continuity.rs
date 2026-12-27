@@ -29,12 +29,9 @@ mod preservation;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PidContinuityRefusal {
     Domain,
-    Time,
     Loss,
     Fault,
     Serial,
-    Registration,
-    Target,
     Terminal,
     Unavailable,
 }

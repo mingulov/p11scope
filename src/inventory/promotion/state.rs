@@ -16,7 +16,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct CaptureId(u64);
 
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): constructed by the runtime owner per run; compared here today.
 impl CaptureId {
     pub(crate) fn new(raw: u64) -> Self {
         Self(raw)
@@ -198,7 +197,6 @@ impl PromotionEnd {
 /// The visible promotion state machine. `Active` is reported only when
 /// the runtime owner supplies a genuine activation result through a
 /// status update — this control never self-activates.
-#[cfg_attr(not(test), allow(dead_code))]
 // STAGED (DR37): Preparing/Validating/Active/Refused/Ended are entered via runtime status updates; Queued/Stopping/Idle transitions run today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromotionState {
@@ -248,7 +246,6 @@ pub(crate) enum PromotionOutcome {
 /// global last request. A capture that is not the bound one, or a
 /// serial that is not the outstanding one, is stale/foreign and
 /// ignored before any mailbox/state/note change.
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): constructed by the runtime owner; consumed by set_status today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromotionStatusUpdate {
     pub(crate) capture: CaptureId,
@@ -256,7 +253,6 @@ pub(crate) struct PromotionStatusUpdate {
     pub(crate) outcome: PromotionOutcome,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): constructed by the runtime owner from its held request; consumed by set_status today.
 impl PromotionStatusUpdate {
     pub(crate) fn new(capture: CaptureId, request: RequestId, outcome: PromotionOutcome) -> Self {
         Self {
@@ -514,7 +510,6 @@ impl PromotionControl {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): the runtime owner drives enable/take/set_status; the UI key paths run today.
 impl PromotionControl {
     /// Bind the control to one capture run. Idempotent for the same
     /// capture; a different capture never silently rebinds. After the

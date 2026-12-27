@@ -141,7 +141,6 @@ impl SemanticCapture {
 
     /// Resolve only validated original waiters into the caller's already-paid
     /// report. No ring poll, scan, global fault, new position or Stop occurs.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[allow(clippy::too_many_arguments)] // Keep original owner, Q and caller-owned output explicit.
     pub(super) fn resolve_collected_pending_at_q_with(
         &mut self,

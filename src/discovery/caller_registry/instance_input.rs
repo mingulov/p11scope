@@ -315,7 +315,6 @@ enum InstanceScope {
 impl CallerRegistry {
     /// Borrow one original frame result and its private work cursor. A
     /// registry ID or caller-supplied settled vector cannot construct this view.
-    #[cfg_attr(not(test), allow(dead_code))] // Ordinary Joint activation remains gated.
     pub(crate) fn deliver_joint_seal(
         &mut self,
         id: RegistryInstanceId,
@@ -489,7 +488,6 @@ impl CallerRegistry {
     /// Post-delivery bookkeeping: decrement the current Joint count
     /// for feeds leaving that mode, and retain delivered Joint evidence
     /// as the H8 projection for capture.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn after_joint_delivery(
         &mut self,
         id: RegistryInstanceId,

@@ -680,7 +680,6 @@ impl CallerRegistry {
     }
 
     /// Joint-mode feeds (the effects-tee guard reads this).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn joint_feeds(&self) -> usize {
         self.joint_feed.open_feeds()
     }

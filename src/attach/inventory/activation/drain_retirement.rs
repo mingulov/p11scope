@@ -162,18 +162,10 @@ impl RetiringInventory {
         self.state.as_ref()?.info_evidence(deadline)
     }
 
-    pub(super) fn usage_snapshot(&mut self, window: InventoryReadWindow) -> InventoryUsageSnapshot {
-        self.state.as_mut().unwrap().usage_snapshot(window, true)
-    }
-
     pub(in crate::attach::inventory) fn discovery_head_pending(&self) -> bool {
         self.state
             .as_ref()
             .is_some_and(InventoryState::discovery_head_pending)
-    }
-
-    pub(super) fn fallback_evidence(&self) -> RetirementFallbackEvidence {
-        self.state.as_ref().unwrap().fallback.clone()
     }
 
     /// The retained state, until `try_finish` transfers it.
@@ -183,10 +175,6 @@ impl RetiringInventory {
 
     pub(in crate::attach::inventory) fn state_mut(&mut self) -> Option<&mut InventoryState> {
         self.state.as_mut()
-    }
-
-    pub(in crate::attach::inventory) fn control_error(&self) -> Option<&str> {
-        self.control_error.as_deref()
     }
 
     /// True once every link had its close attempt (the detach half
@@ -376,9 +364,5 @@ impl RetiredInventory {
 
     pub(super) fn usage_snapshot(&mut self, window: InventoryReadWindow) -> InventoryUsageSnapshot {
         self.state.usage_snapshot(window, true)
-    }
-
-    pub(super) fn discovery_dequeue(&mut self) -> Result<Option<DiscoveryRecord>> {
-        self.state.discovery_dequeue()
     }
 }

@@ -57,7 +57,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// releases the lane and the retire below disposes the shadow
     /// with the namespace. Staged h9 ledger entries also need the
     /// lane: retiring replaces the joint owner they charge against.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the driver wind-down.
     pub(crate) fn joint_domain_has_pending_work(&self, domain: NativeDomainId) -> bool {
         if self.joint_capture.ledger().staged() != 0 {
             return true;
@@ -95,7 +94,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// still live; this entry keeps the namespace-quiescence gate.
     /// Legacy lanes have no seal audit to drain h3, so their evidence
     /// drops with the namespace here, as before the Joint path.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the driver on completion.
     pub(crate) fn retire_joint_domain(
         &mut self,
         completion: SessionNativeCompletion,
@@ -159,7 +157,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// evidence is still staged, or the domain still has pending work. A drained domain
     /// delegates to `retire_joint_domain`, which reports a foreign
     /// completion as `NotLiveDomain`.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED: the promotion driver wires the lane; tests exercise it.
     pub(crate) fn retire_joint_domain_with_lane(
         &mut self,
         lane: &AttestedSemanticLane,

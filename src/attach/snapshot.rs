@@ -286,7 +286,6 @@ pub(super) fn publish_and_freeze_tail_calls(ebpf: &mut Ebpf, enabled: bool) -> R
 }
 
 impl Session {
-    #[allow(dead_code)] // Staged for the Session-bound complete counter reader.
     pub(crate) const fn counter_collection_generation(&self) -> NonZeroU64 {
         self.setup.counter_collection_generation()
     }

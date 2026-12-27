@@ -86,10 +86,6 @@ impl OwnedInfoDrain {
         fixed.copy_from_slice(bytes);
         Ok(Some(InfoItem::Record(fixed)))
     }
-
-    pub(in crate::attach::inventory) fn consumed(&self) -> u64 {
-        self.consumed
-    }
 }
 
 /// Keymeta Task 7 (spec §17.4): submitted INFO records from the

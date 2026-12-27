@@ -52,7 +52,6 @@ pub(crate) trait WitnessBackend {
 
 /// One calibrated pre-arm file: held fd, stamp, kernel key.
 pub(crate) struct WitnessFile {
-    #[allow(dead_code)]
     pub fd: std::os::fd::OwnedFd,
     /// The witness fd's open-time stamp: condition 4 requires it to name the
     /// pre-arm pin's held file in the state the pin holds it (a copy-up
@@ -65,7 +64,6 @@ pub(crate) struct WitnessFile {
 
 /// Started witness awaiting finalize (P2-5 owns the walk/close).
 pub(crate) struct StartupWitness<B> {
-    #[allow(dead_code)]
     pub backend: B,
     pub files: Vec<WitnessFile>,
     pub active_ns: u64,

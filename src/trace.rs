@@ -350,14 +350,12 @@ impl CallerReasons {
 
     /// Retained distinct failing callers (outer entries, at most the
     /// cap) — the R11 outer size for the memory-counter lane.
-    #[cfg_attr(not(test), allow(dead_code))] // Staged R11 size API; the memory-counter lane consumes it.
     pub(crate) fn caller_entries(&self) -> usize {
         self.calls.len()
     }
 
     /// Retained (function, rv) rows across callers, folded overflow rows
     /// included — the R11 inner size for the memory-counter lane.
-    #[cfg_attr(not(test), allow(dead_code))] // Staged R11 size API; the memory-counter lane consumes it.
     pub(crate) fn row_entries(&self) -> usize {
         self.calls
             .values()

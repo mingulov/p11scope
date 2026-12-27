@@ -333,7 +333,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// proven exec transition retires its incarnation and admits the
     /// successor (the receipt carries those events). The binder census is
     /// staged with every call.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 drives native capture.
     pub(crate) fn stage_native(
         &mut self,
         batch: NativeBatch,
@@ -723,7 +722,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// consumes: the post-stop terminal refresh stages through this
     /// same call, and a failure beginning there demotes the retained
     /// counts exactly like a live one (P1-5 terminal-first).
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards batches.
     pub(crate) fn note_witness_batch(&mut self, batch: &WitnessBatch) {
         if let Some(recorder) = self.diag.recorder() {
             let health = u16::from(batch.health_unproven.is_some())

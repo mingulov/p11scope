@@ -84,7 +84,6 @@ impl LiveJointMachine {
 
     /// Latch the request before invoking the existing immediate admission
     /// gate. The same machine retains every later Q/report/frame owner.
-    #[allow(dead_code)] // Live Finish entry: the Joint finish driver begins here.
     pub(crate) fn begin_finish_with_io<I: JointMachineIo>(
         &mut self,
         lane: &mut AttestedSemanticLane,
@@ -155,7 +154,6 @@ impl LiveJointMachine {
     }
 
     /// Bounded service of the same original until actual Finish publication.
-    #[allow(dead_code)] // Live Finish entry: the Joint finish driver polls here.
     pub(crate) fn poll_finish_with_io<I: JointMachineIo>(
         &mut self,
         lane: &mut AttestedSemanticLane,

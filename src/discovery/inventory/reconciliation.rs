@@ -303,27 +303,6 @@ impl Engine {
         Ok(PreflightedReconciliation { prepared })
     }
 
-    /// The scoped permit-backed apply for a preflighted
-    /// reconciliation: bounded pure work only. Revalidates the owner
-    /// image, identity, revision, and liveness through the passed
-    /// guard (the commit's replay guard over the stored observation),
-    /// then applies the candidate. The provider pins stand on their
-    /// pre-sample preflight seal — no `check_unchanged` runs here —
-    /// while the generic entry above keeps its own boundary check.
-    // No generic caller remains: activation and refresh commit
-    // through their proof entries below. The entry stays as the
-    // refusal boundary any future generic caller must cross.
-    #[allow(dead_code)]
-    pub(crate) fn commit_preflighted_reconciliation(
-        &mut self,
-        preflighted: PreflightedReconciliation,
-        guard: &mut dyn ImageGuard,
-    ) -> Result<InventoryCommit> {
-        self.note_graph_inputs_mutated();
-        self.refuse_scoped_refresh_owner(preflighted.prepared.identity.owner)?;
-        self.commit_preflighted_reconciliation_scoped(preflighted, guard)
-    }
-
     /// The scoped apply itself, reached only through the
     /// permit-backed activation and refresh proof entries (the
     /// generic entry above refuses scoped-refresh candidates).

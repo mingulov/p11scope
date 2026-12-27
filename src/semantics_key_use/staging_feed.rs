@@ -12,7 +12,6 @@ impl JointStaging {
     }
 
     /// Retained payloads disposed once as history-only.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn history_disposed(&self) -> u64 {
         self.history_disposed
     }
@@ -229,7 +228,6 @@ impl JointStaging {
     }
 
     /// Currently staged (unsettled) payloads.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn staged_len(&self) -> usize {
         self.staged.len()
     }

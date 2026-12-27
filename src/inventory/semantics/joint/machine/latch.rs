@@ -42,7 +42,6 @@ owned_state! {
         /// Staging diagnosis. Set only on the cold refusal path; a
         /// refused machine retains Staging, so no later success can make
         /// it stale. Read by tests only.
-        #[cfg_attr(not(test), allow(dead_code))]
         staging_detail: Option<StagingDetail>,
         /// The audit step's internal preflight refusal code, if the
         /// latched refusal came from the audit itself refusing before it

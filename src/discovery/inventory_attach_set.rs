@@ -168,7 +168,6 @@ impl InventoryAttachSet {
 
 /// The read side the capture facade (Task 6 C3) attaches through. Until it
 /// lands, only tests read it.
-#[cfg_attr(not(test), allow(dead_code))]
 impl InventoryAttachSet {
     pub(crate) fn len(&self) -> usize {
         self.endpoints.len()

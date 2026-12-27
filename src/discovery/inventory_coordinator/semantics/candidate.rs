@@ -286,7 +286,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Reserve before the SAME candidate factory clones generation identity.
     /// Looking up borrowed source facts and sharing the original Arc allocate
     /// no storage and grant no owner/provider authority.
-    #[cfg_attr(not(test), allow(dead_code))] // Staged promotion path: exercised by the promotion staging tests; no production driver wires it yet.
     pub(crate) fn prepare_legacy_promotion_candidate(
         &self,
         caller: CallerId,
@@ -433,7 +432,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// `proves_provider_module` check. An early filter only: unknown
     /// lifecycle evidence passes here, and the native permit
     /// validation stays the authority downstream.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the driver before start.
     pub(crate) fn validate_selected_pair_liveness(
         &self,
         pair: PromotionPair,
@@ -541,17 +539,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         Ok((pin, record.incarnation))
     }
 
-    /// The seal grant's association proof (D9): the namespace's first
-    /// admitted call, borrowed for the per-quantum mint. `None`
-    /// before the first admission finalizes: the seal then refuses,
-    /// honestly without a grant.
-    #[allow(dead_code)] // STAGED (DR37/H8): called by the joint seal driver; no test seals yet.
-    pub(crate) fn seal_admission(&self) -> Option<&AdmittedInstanceCall> {
-        self.semantic_finalizer
-            .as_ref()
-            .and_then(|state| state.seal_admission.as_ref())
-    }
-
     /// Install a proof-gated promoted lane (DR37): the proof must
     /// name exactly the lane's binding (checked before any
     /// mutation), the pre-reserved capacity becomes the binding
@@ -560,7 +547,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// refusal returns the lane and capacity uninstalled for
     /// genuine disposal; nothing half-installs. The proof is
     /// consumed by the install it authorized.
-    #[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): called by the driver on install.
     #[allow(clippy::result_large_err)] // DR37: cold path returning the refused parts for genuine disposal.
     pub(crate) fn install_selected_lane(
         &mut self,

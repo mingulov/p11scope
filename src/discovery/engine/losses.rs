@@ -4,7 +4,6 @@
 //! Owner of the capture-lifetime loss counts that only the report reads.
 
 // The moved state struct uses the engine's imports.
-#[allow(unused_imports)]
 use super::*;
 
 owned_state! {

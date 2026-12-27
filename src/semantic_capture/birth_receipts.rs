@@ -680,35 +680,6 @@ impl RetainedBirthWitness {
     }
 }
 
-/// A seal borrows fresh Session I/O over the same retained witness each time.
-#[allow(dead_code)] // Kept inactive until the controller accepts the authority foundation.
-pub(crate) struct RetainedBirthSource<'a> {
-    pub(crate) witness: &'a RetainedBirthWitness,
-    pub(crate) session: &'a mut Session,
-    pub(crate) capture: &'a SemanticCapture,
-    pub(crate) attachment: &'a crate::attach::AttachedSemanticSet,
-    pub(crate) binding:
-        &'a crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
-}
-
-impl crate::semantics_objects::journal::BirthEvidenceSource for RetainedBirthSource<'_> {
-    fn take_birth_evidence(
-        &mut self,
-        cut: crate::semantics_objects::journal::SealCut,
-    ) -> Result<
-        crate::semantics_objects::journal::SessionBirthEvidence,
-        crate::attach::BirthObservationRefusal,
-    > {
-        self.witness.fresh_evidence(
-            self.session,
-            self.capture,
-            self.attachment,
-            self.binding,
-            cut,
-        )
-    }
-}
-
 impl fmt::Debug for CurrentPartitionReceipt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("CurrentPartitionReceipt(<private>)")

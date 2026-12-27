@@ -161,7 +161,6 @@ impl JointLossWindow {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Staged ports; no Joint lane uses them yet.
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// One Births-pass epilogue (fix3 B1): every pass that decides
     /// births — the normal tail and each batch-wide Ok exit — sweeps

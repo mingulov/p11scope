@@ -154,11 +154,6 @@ impl BankDirectory {
         legacy_indices_mask(self.published_indices())
     }
 
-    pub(super) fn validate_plan(&self, plan: &AttachPlan) -> Result<(), BankRefusal> {
-        self.validate_plan_detailed(plan)
-            .map_err(|(refusal, _)| refusal)
-    }
-
     /// `validate_plan` with the failing `Topology` check named. The arms run
     /// in the original short-circuit order, so refusals are identical and
     /// only gain a name.

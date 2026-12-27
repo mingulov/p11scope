@@ -494,7 +494,6 @@ impl AttachPlan {
     }
 
     /// Exclusive end of consumed counter history, independent of publication.
-    #[cfg_attr(not(test), allow(dead_code))] // The counter staging adapter is a separate slice.
     pub(crate) const fn counter_consumed_end(&self) -> u32 {
         self.counter_consumed_end
     }
@@ -505,7 +504,6 @@ impl AttachPlan {
     /// This allocation-free port grants no map, link or publication authority.
     /// Rollback deactivates failed cells without refunding their positions;
     /// previously published cells likewise survive later inactivity.
-    #[cfg_attr(not(test), allow(dead_code))] // The counter staging adapter is a separate slice.
     pub(crate) fn consume_counter_extent(
         &mut self,
         first: u32,

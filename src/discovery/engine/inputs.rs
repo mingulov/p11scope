@@ -4,7 +4,6 @@
 //! What the capture was asked for and what start-up loaded for it.
 
 // The moved state struct uses the engine's imports.
-#[allow(unused_imports)]
 use super::*;
 use crate::discovery::identity::{PrearmPinnedInput, look_at_named_paths};
 

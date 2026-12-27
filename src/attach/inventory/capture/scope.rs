@@ -12,7 +12,6 @@ pub(crate) enum CaptureScope {
     /// exited process is refused before anything loads.
     Pid(PidPin),
     /// The existing retained cgroup scope; membership is filtered in BPF.
-    #[cfg_attr(not(test), allow(dead_code))] // Cg4 wires the public command.
     Cgroup(CgroupCaptureScope),
 }
 
@@ -33,7 +32,6 @@ impl CgroupCaptureScope {
 }
 
 impl CaptureScope {
-    #[cfg_attr(not(test), allow(dead_code))] // Cg4 wires the public command.
     pub(crate) fn cgroup(scope: Scope) -> Result<Self> {
         if !matches!(scope, Scope::Cgroup { .. }) {
             bail!("Inventory cgroup capture requires a retained cgroup scope");

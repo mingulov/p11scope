@@ -19,7 +19,6 @@
 /// terminal sheds the line instead of parking the capture thread before
 /// its readiness line. Bytes on a healthy stderr are unchanged.
 #[cfg(not(test))]
-#[allow(unused_macros)]
 macro_rules! eprintln {
     ($($arg:tt)*) => {{
         #[allow(clippy::useless_format)]

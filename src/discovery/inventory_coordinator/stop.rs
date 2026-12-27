@@ -76,7 +76,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// handoffs release their custody now; staged facts still drain
     /// through `commit_batch`. The classic loop calls this exactly
     /// once per run through `LaneHost::stop_coordinator`.
-    #[cfg_attr(not(test), allow(dead_code))] // Reached via `LaneHost::stop_coordinator` on every stop path.
     pub(crate) fn stop(&mut self) {
         if self.stop.stopped {
             return;

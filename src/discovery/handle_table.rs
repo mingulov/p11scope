@@ -145,7 +145,6 @@ pub(crate) use p11scope_model::DeferredReason;
 /// The pin loops match this and record their fixed gap vocabulary; the
 /// carried reason stays an origin tag for debugging.
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) enum AcquireOutcome {
     Held(Held),
     Deferred(DeferredReason),

@@ -181,7 +181,6 @@ impl<N: Ord + Clone, S: Ord + Clone> OccurrenceCounter<N, S> {
     }
 
     // consumed by T4: the cursor clears the counter per group; merge never does.
-    #[allow(dead_code)]
     pub(super) fn clear(&mut self) {
         self.targets.clear();
         self.skips.clear();

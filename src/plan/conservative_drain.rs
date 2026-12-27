@@ -18,7 +18,6 @@ impl ConservativePlanCursor {
     }
 
     // consumed by T4: installs the Ready output into the canonical plan.
-    #[allow(dead_code)]
     pub(crate) fn swap_ready(
         &mut self,
         canonical: &mut AttachPlan,
@@ -40,7 +39,6 @@ impl ConservativePlanCursor {
     }
 
     // consumed by T4: drops derived leaves one per credit after install or refusal.
-    #[allow(dead_code)]
     pub(crate) fn reclaim(&mut self, work: usize) -> Result<GraphStep, GraphRefusal> {
         if work == 0 {
             return Ok(GraphStep::Yielded);
@@ -59,7 +57,6 @@ impl ConservativePlanCursor {
     }
 
     // consumed by T4: abandons the derivation; drops nothing.
-    #[allow(dead_code)]
     pub(crate) fn cancel(&mut self) {
         self.phase = ConservativePlanPhase::Cancelled;
     }

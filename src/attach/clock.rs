@@ -10,7 +10,6 @@ pub(crate) struct OwnedPauseGeneration {
 }
 
 impl OwnedPauseGeneration {
-    #[allow(dead_code)] // Task 8 invokes the reviewed owned-run Engine route.
     pub(crate) fn from_owned_child(child: &OwnedChild) -> Self {
         Self {
             tgid: child.pid(),

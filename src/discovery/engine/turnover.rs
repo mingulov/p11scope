@@ -4,7 +4,6 @@
 //! Owner of scope turnover: polling, rotation and exploratory views.
 
 // The moved state struct uses the engine's imports.
-#[allow(unused_imports)]
 use super::*;
 
 owned_state! {

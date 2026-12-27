@@ -29,7 +29,6 @@ pub(crate) trait ImageAcquisition {
     ) -> Result<CallerImageObservation>;
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Guard tests use this; production acquires through FacadeLane.
 impl ImageAcquisition for InventoryCapture {
     fn acquisition_domain(&self) -> NativeDomainId {
         self.domain()

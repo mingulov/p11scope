@@ -22,7 +22,6 @@ owned_state! {
         /// Lap tracker for pending leader-exit assessments at Q (R-26 N1).
         collected_assessment_lap: AssessmentLap,
         /// Publication-input generation counter for the terminal graph fence (§1.3).
-        #[allow(dead_code)] // Consumed by T4a (the epoch compare reads it).
         graph_inputs_epoch: u64,
         /// A collected-Finish credit requested the bounded terminal graph (§1.4).
         collected_graph_requested: bool,
@@ -33,15 +32,12 @@ owned_state! {
         /// the graph never charges the registry pool.
         collected_graph_pool: SemanticResourcePool,
         /// Installed backing of the last completed graph (T4b Install step 4).
-        #[allow(dead_code)] // Consumed by T4b.
         graph_backing: Option<Box<GraphBacking>>,
         /// Retired-file handoff chain awaiting the joined terminal detach (T4b).
         retired_files: Option<Box<RetiredFileHandoff>>,
         /// First terminal-graph refusal reason, if any (§1.9).
-        #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).
         collected_graph_refusal: Option<&'static str>,
         /// Refused graphs retained instead of reclaimed (item 19, T4b).
-        #[allow(dead_code)] // Consumed by T4b.
         collected_graph_reclaim_forgotten: u32,
         /// Graphs created by the barrier (test count, G12/G20/G22/G23).
         #[cfg(test)]
@@ -131,7 +127,6 @@ impl Engine {
         }
     }
     /// First terminal-graph refusal reason, if any (§1.9).
-    #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).
     pub(crate) fn collected_graph_refused(&self) -> Option<&'static str> {
         self.graph.collected_graph_refusal
     }
@@ -167,7 +162,6 @@ impl Engine {
     /// (R-26 N2): one retirement intent plus one pending leader-exit
     /// assessment.
     #[cfg(test)]
-    #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn seed_collected_finish_work_for_test(&mut self, view: ProcessViewId) {
         assert!(
             self.retire

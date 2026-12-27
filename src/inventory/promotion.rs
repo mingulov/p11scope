@@ -49,7 +49,6 @@ pub(crate) use lifecycle::{
     SessionNativeCompletion, validate_subset_shape,
 };
 // STAGED (DR37): named by tests today; the runtime owner names them from taken requests.
-#[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use state::{PromotionEnd, PromotionOutcome};
 
 use crate::discovery::caller_registry::{CallerId, ModuleId};
@@ -128,7 +127,6 @@ impl std::fmt::Debug for PromotionView {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by the runtime owner from taken requests.
 impl PromotionView {
     pub(crate) fn capture(&self) -> CaptureId {
         self.capture
@@ -146,7 +144,6 @@ impl PromotionView {
 /// An immutable promotion request: the request serial, the retained
 /// viewed frame and the exact caller/provider pair. The runtime treats
 /// these values as expected identities only.
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): constructed by take_request for the runtime owner; the take path is staged.
 #[derive(Clone)] // 6.15 driver: the orchestration keeps the current request for ledger rows after the service consumes it.
 pub(crate) struct PromotionRequest {
     id: RequestId,
@@ -166,7 +163,6 @@ impl std::fmt::Debug for PromotionRequest {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): read by the runtime owner from taken requests.
 impl PromotionRequest {
     pub(crate) fn id(&self) -> RequestId {
         self.id
@@ -220,7 +216,6 @@ pub(crate) struct Promoter {
 }
 
 #[derive(Debug)]
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (DR37): payload is read by take_request for the runtime owner.
 struct PendingPromotion {
     viewed: Arc<PromotionView>,
     caller: CallerId,

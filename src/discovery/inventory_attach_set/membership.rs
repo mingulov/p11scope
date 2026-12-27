@@ -89,7 +89,6 @@ pub(super) struct ModuleRecord {
 
 /// The read side the capture facade (Task 6 C3) attaches through. Until it
 /// lands, only tests read it.
-#[cfg_attr(not(test), allow(dead_code))]
 impl InventoryAttachSet {
     pub(crate) fn count_revision(&self) -> AttachRevision {
         self.count_revision

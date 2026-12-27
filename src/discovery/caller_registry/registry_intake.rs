@@ -381,7 +381,6 @@ impl CallerRegistry {
 
     /// Stage one coverage note for an edge from its producer (the capture
     /// facade's attach receipts, the Detailed subset's counting feed).
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C3/C5/C6 producers.
     pub(crate) fn note_coverage(
         &mut self,
         caller: CallerId,
@@ -483,7 +482,6 @@ impl CallerRegistry {
     /// localized, so every watch interval that reaches past `at_ns`
     /// demotes to `Unknown`; positives stand. A new interval may start
     /// only from `detected_ns` on. The regression itself is a gap.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 health reads.
     pub(crate) fn note_health_regression(
         &mut self,
         reason: impl Into<Arc<str>>,
@@ -503,7 +501,6 @@ impl CallerRegistry {
     /// watch freezes as `since..at_ns` (`at_ns` is the last proven-clean
     /// instant); a watch with no clean instant after its start reads
     /// unknown; no watch starts afterwards.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 stops native capture.
     pub(crate) fn note_watch_end(&mut self, reason: impl Into<Arc<str>>, at_ns: u64) {
         self.intake.staged.push(Mutation::EndWatches {
             reason: reason.into(),
@@ -517,7 +514,6 @@ impl CallerRegistry {
     /// including one staged earlier in this batch, demotes sticky; later
     /// watches clamp to `at_ns`), under its own gap subject, whose text
     /// says no watch starts again: the producer stops watching for good.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards lifecycle loss.
     pub(crate) fn note_watch_demotion(
         &mut self,
         subject: &'static str,

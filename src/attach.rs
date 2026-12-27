@@ -98,7 +98,6 @@ pub(crate) use pid_continuity::{
 #[allow(dead_code)]
 mod inventory;
 pub(crate) use inventory::EXPECTED_INVENTORY_DISCOVERY_BYTES;
-#[allow(unused_imports)]
 pub(crate) use inventory::PreparedInventory;
 pub(crate) use inventory::capture;
 mod mapped_words;

@@ -92,7 +92,6 @@ impl AdmissionStorage for SemanticBindingSet {
 
 /// Fixed storage for one privately consumed caller. It never aliases the live
 /// binding/history maps and cannot retain another caller through this accessor.
-#[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
 struct SingleCallerStorage {
     caller: CallerId,
     binding: Option<SemanticCallerBinding>,
@@ -205,7 +204,6 @@ pub(crate) struct PromotionAdmissionReservation {
     storage: ResourceLease,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Staged promotion storage: exercised via the promotion staging tests; no production driver wires it yet.
 impl PromotionAdmissionReservation {
     pub(super) fn reserve(
         registry: &CallerRegistry,

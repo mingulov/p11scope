@@ -728,36 +728,6 @@ impl ObjectSemantics {
         self.state.receipt_snapshot(key)
     }
 
-    /// 6.07b deferred custody: move one origin pending→detached
-    /// (GetID mint). Seal-path (Q2) primitive; only tests drive it
-    /// until the journal P1 packet lands.
-    // First Q2 seal-path caller lands with journal P1; unit tests drive the state fn directly.
-    #[allow(dead_code)]
-    pub(crate) fn detach_deferred(
-        &mut self,
-        session: SessionIncarnation,
-        target: u32,
-        value: u64,
-    ) -> Result<(), state::DeferredRefusal> {
-        self.state.detach_deferred(session, target, value)
-    }
-
-    /// 6.07b deferred custody: move whole detached custody to the
-    /// joiner (Join transfer). Seal-path (Q2) primitive; only tests
-    /// drive it until the journal P1 packet lands.
-    // First Q2 seal-path caller lands with journal P1; unit tests drive the state fn directly.
-    #[allow(dead_code)]
-    pub(crate) fn join_deferred_holder(
-        &mut self,
-        domain: ObjectDomain,
-        target: u32,
-        value: u64,
-        joiner: SessionIncarnation,
-    ) -> bool {
-        self.state
-            .join_deferred_holder(domain, target, value, joiner)
-    }
-
     /// 6.07b deferred custody: consume one live origin exactly once
     /// (Complete). Seal-path (Q2) primitive; only tests drive it
     /// until the journal P1 packet lands.

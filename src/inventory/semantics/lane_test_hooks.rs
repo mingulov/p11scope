@@ -119,7 +119,6 @@ impl AttestedSemanticLane {
     }
 
     /// Whether this lane owns a Joint machine (§8.3).
-    #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn has_joint_machine(&self) -> bool {
         #[cfg(test)]
         if self.sub.test_joint_machine {
@@ -136,7 +135,6 @@ impl AttestedSemanticLane {
     /// publication marks the lane finished, any lane with a machine
     /// may still hold its frame. Conservative while unfinished, exact
     /// once published; lanes without a machine read false.
-    #[cfg_attr(not(test), allow(dead_code))] // The joint driver consumes the terminal API.
     pub(crate) fn has_joint_frame(&self) -> bool {
         #[cfg(test)]
         if self.sub.test_joint_frame {

@@ -360,10 +360,14 @@ container_cleanup() {
     for capture_pid in ${CAPTURE_PIDS-}; do
         kill "$capture_pid" 2>/dev/null
     done
-    if [ "${KEEP:-0}" -eq 1 ] && [ "${PRIVATE:-0}" -eq 0 ]; then
-        keep_message
-    elif [ -n "${OWNED-}" ]; then
-        cleanup_owned
+    # A run that refused before it owned its names made nothing: it neither
+    # removes nor offers for removal what carries those names.
+    if [ -n "${OWNED-}" ]; then
+        if [ "${KEEP:-0}" -eq 1 ] && [ "${PRIVATE:-0}" -eq 0 ]; then
+            keep_message
+        else
+            cleanup_owned
+        fi
     fi
     if [ "${PRIVATE:-0}" -eq 1 ] && [ -n "${DAEMON_STARTED-}" ]; then
         stop_private_daemon || true

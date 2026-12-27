@@ -49,5 +49,18 @@ class ObserverSignals(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
 
 
+CELL = "set -eu; . scripts/cell-lib.sh; . scripts/lib.sh; "
+
+
+class ContainerCells(unittest.TestCase):
+    def test_keep_names_only_what_this_run_made(self):
+        cell = CELL + ("KEEP=1; keep_message() { echo KEPT; }; cleanup_owned() { echo REMOVED; }; "
+                       "{owned}; trap container_cleanup EXIT; exit 77")
+        refused = shell(cell.replace("{owned}", ":"))
+        self.assertEqual((refused.returncode, refused.stdout), (77, ""), refused.stderr)
+        made = shell(cell.replace("{owned}", "OWNED=1"))
+        self.assertEqual((made.returncode, made.stdout), (77, "KEPT\n"), made.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -430,6 +430,15 @@ pub(super) fn bank_fault_issue(
     }
 }
 
+impl BankedSource<'_> {
+    /// The fault bits of the sticky map, over every CPU.
+    fn fault_bits(&self) -> Result<u64, ReadStage> {
+        let values = self.fault.get(&0, 0).map_err(|_| ReadStage::Health)?;
+        self.native.cpu_count(values.len(), ReadStage::Health)?;
+        Ok(values.iter().fold(0u64, |bits, &value| bits | value))
+    }
+}
+
 impl CounterSource for BankedSource<'_> {
     fn mode(&self) -> CounterMode {
         self.native.mode
@@ -448,16 +457,11 @@ impl CounterSource for BankedSource<'_> {
             .routing(self.ebpf, self.plan, self.objects)
             .map_err(|_| ReadStage::BankRouting)?;
         // Sticky fault map, sampled independently of health/evidence.
-        let values = self.fault.get(&0, 0).map_err(|_| ReadStage::Health)?;
-        self.native.cpu_count(values.len(), ReadStage::Health)?;
-        let bits = values.iter().fold(0u64, |bits, &value| bits | value);
-        Ok(bank_fault_issue(status, bits))
+        Ok(bank_fault_issue(status, self.fault_bits()?))
     }
     fn rv_exhausted(&self) -> Result<bool, ReadStage> {
         use crate::attach::counter_banks::BANK_RV_FAULT;
-        let values = self.fault.get(&0, 0).map_err(|_| ReadStage::Health)?;
-        self.native.cpu_count(values.len(), ReadStage::Health)?;
-        Ok(values.iter().fold(0u64, |bits, &value| bits | value) & BANK_RV_FAULT != 0)
+        Ok(self.fault_bits()? & BANK_RV_FAULT != 0)
     }
     fn rv_keys(&self) -> impl Iterator<Item = Result<RvKey, ReadStage>> + '_ {
         self.native.rv_keys()

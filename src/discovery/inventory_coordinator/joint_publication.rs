@@ -307,6 +307,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if let Some(void) = frame.as_mut().and_then(|frame| frame.take_untold_void()) {
             self.joint_capture.carry_pending_void(void);
         }
+        // The journal has ended the histories at this loss already. Unless the
+        // finalizer hears of it, it reports the same loss again and again, and
+        // no history begins for the rest of the run.
+        if let Some(ended) = frame.as_ref().and_then(|frame| frame.ended_at_h3_loss())
+            && let Some(lane) = lane.as_deref()
+            && let Some(state) = self.semantic_finalizer.as_mut()
+            && state.domain == lane.domain()
+        {
+            state.h3_acked_below = state.h3_acked_below.max(ended);
+        }
         let lane_owned = lane.is_some();
         // Stranded batches resolve first: the phase and the frame
         // evidence are read after the drain, so the match below acts

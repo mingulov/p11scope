@@ -70,7 +70,7 @@ pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerS
     pub(super) pending_semantic: Option<PendingSemanticBatch>,
     pub(super) h3_last: H3DispositionEvidence,
     pub(super) h3_pending: Option<H3DispositionEvidence>,
-    pub(super) h3_acked_below: u64,
+    pub(in crate::discovery::engine::inventory_coordinator) h3_acked_below: u64,
     #[cfg(test)]
     h3_takes: usize,
     pub(super) pending_drop: Option<(u64, bool)>,

@@ -166,6 +166,13 @@ impl IngestedJointQuantum {
         }
     }
 
+    /// Up to which position the journal ended every history for a loss this
+    /// frame would acknowledge at its end.
+    pub(crate) fn ended_at_h3_loss(&self) -> Option<u64> {
+        let ended = self.original_failures();
+        ended.filter_map(|failure| failure.h3_voided).max()
+    }
+
     /// The carried void of a frame that is thrown away, for the consumers that
     /// have not heard of it: the next frame has to tell them. Without that their
     /// histories stay closed and never begin again.

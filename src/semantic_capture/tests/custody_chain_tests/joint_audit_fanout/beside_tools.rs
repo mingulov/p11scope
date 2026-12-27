@@ -67,6 +67,10 @@ impl SigningScene {
     /// The other signer makes two calls. Of the second only the return is seen,
     /// by a hook that nobody knows.
     fn the_other_loses_a_call(&mut self) {
+        self.a_call_is_lost(true);
+    }
+
+    fn a_call_is_lost(&mut self, named: bool) {
         let pid = self.other.id();
         self.sequence += 2;
         let sequence = self.sequence;
@@ -75,6 +79,10 @@ impl SigningScene {
         let (_, mut end) = scene.encoded(pid, 0, "C_SignFinal", sequence);
         let slot = 24 + std::mem::offset_of!(p11scope_ebpf_common::Event, slot);
         end[slot..slot + 4].copy_from_slice(&60_000u32.to_le_bytes());
+        if !named {
+            let image = 24 + std::mem::offset_of!(p11scope_ebpf_common::Event, image);
+            end[image..image + size_of::<ImageIdentity>()].fill(0);
+        }
         self.record(&end[24..392]);
     }
 
@@ -243,6 +251,24 @@ fn a_thrown_away_frame_keeps_the_end_at_a_skipped_hook() {
     scene.sign(1);
     scene.throw_away_the_frame();
     scene.sign_with_passes(15);
+    for keys in scene.signer_keys() {
+        assert_eq!(keys[0], 5, "{keys:?} {:#?}", scene.rows());
+        assert!(
+            keys.len() == 2 && keys[1] > 0,
+            "{keys:?} {:#?}",
+            scene.rows()
+        );
+    }
+}
+
+/// The same with a lost call that nobody can name, which ends the keys of all.
+/// The new ones take longer: the first try fails and waits.
+#[test]
+fn a_thrown_away_frame_keeps_the_end_at_a_nameless_call() {
+    let mut scene = SigningScene::settled(1);
+    scene.a_call_is_lost(false);
+    scene.throw_away_the_frame();
+    scene.sign_with_passes(30);
     for keys in scene.signer_keys() {
         assert_eq!(keys[0], 5, "{keys:?} {:#?}", scene.rows());
         assert!(

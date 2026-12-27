@@ -639,10 +639,10 @@ impl Session {
             // Preserve ordinary activation order: mandatory lifecycle first,
             // then image continuity, and endpoint attachment only afterwards.
             session.proofs.lifecycle_up(scope);
+            session
+                .proofs
+                .start_instance(&mut session.ebpf, prepared_instance);
         }
-        session
-            .proofs
-            .start_instance(&mut session.ebpf, prepared_instance);
         Ok(session)
     }
 }

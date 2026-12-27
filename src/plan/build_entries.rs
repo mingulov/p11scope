@@ -11,121 +11,9 @@ pub fn build_from_reconciled_modules(modules: &[ReconciledModule]) -> AttachPlan
         0,
         "absent".into(),
         &BTreeMap::new(),
-        ExistingAllocation {
-            slots: 0,
-            active: &BTreeMap::new(),
-            revivable: &BTreeMap::new(),
-            retired_keys: &BTreeMap::new(),
-            retired_slots: &BTreeSet::new(),
-            prior_slots: &[],
-            prior_identities: &BTreeMap::new(),
-            owned: &BTreeMap::new(),
-            first_plan: None,
-            first_plan_had_provider: false,
-        },
+        ExistingAllocation::NONE,
         false,
         AdmissionPolicy::detailed(),
-        AdmissionScope::Named,
-        false,
-    )
-}
-
-/// Every module discovery found — scanned and manifest-supplied — merged into one
-/// plan over the single slot space the eBPF side has. Both sources lower into
-/// `Discovered`, so a target both describe becomes one slot rather than two probes
-/// on one address (spec §4.12's union).
-pub fn build_from_sources(
-    scanned: &[ReconciledModule],
-    manifests: &[Manifest],
-    pinned: &PinnedObjects,
-) -> AttachPlan {
-    build_from_sources_broad(scanned, manifests, pinned, false)
-}
-
-/// Task 1.6 experiment: `broad_admit` lifts the per-object heuristic cap
-/// and refuses a module whole unless every validated table fits. Only the
-/// engine's broad pass sets this; every other caller keeps `false`.
-pub fn build_from_sources_broad(
-    scanned: &[ReconciledModule],
-    manifests: &[Manifest],
-    pinned: &PinnedObjects,
-    broad_admit: bool,
-) -> AttachPlan {
-    build_from_sources_with_policy(
-        scanned,
-        manifests,
-        &[],
-        pinned,
-        broad_admit,
-        AdmissionPolicy::detailed(),
-        AdmissionScope::Named,
-        false,
-    )
-}
-
-/// Builds the initial detailed plan of a capture under `admission_scope`,
-/// which every live rebuild of it keeps. `broad_admit` is the Task 1.6
-/// experiment, as for [`build_from_sources_broad`]. `counter_hint` names
-/// `--counter-mode counts` in provider-refusal reasons; only the engine's
-/// metrics-capture pass sets this, every other caller keeps `false`.
-pub fn build_from_sources_scoped(
-    scanned: &[ReconciledModule],
-    manifests: &[Manifest],
-    pinned: &PinnedObjects,
-    broad_admit: bool,
-    admission_scope: AdmissionScope,
-    counter_hint: bool,
-) -> AttachPlan {
-    build_from_sources_scoped_with_prearm(
-        scanned,
-        manifests,
-        &[],
-        pinned,
-        broad_admit,
-        admission_scope,
-        counter_hint,
-    )
-}
-
-/// [`build_from_sources_scoped`] plus resolved `--prearm-module` pieces
-/// (packet 6.13). Pre-arm pieces lower like manifest pieces under the
-/// unchanged admission caps; an empty slice builds exactly the old plan.
-pub fn build_from_sources_scoped_with_prearm(
-    scanned: &[ReconciledModule],
-    manifests: &[Manifest],
-    prearm: &[PrearmPlanPiece],
-    pinned: &PinnedObjects,
-    broad_admit: bool,
-    admission_scope: AdmissionScope,
-    counter_hint: bool,
-) -> AttachPlan {
-    build_from_sources_with_policy(
-        scanned,
-        manifests,
-        prearm,
-        pinned,
-        broad_admit,
-        AdmissionPolicy::detailed(),
-        admission_scope,
-        counter_hint,
-    )
-}
-
-/// Builds an initial plan under an explicit immutable admission policy.
-/// Inventory callers do not depend on the detailed-mode broad-admit experiment.
-pub fn build_from_sources_for_policy(
-    scanned: &[ReconciledModule],
-    manifests: &[Manifest],
-    pinned: &PinnedObjects,
-    admission_policy: AdmissionPolicy,
-) -> AttachPlan {
-    build_from_sources_with_policy(
-        scanned,
-        manifests,
-        &[],
-        pinned,
-        false,
-        admission_policy,
         AdmissionScope::Named,
         false,
     )
@@ -179,34 +67,6 @@ pub fn build_from_sources_for_policy_scoped_with_prearm(
     )
 }
 
-/// [`build_from_sources_scoped_with_prearm`] under an explicit immutable
-/// admission policy: the capture engine lowers its host-sized Detailed
-/// ceiling through this one entry point, so admission caps and the
-/// count-only-unless-manifest-authorized rule are unchanged. An empty
-/// prearm slice with [`AdmissionPolicy::detailed`] builds exactly the old plan.
-#[allow(clippy::too_many_arguments)]
-pub fn build_from_sources_for_policy_scoped_with_prearm_and_flags(
-    scanned: &[ReconciledModule],
-    manifests: &[Manifest],
-    prearm: &[PrearmPlanPiece],
-    pinned: &PinnedObjects,
-    broad_admit: bool,
-    admission_policy: AdmissionPolicy,
-    admission_scope: AdmissionScope,
-    counter_hint: bool,
-) -> AttachPlan {
-    build_from_sources_with_policy(
-        scanned,
-        manifests,
-        prearm,
-        pinned,
-        broad_admit,
-        admission_policy,
-        admission_scope,
-        counter_hint,
-    )
-}
-
 /// Builds the initial Detailed/Named plan for the no-manifest
 /// semantic subset (DEMO-4): scanned pieces lower with scan
 /// authorization, manifest pieces keep their own authority. Used
@@ -236,18 +96,7 @@ pub(crate) fn build_from_sources_scan_authorized(
             |m| acquisition_label(&m.interface_list),
         ),
         &BTreeMap::new(),
-        ExistingAllocation {
-            slots: 0,
-            active: &BTreeMap::new(),
-            revivable: &BTreeMap::new(),
-            retired_keys: &BTreeMap::new(),
-            retired_slots: &BTreeSet::new(),
-            prior_slots: &[],
-            prior_identities: &BTreeMap::new(),
-            owned: &BTreeMap::new(),
-            first_plan: None,
-            first_plan_had_provider: false,
-        },
+        ExistingAllocation::NONE,
         false,
         AdmissionPolicy::detailed(),
         AdmissionScope::Named,
@@ -450,8 +299,20 @@ pub(super) fn semantic_source_claims_with(
     }
 }
 
+/// Every module discovery found — scanned, manifest-supplied and pre-armed —
+/// merged into one plan over the single slot space the eBPF side has. All
+/// sources lower into `Discovered`, so a target two of them describe becomes
+/// one slot rather than two probes on one address (spec §4.12's union).
+///
+/// `prearm` holds resolved `--prearm-module` pieces; they lower like manifest
+/// pieces under the same admission caps. `broad_admit` is the Task 1.6
+/// experiment: it lifts the per-object heuristic cap and refuses a module
+/// whole unless every validated table fits; only the engine's broad pass sets
+/// it. Every live rebuild of the plan keeps `admission_scope`. `counter_hint`
+/// names `--counter-mode counts` in provider-refusal reasons; only the
+/// engine's metrics-capture pass sets it.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_from_sources_with_policy(
+pub fn build_from_sources_with_policy(
     scanned: &[ReconciledModule],
     manifests: &[Manifest],
     prearm: &[PrearmPlanPiece],
@@ -470,18 +331,7 @@ pub(super) fn build_from_sources_with_policy(
         compatible,
         Some(pinned),
         None,
-        ExistingAllocation {
-            slots: 0,
-            active: &BTreeMap::new(),
-            revivable: &BTreeMap::new(),
-            retired_keys: &BTreeMap::new(),
-            retired_slots: &BTreeSet::new(),
-            prior_slots: &[],
-            prior_identities: &BTreeMap::new(),
-            owned: &BTreeMap::new(),
-            first_plan: None,
-            first_plan_had_provider: false,
-        },
+        ExistingAllocation::NONE,
         broad_admit,
         admission_policy,
         admission_scope,
@@ -526,6 +376,22 @@ pub(super) struct ExistingAllocation<'a> {
     /// onto a slot (PA-9/C1). Read only when `first_plan` is `Some`; an
     /// initial build sets it as its providers are admitted instead.
     pub(super) first_plan_had_provider: bool,
+}
+
+impl ExistingAllocation<'static> {
+    /// Nothing allocated yet: the start of an initial build.
+    pub(super) const NONE: Self = Self {
+        slots: 0,
+        active: &BTreeMap::new(),
+        revivable: &BTreeMap::new(),
+        retired_keys: &BTreeMap::new(),
+        retired_slots: &BTreeSet::new(),
+        prior_slots: &[],
+        prior_identities: &BTreeMap::new(),
+        owned: &BTreeMap::new(),
+        first_plan: None,
+        first_plan_had_provider: false,
+    };
 }
 
 /// The standard manifest lookups over live pins: manifest keys resolve to

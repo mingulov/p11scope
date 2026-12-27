@@ -20,6 +20,20 @@ include!("manifest_pinning/part_001.rs");
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 include!("manifest_pinning/part_002.rs");
+
+/// The initial plan of manifests alone.
+fn manifest_plan(
+    manifests: &[Manifest],
+    pins: &p11scope::discovery::identity::PinnedObjects,
+) -> p11scope::plan::AttachPlan {
+    p11scope::plan::build_from_sources_for_policy_scoped(
+        &[],
+        manifests,
+        pins,
+        p11scope::plan::AdmissionPolicy::detailed(),
+        p11scope::plan::AdmissionScope::Named,
+    )
+}
 include!("manifest_pinning/part_003.rs");
 include!("manifest_pinning/part_004.rs");
 include!("manifest_pinning/part_005.rs");

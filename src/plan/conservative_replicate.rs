@@ -221,26 +221,17 @@ impl ConservativePlanCursor {
             self.replicate_item = 0;
             return Ok(false);
         };
-        let (source, table) = (seen_as(piece.source), table.clone());
-        let occurrence = self
-            .piece_tables
-            .iter()
-            .filter(|known| *known == &table)
-            .count();
-        self.piece_tables.push(table.clone());
-        if !self
-            .seen_tables
-            .iter()
-            .any(|(known_source, known, known_occurrence)| {
-                *known_source == source && known == &table && *known_occurrence == occurrence
-            })
-        {
-            self.seen_tables.push((source, table.clone(), occurrence));
+        if first_sighting(
+            &mut self.piece_tables,
+            &mut self.seen_tables,
+            seen_as(piece.source),
+            table,
+        ) {
             self.in_summary
                 .as_mut()
                 .ok_or(GraphRefusal::Identity)?
                 .tables
-                .push(table);
+                .push(table.clone());
         }
         self.replicate_item += 1;
         Ok(false)
@@ -266,23 +257,13 @@ impl ConservativePlanCursor {
             self.replicate_item = 0;
             return Ok(false);
         };
-        let (source, surface) = (seen_as(piece.source), surface.clone());
-        let occurrence = self
-            .piece_surfaces
-            .iter()
-            .filter(|known| *known == &surface)
-            .count();
-        self.piece_surfaces.push(surface.clone());
-        if !self
-            .seen_surfaces
-            .iter()
-            .any(|(known_source, known, known_occurrence)| {
-                *known_source == source && known == &surface && *known_occurrence == occurrence
-            })
-        {
-            self.seen_surfaces
-                .push((source, surface.clone(), occurrence));
-            self.output_surfaces.push(surface);
+        if first_sighting(
+            &mut self.piece_surfaces,
+            &mut self.seen_surfaces,
+            seen_as(piece.source),
+            surface,
+        ) {
+            self.output_surfaces.push(surface.clone());
         }
         self.replicate_item += 1;
         Ok(false)
@@ -639,4 +620,23 @@ impl ConservativePlanCursor {
             retire: std::mem::take(&mut self.output_retire),
         });
     }
+}
+
+/// Merge's dedup across one object's pieces: the k-th equal item of a piece
+/// is new unless an earlier piece of the same source already had a k-th one.
+fn first_sighting<T: Clone + PartialEq>(
+    in_piece: &mut Vec<T>,
+    seen: &mut Vec<(&'static str, T, usize)>,
+    source: &'static str,
+    item: &T,
+) -> bool {
+    let occurrence = in_piece.iter().filter(|known| *known == item).count();
+    in_piece.push(item.clone());
+    let new = !seen.iter().any(|(known_source, known, known_occurrence)| {
+        *known_source == source && known == item && *known_occurrence == occurrence
+    });
+    if new {
+        seen.push((source, item.clone(), occurrence));
+    }
+    new
 }

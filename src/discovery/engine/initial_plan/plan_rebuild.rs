@@ -22,7 +22,7 @@ pub(in crate::discovery::engine) fn build_current_plan(
 ) -> Result<plan::AttachPlan> {
     // Every plan reference is a capture-local pinned ID. Raw mapping keys remain
     // evidence only and cannot select an attach fd.
-    let mut plan = plan::build_from_sources_for_policy_scoped_with_prearm_and_flags(
+    let mut plan = plan::build_from_sources_with_policy(
         modules,
         manifests,
         prearm,

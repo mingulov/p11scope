@@ -82,6 +82,8 @@ mod plan_validate;
 mod reclaim_visits;
 mod refusal_admission;
 mod refusal_kinds;
+#[cfg(test)]
+mod test_builds;
 
 pub use self::build_entries::*;
 use self::build_lower::*;
@@ -97,6 +99,8 @@ pub use self::model_slots::*;
 pub use self::plan_state::*;
 pub(crate) use self::refusal_admission::*;
 pub(crate) use self::refusal_kinds::*;
+#[cfg(test)]
+pub(crate) use self::test_builds::*;
 
 #[cfg(test)]
 #[path = "plan_selection_recovery_tests.rs"]
@@ -266,18 +270,7 @@ fn build_from_test_sources_with_policy(
         |_, _| true,
         None,
         None,
-        ExistingAllocation {
-            slots: 0,
-            active: &BTreeMap::new(),
-            revivable: &BTreeMap::new(),
-            retired_keys: &BTreeMap::new(),
-            retired_slots: &BTreeSet::new(),
-            prior_slots: &[],
-            prior_identities: &BTreeMap::new(),
-            owned: &BTreeMap::new(),
-            first_plan: None,
-            first_plan_had_provider: false,
-        },
+        ExistingAllocation::NONE,
         false,
         admission_policy,
         AdmissionScope::Named,
@@ -298,18 +291,7 @@ fn build(m: &Manifest) -> AttachPlan {
         m.vendor_interfaces.len(),
         acquisition_label(&m.interface_list),
         &BTreeMap::new(),
-        ExistingAllocation {
-            slots: 0,
-            active: &BTreeMap::new(),
-            revivable: &BTreeMap::new(),
-            retired_keys: &BTreeMap::new(),
-            retired_slots: &BTreeSet::new(),
-            prior_slots: &[],
-            prior_identities: &BTreeMap::new(),
-            owned: &BTreeMap::new(),
-            first_plan: None,
-            first_plan_had_provider: false,
-        },
+        ExistingAllocation::NONE,
         false,
         AdmissionPolicy::detailed(),
         AdmissionScope::Named,

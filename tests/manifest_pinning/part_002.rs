@@ -157,7 +157,7 @@ fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
         let problems = p11scope::manifest_input::validate_structure(&manifest);
         assert!(problems.is_empty(), "{name}: {problems:?}");
         let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
-        let plan = p11scope::plan::build_from_sources(&[], std::slice::from_ref(&manifest), &pins);
+        let plan = manifest_plan(std::slice::from_ref(&manifest), &pins);
         assert_eq!(plan.entries_seen, words, "{name}");
         assert_eq!(plan.slots.len(), usize::from(populated >= 0), "{name}");
         assert_eq!(plan.skipped.len(), words - plan.slots.len(), "{name}");
@@ -217,7 +217,7 @@ fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
         // Only this interface has targets; the complete all-NULL legacy table
         // cannot hide loss of the interface's observed entries.
         let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
-        let plan = p11scope::plan::build_from_sources(&[], &[manifest], &pins);
+        let plan = manifest_plan(&[manifest], &pins);
         assert_eq!(plan.entries_seen, 68 + words.min(bound), "{name}");
         assert_eq!(plan.slots.len(), words.min(bound), "{name}");
         assert_eq!(
@@ -395,7 +395,7 @@ fn unreadable_manifest_prefix_requires_canonical_order_without_selection_authori
         }
         assert!(p11scope::manifest_input::validate_structure(&prefix).is_empty());
         let pins = p11scope::discovery::identity::pin_manifest_objects(&prefix).unwrap();
-        let plan = p11scope::plan::build_from_sources(&[], &[prefix], &pins);
+        let plan = manifest_plan(&[prefix], &pins);
         assert_eq!(plan.entries_seen, 3);
         assert_eq!(plan.slots.len(), 1);
         assert_ne!(plan.surfaces[0].walk, "full");

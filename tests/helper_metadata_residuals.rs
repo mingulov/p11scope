@@ -1,8 +1,10 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-use p11scope::discovery::identity::pin_manifest_objects;
+use p11scope::discovery::identity::{PinnedObjects, pin_manifest_objects};
 use p11scope::manifest_input::validate_structure;
-use p11scope::plan::build_from_sources;
+use p11scope::plan::{
+    AdmissionPolicy, AdmissionScope, AttachPlan, build_from_sources_for_policy_scoped,
+};
 use p11scope_discover::discover::discover;
 use p11scope_manifest::manifest::*;
 use std::path::PathBuf;
@@ -31,6 +33,16 @@ fn provider(name: &str, defines: &[&str]) -> PathBuf {
     path
 }
 
+fn build_from_sources(manifest: Manifest, pins: &PinnedObjects) -> AttachPlan {
+    build_from_sources_for_policy_scoped(
+        &[],
+        &[manifest],
+        pins,
+        AdmissionPolicy::detailed(),
+        AdmissionScope::Named,
+    )
+}
+
 #[test]
 fn historical_canonical_full_prefixes_remain_useful_without_claiming_a_complete_walk() {
     for (major, minor) in [(2, 0), (2, 40), (3, 2), (4, 19)] {
@@ -48,7 +60,7 @@ fn historical_canonical_full_prefixes_remain_useful_without_claiming_a_complete_
             let problems = validate_structure(&manifest);
             assert!(problems.is_empty(), "{major}.{minor}/{words}: {problems:?}");
             let pins = pin_manifest_objects(&manifest).unwrap();
-            let plan = build_from_sources(&[], &[manifest], &pins);
+            let plan = build_from_sources(manifest, &pins);
             assert_eq!(plan.entries_seen, words);
             assert_eq!(plan.slots.len(), expected_slots);
             assert_eq!(plan.surfaces[0].walk, "known_prefix");
@@ -83,7 +95,7 @@ fn assert_header_recovery(interface: usize) {
     let problems = validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
     let pins = pin_manifest_objects(&manifest).unwrap();
-    let plan = build_from_sources(&[], &[manifest], &pins);
+    let plan = build_from_sources(manifest, &pins);
     assert_eq!(plan.entries_seen, 68);
     assert_eq!(plan.slots.len(), 2);
     assert_eq!(
@@ -125,7 +137,7 @@ fn reported_zero_version_stays_distinct_from_the_public_unknown_placeholder() {
         Some(Version { major: 0, minor: 0 })
     );
     let pins = pin_manifest_objects(&manifest).unwrap();
-    let plan = build_from_sources(&[], &[manifest], &pins);
+    let plan = build_from_sources(manifest, &pins);
     assert_eq!(plan.modules[0].tables[0].version, (0, 0));
     assert_eq!(plan.surfaces[0].walk, "known_prefix");
     assert_eq!(plan.entries_seen, 68);
@@ -145,7 +157,7 @@ fn imported_missing_version_is_explicit_without_changing_function_authority() {
                 manifest.surfaces[0].functions.truncate(words);
                 assert!(validate_structure(&manifest).is_empty());
                 let pins = pin_manifest_objects(&manifest).unwrap();
-                let plan = build_from_sources(&[], &[manifest], &pins);
+                let plan = build_from_sources(manifest, &pins);
                 assert_eq!(plan.modules[0].tables[0].version, (0, 0));
                 assert_eq!(plan.entries_seen, words);
                 assert_eq!(plan.slots.len(), 2);

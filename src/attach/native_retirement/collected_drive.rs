@@ -94,7 +94,7 @@ impl NativeRetirement {
             }
             if let Err(_reason) = cursor.prepare_one(links, retained, worker) {
                 cursor.cancelling = true;
-                cursor.phase = CollectedPhase::Dispose(0);
+                cursor.phase = CollectedPhase::Dispose;
             }
             return Ok(match cursor.phase {
                 CollectedPhase::Prepared => {
@@ -220,7 +220,7 @@ impl NativeRetirement {
         }
         if !cursor.cancelling {
             cursor.cancelling = true;
-            cursor.phase = CollectedPhase::Dispose(0);
+            cursor.phase = CollectedPhase::Dispose;
         }
         self.drive_collected_release(worker, false)
     }
@@ -240,10 +240,9 @@ impl NativeRetirement {
             "retained release worker is foreign"
         );
         match cursor.phase {
-            CollectedPhase::Dispose(_) => {
-                if cursor.dispose_one() {
-                    cursor.phase = CollectedPhase::Release;
-                }
+            CollectedPhase::Dispose => {
+                cursor.dispose();
+                cursor.phase = CollectedPhase::Release;
             }
             CollectedPhase::Release => {
                 // All variable plain backing and every completed native ticket
@@ -531,12 +530,10 @@ impl NativeRetirement {
                         }
                     }
                 } else {
-                    cursor.phase = CollectedPhase::Dispose(0);
+                    cursor.phase = CollectedPhase::Dispose;
                 }
             }
-            CollectedPhase::Dispose(_)
-            | CollectedPhase::Release
-            | CollectedPhase::ReleasePending => {
+            CollectedPhase::Dispose | CollectedPhase::Release | CollectedPhase::ReleasePending => {
                 let closed = !cursor.cancelling;
                 return self.drive_collected_release(worker, closed);
             }

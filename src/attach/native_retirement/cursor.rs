@@ -53,7 +53,7 @@ pub(super) enum CollectedPhase {
         chunk: usize,
     },
     Pending(usize),
-    Dispose(u8),
+    Dispose,
     Release,
     ReleasePending,
     Refused,
@@ -267,45 +267,17 @@ impl CollectedCursor {
         Ok(())
     }
 
-    pub(super) fn dispose_one(&mut self) -> bool {
-        let CollectedPhase::Dispose(step) = self.phase else {
-            return false;
-        };
-        match step {
-            0 => {
-                if self.tickets.pop().is_none() {
-                    self.tickets = Vec::new();
-                    self.phase = CollectedPhase::Dispose(1);
-                }
-            }
-            1 => {
-                if self.chunks.pop().is_none() {
-                    self.chunks = Vec::new();
-                    self.phase = CollectedPhase::Dispose(2);
-                }
-            }
-            2 => {
-                if self.rows.pop().is_none() {
-                    self.rows = Vec::new();
-                    self.phase = CollectedPhase::Dispose(3);
-                }
-            }
-            3 => {
-                if self.choices.pop().is_none() {
-                    self.choices = Vec::new();
-                    self.phase = CollectedPhase::Dispose(4);
-                }
-            }
-            4..=13 => {
-                let rank = (step - 4) as usize;
-                debug_assert!(self.buckets[rank].is_empty());
-                self.buckets[rank] = Vec::new();
-                self.phase = CollectedPhase::Dispose(step + 1);
-            }
-            14 => return true,
-            _ => unreachable!(),
-        }
-        false
+    /// Frees the cursor's working vectors. The links have left them (they
+    /// were handed to the worker, or were never taken), so only plain
+    /// memory and receipts go here.
+    pub(super) fn dispose(&mut self) {
+        debug_assert!(self.chunks.iter().all(Vec::is_empty));
+        debug_assert!(self.buckets.iter().all(Vec::is_empty));
+        self.tickets = Vec::new();
+        self.chunks = Vec::new();
+        self.rows = Vec::new();
+        self.choices = Vec::new();
+        self.buckets = Default::default();
     }
 }
 

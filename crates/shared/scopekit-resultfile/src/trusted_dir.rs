@@ -76,8 +76,10 @@ where
     }
 }
 
+/// Opens a directory with `openat2(RESOLVE_NO_SYMLINKS)`. Kernels and
+/// seccomp filters that refuse openat2 need [`open_directory_walk`].
 #[allow(clippy::disallowed_methods, reason = "openat2 calls, not pidfd ones")]
-pub(super) fn openat2_directory(path: &Path) -> std::io::Result<std::fs::File> {
+pub fn openat2_directory(path: &Path) -> std::io::Result<std::fs::File> {
     let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains a NUL byte")
     })?;
@@ -105,10 +107,25 @@ pub(super) fn openat2_directory(path: &Path) -> std::io::Result<std::fs::File> {
 pub(super) fn open_directory_nofollow_walk<N: Names>(
     path: &Path,
 ) -> std::io::Result<std::fs::File> {
+    open_directory_walk(
+        path,
+        "output directory walk",
+        validate_trusted_directory::<N>,
+    )
+}
+
+/// Opens an absolute directory path from `/` one component at a time,
+/// following no symlink. `check` sees every directory on the way, `/`
+/// included; `walk` names the walk in its refusals.
+pub fn open_directory_walk(
+    path: &Path,
+    walk: &str,
+    check: impl Fn(&std::fs::File, &Path) -> std::io::Result<()>,
+) -> std::io::Result<std::fs::File> {
     if !path.is_absolute() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "output directory walk requires an absolute path",
+            format!("{walk} requires an absolute path"),
         ));
     }
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
@@ -118,7 +135,7 @@ pub(super) fn open_directory_nofollow_walk<N: Names>(
         return Err(std::io::Error::last_os_error());
     }
     let mut directory = unsafe { std::fs::File::from_raw_fd(fd) };
-    validate_trusted_directory::<N>(&directory, Path::new("/"))?;
+    check(&directory, Path::new("/"))?;
     let mut current = PathBuf::from("/");
     for component in path.components() {
         let std::path::Component::Normal(name) = component else {
@@ -127,7 +144,7 @@ pub(super) fn open_directory_nofollow_walk<N: Names>(
                 std::path::Component::ParentDir | std::path::Component::Prefix(_) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
-                        "output directory walk rejects parent or prefix components",
+                        format!("{walk} rejects parent or prefix components"),
                     ));
                 }
                 std::path::Component::Normal(_) => unreachable!(),
@@ -145,7 +162,7 @@ pub(super) fn open_directory_nofollow_walk<N: Names>(
         }
         let next = unsafe { std::fs::File::from_raw_fd(fd) };
         current.push(OsStr::from_bytes(name.as_bytes()));
-        validate_trusted_directory::<N>(&next, &current)?;
+        check(&next, &current)?;
         directory = next;
     }
     Ok(directory)

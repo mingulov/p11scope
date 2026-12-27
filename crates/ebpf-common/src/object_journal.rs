@@ -24,6 +24,7 @@ use crate::evidence_table::{
     LENGTH_STATUS_UNAVAILABLE, LENGTH_TRAILER_VERSION,
 };
 use crate::instance;
+use crate::le_bytes::{u16_at, u32_at, u64_at};
 use crate::object_flow::LengthReturnVerdict;
 use crate::object_policy::object_descriptor;
 use crate::object_wire::{
@@ -272,12 +273,12 @@ pub struct ValidatedJournalBegin {
 impl ValidatedJournalBegin {
     /// Physical-task lifetime ticket (never zero, never recycled).
     pub fn thread(&self) -> u64 {
-        journal_u64(&self.bytes, 8)
+        u64_at(&self.bytes, 8)
     }
 
     /// Per-thread affecting-entry sequence (never zero).
     pub fn sequence(&self) -> u64 {
-        journal_u64(&self.bytes, 16)
+        u64_at(&self.bytes, 16)
     }
 
     /// Whether the producer committed NO_END for this key.
@@ -287,37 +288,37 @@ impl ValidatedJournalBegin {
 
     /// Retained entry slot.
     pub fn slot(&self) -> u32 {
-        journal_u32(&self.bytes, 104)
+        u32_at(&self.bytes, 104)
     }
 
     /// Canonical descriptor word (`function ordinal + 1`).
     pub fn descriptor(&self) -> u32 {
-        journal_u32(&self.bytes, 108)
+        u32_at(&self.bytes, 108)
     }
 
     /// Retained entry pid_tgid evidence.
     pub fn pid_tgid(&self) -> u64 {
-        journal_u64(&self.bytes, 24)
+        u64_at(&self.bytes, 24)
     }
 
     /// Retained entry timestamp evidence (nanoseconds).
     pub fn entry_ns(&self) -> u64 {
-        journal_u64(&self.bytes, 48)
+        u64_at(&self.bytes, 48)
     }
 
     /// Retained entry image evidence (task cookie, exec id).
     pub fn image_cookie(&self) -> u64 {
-        journal_u64(&self.bytes, 32)
+        u64_at(&self.bytes, 32)
     }
 
     /// Retained entry image evidence (task cookie, exec id).
     pub fn image_exec(&self) -> u64 {
-        journal_u64(&self.bytes, 40)
+        u64_at(&self.bytes, 40)
     }
 
     /// Retained entry probe-address evidence.
     pub fn entry_ip(&self) -> u64 {
-        journal_u64(&self.bytes, 56)
+        u64_at(&self.bytes, 56)
     }
 
     /// The exact copied 16-byte entry stamp.
@@ -329,7 +330,7 @@ impl ValidatedJournalBegin {
 
     /// Retained session word and its finite handle status.
     pub fn session_word(&self) -> u64 {
-        journal_u64(&self.bytes, 80)
+        u64_at(&self.bytes, 80)
     }
 
     /// Retained session word and its finite handle status.
@@ -339,7 +340,7 @@ impl ValidatedJournalBegin {
 
     /// Retained input word and status for position 0 or 1.
     pub fn input_word(&self, index: usize) -> u64 {
-        journal_u64(&self.bytes, 88 + 8 * (index & 1))
+        u64_at(&self.bytes, 88 + 8 * (index & 1))
     }
 
     /// Retained input word and status for position 0 or 1.
@@ -349,12 +350,12 @@ impl ValidatedJournalBegin {
 
     /// Copied entry mechanism evidence.
     pub fn entry_mechanism(&self) -> u64 {
-        journal_u64(&self.bytes, 112)
+        u64_at(&self.bytes, 112)
     }
 
     /// Copied finite capture word.
     pub fn capture(&self) -> u32 {
-        journal_u32(&self.bytes, 120)
+        u32_at(&self.bytes, 120)
     }
 
     /// Validated layout code.
@@ -372,17 +373,17 @@ impl ValidatedJournalBegin {
 
     /// Retained slot identity evidence.
     pub fn slot_id(&self) -> u64 {
-        journal_u64(&self.bytes, 200)
+        u64_at(&self.bytes, 200)
     }
 
     /// Copied call-flags evidence.
     pub fn call_flags(&self) -> u64 {
-        journal_u64(&self.bytes, 208)
+        u64_at(&self.bytes, 208)
     }
 
     /// Copied user-type evidence.
     pub fn user_type(&self) -> u32 {
-        journal_u32(&self.bytes, 216)
+        u32_at(&self.bytes, 216)
     }
 
     /// The exact validated BEGIN bytes.
@@ -410,12 +411,12 @@ pub struct ValidatedJournalEnd {
 impl ValidatedJournalEnd {
     /// Physical-task lifetime ticket, or zero for an unjournaled payload.
     pub fn thread(&self) -> u64 {
-        journal_u64(&self.raw, 8)
+        u64_at(&self.raw, 8)
     }
 
     /// Per-thread affecting-entry sequence, or zero for an unjournaled payload.
     pub fn sequence(&self) -> u64 {
-        journal_u64(&self.raw, 16)
+        u64_at(&self.raw, 16)
     }
 
     /// Whether this END arrived in the compact form.
@@ -438,7 +439,7 @@ impl ValidatedJournalEnd {
         }
         let base = JOURNAL_END_FULL_BYTES;
         Some(LengthTrailer {
-            version: journal_u16(&self.raw, base),
+            version: u16_at(&self.raw, base),
             kind: self.raw[base + 2],
             status: self.raw[base + 3],
             reserved: [
@@ -447,7 +448,7 @@ impl ValidatedJournalEnd {
                 self.raw[base + 6],
                 self.raw[base + 7],
             ],
-            value: journal_u64(&self.raw, base + 8),
+            value: u64_at(&self.raw, base + 8),
         })
     }
 
@@ -528,42 +529,42 @@ pub struct ValidatedJournalAbandon {
 impl ValidatedJournalAbandon {
     /// Physical-task lifetime ticket of the abandoned key.
     pub fn thread(&self) -> u64 {
-        journal_u64(&self.bytes, 8)
+        u64_at(&self.bytes, 8)
     }
 
     /// Per-thread sequence of the abandoned key.
     pub fn sequence(&self) -> u64 {
-        journal_u64(&self.bytes, 16)
+        u64_at(&self.bytes, 16)
     }
 
     /// Retained slot evidence.
     pub fn slot(&self) -> u32 {
-        journal_u32(&self.bytes, 48)
+        u32_at(&self.bytes, 48)
     }
 
     /// Finite abandonment reason code (1..=9).
     pub fn reason(&self) -> u32 {
-        journal_u32(&self.bytes, 52)
+        u32_at(&self.bytes, 52)
     }
 
     /// Retained pid_tgid evidence.
     pub fn pid_tgid(&self) -> u64 {
-        journal_u64(&self.bytes, 24)
+        u64_at(&self.bytes, 24)
     }
 
     /// Retained image evidence (task cookie, exec id).
     pub fn image_cookie(&self) -> u64 {
-        journal_u64(&self.bytes, 32)
+        u64_at(&self.bytes, 32)
     }
 
     /// Retained image evidence (task cookie, exec id).
     pub fn image_exec(&self) -> u64 {
-        journal_u64(&self.bytes, 40)
+        u64_at(&self.bytes, 40)
     }
 
     /// Retained entry timestamp evidence (nanoseconds).
     pub fn entry_ns(&self) -> u64 {
-        journal_u64(&self.bytes, 56)
+        u64_at(&self.bytes, 56)
     }
 
     /// The exact validated ABANDON bytes.

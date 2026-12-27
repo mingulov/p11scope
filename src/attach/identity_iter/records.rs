@@ -3,6 +3,7 @@
 //! split-from: src/attach/identity_iter.rs
 
 use super::*;
+pub(super) use p11scope_ebpf_common::le_bytes::{u16_at, u32_at, u64_at};
 
 // ---------------------------------------------------------------------------
 // Record ABI (§5). Mirrors `vma_identity.h`; `c_header_records_match` pins it.
@@ -315,27 +316,6 @@ pub enum Invalid {
     /// A `DUP` alias names a missing, failed, self, or cyclic destination:
     /// aliases must resolve to a valid installed (`OK`) root.
     Alias,
-}
-
-pub(super) fn u16_at(record: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([record[at], record[at + 1]])
-}
-
-pub(super) fn u32_at(record: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
-}
-
-pub(super) fn u64_at(record: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes([
-        record[at],
-        record[at + 1],
-        record[at + 2],
-        record[at + 3],
-        record[at + 4],
-        record[at + 5],
-        record[at + 6],
-        record[at + 7],
-    ])
 }
 
 /// Parse one run's bytes. Pure: no syscalls, no allocation past the output,

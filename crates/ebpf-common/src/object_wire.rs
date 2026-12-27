@@ -8,6 +8,7 @@
 //! raw target words (pointers, handles, lengths) that must never be logged
 //! verbatim. Validators return plain verdicts instead.
 
+use crate::le_bytes::{u16_at, u32_at, u64_at};
 use crate::object_policy::{object_descriptor, ObjectAction, ResultProtocolGuard};
 use crate::{EventRecord, ImageIdentity, LinuxLayout, ARG_NONE, FUNCTION_NONE, MAX_DESCRIPTORS};
 
@@ -283,7 +284,7 @@ impl ValidatedObjectCall {
 
     /// Canonical descriptor index the tail validated against.
     pub fn descriptor_index(&self) -> u32 {
-        tail_u32(&self.tail, 4)
+        u32_at(&self.tail, 4)
     }
 
     /// Validated action code.
@@ -380,13 +381,13 @@ pub fn validate_object_tail(tail: &[u8], descriptor: &ObjectDescriptorWire) -> b
     if tail.len() != OBJECT_TAIL_BYTES {
         return false;
     }
-    if tail_u16(tail, 0) != OBJECT_CALL_VERSION || tail_u16(tail, 2) != OBJECT_CALL_BYTES {
+    if u16_at(tail, 0) != OBJECT_CALL_VERSION || u16_at(tail, 2) != OBJECT_CALL_BYTES {
         return false;
     }
     // Exact canonical descriptor: the row's function ordinal is the tail's
     // index minus one, with matching action. Index 0 has no object
     // protocol (ordinary calls use the 368-byte form).
-    let index = tail_u32(tail, 4);
+    let index = u32_at(tail, 4);
     if index == 0 || index >= MAX_DESCRIPTORS {
         return false;
     }
@@ -403,7 +404,7 @@ pub fn validate_object_tail(tail: &[u8], descriptor: &ObjectDescriptorWire) -> b
     if tail[13] != descriptor.action {
         return false;
     }
-    if tail_u32(tail, 8) & !OBJECT_FLAGS_MASK != 0 {
+    if u32_at(tail, 8) & !OBJECT_FLAGS_MASK != 0 {
         return false;
     }
     let layout = tail[12];
@@ -439,7 +440,7 @@ pub fn validate_object_tail(tail: &[u8], descriptor: &ObjectDescriptorWire) -> b
         } else if action != OBJECT_ACTION_IMPORT && status == 0 {
             return false;
         }
-        if !valid_handle_word(status, tail_u64(tail, 16 + 8 * i), layout) {
+        if !valid_handle_word(status, u64_at(tail, 16 + 8 * i), layout) {
             return false;
         }
     }
@@ -458,7 +459,7 @@ pub fn validate_object_tail(tail: &[u8], descriptor: &ObjectDescriptorWire) -> b
         } else if status == 0 {
             return false;
         }
-        if !valid_handle_word(status, tail_u64(tail, 32 + 8 * i), layout) {
+        if !valid_handle_word(status, u64_at(tail, 32 + 8 * i), layout) {
             return false;
         }
     }
@@ -491,7 +492,7 @@ pub fn validate_object_tail(tail: &[u8], descriptor: &ObjectDescriptorWire) -> b
     } else if !valid_attribute_list(results) {
         return false;
     }
-    tail_u32(tail, 236) == 0
+    u32_at(tail, 236) == 0
 }
 
 /// A value status requires a nonzero word (a zero observation carries the
@@ -529,7 +530,7 @@ fn valid_find_section(tail: &[u8], action: u8, layout: u8) -> bool {
             return false;
         }
         for i in 0..8 {
-            if tail[116 + i] != 0 || tail_u64(tail, 48 + 8 * i) != 0 {
+            if tail[116 + i] != 0 || u64_at(tail, 48 + 8 * i) != 0 {
                 return false;
             }
         }
@@ -553,7 +554,7 @@ fn valid_find_section(tail: &[u8], action: u8, layout: u8) -> bool {
         } else if status != 0 {
             return false;
         }
-        if !valid_handle_word(status, tail_u64(tail, 48 + 8 * i), layout) {
+        if !valid_handle_word(status, u64_at(tail, 48 + 8 * i), layout) {
             return false;
         }
     }
@@ -602,32 +603,6 @@ pub(crate) fn valid_attribute_list(list: &[u8]) -> bool {
     true
 }
 
-fn tail_u16(tail: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([tail[offset], tail[offset + 1]])
-}
-
-fn tail_u32(tail: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        tail[offset],
-        tail[offset + 1],
-        tail[offset + 2],
-        tail[offset + 3],
-    ])
-}
-
-fn tail_u64(tail: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes([
-        tail[offset],
-        tail[offset + 1],
-        tail[offset + 2],
-        tail[offset + 3],
-        tail[offset + 4],
-        tail[offset + 5],
-        tail[offset + 6],
-        tail[offset + 7],
-    ])
-}
-
 /// Dispatch raw ring bytes to their record form: exactly 368 bytes is
 /// ordinary, exactly 608 bytes requires a fully valid object tail against
 /// the frozen table, and every other length is malformed.
@@ -641,7 +616,7 @@ pub fn object_record_form(
     if bytes.len() != OBJECT_RECORD_BYTES {
         return None;
     }
-    let index = tail_u32(bytes, 372);
+    let index = u32_at(bytes, 372);
     if index == 0 || index >= MAX_DESCRIPTORS {
         return None;
     }

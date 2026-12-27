@@ -3,6 +3,7 @@
 //! split-from: src/inventory/provider_info.rs
 
 use super::*;
+pub(super) use p11scope_ebpf_common::le_bytes::{u16_at, u32_at, u64_at};
 
 /// Named reason on a padded string refused for non-UTF8 bytes.
 pub(crate) const INFO_STRING_NON_UTF8: &str = "non_utf8_bytes";
@@ -52,27 +53,6 @@ pub(crate) struct InfoRecord {
     pub payload: [u8; INFO_PAYLOAD_MAX],
 }
 
-pub(super) fn le_u16(bytes: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes([bytes[off], bytes[off + 1]])
-}
-
-pub(super) fn le_u32(bytes: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
-}
-
-pub(super) fn le_u64(bytes: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes([
-        bytes[off],
-        bytes[off + 1],
-        bytes[off + 2],
-        bytes[off + 3],
-        bytes[off + 4],
-        bytes[off + 5],
-        bytes[off + 6],
-        bytes[off + 7],
-    ])
-}
-
 /// Decode + validate one 176-byte record: exact length, known
 /// header kind/layout with zero reserved, the slot/mechanism
 /// placement rules, then trailer version, kind/layout agreement,
@@ -100,8 +80,8 @@ pub(crate) fn decode_info_record(bytes: &[u8]) -> Result<InfoRecord, &'static st
     }
     // Slot/mechanism placement (spec §17.4): slot is 0 for
     // C_GetInfo, mechanism is 0 for C_GetInfo/C_GetTokenInfo.
-    let slot = le_u64(bytes, 32);
-    let mechanism = le_u64(bytes, 40);
+    let slot = u64_at(bytes, 32);
+    let mechanism = u64_at(bytes, 40);
     if kind == INFO_KIND_PROVIDER && slot != 0 {
         return Err("nonzero_slot");
     }
@@ -119,7 +99,7 @@ pub(crate) fn decode_info_record(bytes: &[u8]) -> Result<InfoRecord, &'static st
     let reserved_at = trailer + core::mem::offset_of!(InfoTrailer, reserved);
     let payload_at = trailer + core::mem::offset_of!(InfoTrailer, payload);
     debug_assert_eq!(payload_at + INFO_PAYLOAD_MAX, INFO_RECORD_LEN);
-    if le_u16(bytes, version_at) != INFO_VERSION {
+    if u16_at(bytes, version_at) != INFO_VERSION {
         return Err("unknown_version");
     }
     if bytes[kind_at] != kind {
@@ -161,12 +141,12 @@ pub(crate) fn decode_info_record(bytes: &[u8]) -> Result<InfoRecord, &'static st
     let mut payload = [0u8; INFO_PAYLOAD_MAX];
     payload.copy_from_slice(&bytes[payload_at..payload_end]);
     Ok(InfoRecord {
-        endpoint: le_u32(bytes, 0),
+        endpoint: u32_at(bytes, 0),
         kind,
         layout,
-        host_tgid: le_u32(bytes, 8),
-        task_cookie: le_u64(bytes, 16),
-        exec_id: le_u64(bytes, 24),
+        host_tgid: u32_at(bytes, 8),
+        task_cookie: u64_at(bytes, 16),
+        exec_id: u64_at(bytes, 24),
         slot,
         mechanism,
         status,
@@ -239,9 +219,9 @@ pub(crate) enum InfoValues {
 pub(super) fn parse_ck_info(payload: &[u8], layout: u8) -> CkInfoValues {
     let word = layout == INFO_LAYOUT_LP64;
     let flags = if word {
-        le_u64(payload, 34)
+        u64_at(payload, 34)
     } else {
-        u64::from(le_u32(payload, 34))
+        u64::from(u32_at(payload, 34))
     };
     let (description, library) = if word {
         (&payload[42..74], &payload[74..76])
@@ -268,16 +248,16 @@ pub(super) fn parse_token(payload: &[u8], layout: u8) -> TokenValues {
     let word = layout == INFO_LAYOUT_LP64;
     let (flags, pin_max_len, pin_min_len, versions) = if word {
         (
-            le_u64(payload, 48),
-            le_u64(payload, 56),
-            le_u64(payload, 64),
+            u64_at(payload, 48),
+            u64_at(payload, 56),
+            u64_at(payload, 64),
             &payload[72..76],
         )
     } else {
         (
-            u64::from(le_u32(payload, 48)),
-            u64::from(le_u32(payload, 52)),
-            u64::from(le_u32(payload, 56)),
+            u64::from(u32_at(payload, 48)),
+            u64::from(u32_at(payload, 52)),
+            u64::from(u32_at(payload, 56)),
             &payload[60..64],
         )
     };
@@ -297,15 +277,15 @@ pub(super) fn parse_token(payload: &[u8], layout: u8) -> TokenValues {
 pub(super) fn parse_mechanism(payload: &[u8], layout: u8) -> MechanismValues {
     if layout == INFO_LAYOUT_LP64 {
         MechanismValues {
-            min_key_size: le_u64(payload, 0),
-            max_key_size: le_u64(payload, 8),
-            flags: le_u64(payload, 16),
+            min_key_size: u64_at(payload, 0),
+            max_key_size: u64_at(payload, 8),
+            flags: u64_at(payload, 16),
         }
     } else {
         MechanismValues {
-            min_key_size: u64::from(le_u32(payload, 0)),
-            max_key_size: u64::from(le_u32(payload, 4)),
-            flags: u64::from(le_u32(payload, 8)),
+            min_key_size: u64::from(u32_at(payload, 0)),
+            max_key_size: u64::from(u32_at(payload, 4)),
+            flags: u64::from(u32_at(payload, 8)),
         }
     }
 }

@@ -33,7 +33,9 @@ use private_stream::StreamOrigin;
 #[cfg(test)]
 use private_stream::check_stream_file;
 pub use private_stream::{PrivateStream, create_private_stream, create_private_stream_in};
-pub use recovered_dir::{RecoveryAttemptError, recovered_base_dir, recovery_base_chain};
+pub use recovered_dir::{
+    RecoveryAttemptError, fmt_rfc3339, recovered_base_dir, recovery_base_chain,
+};
 use recovered_dir::{
     account_name, chain_attempted_dir, fallback_timestamp, open_recovered_dir_or_sibling_fallback,
     recovery_parent_unusable, recovery_saved_note, warn_chain_fallback,
@@ -62,7 +64,9 @@ pub use trace_file::{FinishReportStream, TraceFileWriter, with_trace_file_sink};
 use trusted_dir::{c_name, handover_target_for, open_output_directory};
 #[cfg(test)]
 use trusted_dir::{directory_owner_trusted, handover_target, sudo_output_target, uid_has_account};
-pub use trusted_dir::{normalize_output_path, parse_sudo_id, sudo_invoker};
+pub use trusted_dir::{
+    normalize_output_path, open_directory_walk, openat2_directory, parse_sudo_id, sudo_invoker,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileIdentity {

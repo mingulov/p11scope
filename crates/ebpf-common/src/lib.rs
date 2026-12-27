@@ -27,6 +27,7 @@ pub mod counter_policy;
 pub mod evidence_table;
 pub mod inventory_callers;
 pub mod inventory_info;
+pub mod le_bytes;
 #[cfg(test)]
 mod live_drain_model;
 pub mod loader_gate;

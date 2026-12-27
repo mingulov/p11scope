@@ -37,26 +37,26 @@ pub fn validate_begin(
     // Session and input words obey the H7 handle rule: VALUE requires a
     // nonzero word, every other finite status requires a zero word; ia32
     // words carry no high bits.
-    if !valid_word(bytes[125], journal_u64(bytes, 80), layout) {
+    if !valid_word(bytes[125], u64_at(bytes, 80), layout) {
         return None;
     }
-    if !valid_word(bytes[126], journal_u64(bytes, 88), layout) {
+    if !valid_word(bytes[126], u64_at(bytes, 88), layout) {
         return None;
     }
-    if !valid_word(bytes[127], journal_u64(bytes, 96), layout) {
+    if !valid_word(bytes[127], u64_at(bytes, 96), layout) {
         return None;
     }
     // The copied entry stamp must be VALID with known bits only. Any
     // epoch/global/fault/slot values are finite evidence.
-    let stamp_flags = journal_u16(bytes, 78);
+    let stamp_flags = u16_at(bytes, 78);
     if stamp_flags & instance::STAMP_VALID == 0 || stamp_flags & !STAMP_MASK != 0 {
         return None;
     }
     // The copied capture word carries only frozen H7 capture bits.
-    if journal_u32(bytes, 120) & !CAPTURE_MASK != 0 {
+    if u32_at(bytes, 120) & !CAPTURE_MASK != 0 {
         return None;
     }
-    let index = journal_u32(bytes, 108);
+    let index = u32_at(bytes, 108);
     if index == 0 || index >= MAX_DESCRIPTORS {
         return None;
     }
@@ -97,7 +97,7 @@ pub fn validate_begin(
             }
         }
     }
-    if journal_u32(bytes, 220) != 0 {
+    if u32_at(bytes, 220) != 0 {
         return None;
     }
     let mut owned = [0u8; JOURNAL_BEGIN_BYTES];
@@ -126,7 +126,7 @@ pub fn validate_end(
         return None;
     }
     if !valid_common_header_shape(bytes, bytes.len(), JOURNAL_KIND_END)
-        || !valid_end_identity(bytes[5], journal_u64(bytes, 8), journal_u64(bytes, 16))
+        || !valid_end_identity(bytes[5], u64_at(bytes, 8), u64_at(bytes, 16))
     {
         return None;
     }
@@ -138,10 +138,10 @@ pub fn validate_end(
         raw_len: bytes.len(),
     };
     let payload = end.payload_bytes();
-    if journal_u32(&payload, 284) != event_type::CALL {
+    if u32_at(&payload, 284) != event_type::CALL {
         return None;
     }
-    if journal_u64(&payload, 320) > 1 {
+    if u64_at(&payload, 320) > 1 {
         return None;
     }
     let tail = &payload[368..];
@@ -159,7 +159,7 @@ pub fn validate_end(
         // The trailer measures the completed call named by the
         // payload's target function (payload offset 108: thirteen
         // 8-byte Event words, then slot and target function).
-        let function = journal_u32(&payload, 108);
+        let function = u32_at(&payload, 108);
         validate_length_trailer(&bytes[JOURNAL_END_FULL_BYTES..], function)?;
     }
     Some(end)
@@ -196,10 +196,10 @@ fn validate_length_trailer(trailer: &[u8], function: u32) -> Option<LengthTraile
     if trailer.len() != LENGTH_TRAILER_BYTES {
         return None;
     }
-    let version = journal_u16(trailer, 0);
+    let version = u16_at(trailer, 0);
     let kind = trailer[2];
     let status = trailer[3];
-    let value = journal_u64(trailer, 8);
+    let value = u64_at(trailer, 8);
     if version != LENGTH_TRAILER_VERSION {
         return None;
     }
@@ -249,7 +249,7 @@ pub fn validate_abandon(bytes: &[u8]) -> Option<ValidatedJournalAbandon> {
     if bytes[5] != 0 {
         return None;
     }
-    reason_name(journal_u32(bytes, 52))?;
+    reason_name(u32_at(bytes, 52))?;
     let mut owned = [0u8; JOURNAL_ABANDON_BYTES];
     owned.copy_from_slice(bytes);
     Some(ValidatedJournalAbandon { bytes: owned })
@@ -328,7 +328,7 @@ pub fn decode_journal_record(
 ) -> Option<JournalRecord> {
     match bytes.len() {
         JOURNAL_BEGIN_BYTES => {
-            let index = journal_u32(bytes, 108);
+            let index = u32_at(bytes, 108);
             validate_begin(bytes, live_row(index, descriptors)).map(JournalRecord::Begin)
         }
         JOURNAL_END_FULL_BYTES | JOURNAL_END_COMPACT_BYTES | JOURNAL_END_LENGTH_BYTES => {
@@ -338,9 +338,9 @@ pub fn decode_journal_record(
             // The tail descriptor word sits at the full-form offset in
             // both 632 and 648 (the trailer rides past the payload).
             let index = if bytes.len() == JOURNAL_END_COMPACT_BYTES {
-                journal_u32(bytes, compact_tail_index_offset())
+                u32_at(bytes, compact_tail_index_offset())
             } else {
-                journal_u32(bytes, JOURNAL_COMMON_BYTES + 372)
+                u32_at(bytes, JOURNAL_COMMON_BYTES + 372)
             };
             validate_end(bytes, live_row(index, descriptors)).map(JournalRecord::End)
         }
@@ -372,16 +372,14 @@ const fn compact_tail_index_offset() -> usize {
 
 /// Exact version/length/kind, zero reserved word and nonzero identity.
 fn valid_common_header(bytes: &[u8], len: usize, kind: u8) -> bool {
-    valid_common_header_shape(bytes, len, kind)
-        && journal_u64(bytes, 8) != 0
-        && journal_u64(bytes, 16) != 0
+    valid_common_header_shape(bytes, len, kind) && u64_at(bytes, 8) != 0 && u64_at(bytes, 16) != 0
 }
 
 fn valid_common_header_shape(bytes: &[u8], len: usize, kind: u8) -> bool {
-    journal_u16(bytes, 0) == JOURNAL_VERSION
-        && journal_u16(bytes, 2) == len as u16
+    u16_at(bytes, 0) == JOURNAL_VERSION
+        && u16_at(bytes, 2) == len as u16
         && bytes[4] == kind
-        && journal_u16(bytes, 6) == 0
+        && u16_at(bytes, 6) == 0
 }
 
 /// Only END permits a zero key, and only with the exact ordinary-payload
@@ -411,30 +409,4 @@ fn valid_word(status: u8, word: u64, layout: u8) -> bool {
     } else {
         word == 0
     }
-}
-
-pub(super) fn journal_u16(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-
-pub(super) fn journal_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        bytes[offset],
-        bytes[offset + 1],
-        bytes[offset + 2],
-        bytes[offset + 3],
-    ])
-}
-
-pub(super) fn journal_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes([
-        bytes[offset],
-        bytes[offset + 1],
-        bytes[offset + 2],
-        bytes[offset + 3],
-        bytes[offset + 4],
-        bytes[offset + 5],
-        bytes[offset + 6],
-        bytes[offset + 7],
-    ])
 }

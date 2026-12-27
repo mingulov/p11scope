@@ -427,11 +427,10 @@ pub(super) fn create_fallback_recovered_dir(
     ))
 }
 
-/// Current UTC time as `yyyymmddThhmmssZ` for recovery names. Civil date
-/// from days per Howard Hinnant's `civil_from_days` (same construction
-/// as the run report clock, without a date dependency).
-pub(super) fn fallback_timestamp() -> String {
-    let secs = std::time::SystemTime::now()
+/// `SystemTime` → an RFC3339-ish UTC timestamp, no date dependency.
+/// Civil-from-days conversion per Howard Hinnant's `civil_from_days`.
+pub fn fmt_rfc3339(t: std::time::SystemTime) -> String {
+    let secs = t
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
@@ -440,15 +439,20 @@ pub(super) fn fallback_timestamp() -> String {
     let (hour, min, sec) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doe = (z - era * 146_097) as u64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
     let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let day = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
     let year = if month <= 2 { y + 1 } else { y };
-    format!("{year:04}{month:02}{day:02}T{hour:02}{min:02}{sec:02}Z")
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+/// Current UTC time as `yyyymmddThhmmssZ` for recovery names.
+pub(super) fn fallback_timestamp() -> String {
+    fmt_rfc3339(std::time::SystemTime::now()).replace(['-', ':'], "")
 }
 
 /// The ownership note for a saved fallback, true for the actual

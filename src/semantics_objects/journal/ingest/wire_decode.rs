@@ -3,6 +3,7 @@
 //! split-from: src/semantics_objects/journal/ingest.rs
 
 use super::*;
+use p11scope_ebpf_common::le_bytes::{u16_at, u32_at, u64_at};
 
 /// Image evidence of an END payload (reconstructed identically for both
 /// forms), for taint localization before any key matches.
@@ -277,11 +278,11 @@ pub(in crate::semantics_objects::journal) fn end_agrees_with_begin(
         }
         return true;
     }
-    if tail_u32(&tail, 4) != begin.descriptor() || tail[12] != begin.layout() {
+    if u32_at(&tail, 4) != begin.descriptor() || tail[12] != begin.layout() {
         return false;
     }
     for index in 0..2 {
-        if tail_u64(&tail, 16 + 8 * index) != begin.input_word(index)
+        if u64_at(&tail, 16 + 8 * index) != begin.input_word(index)
             || tail[112 + index] != begin.input_status(index)
         {
             return false;
@@ -300,21 +301,11 @@ pub(in crate::semantics_objects::journal) fn stamp_agrees(
     stamp: &p11scope_ebpf_common::InstanceStamp,
     bytes: &[u8; 16],
 ) -> bool {
-    u32::from_le_bytes(bytes[0..4].try_into().expect("stamp epoch")) == stamp.epoch
-        && u32::from_le_bytes(bytes[4..8].try_into().expect("stamp global")) == stamp.global
-        && u32::from_le_bytes(bytes[8..12].try_into().expect("stamp fault")) == stamp.fault
-        && u16::from_le_bytes(bytes[12..14].try_into().expect("stamp slot"))
-            == stamp.file_slot_plus1
-        && u16::from_le_bytes(bytes[14..16].try_into().expect("stamp flags")) == stamp.flags
-}
-
-pub(in crate::semantics_objects::journal) fn tail_u32(tail: &[u8; 240], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        tail[offset],
-        tail[offset + 1],
-        tail[offset + 2],
-        tail[offset + 3],
-    ])
+    u32_at(bytes, 0) == stamp.epoch
+        && u32_at(bytes, 4) == stamp.global
+        && u32_at(bytes, 8) == stamp.fault
+        && u16_at(bytes, 12) == stamp.file_slot_plus1
+        && u16_at(bytes, 14) == stamp.flags
 }
 
 /// A descriptor-bearing END's carried function ordinal, or None when the
@@ -327,7 +318,7 @@ pub(in crate::semantics_objects::journal) fn end_tail_function(
     if end.tail_absent() {
         return None;
     }
-    let descriptor = tail_u32(&end.payload_tail(), 4);
+    let descriptor = u32_at(&end.payload_tail(), 4);
     Some(descriptor.wrapping_sub(1))
 }
 
@@ -596,8 +587,8 @@ pub(in crate::semantics_objects::journal) fn completed_of(
         [ResultSlot::NotCaptured, ResultSlot::NotCaptured]
     } else {
         [
-            result_slot(tail[114], tail_u64(&tail, 32)),
-            result_slot(tail[115], tail_u64(&tail, 40)),
+            result_slot(tail[114], u64_at(&tail, 32)),
+            result_slot(tail[115], u64_at(&tail, 40)),
         ]
     };
     CompletedFact {
@@ -611,19 +602,6 @@ pub(in crate::semantics_objects::journal) fn completed_of(
         attributes: attributes_of(action, &tail, end.tail_absent()),
         thread: event.pid_tgid,
     }
-}
-
-pub(in crate::semantics_objects::journal) fn tail_u64(tail: &[u8; 240], offset: usize) -> u64 {
-    u64::from_le_bytes([
-        tail[offset],
-        tail[offset + 1],
-        tail[offset + 2],
-        tail[offset + 3],
-        tail[offset + 4],
-        tail[offset + 5],
-        tail[offset + 6],
-        tail[offset + 7],
-    ])
 }
 
 /// The session output of one sealed END, by the same rule S1 applies to
@@ -669,7 +647,7 @@ pub(in crate::semantics_objects::journal) fn find_of(
         if tail[116 + index] != 1 {
             return FindResult::Unreadable;
         }
-        let Some(handle) = super::super::ObjectHandle::new(tail_u64(tail, 48 + 8 * index)) else {
+        let Some(handle) = super::super::ObjectHandle::new(u64_at(tail, 48 + 8 * index)) else {
             return FindResult::Unreadable;
         };
         handles.push(handle);

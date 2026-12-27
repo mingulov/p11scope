@@ -1,3 +1,6 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
+//!
 //! Why `--select-endpoint` detail was refused, and the report rows of a
 //! closed window.
 

@@ -29,9 +29,8 @@ env:
   CI_TOOL_BPF_LINKER: 0.10.4
 jobs:
   # Every row of architecture/check-configs.toml (13 rows: the seven
-  # ci.yml lint commands plus one cargo check per Cargo feature). Static
-  # until v073-regtools lands the toml; then this step becomes
-  # `scripts/ci/split-proof.sh configs`, which reads the toml when present.
+  # ci.yml lint commands plus one cargo check per Cargo feature). The rows
+  # are listed inline below, and the step passes only when every row passes.
   configs:
     if: github.event_name == 'push'
     runs-on: ubuntu-26.04

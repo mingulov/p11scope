@@ -536,6 +536,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
             ],
         ),
         (METRICS_SHORT_LIVED_SUBJECT, &[METRICS_SHORT_LIVED_REASON]),
+        (CAPTURE_START_SUBJECT, &[STOPPED_BEFORE_ATTACH_REASON]),
     ] {
         for reason in reasons {
             row(subject, reason, reason);

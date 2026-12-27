@@ -135,7 +135,7 @@ pub(super) fn staged_only_row_with_module_independent_negative_keeps_no_priority
 }
 
 /// A birth offered for a touched key whose registration already
-/// drained refuses Capacity at the fits gate: its late birth
+/// drained refuses at the fits gate, for its earlier calls: its late birth
 /// could never select Joint, so no grant is reserved for it.
 /// (An untouched held key instead passes the gate: its first
 /// call's birth selects Joint in place. A Joint-held duplicate
@@ -165,9 +165,9 @@ pub(super) fn held_touched_key_birth_position_refuses_capacity() {
     assert!(
         matches!(
             plan.position(&input, &window),
-            Err(JointReceiptInstallRefusal::Capacity)
+            Err(JointReceiptInstallRefusal::CallsBeforeStart)
         ),
-        "a touched held key refuses capacity, never selects late"
+        "a touched held key is told as such, never selects late"
     );
 }
 
@@ -176,7 +176,7 @@ pub(super) fn held_touched_key_birth_position_refuses_capacity() {
 /// names it AlreadySelected exactly, never Capacity — a
 /// transient verdict would defer, re-offer and evict a feed
 /// that never failed. No capacity latch fires: nothing is
-/// full. (Touched S1Only-held keys still refuse Capacity at
+/// full. (Touched S1Only-held keys still refuse at
 /// the fits gate, pinned beside this test.)
 #[test]
 pub(super) fn held_joint_key_birth_reserve_names_already_selected() {
@@ -233,7 +233,7 @@ pub(super) fn held_joint_key_birth_reserve_names_already_selected() {
 }
 
 /// The birth-capacity latch ignores drained refusals: a touched
-/// S1Only-held key refuses Capacity for drain state (it needs
+/// S1Only-held key refuses for its earlier calls (it needs
 /// no slot), not for a full table, so it must not occupy the
 /// first-arm slot. A later genuinely over-limit birth still
 /// latches `fits` with its own table sizes.
@@ -251,9 +251,9 @@ pub(super) fn birth_capacity_latch_ignores_drained_refusals() {
     assert!(
         matches!(
             scene.registry.reserve_admitted_joint_receipt(&input),
-            Err(JointReceiptInstallRefusal::Capacity)
+            Err(JointReceiptInstallRefusal::CallsBeforeStart)
         ),
-        "a touched held key refuses capacity, never selects late"
+        "a touched held key is told as such, never selects late"
     );
     assert!(
         scene.registry.first_birth_capacity().is_none(),

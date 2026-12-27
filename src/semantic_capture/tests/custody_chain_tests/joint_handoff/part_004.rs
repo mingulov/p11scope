@@ -165,7 +165,7 @@ fn joint_stranded_reoffer_recovery_installs_fresh_birth() {
         );
     }
     // q2: the use runs on the registered touched row, so the posed
-    // offer refuses per-key capacity and defers with a re-offer.
+    // offer comes after calls and defers with a re-offer.
     fixture.push(pid, 0, "C_SignInit", 2);
     let raw2 = fixture.prepare(1);
     let (mut ingested2, _) = fixture.ingest(raw2);
@@ -187,7 +187,7 @@ fn joint_stranded_reoffer_recovery_installs_fresh_birth() {
         .coordinator
         .inject_current_birth_for_test(0, (first_offer.0, first_offer.1, quantum));
     let (births2, installed2) = prepare_births!(fixture, &ingested2, &attached);
-    assert_eq!(births2.installed, 0, "the capacity-refused birth defers");
+    assert_eq!(births2.installed, 0, "the late birth defers");
     assert!(installed2.is_empty(), "nothing installed while deferred");
     assert_eq!(births2.reoffers.len(), 1, "the deferral re-offers");
     let reoffer = &births2.reoffers[0];
@@ -195,9 +195,9 @@ fn joint_stranded_reoffer_recovery_installs_fresh_birth() {
     assert_eq!(reoffer.image, image);
     assert_eq!(reoffer.file, 0);
     assert_eq!(
-        gap_count(&fixture, "joint_birth_deferred_registration_Capacity"),
+        gap_count(&fixture, "joint_birth_deferred_registration_CallsBeforeStart"),
         1,
-        "the deferral names registration capacity"
+        "the deferral names the calls before the start"
     );
     stage_all(&mut fixture, &mut ingested2);
     assert!(
@@ -380,7 +380,7 @@ fn stranded_decline_keeps_counting(
         );
     }
     // q2: the use runs on the registered touched row, so the posed
-    // offer refuses per-key capacity and defers with a re-offer.
+    // offer comes after calls and defers with a re-offer.
     fixture.push(pid, 0, "C_SignInit", 2);
     let raw2 = fixture.prepare(1);
     let (mut ingested2, _) = fixture.ingest(raw2);
@@ -402,7 +402,7 @@ fn stranded_decline_keeps_counting(
         .coordinator
         .inject_current_birth_for_test(0, (first_offer.0, first_offer.1, quantum));
     let (births2, installed2) = prepare_births!(fixture, &ingested2, &attached);
-    assert_eq!(births2.installed, 0, "the capacity-refused birth defers");
+    assert_eq!(births2.installed, 0, "the late birth defers");
     assert!(installed2.is_empty(), "nothing installed while deferred");
     assert_eq!(births2.reoffers.len(), 1, "the deferral re-offers");
     let reoffer = &births2.reoffers[0];
@@ -410,9 +410,9 @@ fn stranded_decline_keeps_counting(
     assert_eq!(reoffer.image, image);
     assert_eq!(reoffer.file, 0);
     assert_eq!(
-        gap_count(&fixture, "joint_birth_deferred_registration_Capacity"),
+        gap_count(&fixture, "joint_birth_deferred_registration_CallsBeforeStart"),
         1,
-        "the deferral names registration capacity"
+        "the deferral names the calls before the start"
     );
     // Exhaust globally before the re-offer executes: no fresh
     // registration could be accepted now.

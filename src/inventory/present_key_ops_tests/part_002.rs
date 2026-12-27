@@ -658,6 +658,42 @@ fn silent_bootstrap_deferred_birth_is_named_once() {
     }
 }
 
+/// A row that is held is not a full table: the words name what happened.
+#[test]
+fn a_held_row_is_not_told_as_a_full_table() {
+    let calls_first = "calls came before";
+    for (subject, token, words) in [
+        (
+            JOINT_BIRTH_DEFERRED_SUBJECT,
+            "joint_birth_deferred_registration_CallsBeforeStart",
+            "per-key tracking for this process was deferred (calls came before it could start)",
+        ),
+        (
+            JOINT_BIRTH_DEFERRED_SUBJECT,
+            "joint_birth_deferred_registration_RowHeld",
+            "per-key tracking for this process was deferred",
+        ),
+        (
+            JOINT_BIRTH_UNAVAILABLE_SUBJECT,
+            "joint_birth_registration_CallsBeforeStart",
+            "calls came before per-key tracking could start",
+        ),
+        (
+            JOINT_BIRTH_UNAVAILABLE_SUBJECT,
+            "joint_birth_registration_RowHeld",
+            "per-key tracking registration refused",
+        ),
+    ] {
+        let mut presentation =
+            key_ops_presentation(ObjectObservations::unavailable(3, "bootstrap_unavailable"));
+        presentation.gaps.push(named_gap(subject, token));
+        let text = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+        assert!(text.contains(words), "{token}: {text}");
+        assert!(!text.contains("capacity"), "{token}: {text}");
+        assert_eq!(text.contains(calls_first), words.contains(calls_first));
+    }
+}
+
 /// The wiring's twin: a linked capture without any observed semantic
 /// call has nothing to name, so its presentation adds no gap.
 #[test]

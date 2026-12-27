@@ -150,7 +150,7 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
         .collect();
     assert_eq!(
         deferred,
-        ["joint_birth_deferred_registration_Capacity"],
+        ["joint_birth_deferred_registration_CallsBeforeStart"],
         "the deferred registration names its delay exactly once"
     );
     let coordinator = &mut scene.real.scene.coordinator;
@@ -164,7 +164,7 @@ fn joint_reoffer_evicts_touched_key_on_registration_capacity() {
     assert!(
         unavailable_before
             .iter()
-            .any(|reason| reason.starts_with("joint_birth_capacity_held blocker=")),
+            .any(|reason| reason.starts_with("joint_birth_row_held blocker=")),
         "setup named the held wall: {unavailable_before:?}"
     );
     let mut capture = scene.real.h0.0.borrow_mut();

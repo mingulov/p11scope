@@ -112,7 +112,7 @@ fn a_process_larger_than_every_allowance_stays_a_gap() {
 /// scan time. The refreshed views are then scanned a second time, and that
 /// scan completes them: with the used-up deadline none would ever finish.
 #[test]
-fn a_refresh_completes_in_a_tick_whose_first_scans_used_its_time() {
+fn a_refresh_completes_in_a_tick_whose_scans_left_used_its_time() {
     let dir = tempfile::tempdir().expect("a fixture directory");
     let provider = system_scope_build_fixture(dir.path(), "slow-tick");
     let driver = system_scope_build_driver(dir.path());

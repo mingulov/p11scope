@@ -188,13 +188,13 @@ pub(super) fn stuck_backlog_heads_expire_per_feed_per_pass() {
     );
 }
 
-/// Held-row Capacity names its drain state: a held key whose
+/// A held row names its drain state: a held key whose
 /// feed closes every arm stashes its upgrade-block reason at
 /// the fits refusal (diagnostics only, never authority), the
 /// coordinator takes each distinct value once, and the genuine
 /// first-arm latch stays untouched.
 #[test]
-pub(super) fn held_capacity_row_stashes_its_blocker_once() {
+pub(super) fn held_row_stashes_its_blocker_once() {
     let mut scene = UnlinkedScene::new();
     let (key, _id) = scene.register(0);
     scene
@@ -207,18 +207,18 @@ pub(super) fn held_capacity_row_stashes_its_blocker_once() {
     let input = AdmittedInstanceCall::scripted(key, scene.caller, 9, s1_call("C_Sign", 0, 0));
     assert!(matches!(
         scene.registry.reserve_admitted_joint_receipt(&input),
-        Err(JointReceiptInstallRefusal::Capacity)
+        Err(JointReceiptInstallRefusal::RowHeld)
     ));
     let blocker = scene
         .registry
-        .take_held_capacity_blocker_if_new()
+        .take_held_row_blocker_if_new()
         .expect("the held refusal stashes its blocker");
     assert!(
         blocker.contains("feed_selected"),
         "the S1Only receipt names the hold: {blocker}"
     );
     assert!(
-        scene.registry.take_held_capacity_blocker_if_new().is_none(),
+        scene.registry.take_held_row_blocker_if_new().is_none(),
         "each distinct blocker takes once"
     );
     assert!(

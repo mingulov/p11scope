@@ -222,17 +222,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             });
         }
-        // Held-row Capacity blocker, stashed by the fits arm and
+        // Held-row blocker, stashed by the fits arm and
         // rowed here (never mid-plan: the plan validates staged
         // lengths): each distinct upgrade-block reason rows once,
         // naming the drain state that holds refused births.
-        if let Some(blocker) = registry.take_held_capacity_blocker_if_new() {
+        if let Some(blocker) = registry.take_held_row_blocker_if_new() {
             registry.record_gap(RegistryGap {
                 caller: None,
                 module: None,
                 pid: None,
                 subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
-                reason: format!("joint_birth_capacity_held blocker={blocker}"),
+                reason: format!("joint_birth_row_held blocker={blocker}"),
                 budget: None,
                 units: None,
             });

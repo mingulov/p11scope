@@ -95,10 +95,10 @@ pub(in crate::discovery::caller_registry) struct InstanceState {
     /// authority): the upgrade-block reason stashed by the fits arm
     /// when a held row refuses with every birth arm closed. The
     /// coordinator rows each distinct value once (see
-    /// [`crate::discovery::caller_registry::CallerRegistry::take_held_capacity_blocker_if_new`]).
-    pub(super) held_capacity_blocker: Option<String>,
+    /// [`crate::discovery::caller_registry::CallerRegistry::take_held_row_blocker_if_new`]).
+    pub(super) held_row_blocker: Option<String>,
     /// Last held-row blocker already rowed (distinct-value bound).
-    pub(super) held_capacity_blocker_rowed: Option<String>,
+    pub(super) held_row_blocker_rowed: Option<String>,
     /// No-evict reasons already rowed (distinct-value bound;
     /// diagnostics only, never authority): why birth re-offers
     /// neither evicted nor reminted.
@@ -147,8 +147,8 @@ impl Default for InstanceState {
             folded_joint: FoldedJointEvidence::default(),
             registration_refused_callers: BTreeSet::new(),
             first_birth_capacity: None,
-            held_capacity_blocker: None,
-            held_capacity_blocker_rowed: None,
+            held_row_blocker: None,
+            held_row_blocker_rowed: None,
             evict_unsafe_rowed: BTreeSet::new(),
             #[cfg(test)]
             test_instance_visits: std::cell::Cell::new(0),

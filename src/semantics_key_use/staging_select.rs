@@ -216,7 +216,7 @@ impl JointStaging {
         if self.mode != FeedMode::S1Only || self.selected_receipt.is_some() {
             Some("joint_birth_feed_selected")
         } else if !self.staged.is_empty() || self.reduced != 0 || self.pre_attach_direct != 0 {
-            Some("joint_birth_after_calls")
+            Some(super::JOINT_BIRTH_AFTER_CALLS)
         } else if self.fell_back || self.degraded_loss || self.watchdog_tripped {
             Some("joint_birth_feed_degraded")
         } else {

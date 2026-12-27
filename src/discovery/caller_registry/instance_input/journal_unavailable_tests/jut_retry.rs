@@ -215,7 +215,7 @@ pub(super) fn birth_retry_for_pristine_registered_key_passes_fits() {
 /// ...and a registered key that already returned a call refuses
 /// at the fits gate: its late birth could never select Joint.
 #[test]
-pub(super) fn birth_retry_for_touched_registered_key_stays_capacity() {
+pub(super) fn birth_retry_for_touched_registered_key_stays_refused() {
     let mut scene = UnlinkedScene::new();
     scene.registry.note_journal_linked(true);
     let key = scene.key(1);
@@ -238,9 +238,9 @@ pub(super) fn birth_retry_for_touched_registered_key_stays_capacity() {
     assert!(
         matches!(
             plan.position(&input, &window),
-            Err(JointReceiptInstallRefusal::Capacity)
+            Err(JointReceiptInstallRefusal::CallsBeforeStart)
         ),
-        "a touched row still refuses Capacity"
+        "a touched row still refuses"
     );
 }
 
@@ -248,7 +248,7 @@ pub(super) fn birth_retry_for_touched_registered_key_stays_capacity() {
 /// the fits gate: no grant is reserved for a feed that can
 /// never consume it.
 #[test]
-pub(super) fn birth_retry_for_tripped_registered_key_stays_capacity() {
+pub(super) fn birth_retry_for_tripped_registered_key_stays_refused() {
     let mut scene = UnlinkedScene::new();
     scene.registry.note_journal_linked(true);
     let key = scene.key(1);
@@ -270,9 +270,9 @@ pub(super) fn birth_retry_for_tripped_registered_key_stays_capacity() {
     assert!(
         matches!(
             plan.position(&input, &window),
-            Err(JointReceiptInstallRefusal::Capacity)
+            Err(JointReceiptInstallRefusal::RowHeld)
         ),
-        "a tripped row still refuses Capacity"
+        "a tripped row still refuses"
     );
 }
 

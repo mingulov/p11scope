@@ -144,7 +144,7 @@ fn joint_reoffer_stranded_eviction_failure_reports_exhausted() {
     assert_eq!(
         finals
             .iter()
-            .filter(|reason| !reason.starts_with("joint_birth_capacity_held")
+            .filter(|reason| !reason.starts_with("joint_birth_row_held")
                 && !reason.starts_with("joint_birth_reoffer_no_evict"))
             .map(String::as_str)
             .collect::<Vec<_>>(),

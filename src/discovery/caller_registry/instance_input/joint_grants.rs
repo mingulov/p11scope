@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry/instance_input.rs
 
 use super::*;
+use crate::semantics_key_use::JOINT_BIRTH_AFTER_CALLS;
 
 impl CallerRegistry {
     /// A module LABEL from this original's frozen physical context. This
@@ -245,11 +246,11 @@ impl JointRegistrationPlan<'_> {
         // A doomed-awaiting row likewise needs no new slot: the drain
         // reseeds Joint in place (disposing its backlog first,
         // counted). Any other row that fits nowhere and can no
-        // longer upgrade refuses Capacity here: an unheld row past
-        // the table limit is genuine capacity pressure, while an
-        // S1Only-held drained row that can neither upgrade nor reseed
-        // could never consume the grant its late birth would reserve —
-        // its birth defers for a bounded re-offer instead.
+        // longer upgrade refuses here: an unheld row past the table
+        // limit is genuine capacity pressure, while an S1Only-held
+        // drained row that can neither upgrade nor reseed could never
+        // consume the grant its late birth would reserve — its birth
+        // defers for a bounded re-offer instead, under its own reason.
         if !fits
             && !self.registry.joint_upgrade_eligible(&input.key)
             && !self.registry.joint_reseed_eligible(&input.key)
@@ -265,14 +266,19 @@ impl JointRegistrationPlan<'_> {
             // staged lengths).
             if !self.registry.instance_state.by_key.contains_key(&input.key) {
                 self.registry.latch_birth_capacity("fits");
-            } else {
-                let blocker = self
-                    .registry
-                    .joint_upgrade_block(&input.key)
-                    .unwrap_or_else(|| "joint_birth_unknown".into());
-                self.registry.instance_state.held_capacity_blocker = Some(blocker);
+                return Err(JointReceiptInstallRefusal::Capacity);
             }
-            return Err(JointReceiptInstallRefusal::Capacity);
+            let blocker = self
+                .registry
+                .joint_upgrade_block(&input.key)
+                .unwrap_or_else(|| "joint_birth_unknown".into());
+            let refusal = if blocker == JOINT_BIRTH_AFTER_CALLS {
+                JointReceiptInstallRefusal::CallsBeforeStart
+            } else {
+                JointReceiptInstallRefusal::RowHeld
+            };
+            self.registry.instance_state.held_row_blocker = Some(blocker);
+            return Err(refusal);
         }
         Ok(position)
     }
@@ -341,15 +347,15 @@ impl crate::discovery::caller_registry::CallerRegistry {
         self.instance_state.first_birth_capacity
     }
 
-    /// Take the latest held-row `Capacity` blocker stashed by the
+    /// Take the latest held-row blocker stashed by the
     /// fits arm when it differs from the last rowed value
     /// (distinct-value bound; diagnostics only, never authority).
-    pub(crate) fn take_held_capacity_blocker_if_new(&mut self) -> Option<String> {
-        let latest = self.instance_state.held_capacity_blocker.clone()?;
-        if self.instance_state.held_capacity_blocker_rowed.as_ref() == Some(&latest) {
+    pub(crate) fn take_held_row_blocker_if_new(&mut self) -> Option<String> {
+        let latest = self.instance_state.held_row_blocker.clone()?;
+        if self.instance_state.held_row_blocker_rowed.as_ref() == Some(&latest) {
             return None;
         }
-        self.instance_state.held_capacity_blocker_rowed = Some(latest.clone());
+        self.instance_state.held_row_blocker_rowed = Some(latest.clone());
         Some(latest)
     }
 }

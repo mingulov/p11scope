@@ -24,6 +24,12 @@ pub(crate) enum JointReceiptInstallRefusal {
     ReceiptMismatch,
     AlreadySelected,
     AlreadyReserved,
+    /// The program's row is held, and its calls came before this birth: its
+    /// history can no longer start at the first call.
+    CallsBeforeStart,
+    /// The program's row is held for another cause (the blocker names it).
+    RowHeld,
+    /// A table or its storage is full.
     Capacity,
     Storage,
 }

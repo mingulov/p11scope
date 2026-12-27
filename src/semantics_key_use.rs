@@ -36,6 +36,10 @@ use crate::semantics_objects::{ObjectEffect, ObjectId, ObjectSemantics, SessionI
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::size_of;
 
+/// A key history starts at the first call of a program; calls that came
+/// before it can no longer be counted under a key.
+pub(crate) const JOINT_BIRTH_AFTER_CALLS: &str = "joint_birth_after_calls";
+
 mod counters;
 mod disposal_cursor;
 mod labels;

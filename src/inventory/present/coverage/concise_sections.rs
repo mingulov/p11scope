@@ -77,6 +77,9 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
     {
         return "per-key tracking hit its capacity";
     }
+    if reason == "joint_birth_registration_CallsBeforeStart" {
+        return "calls came before per-key tracking could start";
+    }
     if reason.strip_prefix("joint_birth_registration_").is_some() {
         return "per-key tracking registration refused";
     }
@@ -108,6 +111,12 @@ pub(in crate::inventory_present) fn gap_plain_reason<'a>(
     }
     if reason == "joint_birth_original_mismatch" {
         return "tracking origin mismatched";
+    }
+    if reason == "joint_birth_deferred_registration_CallsBeforeStart" {
+        return "per-key tracking for this process was deferred (calls came before it could start)";
+    }
+    if reason == "joint_birth_deferred_registration_RowHeld" {
+        return "per-key tracking for this process was deferred";
     }
     // A deferred birth is a counted delay (capacity), never a refusal:
     // the re-offered birth still installs. Name the deferral ahead of

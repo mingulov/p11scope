@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry/instance_input.rs
 
 use super::*;
+use crate::semantics_key_use::JOINT_BIRTH_AFTER_CALLS;
 
 /// One queued reseed image with its resume cursor: the Births tail
 /// processes it in bounded slices (journal bootstrap-cut clears
@@ -250,7 +251,7 @@ impl CallerRegistry {
             || semantics.historical_only_returns != 0
             || semantics.last_reduced.is_some()
         {
-            return Some("joint_birth_after_calls".into());
+            return Some(JOINT_BIRTH_AFTER_CALLS.into());
         }
         for negative in self.negatives_matching(
             key.domain,

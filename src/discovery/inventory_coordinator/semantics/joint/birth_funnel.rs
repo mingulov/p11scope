@@ -182,7 +182,7 @@ pub(super) enum BirthRefusal {
 }
 
 impl BirthRefusal {
-    /// Only capacity-class refusals that installed no grant and
+    /// Only capacity-class and held-row refusals that installed no grant and
     /// consumed no birth witness are transient: the registration
     /// reservation and the retained-birth slot both refuse before
     /// the original New moves into native observation, so a
@@ -191,7 +191,8 @@ impl BirthRefusal {
         use crate::discovery::caller_registry::instance_input::JointReceiptInstallRefusal as R;
         matches!(
             self,
-            Self::Resource | Self::Registration(R::Capacity | R::Storage)
+            Self::Resource
+                | Self::Registration(R::Capacity | R::Storage | R::CallsBeforeStart | R::RowHeld)
         )
     }
 

@@ -1,4 +1,3 @@
-
 fn mixed_image_and_exact_refusal_pending(scenario: MixedRefusalControl) {
     use crate::semantics_key_use::FeedMode;
     use crate::semantics_objects::journal::{EndpointClass, JournalGap, endpoint_class};
@@ -596,18 +595,35 @@ fn mixed_image_and_exact_refusal_pending(scenario: MixedRefusalControl) {
         .unwrap_or_else(|(_, reason)| panic!("original mixed pending finish: {reason:?}"));
 }
 
-/// Scripts the EVENTS ring-loss counter over a faithful H0: every
-/// other seam delegates to the scene's shared H0 unchanged.
-struct PublishRingLossStub<I> {
+/// Scripts the loss counters over a faithful H0: every other seam
+/// delegates to the scene's shared H0 unchanged. An empty script reads
+/// as no counter, like the seam's default. The machine polls the three
+/// counters independently, and `polls` counts each one's lookups (ring,
+/// stash insert, stash mismatch) for the budget cells.
+struct PublishLossStub<I> {
     inner: I,
     ring_loss: std::collections::VecDeque<u64>,
+    stash_insert_loss: std::collections::VecDeque<u64>,
+    stash_mismatch_loss: std::collections::VecDeque<u64>,
+    polls: std::rc::Rc<[std::cell::Cell<usize>; 3]>,
 }
 
 impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::LaneTestIo
-    for PublishRingLossStub<I>
+    for PublishLossStub<I>
 {
     fn events_ring_loss(&mut self) -> Option<u64> {
+        self.polls[0].set(self.polls[0].get() + 1);
         self.ring_loss.pop_front()
+    }
+
+    fn length_stash_insert_loss(&mut self) -> Option<u64> {
+        self.polls[1].set(self.polls[1].get() + 1);
+        self.stash_insert_loss.pop_front()
+    }
+
+    fn length_stash_mismatch_loss(&mut self) -> Option<u64> {
+        self.polls[2].set(self.polls[2].get() + 1);
+        self.stash_mismatch_loss.pop_front()
     }
 
     fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
@@ -818,13 +834,4 @@ impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::Lane
     ) -> crate::inventory_semantics::LaneDrainOutcome {
         self.inner.drain_discovery_to(stop, quantum)
     }
-}
-
-/// Scripts the length-stash counters over a faithful H0: every
-/// other seam delegates to the scene's shared H0 unchanged. The
-/// machine polls insert and mismatch independently.
-struct PublishStashLossStub<I> {
-    inner: I,
-    stash_insert_loss: std::collections::VecDeque<u64>,
-    stash_mismatch_loss: std::collections::VecDeque<u64>,
 }

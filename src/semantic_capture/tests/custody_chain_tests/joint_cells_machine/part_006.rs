@@ -1,4 +1,3 @@
-
 /// A Finish publication that exhausts its slice defers its loss
 /// polls the same way: zero lookups on the publish slice,
 /// exactly-once disclosure on the budgeted resume, one receipt and
@@ -8,21 +7,17 @@ fn joint_machine_finish_budgets_loss_polls_on_the_resume() {
     let mut scene = MachineScene::new(1);
     scene.native.fail_births = true;
     let h0 = scene.scene.real.h0.clone();
-    let ring_polls = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let stash_insert_polls = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let stash_mismatch_polls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let polls = std::rc::Rc::<[std::cell::Cell<usize>; 3]>::default();
     scene
         .scene
         .real
         .lane
-        .install_test_io(Box::new(PublishCountedLossStub {
+        .install_test_io(Box::new(PublishLossStub {
             inner: h0,
             ring_loss: std::collections::VecDeque::from([9, 9, 9, 9, 9, 9, 9, 9]),
             stash_insert_loss: std::collections::VecDeque::from([3, 3, 3, 3, 3, 3, 3, 3]),
             stash_mismatch_loss: std::collections::VecDeque::from([1, 1, 1, 1, 1, 1, 1, 1]),
-            ring_polls: std::rc::Rc::clone(&ring_polls),
-            stash_insert_polls: std::rc::Rc::clone(&stash_insert_polls),
-            stash_mismatch_polls: std::rc::Rc::clone(&stash_mismatch_polls),
+            polls: std::rc::Rc::clone(&polls),
         }));
     let pid = std::process::id();
     for (seq, name) in (1u64..).zip([
@@ -35,7 +30,7 @@ fn joint_machine_finish_budgets_loss_polls_on_the_resume() {
     }
     scene.enable_finish_fixture(Vec::new());
     scene.begin_finish().unwrap();
-    let lookups = || ring_polls.get() + stash_insert_polls.get() + stash_mismatch_polls.get();
+    let lookups = || polls.iter().map(std::cell::Cell::get).sum::<usize>();
     let mut publish_calls = 0;
     let mut published = 0;
     for _ in 0..512 {
@@ -71,11 +66,11 @@ fn joint_machine_finish_budgets_loss_polls_on_the_resume() {
         "the finish commit publishes through the post-publish phase"
     );
     assert_eq!(
-        (ring_polls.get(), stash_insert_polls.get()),
-        (stash_mismatch_polls.get(), stash_mismatch_polls.get()),
+        (polls[0].get(), polls[1].get()),
+        (polls[2].get(), polls[2].get()),
         "every publish polls all counters exactly once"
     );
-    assert!(ring_polls.get() >= 1, "the resume polls the loss counters");
+    assert!(polls[0].get() >= 1, "the resume polls the loss counters");
     let lane = &scene.scene.real.lane;
     let summary = lane.semantic_summary();
     assert_eq!(
@@ -147,8 +142,8 @@ fn joint_machine_finish_budgets_loss_polls_on_the_resume() {
         );
     }
     assert_eq!(
-        (ring_polls.get(), stash_insert_polls.get()),
-        (stash_mismatch_polls.get(), stash_mismatch_polls.get()),
+        (polls[0].get(), polls[1].get()),
+        (polls[2].get(), polls[2].get()),
         "no lookup repeats past completion"
     );
     let coordinator = &scene.scene.real.scene.coordinator;
@@ -176,9 +171,12 @@ fn plain_and_machine_polls_share_one_ring_loss_baseline() {
         .scene
         .real
         .lane
-        .install_test_io(Box::new(PublishRingLossStub {
+        .install_test_io(Box::new(PublishLossStub {
             inner: h0,
             ring_loss: std::collections::VecDeque::from([4, 10, 10, 10]),
+            stash_insert_loss: Default::default(),
+            stash_mismatch_loss: Default::default(),
+            polls: Default::default(),
         }));
     let pid = std::process::id();
     for (seq, name) in (1u64..).zip([

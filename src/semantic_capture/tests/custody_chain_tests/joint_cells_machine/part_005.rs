@@ -1,470 +1,3 @@
-
-impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::LaneTestIo
-    for PublishStashLossStub<I>
-{
-    fn length_stash_insert_loss(&mut self) -> Option<u64> {
-        self.stash_insert_loss.pop_front()
-    }
-
-    fn length_stash_mismatch_loss(&mut self) -> Option<u64> {
-        self.stash_mismatch_loss.pop_front()
-    }
-
-    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
-        self.inner.coverage_failure_cause()
-    }
-
-    fn stash_pending_floor(&self) -> Option<u64> {
-        self.inner.stash_pending_floor()
-    }
-
-    fn inspect_pending_h3(
-        &self,
-        inspect: &mut dyn FnMut(
-            &crate::semantic_capture::SemanticCapture,
-            &crate::inventory_semantics::RefreshReceiptStash,
-            &crate::attach::SessionDrainProducers,
-        ),
-    ) {
-        self.inner.inspect_pending_h3(inspect)
-    }
-
-    fn semantic_published(&mut self) {
-        self.inner.semantic_published()
-    }
-
-    fn begin_terminal_cleanup(&mut self) -> anyhow::Result<()> {
-        self.inner.begin_terminal_cleanup()
-    }
-
-    fn finish_terminal_cleanup(
-        &mut self,
-        second_signal: &dyn Fn() -> bool,
-        out: &mut dyn std::io::Write,
-    ) -> anyhow::Result<()> {
-        self.inner.finish_terminal_cleanup(second_signal, out)
-    }
-
-    fn poll_terminal_detach(
-        &mut self,
-        out: &mut dyn std::io::Write,
-    ) -> anyhow::Result<crate::attach::ProducerDetachProgress> {
-        self.inner.poll_terminal_detach(out)
-    }
-
-    fn tick_targets(&mut self, pins: &[std::sync::Arc<crate::process::PidPin>]) {
-        self.inner.tick_targets(pins)
-    }
-
-    fn service_live_discovery(&mut self) {
-        self.inner.service_live_discovery()
-    }
-
-    fn collection_saturated(&self) -> bool {
-        self.inner.collection_saturated()
-    }
-
-    fn retained_registration_ns(&self, image: p11scope_ebpf_common::ImageIdentity) -> Option<u64> {
-        self.inner.retained_registration_ns(image)
-    }
-
-    fn validate_attachment(
-        &mut self,
-        subset: &crate::inventory_semantics::AttestedSubset,
-        judged: crate::attach::JudgedFiles,
-    ) -> Result<(), crate::inventory_semantics::SemanticRefusal> {
-        self.inner.validate_attachment(subset, judged)
-    }
-
-    fn take_refresh_receipt(
-        &mut self,
-        pin: &std::sync::Arc<crate::process::PidPin>,
-        slot: u32,
-    ) -> Option<crate::semantic_capture::CurrentPartitionReceipt> {
-        self.inner.take_refresh_receipt(pin, slot)
-    }
-
-    fn stash_admission_evidence(
-        &mut self,
-        receipts: Vec<crate::semantic_capture::CurrentPartitionReceipt>,
-        outcomes: Vec<crate::semantic_capture::TickOutcome>,
-    ) {
-        self.inner.stash_admission_evidence(receipts, outcomes)
-    }
-
-    fn physical_gaps(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-        gaps: &mut Vec<crate::semantic_capture::PhysicalSemanticGap>,
-    ) -> Option<
-        Result<
-            crate::inventory_semantics::SemanticBatch,
-            crate::inventory_semantics::SemanticRefusal,
-        >,
-    > {
-        self.inner.physical_gaps(domain, gaps)
-    }
-
-    fn validate_collected_preparation(
-        &self,
-        raw: &crate::semantics_objects::journal::joint_driver::RawJointQuantum,
-    ) -> Result<(), crate::inventory_semantics::SemanticRefusal> {
-        self.inner.validate_collected_preparation(raw)
-    }
-
-    fn physical_gaps_collected(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-        gaps: &mut Vec<crate::semantic_capture::PhysicalSemanticGap>,
-        raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
-    ) -> Option<
-        Result<
-            crate::inventory_semantics::SemanticBatch,
-            crate::inventory_semantics::SemanticRefusal,
-        >,
-    > {
-        self.inner.physical_gaps_collected(domain, gaps, raw)
-    }
-
-    fn begin_read_pass(&self) {
-        self.inner.begin_read_pass();
-    }
-
-    fn receipt_pass_over(&self) -> bool {
-        self.inner.receipt_pass_over()
-    }
-
-    fn validate_current(
-        &mut self,
-        receipt: &crate::semantic_capture::CurrentPartitionReceipt,
-        report: &mut crate::semantic_capture::TickReport,
-    ) -> Result<(), crate::semantic_capture::CurrentReceiptRefusal> {
-        self.inner.validate_current(receipt, report)
-    }
-
-    fn tick(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-    ) -> Result<
-        crate::inventory_semantics::SemanticBatch,
-        crate::inventory_semantics::SemanticRefusal,
-    > {
-        self.inner.tick(domain)
-    }
-
-    fn refresh(
-        &mut self,
-        pin: std::sync::Arc<crate::process::PidPin>,
-        slot: u32,
-    ) -> Result<
-        (
-            Vec<p11scope_ebpf_common::ImageIdentity>,
-            std::sync::Arc<crate::process::PidPin>,
-        ),
-        crate::inventory_semantics::SemanticRefusal,
-    > {
-        self.inner.refresh(pin, slot)
-    }
-
-    fn refresh_collected(
-        &mut self,
-        pin: std::sync::Arc<crate::process::PidPin>,
-        slot: u32,
-        raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
-        adapter: &crate::semantics_objects::journal::JournalAdapter,
-        producers: &crate::attach::SessionDrainProducers,
-    ) -> Result<
-        (
-            Vec<p11scope_ebpf_common::ImageIdentity>,
-            std::sync::Arc<crate::process::PidPin>,
-        ),
-        crate::inventory_semantics::SemanticRefusal,
-    > {
-        self.inner
-            .refresh_collected(pin, slot, raw, adapter, producers)
-    }
-
-    fn has_pending_evidence(&self) -> bool {
-        self.inner.has_pending_evidence()
-    }
-
-    fn finish(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-    ) -> crate::inventory_semantics::SemanticBatch {
-        self.inner.finish(domain)
-    }
-
-    fn quiescent(&mut self) -> bool {
-        self.inner.quiescent()
-    }
-
-    fn positions(&mut self) -> Option<[(usize, usize); 2]> {
-        self.inner.positions()
-    }
-
-    fn drain_events_to(
-        &mut self,
-        stop: usize,
-        quantum: usize,
-    ) -> crate::inventory_semantics::LaneDrainOutcome {
-        self.inner.drain_events_to(stop, quantum)
-    }
-
-    fn drain_discovery_to(
-        &mut self,
-        stop: usize,
-        quantum: usize,
-    ) -> crate::inventory_semantics::LaneDrainOutcome {
-        self.inner.drain_discovery_to(stop, quantum)
-    }
-}
-
-/// Scripts both loss counters over a faithful H0 and counts every
-/// substituted counter read: the budget twins observe how many loss
-/// lookups each machine slice performs, counting the two stash
-/// lookups independently. Every other seam delegates to the scene's
-/// shared H0 unchanged.
-struct PublishCountedLossStub<I> {
-    inner: I,
-    ring_loss: std::collections::VecDeque<u64>,
-    stash_insert_loss: std::collections::VecDeque<u64>,
-    stash_mismatch_loss: std::collections::VecDeque<u64>,
-    ring_polls: std::rc::Rc<std::cell::Cell<usize>>,
-    stash_insert_polls: std::rc::Rc<std::cell::Cell<usize>>,
-    stash_mismatch_polls: std::rc::Rc<std::cell::Cell<usize>>,
-}
-
-impl<I: crate::inventory_semantics::LaneTestIo> crate::inventory_semantics::LaneTestIo
-    for PublishCountedLossStub<I>
-{
-    fn events_ring_loss(&mut self) -> Option<u64> {
-        self.ring_polls.set(self.ring_polls.get() + 1);
-        self.ring_loss.pop_front()
-    }
-
-    fn length_stash_insert_loss(&mut self) -> Option<u64> {
-        self.stash_insert_polls
-            .set(self.stash_insert_polls.get() + 1);
-        self.stash_insert_loss.pop_front()
-    }
-
-    fn length_stash_mismatch_loss(&mut self) -> Option<u64> {
-        self.stash_mismatch_polls
-            .set(self.stash_mismatch_polls.get() + 1);
-        self.stash_mismatch_loss.pop_front()
-    }
-
-    fn coverage_failure_cause(&self) -> Option<crate::semantic_capture::CoverageFailureCause> {
-        self.inner.coverage_failure_cause()
-    }
-
-    fn stash_pending_floor(&self) -> Option<u64> {
-        self.inner.stash_pending_floor()
-    }
-
-    fn inspect_pending_h3(
-        &self,
-        inspect: &mut dyn FnMut(
-            &crate::semantic_capture::SemanticCapture,
-            &crate::inventory_semantics::RefreshReceiptStash,
-            &crate::attach::SessionDrainProducers,
-        ),
-    ) {
-        self.inner.inspect_pending_h3(inspect)
-    }
-
-    fn semantic_published(&mut self) {
-        self.inner.semantic_published()
-    }
-
-    fn begin_terminal_cleanup(&mut self) -> anyhow::Result<()> {
-        self.inner.begin_terminal_cleanup()
-    }
-
-    fn finish_terminal_cleanup(
-        &mut self,
-        second_signal: &dyn Fn() -> bool,
-        out: &mut dyn std::io::Write,
-    ) -> anyhow::Result<()> {
-        self.inner.finish_terminal_cleanup(second_signal, out)
-    }
-
-    fn poll_terminal_detach(
-        &mut self,
-        out: &mut dyn std::io::Write,
-    ) -> anyhow::Result<crate::attach::ProducerDetachProgress> {
-        self.inner.poll_terminal_detach(out)
-    }
-
-    fn tick_targets(&mut self, pins: &[std::sync::Arc<crate::process::PidPin>]) {
-        self.inner.tick_targets(pins)
-    }
-
-    fn service_live_discovery(&mut self) {
-        self.inner.service_live_discovery()
-    }
-
-    fn collection_saturated(&self) -> bool {
-        self.inner.collection_saturated()
-    }
-
-    fn retained_registration_ns(&self, image: p11scope_ebpf_common::ImageIdentity) -> Option<u64> {
-        self.inner.retained_registration_ns(image)
-    }
-
-    fn validate_attachment(
-        &mut self,
-        subset: &crate::inventory_semantics::AttestedSubset,
-        judged: crate::attach::JudgedFiles,
-    ) -> Result<(), crate::inventory_semantics::SemanticRefusal> {
-        self.inner.validate_attachment(subset, judged)
-    }
-
-    fn take_refresh_receipt(
-        &mut self,
-        pin: &std::sync::Arc<crate::process::PidPin>,
-        slot: u32,
-    ) -> Option<crate::semantic_capture::CurrentPartitionReceipt> {
-        self.inner.take_refresh_receipt(pin, slot)
-    }
-
-    fn stash_admission_evidence(
-        &mut self,
-        receipts: Vec<crate::semantic_capture::CurrentPartitionReceipt>,
-        outcomes: Vec<crate::semantic_capture::TickOutcome>,
-    ) {
-        self.inner.stash_admission_evidence(receipts, outcomes)
-    }
-
-    fn physical_gaps(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-        gaps: &mut Vec<crate::semantic_capture::PhysicalSemanticGap>,
-    ) -> Option<
-        Result<
-            crate::inventory_semantics::SemanticBatch,
-            crate::inventory_semantics::SemanticRefusal,
-        >,
-    > {
-        self.inner.physical_gaps(domain, gaps)
-    }
-
-    fn validate_collected_preparation(
-        &self,
-        raw: &crate::semantics_objects::journal::joint_driver::RawJointQuantum,
-    ) -> Result<(), crate::inventory_semantics::SemanticRefusal> {
-        self.inner.validate_collected_preparation(raw)
-    }
-
-    fn physical_gaps_collected(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-        gaps: &mut Vec<crate::semantic_capture::PhysicalSemanticGap>,
-        raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
-    ) -> Option<
-        Result<
-            crate::inventory_semantics::SemanticBatch,
-            crate::inventory_semantics::SemanticRefusal,
-        >,
-    > {
-        self.inner.physical_gaps_collected(domain, gaps, raw)
-    }
-
-    fn begin_read_pass(&self) {
-        self.inner.begin_read_pass();
-    }
-
-    fn receipt_pass_over(&self) -> bool {
-        self.inner.receipt_pass_over()
-    }
-
-    fn validate_current(
-        &mut self,
-        receipt: &crate::semantic_capture::CurrentPartitionReceipt,
-        report: &mut crate::semantic_capture::TickReport,
-    ) -> Result<(), crate::semantic_capture::CurrentReceiptRefusal> {
-        self.inner.validate_current(receipt, report)
-    }
-
-    fn tick(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-    ) -> Result<
-        crate::inventory_semantics::SemanticBatch,
-        crate::inventory_semantics::SemanticRefusal,
-    > {
-        self.inner.tick(domain)
-    }
-
-    fn refresh(
-        &mut self,
-        pin: std::sync::Arc<crate::process::PidPin>,
-        slot: u32,
-    ) -> Result<
-        (
-            Vec<p11scope_ebpf_common::ImageIdentity>,
-            std::sync::Arc<crate::process::PidPin>,
-        ),
-        crate::inventory_semantics::SemanticRefusal,
-    > {
-        self.inner.refresh(pin, slot)
-    }
-
-    fn refresh_collected(
-        &mut self,
-        pin: std::sync::Arc<crate::process::PidPin>,
-        slot: u32,
-        raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
-        adapter: &crate::semantics_objects::journal::JournalAdapter,
-        producers: &crate::attach::SessionDrainProducers,
-    ) -> Result<
-        (
-            Vec<p11scope_ebpf_common::ImageIdentity>,
-            std::sync::Arc<crate::process::PidPin>,
-        ),
-        crate::inventory_semantics::SemanticRefusal,
-    > {
-        self.inner
-            .refresh_collected(pin, slot, raw, adapter, producers)
-    }
-
-    fn has_pending_evidence(&self) -> bool {
-        self.inner.has_pending_evidence()
-    }
-
-    fn finish(
-        &mut self,
-        domain: crate::attach::capture::NativeDomainId,
-    ) -> crate::inventory_semantics::SemanticBatch {
-        self.inner.finish(domain)
-    }
-
-    fn quiescent(&mut self) -> bool {
-        self.inner.quiescent()
-    }
-
-    fn positions(&mut self) -> Option<[(usize, usize); 2]> {
-        self.inner.positions()
-    }
-
-    fn drain_events_to(
-        &mut self,
-        stop: usize,
-        quantum: usize,
-    ) -> crate::inventory_semantics::LaneDrainOutcome {
-        self.inner.drain_events_to(stop, quantum)
-    }
-
-    fn drain_discovery_to(
-        &mut self,
-        stop: usize,
-        quantum: usize,
-    ) -> crate::inventory_semantics::LaneDrainOutcome {
-        self.inner.drain_discovery_to(stop, quantum)
-    }
-}
-
 /// The strict s1only gate stages a mechanism-bearing modeled call whose
 /// native BEGIN is entry-time (MECH_NONE, no mechanism capture) while its S1
 /// admission is return-time (mechanism value): the default producer never
@@ -575,9 +108,12 @@ fn joint_machine_publish_discloses_events_ring_loss_rise() {
         .scene
         .real
         .lane
-        .install_test_io(Box::new(PublishRingLossStub {
+        .install_test_io(Box::new(PublishLossStub {
             inner: h0,
             ring_loss: std::collections::VecDeque::from([9, 9, 9]),
+            stash_insert_loss: Default::default(),
+            stash_mismatch_loss: Default::default(),
+            polls: Default::default(),
         }));
     let pid = std::process::id();
     for (seq, name) in (1u64..).zip([
@@ -656,10 +192,12 @@ fn joint_machine_publish_discloses_length_stash_loss_rise() {
         .scene
         .real
         .lane
-        .install_test_io(Box::new(PublishStashLossStub {
+        .install_test_io(Box::new(PublishLossStub {
             inner: h0,
+            ring_loss: Default::default(),
             stash_insert_loss: std::collections::VecDeque::from([3, 3, 3]),
             stash_mismatch_loss: std::collections::VecDeque::from([1, 1, 1]),
+            polls: Default::default(),
         }));
     let pid = std::process::id();
     for (seq, name) in (1u64..).zip([
@@ -734,21 +272,17 @@ fn joint_machine_publish_budgets_loss_polls_on_the_resume() {
     let mut scene = MachineScene::new(1);
     scene.native.fail_births = true;
     let h0 = scene.scene.real.h0.clone();
-    let ring_polls = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let stash_insert_polls = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let stash_mismatch_polls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let polls = std::rc::Rc::<[std::cell::Cell<usize>; 3]>::default();
     scene
         .scene
         .real
         .lane
-        .install_test_io(Box::new(PublishCountedLossStub {
+        .install_test_io(Box::new(PublishLossStub {
             inner: h0,
             ring_loss: std::collections::VecDeque::from([9, 9, 9]),
             stash_insert_loss: std::collections::VecDeque::from([3, 3, 3]),
             stash_mismatch_loss: std::collections::VecDeque::from([1, 1, 1]),
-            ring_polls: std::rc::Rc::clone(&ring_polls),
-            stash_insert_polls: std::rc::Rc::clone(&stash_insert_polls),
-            stash_mismatch_polls: std::rc::Rc::clone(&stash_mismatch_polls),
+            polls: std::rc::Rc::clone(&polls),
         }));
     let pid = std::process::id();
     for (seq, name) in (1u64..).zip([
@@ -760,7 +294,7 @@ fn joint_machine_publish_budgets_loss_polls_on_the_resume() {
         scene.scene.push(pid, 0, name, seq);
     }
     scene.machine.begin_commit(true).unwrap();
-    let lookups = || ring_polls.get() + stash_insert_polls.get() + stash_mismatch_polls.get();
+    let lookups = || polls.iter().map(std::cell::Cell::get).sum::<usize>();
     let mut publish_call = None;
     let mut first_lookup_call = None;
     let mut published = 0;
@@ -796,12 +330,8 @@ fn joint_machine_publish_budgets_loss_polls_on_the_resume() {
         "zero loss lookups on the exhausted publish slice"
     );
     assert_eq!(
-        (
-            ring_polls.get(),
-            stash_insert_polls.get(),
-            stash_mismatch_polls.get()
-        ),
-        (1, 1, 1),
+        polls.each_ref().map(std::cell::Cell::get),
+        [1, 1, 1],
         "the resume polls each counter exactly once"
     );
     // Each rise stages one named gap at publish; the counts land immediately.
@@ -869,12 +399,8 @@ fn joint_machine_publish_budgets_loss_polls_on_the_resume() {
         );
     }
     assert_eq!(
-        (
-            ring_polls.get(),
-            stash_insert_polls.get(),
-            stash_mismatch_polls.get()
-        ),
-        (1, 1, 1),
+        polls.each_ref().map(std::cell::Cell::get),
+        [1, 1, 1],
         "no lookup repeats past completion"
     );
     let staged: Vec<_> = scene

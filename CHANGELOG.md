@@ -489,6 +489,8 @@ versioned separately and are opaque, exact dispatch keys.
   passed ended with no word about it, and a pass whose worker thread could
   not be started dropped the system's reason. Both messages are now printed,
   as they already were without `--cgroup`.
+- `inventory` recorded a gap that came several times in one pass only once;
+  the row now says how often it came, as `inspect` already did.
 
 ## [0.8.2] - 2026-12-25
 

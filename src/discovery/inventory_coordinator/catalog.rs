@@ -773,17 +773,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 units: None,
             };
             match says {
+                // One pending-look row per pid: a later look retires it, so folded occurrences share it.
                 Some(CoverageRow::Unexamined(_)) => self.record_until_looked(row),
+                // One pending-look scope marker per pass, retired the same way.
                 Some(CoverageRow::Capped) => {
                     staged_capped_loss = true;
                     self.record_until_looked(row);
                 }
-                // Nothing is missing: a note, never a gap.
+                // Nothing is missing: a note, never a counted loss, and notes carry no repeats.
                 Some(CoverageRow::Complete) => {
                     self.registry
                         .record_note(row, NoteKind::AttributionComplete);
                 }
-                None => self.registry.record_gap(row),
+                None => self.registry.record_gap_repeated(row, gap.repeats),
             }
         }
         // A capped loss supersedes earlier completeness claims: an

@@ -825,3 +825,67 @@ fn mixed_deferral_outcomes_count_each_endpoint_once() {
         coordinator.registry.gaps()
     );
 }
+
+#[test]
+fn catalog_skipped_gap_keeps_its_folded_repeat_count() {
+    // inspect folds identical gaps into one record counting them
+    // (`PidGap.repeats`); inventory must keep that count instead of
+    // recording three occurrences as one.
+    use crate::discovery::inventory_attach_set::tests as fx;
+    let dir = tempfile::tempdir().unwrap();
+    let a = fx::provider(&dir, "a.so", "provider-a");
+    let pins = fx::pass_pins(&[(&a, "sha-a")]);
+    let mut coordinator = coordinator();
+    let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+    let absorbed = coordinator.attach_set.absorb(
+        &fx::lower_named(
+            std::slice::from_ref(&fx::module(&pins, &a, &fx::offsets(4))),
+            &pins,
+            policy,
+        ),
+        &pins,
+    );
+    let verdicts = absorbed.verdicts;
+    let pid = std::process::id();
+    let _caller = coordinator
+        .adapter
+        .admit(pid, ImageAuthority::ScanPinned, 50)
+        .unwrap();
+    let generation = Some(crate::inspect_system::MemberGeneration {
+        start_time: crate::process::process_start_time(pid).ok(),
+        exe: crate::discovery::caller_registry::read_exe_identity(pid),
+    });
+    let mut catalog = capture_catalog(&pins, &[&a], pid, generation);
+    catalog.skipped.push(crate::inspect_system::PidGap {
+        pid: Some(pid),
+        subject: "capture discovery".into(),
+        reason: "memory scan refused: initial mapping validation unavailable: denied".into(),
+        generic: false,
+        repeats: 3,
+    });
+    coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
+    coordinator.project_catalog(&catalog, &verdicts, 60);
+    coordinator.registry.publish();
+    let index = coordinator
+        .registry
+        .gaps()
+        .iter()
+        .position(|gap| gap.subject == "capture discovery")
+        .expect("the folded catalog gap is recorded");
+    assert_eq!(
+        coordinator.registry.gap_repeats()[index],
+        3,
+        "three folded occurrences stay three: {:?}",
+        coordinator.registry.gaps()
+    );
+    // A second pass finding the same gap accumulates as before: one
+    // more folded set of three lands on the standing row.
+    coordinator.project_catalog(&catalog, &verdicts, 70);
+    coordinator.registry.publish();
+    assert_eq!(
+        coordinator.registry.gap_repeats()[index],
+        6,
+        "a repeat filing accumulates on the standing row: {:?}",
+        coordinator.registry.gaps()
+    );
+}

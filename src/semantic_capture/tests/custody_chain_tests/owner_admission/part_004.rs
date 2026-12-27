@@ -386,68 +386,83 @@ fn owner_terminal_failed_publication_does_not_start_or_claim_early_retirement() 
     assert!(!scene.h0.0.borrow().terminal_published);
 }
 
-/// Offers a recorded call of `called` as the proof of membership, as the
-/// binding step after a drain does.
-fn admit_called(
-    scene: &mut AdmissionScene,
-    called: ImageIdentity,
-) -> Result<(), crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal>
-{
-    let caller = scene.caller();
-    let module = (scene.coordinator.registry())
-        .module(initial_coverage::provider_module(scene))
-        .unwrap()
-        .key
-        .clone();
+/// The first drain of the product's event ring with these calls of the
+/// scene's program in it, and the binding step after it.
+fn drain_calls(scene: &mut AdmissionScene, called: &[ImageIdentity]) {
+    use crate::attach::SessionDrainProducers;
+    use crate::events::{EventDrain, ScriptedRecords, record_bytes};
+    use crate::semantics_objects::journal::joint_driver::{
+        RawJointQuantum, decoded_record_for_test,
+    };
+    struct NoFault;
+    impl crate::semantics_objects::journal::FaultEpoch for NoFault {
+        fn fault_epoch(&self) -> Result<u64, crate::semantics_objects::journal::FaultReadError> {
+            Ok(0)
+        }
+    }
+    let events = crate::events::EventsDomain::test_standin(0xC9);
     let slot = scene.h0.0.borrow().io.held.slot(0, "C_SignInit");
+    let records = called.iter().map(|image| {
+        let (cookie, exec) = (image.task_cookie, image.exec_id);
+        record_bytes(&decoded_record_for_test(scene.child.id(), cookie, exec, slot, now_ns()).base)
+    });
+    let mut drain =
+        EventDrain::over_domain(ScriptedRecords::records(records, 4), events.clone());
     let lane = scene.lane.as_mut().unwrap();
-    assert!(
-        scene
-            .coordinator
-            .prepare_called_semantic_candidate(caller, lane.domain(), None)
-            .is_none(),
-        "without a call nothing says that the process is in the cgroup"
+    let producers = SessionDrainProducers::test_pair(lane.domain(), events);
+    let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
+    let mut raw = RawJointQuantum::collect_bounded_with_adapter(
+        &mut drain,
+        &p11scope_ebpf_common::object_wire::publish_object_descriptors(),
+        4,
+        None,
+        &NoFault,
+        &producers,
+        |bytes| pool.reserve(bytes),
+        scene.coordinator.joint_capture_mut().adapter_mut(),
+    )
+    .unwrap();
+    crate::inventory_semantics::bind_semantic_callers_inner(
+        &mut scene.coordinator,
+        lane,
+        Some((&mut raw, &producers)),
     );
-    let candidate = scene
-        .coordinator
-        .prepare_called_semantic_candidate(caller, lane.domain(), Some(called))
-        .unwrap();
-    let owner = lane
-        .prepare_caller_admission(candidate.pin(), slot, &module, |bytes| {
-            scene.coordinator.registry().reserve_semantic_storage(bytes)
-        })
-        .unwrap();
-    let (receipt, result) = scene
-        .coordinator
-        .consume_semantic_admission(candidate, owner, None);
-    lane.deliver_admission_receipt(receipt);
-    result
+}
+
+fn refusals(scene: &mut AdmissionScene) -> Vec<String> {
+    scene.coordinator.registry_mut().publish();
+    (scene.coordinator.registry().gaps().iter())
+        .filter(|gap| gap.subject == "semantic admission refused")
+        .map(|gap| gap.reason.clone())
+        .collect()
 }
 
 #[test]
-fn owner_admission_cgroup_binds_at_the_first_recorded_call() {
-    let mut scene = AdmissionScene::new(Selection::Cgroup);
-    scene.prepare_without_cookie();
-    scene.observe_entry();
-    admit_called(&mut scene, image(7)).unwrap();
+#[ignore = "privileged: a call of a cgroup program binds it, the maps proof needs map_files"]
+fn privileged_owner_admission_cgroup_binds_at_the_first_recorded_call() {
+    let called = |calls: &[ImageIdentity]| {
+        let mut scene = AdmissionScene::new(Selection::Cgroup);
+        scene.prepare_without_cookie();
+        scene.observe_entry();
+        let before = refusals(&mut scene);
+        drain_calls(&mut scene, calls);
+        (scene, before)
+    };
+    let (mut scene, before) = called(&[]);
+    assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
+    assert_eq!(refusals(&mut scene), before, "nobody called, nobody is refused");
+
+    let (scene, _) = called(&[image(8)]);
+    let bound = scene.coordinator.semantic_bindings().len();
+    assert_eq!(bound, 0, "the call of another image proves nothing");
+
+    let (mut scene, _) = called(&[image(7)]);
     let binding = scene.coordinator.semantic_bindings().get(scene.caller());
     assert!(binding.unwrap().scope_current());
-
-    // It leaves the cgroup. A call from before that does not bring it back.
     std::fs::write(scene.dir.path().join("cgroup.procs"), "").unwrap();
     scene.pass();
-    admit_called(&mut scene, image(7)).unwrap_err();
     let binding = scene.coordinator.semantic_bindings().get(scene.caller());
-    assert!(!binding.unwrap().scope_current());
-}
-
-#[test]
-fn owner_admission_cgroup_call_of_another_image_proves_nothing() {
-    let mut scene = AdmissionScene::new(Selection::Cgroup);
-    scene.prepare_without_cookie();
-    scene.observe_entry();
-    admit_called(&mut scene, image(8)).unwrap_err();
-    assert_eq!(scene.coordinator.semantic_bindings().len(), 0);
+    assert!(!binding.unwrap().scope_current(), "it left the cgroup");
 }
 
 /// Six passes that each scan one of the scene's program and `other`: its key

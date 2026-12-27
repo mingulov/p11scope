@@ -245,12 +245,13 @@ pub(crate) fn member_exited_mid_scan_reason(pid: u32, decoded: usize, total: usi
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// The callers of the members this pass left for a later one.
-    pub(super) fn waiting_callers(
+    /// The callers of these members, as far as they are still the same
+    /// processes running the same programs.
+    pub(super) fn callers_of<'a>(
         &self,
-        collection: &crate::inspect_system::inventory_cgroup::CgroupCollection,
+        members: impl Iterator<Item = (u32, &'a crate::inspect_system::MemberGeneration)>,
     ) -> BTreeSet<CallerId> {
-        (collection.waiting())
+        members
             .filter_map(|(pid, generation)| {
                 let caller = self.adapter.live_id(pid)?;
                 let record = self.adapter.record(caller)?;

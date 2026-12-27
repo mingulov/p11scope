@@ -510,6 +510,8 @@ discovery::engine::inventory_coordinator::tests::privileged_a_manifest_is_not_re
 inventory::manifest_e2e_tests::privileged_inventory_cgroup_shows_a_shared_library_once
 inventory::manifest_e2e_tests::privileged_inventory_cgroup_judges_a_library_only_the_second_container_calls
 inventory::manifest_e2e_tests::privileged_inventory_cgroup_judges_a_library_after_the_first_container_ended
+inventory::manifest_e2e_tests::privileged_inventory_cgroup_key_operations_of_two_signers_among_42_programs
+semantic_capture::tests::custody_chain_tests::semantic_validation::owner_admission::privileged_owner_admission_cgroup_binds_at_the_first_recorded_call
 semantic_capture::tests::custody_chain_tests::semantic_validation::owner_admission::privileged_owner_admission_cgroup_member_matched_by_its_maps_keeps_its_history
 # Stamped-legacy surface cell: a legacy-only fixture whose 68-slot list is
 # stamped 3.0/3.1/3.2 (the Fedora SoftHSM 2.7 shape) decodes to a complete

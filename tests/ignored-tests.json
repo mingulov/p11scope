@@ -825,6 +825,18 @@
       "cell": "privileged"
     },
     {
+      "file": "src/inventory/manifest_e2e_tests.rs",
+      "path": "inventory::manifest_e2e_tests::privileged_inventory_cgroup_key_operations_of_two_signers_among_42_programs",
+      "reason": "privileged: a cgroup of 42 programs with one library, --key-operations rows of its two signers",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs",
+      "path": "semantic_capture::tests::custody_chain_tests::semantic_validation::owner_admission::privileged_owner_admission_cgroup_binds_at_the_first_recorded_call",
+      "reason": "privileged: a call of a cgroup program binds it, the maps proof needs map_files",
+      "cell": "privileged"
+    },
+    {
       "file": "src/semantic_capture/tests/custody_chain_tests/owner_admission.rs",
       "path": "semantic_capture::tests::custody_chain_tests::semantic_validation::owner_admission::privileged_owner_admission_cgroup_member_matched_by_its_maps_keeps_its_history",
       "reason": "privileged: a cgroup member attributed by exact maps identity, needs map_files",

@@ -406,6 +406,16 @@ impl LaneTestIo for AdmissionLane {
         }
         Ok((images, effective))
     }
+    fn refresh_collected(
+        &mut self,
+        pin: Arc<PidPin>,
+        slot: u32,
+        _: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
+        _: &crate::semantics_objects::journal::JournalAdapter,
+        _: &crate::attach::SessionDrainProducers,
+    ) -> Result<(Vec<ImageIdentity>, Arc<PidPin>), SemanticRefusal> {
+        self.refresh(pin, slot)
+    }
     fn has_pending_evidence(&self) -> bool {
         !self.0.borrow().stash.is_empty()
     }

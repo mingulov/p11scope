@@ -229,3 +229,57 @@ fn rows_about_programs_not_looked_at_go_when_a_later_pass_looks() {
         .collect();
     assert!(left.is_empty(), "{left:#?}");
 }
+
+#[test]
+fn only_the_same_process_with_the_same_program_waits_for_its_turn() {
+    let mut scene = OwnCopies::new(3);
+    scene.pass();
+    scene.pass();
+    let mut collection = scene
+        .coordinator
+        .cgroup_collector(
+            std::mem::take(&mut scene.walk),
+            CgroupWalkLimits::default(),
+            CollectionControl::new(None),
+            Some(1),
+            scopekit_cgroup::walk::CollectionProgress::new(),
+        )
+        .unwrap()();
+    let pid = scene.children[1].id();
+    let caller = scene.coordinator.adapter.live_id(pid).unwrap();
+    let of = |generation: &crate::inspect_system::MemberGeneration| {
+        scene.coordinator.callers_of([(pid, generation)].into_iter())
+    };
+    let (_, generation) = collection.waiting().find(|(waits, _)| *waits == pid).unwrap();
+    assert_eq!(of(generation), BTreeSet::from([caller]));
+    let mut later = generation.clone();
+    later.start_time = later.start_time.map(|start| start + 1);
+    assert_eq!(of(&later), BTreeSet::new());
+    let mut other = generation.clone();
+    other.exe = crate::discovery::caller_registry::read_exe_identity(std::process::id());
+    assert_eq!(of(&other), BTreeSet::new());
+    // It ran another program while this pass was under way.
+    collection.invalidate(pid);
+    assert!(collection.waiting().all(|(waits, _)| waits != pid));
+}
+
+#[test]
+fn a_program_with_a_new_library_does_not_stand_as_it_was_looked_at() {
+    use crate::discovery::scan_pass::MappedFiles;
+    let mut scene = OwnCopies::new(3);
+    let standing = |scene: &mut OwnCopies| {
+        scene.pass();
+        scene.coordinator.semantic_tail.unchanged.clone()
+    };
+    for _ in 0..3 {
+        scene.pass();
+    }
+    let callers: Vec<CallerId> = (scene.children.iter())
+        .map(|child| scene.coordinator.adapter.live_id(child.id()).unwrap())
+        .collect();
+    assert_eq!(standing(&mut scene), BTreeSet::from([callers[1], callers[2]]));
+    let pid = scene.children[2].id();
+    let task = (pid, crate::process::process_start_time(pid).ok());
+    (scene.coordinator.looked_rows.looked).note([(task, Some(MappedFiles::Files(0)))]);
+    assert_eq!(standing(&mut scene), BTreeSet::from([callers[0]]));
+}

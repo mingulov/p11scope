@@ -665,7 +665,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // transaction no longer complete suspends nobody.
             if collection.proves_its_share() {
                 // Who only waits for its turn keeps what it had.
-                allowed_callers.extend(self.waiting_callers(collection));
+                allowed_callers.extend(self.callers_of(collection.waiting()));
                 self.suspend_absent_scoped_owners(
                     &allowed_callers,
                     &invalidated_owners,

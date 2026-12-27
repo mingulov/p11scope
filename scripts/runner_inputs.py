@@ -37,7 +37,8 @@ _CI = ("scripts/ci/build-counter-fixtures.sh", "scripts/ci/build-wrap-fixtures.s
 _LEDGER = ("scripts/check-known-failing.py", "scripts/ci/privileged-lib-results.py",
            "scripts/check-ignored-tests.py", "scripts/lib/splitsources.py")
 _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py", "scripts/run_limited_cell.py")
-_PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
+_PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
+           "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
            "scripts/json_schema.py",
            # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
            "scripts/lib/splitsources.py",

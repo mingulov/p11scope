@@ -33,8 +33,19 @@ import argparse
 import json
 from pathlib import Path
 import re
-import stat
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# The scripts directory can be an integrity-checked stage: no __pycache__.
+sys.dont_write_bytecode = True
+from oracle_common import (  # noqa: E402
+    EvidenceError,
+    require,
+    integer,
+    parse,
+    read,
+    identity,
+)
 
 INFO_NAMES = (
     "C_GetInfo",
@@ -108,53 +119,6 @@ def check_row_keys(kind, row, required, optional):
     require(not unknown, "%s carries unknown keys: %r" % (kind, unknown))
     missing = sorted(required - set(row))
     require(not missing, "%s misses required keys: %r" % (kind, missing))
-
-
-class EvidenceError(Exception):
-    pass
-
-
-def require(condition, detail):
-    if not condition:
-        raise EvidenceError(detail)
-
-
-def integer(value):
-    return type(value) is int and 0 <= value < 2**64
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        require(key not in result, "duplicate JSON key: " + key)
-        result[key] = value
-    return result
-
-
-def parse(text):
-    return json.loads(text, object_pairs_hook=unique_object)
-
-
-def read(path):
-    require(stat.S_ISREG(path.stat().st_mode), "evidence must be a regular file")
-    require(path.stat().st_size <= 64 * 1024 * 1024, "evidence exceeds size limit")
-    return path.read_text(encoding="utf-8")
-
-
-def identity(value):
-    require(isinstance(value, dict), "missing physical identity")
-    dev = value.get("dev")
-    require(
-        isinstance(dev, list) and len(dev) == 2 and all(integer(x) for x in dev),
-        "invalid device identity",
-    )
-    require(integer(value.get("ino")) and value["ino"] > 0, "invalid inode identity")
-    require(
-        isinstance(value.get("sha256"), str)
-        and re.fullmatch(r"[0-9a-f]{64}", value["sha256"]),
-        "missing provider hash",
-    )
-    return (*dev, value["ino"], value["sha256"])
 
 
 def check_receipt(receipt, cell):

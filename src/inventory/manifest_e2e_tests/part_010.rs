@@ -121,11 +121,13 @@ fn short_tools_run(
     ensure!(status.success(), "the observer exited with {status}");
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out)?)?;
     let observations = &report["object_observations"];
+    // The short tools sign too, with a secret key of their own.
+    let of_the_signer = |row: &serde_json::Value| row["inferred_family"]["value"] == "rsa";
     let rows: Vec<(u64, u64)> = observations["key_operations"]
         .as_array()
         .context("key rows")?
         .iter()
-        .filter(|row| row["category"] == "sign" && row["inferred_family"]["value"] == "rsa")
+        .filter(|row| row["category"] == "sign" && of_the_signer(row))
         .map(|row| {
             (
                 row["started"].as_u64().unwrap_or(0),
@@ -153,7 +155,7 @@ fn short_tools_run(
         println!(
             "SHORT_TOOLS status={} {}",
             observations["status"],
-            judge_mt_key_counts(observations, signed)?
+            judge_mt_key_counts(observations, signed, of_the_signer)?
         );
         return Ok(ShortTools::HooksSkipped);
     }

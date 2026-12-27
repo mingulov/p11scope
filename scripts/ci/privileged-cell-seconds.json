@@ -213,6 +213,7 @@
 "discovery::sweep_attribution::tests::d4_ext4_cells::privileged_d4_ext4_inode_reuse_confirmation_parity": 1,
 "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_d4_overlay_xino_backend_parity": 2,
 "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k1_no_route_collect_system_witness": 3,
+"discovery::sweep_attribution::tests::d4_overlay_cells::privileged_a_pass_over_a_cgroup_tells_a_copy_from_the_file_below": 2,
 "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k1_same_key_twice_proves": 1,
 "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k1_sweep_witness_fresh_joins_stale_refuses": 2,
 "discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k1_witness_budget_exhaustion_refuses": 1,

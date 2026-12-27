@@ -277,13 +277,14 @@ fn verdict_fail_closes_everything_else() {
 }
 
 #[test]
-fn scoped_collection_skips_the_witness() {
+fn a_pass_over_a_cgroup_stops_asking_after_its_share() {
     let held = overlay_held();
     let mut budget = CaptureWorkBudget::default();
     budget.set_collection_work(crate::discovery::scan::CollectionWork::new(|_| true));
+    budget.overlay_answers().spend_share_for_test();
     let file = File::open("/dev/null").unwrap();
     let (queries_before, _) = witness_stats_for_test();
-    let verdict = prove_original_file(
+    let outcome = prove_original_file_diagnosed(
         std::process::id(),
         &file,
         &held,
@@ -297,12 +298,12 @@ fn scoped_collection_skips_the_witness() {
         &[(0x7f00_0000, 0x7f00_1000)],
         &mut budget,
     );
-    assert_eq!(verdict, WitnessVerdict::Failed(WitnessFailure::Unavailable));
-    let (queries_after, _) = witness_stats_for_test();
     assert_eq!(
-        queries_before, queries_after,
-        "a scoped-collection early-out is not a query"
+        outcome.verdict,
+        WitnessVerdict::Failed(WitnessFailure::Unavailable)
     );
+    let (queries_after, _) = witness_stats_for_test();
+    assert_eq!(queries_before, queries_after, "the kernel is not asked");
 }
 
 #[test]
@@ -354,49 +355,6 @@ fn sweep_witness_with_budget_caps_at_its_cap() {
     assert_eq!(
         queries_before, queries_after,
         "an exhausted budgeted witness runs no query"
-    );
-}
-
-#[test]
-fn diagnosed_collection_work_skips_the_query_with_stage() {
-    // A scoped-collection early-out is not a query (no stats), but
-    // the refusal still names its stage in plain words.
-    let held = overlay_held();
-    let mut budget = CaptureWorkBudget::default();
-    budget.set_collection_work(crate::discovery::scan::CollectionWork::new(|_| true));
-    let file = File::open("/dev/null").unwrap();
-    let (queries_before, _) = witness_stats_for_test();
-    let outcome = prove_original_file_diagnosed(
-        std::process::id(),
-        &file,
-        &held,
-        ObjectKey {
-            device: scopekit_procfs::maps::Device {
-                major: 0,
-                minor: 42,
-            },
-            inode: 7,
-        },
-        &[(0x7f00_0000, 0x7f00_1000)],
-        &mut budget,
-    );
-    assert_eq!(
-        outcome.verdict,
-        WitnessVerdict::Failed(WitnessFailure::Unavailable)
-    );
-    let diagnosis = outcome
-        .diagnosis
-        .expect("an unavailable verdict carries its stage");
-    assert_eq!(diagnosis.stage, WitnessStage::CollectionWork);
-    let (queries_after, _) = witness_stats_for_test();
-    assert_eq!(
-        queries_before, queries_after,
-        "a scoped-collection early-out is not a query"
-    );
-    assert_eq!(
-        diagnosis.enriched_reason(),
-        "original_file_unproven: kernel witness unavailable: \
-             scoped collection deactivates the kernel proof"
     );
 }
 
@@ -531,8 +489,8 @@ fn every_stage_note_is_plain_words_under_the_canonical_prefix() {
     // appends one plain-words line (no pids, paths or addresses).
     let vocabulary: &[(WitnessStage, &str)] = &[
         (
-            WitnessStage::CollectionWork,
-            "scoped collection deactivates the kernel proof",
+            WitnessStage::WaitsForNextPass,
+            "this pass has asked its share; the next pass goes on",
         ),
         (
             WitnessStage::DeadlineSpent,
@@ -663,8 +621,11 @@ fn unavailable_refusal_matches_the_whole_family() {
     assert!(witness_unavailable_refusal(GAP_WITNESS_UNAVAILABLE));
     assert!(witness_unavailable_refusal(
         "original_file_unproven: kernel witness unavailable: \
-             scoped collection deactivates the kernel proof"
+             this pass has asked its share; the next pass goes on"
     ));
+    assert!(witness_gave_no_answer(GAP_WITNESS_UNAVAILABLE));
+    assert!(witness_gave_no_answer(GAP_ANCHOR_BINDING_FAILED));
+    assert!(!witness_gave_no_answer(GAP_WITNESS_REFUSED));
     assert!(!witness_unavailable_refusal(GAP_WITNESS_REFUSED));
     assert!(!witness_unavailable_refusal(GAP_BUDGET_EXHAUSTED));
     assert!(!witness_unavailable_refusal(GAP_ANCHOR_BINDING_FAILED));

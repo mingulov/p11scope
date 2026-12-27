@@ -217,6 +217,7 @@ pub(crate) struct RetainedFileFacts {
     /// validate unchanged. Keyed by file identity plus the target
     /// generation; anything else misses and scans fresh.
     pub(in crate::discovery::scan) decode_cursors: super::super::scan_pass::DecodeCursorStore,
+    pub(in crate::discovery::scan) overlay_answers: crate::discovery::overlay_witness::Answers,
     pub(in crate::discovery::scan) retained_cache_bytes: u64,
     /// Keys the producing pass looked up or inserted. A later pass that
     /// has not reached one of these entries yet must not reclaim it ahead

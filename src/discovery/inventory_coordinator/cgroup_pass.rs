@@ -785,7 +785,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// Members whose own deep scan a truncating gap cut short: every gap
-    /// naming a pid except witness-unavailable refusals (a member whose
+    /// naming a pid except refusals without an answer (a member whose
     /// witness never answered was never attempted, not cut short).
     pub(super) fn truncated_member_pids(catalog: &crate::inspect_system::Catalog) -> BTreeSet<u32> {
         catalog
@@ -793,7 +793,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .iter()
             .filter(|gap| {
                 gap.pid.is_some()
-                    && !crate::discovery::overlay_witness::witness_unavailable_refusal(&gap.reason)
+                    && !crate::discovery::overlay_witness::witness_gave_no_answer(&gap.reason)
             })
             .filter_map(|gap| gap.pid)
             .collect()

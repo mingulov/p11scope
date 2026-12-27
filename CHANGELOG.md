@@ -80,6 +80,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `inventory --cgroup --key-operations` shows the keys when the PKCS#11 library
+  lies on an overlay file system, as in every ordinary container. Before, the
+  calls were counted, but no signature got a key.
 - `run` no longer ends when a step of its start fails after the hooks are
   there, for example when the discovery records cannot be read. The program
   starts, its calls are counted, and the report names the gap, as with `--pid`

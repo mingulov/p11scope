@@ -657,6 +657,9 @@ discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k2_sweep_overl
 # no-kernel checks) plus one single-shot collect; fresh-upper joins,
 # stale-lower refuses, the shared witness window advances by spent.
 discovery::sweep_attribution::tests::d4_overlay_cells::privileged_k1_no_route_collect_system_witness
+# A program from before a change of its file and one from after it, over two
+# passes with the share of a cgroup pass (own loop overlay mounts).
+discovery::sweep_attribution::tests::d4_overlay_cells::privileged_a_pass_over_a_cgroup_tells_a_copy_from_the_file_below
 discovery::sweep_attribution::tests::privileged_a_data_only_mapper_of_an_identity_key_is_never_attributed_on_ext4
 discovery::sweep_attribution::tests::privileged_an_unmapped_file_whose_inode_is_reused_is_never_attributed_on_ext4
 # Tmpfs inode-number uniqueness: the cell mounts its own inode32/inode64

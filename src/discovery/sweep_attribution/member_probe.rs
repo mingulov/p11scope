@@ -125,13 +125,16 @@ impl MemberProbe for OsMemberProbe<'_> {
     }
 }
 
-/// Another probe with the kernel's proof for a file on an overlay, as the scan
-/// pass has it: every range that the file may be in is asked about.
+/// A file on an overlay that is held open, by the key that maps show.
+pub(crate) type OverlayFileOf<'a> =
+    dyn Fn(ObjectKey) -> Option<(std::sync::Arc<std::fs::File>, MappedFile)> + 'a;
+
+/// Another probe with the kernel's proof for files on an overlay, as the scan
+/// pass has it: every range that such a file may be in is asked about.
 pub(crate) struct WitnessedProbe<'a> {
     pub inner: &'a mut dyn MemberProbe,
     pub witness: &'a mut dyn crate::discovery::overlay_witness::SweepWitness,
-    pub file: &'a std::fs::File,
-    pub held: MappedFile,
+    pub file_of: &'a OverlayFileOf<'a>,
 }
 
 impl MemberProbe for WitnessedProbe<'_> {
@@ -146,7 +149,11 @@ impl MemberProbe for WitnessedProbe<'_> {
             Confirmation::Confirmed(read) => read,
             other => return other,
         };
+        let mut asked = false;
         for key in prove {
+            let Some((file, held)) = (self.file_of)(*key) else {
+                continue;
+            };
             let ranges = proof_ranges(&read.entries, &BTreeSet::from([*key]));
             if ranges.is_empty()
                 || ranges
@@ -155,15 +162,17 @@ impl MemberProbe for WitnessedProbe<'_> {
             {
                 continue;
             }
-            let verdict = self
-                .witness
-                .prove(pid, self.file, &self.held, *key, &ranges, budget);
+            let verdict = self.witness.prove(pid, &file, &held, *key, &ranges, budget);
+            asked = true;
             let proof = match verdict {
                 WitnessVerdict::SameFile => RangeProof::Witnessed,
                 _ => RangeProof::OverlayRefused,
             };
             read.mapped
                 .extend(ranges.into_iter().map(|range| (range, proof.clone())));
+        }
+        if !asked {
+            return Confirmation::Confirmed(read);
         }
         // The answers are about the process that was read if it still is that.
         match self.inner.confirm(pid, prove, budget) {

@@ -391,6 +391,8 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
     for (gaps, waits) in [
         (vec![MAPPING_CHANGED_REASON], true),
         (vec![MAPPING_CHANGED_REASON, &unfinished], true),
+        // Its file waits for a proof as well: it is looked at anew all the same.
+        (vec![MAPPING_CHANGED_REASON, WAITS_FOR_PROOF], true),
         (vec![&unfinished], false),
         (vec![MAPPING_CHANGED_REASON, IO_CEILING_REASON], false),
     ] {
@@ -429,6 +431,38 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
             member.status = MemberStatus::Exited;
             assert!(!still_loading(member, original));
         }
+    }
+}
+
+const WAITS_FOR_PROOF: &str = "original_file_unproven: kernel witness unavailable: this pass has asked its share; the next pass goes on";
+
+/// Its scan has ended and only the proof of a file waits for the next pass:
+/// it is shown with that gap, and it is not taken for one that still loads.
+#[test]
+fn a_member_whose_proof_waits_is_scanned_and_fails_nobody() {
+    use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
+    let programs = [(); 2].map(|()| OwnedStoppedChild::new());
+    let [first, waits] = programs.each_ref().map(|program| program.id());
+    let (fixture, root) = fixture(first);
+    std::fs::write(fixture.path().join("cgroup.procs"), format!("{first}\n{waits}\n")).unwrap();
+    let mut request = request(root);
+    request.scripted_member_gaps = vec![WAITS_FOR_PROOF.into()];
+    request.scripted_member_gaps_only = Some(waits);
+    let mut collection = collect(request, &[], &HookRegistry::default(), policy());
+    collection.sample_end(&collection.eligible.clone());
+    assert_eq!(collection.outcome(), ScopedCollectionOutcome::Complete);
+    assert_eq!(collection.taken(), BTreeSet::from([first, waits]));
+    assert_eq!(collection.waiting().count(), 0);
+}
+
+/// The same for a program that is only attributed by its maps, also when it
+/// maps another file for good. Every other loss still fails the pass.
+#[test]
+fn a_missing_proof_on_an_overlay_fails_nobody_else() {
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    for loss in AttributionLoss::ALL {
+        let alone = loss == AttributionLoss::OverlayKernelUnavailable;
+        assert_eq!(loss.fails_the_pass(), !alone, "{loss:?}");
     }
 }
 

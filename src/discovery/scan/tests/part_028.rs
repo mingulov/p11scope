@@ -118,14 +118,14 @@ fn k1_prove_appends_plain_stage_for_unavailable() {
     io.script_diagnosed(WitnessOutcome {
         verdict: WitnessVerdict::Failed(WitnessFailure::Unavailable),
         diagnosis: Some(WitnessDiagnosis {
-            stage: WitnessStage::CollectionWork,
+            stage: WitnessStage::WaitsForNextPass,
         }),
     });
     let reason = run_k1_prove(&mut io, held, outcome).expect("unavailable refuses");
     assert_eq!(
         reason,
         "original_file_unproven: kernel witness unavailable: \
-             scoped collection deactivates the kernel proof"
+             this pass has asked its share; the next pass goes on"
     );
     assert_eq!(io.prove_calls, 1, "the refusal came from the witness");
 }
@@ -587,16 +587,25 @@ fn cgroup_scoped_unproven_witness_completes_its_decode_cursor() {
     );
 }
 
-/// Cgroup inventory on an overlay rootfs: scoped collection
-/// deactivates the kernel witness, so the overlay provider refuses
-/// with the witness-unavailable gap — but the scan must still
+/// Cgroup inventory on an overlay rootfs: a pass that has asked its
+/// share leaves the overlay provider without an answer from the
+/// kernel until the next pass — but the scan must still
 /// publish the found module with that named gap (PARTIAL coverage
 /// downstream), never an empty view. No proof is claimed: the
 /// tables scan never finishes on the degraded module.
 #[test]
 fn cgroup_scoped_scan_publishes_overlay_module_with_unproven_gap() {
     let dir = tempfile::tempdir().unwrap();
-    let (outcome, so_path) = scan_overlay_provider(&dir, true, None);
+    let (outcome, so_path) = scan_overlay_provider(
+        &dir,
+        true,
+        Some(WitnessOutcome {
+            verdict: WitnessVerdict::Failed(WitnessFailure::Unavailable),
+            diagnosis: Some(WitnessDiagnosis {
+                stage: WitnessStage::WaitsForNextPass,
+            }),
+        }),
+    );
     let modules = outcome.modules();
     assert_eq!(
         modules.len(),
@@ -612,7 +621,7 @@ fn cgroup_scoped_scan_publishes_overlay_module_with_unproven_gap() {
     assert!(
         outcome.skipped().iter().any(|skip| skip.reason
             == "original_file_unproven: kernel witness unavailable: \
-                    scoped collection deactivates the kernel proof"),
+                    this pass has asked its share; the next pass goes on"),
         "the named unavailable gap stands, got {:?}",
         outcome.skipped(),
     );
@@ -679,11 +688,11 @@ fn cgroup_scoped_scan_refuses_proven_stale_overlay_module() {
     );
 }
 
-/// Boundary twins: budget exhaustion and anchor failure keep
-/// refusing under scoped collection — only the unavailable family
-/// (the witness never ran) degrades to publish-with-gap.
+/// Boundary twins: budget exhaustion and anchor failure say
+/// nothing against the file either, so under scoped collection the
+/// module is published with that gap and claims no finished tables.
 #[test]
-fn cgroup_scoped_scan_refuses_exhausted_and_anchor_failures() {
+fn cgroup_scoped_scan_publishes_exhausted_and_anchor_failures_with_their_gap() {
     for verdict in [
         WitnessVerdict::Failed(WitnessFailure::BudgetExhausted),
         WitnessVerdict::Failed(WitnessFailure::AnchorBindingFailed),
@@ -698,9 +707,14 @@ fn cgroup_scoped_scan_refuses_exhausted_and_anchor_failures() {
             }),
         );
         assert!(
-            outcome.modules().is_empty(),
-            "a {verdict:?} refusal never publishes, got {:?}",
+            matches!(outcome.modules(), [module] if !module.tables_scan_finished),
+            "{verdict:?}: {:?}",
             outcome.modules(),
+        );
+        assert!(
+            (outcome.skipped().iter()).any(|skip| Some(&*skip.reason) == verdict.gap_reason()),
+            "{verdict:?}: {:?}",
+            outcome.skipped(),
         );
     }
 }

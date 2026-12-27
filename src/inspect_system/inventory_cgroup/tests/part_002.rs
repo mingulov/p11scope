@@ -444,17 +444,24 @@ fn stopped_prepared_collection_keeps_custody_but_never_authority() {
 
 #[test]
 fn unproven_member_gap_degrades_per_caller_without_incompleting_transaction() {
-    use crate::discovery::overlay_witness::GAP_WITNESS_UNAVAILABLE;
-    // Only the diagnosed Unavailable family is producible in scoped
-    // collection (the witness early-outs before any query there):
-    // the member scan ran to completion, so it degrades per caller
-    // (JK-22: degrade, never stop) instead of marking the shared
-    // transaction incomplete.
+    use crate::discovery::overlay_witness::{
+        GAP_ANCHOR_BINDING_FAILED, GAP_BUDGET_EXHAUSTED, GAP_WITNESS_REFUSED,
+        GAP_WITNESS_UNAVAILABLE,
+    };
+    // The member scan ran to completion, so a file that could not be
+    // joined degrades per caller (JK-22: degrade, never stop) instead
+    // of marking the shared transaction incomplete. That includes a
+    // program that still runs the file from before a change in its
+    // container: it must not stop the tracking of all the others.
+    let refused_below = format!("{GAP_WITNESS_REFUSED}; lower candidates refused: 1 (could not be opened)");
     for reason in [
         GAP_WITNESS_UNAVAILABLE,
-        // The diagnosed scoped-collection variant from the failing
-        // inventory-cgroup cell (overlay provider, witness deactivated).
-        "original_file_unproven: kernel witness unavailable: scoped collection deactivates the kernel proof",
+        GAP_WITNESS_REFUSED,
+        GAP_BUDGET_EXHAUSTED,
+        GAP_ANCHOR_BINDING_FAILED,
+        &refused_below,
+        // The rest of a large cgroup, until the next pass.
+        "original_file_unproven: kernel witness unavailable: this pass has asked its share; the next pass goes on",
     ] {
         assert!(
             !member_gap_truncates_transaction(reason),
@@ -479,26 +486,16 @@ fn replaced_member_gap_degrades_per_caller_without_incompleting_transaction() {
 
 #[test]
 fn cut_short_member_gaps_still_incomplete_their_transaction() {
-    use crate::discovery::overlay_witness::{
-        GAP_ANCHOR_BINDING_FAILED, GAP_BUDGET_EXHAUSTED, GAP_WITNESS_REFUSED,
-    };
     use crate::discovery::scan::{
         IO_CEILING_REASON, MAPPING_CHANGED_REASON, SCAN_DEADLINE_REASON, WORK_CEILING_REASON,
     };
     // Twin: scans cut short (ceilings, deadlines, changed mappings,
-    // guard mismatches, unknown reasons) keep failing closed, as do
-    // the unproven outcomes scoped collection cannot produce today
-    // (proven-stale, spent budget, failed anchor): if the witness
-    // ever runs there, those outcomes must truncate, never silently
-    // degrade.
+    // guard mismatches, unknown reasons) keep failing closed.
     for reason in [
         IO_CEILING_REASON,
         WORK_CEILING_REASON,
         SCAN_DEADLINE_REASON,
         MAPPING_CHANGED_REASON,
-        GAP_WITNESS_REFUSED,
-        GAP_BUDGET_EXHAUSTED,
-        GAP_ANCHOR_BINDING_FAILED,
         "opened object identity 1:2 inode 3 does not match mapped object 1:2 inode 4",
         // Owner rule 2026-11-09 (data-always): a deleted mapping may
         // still carry executable code, so it fails closed. (The
@@ -537,7 +534,7 @@ fn benign_member_gaps_stay_non_truncating() {
 
 #[test]
 fn scripted_unproven_member_gap_keeps_transaction_complete() {
-    // Call-site test: the CollectionWork-diagnosed unproven gap
+    // Call-site test: the unproven gap of a pass that has asked its share
     // flows through the real collect path without incompleting
     // the transaction. Reverting the call site to
     // `scan_skip_truncates` turns this RED.
@@ -547,7 +544,7 @@ fn scripted_unproven_member_gap_keeps_transaction_complete() {
     let (_fixture, root) = fixture(pid);
     let mut req = request(root);
     req.scripted_member_gaps = vec![
-        "original_file_unproven: kernel witness unavailable: scoped collection deactivates the kernel proof"
+        "original_file_unproven: kernel witness unavailable: this pass has asked its share; the next pass goes on"
             .into(),
     ];
     let collection = collect(req, &[], &HookRegistry::default(), policy());

@@ -878,8 +878,9 @@ fn empty_bound() -> Bound {
 }
 
 /// Whether one member gap marks its whole cgroup transaction incomplete.
-/// A scan that ran to completion but refused a file join with a
-/// diagnosed Unavailable proof outcome degrades per caller (the gap
+/// A scan that ran to completion but could not join a file on an
+/// overlay, for lack of an answer from the kernel or because the program
+/// maps another file, degrades per caller (the gap
 /// stays on the member), never per transaction: nothing was cut
 /// short, and poisoning the shared transaction would block every
 /// other member's native activation behind one member's proof refusal
@@ -887,10 +888,7 @@ fn empty_bound() -> Bound {
 /// scanned to completion and only the replaced file went unexamined,
 /// so suspending the whole transaction behind one upgraded library
 /// would stop every other member's tracking for no local reason.
-/// Only those two families are exempt: scoped collection early-outs
-/// before any witness query, so proven-stale, spent-budget and failed
-/// anchor outcomes are unproducible here, and they keep truncating so
-/// a future witness in this path fails closed. Every other truncation
+/// Only those two families are exempt. Every other truncation
 /// signal keeps the scan-to-live-candidate boundary, and retirement
 /// still withholds absence authority for these members through
 /// `CompleteMemberScan`. The replaced-file gap is a real scan skip,
@@ -898,7 +896,7 @@ fn empty_bound() -> Bound {
 /// read uncertain even as its transaction completes.
 fn member_gap_truncates_transaction(reason: &str) -> bool {
     scan_skip_truncates(reason)
-        && !crate::discovery::overlay_witness::witness_unavailable_refusal(reason)
+        && !reason.starts_with(crate::discovery::overlay_witness::ORIGINAL_FILE_UNPROVEN)
         && reason != crate::discovery::scan::REPLACED_PROVIDER_REASON
 }
 

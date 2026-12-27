@@ -106,7 +106,7 @@ fn overlay_witness_gap_reasons_render_plain_words_with_machine_tokens() {
         ),
         (
             "original_file_unproven: kernel witness unavailable: \
-             scoped collection deactivates the kernel proof",
+             this pass has asked its share; the next pass goes on",
             "kernel proof unavailable",
         ),
         (

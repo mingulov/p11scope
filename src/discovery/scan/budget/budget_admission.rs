@@ -424,6 +424,7 @@ impl CaptureWorkBudget {
             loader_elf_facts: std::mem::take(&mut self.loader_elf_facts),
             preopen_file_facts: std::mem::take(&mut self.preopen_file_facts),
             decode_cursors: self.pass.take_decode_cursors(),
+            overlay_answers: std::mem::take(&mut self.overlay_answers),
             retained_cache_bytes: std::mem::replace(&mut self.retained_cache_bytes, 0),
             touched_inspected_files: std::mem::take(&mut self.touched_inspected_files),
             touched_loader_elf_facts: std::mem::take(&mut self.touched_loader_elf_facts),
@@ -509,6 +510,8 @@ impl CaptureWorkBudget {
         self.loader_elf_facts = facts.loader_elf_facts;
         self.preopen_file_facts = facts.preopen_file_facts;
         self.retained_cache_bytes = facts.retained_cache_bytes;
+        self.overlay_answers = facts.overlay_answers;
+        self.overlay_answers.begin_pass(crate::clock::system_now());
         // Installing arms resume even for an empty bundle: the collector
         // that installs is a multi-pass inventory pass, so progress it
         // makes this pass must carry a cursor for the next one.

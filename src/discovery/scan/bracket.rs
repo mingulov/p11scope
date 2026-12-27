@@ -603,19 +603,16 @@ pub(super) fn scan_view_examined_mode(
         // file; an other-file verdict falls back to the mount-table
         // lower candidates (the copy-up shape), and anything else —
         // or no proven lower — refuses with the finite gap, never a
-        // join, except an unavailable witness under scoped collection,
+        // join, except a witness without an answer under scoped collection,
         // which degrades to publish-with-gap below. Files that prove
         // not to be providers (above) never spend witness work.
         let mut pre_copy_up: Option<u32> = None;
-        // Scoped (cgroup) collection is userspace-only by design: the
-        // kernel witness never runs there, so without a degrade step
-        // every overlay provider would refuse and the inventory would
-        // publish an empty view. An unavailable witness degrades to
-        // publish-with-gap below (the named reason stands, PARTIAL
-        // coverage downstream, no proof claimed); every decisive
-        // refusal — proven another file, budget exhaustion, anchor
-        // failure — keeps refusing, and unscoped scans keep
-        // fail-closed too.
+        // A pass over a cgroup asks the kernel a limited number of
+        // questions, and the rest wait for the next pass. A provider
+        // without an answer is published with that named gap (PARTIAL
+        // coverage downstream, no proof claimed), so that its calls are
+        // counted meanwhile. One proven to be another file is refused,
+        // and unscoped scans keep fail-closed.
         let mut witness_unproven = false;
         if let (GuardOutcome::UnprovenOverlay { range }, Some(held)) = (guarded, held) {
             match witness_join_with_copyup(
@@ -629,7 +626,7 @@ pub(super) fn scan_view_examined_mode(
                 budget,
             ) {
                 Err(reason) => {
-                    if !(budget.has_collection_work() && witness_unavailable_refusal(&reason)) {
+                    if !(budget.has_collection_work() && witness_gave_no_answer(&reason)) {
                         skipped.push(Skipped { subject, reason });
                         first_read_lost = true;
                         continue;

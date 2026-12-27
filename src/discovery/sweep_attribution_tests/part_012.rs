@@ -399,7 +399,11 @@ fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
     let snapshot = provider_caller();
     let ranges = proof_ranges(&snapshot, &BTreeSet::from([key(PROVIDER)]));
     assert!(!ranges.is_empty());
-    let file = std::fs::File::open("/dev/null").unwrap();
+    let file = Arc::new(std::fs::File::open("/dev/null").unwrap());
+    let held = MappedFile {
+        identity: vm_file(PROVIDER),
+        fs_magic: Some(0x794c_7630),
+    };
     for (verdict, proof) in [
         (WitnessVerdict::SameFile, RangeProof::Witnessed),
         (WitnessVerdict::OtherFile, RangeProof::OverlayRefused),
@@ -413,11 +417,7 @@ fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
         let mut probe = WitnessedProbe {
             inner: &mut inner,
             witness: &mut witness,
-            file: &file,
-            held: MappedFile {
-                identity: vm_file(PROVIDER),
-                fs_magic: Some(0x794c_7630),
-            },
+            file_of: &|_| Some((file.clone(), held)),
         };
         let read = probe.confirm(
             42,
@@ -431,5 +431,68 @@ fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
             assert_eq!(read.mapped.get(range), Some(&proof), "{verdict:?}");
         }
         assert_eq!(inner.calls, [42, 42], "asked again after the answer");
+    }
+}
+
+/// A program maps two watched files. The kernel gives no proof for the one on
+/// an overlay, and the other one is a mismatch: the program is named by the
+/// mismatch, whichever of them comes first.
+#[test]
+fn a_missing_overlay_proof_hides_no_other_loss_of_the_program() {
+    const SECOND: u64 = PROVIDER + 100;
+    const SECOND_OBJECT: PinnedObjectId = PinnedObjectId(4);
+    let mut snapshot = lib5(0x1000_0000, PROVIDER, PROVIDER_PATH);
+    snapshot.extend(lib5(0x2000_0000, SECOND, "/opt/second.so"));
+    let index = KnownKeyIndex::build(
+        [
+            (key(PROVIDER), Some(OBJECT)),
+            (key(SECOND), Some(SECOND_OBJECT)),
+        ],
+        &BTreeMap::from([(key(PROVIDER), OBJECT), (key(SECOND), SECOND_OBJECT)]),
+        [],
+        &Checks {
+            identities: BTreeMap::from([(SECOND_OBJECT, Ok(vm_file(SECOND)))]),
+            ..Checks::default()
+        },
+    )
+    .0;
+    let texts = [PROVIDER_TEXT, (0x2000_1000, 0x2000_2000)];
+    let unproven = || RangeProof::OverlayRefused;
+    let mismatch = || RangeProof::MapFiles(vm_file(9_999));
+    for proofs in [[unproven(), mismatch()], [mismatch(), unproven()]] {
+        let sweep = vec![(10_001, snapshot.clone())];
+        let mut probe = Probe::over(&sweep);
+        let mapped = MappedIdentities::from_iter(texts.into_iter().zip(proofs.clone()));
+        probe.mapped.insert(10_001, mapped);
+        let out = run(&sweep, &BTreeSet::new(), &index, &mut probe);
+        let both = [
+            (AttributionLoss::IdentityMismatch, 1),
+            (AttributionLoss::OverlayKernelUnavailable, 1),
+        ];
+        assert_eq!(out.losses, BTreeMap::from(both), "{proofs:?}");
+        let (loss, detail) = &out.member_losses[&10_001];
+        assert_eq!(*loss, AttributionLoss::IdentityMismatch, "{proofs:?}");
+        assert!(detail.contains("st_ino 9999"), "{detail}");
+        assert!(loss.fails_the_pass());
+    }
+}
+
+/// The same for two mappings of one file.
+#[test]
+fn a_missing_overlay_proof_hides_no_mismatch_of_the_same_file() {
+    let expected = vm_file(PROVIDER);
+    let entries = [0x1000, 0x5000].map(|start| mapping(start, b"r-xp", PROVIDER, PROVIDER_PATH));
+    let ranges = entries.each_ref().map(|entry| (entry.start, entry.end));
+    let mismatch = RangeProof::MapFiles(vm_file(9_999));
+    for unproven in [RangeProof::OverlayRefused, RangeProof::MapFiles(expected)] {
+        for proofs in [
+            [unproven.clone(), mismatch.clone()],
+            [mismatch.clone(), unproven.clone()],
+        ] {
+            let mapped = MappedIdentities::from_iter(ranges.into_iter().zip(proofs));
+            let group = entries.each_ref();
+            let (loss, _) = prove_match(expected, None, &group, &mapped, true).unwrap_err();
+            assert_eq!(loss, AttributionLoss::IdentityMismatch, "{mapped:?}");
+        }
     }
 }

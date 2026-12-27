@@ -715,22 +715,22 @@ impl<Io: ConfirmIo> MemberProbe for KernelMemberProbe<'_, '_, '_, Io> {
         prove: &BTreeSet<ObjectKey>,
         budget: &mut CaptureWorkBudget,
     ) -> Confirmation {
-        // Scoped collection keeps its established per-read cancellation and
-        // charging boundary; this opt-in substrate does not activate there.
-        if budget.has_collection_work() {
-            return super::super::sweep_attribution::confirm_with_resources(
-                &mut self.io,
-                pid,
-                prove,
-                budget,
-                Some(&self.resources),
-            );
-        }
         let prepared =
             match prepare_confirmation(&mut self.io, pid, prove, budget, Some(&self.resources)) {
                 Ok(prepared) => prepared,
                 Err(confirmation) => return confirmation,
             };
+        // The preparation leaves this to whoever reads for a pass over a cgroup.
+        if budget.has_collection_work() {
+            for _ in &prepared.ranges {
+                if let Err(reason) = budget.spend(1) {
+                    return Confirmation::Lost(
+                        super::super::sweep_attribution::AttributionLoss::Budget,
+                        reason.into(),
+                    );
+                }
+            }
+        }
         prove_and_finish_prepared(
             &mut self.io,
             pid,

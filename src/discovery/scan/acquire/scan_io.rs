@@ -481,7 +481,11 @@ impl ScanIo for ProcScanIo {
         // The per-scan budget spends before the run: a failed attempt
         // still spends, and exhaustion refuses without running. The
         // deep scan keeps its single trigger range; only the sweep
-        // passes every refused range of the key.
+        // passes every refused range of the key. A pass over a cgroup has one
+        // share for all its programs instead.
+        if budget.has_collection_work() {
+            return prove_original_file_diagnosed(view.pid(), file, held, key, &[range], budget);
+        }
         if self.witness_used >= OVERLAY_WITNESS_QUERIES_PER_SCAN {
             return WitnessOutcome {
                 verdict: WitnessVerdict::Failed(WitnessFailure::BudgetExhausted),

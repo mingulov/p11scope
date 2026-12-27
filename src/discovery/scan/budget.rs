@@ -222,6 +222,7 @@ impl CaptureWorkBudget {
             module_sightings: Default::default(),
             getter_objects: Vec::new(),
             explicit_userspace: false,
+            overlay_answers: Default::default(),
             #[cfg(test)]
             file_facts_clock_ahead_ns: 0,
             scan_view_held: false,
@@ -281,6 +282,11 @@ impl CaptureWorkBudget {
     /// Whether explicit userspace disables the deep-scan witness.
     pub(crate) fn explicit_userspace(&self) -> bool {
         self.explicit_userspace
+    }
+
+    /// What the kernel said about files on overlays in the passes so far.
+    pub(crate) fn overlay_answers(&mut self) -> &mut crate::discovery::overlay_witness::Answers {
+        &mut self.overlay_answers
     }
 
     /// Mark the view the next scan examines member-stop-held (or clear

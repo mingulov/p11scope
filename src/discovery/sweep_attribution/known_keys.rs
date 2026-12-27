@@ -66,6 +66,13 @@ impl AttributionLoss {
         Self::OverlayKernelUnavailable,
     ];
 
+    /// Whether the pass over a cgroup fails for all when one program has this
+    /// loss. A missing proof on an overlay is a gap of that program alone, as
+    /// in its own scan: it waits for its answer, or it maps another file.
+    pub(crate) fn fails_the_pass(self) -> bool {
+        self != Self::OverlayKernelUnavailable
+    }
+
     /// Stable category label (`scan.attribution_losses` keys).
     pub(crate) const fn label(self) -> &'static str {
         match self {

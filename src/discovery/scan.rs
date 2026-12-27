@@ -16,7 +16,7 @@ use crate::discovery::identity::{
 use crate::discovery::overlay_witness::GAP_WITNESS_UNAVAILABLE;
 use crate::discovery::overlay_witness::{
     OVERLAY_WITNESS_QUERIES_PER_SCAN, WitnessDiagnosis, WitnessFailure, WitnessOutcome,
-    WitnessStage, WitnessVerdict, prove_original_file_diagnosed, witness_unavailable_refusal,
+    WitnessStage, WitnessVerdict, prove_original_file_diagnosed, witness_gave_no_answer,
 };
 use crate::discovery::retained_member::RetainedGroupMember;
 use crate::discovery::scan_pass::{
@@ -284,6 +284,7 @@ pub struct CaptureWorkBudget {
     /// stays off (no BPF load) and refused overlay ranges keep a named
     /// reason instead of proving.
     explicit_userspace: bool,
+    overlay_answers: crate::discovery::overlay_witness::Answers,
     #[cfg(test)]
     file_facts_clock_ahead_ns: u64,
     /// Whether the view this scan examines is currently member-stop-held

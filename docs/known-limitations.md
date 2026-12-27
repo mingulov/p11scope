@@ -4024,12 +4024,15 @@ The old bounds are measurements, not a product startup SLA.
   `original_file_unproven` gap — never a join to the fresh file on
   a proven-another-file verdict, on either identity backend, and
   the deep-scan row takes no userspace `(dev, ino)` fallback.
-  Under cgroup-scoped collection the witness is deactivated (the
-  userspace-only path), so an unavailable witness there publishes
-  the scanned row with the named gap (PARTIAL coverage, no proof
-  claimed) instead of an empty view; a proven-another-file verdict
-  still never joins. A proven-another-file row's original edge reads `ended`, its
-  later calls are not counted, and no new-module edge is emitted; a
+  `inventory --cgroup` asks the kernel about at most 64 mappings in
+  one pass, for at most about half a second, and the others wait for
+  the next pass. Until then the row is published with the named gap
+  (PARTIAL coverage, no proof claimed) and its keys are missing, so
+  in a cgroup with many programs the key rows can begin some passes
+  later. Answers are kept and asked again in turn; a
+  proven-another-file verdict still never joins. A
+  proven-another-file row's original edge reads `ended`, its later
+  calls are not counted, and no new-module edge is emitted; a
   process that maps the upper copy is still attributed exactly. The
   sweep carries the same no-fallback rule: an overlay key (overlayfs
   or an unproven filesystem) never takes the userspace `(dev, ino)`
@@ -4063,9 +4066,8 @@ The old bounds are measurements, not a product startup SLA.
   and zombie batches. A pass whose anchors never installed because
   every anchor is watched takes the same witness route with no sweep
   kernel run. The remaining sweep paths keep the named loss with no
-  witness query: cgroup-scoped collection (the userspace-only path),
-  a segment after the pass's third kernel run or another run failure
-  (sticky, deadline, stream, headroom), an oversized single caller
+  witness query: a segment after the pass's third kernel run or
+  another run failure (sticky, deadline, stream, headroom), an oversized single caller
   (which reads its ranges and then refuses), file-descriptor pressure
   (every pid takes the immediate path, which reads and then refuses,
   including its idle promotions), a failed kernel expectation or
@@ -4498,6 +4500,21 @@ a silent drop.
   ended, were moved or replaced themselves, and the cgroups that were removed,
   while a pass looked at them; `cgroup scope transaction incomplete` names a
   pass that failed; and a gap counts the calls without a proven provider load.
+- Workaround: none.
+
+### `inventory --cgroup`: no keys while old and changed copies of one library run in a cgroup of more than 32 programs
+
+- What the user sees: a library on an overlay file system is changed while a
+  program still runs the file from before. Above 32 programs a pass scans one
+  program for each library and takes both files for that one library, so it
+  sees now the one file and now the other. The calls are shown with the file
+  that was proven for each program, but key tracking does not begin. Up to 32
+  programs the keys of the changed copy are shown; those of the program with
+  the old file are not.
+- Kernels/conditions: all; the library on an overlay file system.
+- Disclosure: `cgroup member scan was incomplete`, and a gap that counts the
+  programs with `identity_mismatch`; for the old file `semantic calls unrouted
+  from other callers` counts its calls.
 - Workaround: none.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)

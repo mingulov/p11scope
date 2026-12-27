@@ -3,6 +3,8 @@
 //! split-from: src/inspect_system/inventory_cgroup.rs
 
 use super::*;
+use crate::discovery::overlay_witness::KernelSweepWitness;
+use crate::discovery::sweep_attribution::WitnessedProbe;
 
 pub(crate) fn collect(
     request: CgroupCollectRequest,
@@ -309,10 +311,18 @@ pub(crate) fn collect_with(
     // Cgroup work stays serial: shard shadows do not spend this transaction's
     // allowance at the real read boundary. Each confirmation uses its hook.
     let attributed = if work.charge(1) {
+        // The pass's share of questions to the kernel is in its budget.
+        let mut witness = KernelSweepWitness::with_budget(u32::MAX);
+        let keys = bound.aggregate.sweep_match_keys();
+        let file_of = |key| bound.aggregate.overlay_file(*keys.get(&key)?);
         attribute_sweep(
             &mut collection,
             &bound,
-            &mut OsMemberProbe { pool: None },
+            &mut WitnessedProbe {
+                inner: &mut OsMemberProbe { pool: None },
+                witness: &mut witness,
+                file_of: &file_of,
+            },
             &ControlledObjectChecks {
                 checks: &bound.aggregate,
                 work: &work,
@@ -373,7 +383,11 @@ pub(crate) fn collect_with(
     if let Some(attributed) = &attributed {
         let unread =
             (collection.sweep_unavailable.iter()).filter(|pid| !collection.selected.contains(pid));
-        let mut lost = unread.chain(attributed.attribution.member_losses.keys());
+        let mut lost = unread.chain(
+            (attributed.attribution.member_losses.iter())
+                .filter(|(_, (loss, _))| loss.fails_the_pass())
+                .map(|(pid, _)| pid),
+        );
         if outcome == ScopedCollectionOutcome::Complete
             && (lost.any(|pid| !left.is_out(&pinned[pid]))
                 || !attributed.changed.is_empty()

@@ -732,3 +732,51 @@ fn privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one()
         assert_eq!(pinned.pinned().count(), 1, "mode {mode:?}");
     }
 }
+
+/// Within the work of a pass over a cgroup: after a change in a container the
+/// program from before has the file below, the one started later has the copy,
+/// though both show the same numbers. The next pass asks about them again in
+/// their turn and is told the same.
+#[test]
+#[ignore = "root: loop overlay mounts drive the original-file witness of a pass over a cgroup"]
+fn privileged_a_pass_over_a_cgroup_tells_a_copy_from_the_file_below() {
+    use crate::discovery::scan::{
+        CaptureWorkBudget, CollectionWork, CopyUpJoin, ProcScanIo, RetainedFileFacts,
+    };
+    overlay_preflight().expect("overlay preconditions hold");
+    let lane = OverlayLane::detect().expect("overlay lane detects");
+    if !matches!(lane, OverlayLane::B) || !k1_witness_capable() {
+        eprintln!("CGROUP_COPY lane={lane:?}: the kernel cannot answer here");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let setup = copyup_old_file_setup(work.path(), XinoMode::On, lane).unwrap();
+    // An answer is kept when the last change is some seconds old.
+    crate::clock::sleep(Duration::from_secs(4));
+    let mut facts = RetainedFileFacts::default();
+    for pass in 1..=2 {
+        let mut budget = CaptureWorkBudget::default().with_retained_file_facts(facts);
+        budget.set_collection_work(CollectionWork::new(|_| true));
+        for (index, child) in [&setup.stale, &setup.fresh].into_iter().enumerate() {
+            let maps = child.maps();
+            let line = find_line(&maps, target_range(child), *b"r-xp").unwrap();
+            let (outcome, _) = copyup_production_join(
+                child.pid as u32,
+                &setup.merged,
+                ObjectKey::of(&line),
+                &maps,
+                &mut budget,
+                &mut ProcScanIo::new(),
+            )
+            .unwrap();
+            let is_right = match outcome {
+                CopyUpProductionOutcome::Joined(CopyUpJoin::LowerProven(_)) => index == 0,
+                CopyUpProductionOutcome::Joined(CopyUpJoin::Held) => index == 1,
+                CopyUpProductionOutcome::Refused(reason)
+                | CopyUpProductionOutcome::LegacyRefused(reason) => panic!("{pass}: {reason}"),
+            };
+            assert!(is_right, "pass {pass}, program {index} got the wrong file");
+        }
+        facts = budget.take_retained_file_facts();
+    }
+}

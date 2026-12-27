@@ -33,6 +33,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod answers;
+pub(crate) use answers::Answers;
+
 /// Witness queries per deep scan. A provider group normally carries one
 /// or two caller ranges; eight covers double loads plus margin while
 /// bounding the added scan latency to eight anchor-plus-target runs
@@ -238,8 +241,8 @@ impl WitnessVerdict {
 /// interpolation, and it is itself a fixed probe tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WitnessStage {
-    /// Scoped collection deactivates the kernel proof substrate.
-    CollectionWork,
+    /// The pass over a cgroup has asked its share; the next one goes on.
+    WaitsForNextPass,
     /// The capture deadline was already spent before the query.
     DeadlineSpent,
     /// The held fd could not be duplicated for the anchor.
@@ -305,8 +308,8 @@ pub(crate) enum WitnessStage {
     NoRefusedRange,
 }
 
-/// Why one witness query failed. The pre-query early-outs (scoped
-/// collection, a spent deadline) are not queries — no stats, no log
+/// Why one witness query failed. The pre-query early-outs (a pass that
+/// has asked its share, a spent deadline) are not queries — no stats, no log
 /// line — but the refusal still names the stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WitnessDiagnosis {
@@ -317,7 +320,7 @@ impl WitnessDiagnosis {
     /// The machine token for the internal log line.
     fn stage_token(self) -> String {
         match self.stage {
-            WitnessStage::CollectionWork => "collection_work".to_string(),
+            WitnessStage::WaitsForNextPass => "waits_for_next_pass".to_string(),
             WitnessStage::DeadlineSpent => "deadline_spent".to_string(),
             WitnessStage::FdClone => "fd_clone".to_string(),
             WitnessStage::SessionLock => "session_lock".to_string(),
@@ -353,8 +356,8 @@ impl WitnessDiagnosis {
     /// The plain-words note appended to the canonical gap reason.
     pub(crate) fn note(self) -> String {
         match self.stage {
-            WitnessStage::CollectionWork => {
-                "scoped collection deactivates the kernel proof".to_string()
+            WitnessStage::WaitsForNextPass => {
+                "this pass has asked its share; the next pass goes on".to_string()
             }
             WitnessStage::DeadlineSpent => "capture deadline already reached".to_string(),
             WitnessStage::FdClone => "held file descriptor could not be duplicated".to_string(),
@@ -547,6 +550,14 @@ pub(crate) fn witness_unavailable_refusal(reason: &str) -> bool {
     reason.starts_with(GAP_WITNESS_UNAVAILABLE)
 }
 
+/// Whether a gap reason says that the kernel gave no answer. Nothing is known
+/// against the file then, unlike after "another file".
+pub(crate) fn witness_gave_no_answer(reason: &str) -> bool {
+    witness_unavailable_refusal(reason)
+        || reason == GAP_ANCHOR_BINDING_FAILED
+        || reason == GAP_BUDGET_EXHAUSTED
+}
+
 /// The internal verdict line: the verdict token, the machine stage
 /// token (`-` without a diagnosis) and the plain-words note, if any.
 fn witness_log_line(
@@ -675,15 +686,24 @@ pub(crate) fn prove_original_file_diagnosed(
     ranges: &[(u64, u64)],
     budget: &mut CaptureWorkBudget,
 ) -> WitnessOutcome {
-    // Scoped collection deliberately deactivates the kernel proof
-    // substrate; the witness stays off there too, without spending a
-    // session, FDs or runs.
-    if budget.has_collection_work() {
-        return unavailable(WitnessStage::CollectionWork);
-    }
     if budget.check_deadline_now().is_some() {
         return unavailable(WitnessStage::DeadlineSpent);
     }
+    if budget.has_collection_work() {
+        return answers::prove_within_pass(pid, file, held, key, ranges, budget);
+    }
+    ask_kernel(pid, file, held, key, ranges, budget).0
+}
+
+/// One question to the kernel, and how long it took.
+fn ask_kernel(
+    pid: u32,
+    file: &File,
+    held: &MappedFile,
+    key: ObjectKey,
+    ranges: &[(u64, u64)],
+    budget: &mut CaptureWorkBudget,
+) -> (WitnessOutcome, Duration) {
     let started = crate::clock::now();
     let outcome = prove_original_file_inner(pid, file, held, key, ranges, budget);
     let wall = crate::clock::elapsed(&started);
@@ -695,7 +715,7 @@ pub(crate) fn prove_original_file_diagnosed(
             witness_log_line(outcome.verdict, outcome.diagnosis, wall.as_millis())
         );
     }
-    outcome
+    (outcome, wall)
 }
 
 fn prove_original_file_inner(

@@ -113,16 +113,18 @@ pub(super) fn prove_match(
     mapped: &MappedIdentities,
     overlay: bool,
 ) -> Result<(), (AttributionLoss, String)> {
+    // Without a proof on an overlay; another loss of the group goes before it.
+    let mut unproven = None;
     for entry in group {
         match mapped.get(&(entry.start, entry.end)) {
             Some(RangeProof::MapFiles(identity)) if *identity == expected => {
                 if overlay {
-                    return Err((
+                    unproven.get_or_insert((
                         AttributionLoss::OverlayKernelUnavailable,
                         "a mapping matches the pinned object by userspace identity, but the \
                          key needs the kernel proof (overlayfs or an unproven filesystem): no \
                          userspace fallback"
-                            .into(),
+                            .to_string(),
                     ));
                 }
             }
@@ -159,11 +161,11 @@ pub(super) fn prove_match(
                 ));
             }
             Some(RangeProof::OverlayRefused) => {
-                return Err((
+                unproven.get_or_insert((
                     AttributionLoss::OverlayKernelUnavailable,
                     "a mapping needs the kernel proof (overlayfs or an unproven filesystem) \
                      and no kernel proof covered it"
-                        .into(),
+                        .to_string(),
                 ));
             }
             // The private witness session proved this range is the held
@@ -177,7 +179,7 @@ pub(super) fn prove_match(
             }
         }
     }
-    Ok(())
+    unproven.map_or(Ok(()), Err)
 }
 
 pub(super) fn key_detail(key: ObjectKey) -> String {

@@ -5,6 +5,7 @@
 //! Range proof results and the member probe seam.
 
 use super::*;
+use std::collections::btree_map::Entry;
 
 /// `map_files` identities read for the mapped ranges that needed them,
 /// keyed by `(start, end)`.
@@ -135,7 +136,7 @@ pub(crate) struct SweepAttribution {
     pub unavailable: usize,
     /// Losses by category: each pid counts once per category.
     pub losses: BTreeMap<AttributionLoss, usize>,
-    /// The per-pid reason (first loss) for the process table.
+    /// The per-pid reason for the process table ([`Self::note_loss`]).
     pub member_losses: BTreeMap<u32, (AttributionLoss, String)>,
     /// Unselected pids that exited before their confirmation.
     pub exited: BTreeSet<u32>,
@@ -157,8 +158,9 @@ impl SweepAttribution {
         }
     }
 
-    /// Count one loss: a pid counts once per category, and its first loss
-    /// is the process-table reason.
+    /// Count one loss: a pid counts once per category. The process table
+    /// names its first loss that fails the pass, else its first loss, so that
+    /// a missing proof on an overlay never hides another loss.
     pub(super) fn note_loss(
         &mut self,
         pid: u32,
@@ -169,6 +171,15 @@ impl SweepAttribution {
         if seen.insert(loss) {
             *self.losses.entry(loss).or_default() += 1;
         }
-        self.member_losses.entry(pid).or_insert((loss, detail));
+        match self.member_losses.entry(pid) {
+            Entry::Vacant(first) => {
+                first.insert((loss, detail));
+            }
+            Entry::Occupied(mut stored) => {
+                if loss.fails_the_pass() && !stored.get().0.fails_the_pass() {
+                    stored.insert((loss, detail));
+                }
+            }
+        }
     }
 }

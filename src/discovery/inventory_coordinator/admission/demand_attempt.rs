@@ -215,14 +215,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut attribution = SweepAttribution::default();
         let overlay = pins.overlay_file(entry.object);
         let mut witness = crate::discovery::overlay_witness::KernelSweepWitness::new();
+        let file_of = |_| overlay.clone();
         let mut witnessed;
         let probe: &mut dyn MemberProbe = match &overlay {
-            Some((file, held)) => {
+            Some(_) => {
                 witnessed = WitnessedProbe {
                     inner: probe,
                     witness: &mut witness,
-                    file,
-                    held: *held,
+                    file_of: &file_of,
                 };
                 &mut witnessed
             }

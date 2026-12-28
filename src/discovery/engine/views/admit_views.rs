@@ -344,7 +344,7 @@ impl Engine {
             } else {
                 self.tick.note_uncut_scan(pid);
             }
-            match scan_result {
+            match unless_it_ended(&view, scan_result, |scan| scan.0.is_empty()) {
                 // A new view has no retained modules, so a partial first
                 // scan simply attaches what it verified with the skips as
                 // evidence; an owned run member also owes a bounded prompt

@@ -73,6 +73,8 @@ pub(super) struct PendingExecSuccessor<Pin> {
     pub(super) mint_start: Option<u64>,
     pub(super) mint_exe: Option<ExeIdentity>,
     transition: ExecTransition,
+    /// When it was minted, after the start of the program it is for.
+    minted_ns: u64,
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
@@ -94,6 +96,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         for old in dead {
             if let Some(pending) = self.successor.pending_successors.remove(&old) {
+                self.note_start_has_own_row(pending.pid, pending.minted_ns);
                 self.registry.record_gap(RegistryGap {
                     caller: Some(old),
                     module: None,
@@ -235,6 +238,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 mint_start: self.adapter.source().start_time(pid),
                 mint_exe: self.adapter.source().exe_identity(pid),
                 transition,
+                minted_ns: now_ns,
             },
         );
         Some(())

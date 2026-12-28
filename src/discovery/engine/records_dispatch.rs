@@ -138,24 +138,28 @@ impl Engine {
                 });
             }
             (cause == RetirementCause::ExecRefresh).then_some(view)
-        } else if record.kind == DISCOVERY_KIND_EXEC
-            && unmatched_exec_requests_refresh(self.view_table.views(), pid)
-        {
-            // An exec replaces the image whose data broke the pass.
-            self.newcomer.release_hold(pid);
-            self.request_refresh_consumed_for_record(
-                pid,
-                crate::attach::monotonic_ns(),
-                record.hook_ts_ns,
-            );
-            self.tell_program_start(pid, record.hook_ts_ns);
-            None
         } else {
-            if matches!(
-                record.kind,
-                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
-            ) {
-                self.record_unmatched_cgroup_leader_exit(record, session.instance_hooks_refused());
+            match record.kind {
+                DISCOVERY_KIND_EXEC => {
+                    if unmatched_exec_requests_refresh(self.view_table.views(), pid) {
+                        // An exec replaces the image whose data broke the pass.
+                        self.newcomer.release_hold(pid);
+                        self.request_refresh_consumed_for_record(
+                            pid,
+                            crate::attach::monotonic_ns(),
+                            record.hook_ts_ns,
+                        );
+                    }
+                    // Also of a process that is followed and has ended since.
+                    self.tell_program_start(pid, record.hook_ts_ns);
+                }
+                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS => {
+                    self.record_unmatched_cgroup_leader_exit(
+                        record,
+                        session.instance_hooks_refused(),
+                    );
+                }
+                _ => {}
             }
             None
         }

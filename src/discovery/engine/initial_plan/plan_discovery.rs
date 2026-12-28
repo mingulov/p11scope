@@ -414,7 +414,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         // its executable path whether or not the scan completed.
         elf_needed::learn_view_exe(&mut discovered.extensive, &view);
         discovered.turnover.note_deep_scan();
-        match scan_result {
+        match unless_it_ended(&view, scan_result, |scan| scan.0.is_empty()) {
             Ok((found, pins, complete, scan_examined, scan_shape)) => {
                 // Fix6 A3: handle exhaustion waits, never
                 // skips. A scan with waited pins defers whole — the view

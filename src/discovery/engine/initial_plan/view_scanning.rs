@@ -4,6 +4,21 @@
 
 use super::*;
 
+/// What a first scan found, or an error when it found no library of interest
+/// and the process has ended: its memory can have been gone by then.
+pub(in crate::discovery::engine) fn unless_it_ended<Scan>(
+    view: &ProcessView,
+    scan: Result<Scan>,
+    is_empty: impl Fn(&Scan) -> bool,
+) -> Result<Scan> {
+    match scan {
+        Ok(found) if is_empty(&found) && view.runs_no_more() => {
+            Err(anyhow!("the process ended while it was scanned"))
+        }
+        scan => scan,
+    }
+}
+
 pub(in crate::discovery::engine) struct ScanInput {
     pub(in crate::discovery::engine) modules: Vec<ScannedModule>,
     pub(in crate::discovery::engine) pins: PinnedObjects,

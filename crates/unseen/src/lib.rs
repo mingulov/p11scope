@@ -461,8 +461,8 @@ impl UnseenPrograms {
             self.lives.remove(&pid);
         }
         self.ended -= 1;
-        self.overflow = true;
         if missed {
+            self.overflow = true;
             self.note_end_without_time();
         }
         let_go(&mut self.let_go, pid, &life);

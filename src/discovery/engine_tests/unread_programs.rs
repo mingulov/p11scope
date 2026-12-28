@@ -73,6 +73,71 @@ fn a_scan_of_a_kept_view_reads_what_the_process_started() {
     }
 }
 
+/// An engine that follows a cgroup with one process, and that process.
+fn following_a_child() -> (Engine, std::process::Child, u64) {
+    let child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let view = ProcessView::open(ProcessViewId::for_test(0), child.id()).unwrap();
+    let read = view.admitted_ns();
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::Cgroup {
+        id: 1,
+        path: PathBuf::from("/sys/fs/cgroup/test"),
+        dir: Arc::new(File::open("/dev/null").unwrap()),
+    };
+    engine.open_unseen_book();
+    engine.view_table.views.push(view);
+    engine.seed_initial_cgroup_views();
+    (engine, child, read)
+}
+
+/// The tool has often ended when the record of its start comes.
+#[test]
+fn a_tool_that_ended_before_its_start_was_told_is_named() {
+    let (mut engine, mut child, read) = following_a_child();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    dispatch(&mut engine, &observed_exec_record(child.id(), read + 10));
+    dispatch(&mut engine, &exit_mappings_record(child.id(), read + 20));
+    assert_eq!(engine.unseen_programs(), Unseen::new(&[child.id()], &[], 0));
+}
+
+/// A process that is gone when its scan comes was not read by that scan: its
+/// memory is empty, which looks like a program without any library.
+#[test]
+fn a_scan_after_the_end_reads_nothing() {
+    for collected in [false, true] {
+        let (mut engine, mut child, read) = following_a_child();
+        dispatch(&mut engine, &observed_exec_record(child.id(), read + 10));
+        child.kill().unwrap();
+        if collected {
+            child.wait().unwrap();
+        }
+        while !engine.view_table.views[0].runs_no_more() {
+            std::thread::yield_now();
+        }
+        let views = BTreeSet::from([ProcessViewId::for_test(0)]);
+        engine.scan_inventory_views(&views, "test", &mut crate::attach::monotonic_ns);
+        dispatch(&mut engine, &exit_mappings_record(child.id(), read + 20));
+        let named = engine.unseen_programs();
+        child.wait().unwrap();
+        assert_eq!(named, Unseen::new(&[child.id()], &[], 0), "{collected}");
+    }
+}
+
+/// Nor does the first scan of a new process that ended meanwhile.
+#[test]
+fn a_new_process_that_ended_in_its_scan_is_not_taken_as_read() {
+    let (engine, mut child, _) = following_a_child();
+    let is_told = || unless_it_ended(&engine.view_table.views[0], Ok(()), |()| true).is_ok();
+    assert!(is_told());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!is_told());
+}
+
 /// So does the scan of a kept view that a loader event asks for.
 #[test]
 fn a_scan_at_a_loader_event_reads_what_the_process_started() {

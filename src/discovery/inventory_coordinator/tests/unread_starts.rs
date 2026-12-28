@@ -85,3 +85,21 @@ fn a_tool_with_a_row_of_its_own_is_not_named_twice() {
     starts_another.ended(7, at + 1, true, BTreeSet::new);
     assert_eq!(starts_another.report().total(), 1);
 }
+
+/// The row "held exec handoff released" names the tool that ended. What the
+/// process started after that one has no row.
+#[test]
+fn a_tool_with_a_released_handoff_is_not_named_twice() {
+    for (started, named_too) in [(1_150, false), (1_250, true)] {
+        let (mut held, _) = held_handoff();
+        let coordinator = &mut held.scene.coordinator;
+        coordinator.engine.inputs.scope = Scope::Pid(7);
+        coordinator.engine.open_unseen_book();
+        coordinator.leader_exit.exit_clocks_comparable = true;
+        coordinator.engine.unseen.started(7, started, true);
+        assert!(coordinator.engine.unseen.waits(7));
+        held.scene.source.kill(7);
+        held.scene.coordinator.release_dead_handoffs();
+        assert_eq!(held.scene.coordinator.engine.unseen.waits(7), named_too);
+    }
+}

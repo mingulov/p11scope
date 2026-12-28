@@ -886,7 +886,7 @@ impl Engine {
         elf_needed::learn_view_exe(&mut self.extensive, &view);
         self.turnover.note_deep_scan();
         let skipped = self.absorb_scan_counters(counters);
-        match scan_result {
+        match unless_it_ended(&view, scan_result, |scan| scan.0.is_empty()) {
             // The completeness flag is load-bearing: a refused, partial or
             // truncated scan yields empty modules without proving anything.
             Ok((modules, _pins, complete)) => (complete && modules.is_empty(), skipped),

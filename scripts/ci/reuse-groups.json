@@ -16,7 +16,8 @@
    "Cargo.lock",
    ".release-rust-version",
    "mise.toml",
-   "third-party/**",
+   "third-party/*",
+   "third-party/patches/**",
    "examples/**",
    ".cargo/**",
    "spike/**"
@@ -97,6 +98,7 @@
   ],
   "known": [
    "docs/**",
+   "third-party/licenses/**",
    "*.md",
    "LICENSES/**",
    "REUSE.toml",

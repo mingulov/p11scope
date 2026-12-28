@@ -9,8 +9,10 @@ import unittest
 from unittest import mock
 import subprocess
 import sys
+import tomllib
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/release-notices.py"
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/release-notices.py"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPT.parent))
 from _loader import load_path
@@ -192,6 +194,24 @@ class ReleaseNoticesTests(unittest.TestCase):
                                                  "versions": [{"version": "9.0", "files": []}]}}}
         with self.assertRaisesRegex(self.mod.NoticeError, "identity changed"):
             self.mod.make_config(self.metadata, self.root, recipe)
+
+    def test_the_licence_list_names_the_locked_versions(self):
+        # Without this a crate update that forgets the list is found only by
+        # the package build, after the whole CI of a release.
+        recipe = json.loads((ROOT / "third-party/licenses/sources.json").read_text(encoding="utf-8"))
+        locked = {}
+        for lock in ("Cargo.lock", "crates/ebpf/Cargo.lock"):
+            packages = tomllib.loads((ROOT / lock).read_text(encoding="utf-8"))["package"]
+            locked[lock] = {(item["name"], item["version"], item.get("source")) for item in packages}
+        for name, item in recipe["clarifications"].items():
+            pinned = {(name, entry["version"], item["source"]) for entry in item["versions"]}
+            for lock, packages in locked.items():
+                used = {package for package in packages if package[0] == name}
+                if used:
+                    self.assertEqual(used, pinned, f"{name} in {lock}")
+        for graph, lock in (("host", "Cargo.lock"), ("bpf", "crates/ebpf/Cargo.lock")):
+            ids = {f"{source}#{name}@{version}" for name, version, source in locked[lock] if source}
+            self.assertLessEqual(set(recipe["feature_disabled"][graph]), ids, graph)
 
     def clarification_fixture(self):
         inputs = self.root / "third-party/licenses"

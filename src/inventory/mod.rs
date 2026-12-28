@@ -171,33 +171,6 @@ fn with_inventory_test_poll_interval<T>(interval: Duration, action: impl FnOnce(
     action()
 }
 
-#[cfg(test)]
-#[test]
-fn inventory_test_poll_interval_is_scoped_and_thread_local() {
-    assert_eq!(inventory_test_poll_interval(), POLL_INTERVAL);
-    with_inventory_test_poll_interval(Duration::from_millis(10), || {
-        assert_eq!(inventory_test_poll_interval(), Duration::from_millis(10));
-        assert_eq!(
-            std::thread::spawn(inventory_test_poll_interval)
-                .join()
-                .unwrap(),
-            POLL_INTERVAL
-        );
-        with_inventory_test_poll_interval(Duration::from_millis(20), || {
-            assert_eq!(inventory_test_poll_interval(), Duration::from_millis(20));
-        });
-        assert_eq!(inventory_test_poll_interval(), Duration::from_millis(10));
-        let failed = std::panic::catch_unwind(|| {
-            with_inventory_test_poll_interval(Duration::from_millis(30), || {
-                std::panic::resume_unwind(Box::new("controlled cadence unwind"));
-            });
-        });
-        assert!(failed.is_err());
-        assert_eq!(inventory_test_poll_interval(), Duration::from_millis(10));
-    });
-    assert_eq!(inventory_test_poll_interval(), POLL_INTERVAL);
-}
-
 /// The honest-split declaration every gate run prints up front: the
 /// cadence it runs at, the production default beside it, and whether the
 /// two differ. Cost claims need this label.

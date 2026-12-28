@@ -244,72 +244,13 @@ pub(in crate::inventory_present) fn render_ranked_exe_groups(
     Some(line)
 }
 
-/// The concise executable line (pid-slice path): unidentified caller
-/// images grouped by executable with call counts and pids, busiest
-/// group first. Resolved groups read by basename (full path when
-/// basenames collide on the line); unknown groups read their reason.
-/// Up to five groups and five pids per group; the rest counts.
-/// Test-facing (the grouping twins pin it); production renders
-/// merged summaries through [`render_merged_exe_groups`].
-#[cfg(test)]
-pub(in crate::inventory_present) fn render_unidentified_executables(
-    pids: &[UnboundPid],
-    dropped: u64,
-) -> Option<String> {
-    if pids.is_empty() {
-        return None;
-    }
-    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-    enum GroupKey<'a> {
-        Path(&'a str),
-        Unknown(ExeResolution, scopekit_identity::KernelExeId),
-    }
-    let mut members: std::collections::HashMap<GroupKey<'_>, Vec<&UnboundPid>> =
-        std::collections::HashMap::new();
-    for pid in pids {
-        let key = match (&pid.exe.path, pid.exe.resolution) {
-            (Some(path), resolution) if resolution.is_resolved() => GroupKey::Path(path),
-            _ => GroupKey::Unknown(pid.exe.resolution, pid.exe.id),
-        };
-        members.entry(key).or_default().push(pid);
-    }
-    let groups: Vec<RankedExeGroup<'_>> = members
-        .into_iter()
-        .map(|(key, members)| {
-            let calls = members
-                .iter()
-                .fold(0u64, |calls, pid| calls.saturating_add(pid.calls_at_least));
-            let first_ns = members
-                .iter()
-                .map(|pid| pid.first_call_ns)
-                .min()
-                .unwrap_or(u64::MAX);
-            let richest = members
-                .iter()
-                .copied()
-                .filter(|pid| pid.exe.identity_candidates.len() > 1)
-                .max_by_key(|pid| pid.exe.identity_candidates.len());
-            let (path, exe) = match key {
-                GroupKey::Path(path) => (Some(path), &members[0].exe),
-                GroupKey::Unknown(..) => (None, &members[0].exe),
-            };
-            RankedExeGroup {
-                path,
-                exe,
-                calls,
-                first_ns,
-                images: u64::try_from(members.len()).unwrap_or(u64::MAX),
-                sample: members.to_vec(),
-                ambiguous: richest.map(|pid| pid.exe.identity_candidates.as_slice()),
-            }
-        })
-        .collect();
-    render_ranked_exe_groups(groups, dropped, None)
-}
-
-/// The concise executable line (merged-summary path): folded and
+/// The concise executable line: unidentified caller images grouped by
+/// executable with call counts and pids, busiest group first, folded and
 /// retained images grouped alike, with the counted overflow past the
-/// group bound trailing the busiest groups.
+/// group bound trailing the busiest groups. Resolved groups read by
+/// basename (full path when basenames collide on the line); unknown
+/// groups read their reason. Up to five groups and five pids per group;
+/// the rest counts.
 pub(in crate::inventory_present) fn render_merged_exe_groups(
     groups: &[UnboundExeGroup],
     overflow_images: u64,

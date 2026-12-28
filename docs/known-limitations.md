@@ -153,7 +153,10 @@ key, in several rows, and short jobs can have none at all. The report says
 details. Tracking goes on by itself with new rows, but a program whose first
 calls came before its tracking began can stay without keys until the end.
 After several such interruptions, or rarely after one unlucky moment at the
-start, key tracking ends for the whole capture (`semantic lane stopped`).
+start, key tracking ends for the whole capture (`semantic lane stopped`). On a
+very busy machine it may not start at all: in 1 of 20 short captures in a small
+virtual machine with all processors busy, the report had all calls and said `key
+operations: not available`.
 
 How much is missing depends on how the jobs end. Measured with a program that
 signs all the time:
@@ -301,7 +304,9 @@ Only calls after that are added.
 
 You see fewer calls for that program than it made, and a gap that says "the
 current physical owner is not proven for absolute count range" with the number
-of calls that are missing. No call is given to a wrong program.
+of calls that are missing. No call is given to a wrong program. On a very busy
+machine the gap "calls not attributed to a process" can name a few calls that are
+in a row or in the other gap already.
 
 It comes when a program calls right after it has loaded the provider, and more
 often on a busy machine. In small virtual machines with kernel 7.4, 10 of 13

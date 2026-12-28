@@ -59,118 +59,110 @@ impl BoundedInspection {
     /// The named reason a partial proof is unproven, or `None` when
     /// the exports answer is authoritative.
     pub fn partial_reason(&self) -> Option<String> {
-        if self.exports_authoritative {
-            return None;
-        }
-        if self.scattered {
-            return Some(self.scattered_gap());
-        }
-        let retained = self.file_len.min(MAX_BOUNDED_PROOF_BYTES);
-        let base = if self.inspected.witness_fault {
-            format!(
-                "exports witness is incomplete for {file_len} bytes (fault past {retained} retained)",
-                file_len = self.file_len,
-            )
-        } else if self.grew {
-            format!(
-                "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; exports past it are unproven",
-            )
-        } else if retained < self.file_len {
-            format!(
-                "prefix proof only: {retained} of {file_len} bytes retained; exports past the retention are unproven",
-                file_len = self.file_len,
-            )
-        } else {
-            // Whole bytes, no fault, no growth, unproven: name the
-            // first failing conjunct in proof order. A found export
-            // or an uncovered match proves a table is present, so a
-            // bare miss without either keeps the historical no-table
-            // text; a disagreement with either names the split
-            // views. The final else is unreachable (authority false
-            // with every conjunct true cannot happen) and keeps the
-            // historical text as the fallthrough.
-            let table_seen = !self.inspected.exports.is_empty() || self.uncovered;
-            if self.hash_exhausted {
-                "whole bytes retained but the hash-work budget was exhausted; exports are unproven"
-                    .to_string()
-            } else if !self.agree && table_seen {
-                "whole bytes retained but the section and dynamic-segment views disagree; exports are unproven"
-                    .to_string()
-            } else if self.agree && self.uncovered {
-                "whole bytes retained but a wanted name matches a symbol outside the export whitelist; the miss is unproven"
-                    .to_string()
-            } else if self.agree && !self.resolved {
-                "whole bytes retained but a found export is not loader-resolvable through the loader's hash table; exports are unproven"
-                    .to_string()
-            } else {
-                "whole bytes retained but no dynamic symbol table found in them; \
-                 segment-side exports are unproven"
-                    .to_string()
-            }
-        };
-        match &self.scattered_attempt {
-            Some(attempt) => Some(format!("{base}; scattered proof unproven: {attempt}")),
-            None => Some(base),
-        }
+        self.refusal().map(|refusal| refusal.detail)
     }
 
     /// The capture-visible name of an unproven proof: the drain files
-    /// one gap row per name plus the aggregate count. Decided from the
-    /// same conjuncts, in the same order, as
-    /// [`partial_reason`](Self::partial_reason).
+    /// one gap row per name plus the aggregate count.
     pub fn gap_reason(&self) -> Option<ProofGapReason> {
+        self.refusal().map(|refusal| refusal.gap)
+    }
+
+    /// An unproven proof as one record: its gap and its full reason,
+    /// chosen together so that the reason starts with what the gap
+    /// is named for.
+    pub fn refusal(&self) -> Option<ProofRefusal> {
         if self.exports_authoritative {
             return None;
         }
         if self.scattered {
-            return Some(self.scattered_gap_reason());
+            return Some(self.scattered_refusal());
         }
-        // A scattered attempt that examined the file names the cause
-        // better than the standing prefix gap; a refused attempt (torn
-        // reads, corrupt tables, I/O errors) names no cause, so the
-        // prefix story stands.
-        if let Some(attempt) = &self.scattered_attempt
-            && !matches!(attempt.gap, ProofGapReason::Refused(_))
-        {
-            return Some(attempt.gap);
-        }
-        let retained = self.file_len.min(MAX_BOUNDED_PROOF_BYTES);
+        let own = self.prefix_refusal();
+        Some(match &self.scattered_attempt {
+            None => own,
+            // A refused attempt (torn reads, corrupt tables, I/O
+            // errors) names no cause, so the prefix story stands.
+            Some(attempt) if matches!(attempt.gap, ProofGapReason::Refused(_)) => ProofRefusal {
+                detail: format!("{}; scattered proof unproven: {attempt}", own.detail),
+                ..own
+            },
+            // An attempt that examined the file names the cause
+            // better than the standing prefix gap.
+            Some(attempt) => ProofRefusal {
+                gap: attempt.gap,
+                detail: format!("{attempt}; {}", own.detail),
+            },
+        })
+    }
+
+    /// Why the held prefix (or the whole bytes) left the exports
+    /// unproven.
+    fn prefix_refusal(&self) -> ProofRefusal {
+        let file_len = self.file_len;
+        let retained = file_len.min(MAX_BOUNDED_PROOF_BYTES);
+        // A found export or an uncovered match proves a table is
+        // present, so a bare miss without either keeps the historical
+        // no-table text; a disagreement with either names the split
+        // views.
         let table_seen = !self.inspected.exports.is_empty() || self.uncovered;
-        Some(if self.inspected.witness_fault {
-            ProofGapReason::WitnessFault
-        } else if self.grew || retained < self.file_len {
-            ProofGapReason::PastRetention
+        let (gap, detail) = if self.inspected.witness_fault {
+            (
+                ProofGapReason::WitnessFault,
+                format!(
+                    "exports witness is incomplete for {file_len} bytes (fault past {retained} retained)"
+                ),
+            )
+        } else if self.grew {
+            (
+                ProofGapReason::PastRetention,
+                format!(
+                    "prefix proof only: file grew past the {MAX_BOUNDED_PROOF_BYTES}-byte retention during the read; exports past it are unproven"
+                ),
+            )
+        } else if retained < file_len {
+            (
+                ProofGapReason::PastRetention,
+                format!(
+                    "prefix proof only: {retained} of {file_len} bytes retained; exports past the retention are unproven"
+                ),
+            )
         } else if self.hash_exhausted {
-            ProofGapReason::HashBudgetExhausted
+            (
+                ProofGapReason::HashBudgetExhausted,
+                "whole bytes retained but the hash-work budget was exhausted; exports are unproven"
+                    .to_string(),
+            )
         } else {
-            ProofGapReason::Refused(if !self.agree && table_seen {
-                RefusalCause::ViewsDisagree
+            // Whole bytes, no fault, no growth, unproven: name the
+            // first failing conjunct in proof order. The final else
+            // is unreachable (authority false with every conjunct
+            // true cannot happen) and keeps the historical text as
+            // the fallthrough.
+            let (cause, detail) = if !self.agree && table_seen {
+                (
+                    RefusalCause::ViewsDisagree,
+                    "whole bytes retained but the section and dynamic-segment views disagree; exports are unproven",
+                )
             } else if self.agree && self.uncovered {
-                RefusalCause::UncoveredName
+                (
+                    RefusalCause::UncoveredName,
+                    "whole bytes retained but a wanted name matches a symbol outside the export whitelist; the miss is unproven",
+                )
             } else if self.agree && !self.resolved {
-                RefusalCause::Unresolvable
+                (
+                    RefusalCause::Unresolvable,
+                    "whole bytes retained but a found export is not loader-resolvable through the loader's hash table; exports are unproven",
+                )
             } else {
-                RefusalCause::NoSymbolTable
-            })
-        })
-    }
-
-    /// An unproven proof as one record: its gap and its full reason.
-    pub fn refusal(&self) -> Option<ProofRefusal> {
-        Some(ProofRefusal {
-            gap: self.gap_reason()?,
-            detail: self.partial_reason()?,
-        })
-    }
-
-    fn scattered_gap_reason(&self) -> ProofGapReason {
-        if self.inspected.witness_fault {
-            ProofGapReason::WitnessFault
-        } else if self.hash_exhausted {
-            ProofGapReason::HashBudgetExhausted
-        } else {
-            ProofGapReason::ScatteredDoubt
-        }
+                (
+                    RefusalCause::NoSymbolTable,
+                    "whole bytes retained but no dynamic symbol table found in them; segment-side exports are unproven",
+                )
+            };
+            (ProofGapReason::Refused(cause), detail.to_string())
+        };
+        ProofRefusal { gap, detail }
     }
 
     /// The gap of an unproven scattered result: a faulted witness
@@ -180,33 +172,39 @@ impl BoundedInspection {
     /// final else keeps the historical disagreement text: the
     /// ranged authority folds truncation and shape conjuncts beyond
     /// these bits, so an unforeseen shape keeps today's wording.
-    pub(super) fn scattered_gap(&self) -> String {
+    fn scattered_refusal(&self) -> ProofRefusal {
         let file_len = self.file_len;
-        if self.inspected.witness_fault {
-            format!(
-                "scattered proof only: the exports witness is incomplete for {file_len} bytes; exports past the fetched ranges are unproven"
+        let (gap, detail) = if self.inspected.witness_fault {
+            (
+                ProofGapReason::WitnessFault,
+                format!(
+                    "scattered proof only: the exports witness is incomplete for {file_len} bytes; exports past the fetched ranges are unproven"
+                ),
             )
         } else if self.hash_exhausted {
-            format!(
-                "scattered proof only: the hash-work budget was exhausted for {file_len} bytes; exports are unproven"
-            )
-        } else if !self.agree {
-            format!(
-                "scattered proof only: the section and dynamic-segment views disagree for {file_len} bytes; exports are unproven"
-            )
-        } else if self.uncovered {
-            format!(
-                "scattered proof only: a wanted name matches a symbol outside the export whitelist for {file_len} bytes; the miss is unproven"
-            )
-        } else if !self.resolved {
-            format!(
-                "scattered proof only: a found export is not loader-resolvable through the loader's hash table for {file_len} bytes; exports are unproven"
+            (
+                ProofGapReason::HashBudgetExhausted,
+                format!(
+                    "scattered proof only: the hash-work budget was exhausted for {file_len} bytes; exports are unproven"
+                ),
             )
         } else {
-            format!(
-                "scattered proof only: the section and dynamic-segment views disagree for {file_len} bytes; exports are unproven"
-            )
-        }
+            let detail = if self.agree && self.uncovered {
+                format!(
+                    "scattered proof only: a wanted name matches a symbol outside the export whitelist for {file_len} bytes; the miss is unproven"
+                )
+            } else if self.agree && !self.resolved {
+                format!(
+                    "scattered proof only: a found export is not loader-resolvable through the loader's hash table for {file_len} bytes; exports are unproven"
+                )
+            } else {
+                format!(
+                    "scattered proof only: the section and dynamic-segment views disagree for {file_len} bytes; exports are unproven"
+                )
+            };
+            (ProofGapReason::ScatteredDoubt, detail)
+        };
+        ProofRefusal { gap, detail }
     }
 }
 

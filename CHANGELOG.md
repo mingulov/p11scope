@@ -86,6 +86,8 @@ versioned separately and are opaque, exact dispatch keys.
 - A helper table that stops at an unreadable function now names that function
   (`C_GetSlotInfo unreadable after 5 complete function words`, not
   `function word 5 unreadable ...`).
+- The reason given for a library whose exports stay unproven now starts with
+  the cause its gap is counted under.
 - `run` no longer ends when a step of its start fails, for example when the
   discovery records cannot be read or the hook that finds libraries opened
   later cannot be set. The program starts, calls through the hooks that are set

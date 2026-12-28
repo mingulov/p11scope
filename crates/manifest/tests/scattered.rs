@@ -604,8 +604,8 @@ fn proof_gap_names_classify_from_real_proof_output() {
     assert!(!bounded.exports_authoritative);
     let reason = bounded.partial_reason().unwrap();
     assert!(
-        reason.starts_with("prefix proof only:"),
-        "the standing prefix fronts the joined reason: {reason}"
+        reason.starts_with("scattered proof only:") && reason.contains("; prefix proof only:"),
+        "the sentence starts with the cause the gap is named for, then the prefix: {reason}"
     );
     assert_eq!(
         bounded.gap_reason(),

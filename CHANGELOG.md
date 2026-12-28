@@ -118,6 +118,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `--key-operations`: when a program closed its PKCS#11 library straight after
   a call, the key details of all programs could wait up to six seconds. They
   no longer do.
+- `--key-operations`: when a program ended just before a scan missed it, for
+  example a short job whose container was removed, key tracking could stop for
+  all programs until the end of the recording ("the physical cut failed"). It
+  goes on now.
 - `--key-operations`: a signature that was complete is no longer counted as
   cancelled when a call that has to do with no key, such as `C_GetTokenInfo` or
   `C_WaitForSlotEvent`, is told right after it that the library or the session

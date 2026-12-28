@@ -493,6 +493,30 @@
         assert_eq!(capture.router.instances_minted(), 4);
     }
 
+    /// The scans may know less than the capture: a gap about a program that
+    /// was replaced meanwhile is still a gap, and a gap about a task that was
+    /// released cuts nothing. Neither is refused, which would end key tracking.
+    #[test]
+    fn a_physical_gap_about_an_earlier_image_is_no_foreign_gap() {
+        let mut io = ScriptIo::new(NativeDomainId::mint());
+        let mut capture = super::capture(&io);
+        initial_pair(&mut capture, &mut io);
+        let earlier = gap(&capture);
+        capture.tasks.bindings.get_mut(&1).unwrap().image.exec_id += 1;
+        let cut = capture
+            .apply_physical_gaps_with(&mut io, vec![earlier])
+            .unwrap();
+        assert_eq!(barrier(&cut).domain(), io.domain);
+        assert_eq!((io.raises, capture.continuity_cuts()), (1, 1));
+        let released = gap(&capture);
+        capture.tasks.remove(1);
+        let cut = capture
+            .apply_physical_gaps_with(&mut io, vec![released])
+            .unwrap();
+        assert!(cut.outcomes().is_empty());
+        assert_eq!((io.raises, capture.continuity_cuts()), (1, 1));
+    }
+
     /// Calls made before their process ran another program can never be
     /// proven by a later scan: they end with the scan that shows the later
     /// program, and hold nobody until their deadline. A scan that shows an

@@ -514,17 +514,21 @@ impl SemanticCapture {
         // mutation. Equal numeric PID or a duplicated fd is not this Arc.
         for gap in &gaps {
             let episode = &gap.episode;
-            let binding = self
-                .tasks
-                .get(episode.image.task_cookie)
-                .ok_or_else(|| anyhow::anyhow!("physical gap custody unavailable"))?;
+            let binding = self.tasks.get(episode.image.task_cookie);
             anyhow::ensure!(
                 episode.domain == self.router.domain()
-                    && binding.domain == episode.domain
-                    && Arc::ptr_eq(&episode.pin, &binding.pin)
-                    && (episode.applied.load(Ordering::SeqCst) || binding.image == episode.image),
+                    && binding.is_none_or(|binding| {
+                        binding.domain == episode.domain && Arc::ptr_eq(&episode.pin, &binding.pin)
+                    }),
                 "foreign physical gap authority"
             );
+        }
+        // The capture sees the end of a process before the scans do. A task
+        // that it released has no history any more that a gap could end.
+        for gap in &gaps {
+            if self.tasks.get(gap.episode.image.task_cookie).is_none() {
+                gap.episode.applied.store(true, Ordering::SeqCst);
+            }
         }
         let mut report = TickReport::default();
         if gaps

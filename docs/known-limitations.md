@@ -92,6 +92,35 @@ run; by the code they behave as `profile`.
 
 Since: 0.8.2 behaves the same. A repair is planned for a later version.
 
+<a id="ki-68"></a>
+### KI-68: `--module` and `--module-only` alone can miss calls of the library you name
+
+To count every call of one library, name it twice:
+
+```sh
+sudo p11scope profile --system --module /path/to/lib.so --prearm-module /path/to/lib.so
+```
+
+This hooks only that library, reads its function table from the file, and sets
+the hooks before the capture starts. In every test run it counted all calls.
+
+- With `--module` alone, `profile --system` sets the hooks when it sees the
+  library in use. The first program that uses it in the capture can have ended by
+  then when it lives only a fraction of a second. Measured with `pkcs11-tool` as
+  that program: in some runs all calls were counted, in others none (0 of 242
+  with NSS, 0 of 89 with SoftHSM). `run --module` counted all of them.
+- With `--module-only`, only the functions that the file exports are hooked.
+  That is all of them for SoftHSM and OpenSC. NSS `softokn3`, Kryoptic and
+  p11-kit's proxy export only the functions that hand out their table, so nearly
+  all calls are missing: 1 of 242 with NSS.
+
+The report says partial in these cases and names the file. A library that makes
+its table while it runs has none in its file; see [KI-57](#ki-57).
+
+Since: 0.8.2 has the same limit for `--module-only`. In a later version
+`--module` alone will set the hooks at the start, and `--module-only` will read
+the table.
+
 <a id="ki-61"></a>
 ### KI-61: `inventory --cgroup` can show what a program did after an `exec` at the program from before it
 

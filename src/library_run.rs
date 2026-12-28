@@ -167,15 +167,15 @@ impl LibraryRun {
         self.ends_owed > 0 && begin < self.late_ends
     }
 
-    /// Whether one of `open` successful `C_Finalize` calls that have not
-    /// returned is none of those that came before the last start.
-    pub(crate) fn an_end_runs(&self, open: usize) -> bool {
-        open > self.ends_owed as usize
+    /// Whether one of the successful `C_Finalize` calls that have not returned is
+    /// none of those that came before the last start. `open` is where they began.
+    pub(crate) fn an_end_runs(&self, open: &[u64]) -> bool {
+        one_is_not_owed(open, self.late_ends, self.ends_owed)
     }
 
     /// The same for successful `C_Initialize` calls and the last end.
-    pub(crate) fn a_start_runs(&self, open: usize) -> bool {
-        open > self.starts_owed as usize
+    pub(crate) fn a_start_runs(&self, open: &[u64]) -> bool {
+        one_is_not_owed(open, self.late_starts, self.starts_owed)
     }
 
     /// Whether a successful `C_Initialize` that began at `begin` started a run
@@ -188,4 +188,12 @@ impl LibraryRun {
     pub(crate) fn late_start_returned(&mut self) {
         self.starts_owed = self.starts_owed.saturating_sub(1);
     }
+}
+
+/// Whether one of the calls that began at these points is none of the `owed`
+/// ones, which began before `bound`. An owed call may never come: the library
+/// ran before the capture, or it counts its users and was started twice.
+fn one_is_not_owed(open: &[u64], bound: u64, owed: u32) -> bool {
+    let may_be_owed = open.iter().filter(|begin| **begin < bound).count();
+    may_be_owed < open.len() || may_be_owed > owed as usize
 }

@@ -492,6 +492,38 @@ fn a_worker_is_told_while_the_start_is_still_open() {
     two_runs_two_objects(&h, &effects, x, y);
 }
 
+/// The same in a capture that began when the library ran already: the start
+/// before the end was never seen, and none is waited for.
+#[test]
+fn a_worker_is_told_during_the_first_start_that_was_seen() {
+    let mut h = Hist::qualified();
+    h.run(3, open_in(slot(SLOT1)), 4, ok().session_out(SA));
+    let x = h.run(5, create(SA), 6, ok().result(0, H1));
+    h.run(7, call("C_Finalize"), 8, ok());
+    let start = h.begin(9, init_call());
+    let told = h.begin(10, get_size(SA, H1));
+    h.run(11, open_in(slot(SLOT1)), 12, ok().session_out(SA));
+    h.done(told, 13, rv(CkRv::CRYPTOKI_NOT_INITIALIZED));
+    h.done(start, 14, ok());
+    h.run(15, open_in(slot(SLOT1)), 16, ok().session_out(SB));
+    let y = h.run(17, create(SB), 18, ok().result(0, H1));
+    let effects = h.settle(18);
+    two_runs_two_objects(&h, &effects, x, y);
+}
+
+/// A library that counts its users is started twice and ended once. The end that
+/// the second start seemed to follow never comes, and hides no later one.
+#[test]
+fn an_end_that_never_comes_hides_no_later_one() {
+    let mut run = crate::library_run::LibraryRun::default();
+    run.started(1, 2);
+    run.started(3, 4);
+    assert!(!run.an_end_runs(&[]));
+    assert!(!run.an_end_runs(&[2]), "before the second start: the one owed");
+    assert!(run.an_end_runs(&[2, 3]), "only one is owed");
+    assert!(run.an_end_runs(&[5]), "after the second start");
+}
+
 /// Two ends are open when a start returns: only one of them came before it.
 #[test]
 fn two_ends_are_open_when_the_start_returns() {

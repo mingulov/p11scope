@@ -78,10 +78,10 @@ impl ModelState {
             if state.stopped
                 || state
                     .run
-                    .an_end_runs(self.open_at_end_of(&call, lifecycle::FINALIZE))
+                    .an_end_runs(&self.open_at_end_of(&call, lifecycle::FINALIZE))
                 || state
                     .run
-                    .a_start_runs(self.open_at_end_of(&call, lifecycle::CRYPTOKI_INITIALIZE))
+                    .a_start_runs(&self.open_at_end_of(&call, lifecycle::CRYPTOKI_INITIALIZE))
             {
                 // The `C_Finalize` was seen, or the library stood still until a
                 // start that is still open: this is the answer to expect.
@@ -154,21 +154,22 @@ impl ModelState {
         }
     }
 
-    /// How many calls of this kind that succeed have begun but not returned when
+    /// Where the calls of this kind began that succeed but have not returned when
     /// this call ends: the library may be ended or started already. The replay
     /// waits for open calls, so their outcome is known here.
-    fn open_at_end_of(&self, call: &PendingCall, kind: u8) -> usize {
+    fn open_at_end_of(&self, call: &PendingCall, kind: u8) -> Vec<u64> {
         let Some(at) = call.end_cut() else {
-            return 0;
+            return Vec::new();
         };
-        let open = self.domain_calls(call.domain).into_iter().filter(|token| {
-            let other = &self.pending[token];
+        let calls = self.domain_calls(call.domain);
+        let calls = calls.iter().map(|token| &self.pending[token]);
+        let open = calls.filter(|other| {
             other.kind == CallKind::Lifecycle(kind)
                 && other.begin < at
                 && other.end_cut().is_some_and(|end| end > at)
                 && other.outcome() == Some(Outcome::Ok)
         });
-        open.count()
+        open.map(|other| other.begin).collect()
     }
 
     /// An answer that only a running library gives, whether or not the call is
@@ -289,7 +290,7 @@ impl ModelState {
         ledger: &mut super::super::journal::StagingLedger,
     ) {
         let run = &self.domains[&call.domain].run;
-        let ended = run.runs() && run.an_end_runs(self.open_at_end_of(call, lifecycle::FINALIZE));
+        let ended = run.runs() && run.an_end_runs(&self.open_at_end_of(call, lifecycle::FINALIZE));
         if ended {
             self.end_run(call.domain, cut, effects, ledger);
         }

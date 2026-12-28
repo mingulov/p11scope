@@ -523,17 +523,21 @@ fn executable_file_mapping(pid: u32) -> (String, u64) {
         .expect("an executable file mapping")
 }
 
-/// End to end through the tick: a dynamically linked process in a cgroup
-/// scope maps an accepted getter manifest's object and owns no provider.
-/// The first pass asks for its loader, the next scan arms it, and the
-/// getter attaches under that loader context. A process that was running
-/// at capture start and never returned from its hooked getter is named
-/// at capture end (twin: a getter return clears it).
-#[test]
-fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
+/// One sleeping member of a scanned cgroup and a manifest that names only a
+/// getter in the member's executable: nothing is attached yet, and no loader
+/// view is marked.
+struct GetterOnly {
+    engine: Engine,
+    view: ProcessViewId,
+    pid: u32,
+    _sleeps: Vec<SystemScopeChildGuard>,
+    _scope: tempfile::TempDir,
+}
+
+fn getter_only_scene() -> GetterOnly {
     let sleeps = e06_spawn_sleeps(1);
     let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
+    let (mut engine, scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     let view = engine.view_table.views[0].id();
@@ -546,6 +550,24 @@ fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
     let _ = engine.publish.pinned.absorb(pins);
     engine.inputs.manifests = vec![manifest];
     engine.inputs.manifest_ordinals = vec![0];
+    GetterOnly {
+        engine,
+        view,
+        pid,
+        _sleeps: sleeps,
+        _scope: scope,
+    }
+}
+
+/// End to end through the tick: a dynamically linked process in a cgroup
+/// scope maps an accepted getter manifest's object and owns no provider.
+/// The first pass asks for its loader, the next scan arms it, and the
+/// getter attaches under that loader context. A process that was running
+/// at capture start and never returned from its hooked getter is named
+/// at capture end (twin: a getter return clears it).
+#[test]
+fn a_gated_dynamic_getter_view_attaches_under_its_armed_loader() {
+    let GetterOnly { mut engine, view, pid, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.startup_views.insert(view);
     assert!(engine.loader_arming_gated(view));
 

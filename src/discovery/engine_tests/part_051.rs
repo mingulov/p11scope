@@ -201,21 +201,7 @@ fn an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot() {
 /// deferred mark) files. Queue presence alone never retries.
 #[test]
 fn manifest_getter_attach_with_unmarked_queued_refresh_files_the_gap() {
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, pid, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
@@ -253,21 +239,7 @@ fn manifest_getter_attach_with_unmarked_queued_refresh_files_the_gap() {
 fn manifest_getter_attach_with_two_attached_contexts_still_files_the_gap() {
     use scopekit_elf::SymbolFact;
 
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, pid, _sleeps, _scope, .. } = getter_only_scene();
     for hook in [0x2100u64, 0x2200u64] {
         let spec = LoaderContextSpec {
             view,
@@ -318,21 +290,7 @@ fn manifest_getter_attach_with_two_attached_contexts_still_files_the_gap() {
 fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap() {
     use scopekit_elf::SymbolFact;
 
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, pid, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     let spec = LoaderContextSpec {
@@ -382,21 +340,7 @@ fn manifest_getter_attach_with_unattached_contexts_and_mark_still_files_the_gap(
 fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without_a_gap() {
     use scopekit_elf::SymbolFact;
 
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, pid, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.getter_loader_views.insert(view);
     assert!(!engine.loader_arming_gated(view));
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
@@ -476,21 +420,7 @@ fn manifest_getter_attach_with_deferred_rearm_mark_retries_then_attaches_without
 fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attaches() {
     use scopekit_elf::SymbolFact;
 
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.getter_loader_views.insert(view);
     let mut session = ScriptedSession::with_records([], 0);
     session.dynamic_attach_reports_added = true;
@@ -554,21 +484,7 @@ fn manifest_getter_no_context_row_withdraws_at_capture_end_once_the_view_attache
 /// filed getter row at capture end.
 #[test]
 fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attaches() {
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.getter_loader_views.insert(view);
     let mut session = ScriptedSession::default();
     let mut additions_allowed = true;
@@ -593,21 +509,7 @@ fn manifest_getter_no_context_row_stays_at_capture_end_when_the_view_never_attac
 fn manifest_getter_ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
     use scopekit_elf::SymbolFact;
 
-    let sleeps = e06_spawn_sleeps(1);
-    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
-    let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
-    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
-    refresh_inventory_once(&mut engine);
-    let view = engine.view_table.views[0].id();
-    let pid = engine.view_table.views[0].pid();
-    let (path, offset) = executable_file_mapping(pid);
-    let (manifest, pins) = manifest_and_pins_for(&path);
-    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
-    manifest.surfaces.clear();
-    assert!(crate::manifest_input::is_getter_only(&manifest));
-    let _ = engine.publish.pinned.absorb(pins);
-    engine.inputs.manifests = vec![manifest];
-    engine.inputs.manifest_ordinals = vec![0];
+    let GetterOnly { mut engine, view, _sleeps, _scope, .. } = getter_only_scene();
     engine.getter.getter_loader_views.insert(view);
     let mut contexts = Vec::new();
     for hook in [0x2100u64, 0x2200u64] {

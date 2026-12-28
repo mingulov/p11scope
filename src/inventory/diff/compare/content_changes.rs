@@ -111,34 +111,6 @@ pub(super) fn application_changes_for(
     if bg.departed_identities != ag.departed_identities {
         changes.insert("departed_use");
     }
-    if bg.edges.is_empty() || ag.edges.is_empty() {
-        // Fold-transition shape: at least one side holds the group
-        // only as folded rows, so live-edge facets have no rows on
-        // one side. Name the presence transition plus population
-        // differences instead of spraying per-facet codes.
-        if bg.edges.is_empty() != ag.edges.is_empty() {
-            changes.insert("content_presence");
-        }
-        let caller_equal = caller_population(bg, br) == caller_population(ag, ar);
-        let physical_equal = physical_population(bg, br) == physical_population(ag, ar);
-        let caller_facts_equal = full_caller_population(bg, br) == full_caller_population(ag, ar);
-        let module_facts_equal = full_module_population(bg, br) == full_module_population(ag, ar);
-        if !caller_equal {
-            changes.insert("caller_population");
-        }
-        if !physical_equal {
-            changes.insert("physical_records");
-        }
-        if !caller_facts_equal && caller_equal {
-            changes.insert("lifecycle");
-        }
-        if !module_facts_equal && physical_equal {
-            let bi: Vec<_> = bg.modules.iter().copied().collect();
-            let ai: Vec<_> = ag.modules.iter().copied().collect();
-            changes.extend(content_changes_for(&bi, &ai, br, ar));
-        }
-        return changes.into_iter().collect();
-    }
     let caller_equal = caller_population(bg, br) == caller_population(ag, ar);
     let physical_equal = physical_population(bg, br) == physical_population(ag, ar);
     let caller_facts_equal = full_caller_population(bg, br) == full_caller_population(ag, ar);
@@ -149,9 +121,18 @@ pub(super) fn application_changes_for(
     if !physical_equal {
         changes.insert("physical_records");
     }
-    let full_equal = sorted(bg.edges.iter().map(|&i| edge_fact(b, br, i)).collect())
-        == sorted(ag.edges.iter().map(|&i| edge_fact(a, ar, i)).collect());
-    if !full_equal {
+    // Fold-transition shape: at least one side holds the group only as
+    // folded rows, so live-edge facets have no rows on one side. Name the
+    // presence transition plus population differences instead of spraying
+    // per-facet codes.
+    let folded = bg.edges.is_empty() || ag.edges.is_empty();
+    if folded && bg.edges.is_empty() != ag.edges.is_empty() {
+        changes.insert("content_presence");
+    }
+    if !folded
+        && sorted(bg.edges.iter().map(|&i| edge_fact(b, br, i)).collect())
+            != sorted(ag.edges.iter().map(|&i| edge_fact(a, ar, i)).collect())
+    {
         for (facet, code) in [
             "paths",
             "admission",

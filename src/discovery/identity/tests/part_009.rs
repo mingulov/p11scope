@@ -151,6 +151,35 @@
         );
     }
 
+    /// The file is as it was, and yet the two readings found other bytes: one
+    /// of them met it half written.
+    #[test]
+    fn a_file_that_is_being_written_contradicts_what_was_read_before() {
+        use crate::discovery::identity::test_fixture::real_scan_pin;
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lib.so");
+        std::fs::write(&path, "library").unwrap();
+        let mut held = real_scan_pin(&path, None, 1, "half");
+        let seen = real_scan_pin(&path, None, 1, "whole");
+        let key = held.pinned().next().unwrap().key;
+        let relation = {
+            let one = |pins: &PinnedObjects| pins.by_id.values().next().unwrap().clone();
+            p11scope_providers::Relation::between(&one(&held), &one(&seen))
+        };
+        assert_eq!(relation, p11scope_providers::Relation::Changing);
+
+        let mut scanned = module(key);
+        scanned.path = path.to_str().unwrap().into();
+        scanned.tables.clear();
+        assert!(held.fresh_pins_contradict_module(&seen, &scanned));
+        assert!(!held.fresh_pins_contradict_module(&held, &scanned));
+        // The hooks leave, and the file is read again.
+        held.absorb(seen);
+        assert!(held.rewritten().contains_key(&key));
+        assert_eq!(held.pinned().count(), 0);
+    }
+
     #[test]
     fn contradiction_flags_a_disproved_dependency() {
         // The owning module still agrees; only the entry target's file

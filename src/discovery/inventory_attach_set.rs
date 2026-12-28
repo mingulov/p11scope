@@ -75,7 +75,9 @@ pub(crate) struct InventoryAttachSet {
     budget: InventoryBudget,
     endpoints: Vec<AttachEndpoint>,
     by_endpoint: BTreeMap<(AttachObjectId, u64), EndpointId>,
-    objects: Vec<RetainedObject>,
+    /// One that has ended is never extended again; it keeps its endpoints and
+    /// the modules they counted for.
+    objects: Vec<RetainedInventoryTarget>,
     /// The retained objects filed under each raw maps key: one, or two
     /// for a library and its changed copy.
     by_raw: BTreeMap<ObjectKey, Vec<AttachObjectId>>,
@@ -84,14 +86,14 @@ pub(crate) struct InventoryAttachSet {
     /// endpoint budget.
     aliases: usize,
     by_content: BTreeMap<PinnedContentKey, Vec<AttachObjectId>>,
-    /// Endpoints each admitted module was last admitted with, and which
-    /// (bounded: `memberships` entries in all, at most
-    /// `MEMBERSHIP_FACTOR` per endpoint of budget).
+    /// Endpoints each admitted module was last admitted with, and which.
     modules: BTreeMap<AttachModuleKey, ModuleRecord>,
+    /// Entries of `by_member` in all, at most `MEMBERSHIP_FACTOR` per endpoint
+    /// of budget.
     memberships: usize,
-    /// The reverse of the recorded memberships: the modules each endpoint
-    /// is admitted for. Exactly the recorded memberships, so bounded the
-    /// same way.
+    /// The modules each endpoint counts for: the reverse of `modules`, and for
+    /// the endpoints of a file that has ended the modules it had then. Their
+    /// calls can still wait for the program that made them.
     by_member: BTreeMap<EndpointId, BTreeSet<AttachModuleKey>>,
     /// Per-endpoint smallest admitting-module size, by endpoint ID: the
     /// drain-order key independent of the membership bound (`record_module`
@@ -181,9 +183,7 @@ impl InventoryAttachSet {
     /// The retained pin of one object: what the capture facade attaches
     /// through. The set keeps custody.
     pub(crate) fn target(&self, object: AttachObjectId) -> Option<&RetainedInventoryTarget> {
-        self.objects
-            .get(object.0 as usize)
-            .map(|object| &object.target)
+        self.objects.get(object.0 as usize)
     }
 
     /// Per-pass module refusals on the endpoint budget (`inventory_endpoints`

@@ -4,12 +4,6 @@
 
 use super::*;
 
-pub(super) struct RetainedObject {
-    pub(super) target: RetainedInventoryTarget,
-    /// Sticky: once set, this object is never extended again.
-    pub(super) changed: Option<String>,
-}
-
 /// Why one module's growth was not added. `recorded` when its gap was
 /// already pushed (a changed object records its own).
 pub(super) struct Refusal {
@@ -92,7 +86,7 @@ impl InventoryAttachSet {
             key: summary.key,
             path: summary.path.to_string(),
             branch,
-            retained: retained.map(|it| it.target.borrowed_file_and_digest().1.to_string()),
+            retained: retained.map(|it| it.borrowed_file_and_digest().1.to_string()),
             incoming: summary.sha256.to_string(),
             incoming_pre: summary.pre_copy_up,
         });
@@ -120,16 +114,14 @@ impl InventoryAttachSet {
             relation: set.relation(object, pins, id, prepared),
             found_by,
             hooks: match &set.objects[object.0 as usize] {
-                RetainedObject {
-                    changed: Some(_), ..
-                } => Hooks::Ended,
-                it if it.target.is_lost() => Hooks::Stopped,
+                it if it.has_ended() => Hooks::Ended,
+                it if it.is_lost() => Hooks::Stopped,
                 _ => Hooks::Count,
             },
         };
         let mut all = Vec::new();
         for object in self.by_raw.get(&key).cloned().unwrap_or_default() {
-            let has_the_key = self.objects[object.0 as usize].target.object_key() == key;
+            let has_the_key = self.objects[object.0 as usize].object_key() == key;
             let one = if has_the_key {
                 held(self, object, FoundBy::Number)
             } else {
@@ -165,7 +157,7 @@ impl InventoryAttachSet {
                 if !work(10) {
                     return false;
                 }
-                let target = &mut self.objects[object.0 as usize].target;
+                let target = &mut self.objects[object.0 as usize];
                 if !target.is_below_a_copy() && target.relation_to(pins, below.id) == Relation::Same
                 {
                     target.note_below_a_copy();
@@ -179,18 +171,15 @@ impl InventoryAttachSet {
     /// it became the same again. Its hooks stay with what
     /// they counted, and the report says so once.
     fn end_old_bytes(&mut self, object: AttachObjectId, gaps: &mut Vec<AttachGap>) {
-        let object = &mut self.objects[object.0 as usize];
-        if object.changed.is_some() {
+        let object = &self.objects[object.0 as usize];
+        if object.has_ended() {
             return;
         }
-        let reason = "the library file was changed while it was watched; its calls until then \
-                      stay with the old file, and its new content is a new file from then on";
-        object.changed = Some(reason.into());
-        object.target.end();
+        object.end();
         self.invalidate_count_memberships();
         gaps.push(AttachGap {
             subject: CHANGED_SUBJECT.into(),
-            reason: reason.into(),
+            reason: CHANGED_REASON.into(),
             budget: None,
         });
     }
@@ -208,7 +197,7 @@ impl InventoryAttachSet {
         if objects.is_empty() {
             self.by_raw.remove(key);
         }
-        if self.objects[object.0 as usize].target.object_key() != *key {
+        if self.objects[object.0 as usize].object_key() != *key {
             self.aliases = self.aliases.saturating_sub(1);
         }
     }
@@ -222,7 +211,7 @@ impl InventoryAttachSet {
         prepared: Option<&PreparedProviderFacts>,
     ) -> Relation {
         prepared.map_or_else(
-            || self.objects[object.0 as usize].target.relation_to(pins, id),
+            || self.objects[object.0 as usize].relation_to(pins, id),
             |facts| facts.relation(object, id),
         )
     }

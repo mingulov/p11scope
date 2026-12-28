@@ -150,7 +150,7 @@ impl InventoryAttachSet {
                     unknown: self
                         .objects
                         .get(endpoint.object.0 as usize)
-                        .is_none_or(|object| object.changed.is_some()),
+                        .is_none_or(|object| object.has_ended()),
                 });
                 cursor.header_seen = true;
                 continue;
@@ -254,8 +254,10 @@ impl InventoryAttachSet {
         let file = |id: &EndpointId| self.endpoints[id.0 as usize].object;
         let seen: BTreeSet<AttachObjectId> = members.iter().map(file).collect();
         let is_other_file = |id: &EndpointId| {
-            let raw = self.objects[file(id).0 as usize].target.object_key();
-            !seen.contains(&file(id))
+            let target = &self.objects[file(id).0 as usize];
+            let raw = target.object_key();
+            !target.has_ended()
+                && !seen.contains(&file(id))
                 && self.by_raw.get(&raw).is_some_and(|pair| {
                     pair.contains(&file(id)) && pair.iter().any(|object| seen.contains(object))
                 })
@@ -272,6 +274,11 @@ impl InventoryAttachSet {
     /// stays admitted with its count, but its membership is unrecorded.
     /// The drain hint still learns this admission's size, so an unrecorded
     /// small module keeps its SJF priority.
+    ///
+    /// The endpoints of a file that has ended leave the record, which says what
+    /// is hooked now, but stay the module's: old and new file are one module
+    /// when their number and bytes are the same, or when the file is only one
+    /// of several that the module's functions are in.
     pub(super) fn record_module(
         &mut self,
         key: &AttachModuleKey,
@@ -282,13 +289,18 @@ impl InventoryAttachSet {
             let hint = &mut self.drain_hint[member.0 as usize];
             *hint = (*hint).min(endpoints);
         }
-        let previous = self
-            .modules
-            .get(key)
-            .and_then(|record| record.members.as_ref())
-            .map_or(0, Vec::len);
+        let previous = self.modules.get(key).and_then(|it| it.members.as_ref());
+        let leaving: Vec<EndpointId> = previous
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                let object = self.endpoints[id.0 as usize].object;
+                !self.objects[object.0 as usize].has_ended()
+            })
+            .copied()
+            .collect();
         let bound = self.limit().saturating_mul(MEMBERSHIP_FACTOR);
-        let others = self.memberships - previous;
+        let others = self.memberships - leaving.len();
         let members = (others + members.len() <= bound).then_some(members);
         if self
             .modules
@@ -298,17 +310,11 @@ impl InventoryAttachSet {
             self.invalidate_count_memberships();
         }
         self.memberships = others + members.as_ref().map_or(0, Vec::len);
-        if let Some(previous) = self
-            .modules
-            .get(key)
-            .and_then(|record| record.members.as_ref())
-        {
-            for member in previous {
-                if let Some(modules) = self.by_member.get_mut(member) {
-                    modules.remove(key);
-                    if modules.is_empty() {
-                        self.by_member.remove(member);
-                    }
+        for member in &leaving {
+            if let Some(modules) = self.by_member.get_mut(member) {
+                modules.remove(key);
+                if modules.is_empty() {
+                    self.by_member.remove(member);
                 }
             }
         }

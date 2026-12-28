@@ -443,7 +443,7 @@ impl RetainedInventoryTarget {
     }
 
     fn latched(&self, answer: Result<FileAnswer, String>) -> Result<FileAnswer, String> {
-        if self.changed.get() || self.end.ended.load(Ordering::Relaxed) {
+        if self.changed.get() || self.has_ended() {
             return Ok(FileAnswer::Changed);
         }
         self.changed.set(answer == Ok(FileAnswer::Changed));
@@ -464,6 +464,11 @@ impl RetainedInventoryTarget {
     /// calls would be counted through the old hooks, too.
     pub(crate) fn end(&self) {
         self.end.ended.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether its hooks were given up for new ones, for good.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.end.ended.load(Ordering::Relaxed)
     }
 
     /// Whether the file is proven now: false also while it is read again.

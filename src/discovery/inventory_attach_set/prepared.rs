@@ -192,7 +192,7 @@ impl InventoryAttachSet {
                 if !work(10) {
                     return Err("cgroup provider identity comparison interrupted".into());
                 }
-                let retained = &self.objects[object.0 as usize].target;
+                let retained = &self.objects[object.0 as usize];
                 let relation = retained.relation_to(pins, input);
                 #[cfg(test)]
                 provider_read_test::comparison_returned();

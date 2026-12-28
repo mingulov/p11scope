@@ -46,6 +46,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup` with more than 32 programs counts the calls of a library
   that was changed in the container while one of them still used the file from
   before. Before, those of the changed copy were missing ("not attached").
+- `inventory` keeps the calls that a program made before a library file was
+  changed also when they still wait to be tied to that program, and only one of
+  several files of its provider was changed. Before, they were missing from the
+  row of the program ("named no admitted module").
 - `inventory` no longer keeps a row about a program and a library file that the
   program never had, and the row that a proof about a file in a container is
   missing goes once the proof is there.

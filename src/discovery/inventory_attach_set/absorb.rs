@@ -63,10 +63,10 @@ impl InventoryAttachSet {
         // whichever plan object resolved to it first.
         for resolution in resolved.values_mut() {
             if let Resolution::Known(object) = *resolution
-                && let Some(reason) = &self.objects[object.0 as usize].changed
+                && self.objects[object.0 as usize].has_ended()
             {
                 *resolution = Resolution::Blocked {
-                    reason: reason.clone(),
+                    reason: CHANGED_REASON.into(),
                     recorded: true,
                 };
             }
@@ -487,10 +487,7 @@ impl InventoryAttachSet {
                 .entry(target.content_key())
                 .or_default()
                 .push(id);
-            self.objects.push(RetainedObject {
-                target,
-                changed: None,
-            });
+            self.objects.push(target);
             resolved.insert(object, Resolution::Known(id));
             delta.objects.push(id);
         }
@@ -528,7 +525,7 @@ impl InventoryAttachSet {
                 id: EndpointId(self.endpoints.len() as u32),
                 object: retained,
                 file_offset,
-                abi: self.objects[retained.0 as usize].target.abi(),
+                abi: self.objects[retained.0 as usize].abi(),
                 info_kind,
             };
             self.by_endpoint

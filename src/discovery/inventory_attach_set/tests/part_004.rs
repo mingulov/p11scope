@@ -842,7 +842,17 @@ fn counted_after(between: Between, is_cgroup: bool) {
     let new = set.target(AttachObjectId(1)).unwrap().share();
     assert_eq!(new.check_unchanged(), Ok(true), "its calls count");
     assert_eq!(old.check_unchanged(), Ok(false), "and count once");
+    let module = set.modules.keys().next().unwrap().clone();
+    let hooks: Vec<_> = (0..6).map(EndpointId).collect();
     for _ in 0..2 {
+        // Calls that the old hooks counted can still wait for their program.
+        for hook in &hooks {
+            let theirs: Vec<_> = set.modules_with_member(*hook).collect();
+            assert_eq!(theirs, [&module], "{hook:?}");
+        }
+        let now = set.module_members(&module);
+        assert_eq!(now, Some(ModuleMembers::Known(&hooks[3..])));
+        assert_eq!(set.memberships, 6, "what is kept is limited");
         assert!(pass(&mut set).is_empty());
         assert_eq!(set.len(), 6, "a quiet pass adds nothing");
     }

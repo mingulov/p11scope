@@ -40,7 +40,7 @@
  * the usage edge counted; use before admission voids it for good).
  * The hot loop is ledgered per worker: digest modes
  * run repeated single-part C_DigestInit + C_Digest operations under
- * CKM_SHA_256, two ledgered calls per op, on a fixed 64-byte input;
+ * CKM_SHA256, two ledgered calls per op, on a fixed 64-byte input;
  * keyed modes create one session generic-secret key per worker after
  * GO (ledgered C_GenerateKey), run repeated single-part C_SignInit +
  * C_Sign operations under CKM_SHA256_HMAC, two ledgered calls per op,
@@ -90,42 +90,9 @@
 #include <time.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_SLOT_ID;
-typedef unsigned long CK_SESSION_HANDLE;
-typedef unsigned long CK_OBJECT_HANDLE;
-typedef unsigned long CK_FLAGS;
-typedef unsigned char CK_BYTE;
-/* Own block: CK_MECHANISM/CK_ATTRIBUTE below use parameter/value field names that the code reads by name. */
+#include "../pkcs11-calls.h"
 
-typedef struct {
-    unsigned long mechanism;
-    void *parameter;
-    unsigned long parameter_len;
-} CK_MECHANISM;
-
-typedef struct {
-    unsigned long type;
-    void *value;
-    unsigned long value_len;
-} CK_ATTRIBUTE;
-
-#define CKR_OK 0ul
-#define CK_TRUE 1
-#define CKF_SERIAL_SESSION 0x00000004ul
-#define CKF_RW_SESSION 0x00000002ul
-#define CKM_SHA_256 0x00000250ul
-#define CKM_SHA256_HMAC 0x00000251ul
-#define CKM_GENERIC_SECRET_KEY_GEN 0x00000350ul
-#define CKO_SECRET_KEY 0x00000004ul
-#define CKK_GENERIC_SECRET 0x00000010ul
-#define CKA_CLASS 0x00000000ul
-#define CKA_TOKEN 0x00000001ul
 #define CKA_PRIVATE 0x00000002ul
-#define CKA_KEY_TYPE 0x00000100ul
-#define CKA_SIGN 0x00000108ul
-#define CKA_VALUE_LEN 0x00000161ul
 #define KEY_BYTES 32
 #define SIGNATURE_BYTES 64
 
@@ -142,15 +109,6 @@ typedef struct {
 #define INPUT_BYTES 64
 #define DIGEST_BYTES 64
 
-typedef CK_RV (*fn_initialize)(void *);
-typedef CK_RV (*fn_finalize)(void *);
-typedef CK_RV (*fn_get_slot_list)(int, CK_SLOT_ID *, CK_ULONG *);
-typedef CK_RV (*fn_open_session)(CK_SLOT_ID, CK_FLAGS, void *, void *,
-                                 CK_SESSION_HANDLE *);
-typedef CK_RV (*fn_close_session)(CK_SESSION_HANDLE);
-typedef CK_RV (*fn_digest_init)(CK_SESSION_HANDLE, CK_MECHANISM *);
-typedef CK_RV (*fn_digest)(CK_SESSION_HANDLE, CK_BYTE *, CK_ULONG, CK_BYTE *,
-                           CK_ULONG *);
 typedef CK_RV (*fn_generate_key)(CK_SESSION_HANDLE, CK_MECHANISM *,
                                  CK_ATTRIBUTE *, CK_ULONG, CK_OBJECT_HANDLE *);
 typedef CK_RV (*fn_sign_init)(CK_SESSION_HANDLE, CK_MECHANISM *,
@@ -369,8 +327,8 @@ static int ledger_generate_key(struct worker_arg *arg, FILE *ledger,
     };
     CK_MECHANISM keygen;
     keygen.mechanism = CKM_GENERIC_SECRET_KEY_GEN;
-    keygen.parameter = NULL;
-    keygen.parameter_len = 0;
+    keygen.pParameter = NULL;
+    keygen.ulParameterLen = 0;
     uint64_t t0 = 0, t1 = 0;
     if (clock_ns(&t0) != 0) {
         return -1;
@@ -443,8 +401,8 @@ static int run_keyed_ops(struct worker_arg *arg, FILE *ledger,
         }
         CK_MECHANISM mechanism;
         mechanism.mechanism = CKM_SHA256_HMAC;
-        mechanism.parameter = NULL;
-        mechanism.parameter_len = 0;
+        mechanism.pParameter = NULL;
+        mechanism.ulParameterLen = 0;
         uint64_t t0 = 0, t1 = 0;
         if (clock_ns(&t0) != 0) {
             return -1;
@@ -552,9 +510,9 @@ static void *run_worker(void *raw) {
             break;
         }
         CK_MECHANISM mechanism;
-        mechanism.mechanism = CKM_SHA_256;
-        mechanism.parameter = NULL;
-        mechanism.parameter_len = 0;
+        mechanism.mechanism = CKM_SHA256;
+        mechanism.pParameter = NULL;
+        mechanism.ulParameterLen = 0;
         uint64_t t0 = 0, t1 = 0;
         if (clock_ns(&t0) != 0) {
             failed = 1;

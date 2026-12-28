@@ -34,18 +34,7 @@
 #include <time.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE;
-
-#define CKF_SERIAL_SESSION 4UL
-
-enum { I_Initialize = 0, I_Finalize = 1, I_GetSlotList = 4,
-       I_OpenSession = 12, I_CloseSession = 13, I_GenerateRandom = 64 };
-
-typedef CK_RV (*fn_gen)(void *);
-typedef CK_RV (*fn_slots)(unsigned char, CK_SLOT_ID *, CK_ULONG *);
-typedef CK_RV (*fn_open)(CK_SLOT_ID, CK_ULONG, void *, void *, CK_SESSION_HANDLE *);
-typedef CK_RV (*fn_close)(CK_SESSION_HANDLE);
-typedef CK_RV (*fn_rand)(CK_SESSION_HANDLE, unsigned char *, CK_ULONG);
+#include "../tests/fixtures/pkcs11-calls.h"
 
 static void **fns;
 

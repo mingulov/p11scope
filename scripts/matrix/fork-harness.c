@@ -16,27 +16,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE;
-typedef struct { CK_ULONG mechanism; void *pParameter; CK_ULONG ulParameterLen; } CK_MECHANISM;
-
-#define CKF_SERIAL_SESSION 4UL
-#define CKM_SHA256 0x250UL
+#include "../../tests/fixtures/pkcs11-calls.h"
 
 #define N_CHILDREN 4
 #define M_DIGESTS 5
-
-/* CK_FUNCTION_LIST indices (v2.40 order, see spike/discover.c) */
-enum { I_Initialize = 0, I_Finalize = 1, I_GetInfo = 2, I_GetSlotList = 4,
-       I_OpenSession = 12, I_CloseSession = 13, I_DigestInit = 37,
-       I_Digest = 38 };
-
-typedef CK_RV (*fn_gen)(void *);
-typedef CK_RV (*fn_slots)(unsigned char, CK_SLOT_ID *, CK_ULONG *);
-typedef CK_RV (*fn_open)(CK_SLOT_ID, CK_ULONG, void *, void *, CK_SESSION_HANDLE *);
-typedef CK_RV (*fn_close)(CK_SESSION_HANDLE);
-typedef CK_RV (*fn_diginit)(CK_SESSION_HANDLE, CK_MECHANISM *);
-typedef CK_RV (*fn_digest)(CK_SESSION_HANDLE, unsigned char *, CK_ULONG,
-                           unsigned char *, CK_ULONG *);
 
 static void **fns;
 

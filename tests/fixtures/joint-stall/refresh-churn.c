@@ -18,7 +18,7 @@
  *                    exec step fills them.
  *
  * Each round runs CALLS_PER_ROUND single-part C_DigestInit + C_Digest ops
- * under CKM_SHA_256 on a fixed 64-byte input, then either execve's itself
+ * under CKM_SHA256 on a fixed 64-byte input, then either execve's itself
  * (argv carries the remaining rounds and the absolute deadline) or
  * dlclose/dlopen's the provider, alternating starting with exec. The first
  * action after round one is exec (ImageRetired), after round two reload
@@ -53,23 +53,7 @@
 #include <time.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV;
-typedef unsigned long CK_ULONG;
-typedef unsigned long CK_SLOT_ID;
-typedef unsigned long CK_SESSION_HANDLE;
-typedef unsigned long CK_FLAGS;
-typedef unsigned char CK_BYTE;
-/* Own block: CK_MECHANISM below names its fields parameter/parameter_len and the code uses those names. */
-
-typedef struct {
-    unsigned long mechanism;
-    void *parameter;
-    unsigned long parameter_len;
-} CK_MECHANISM;
-
-#define CKR_OK 0ul
-#define CKF_SERIAL_SESSION 0x00000004ul
-#define CKM_SHA_256 0x00000250ul
+#include "../pkcs11-calls.h"
 
 #define MAX_ROUNDS 100000ul
 #define MAX_CALLS_PER_ROUND 100000ul
@@ -77,16 +61,6 @@ typedef struct {
 #define INPUT_BYTES 64
 #define DIGEST_BYTES 64
 #define NS_PER_S 1000000000ull
-
-typedef CK_RV (*fn_initialize)(void *);
-typedef CK_RV (*fn_finalize)(void *);
-typedef CK_RV (*fn_get_slot_list)(int, CK_SLOT_ID *, CK_ULONG *);
-typedef CK_RV (*fn_open_session)(CK_SLOT_ID, CK_FLAGS, void *, void *,
-                                 CK_SESSION_HANDLE *);
-typedef CK_RV (*fn_close_session)(CK_SESSION_HANDLE);
-typedef CK_RV (*fn_digest_init)(CK_SESSION_HANDLE, CK_MECHANISM *);
-typedef CK_RV (*fn_digest)(CK_SESSION_HANDLE, CK_BYTE *, CK_ULONG, CK_BYTE *,
-                           CK_ULONG *);
 
 struct provider {
     void *handle;
@@ -229,9 +203,9 @@ static void digest_op(struct provider *provider, CK_SESSION_HANDLE session,
                       unsigned long *ok)
 {
     CK_MECHANISM mechanism;
-    mechanism.mechanism = CKM_SHA_256;
-    mechanism.parameter = NULL;
-    mechanism.parameter_len = 0;
+    mechanism.mechanism = CKM_SHA256;
+    mechanism.pParameter = NULL;
+    mechanism.ulParameterLen = 0;
     CK_RV rv = provider->digest_init(session, &mechanism);
     *calls += 1;
     *ok += (rv == CKR_OK);

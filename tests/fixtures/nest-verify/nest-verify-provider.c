@@ -44,52 +44,8 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Minimal PKCS#11 ABI subset (cryptoki 2.x/3.x LP64). Table order is
- * the pinned catalog (crates/discover/tests/fixture/
- * legacy3x_provider.c): C_Initialize 0 ... C_VerifyInit 48, C_Verify
- * 49, C_VerifyFinal 51, C_VerifyRecoverInit 52, C_VerifyRecover 53.
- * Own block: the provider table spans all 68 entries with a generic tail, unlike the cut driver table.
- */
-typedef unsigned long CK_ULONG;
-typedef unsigned char CK_BYTE;
-typedef CK_BYTE CK_CHAR;
-typedef CK_ULONG CK_RV;
-typedef CK_ULONG CK_SLOT_ID;
-typedef CK_ULONG CK_SESSION_HANDLE;
-typedef CK_ULONG CK_OBJECT_HANDLE;
-typedef CK_ULONG CK_MECHANISM_TYPE;
-typedef CK_ULONG CK_USER_TYPE;
-typedef unsigned char CK_BBOOL;
-typedef void *CK_VOID_PTR;
-typedef CK_CHAR *CK_CHAR_PTR;
-typedef CK_BYTE *CK_BYTE_PTR;
-typedef CK_ULONG *CK_ULONG_PTR;
-typedef struct CK_VERSION {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
-typedef struct CK_MECHANISM {
-    CK_MECHANISM_TYPE mechanism;
-    CK_VOID_PTR pParameter;
-    CK_ULONG ulParameterLen;
-} CK_MECHANISM;
-typedef struct CK_ATTRIBUTE {
-    CK_ULONG type;
-    CK_VOID_PTR pValue;
-    CK_ULONG ulValueLen;
-} CK_ATTRIBUTE;
-typedef struct CK_FUNCTION_LIST CK_FUNCTION_LIST;
-typedef CK_FUNCTION_LIST **CK_FUNCTION_LIST_PTR_PTR;
-typedef CK_RV (*CK_C_GetFunctionList)(CK_FUNCTION_LIST_PTR_PTR);
-typedef CK_RV (*CK_GENERIC)(void);
-typedef CK_ULONG CK_FLAGS;
-typedef struct CK_INTERFACE {
-    CK_CHAR *pInterfaceName;
-    CK_VOID_PTR pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
+#include "../pkcs11-calls.h"
 
-#define CKR_OK 0UL
 #define CKR_SLOT_ID_INVALID 0x00000003UL
 #define CKR_SESSION_HANDLE_INVALID 0x000000B3UL
 #define CKR_ARGUMENTS_BAD 0x00000007UL
@@ -97,90 +53,10 @@ typedef struct CK_INTERFACE {
 #define CKR_OPERATION_NOT_INITIALIZED 0x00000091UL
 #define CKR_FUNCTION_NOT_SUPPORTED 0x00000054UL
 
-#define CK_TRUE 1
 #define SLOT_ID 1UL
 #define SESSION_HANDLE 1UL
 #define KEY_HANDLE 0x100UL
 #define RECOVERED_LEN 32UL
-
-struct CK_FUNCTION_LIST {
-    CK_VERSION version;
-    CK_RV (*C_Initialize)(CK_VOID_PTR);
-    CK_RV (*C_Finalize)(CK_VOID_PTR);
-    CK_RV (*C_GetInfo)(void *);
-    CK_RV (*C_GetFunctionList)(CK_FUNCTION_LIST_PTR_PTR);
-    CK_RV (*C_GetSlotList)(CK_BBOOL, CK_SLOT_ID *, CK_ULONG_PTR);
-    CK_RV (*C_GetSlotInfo)(CK_SLOT_ID, void *);
-    CK_RV (*C_GetTokenInfo)(CK_SLOT_ID, void *);
-    CK_RV (*C_GetMechanismList)(CK_SLOT_ID, CK_MECHANISM_TYPE *,
-                                CK_ULONG_PTR);
-    CK_RV (*C_GetMechanismInfo)(CK_SLOT_ID, CK_MECHANISM_TYPE, void *);
-    CK_GENERIC t09_init_token;
-    CK_GENERIC t10_init_pin;
-    CK_GENERIC t11_set_pin;
-    CK_RV (*C_OpenSession)(CK_SLOT_ID, CK_ULONG, CK_VOID_PTR, CK_VOID_PTR,
-                           void *);
-    CK_RV (*C_CloseSession)(CK_SESSION_HANDLE);
-    CK_GENERIC t14_close_all_sessions;
-    CK_GENERIC t15_get_session_info;
-    CK_GENERIC t16_get_operation_state;
-    CK_GENERIC t17_set_operation_state;
-    CK_RV (*C_Login)(CK_SESSION_HANDLE, CK_USER_TYPE, CK_CHAR_PTR, CK_ULONG);
-    CK_RV (*C_Logout)(CK_SESSION_HANDLE);
-    CK_GENERIC t20_create_object;
-    CK_GENERIC t21_copy_object;
-    CK_GENERIC t22_destroy_object;
-    CK_GENERIC t23_get_object_size;
-    CK_GENERIC t24_get_attribute_value;
-    CK_GENERIC t25_set_attribute_value;
-    CK_RV (*C_FindObjectsInit)(CK_SESSION_HANDLE, CK_ATTRIBUTE *, CK_ULONG);
-    CK_RV (*C_FindObjects)(CK_SESSION_HANDLE, CK_OBJECT_HANDLE *, CK_ULONG,
-                           CK_ULONG_PTR);
-    CK_RV (*C_FindObjectsFinal)(CK_SESSION_HANDLE);
-    CK_GENERIC t29_encrypt_init;
-    CK_GENERIC t30_encrypt;
-    CK_GENERIC t31_encrypt_update;
-    CK_GENERIC t32_encrypt_final;
-    CK_GENERIC t33_decrypt_init;
-    CK_GENERIC t34_decrypt;
-    CK_GENERIC t35_decrypt_update;
-    CK_GENERIC t36_decrypt_final;
-    CK_GENERIC t37_digest_init;
-    CK_GENERIC t38_digest;
-    CK_GENERIC t39_digest_update;
-    CK_GENERIC t40_digest_key;
-    CK_GENERIC t41_digest_final;
-    CK_GENERIC t42_sign_init;
-    CK_GENERIC t43_sign;
-    CK_GENERIC t44_sign_update;
-    CK_GENERIC t45_sign_final;
-    CK_GENERIC t46_sign_recover_init;
-    CK_GENERIC t47_sign_recover;
-    CK_RV (*C_VerifyInit)(CK_SESSION_HANDLE, CK_MECHANISM *,
-                          CK_OBJECT_HANDLE);
-    CK_RV (*C_Verify)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
-                      CK_ULONG);
-    CK_RV (*C_VerifyUpdate)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG);
-    CK_RV (*C_VerifyFinal)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG);
-    CK_RV (*C_VerifyRecoverInit)(CK_SESSION_HANDLE, CK_MECHANISM *,
-                                 CK_OBJECT_HANDLE);
-    CK_RV (*C_VerifyRecover)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG,
-                             CK_BYTE_PTR, CK_ULONG_PTR);
-    CK_GENERIC t54_digest_encrypt_update;
-    CK_GENERIC t55_decrypt_digest_update;
-    CK_GENERIC t56_sign_encrypt_update;
-    CK_GENERIC t57_decrypt_verify_update;
-    CK_GENERIC t58_generate_key;
-    CK_GENERIC t59_generate_key_pair;
-    CK_GENERIC t60_wrap_key;
-    CK_GENERIC t61_unwrap_key;
-    CK_GENERIC t62_derive_key;
-    CK_GENERIC t63_seed_random;
-    CK_GENERIC t64_generate_random;
-    CK_GENERIC t65_get_function_status;
-    CK_GENERIC t66_cancel_function;
-    CK_RV (*C_WaitForSlotEvent)(CK_ULONG, CK_SLOT_ID *, CK_VOID_PTR);
-};
 
 /* Single-flight fixture state. */
 static int g_find_open = 0;
@@ -546,15 +422,15 @@ static CK_FUNCTION_LIST g_function_list = {
     .C_FindObjectsInit = C_FindObjectsInit,
     .C_FindObjects = C_FindObjects,
     .C_FindObjectsFinal = C_FindObjectsFinal,
-    .t37_digest_init = C_DigestInit,
-    .t38_digest = C_Digest,
+    .C_DigestInit = C_DigestInit,
+    .C_Digest = C_Digest,
     .C_VerifyInit = C_VerifyInit,
     .C_Verify = C_Verify,
     .C_VerifyUpdate = C_VerifyUpdate,
     .C_VerifyFinal = C_VerifyFinal,
     .C_VerifyRecoverInit = C_VerifyRecoverInit,
     .C_VerifyRecover = C_VerifyRecover,
-    .t64_generate_random = C_GenerateRandom,
+    .C_GenerateRandom = C_GenerateRandom,
     .C_WaitForSlotEvent = C_WaitForSlotEvent,
 };
 
@@ -579,7 +455,7 @@ typedef struct CK_FUNCTION_LIST_3_2 {
 } CK_FUNCTION_LIST_3_2;
 
 static CK_FUNCTION_LIST_3_2 g_function_list_3_2;
-static CK_CHAR g_interface_name[] = "PKCS 11";
+static char g_interface_name[] = "PKCS 11";
 static CK_INTERFACE g_interface;
 
 CK_RV C_GetInterfaceList(CK_INTERFACE *list, CK_ULONG_PTR count);

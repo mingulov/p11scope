@@ -31,47 +31,8 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Minimal PKCS#11 ABI subset (cryptoki 2.x/3.x LP64). Only the table
- * prefix through C_VerifyRecover is typed; ordinals match the pinned
- * catalog (see nest-verify-provider.c). Own block: the driver table is cut after C_VerifyRecover. */
-typedef unsigned long CK_ULONG;
-typedef unsigned char CK_BYTE;
-typedef CK_BYTE CK_CHAR;
-typedef CK_ULONG CK_RV;
-typedef CK_ULONG CK_SLOT_ID;
-typedef CK_ULONG CK_SESSION_HANDLE;
-typedef CK_ULONG CK_OBJECT_HANDLE;
-typedef CK_ULONG CK_MECHANISM_TYPE;
-typedef CK_ULONG CK_USER_TYPE;
-typedef unsigned char CK_BBOOL;
-typedef void *CK_VOID_PTR;
-typedef CK_CHAR *CK_CHAR_PTR;
-typedef CK_BYTE *CK_BYTE_PTR;
-typedef CK_ULONG *CK_ULONG_PTR;
-typedef struct CK_VERSION {
-    CK_BYTE major;
-    CK_BYTE minor;
-} CK_VERSION;
-typedef struct CK_MECHANISM {
-    CK_MECHANISM_TYPE mechanism;
-    CK_VOID_PTR pParameter;
-    CK_ULONG ulParameterLen;
-} CK_MECHANISM;
-typedef struct CK_ATTRIBUTE {
-    CK_ULONG type;
-    CK_VOID_PTR pValue;
-    CK_ULONG ulValueLen;
-} CK_ATTRIBUTE;
-typedef struct CK_FUNCTION_LIST CK_FUNCTION_LIST;
-typedef CK_FUNCTION_LIST **CK_FUNCTION_LIST_PTR_PTR;
-typedef CK_RV (*CK_C_GetFunctionList)(CK_FUNCTION_LIST_PTR_PTR);
-typedef CK_RV (*CK_GENERIC)(void);
-typedef CK_ULONG CK_FLAGS;
-typedef struct CK_INTERFACE {
-    CK_CHAR *pInterfaceName;
-    CK_VOID_PTR pFunctionList;
-    CK_FLAGS flags;
-} CK_INTERFACE;
+#include "../pkcs11-calls.h"
+
 typedef CK_RV (*CK_C_GetInterface)(CK_CHAR *, CK_VERSION *, CK_INTERFACE **,
                                    CK_FLAGS);
 /* The 3.2 table as an ordinal-indexed pointer array (pinned catalog:
@@ -89,82 +50,8 @@ typedef CK_RV (*VerifySignatureUpdateFn)(CK_SESSION_HANDLE, CK_BYTE_PTR,
                                          CK_ULONG);
 typedef CK_RV (*VerifySignatureFinalFn)(CK_SESSION_HANDLE);
 
-#define CKR_OK 0UL
-#define CKU_USER 1UL
-#define CKF_RW_SESSION 0x00000002UL
-#define CKF_SERIAL_SESSION 0x00000004UL
-#define CKO_PRIVATE_KEY 0x00000003UL
-#define CKA_CLASS 0x00000000UL
-#define CKA_ID 0x00000102UL
-#define CKM_SHA256_RSA_PKCS 0x00000040UL
-
 #define SIG_LEN 256UL
 #define EXPECTED_RECOVERED_LEN 32UL
-
-struct CK_FUNCTION_LIST {
-    CK_VERSION version;
-    CK_RV (*C_Initialize)(CK_VOID_PTR);
-    CK_RV (*C_Finalize)(CK_VOID_PTR);
-    CK_RV (*C_GetInfo)(void *);
-    CK_RV (*C_GetFunctionList)(CK_FUNCTION_LIST_PTR_PTR);
-    CK_RV (*C_GetSlotList)(CK_BBOOL, CK_SLOT_ID *, CK_ULONG_PTR);
-    CK_RV (*C_GetSlotInfo)(CK_SLOT_ID, void *);
-    CK_RV (*C_GetTokenInfo)(CK_SLOT_ID, void *);
-    CK_RV (*C_GetMechanismList)(CK_SLOT_ID, CK_MECHANISM_TYPE *,
-                                CK_ULONG_PTR);
-    CK_RV (*C_GetMechanismInfo)(CK_SLOT_ID, CK_MECHANISM_TYPE, void *);
-    CK_GENERIC t09_init_token;
-    CK_GENERIC t10_init_pin;
-    CK_GENERIC t11_set_pin;
-    CK_RV (*C_OpenSession)(CK_SLOT_ID, CK_ULONG, CK_VOID_PTR, CK_VOID_PTR,
-                           void *);
-    CK_RV (*C_CloseSession)(CK_SESSION_HANDLE);
-    CK_GENERIC t14_close_all_sessions;
-    CK_GENERIC t15_get_session_info;
-    CK_GENERIC t16_get_operation_state;
-    CK_GENERIC t17_set_operation_state;
-    CK_RV (*C_Login)(CK_SESSION_HANDLE, CK_USER_TYPE, CK_CHAR_PTR, CK_ULONG);
-    CK_RV (*C_Logout)(CK_SESSION_HANDLE);
-    CK_GENERIC t20_create_object;
-    CK_GENERIC t21_copy_object;
-    CK_GENERIC t22_destroy_object;
-    CK_GENERIC t23_get_object_size;
-    CK_GENERIC t24_get_attribute_value;
-    CK_GENERIC t25_set_attribute_value;
-    CK_RV (*C_FindObjectsInit)(CK_SESSION_HANDLE, CK_ATTRIBUTE *, CK_ULONG);
-    CK_RV (*C_FindObjects)(CK_SESSION_HANDLE, CK_OBJECT_HANDLE *, CK_ULONG,
-                           CK_ULONG_PTR);
-    CK_RV (*C_FindObjectsFinal)(CK_SESSION_HANDLE);
-    CK_GENERIC t29_encrypt_init;
-    CK_GENERIC t30_encrypt;
-    CK_GENERIC t31_encrypt_update;
-    CK_GENERIC t32_encrypt_final;
-    CK_GENERIC t33_decrypt_init;
-    CK_GENERIC t34_decrypt;
-    CK_GENERIC t35_decrypt_update;
-    CK_GENERIC t36_decrypt_final;
-    CK_GENERIC t37_digest_init;
-    CK_GENERIC t38_digest;
-    CK_GENERIC t39_digest_update;
-    CK_GENERIC t40_digest_key;
-    CK_GENERIC t41_digest_final;
-    CK_GENERIC t42_sign_init;
-    CK_GENERIC t43_sign;
-    CK_GENERIC t44_sign_update;
-    CK_GENERIC t45_sign_final;
-    CK_GENERIC t46_sign_recover_init;
-    CK_GENERIC t47_sign_recover;
-    CK_RV (*C_VerifyInit)(CK_SESSION_HANDLE, CK_MECHANISM *,
-                          CK_OBJECT_HANDLE);
-    CK_RV (*C_Verify)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
-                      CK_ULONG);
-    CK_GENERIC t50_verify_update;
-    CK_GENERIC t51_verify_final;
-    CK_RV (*C_VerifyRecoverInit)(CK_SESSION_HANDLE, CK_MECHANISM *,
-                                 CK_OBJECT_HANDLE);
-    CK_RV (*C_VerifyRecover)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG,
-                             CK_BYTE_PTR, CK_ULONG_PTR);
-};
 
 static unsigned long parse_bounded(const char *text, unsigned long max,
                                    const char *what) {

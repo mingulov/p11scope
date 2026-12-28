@@ -19,37 +19,10 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef unsigned long CK_RV, CK_ULONG, CK_SLOT_ID, CK_SESSION_HANDLE;
-typedef unsigned long CK_OBJECT_HANDLE, CK_MECHANISM_TYPE, CK_USER_TYPE;
-typedef unsigned char CK_BYTE;
-typedef CK_BYTE CK_BBOOL;
+#include "../../tests/fixtures/pkcs11-calls.h"
 
-typedef struct { CK_MECHANISM_TYPE mechanism; void *parameter; CK_ULONG parameter_len; } CK_MECHANISM;
-typedef struct { CK_ULONG type; void *value; CK_ULONG value_len; } CK_ATTRIBUTE;
-
-#define CKF_SERIAL_SESSION 4UL
-#define CKF_RW_SESSION 2UL
-#define CKU_USER 1UL
-#define CKM_SHA_256_HMAC 0x251UL
-#define CKA_CLASS 0UL
-#define CKA_TOKEN 1UL
-#define CKA_KEY_TYPE 0x100UL
-#define CKA_SIGN 0x108UL
 #define CKA_VALUE 0x11UL
-#define CKA_VALUE_LEN 0x161UL
-#define CKO_SECRET_KEY 4UL
-#define CKK_GENERIC_SECRET 0x10UL
 
-enum {
-    I_Initialize = 0, I_Finalize = 1, I_GetSlotList = 4,
-    I_OpenSession = 12, I_CloseSession = 13, I_Login = 18,
-    I_CreateObject = 20, I_SignInit = 42, I_Sign = 43
-};
-
-typedef CK_RV (*fn_gen)(void *);
-typedef CK_RV (*fn_slots)(unsigned char, CK_SLOT_ID *, CK_ULONG *);
-typedef CK_RV (*fn_open)(CK_SLOT_ID, CK_ULONG, void *, void *, CK_SESSION_HANDLE *);
-typedef CK_RV (*fn_close)(CK_SESSION_HANDLE);
 typedef CK_RV (*fn_login)(CK_SESSION_HANDLE, CK_USER_TYPE, unsigned char *, CK_ULONG);
 typedef CK_RV (*fn_create)(CK_SESSION_HANDLE, CK_ATTRIBUTE *, CK_ULONG, CK_OBJECT_HANDLE *);
 typedef CK_RV (*fn_signinit)(CK_SESSION_HANDLE, CK_MECHANISM *, CK_OBJECT_HANDLE);
@@ -78,9 +51,9 @@ static void sign_burst(CK_SESSION_HANDLE sess, CK_OBJECT_HANDLE key, long n)
     static unsigned char data[64];
     static unsigned char sig[64];
     CK_MECHANISM mech;
-    mech.mechanism = CKM_SHA_256_HMAC;
-    mech.parameter = NULL;
-    mech.parameter_len = 0;
+    mech.mechanism = CKM_SHA256_HMAC;
+    mech.pParameter = NULL;
+    mech.ulParameterLen = 0;
     memset(data, 0xA5, sizeof data);
     for (long i = 0; i < n; i++) {
         CK_ULONG siglen = sizeof sig;
@@ -142,11 +115,11 @@ int main(int argc, char **argv)
     static unsigned char keybytes[32];
     memset(keybytes, 0x3C, sizeof keybytes);
     CK_ATTRIBUTE tmpl[5];
-    tmpl[0].type = CKA_CLASS; tmpl[0].value = &klass; tmpl[0].value_len = sizeof klass;
-    tmpl[1].type = CKA_KEY_TYPE; tmpl[1].value = &ktype; tmpl[1].value_len = sizeof ktype;
-    tmpl[2].type = CKA_TOKEN; tmpl[2].value = &no; tmpl[2].value_len = sizeof no;
-    tmpl[3].type = CKA_SIGN; tmpl[3].value = &yes; tmpl[3].value_len = sizeof yes;
-    tmpl[4].type = CKA_VALUE; tmpl[4].value = keybytes; tmpl[4].value_len = sizeof keybytes;
+    tmpl[0].type = CKA_CLASS; tmpl[0].pValue = &klass; tmpl[0].ulValueLen = sizeof klass;
+    tmpl[1].type = CKA_KEY_TYPE; tmpl[1].pValue = &ktype; tmpl[1].ulValueLen = sizeof ktype;
+    tmpl[2].type = CKA_TOKEN; tmpl[2].pValue = &no; tmpl[2].ulValueLen = sizeof no;
+    tmpl[3].type = CKA_SIGN; tmpl[3].pValue = &yes; tmpl[3].ulValueLen = sizeof yes;
+    tmpl[4].type = CKA_VALUE; tmpl[4].pValue = keybytes; tmpl[4].ulValueLen = sizeof keybytes;
     CK_OBJECT_HANDLE key = 0;
     CHECK("C_CreateObject",
           ((fn_create)fns[I_CreateObject])(sess, tmpl, 5, &key));

@@ -688,8 +688,12 @@ one_file_cell() {
   local -A observers=()
   rm -f -- "$cell".*.gate "$cell".*.wl "$cell.wl"
   # With one hook for many functions an older kernel faults in this very scene.
-  backend=$(python3 -I "$ORACLE" one-file-backend) || backend=singles
-  [ "$backend" = auto ] || note='; run with --attach-backend singles: with the default this kernel faults when the hooks leave a changed file'
+  backend=$(python3 -I "$ORACLE" one-file-backend) || backend=unknown
+  case "$backend" in
+    auto) ;;
+    singles) note='; run with --attach-backend singles: with the default this kernel faults when the hooks leave a changed file' ;;
+    *) backend=singles note="; run with --attach-backend singles: this kernel's type data could not be read, so nobody knows whether it faults with the default when the hooks leave a changed file" ;;
+  esac
   provider_on_overlay "$OUT/$cell.d" || { result "$cell" 0 'overlay setup failed' failed; return 1; }
   mkdir "$CG" || { result "$cell" 0 "cgroup mkdir failed $CG" failed; return 1; }
   CGROUPS+=("$CG")
@@ -727,12 +731,12 @@ one_file_cell() {
     if [ -n "${CHILDREN[$pid]:-}" ]; then terminate "$pid"; fi
   done
   rmdir "$CG" 2>/dev/null || true
-  [ "$rc" = 0 ] && [ "$exits" = '0 0 ' ] || { result "$cell" 0 "scene failed rc=$rc observers=${exits:-none}" failed; return 1; }
+  [ "$rc" = 0 ] && [ "$exits" = '0 0 ' ] || { result "$cell" 0 "scene failed rc=$rc observers=${exits:-none}$note" failed; return 1; }
   for kind in profile inventory; do
     publish_output "$cell.$kind.json" || { result "$cell" 0 'output copy failed' failed; return 1; }
   done
   detail=$(python3 -I "$ORACLE" one-file "$1" "$cell.profile.json" "$cell.inventory.json" "$cell.old.wl" "$cell.new.wl" 2>&1) \
-    || { result "$cell" 0 "$detail" failed; return 1; }
+    || { result "$cell" 0 "$detail$note" failed; return 1; }
   result "$cell" 1 "$detail$note"
 }
 # P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr

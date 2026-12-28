@@ -1906,7 +1906,7 @@ def keeps_hooked_file(btf):
     """Whether this kernel (its BTF) remembers the file of a multi-uprobe hook.
     Up to Linux 6.11, and in RHEL 9, it looks the path up again when the hook
     leaves. After a container's change that is another file, and the kernel
-    faults. False also when the BTF does not say."""
+    faults."""
     magic, _, _, header, type_off, type_len, str_off, str_len = struct.unpack_from("=HBBIIIII", btf)
     require(magic == 0xEB9F, "not BTF of this machine")
     strings = btf[header + str_off:header + str_off + str_len]
@@ -1947,7 +1947,7 @@ def one_file_judge(scene, profile, inventory, old, new, release):
             got[name] += row["calls"]
     require(got == want, f"profile: want {want}, got {got}")
     pids = {row["id"]: row["pid"] for row in inventory["callers"]}
-    seen = {}
+    seen, note = {}, ""
     for edge in inventory["edges"]:
         pid = pids[edge["caller"]]
         seen[pid] = seen.get(pid, 0) + ((edge.get("entries") or {}).get("count") or 0)
@@ -1958,19 +1958,24 @@ def one_file_judge(scene, profile, inventory, old, new, release):
         # A program that starts while it is watched sets its session up as well.
         extra = 0 if name == "old" else 6
         if name == "old" and tuple(map(int, re.findall(r"\d+", release)[:2])) < (6, 8):
-            count += sum(int(left) for gap in inventory["gaps"] for left in
-                         re.findall(r"; up to (\d+) calls made after that", gap["reason"]))
+            left_out = sum(int(left) for gap in inventory["gaps"] for left in
+                           re.findall(r"; up to (\d+) calls made after that", gap["reason"]))
+            if left_out:
+                note = (f"; {count} for the program with the file from before: up to Linux 6.7 inventory cannot "
+                        f"read that file after the change, and its report names the {left_out} calls it left out")
+            count += left_out
         require(loop <= count <= loop + extra, f"inventory, {name}: want {loop}, got {count}")
-    return f"{want['C_Digest']} C_Digest calls in profile; inventory {sorted(seen.values())}"
+    return f"{want['C_Digest']} C_Digest calls in profile; inventory {sorted(seen.values())}{note}"
 
 
 def main(argv=None):
     if argv is None and sys.argv[1:] == ["one-file-backend"]:
         try:
             keeps = keeps_hooked_file(Path("/sys/kernel/btf/vmlinux").read_bytes())
-        except (EvidenceError, OSError, ValueError, struct.error) as error:
+        except (EvidenceError, OSError, ValueError, IndexError, struct.error) as error:
             print(f"one-file-backend: {error}", file=sys.stderr)
-            keeps = False
+            print("unknown")
+            return 0
         print("auto" if keeps else "singles")
         return 0
     if argv is None and sys.argv[1:2] == ["one-file"]:

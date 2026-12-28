@@ -5357,7 +5357,10 @@ class OneFileJudge(unittest.TestCase):
         self.assertFalse(keeps(kernel("link", "offset", "uprobe_multi")))
 
     def test_calls_left_out_are_named_and_only_before_linux_6_8(self):
-        self.judge("stays", old=0, left=120, release="6.6.157")
+        shown = self.judge("stays", old=0, left=120, release="6.6.157")
+        self.assertIn("up to Linux 6.7", shown)
+        self.assertIn("names the 120 calls it left out", shown)
+        self.assertNotIn("left out", self.judge("stays"))
         for wrong in ({"left": 119, "release": "6.6.157"}, {"left": 120, "release": "6.8.0-142"}):
             with self.assertRaises(_ORACLE_MOD["EvidenceError"], msg=wrong):
                 self.judge("stays", old=0, **wrong)

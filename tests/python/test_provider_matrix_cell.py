@@ -676,6 +676,29 @@ class DefaultRowTests(unittest.TestCase):
             self.assertEqual(list(wanted), _COMPARE.missing_probe_functions(
                 "nss-softokn", idle, str(module)))
 
+    def test_a_real_call_without_a_name_is_no_false_call(self):
+        # Haskoki 0.9.0.0, full suite: C_GetInfo of the 2.40 table returned an
+        # error once; the default leg counts it without a name.
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            owner = module_identity(module)
+            good = function_row(["C_Initialize"], owner, 10,
+                                {"0x0000000000000000": 10})
+            real = function_row(["unknown"], owner, 1,
+                                {"0x0000000000000007": 1})
+            real["target"] = {"file_offset": 0x5f9f89}
+            place = {"status": "resolved", "object": 0, "file_offset": 0x5f9f89}
+            for sha256, passed in ((owner["sha256"], True), ("0" * 64, False)):
+                manifest = {"objects": [{"id": 0, "identity": {"sha256": sha256}}],
+                            "surfaces": [{"functions": [{"name": "C_GetInfo",
+                                                         "resolution": place}]}]}
+                row = _COMPARE.judge_default_row(
+                    "kryoptic", "yes", "full", observed_doc([good, real]),
+                    str(module), self.ORACLE,
+                    places=_COMPARE.manifest_places(manifest, str(module)))[0]
+                self.assertEqual(passed, row["pass"], row)
+            self.assertEqual(frozenset(), _COMPARE.manifest_places(None, str(module)))
+
     def test_calls_that_did_not_happen_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
             module = make_module(tmp)

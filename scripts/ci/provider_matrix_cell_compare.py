@@ -274,11 +274,27 @@ UNNAMED = "unknown"
 OK_RV = "0x0000000000000000"
 
 
-def unnamed_error_calls(observed, module_path):
+def manifest_places(manifest, module_path):
+    """File offsets of the provider's functions, as the manifest names them."""
+    sha256, _, _ = file_identity(module_path)
+    try:
+        ours = {item["id"] for item in manifest["objects"]
+                if item["identity"].get("sha256") == sha256}
+        found = [function["resolution"] for surface in manifest["surfaces"]
+                 for function in surface["functions"]]
+    except (KeyError, TypeError, AttributeError):
+        return frozenset()
+    return frozenset(place["file_offset"] for place in found
+                     if place.get("status") == "resolved" and place.get("object") in ours)
+
+
+def unnamed_error_calls(observed, module_path, places=frozenset()):
     """Calls on the provider's unnamed rows that never returned OK.
 
     A probe on a function that is not a PKCS#11 entry point reads its
     return value as a failing CK_RV, so such rows are not observations.
+    `places` are the offsets of real functions: a call there did happen,
+    also when the default leg has no name for it.
     """
     sha256, dev, ino = file_identity(module_path)
     total = 0
@@ -286,6 +302,8 @@ def unnamed_error_calls(observed, module_path):
         if function_owner_matches(function, sha256, dev, ino) is None:
             continue
         if any(str(name) != UNNAMED for name in function.get("names", [])):
+            continue
+        if (function.get("target") or {}).get("file_offset") in places:
             continue
         if (function.get("rv_counts") or {}).get(OK_RV, 0) == 0:
             total += _BASE.require_exact_count(
@@ -434,7 +452,8 @@ def missing_probe_functions(provider, observed, module_path):
 
 
 def judge_default_row(provider, suite, mode, observed, module_path,
-                      oracle=None, manifest_capture=None):
+                      oracle=None, manifest_capture=None,
+                      places=frozenset()):
     """(row, recall-or-None) for the default leg's coverage row.
 
     Calls that happened must be shown: at least one named call on a
@@ -464,7 +483,7 @@ def judge_default_row(provider, suite, mode, observed, module_path,
         elif recall < floor:
             problems.append(f"call recall {recall:.4f} below the floor "
                             f"{floor:.2f}")
-    false_calls = unnamed_error_calls(observed, module_path)
+    false_calls = unnamed_error_calls(observed, module_path, places)
     if false_calls:
         problems.append(f"unnamed functions with only error results "
                         f"({false_calls} calls)")
@@ -708,9 +727,15 @@ def main(argv):
                 run_ok = False
                 run_detail = (f"probe functions not observed: "
                               f"{', '.join(missing)}; {run_detail}")
+        try:
+            manifest = load_json(args.manifest, "manifest") \
+                if args.discover_rc == 0 else None
+        except SystemExit:
+            manifest = None
         cov_row, cov_recall = judge_default_row(
             provider, args.suite, args.mode, observed_b, args.module,
-            oracle_b, capture_c)
+            oracle_b, capture_c,
+            manifest_places(manifest, args.module))
         cov_status = "PASS" if cov_row["pass"] else "FAIL"
         if args.suite == "no":
             run_detail += "; no oracle (tool probe)"
@@ -722,11 +747,6 @@ def main(argv):
             inventory, args.module, args.workload_pid)
         print(f"inventory-pid: {'PASS' if pid_ok else 'FAIL'} {pid_detail}")
 
-        try:
-            manifest = load_json(args.manifest, "manifest") \
-                if args.discover_rc == 0 else None
-        except SystemExit:
-            manifest = None
         stderr_text = Path(args.discover_stderr).read_text(
             encoding="utf-8", errors="replace")
         disc_ok, disc_qual, disc_detail = judge_discover(

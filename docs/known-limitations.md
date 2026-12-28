@@ -398,6 +398,8 @@ planned for a later version.
 
 Haskoki 0.9.0.0 has the tables of its interfaces in its file: in each of three
 short test runs under `run`, all 518 calls had their names without `--manifest`.
+In a full test run of 139,023 calls one had no name: `C_GetInfo` of its 2.40 table,
+which is a function of its own there. `--manifest` names that one too.
 
 Before that, p11scope read such a table only from a running program. Some
 providers export only their getter functions (`C_GetFunctionList`,

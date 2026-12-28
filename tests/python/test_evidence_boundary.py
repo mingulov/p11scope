@@ -2098,12 +2098,18 @@ class CeilingTests(unittest.TestCase):
 
 
 # Unbounded product integers enforced by structural overlays rather
-# than the ceiling table (function target/ordinal identities).
+# than the ceiling table (function target/ordinal identities, and the
+# unread programs in `exact_unseen_programs`).
 STRUCTURALLY_COVERED = (
     ("functions", "[]", "target", "object", "dev", "[]"),
     ("functions", "[]", "target", "object", "ino"),
     ("functions", "[]", "target", "file_offset"),
     ("functions", "[]", "ordinals", "[]", "table_file_offset"),
+    ("evidence", "unseen_programs", "ended_unread"),
+    ("evidence", "unseen_programs", "ended_unread_pids", "[]"),
+    ("evidence", "unseen_programs", "alive_at_end"),
+    ("evidence", "unseen_programs", "alive_at_end_pids", "[]"),
+    ("evidence", "unseen_programs", "not_tracked"),
 )
 
 # Ceiling rows whose producer surface is deliberately absent from the

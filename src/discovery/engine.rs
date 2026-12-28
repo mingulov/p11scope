@@ -63,6 +63,7 @@ use crate::discovery::scheduler::{
     MAX_POLLING_RESCANS,
 };
 use crate::discovery::sweep_shards;
+use crate::discovery::unseen::{EndTaken, UnseenPrograms};
 use crate::manifest_input::{read_manifest, selection_surface_usable, validate_structure};
 use crate::observer_fatal::{FatalSite, ObserverFatal};
 use crate::process::{self, Life, PidPin, ProcessView, ProcessViewId, ViewAdmission};
@@ -344,6 +345,8 @@ pub struct Engine {
     /// run loop merges these into its own drain/cleanup spans at snapshot.
     stage_timings: crate::timing::StageTimings,
     newcomer: NewcomerState,
+    /// The programs that ran without being read.
+    unseen: UnseenPrograms,
     pid_class: PidClassCache,
     getter: GetterState,
     // Original custody and exact Session endpoint proof survive only the

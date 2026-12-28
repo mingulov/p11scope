@@ -631,9 +631,9 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
     const EXTRA: usize = 4;
-    let total = EVER_ENUMERATED_SWEEP + EXTRA;
+    let total = PAIR_PRUNE_SWEEP + EXTRA;
     native.scene.coordinator.set_pair_prune_cap_for_test(total);
-    for i in 0..EVER_ENUMERATED_SWEEP {
+    for i in 0..PAIR_PRUNE_SWEEP {
         let pid = 100_000 + i as u32;
         native.scene.source.spawn(pid, 500);
         native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
@@ -656,7 +656,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
-                object: (EVER_ENUMERATED_SWEEP + i) as u32,
+                object: (PAIR_PRUNE_SWEEP + i) as u32,
             },
             PrunedPairBase {
                 base: 1,
@@ -714,7 +714,7 @@ fn tombstone_eviction_sweep_resumes_past_its_first_window() {
             .contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
-                object: EVER_ENUMERATED_SWEEP as u32,
+                object: PAIR_PRUNE_SWEEP as u32,
             }),
         "the resume sweep evicts the gone tombstone outside the first window"
     );
@@ -740,7 +740,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
     // one live fold, so without a resume cursor the second pass
     // would re-scan an all-live head window and count a second
     // live eviction instead of finding the gone folds.
-    let total = EVER_ENUMERATED_SWEEP + EXTRA + 1;
+    let total = PAIR_PRUNE_SWEEP + EXTRA + 1;
     native.scene.coordinator.set_pair_prune_cap_for_test(total);
     for i in 0..total {
         let pid = 700_000 + i as u32;
@@ -760,7 +760,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
             },
         );
     }
-    for i in 0..EVER_ENUMERATED_SWEEP + 1 {
+    for i in 0..PAIR_PRUNE_SWEEP + 1 {
         let pid = 800_000 + i as u32;
         native.scene.source.spawn(pid, 500);
         native.scene.coordinator.folded_pairs.pair_folded.insert(
@@ -782,7 +782,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
             PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
                 exec: 1,
-                object: (EVER_ENUMERATED_SWEEP + 1 + i) as u32,
+                object: (PAIR_PRUNE_SWEEP + 1 + i) as u32,
             },
             FoldedPair {
                 pid: 900_000 + i as u32,
@@ -843,7 +843,7 @@ fn folded_victim_sweep_resumes_past_its_first_window() {
         !native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
             image: DomainCookie::scripted(native.domain, 41),
             exec: 1,
-            object: (EVER_ENUMERATED_SWEEP + 1) as u32,
+            object: (PAIR_PRUNE_SWEEP + 1) as u32,
         }),
         "the gone fold outside the first window evicts on resume"
     );

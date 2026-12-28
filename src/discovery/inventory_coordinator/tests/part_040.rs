@@ -397,7 +397,7 @@ fn drain_bounds_visits_per_pass_and_resumes() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
     const EXTRA: usize = 4;
-    let total = EVER_ENUMERATED_SWEEP + EXTRA;
+    let total = PAIR_PRUNE_SWEEP + EXTRA;
     for i in 0..total {
         native.scene.coordinator.pruned_pairs.pair_dropped_tombstones.insert(
             PairKey {
@@ -470,7 +470,7 @@ fn drain_rotates_within_a_tied_drain_position() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
     const EXTRA: usize = 904;
-    let total = EVER_ENUMERATED_SWEEP + EXTRA;
+    let total = PAIR_PRUNE_SWEEP + EXTRA;
     let pid = 300_000u32;
     native.scene.source.spawn(pid, 500);
     for i in 0..total {
@@ -503,7 +503,7 @@ fn drain_rotates_within_a_tied_drain_position() {
         .prune_departed_native_state(now + 1);
     assert_eq!(
         native.scene.coordinator.dropped_pair_tombstones_for_test(),
-        EVER_ENUMERATED_SWEEP,
+        PAIR_PRUNE_SWEEP,
         "the resume pass drains the tie tail it had not reached"
     );
     native
@@ -525,7 +525,7 @@ fn drain_rotates_within_a_tied_drain_position() {
 fn drain_accumulates_the_tie_skip_across_passes() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
-    let total = 2 * EVER_ENUMERATED_SWEEP + 808;
+    let total = 2 * PAIR_PRUNE_SWEEP + 808;
     let pid = 300_001u32;
     native.scene.source.spawn(pid, 500);
     for i in 0..total {
@@ -664,11 +664,11 @@ fn gone_first_eviction_scan_is_bounded_per_pass() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
     const EXTRA: usize = 904;
-    let total = EVER_ENUMERATED_SWEEP + EXTRA;
+    let total = PAIR_PRUNE_SWEEP + EXTRA;
     native
         .scene
         .coordinator
-        .set_pair_prune_cap_for_test(EVER_ENUMERATED_SWEEP);
+        .set_pair_prune_cap_for_test(PAIR_PRUNE_SWEEP);
     for i in 0..total {
         let pid = 500_000 + i as u32;
         native.scene.source.spawn(pid, 500);
@@ -708,7 +708,7 @@ fn gone_first_eviction_scan_is_bounded_per_pass() {
         .prune_departed_native_state(at + EXEC_STATE_GRACE_NS);
     assert_eq!(
         native.scene.source.gone_calls() - before,
-        EVER_ENUMERATED_SWEEP as u64,
+        PAIR_PRUNE_SWEEP as u64,
         "the eviction scan stops at the sweep bound"
     );
     assert!(

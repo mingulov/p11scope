@@ -99,7 +99,7 @@ impl Engine {
                     // The dropped staged pins free their rows; the next
                     // tick's prune reaps them.
                     self.release_view_id(staged_view.id());
-                    self.newcomer.settle_arrival(staged_pid);
+                    self.unseen.settle(staged_pid);
                     self.turnover.note_probation_completed();
                 }
             }
@@ -189,7 +189,7 @@ impl Engine {
                         // Attempted at last: kept-fresh priority is spent.
                         self.refresh_queue.note_attempted(pid);
                         if provider_free {
-                            self.newcomer.settle_arrival(pid);
+                            self.unseen.settle(pid);
                             self.turnover.note_probation_completed();
                             continue;
                         }

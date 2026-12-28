@@ -234,13 +234,3 @@ pub(in crate::discovery::engine) fn shape_key(entries: &[MapEntry]) -> BTreeSet<
         .map(ObjectKey::of)
         .collect()
 }
-/// True when `{proc_root}/<pid>/maps` reads zero bytes: no user
-/// mappings. Fail-closed (false) on any open or read error.
-pub(in crate::discovery::engine) fn maps_is_empty(proc_root: &Path, pid: u32) -> bool {
-    let mut file = match std::fs::File::open(proc_root.join(pid.to_string()).join("maps")) {
-        Ok(file) => file,
-        Err(_) => return false,
-    };
-    let mut byte = [0u8; 1];
-    matches!(std::io::Read::read(&mut file, &mut byte), Ok(0))
-}

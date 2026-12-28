@@ -11,8 +11,8 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
     let (mut native, _caller) = NativeScene::new();
     let at = native.stamps.tick();
     const ROWS: usize = 4;
-    let cap = 2 * EVER_ENUMERATED_SWEEP;
-    assert_eq!(ROWS, 2 * (cap / EVER_ENUMERATED_SWEEP));
+    let cap = 2 * PAIR_PRUNE_SWEEP;
+    assert_eq!(ROWS, 2 * (cap / PAIR_PRUNE_SWEEP));
     native.scene.coordinator.set_pair_prune_cap_for_test(cap);
     // Tombstones full and live: every due row folds.
     for i in 0..cap {
@@ -75,7 +75,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
             .prune_departed_native_state(at + EXEC_STATE_GRACE_NS + pass);
         let probes = native.scene.source.gone_calls() - before;
         assert!(
-            probes <= 2 * EVER_ENUMERATED_SWEEP as u64,
+            probes <= 2 * PAIR_PRUNE_SWEEP as u64,
             "pass {pass}: one window per sweep, not one per folded row: {probes}"
         );
         assert_eq!(
@@ -105,7 +105,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
         );
     }
     for object in 0u32..ROWS as u32 {
-        let object = EVER_ENUMERATED_SWEEP as u32 + object;
+        let object = PAIR_PRUNE_SWEEP as u32 + object;
         assert!(
             !native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),
@@ -115,7 +115,7 @@ fn fold_victim_sweep_probes_one_window_per_pass() {
             "pass 2 evicted window-2 oldest {object}"
         );
     }
-    for object in [4u32, 8, EVER_ENUMERATED_SWEEP as u32 + ROWS as u32] {
+    for object in [4u32, 8, PAIR_PRUNE_SWEEP as u32 + ROWS as u32] {
         assert!(
             native.scene.coordinator.folded_pairs.pair_folded.contains_key(&PairKey {
                 image: DomainCookie::scripted(native.domain, 41),

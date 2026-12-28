@@ -36,7 +36,7 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
         .expect("the seed row commits")
         .object;
     engine
-        .newcomer.newcomer_first_seen
+        .unseen.waiting
         .insert(424200 + key_minor as u32, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
@@ -53,10 +53,10 @@ fn fix3_seed_carrier(key_minor: u64) -> (Engine, PinnedObjectId) {
         "the carrier commits under the pending mark"
     );
     engine
-        .newcomer.newcomer_first_seen
+        .unseen.waiting
         .remove(&(424200 + key_minor as u32));
     assert!(
-        engine.newcomer.newcomer_first_seen.is_empty(),
+        engine.unseen.waiting.is_empty(),
         "no timing mark remains"
     );
     assert!(engine.refresh_queue.is_empty(), "no refresh waits");
@@ -375,7 +375,7 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer.newcomer_first_seen.insert(424300, None);
+    engine.unseen.waiting.insert(424300, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -384,7 +384,7 @@ fn carried_fix3_quiet_mirror_keeps_redirected_table_link() {
     engine.publish.modules = removed.modules;
     engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
-    engine.newcomer.newcomer_first_seen.remove(&424300);
+    engine.unseen.waiting.remove(&424300);
     // Admit a live successor mapping the same file but linking the
     // interface to table B (redirected).
     let id_l = engine.allocate_view_id_for_newcomer(me).unwrap();
@@ -457,7 +457,7 @@ fn carried_fix3_quiet_checks_cache_carrier_verdict() {
     );
     assert_eq!(engine.carried.carried_drop_cache_hits_for_test, 2, "two cache hits");
     // A new arrival mark flips the verdict and recomputes once.
-    engine.newcomer.newcomer_first_seen.insert(424400, None);
+    engine.unseen.waiting.insert(424400, None);
     assert!(
         !engine.carried_rows_would_drop(),
         "a waiting mark keeps the carrier"
@@ -475,7 +475,7 @@ fn carried_fix3_quiet_checks_cache_carrier_verdict() {
         "third hit on the kept verdict"
     );
     // A partial walk flips the verdict and recomputes once.
-    engine.newcomer.newcomer_first_seen.remove(&424400);
+    engine.unseen.waiting.remove(&424400);
     engine.carried.last_scope_walk_complete = false;
     assert!(
         !engine.carried_rows_would_drop(),
@@ -513,7 +513,7 @@ fn carried_fix3_cached_commit_skips_held_rebuild() {
     engine.publish.plan_rebuild_stable = true;
     // Quiet the carrier so the unchanged path is taken: a waiting mark
     // keeps it (mirror false), and the empty candidate clones rows.
-    engine.newcomer.newcomer_first_seen.insert(424401, None);
+    engine.unseen.waiting.insert(424401, None);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let cached = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)

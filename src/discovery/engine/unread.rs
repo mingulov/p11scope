@@ -79,10 +79,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn all_unread_answered(&self) -> bool {
         let unread = self.tick.unread();
         !unread.forgotten
-            && unread
-                .newcomers
-                .iter()
-                .all(|pid| !self.newcomer.still_waits(*pid))
+            && unread.newcomers.iter().all(|pid| !self.still_waits(*pid))
             && unread.retained.iter().all(|(id, admission)| {
                 self.view_table
                     .same_view(*id, admission)

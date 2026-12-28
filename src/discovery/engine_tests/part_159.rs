@@ -159,21 +159,20 @@ fn an_unreadable_process_is_a_gap_only_while_it_is_unread() {
         reason: UNREADABLE_MEMBER_REASON.into(),
     };
     let ends_with_row = |engine: &mut Engine| {
-        engine.newcomer.newcomer_first_seen.insert(43, Some(1));
+        engine.unseen.waiting.insert(43, Some(1));
         engine.withdraw_completed_quantum_deferrals();
         engine.publish.counters.object_skips.contains(&row)
     };
     for (counted, stands) in [
         (None, true),
-        (Some(NewcomerGapCount::Finish), true),
-        (Some(NewcomerGapCount::Exit), false),
-        (Some(NewcomerGapCount::Unscanned), false),
+        (Some(crate::discovery::unseen::CountedBy::CaptureEnd), true),
+        (Some(crate::discovery::unseen::CountedBy::End), false),
+        (Some(crate::discovery::unseen::CountedBy::Gone), false),
     ] {
         let mut engine = Engine::empty();
-        engine.newcomer.newcomer_first_seen.insert(41, Some(1));
+        engine.unseen.waiting.insert(41, Some(1));
         engine
-            .newcomer
-            .newcomer_counted
+            .unseen.counted
             .extend(counted.map(|counted| (41, counted)));
         assert_eq!(engine.unread_newcomer(41, true, "gone"), None);
         let filed = engine.unread_newcomer(41, false, "failed").unwrap();

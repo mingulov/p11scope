@@ -858,6 +858,8 @@ fn trusted_scratch(name: &str) -> PathBuf {
 /// True when a pending-coverage gap reason names `pid` in its bounded
 /// `(pids N, M, ...)` list. Exact token match, never substring: pid 12
 /// must not match 123, and a truncated `and N more` tail names nobody.
+const UNREAD_PROGRAMS: &str = "programs not read, calls may be missing";
+
 fn gap_reason_names_pid(reason: &str, pid: u32) -> bool {
     let want = pid.to_string();
     let Some(list) = reason.split("(pids ").nth(1) else {

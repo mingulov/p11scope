@@ -323,16 +323,16 @@ fn demand_t6_pass_state_untouched_by_admission() {
     let pid = std::process::id();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
     preedge_caller_for_demand(&mut coordinator, &lane, pid, object, now);
-    coordinator.track_exec_newcomer(4242);
-    coordinator.track_exec_newcomer(pid);
+    coordinator.note_unread_start(4242, now);
+    coordinator.note_unread_start(pid, now);
     let mut before = coordinator.pass_state_snapshot_for_test();
-    assert_eq!(before.pending_exec_newcomers.len(), 2);
+    assert_eq!(before.unread_programs.len(), 2);
     let raw =
         RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
     let admission =
         coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert_eq!(admission.attempted.len(), 1);
-    before.pending_exec_newcomers.remove(&pid);
+    before.unread_programs.remove(&pid);
     assert_eq!(coordinator.pass_state_snapshot_for_test(), before);
 }
 
@@ -348,8 +348,7 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
     // What the hook intake does for a process no pass has admitted.
     for start in [pid, 4242] {
-        coordinator.newcomers.started_after_pass(start, None);
-        coordinator.track_exec_newcomer(start);
+        coordinator.note_unread_start(start, now);
     }
     let raw =
         RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
@@ -360,15 +359,8 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
     );
     let state = coordinator.pass_state_snapshot_for_test();
     assert_eq!(
-        state.pending_exec_newcomers.into_keys().collect::<Vec<_>>(),
+        state.unread_programs.into_keys().collect::<Vec<_>>(),
         [4242]
-    );
-    assert_eq!(
-        state
-            .post_pass_exec_newcomers
-            .into_iter()
-            .collect::<Vec<_>>(),
-        [(4242, None)]
     );
 }
 
@@ -384,7 +376,7 @@ fn t5_catalog(pid: u32, start_time: Option<u64>, stamp: u64) -> crate::inspect_s
     };
     Catalog {
         collection_start_ns: Some(stamp),
-        arrivals_seen: None,
+        collection_end_ns: None,
         scan_status: "complete",
         lowering: None,
         enumerated: 1,

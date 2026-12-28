@@ -311,8 +311,8 @@ fn metrics_verdict_gates_on_descendant_gaps() {
         quiet.gap_classes.observation.causes
     );
     let mut gapped = evidence();
-    gapped.pid_descendant_gaps = 2;
-    gapped.pid_descendant_gaps_admitted = 1;
+    gapped.unseen.not_tracked = 1;
+    gapped.read_late = 1;
     gapped.facts.counts_only = true;
     gapped.verdict();
     assert_eq!(gapped.completeness, "PARTIAL");
@@ -327,7 +327,8 @@ fn metrics_verdict_gates_on_descendant_gaps() {
     );
     let line = coverage_line(&gapped, false);
     assert!(
-        line.contains("2 short-lived process gaps (1 seen after start, 1 never seen)"),
+        line.contains(&gapped.unseen.text().unwrap())
+            && line.contains("1 program read only after it started"),
         "{line}"
     );
 }
@@ -338,7 +339,7 @@ fn metrics_verdict_gates_on_descendant_gaps() {
 fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
     let reason = METRICS_SHORT_LIVED_REASON;
     let mut ev = evidence();
-    ev.pid_descendant_gaps = 3;
+    ev.unseen.not_tracked = 3;
     ev.skipped = vec![SkippedOut {
         name: METRICS_SHORT_LIVED_SUBJECT.into(),
         reason: reason.into(),
@@ -353,7 +354,7 @@ fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
     );
     let line = coverage_line(&ev, false);
     assert!(line.contains(reason), "{line}");
-    assert!(line.contains("3 short-lived process gaps"), "{line}");
+    assert!(line.contains("3 programs could not be followed"), "{line}");
     assert!(
         !line.contains("function skipped"),
         "the named row is not a skipped function: {line}"
@@ -537,8 +538,8 @@ fn metrics_short_lived_scope_row_projects_named_without_target_data() {
 #[test]
 fn metrics_evidence_base_carries_gap_and_learned_counts() {
     let mut ev = evidence();
-    ev.pid_descendant_gaps = 7;
-    ev.pid_descendant_gaps_admitted = 2;
+    ev.unseen.not_tracked = 5;
+    ev.read_late = 2;
     ev.member_stop_attached = 3;
     ev.member_stop_unattached = 1;
     ev.multi_rebuild_gaps = 5;

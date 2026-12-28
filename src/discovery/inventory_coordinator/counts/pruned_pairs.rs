@@ -482,7 +482,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         entries: &mut [(PairKey, u64, u32)],
         cursor: &mut Option<((u64, u32), usize)>,
     ) -> (usize, usize) {
-        if entries.len() > EVER_ENUMERATED_SWEEP || cursor.is_some() {
+        if entries.len() > PAIR_PRUNE_SWEEP || cursor.is_some() {
             entries.sort_by_key(|a| (a.1, a.2));
         }
         let mut start = match *cursor {
@@ -502,7 +502,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if start >= entries.len() && !entries.is_empty() {
             start = 0;
         }
-        let end = (start + EVER_ENUMERATED_SWEEP).min(entries.len());
+        let end = (start + PAIR_PRUNE_SWEEP).min(entries.len());
         if end >= entries.len() {
             *cursor = None;
         } else if let Some((_, ts, pid)) = entries[start..end].last() {

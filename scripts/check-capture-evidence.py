@@ -274,7 +274,7 @@ ATTACH_MECHANISMS = {"per-offset", "uprobe-multi"}
 # there; loss and cap counts can carry owned-run learning loss).
 PROFILE_ONLY_V3_FIELDS = {"interface_selection", "attach_mechanisms"}
 METRICS_V3_FIELDS = {
-    "pid_descendant_gaps", "multi_rebuild_gaps",
+    "unseen_programs", "pid_descendant_gaps", "multi_rebuild_gaps",
     "pid_descendant_gaps_admitted",
     "member_stop_attached", "member_stop_unattached",
     "learned_staged_files", "learned_event_loss", "learned_cap_skipped",
@@ -3323,6 +3323,36 @@ def exact_attach_backend(backend, mechanisms, document, *, terminal=False):
                 f"scope filter disagrees with the capture scope: {backend!r}")
 
 
+def exact_unseen_programs(evidence):
+    """The programs that nobody read: counts, and the first process numbers
+    of each kind. With those read late they are the descendant gaps."""
+    unseen = evidence["unseen_programs"]
+    require(
+        isinstance(unseen, dict) and set(unseen) == {
+            "ended_unread", "ended_unread_pids", "alive_at_end",
+            "alive_at_end_pids", "not_tracked",
+        },
+        f"invalid unseen programs: {unseen!r}",
+    )
+    uint(unseen["not_tracked"], U64_MAX, "not_tracked")
+    total = unseen["not_tracked"]
+    for field in ("ended_unread", "alive_at_end"):
+        count = unseen[field]
+        uint(count, U64_MAX, field)
+        total += count
+        pids = unseen[f"{field}_pids"]
+        require(isinstance(pids, list) and len(pids) <= min(count, 1024),
+                f"more process numbers than programs: {field}")
+        for pid in pids:
+            uint(pid, 2**32 - 1, f"{field}_pids")
+        require(pids == sorted(set(pids)), f"process numbers are not in order: {field}")
+    require(
+        min(total + evidence["pid_descendant_gaps_admitted"], U64_MAX)
+        == evidence["pid_descendant_gaps"],
+        "unseen programs and those read late are not the descendant gaps",
+    )
+
+
 def exact_object_capture(status):
     """P0-only ship vehicle: the closed build-scope disclosure. A stubbed
     (v0.4.0) build disclaims attribute coverage with the finite
@@ -3485,6 +3515,7 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
         "member_stop_attached", "member_stop_unattached",
     ):
         uint(evidence[field], U64_MAX, field)
+    exact_unseen_programs(evidence)
     require(
         evidence["pid_descendant_gaps_admitted"] <= evidence["pid_descendant_gaps"],
         f"admitted gaps above the gap total: {evidence['pid_descendant_gaps_admitted']} "
@@ -4413,6 +4444,7 @@ def exact_metrics_gap_counts(evidence, *, run=False):
                   "learned_staged_files", "learned_event_loss",
                   "learned_cap_skipped", "learned_proof_gaps"):
         uint(evidence[field], U64_MAX, field)
+    exact_unseen_programs(evidence)
     require(
         evidence["pid_descendant_gaps_admitted"] <= evidence["pid_descendant_gaps"],
         f"admitted gaps above the gap total: {evidence['pid_descendant_gaps_admitted']} "
@@ -8006,6 +8038,16 @@ def evidence_fixture(surfaces, sources=("scan",), discovery_skipped=0):
     }
 
 
+def unseen_fixture(evidence):
+    """Unread programs that make up the descendant gaps of a fixture."""
+    late = evidence.get("pid_descendant_gaps_admitted", 0)
+    return {
+        "ended_unread": 0, "ended_unread_pids": [],
+        "alive_at_end": 0, "alive_at_end_pids": [],
+        "not_tracked": max(evidence.get("pid_descendant_gaps", 0) - late, 0),
+    }
+
+
 def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy="allowlisted"):
     evidence = copy.deepcopy(evidence)
     if schema in (PROFILE_SCHEMA, METRICS_SCHEMA):
@@ -8023,6 +8065,7 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
         evidence.setdefault("pid_descendant_gaps", 0)
         evidence.setdefault("multi_rebuild_gaps", 0)
         evidence.setdefault("pid_descendant_gaps_admitted", 0)
+        evidence.setdefault("unseen_programs", unseen_fixture(evidence))
         evidence.setdefault("member_stop_attached", 0)
         evidence.setdefault("member_stop_unattached", 0)
         evidence.setdefault("learned_staged_files", 0)
@@ -8032,6 +8075,7 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
     elif schema == METRICS_SCHEMA:
         # Metrics documents carry the shared gap and learned counts; only
         # selection state stays profile-only.
+        evidence.setdefault("unseen_programs", unseen_fixture(evidence))
         for field in METRICS_V3_FIELDS:
             evidence.setdefault(field, 0)
         for field in PROFILE_ONLY_V3_FIELDS:
@@ -12885,6 +12929,11 @@ def self_test():
         lambda d: d["evidence"].update(learned_proof_gaps=1),
         lambda d: d["evidence"].update(pid_descendant_gaps_admitted=3),
         lambda d: d["evidence"].update(pid_descendant_gaps_admitted=True),
+        lambda d: d["evidence"]["unseen_programs"].update(not_tracked=1),
+        lambda d: d["evidence"]["unseen_programs"].update(ended_unread_pids=[7]),
+        lambda d: d["evidence"]["unseen_programs"].update(
+            not_tracked=0, ended_unread=2, ended_unread_pids=[8, 7]),
+        lambda d: d["evidence"]["unseen_programs"].pop("alive_at_end"),
         lambda d: d["evidence"].update(pid_descendant_gaps="2"),
         lambda d: d["evidence"].update(skipped=[]),
         lambda d: d["evidence"].update(

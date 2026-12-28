@@ -128,18 +128,6 @@ impl CaptureLane<Pin> for ScriptedLane {
             record.hook_ts_ns = self.stamps.next();
             records.push(record);
         }
-        // Staged ticketed EXEC hooks: same, with a scripted producer
-        // task ticket (within the identity limit), so pid reuse across
-        // the window carries distinct task identities.
-        for (pid, ticket) in self.staged_ticketed_execs.pop_front().unwrap_or_default() {
-            // SAFETY: as above.
-            let mut record: p11scope_ebpf_common::DiscoveryRecord = unsafe { std::mem::zeroed() };
-            record.pid_tgid = ((pid as u64) << 32) | (pid as u64);
-            record.kind = p11scope_ebpf_common::DISCOVERY_KIND_EXEC;
-            record.hook_ts_ns = self.stamps.next();
-            record.binding_id = ticket;
-            records.push(record);
-        }
         let mut batch = DiscoveryBatch::scripted(self.domain, records, self.stamps.next());
         batch.drain_high_water_bytes = self
             .drain_high_water_bytes
@@ -592,7 +580,7 @@ impl Scene {
         };
         crate::inspect_system::Catalog {
             collection_start_ns: None,
-            arrivals_seen: None,
+            collection_end_ns: None,
             scan_status: "complete",
             lowering: Some(crate::inspect_system::CatalogLowering {
                 plan,

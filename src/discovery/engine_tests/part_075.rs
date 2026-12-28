@@ -478,7 +478,7 @@ fn refresh_queue_full_consumed_exec_files_live_loss_and_truncation() {
     let (mut engine, _proc) = r2_full_queue_engine(Scope::System);
     let gone = FAKE_PID_FLOOR + 10_000;
     // Diff-first arrival 3 ms before the refusal: the dropped age is known.
-    engine.newcomer.newcomer_first_seen.insert(gone, Some(1_000_000));
+    engine.unseen.waiting.insert(gone, Some(1_000_000));
     let accepted = engine.request_refresh_consumed(gone, Some(4_000_000));
     assert_eq!(
         r2_refusal(&engine, accepted),

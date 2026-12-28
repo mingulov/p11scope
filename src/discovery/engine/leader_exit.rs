@@ -41,17 +41,6 @@ owned_state! {
         /// `run`, a selected endpoint) cannot see surviving threads, so no
         /// leader-exit loss may be withdrawn in it. Sticky once false.
         static_probes_process_wide: Option<bool>,
-        unmatched_leader_exit_events: BTreeSet<(u32, u64)>,
-        /// Ledger exits already attributed to one generation (a live newcomer
-        /// mark, a pruned generation, or an admitted view by coalescing): each
-        /// exit belongs to one generation, so a later mark never claims it
-        /// again. A subset of `unmatched_leader_exit_events` (inserted only
-        /// with a ledger entry), so it shares that ledger's bound.
-        consumed_leader_exit_events: BTreeSet<(u32, u64)>,
-        cgroup_ingress_overflow: bool,
-        /// Start of the walk after which the ledger was full and nothing in
-        /// it could be forgotten.
-        full_at_walk: Option<u64>,
         /// Every leader exit once, for the order proof behind a reused pid.
         order: ExitOrderLedger,
         /// 6.14 Option A exit-time mapping split: capture-local
@@ -105,28 +94,6 @@ impl LeaderExitState {
         self.task_uprobe_link_losses
     }
 
-    /// An unmatched exit of `pid` at or after `bound` that belongs to no
-    /// generation yet.
-    pub(in crate::discovery::engine) fn unclaimed_exit(&self, pid: u32, bound: u64) -> Option<u64> {
-        self.unmatched_leader_exit_events
-            .range((pid, bound)..=(pid, u64::MAX))
-            .find(|exit| !self.consumed_leader_exit_events.contains(exit))
-            .map(|(_, at)| *at)
-    }
-
-    /// The exit of `pid` at `at` belongs to one known generation.
-    pub(in crate::discovery::engine) fn claim_exit(&mut self, pid: u32, at: u64) {
-        self.consumed_leader_exit_events.insert((pid, at));
-    }
-
-    /// An unmatched exit of `pid` is on record.
-    pub(in crate::discovery::engine) fn has_unmatched_exit(&self, pid: u32) -> bool {
-        self.unmatched_leader_exit_events
-            .range((pid, 0)..=(pid, u64::MAX))
-            .next()
-            .is_some()
-    }
-
     /// An older leader loss or a global native retirement settled: the next
     /// frame runs at once. A scheduling hint, never an admission authority.
     pub(in crate::discovery::engine) fn owe_recovery_frame(&mut self) {
@@ -171,16 +138,16 @@ impl LeaderExitState {
             exited_removed_leader_exit_views: BTreeMap::new(),
             released_leader_exit_proofs: Vec::new(),
             static_probes_process_wide: None,
-            unmatched_leader_exit_events: BTreeSet::new(),
-            consumed_leader_exit_events: BTreeSet::new(),
-            cgroup_ingress_overflow: false,
-            full_at_walk: None,
             order: ExitOrderLedger::empty(),
             exit_map: ExitMappingState::default(),
             task_uprobe_link_losses: 0,
         }
     }
 }
+
+/// More programs ended unread between two scope walks than are remembered.
+pub(in crate::discovery::engine) const ENDS_OVERFLOW_REASON: &str =
+    "the bounded unmatched-exit ledger overflowed; one program can be counted twice";
 
 impl Engine {
     /// A generation of `pid` ended: its pending exe identity and exec timing
@@ -286,17 +253,6 @@ impl Engine {
             return;
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        // Kernel threads never count: an exit tied to a proved
-        // kthread generation leaves the ledger untouched (no gap, no
-        // hint, no stash drop — a reused pid's user generation owns
-        // its entries now). Only walk-observed state judges here: a
-        // live /proc read would classify whatever generation holds
-        // the pid now, not the dead one this record is for.
-        // Fail-closed: unknown pids, and exits past the proved
-        // generation's interval, count on.
-        if self.is_proved_kthread_exit(pid, record.hook_ts_ns) {
-            return;
-        }
         if self.cgroup.covers(record.hook_ts_ns, pid) {
             // Covered but viewless: a scan/apply retired the view
             // before this ring exit arrived. The admitted generation
@@ -306,36 +262,35 @@ impl Engine {
             self.forget_dead_pid(pid);
             return;
         }
-        let key = (pid, record.hook_ts_ns);
-        if self.leader_exit.unmatched_leader_exit_events.contains(&key) {
-            // A redelivered exit starts no new generation; drop like
-            // the first delivery did, toward `unknown` rather than a
-            // stale image.
-            self.forget_dead_pid(pid);
-            return;
-        }
-        if !self.has_room_for_unmatched_exit() {
-            if !self.leader_exit.cgroup_ingress_overflow {
-                self.leader_exit.cgroup_ingress_overflow = true;
-                self.cgroup.note_descendant_gap();
-                let subject = self.ingress_subject();
-                self.mark_partial(
-                    subject,
-                    "the bounded unmatched-exit ledger overflowed; the gap count is a lower bound",
-                );
+        self.make_room_for_ends();
+        match self.unseen.ended(pid, record.hook_ts_ns) {
+            EndTaken::Repeated => {
+                // A redelivered exit starts no new generation; drop like
+                // the first delivery did, toward `unknown` rather than a
+                // stale image.
+                self.forget_dead_pid(pid);
+                return;
             }
-            // Uncounted but still dead: the overflow sentinel must
-            // not leave this PID's entries for a reused generation.
-            self.forget_dead_pid(pid);
-            return;
-        }
-        self.leader_exit.unmatched_leader_exit_events.insert(key);
-        // One gap per process generation: an exit whose marked or pruned
-        // generation already counted (by its exit, the end-of-run sweep or
-        // its fail-closed prune) stays single-counted; the ledger still
-        // records the exit.
-        if !self.match_newcomer_exit(pid, record.hook_ts_ns) {
-            self.cgroup.note_descendant_gap();
+            EndTaken::NoRoom { first } => {
+                if first {
+                    let subject = self.ingress_subject();
+                    self.mark_partial(subject, ENDS_OVERFLOW_REASON);
+                }
+                // Its hint is lost, but it is dead: this must not leave the
+                // PID's entries for a reused generation.
+                self.forget_dead_pid(pid);
+                return;
+            }
+            // The exit proves this generation ended: reclaim the dead
+            // entry's bounded slot (a successor's renewal keeps it).
+            // A reclaimed refresh drops its poll with it: no rescan
+            // is owed for a generation that ended.
+            EndTaken::OfWaiting => {
+                if self.refresh_queue.reclaim_on_exit(pid, record.hook_ts_ns) {
+                    self.turnover.settle_poll(pid);
+                }
+            }
+            EndTaken::OfOther => {}
         }
         // 6.14 Option B: exactly one static hint per novel unmatched
         // exit in extensive mode. The gap count above never depends
@@ -366,24 +321,15 @@ impl Engine {
                 record.kind,
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
             ) && admitted.iter().any(|view| {
-                    self.cgroup.admission(*view)
-                        .is_some_and(|admission| {
-                            admission.pid == pid && record.hook_ts_ns <= admission.admitted_ns
-                        })
-                });
+                self.cgroup.admission(*view).is_some_and(|admission| {
+                    admission.pid == pid && record.hook_ts_ns <= admission.admitted_ns
+                })
+            });
             if coalesced {
-                if self.has_room_for_unmatched_exit() {
-                    self.leader_exit.unmatched_leader_exit_events
-                        .insert((pid, record.hook_ts_ns));
-                    self.leader_exit.consumed_leader_exit_events
-                        .insert((pid, record.hook_ts_ns));
-                } else {
-                    self.leader_exit.cgroup_ingress_overflow = true;
+                self.make_room_for_ends();
+                if !self.unseen.keep_read_end(pid, record.hook_ts_ns) {
                     let subject = self.ingress_subject();
-                    self.mark_partial(
-                        subject,
-                        "the bounded unmatched-exit ledger overflowed; the gap count is a lower bound",
-                    );
+                    self.mark_partial(subject, ENDS_OVERFLOW_REASON);
                 }
             }
             !coalesced
@@ -815,9 +761,7 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn unmatched_finish_exit_for_test(&self, pid: u32, at: u64) -> bool {
-        self.leader_exit
-            .unmatched_leader_exit_events
-            .contains(&(pid, at))
+        self.unseen.ends.contains(&(pid, at))
     }
 }
 

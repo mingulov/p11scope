@@ -366,8 +366,8 @@ fn attached_selection_route() -> (
 pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
     let mut gapped = Engine::empty();
     gapped.inputs.scope = Scope::System;
-    gapped.cgroup.pid_descendant_gaps = 3;
-    gapped.cgroup.pid_descendant_gaps_admitted = 1;
+    gapped.unseen.seen.not_tracked = 2;
+    gapped.cgroup.read_late = 1;
     let mut owned = Engine::empty();
     owned.inputs.scope = Scope::Cgroup {
         id: 1,
@@ -375,8 +375,8 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
     owned.owned_run.owned_run_pid = Some(4242);
-    owned.cgroup.pid_descendant_gaps = 3;
-    owned.cgroup.pid_descendant_gaps_admitted = 1;
+    owned.unseen.seen.not_tracked = 2;
+    owned.cgroup.read_late = 1;
     let mut quiet = Engine::empty();
     quiet.inputs.scope = Scope::System;
     (gapped, owned, quiet)
@@ -388,8 +388,8 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
 pub(crate) fn metrics_scope_all_admitted_engine() -> Engine {
     let mut admitted = Engine::empty();
     admitted.inputs.scope = Scope::System;
-    admitted.cgroup.pid_descendant_gaps = 2;
-    admitted.cgroup.pid_descendant_gaps_admitted = 2;
+    admitted.unseen.seen.not_tracked = 0;
+    admitted.cgroup.read_late = 2;
     admitted
 }
 
@@ -654,11 +654,11 @@ fn evidence_verdict(
         attach_backend: Default::default(),
         object_capture: render::ObjectCaptureEvidence::for_build(false),
         exit_rescans: Default::default(),
-        pid_descendant_gaps: 0,
+        unseen: Default::default(),
         watched_late: Vec::new(),
         counted_until_ns: None,
         sealed_ns: None,
-        pid_descendant_gaps_admitted: 0,
+        read_late: 0,
         member_stop_attached: 0,
         member_stop_unattached: 0,
         multi_rebuild_gaps: 0,

@@ -303,7 +303,7 @@ fn exit_mappings_routed_record_is_gap_not_live_loss() {
 #[test]
 fn exit_mappings_overflow_sentinel_carries_no_split() {
     let mut engine = armed_cgroup_engine();
-    engine.leader_exit.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
+    engine.unseen.ends = (0..crate::discovery::unseen::MAX_UNSEEN)
         .map(|index| (index as u32 + 1, index as u64 + 1))
         .collect();
     let mut session = ScriptedSession::default();
@@ -311,11 +311,11 @@ fn exit_mappings_overflow_sentinel_carries_no_split() {
     let mut pending = PendingViewRetirements::new();
     let exec = observed_exec_record(7201, 5);
     engine.dispatch_lifecycle_record(&mut session, &exec, &mut pending);
-    let mut exit = exit_mappings_record(7201, MAX_SCAN_PIDS as u64 + 100);
+    let mut exit = exit_mappings_record(7201, crate::discovery::unseen::MAX_UNSEEN as u64 + 100);
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.leader_exit.cgroup_ingress_overflow);
+    assert!(engine.unseen.ends_overflow);
     assert_eq!(
         engine
             .publish.counters
@@ -350,7 +350,7 @@ fn exit_mappings_coalesced_exit_carries_no_split() {
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.leader_exit.unmatched_leader_exit_events.contains(&(pid, 0)));
+    assert!(engine.unseen.ends.contains(&(pid, 0)));
     assert_eq!(
         engine
             .gap_exit_mappings()

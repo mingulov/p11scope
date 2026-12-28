@@ -130,7 +130,7 @@ fn evidence_for_metrics_excludes_hidden_selection_at_the_call_boundary() {
         gap_profile.interface_selection.providers[0].coverage,
         "absent_covered"
     );
-    assert_eq!(gap_profile.pid_descendant_gaps, 0);
+    assert_eq!(gap_profile.pid_descendant_gaps(), 0);
     assert_eq!(gap_profile.multi_rebuild_gaps, 0);
 }
 
@@ -184,8 +184,8 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
     }
 
     let metrics = build(&gapped, false);
-    assert_eq!(metrics.pid_descendant_gaps, 3);
-    assert_eq!(metrics.pid_descendant_gaps_admitted, 1);
+    assert_eq!(metrics.pid_descendant_gaps(), 3);
+    assert_eq!(metrics.read_late, 1);
     let found = rows(&metrics, subject);
     assert_eq!(found.len(), 1, "{:?}", metrics.skipped);
     assert_eq!(found[0].reason, reason);
@@ -221,7 +221,7 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
     assert_eq!(json_rows[0]["reason"], reason);
 
     let owned_metrics = build(&owned, false);
-    assert_eq!(owned_metrics.pid_descendant_gaps, 3);
+    assert_eq!(owned_metrics.pid_descendant_gaps(), 3);
     assert!(
         rows(&owned_metrics, subject).is_empty(),
         "{:?}",
@@ -239,7 +239,7 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
     assert_eq!(owned_metrics.completeness, "PARTIAL");
 
     let quiet_metrics = build(&quiet, false);
-    assert_eq!(quiet_metrics.pid_descendant_gaps, 0);
+    assert_eq!(quiet_metrics.pid_descendant_gaps(), 0);
     assert!(
         rows(&quiet_metrics, subject).is_empty(),
         "{:?}",
@@ -256,7 +256,7 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
     );
 
     let profile = build(&gapped, true);
-    assert_eq!(profile.pid_descendant_gaps, 3);
+    assert_eq!(profile.pid_descendant_gaps(), 3);
     assert!(rows(&profile, subject).is_empty(), "{:?}", profile.skipped);
 
     // Twin: every gap admitted (and scanned) mid-run files no
@@ -265,8 +265,8 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
     // (pre-admission life is unobserved).
     let all_admitted = crate::discovery::engine::tests::metrics_scope_all_admitted_engine();
     let admitted_metrics = build(&all_admitted, false);
-    assert_eq!(admitted_metrics.pid_descendant_gaps, 2);
-    assert_eq!(admitted_metrics.pid_descendant_gaps_admitted, 2);
+    assert_eq!(admitted_metrics.pid_descendant_gaps(), 2);
+    assert_eq!(admitted_metrics.read_late, 2);
     assert!(
         rows(&admitted_metrics, subject).is_empty(),
         "{:?}",

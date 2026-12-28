@@ -314,16 +314,6 @@ pub(super) fn exec_hook_drain(domain: NativeDomainId, at: u64, hook_ts_ns: u64) 
     drain
 }
 
-/// The expected terminal wording for `confirmed` short-lived
-/// never-scanned processes with no untracked overflow.
-fn short_lived_gap_reason(confirmed: u64) -> String {
-    format!(
-        "{confirmed} short-lived process(es) started and exited before any scan could \
-             examine them; their provider mappings are unknown; any calls to an \
-             already-watched provider are counted only as module-level unidentified use"
-    )
-}
-
 /// `EXEC` hooks for pids no scan pass ever enumerates must be counted
 /// at the terminal disclosure, never cleared silently: short-lived
 /// programs that run between passes are scan-invisible by timing, and
@@ -340,8 +330,7 @@ fn mid_capture_exec_newcomers_never_enumerated_are_counted_not_silenced() {
             at,
         )));
     }
-    // Two full passes enumerate only the long-lived pid 7: both
-    // newcomers miss two consecutive enumerations.
+    // Two full passes enumerate only the long-lived pid 7.
     for _ in 0..2 {
         let generation = native
             .scene
@@ -362,26 +351,15 @@ fn mid_capture_exec_newcomers_never_enumerated_are_counted_not_silenced() {
         );
         native.scene.coordinator.commit_batch(false).unwrap();
     }
-    native.scene.coordinator.note_post_pass_exec_newcomers();
+    native.scene.coordinator.note_unseen_at_stop(&[7], 0);
     native.scene.coordinator.commit_batch(false).unwrap();
     let gaps = native.scene.coordinator.registry.gaps();
-    let short = gaps
-        .iter()
-        .find(|gap| gap.subject == "short-lived processes never scanned");
-    let Some(gap) = short else {
-        panic!(
-            "two never-enumerated exec newcomers must be counted: {:?}",
-            native.gap_subjects()
-        );
-    };
-    assert_eq!(gap.reason, short_lived_gap_reason(2));
-    assert!(
-        !native
-            .gap_subjects()
-            .contains(&"discovery coverage ended before stop".to_string()),
-        "mid-capture deaths are not post-pass newcomers: {:?}",
-        native.gap_subjects()
-    );
+    let unseen: Vec<_> = (gaps.iter())
+        .filter(|gap| gap.subject == UNSEEN_PROGRAMS_SUBJECT)
+        .map(|gap| gap.reason.as_str())
+        .collect();
+    let both = crate::discovery::unseen::Unseen::for_test(&[9, 10], &[], 0);
+    assert_eq!(unseen, [both.text().unwrap()]);
 }
 
 /// N churn cycles of short-lived processes must not retain their

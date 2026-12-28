@@ -136,11 +136,9 @@ pub(crate) struct PassStateSnapshot {
     pub(crate) passes: u64,
     pub(crate) maps_prior: BTreeMap<u32, (Option<u64>, u64)>,
     pub(crate) mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
-    pub(crate) ever_enumerated: BTreeSet<(u32, Option<u64>)>,
-    pub(crate) post_pass_exec_newcomers: BTreeSet<(u32, Option<u64>)>,
-    pub(crate) pending_exec_newcomers: BTreeMap<u32, u8>,
-    pub(crate) short_lived_never_scanned: u64,
-    pub(crate) short_lived_untracked: u64,
+    pub(crate) read_programs: BTreeMap<u32, ReadProgram>,
+    pub(crate) unread_programs: crate::timing::NewcomerMarks,
+    pub(crate) unseen: crate::discovery::unseen::Unseen,
     pub(crate) last_scan_progress: Option<(usize, usize, usize)>,
     pub(crate) scanned_owners: BTreeSet<ProcessViewId>,
     pub(crate) churned_owners: BTreeSet<ProcessViewId>,
@@ -598,8 +596,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             unscanned.insert(process.pid);
         }
         if !unscanned.is_empty() {
-            let listed: Vec<u32> = unscanned.iter().copied().collect();
-            let pids = Self::bounded_pid_list(unscanned.len(), &listed);
+            let pids = crate::discovery::unseen::bounded_pid_list(
+                unscanned.len() as u64,
+                unscanned.iter().copied(),
+            );
             self.note_scope_gap(
                 "dropped collection coverage".into(),
                 format!(
@@ -781,12 +781,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         budget.set_progress(progress);
         let tiers = self.tiers_for_selection();
         let priors = self.priors_for_collection();
-        let arrivals = self.newcomers.arrivals();
         move || {
             if cgroup_requires_transaction {
                 bail!("cgroup inventory requires the bounded scoped collection job");
             }
-            let collected = match scope {
+            match scope {
                 InventoryScope::Pid(pid) => {
                     crate::inspect_system::collect_pid_with_count_manifests(
                         pid,
@@ -827,12 +826,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         false,
                     ),
                 },
-            };
-            collected.map(|mut catalog| {
-                let ended = arrivals.load(std::sync::atomic::Ordering::SeqCst);
-                catalog.arrivals_seen = Some(ended);
-                catalog
-            })
+            }
         }
     }
 

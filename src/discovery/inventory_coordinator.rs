@@ -175,6 +175,9 @@ pub(crate) use self::scan_pass::*;
 use self::setup::*;
 pub(crate) use self::staged_disposal::*;
 
+/// Entries that one pass looks at to make room, so that it does not stall.
+const PAIR_PRUNE_SWEEP: usize = 4_096;
+
 /// The coordinator: an Inventory-policy engine, the caller adapter, and
 /// the caller registry behind one batch boundary, plus the attach set the
 /// catalog's Inventory lowering feeds every pass.
@@ -246,7 +249,7 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     leader_exit: leader_exit::LeaderExits<Source::Pin>,
     native_witness: native_witness::NativeWitness,
     stop: stop::StopState,
-    newcomers: newcomers::Newcomers,
+    read_programs: newcomers::ReadPrograms,
     cgroup_pass: cgroup_pass::CgroupPass,
     diag: diagnostics::DiagnosticsState,
     #[cfg(test)]
@@ -332,5 +335,5 @@ mod scan_freshness_tests;
 #[path = "inventory_coordinator/maps_skip_memory_tests.rs"]
 mod maps_skip_memory_tests;
 #[cfg(test)]
-#[path = "inventory_coordinator/stop_diff_tests.rs"]
-mod stop_diff_tests;
+#[path = "inventory_coordinator/unseen_tests.rs"]
+mod unseen_tests;

@@ -61,6 +61,11 @@ pub struct VerdictFacts {
 }
 
 impl Evidence {
+    /// Programs of which the start or everything is missing.
+    pub fn pid_descendant_gaps(&self) -> u64 {
+        self.unseen.total().saturating_add(self.read_late)
+    }
+
     /// Rows that counted something without a proven provider file.
     pub(super) fn counted_unresolved_slots(&self) -> usize {
         self.module_unresolved_counted_slots
@@ -281,7 +286,7 @@ impl Evidence {
         // processes must not read as COMPLETE there either. Only
         // selection state (and rebuild gaps beside it) stays
         // selection-gated below.
-        cause(o, "pid_descendant_gaps", self.pid_descendant_gaps > 0);
+        cause(o, "pid_descendant_gaps", self.pid_descendant_gaps() > 0);
         if include_selection {
             cause(
                 o,

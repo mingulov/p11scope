@@ -1010,6 +1010,22 @@ x<count>, ...`, alphabetical by label, with user words for the
 hides its multiplicity either way; the concise coverage line stays
 one line with it. 
 
+`unseen_programs` names the programs that nobody read, so their calls may be
+missing. `inventory` counts them the same way, in its gap row `programs not
+read, calls may be missing`. The object has five fields:
+
+- `ended_unread`: programs, forked children included, that ended before
+  p11scope could read them. Kernel threads do not count.
+- `alive_at_end`: programs that still ran unread when the capture ended.
+- `not_tracked`: ends for which there was no room or no time. They may repeat
+  a program that is counted already.
+- `ended_unread_pids`, `alive_at_end_pids`: the process numbers of the first
+  two, in order, at most 1,024 of each.
+
+All are zero with exact PID scope, which counts nobody else.
+`pid_descendant_gaps` is the sum of the three counts and
+`pid_descendant_gaps_admitted`.
+
 `pid_descendant_gaps` and `multi_rebuild_gaps` are saturating u64 counts,
 present on both the profile and metrics lanes.
 `pid_descendant_gaps` is zero for exact PID scope because process-creation
@@ -1034,9 +1050,9 @@ Replays and further unremembered keys do not increment again.
 pre-admission life is still unobserved. Never above the total; the
 remainder (exits, prune and finish sweeps, sentinels and
 removal-boundary gaps) was never observed — members sighted in
-a walk but never scanned land in the remainder too. The text row splits
-the count (`<total> short-lived process gaps (<admitted> seen after
-start, <rest> never seen)`); the total still gates the
+a walk but never scanned land in the remainder too. The text row names
+the two apart (`<n> programs ended before p11scope could read them (pids
+...); <n> programs read only after they started`); the total still gates the
 verdict on both lanes, and the split never feeds shares, verdicts, or completeness.
 
 `member_stop_attached` counts run-tree provider mappers the member-stop

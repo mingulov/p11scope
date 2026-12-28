@@ -558,10 +558,8 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
         assert_eq!(churn_c["retired"], false);
     } else if churn_c_alive {
         // Alive but never admitted: born after the last enumeration
-        // that could see it, so the stop disclosure names it — the
-        // never-scanned diff on scan capture, the pending-coverage gap
-        // where exec hooks tracked it. Never a caller row, never
-        // silent. (The pid lists bound at ten shown; churn-C's pid is
+        // that could see it, so the row about unread programs names it.
+        // Never a caller row, never silent. (The pid lists bound at ten shown; churn-C's pid is
         // the smallest among missed births absent pid wrap or reuse —
         // pids allocate sequentially and missed births postdate the
         // last enumeration — so truncation cannot hide it behind
@@ -572,8 +570,7 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
         );
         let gaps = doc["gaps"].as_array().unwrap();
         let named = gaps.iter().any(|gap| {
-            (gap["subject"] == "processes missed by the latest scan"
-                || gap["subject"] == "discovery coverage ended before stop")
+            gap["subject"] == UNREAD_PROGRAMS
                 && gap["reason"]
                     .as_str()
                     .is_some_and(|reason| gap_reason_names_pid(reason, churn_c_pid))
@@ -595,13 +592,11 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
         assert_eq!(churn_c["lifecycle"], "exited");
         assert!(churn_c["lifecycle_reason"].is_string());
     } else {
-        // Died before admission: never a caller row, counted in its
-        // named gap — the short-lived aggregate once two passes miss
-        // it, else the pending-coverage gap naming its pid. The
-        // aggregate is count-only by product design and names no pid,
-        // so that disjunct is attribution by elimination (dead plus
-        // unadmitted plus the aggregate present), confounded by any
-        // ambient short-lived program on the host. (Scan-only capture
+        // Died before admission: never a caller row, counted in the row
+        // about unread programs. The row shows its first ten pids only,
+        // so this is attribution by elimination (dead, not admitted, and
+        // the row is there), confounded by any other short-lived program
+        // on the host. (Scan-only capture
         // has no exec hooks, so an unadmitted death there fails loudly
         // here instead of passing silently.)
         assert!(
@@ -610,11 +605,10 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
         );
         let gaps = doc["gaps"].as_array().unwrap();
         let counted = gaps.iter().any(|gap| {
-            gap["subject"] == "short-lived processes never scanned"
-                || (gap["subject"] == "discovery coverage ended before stop"
-                    && gap["reason"]
-                        .as_str()
-                        .is_some_and(|reason| gap_reason_names_pid(reason, churn_c_pid)))
+            gap["subject"] == UNREAD_PROGRAMS
+                && gap["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("ended before p11scope could read"))
         });
         assert!(
             counted,

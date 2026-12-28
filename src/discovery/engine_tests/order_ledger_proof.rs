@@ -693,7 +693,7 @@ fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
         engine.inputs.scope = Scope::System;
         engine.frame.frame_work_budget_ns = u64::MAX;
         let mut session = ScriptedSession::default();
-        for frame in 0..12u32 {
+        for frame in 0..20u32 {
             let at = 1_000_000 + u64::from(frame) * 1_000;
             if walks {
                 engine.note_scope_walk(&BTreeSet::from([listed]), Some(at), Some(at + 1));
@@ -731,20 +731,20 @@ fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
                 );
             }
         }
-        assert_eq!(engine.leader_exit.cgroup_ingress_overflow, !walks);
-        let held = &engine.leader_exit.unmatched_leader_exit_events;
+        assert_eq!(engine.unseen.ends_overflow, !walks);
+        let held = &engine.unseen.ends;
         if walks {
             assert_eq!(
                 engine.pid_descendant_gaps(),
-                12 * 256,
+                20 * 256,
                 "every exit is counted"
             );
             assert_eq!(
                 held.iter().filter(|(pid, _)| *pid == listed).count(),
-                12,
+                20,
                 "exits a mark of the listed process can still claim stay"
             );
-            assert!(held.len() <= 2 * 256 + 12, "held {}", held.len());
+            assert!(held.len() <= 2 * 256 + 20, "held {}", held.len());
         }
     }
 }
@@ -817,7 +817,7 @@ fn order_ledger_proven_backlog_never_files_false_partial() {
 /// claim must stay: then the ledger is really full and says so.
 #[test]
 fn one_batch_of_counted_exits_may_exceed_the_ledger() {
-    const EXITS: u32 = 3 * MAX_SCAN_PIDS as u32;
+    const EXITS: u32 = 3 * crate::discovery::unseen::MAX_UNSEEN as u32;
     for walked_after in [true, false] {
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
@@ -831,8 +831,8 @@ fn one_batch_of_counted_exits_may_exceed_the_ledger() {
                 &mut PendingViewRetirements::new(),
             );
         }
-        assert_eq!(engine.leader_exit.cgroup_ingress_overflow, !walked_after);
-        assert!(engine.leader_exit.unmatched_leader_exit_events.len() <= MAX_SCAN_PIDS);
+        assert_eq!(engine.unseen.ends_overflow, !walked_after);
+        assert!(engine.unseen.ends.len() <= crate::discovery::unseen::MAX_UNSEEN);
         if walked_after {
             assert_eq!(engine.pid_descendant_gaps(), u64::from(EXITS));
         }

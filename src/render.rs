@@ -323,17 +323,13 @@ pub struct Evidence {
     /// or a command line.
     #[serde(skip)]
     pub exit_rescans: ExitRescanEvidence,
+    /// The programs that ran without being read.
     #[serde(skip)]
-    pub pid_descendant_gaps: u64,
-    /// Fresh mid-run admissions inside `pid_descendant_gaps`: members the
-    /// capture admitted (and scanned) whose pre-admission life is still
-    /// unobserved. Never above `pid_descendant_gaps`; the remainder
-    /// (exits, prune and finish sweeps, sentinels and
-    /// removal-boundary gaps) was never observed. Manually
-    /// serialized beside the gap counts; never part of shares or
-    /// verdicts.
+    pub unseen: crate::discovery::unseen::Unseen,
+    /// Programs that were read only after they had started: what they did
+    /// before is not known.
     #[serde(skip)]
-    pub pid_descendant_gaps_admitted: u64,
+    pub read_late: u64,
     /// Run-tree provider mappers the member-stop backstop held until
     /// their probes attached. Manually serialized beside the gap
     /// counts; never part of shares or verdicts.

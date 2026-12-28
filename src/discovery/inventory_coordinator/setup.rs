@@ -117,7 +117,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             leader_exit: leader_exit::LeaderExits::new(),
             native_witness: native_witness::NativeWitness::new(),
             stop: stop::StopState::new(),
-            newcomers: newcomers::Newcomers::new(),
+            read_programs: newcomers::ReadPrograms::new(),
             cgroup_pass: cgroup_pass::CgroupPass::new(),
             diag: diagnostics::DiagnosticsState::new(),
             #[cfg(test)]
@@ -245,20 +245,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             passes: self.scan_pass.number(),
             maps_prior: self.scan_pass.maps_prior.clone(),
             mapper_groups_prior: self.scan_pass.mapper_groups_prior.clone(),
-            ever_enumerated: self.newcomers.ever_enumerated.clone(),
-            post_pass_exec_newcomers: self
-                .newcomers
-                .post_pass_exec_newcomers
-                .keys()
-                .copied()
-                .collect(),
-            pending_exec_newcomers: self.newcomers.pending_exec_newcomers.clone(),
-            short_lived_never_scanned: self.newcomers.short_lived_never_scanned,
-            short_lived_untracked: self.newcomers.short_lived_untracked,
+            read_programs: self.read_programs.read.clone(),
+            unread_programs: self.engine.unseen.waiting().clone(),
+            unseen: self.engine.unseen.report().clone(),
             last_scan_progress: self.cgroup_pass.last_scan_progress,
             scanned_owners: self.native_owners.scanned_owners.clone(),
             churned_owners: self.native_owners.churned_owners.clone(),
-            completed_scan_pass: self.newcomers.completed_scan_pass,
+            completed_scan_pass: self.read_programs.completed_pass,
             walk_incomplete_passes: self.cgroup_pass.walk_incomplete_passes,
             scan_freshness: self.scan_freshness_for_test(),
         }

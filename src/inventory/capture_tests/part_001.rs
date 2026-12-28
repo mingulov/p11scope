@@ -533,10 +533,6 @@ struct ScriptedLane {
     /// post-last-pass coverage fixture): popped per service call, so the
     /// first service drains the head entry. Empty: no EXEC records.
     staged_execs: VecDeque<Vec<u32>>,
-    /// EXEC (pid, task ticket) pairs each discovery service returns, in
-    /// service order (the pid-reuse twin of the fixture above): popped
-    /// per service call. Empty: no ticketed EXEC records.
-    staged_ticketed_execs: VecDeque<Vec<(u32, u64)>>,
     /// The DISCOVERY ring-loss counter each read reports, in read order
     /// (the last one repeats; empty: 0).
     ring_loss: VecDeque<u64>,
@@ -635,7 +631,6 @@ impl ScriptedLane {
             detach_done: false,
             teardown: InfoTeardown::Proven,
             staged_execs: VecDeque::new(),
-            staged_ticketed_execs: VecDeque::new(),
             ring_loss: VecDeque::new(),
             malformed: VecDeque::new(),
             failed_services: HashSet::new(),

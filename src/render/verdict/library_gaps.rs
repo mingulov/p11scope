@@ -66,7 +66,7 @@ pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
 /// when the capture saw a process it may have missed calls of, or a library
 /// learned after its first use.
 pub(crate) fn unheld_children_line(ev: &Evidence) -> Option<&'static str> {
-    let missed = ev.pid_descendant_gaps > 0
+    let missed = ev.pid_descendant_gaps() > 0
         || ev
             .skipped
             .iter()

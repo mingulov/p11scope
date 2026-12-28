@@ -457,7 +457,7 @@ fn newcomer_pid_admitted_before_deferred_backlog() {
     );
     assert!(!kept.contains(&backlog_tail), "the tail defers: {kept:?}");
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&backlog_tail),
+        engine.unseen.waiting.contains_key(&backlog_tail),
         "the deferred tail is marked backlog"
     );
 
@@ -466,7 +466,7 @@ fn newcomer_pid_admitted_before_deferred_backlog() {
         &[initial, backlog_head, backlog_tail, newcomer],
     );
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&newcomer),
+        !engine.unseen.waiting.contains_key(&newcomer),
         "the fresh pid is an unmarked newcomer"
     );
     refresh_inventory_once(&mut engine);
@@ -530,7 +530,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     assert_eq!(backlog.len(), 40, "forty backlog pids defer");
     for pid in &backlog {
         assert!(
-            engine.newcomer.newcomer_first_seen.contains_key(pid),
+            engine.unseen.waiting.contains_key(pid),
             "deferred pid {pid} is marked backlog"
         );
     }
@@ -541,7 +541,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     e06_write_listing(scope_dir.path(), &listing);
     for pid in &fresh_pool {
         assert!(
-            !engine.newcomer.newcomer_first_seen.contains_key(pid),
+            !engine.unseen.waiting.contains_key(pid),
             "fresh pid {pid} is an unmarked newcomer"
         );
     }
@@ -578,7 +578,7 @@ fn newcomer_share_bounded_at_the_engine_call_site() {
     assert_eq!(deferred.len(), 16, "sixteen pids defer to the next tick");
     for pid in &deferred {
         assert!(
-            engine.newcomer.newcomer_first_seen.contains_key(pid),
+            engine.unseen.waiting.contains_key(pid),
             "deferred pid {pid} stays marked"
         );
     }

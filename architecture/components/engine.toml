@@ -246,11 +246,6 @@ fields = [
   "exited_removed_leader_exit_views",
   "released_leader_exit_proofs",
   "static_probes_process_wide",
-  "unmatched_leader_exit_events",
-  "consumed_leader_exit_events",
-  "cgroup_ingress_overflow",
-  "all_leader_exit_events",
-  "exit_order_overflow",
   "exit_map",
   "task_uprobe_link_losses",
 ]
@@ -357,8 +352,7 @@ struct_name = "EngineCgroupState"
 owner_file = "src/discovery/engine/cgroup.rs"
 fields = [
   "base_counters",
-  "pid_descendant_gaps",
-  "pid_descendant_gaps_admitted",
+  "read_late",
   "admitted_cgroup_views",
   "admitted_cgroup_pid_counts",
 ]
@@ -368,14 +362,6 @@ field = "newcomer"
 struct_name = "NewcomerState"
 owner_file = "src/discovery/engine/newcomer.rs"
 fields = [
-  "newcomer_first_seen",
-  "newcomer_counted",
-  "newcomer_gap_pids",
-  "newcomer_gap_overflow",
-  "scope_listed_since",
-  "last_scope_walk",
-  "known_kernel_threads",
-  "departed_kernel_threads",
   "newcomer_ages",
   "inventory_passes",
   "dropped_pass_gaps",
@@ -385,6 +371,24 @@ fields = [
   "force_full_candidate",
   "consecutive_dropped_passes",
   "isolation_trial_budget_for_test",
+]
+
+[[component]]
+field = "unseen"
+struct_name = "UnseenPrograms"
+owner_file = "src/discovery/unseen.rs"
+fields = [
+  "waiting",
+  "counted",
+  "pruned",
+  "pruned_overflow",
+  "listed_since",
+  "last_list",
+  "ends",
+  "matched_ends",
+  "full_at_list",
+  "ends_overflow",
+  "seen",
 ]
 
 [[component]]

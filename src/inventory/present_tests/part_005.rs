@@ -533,17 +533,16 @@ fn concise_inventory_points_short_lived_misses_to_run() {
         caller: None,
         module: None,
         pid: None,
-        subject: crate::discovery::engine::inventory_coordinator::SHORT_LIVED_NEVER_SCANNED_SUBJECT
-            .into(),
-        reason: crate::discovery::engine::inventory_coordinator::short_lived_never_scanned_reason(
-            54, 0,
-        ),
+        subject: crate::discovery::engine::inventory_coordinator::UNSEEN_PROGRAMS_SUBJECT.into(),
+        reason: crate::discovery::unseen::Unseen::for_test(&[54, 55], &[], 0)
+            .text()
+            .unwrap(),
         budget: None,
         repeats: 1,
     });
     let out = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
     assert!(
-        out.contains("54 short-lived process(es)"),
+        out.contains("note: 2 programs ended before p11scope could read them (pids 54, 55)"),
         "concise names the missed count: {out}"
     );
     assert!(

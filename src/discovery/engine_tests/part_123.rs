@@ -819,26 +819,6 @@ fn learned_staging_applies_without_a_discovery_batch() {
     );
 }
 
-/// Fix4 failure twin (sm1 strict-system gap): a kernel-thread exit
-/// (a btrfs-endio-write kworker on a quiet host) must not count a
-/// descendant gap. The exit drains for a pid the ledger already
-/// proved a kernel thread; the gap stays 0.
-#[test]
-fn system_kworker_exit_counts_no_descendant_gap() {
-    // Empty proc fixture: the known set alone drives the skip, with
-    // no host /proc involved.
-    let dir = tempfile::tempdir().unwrap();
-    let mut engine = system_generation_engine();
-    engine.inputs.proc_root = dir.path().to_path_buf();
-    engine.newcomer.known_kernel_threads.insert(4242, 0);
-    drain_newcomer_exit(&mut engine, 4242, 200);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        0,
-        "a proven kernel-thread exit must not gap"
-    );
-}
-
 /// Fix4 healthy twin: a real user-process descendant exit still
 /// counts. Pid 4343 is unclassifiable under the empty proc fixture,
 /// so fail-closed counts it like any user generation.

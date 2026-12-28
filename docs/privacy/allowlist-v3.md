@@ -873,6 +873,17 @@ beside the slice-1 image sets, in the same bounds.
 | --- | --- | --- | --- |
 | Unidentified caller image host `pid_host` and `first_call_ns` | The kernel tgid in host (init-namespace) numbering, with the row's first-association instant, of a CALLER_USE row the binder could not bind to any caller incarnation — read from the row already in hand. No `/proc` read for these numbers themselves: no name, no cmdline/environ, no argument or memory read. (Executable naming under the next row reads `/proc` for its own sources; the numbers stay unread.) Equal numbers across images are pid reuse, not identity. | Public per module in `p11scope/inventory/v1` (`modules[].unbound_use.pids`, complete while `pids_dropped` is zero), up to five on the concise `unidentified callers` line, all collected on the verbose `host pids` line. Bounded (4096 per module, 16384 run-wide; LIM-1, never lowered); saturation counts, never refuses. | Historical only, always qualified (`not running now or never scanned`): a listed pid is never the process now holding that number, and a live different process at that pid is not described. Documented in [inventory v1](../schema/inventory-v1.md#privacy). |
 
+## Programs that nobody could read
+
+**Status: IMPLEMENTED.** `profile`, `trace`, `run` and `inventory` name by
+process number the programs whose calls may be missing because p11scope could
+not read them in time. Nothing else about these programs is published: no
+name, path, command line or environment.
+
+| Field | Source, authority and validation | Retention and public output | Failure and required evidence |
+| --- | --- | --- | --- |
+| `evidence.unseen_programs` `{ended_unread, ended_unread_pids, alive_at_end, alive_at_end_pids, not_tracked}`; in `inventory` the gap row `programs not read, calls may be missing` | Process numbers from the exec and exit events that the capture already gets and from the lists of `/proc` or of the cgroup that it already makes, with one more such list at the end. No argument or memory read. | Counts; at most 1,024 numbers of each kind in the JSON of `profile`, `trace` and `run`, at most ten of each in every text and in the gap row. Nothing with exact PID scope, which counts nobody else. | An end without room or without a time counts in `not_tracked`. The coverage is then partial. |
+
 ## Unidentified caller executables (owner ruling 2026-11-07)
 
 **Status: IMPLEMENTED on this branch per the owner ruling of

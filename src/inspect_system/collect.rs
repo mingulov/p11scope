@@ -783,5 +783,6 @@ pub(crate) fn collect_pid_with_count_manifests(
     // A failed clock read stays unmeasured (None): no shield, old
     // absence behavior. Never a silent zero stamp.
     catalog.collection_start_ns = collection_start_ns;
+    catalog.collection_end_ns = monotonic_ns();
     Ok(catalog)
 }

@@ -44,6 +44,11 @@ impl LookedRows {
         &self.looked
     }
 
+    /// The processes that a row names as not looked at.
+    pub(crate) fn named_pids(&self) -> Vec<u32> {
+        self.filed.keys().filter_map(|row| row.pid).collect()
+    }
+
     pub(crate) fn all_looked(&self) -> bool {
         self.all_looked
     }

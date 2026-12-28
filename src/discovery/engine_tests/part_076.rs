@@ -62,7 +62,7 @@ fn refresh_queue_full_consumed_live_member_defers_unfinished() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
     let live = FAKE_PID_FLOOR + 20_000;
     std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
-    engine.newcomer.newcomer_first_seen.insert(live, Some(1_000_000));
+    engine.unseen.waiting.insert(live, Some(1_000_000));
     let accepted = engine.request_refresh_consumed(live, Some(4_000_000));
     assert_eq!(
         r2_refusal(&engine, accepted),

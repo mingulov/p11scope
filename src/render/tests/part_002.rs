@@ -31,9 +31,9 @@ fn profile_v3_gap_exe_hints_do_not_move_call_or_attribution_surfaces() {
         vec![sign, encrypt]
     };
     let mut plain_ev = evidence();
-    plain_ev.pid_descendant_gaps = 2;
+    plain_ev.unseen.not_tracked = 2;
     let mut armed_ev = evidence();
-    armed_ev.pid_descendant_gaps = 2;
+    armed_ev.unseen.not_tracked = 2;
     armed_ev.gap_exe_hints = Some(GapExeHints {
         links_provider: 1,
         links_pkcs11_loader: 0,
@@ -186,9 +186,9 @@ fn profile_v3_gap_exit_mappings_do_not_move_call_or_attribution_surfaces() {
         vec![sign, encrypt]
     };
     let mut plain_ev = evidence();
-    plain_ev.pid_descendant_gaps = 2;
+    plain_ev.unseen.not_tracked = 2;
     let mut armed_ev = evidence();
-    armed_ev.pid_descendant_gaps = 2;
+    armed_ev.unseen.not_tracked = 2;
     armed_ev.discovery.gap_exit_mappings = Some(GapExitMappings {
         mapped: 1,
         unknown: 1,
@@ -394,9 +394,9 @@ fn metrics_armed_gap_splits_do_not_move_call_or_layer_surfaces() {
         vec![sign]
     };
     let mut plain_ev = evidence();
-    plain_ev.pid_descendant_gaps = 2;
+    plain_ev.unseen.not_tracked = 2;
     let mut armed_ev = evidence();
-    armed_ev.pid_descendant_gaps = 2;
+    armed_ev.unseen.not_tracked = 2;
     armed_ev.gap_exe_hints = Some(GapExeHints {
         links_provider: 1,
         links_pkcs11_loader: 0,

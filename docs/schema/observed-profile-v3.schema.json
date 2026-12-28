@@ -79,7 +79,7 @@
         "uretprobe_override", "vendor_interfaces",
         "verdict_detail",
         "coverage_retired_slots", "nest_suppressed", "nest_untracked",
-        "pid_descendant_gaps", "pid_descendant_gaps_admitted",
+        "unseen_programs", "pid_descendant_gaps", "pid_descendant_gaps_admitted",
         "multi_rebuild_gaps", "member_stop_attached", "member_stop_unattached",
         "learned_staged_files", "learned_event_loss", "learned_cap_skipped",
         "learned_proof_gaps"
@@ -953,6 +953,27 @@
           "properties": {
             "available": {"type": "boolean"},
             "reason": {"enum": ["not_enabled", null]}
+          }
+        },
+        "unseen_programs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ended_unread", "ended_unread_pids", "alive_at_end",
+            "alive_at_end_pids", "not_tracked"
+          ],
+          "properties": {
+            "ended_unread": {"type": "integer", "minimum": 0},
+            "ended_unread_pids": {
+              "type": "array", "maxItems": 1024,
+              "items": {"type": "integer", "minimum": 0}
+            },
+            "alive_at_end": {"type": "integer", "minimum": 0},
+            "alive_at_end_pids": {
+              "type": "array", "maxItems": 1024,
+              "items": {"type": "integer", "minimum": 0}
+            },
+            "not_tracked": {"type": "integer", "minimum": 0}
           }
         },
         "pid_descendant_gaps": {"type": "integer", "minimum": 0},

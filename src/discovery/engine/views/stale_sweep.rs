@@ -4,19 +4,6 @@
 
 use super::*;
 
-/// True when `pid` is provably a kernel thread with no user address
-/// space: the `PF_KTHREAD` flag in `{proc_root}/<pid>/stat` plus an
-/// empty `{proc_root}/<pid>/maps` (one byte decides; a mapping-heavy
-/// address space is never read whole). The single-pid twin of the
-/// sweep predicate above, for pids the sweep never snapshotted, so
-/// the exit/descendant-gap ledger skips kernel-thread generations at
-/// the same cause. Fail-closed: any unreadable or unparsable input —
-/// a reaped pid, a refused maps read, a malformed stat — answers
-/// false and the caller keeps counting.
-pub(crate) fn pid_is_kernel_thread(proc_root: &Path, pid: u32) -> bool {
-    crate::process::process_is_kthread_under(proc_root, pid) && maps_is_empty(proc_root, pid)
-}
-
 /// The `discovery[]` record: what was found, where it was found, and how well
 /// the two sources agreed. Identity is `{dev, ino, sha256}` — a path here is
 /// only the label the source that saw it used, and for anything the scan found

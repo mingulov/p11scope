@@ -183,8 +183,8 @@ impl Engine {
         in_hand: &[QueuedDiscoveryRecord],
     ) {
         if self.leader_exit.order.exits.len() < EXIT_ORDER_RETIRE_FLOOR
-            && (self.leader_exit.unmatched_leader_exit_events.len() < EXIT_ORDER_RETIRE_FLOOR
-                || self.newcomer.last_walk_start().is_none())
+            && (self.unseen.ends_kept() < EXIT_ORDER_RETIRE_FLOOR
+                || self.unseen.last_list_start().is_none())
         {
             return;
         }
@@ -213,13 +213,9 @@ impl Engine {
     /// walk of their own pass, so most of them are settled already. A record
     /// leaves the ring once, so only one that was put back can come again. A
     /// sweep that frees nothing is not repeated before the next walk.
-    pub(super) fn has_room_for_unmatched_exit(&mut self) -> bool {
-        if self.leader_exit.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS {
-            return true;
-        }
-        let walk = self.newcomer.last_walk_start();
-        if walk.is_none() || self.leader_exit.full_at_walk == walk {
-            return false;
+    pub(super) fn make_room_for_ends(&mut self) {
+        if !self.unseen.wants_room() {
+            return;
         }
         let parked = self.intake.pending().iter();
         let batch = self.terminal.batch();
@@ -228,31 +224,12 @@ impl Engine {
             .map(|queued| (queued.record.pid_tgid >> 32) as u32)
             .collect();
         self.retire_unmatched_exits(held);
-        let room = self.leader_exit.unmatched_leader_exit_events.len() < MAX_SCAN_PIDS;
-        if !room {
-            self.leader_exit.full_at_walk = walk;
-        }
-        room
     }
 
     /// Forgets the counted exits no later step can ask about: no record in
-    /// `held` names the pid (a repeated delivery), no view holds it, and the
-    /// exit lies before every generation a mark can still name. A process
-    /// first listed by the next walk starts at the last walk at the earliest
-    /// ([`Self::newcomer_generation_bound`]).
+    /// `held` names the pid (a repeated delivery) and no view holds it.
     fn retire_unmatched_exits(&mut self, mut held: BTreeSet<u32>) {
-        let Some(last_walk) = self.newcomer.last_walk_start() else {
-            return;
-        };
         held.extend(self.view_table.views().iter().map(ProcessView::pid));
-        let listed = self.newcomer.listed_since();
-        let state = &mut self.leader_exit;
-        state.unmatched_leader_exit_events.retain(|(pid, at)| {
-            held.contains(pid) || *at >= listed.get(pid).copied().unwrap_or(last_walk)
-        });
-        let kept = &state.unmatched_leader_exit_events;
-        state
-            .consumed_leader_exit_events
-            .retain(|exit| kept.contains(exit));
+        self.unseen.forget_old_ends(&held);
     }
 }

@@ -107,59 +107,35 @@ fn verbose_drops_the_dominant_class_fragment() {
     );
 }
 
-/// CLI text: the descendant-gap row splits, in plain words, into
-/// members seen after start versus never seen (run-path R6: no
-/// internal "admitted/scanned" wording). The total still gates the verdict, and
-/// a corrupt split (admitted above the total) clamps instead of
-/// rendering a negative remainder.
+/// The text names the programs nobody read, and apart from them the ones
+/// that were read late.
 #[test]
-fn descendant_gap_split_names_seen_after_start_and_never_seen() {
+fn programs_never_read_and_read_late_are_told_apart() {
     let mut ev = evidence();
-    ev.pid_descendant_gaps = 32;
-    ev.pid_descendant_gaps_admitted = 5;
+    ev.unseen = crate::discovery::unseen::Unseen::for_test(&[12, 15], &[], 0);
+    ev.read_late = 5;
     ev.verdict();
     assert_eq!(ev.completeness, "PARTIAL");
+    let never = ev.unseen.text().unwrap();
     for verbosity in [
         crate::cli::TextVerbosity::Concise,
         crate::cli::TextVerbosity::Verbose,
     ] {
         let out = scope_summary_with_verbosity("pid", &reports_fixture(), &ev, verbosity);
         assert!(
-            out.contains("32 short-lived process gaps (5 seen after start, 27 never seen)"),
+            out.contains(&format!("{never}; 5 programs read only after they started")),
             "{verbosity:?}: {out}"
         );
-        assert!(!out.contains("admitted/scanned"), "{verbosity:?}: {out}");
     }
-    // Nothing admitted: the whole count was never observed.
     let mut ev = evidence();
-    ev.pid_descendant_gaps = 19;
-    ev.pid_descendant_gaps_admitted = 0;
+    ev.read_late = 1;
     ev.verdict();
     let out = scope_summary("pid", &reports_fixture(), &ev);
     assert!(
-        out.contains("19 short-lived process gaps (0 seen after start, 19 never seen)"),
+        out.contains("1 program read only after it started"),
         "{out}"
     );
-    // Singular stays singular.
-    let mut ev = evidence();
-    ev.pid_descendant_gaps = 1;
-    ev.pid_descendant_gaps_admitted = 1;
-    ev.verdict();
-    let out = scope_summary("pid", &reports_fixture(), &ev);
-    assert!(
-        out.contains("1 short-lived process gap (1 seen after start, 0 never seen)"),
-        "{out}"
-    );
-    // A corrupt split clamps: admitted never renders above total.
-    let mut ev = evidence();
-    ev.pid_descendant_gaps = 2;
-    ev.pid_descendant_gaps_admitted = 9;
-    ev.verdict();
-    let out = scope_summary("pid", &reports_fixture(), &ev);
-    assert!(
-        out.contains("2 short-lived process gaps (2 seen after start, 0 never seen)"),
-        "{out}"
-    );
+    assert!(!out.contains("could read"), "{out}");
 }
 
 /// The versioned evidence publishes the new gap keys as u64
@@ -167,8 +143,8 @@ fn descendant_gap_split_names_seen_after_start_and_never_seen() {
 #[test]
 fn versioned_evidence_publishes_the_new_gap_keys() {
     let mut ev = evidence();
-    ev.pid_descendant_gaps = 32;
-    ev.pid_descendant_gaps_admitted = 5;
+    ev.unseen.not_tracked = 27;
+    ev.read_late = 5;
     ev.member_stop_attached = 1;
     ev.member_stop_unattached = 0;
     ev.verdict();
@@ -180,6 +156,8 @@ fn versioned_evidence_publishes_the_new_gap_keys() {
         false,
     );
     let evidence = &document["evidence"];
+    assert_eq!(evidence["pid_descendant_gaps"], 32);
+    assert_eq!(evidence["unseen_programs"], ev.unseen.json());
     assert_eq!(evidence["pid_descendant_gaps_admitted"], 5);
     assert!(evidence["pid_descendant_gaps_admitted"].is_u64());
     assert_eq!(evidence["member_stop_attached"], 1);

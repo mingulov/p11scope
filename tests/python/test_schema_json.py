@@ -1247,9 +1247,13 @@ class SchemaOracleAgreement(unittest.TestCase):
                 missing["evidence"].pop(field, None)
                 with self.assertRaises(AssertionError):
                     CHECKER["exact_metrics_schema"](missing)
-                self.assertEqual(
-                    evidence_schema()["properties"][field],
-                    {"type": "integer", "minimum": 0})
+                shape = evidence_schema()["properties"][field]
+                if field == "unseen_programs":
+                    self.assertEqual(
+                        set(shape["required"]),
+                        set(document["evidence"][field]))
+                    continue
+                self.assertEqual(shape, {"type": "integer", "minimum": 0})
 
     def test_metrics_gap_counts_are_exact(self):
         """The v0.7.2 metrics disclosure exactness rules: non-owned

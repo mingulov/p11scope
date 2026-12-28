@@ -612,8 +612,8 @@ fn concise_gap_summary_folds_kernel_thread_notes_with_summed_total() {
         caller: None,
         module: None,
         pid: None,
-        subject: "short-lived processes never scanned".into(),
-        reason: "179 short-lived process(es) started and exited before a completed pass".into(),
+        subject: "programs not read, calls may be missing".into(),
+        reason: "179 programs ended before p11scope could read them".into(),
         budget: None,
         repeats: 1,
     });
@@ -635,7 +635,7 @@ fn concise_gap_summary_folds_kernel_thread_notes_with_summed_total() {
         "the header still counts every retained row:\n{concise}"
     );
     assert!(
-        concise.contains("179 short-lived process(es) started and exited before a completed pass"),
+        concise.contains("179 programs ended before p11scope could read them"),
         "other subjects keep their own lines:\n{concise}"
     );
     let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);

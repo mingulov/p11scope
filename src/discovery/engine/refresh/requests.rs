@@ -206,7 +206,7 @@ impl Engine {
                 if consumed && !self.refused_refresh_retryable(pid, owner, record_hook_ts_ns) {
                     self.intake.note_truncated(1);
                     // Diff-first arrivals retain their known dropped age.
-                    let seen = self.newcomer.first_seen(pid);
+                    let seen = self.unseen.waiting().get(&pid).copied().flatten();
                     self.newcomer
                         .note_dropped_age(newcomer_age_ms(seen, now_ns));
                     self.mark_live_loss("live discovery refresh", REFRESH_QUEUE_DROPPED_REASON);
@@ -230,7 +230,7 @@ impl Engine {
                 if consumed {
                     self.intake.note_truncated(1);
                     let refresh_seen = existing_first_seen;
-                    let diff_seen = self.newcomer.first_seen(pid);
+                    let diff_seen = self.unseen.waiting().get(&pid).copied().flatten();
                     let seen = match (refresh_seen, diff_seen) {
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (Some(a), None) | (None, Some(a)) => Some(a),

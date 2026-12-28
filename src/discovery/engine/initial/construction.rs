@@ -39,6 +39,7 @@ impl Engine {
             timings: CausalTimings::default(),
             stage_timings: crate::timing::StageTimings::new(),
             newcomer: NewcomerState::empty(),
+            unseen: Default::default(),
             pid_class: PidClassCache::empty(),
             getter: GetterState::empty(),
             expected_exit: ExpectedExitState::empty(),

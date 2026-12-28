@@ -531,7 +531,7 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
     let peer = peers[0].pid();
     let view = ProcessView::open(ProcessViewId::for_test(4), peer).unwrap();
     let module = child_provider_modules(&view)[1].clone();
-    case.engine.newcomer.newcomer_first_seen.insert(peer, Some(17));
+    case.engine.unseen.waiting.insert(peer, Some(17));
     assert!(case.engine.request_refresh(peer, Some(23)));
     let original = case.engine.refresh_queue[&peer].clone();
     let mut pins = case.engine.publish.pinned.clone();
@@ -564,7 +564,7 @@ fn async_global_candidate_handoff_keeps_only_actual_historical_retired_prefix() 
     assert!(outcome.unpublished_views.contains(&view.id()));
     assert_eq!(case.engine.view_table.views.len(), 1);
     assert_eq!(case.engine.refresh_queue[&peer], original);
-    assert_eq!(case.engine.newcomer.newcomer_first_seen[&peer], Some(17));
+    assert_eq!(case.engine.unseen.waiting[&peer], Some(17));
 }
 
 #[test]
@@ -797,9 +797,9 @@ fn async_global_pending_frames_preserve_scope_and_all_original_ages() {
     let scope = case.bounded_scope();
     let pid = case.child.pid();
     case.engine.request_refresh_consumed(pid, Some(123));
-    case.engine.newcomer.newcomer_first_seen.insert(9_000_000, Some(321));
+    case.engine.unseen.waiting.insert(9_000_000, Some(321));
     let requests = case.engine.refresh_queue.snapshot_map_for_test();
-    let newcomers = case.engine.newcomer.newcomer_first_seen.clone();
+    let newcomers = case.engine.unseen.waiting.clone();
     let scans = case.engine.turnover.deep_scans;
     case.hold_pending();
     // Enumeration now sees a different population. Pending must not prune the
@@ -809,7 +809,7 @@ fn async_global_pending_frames_preserve_scope_and_all_original_ages() {
         refresh_inventory_with(&mut case.engine, &mut case.session);
     }
     assert_eq!(case.engine.refresh_queue.snapshot_map_for_test(), requests);
-    assert_eq!(case.engine.newcomer.newcomer_first_seen, newcomers);
+    assert_eq!(case.engine.unseen.waiting, newcomers);
     assert_eq!(case.engine.turnover.deep_scans, scans);
     assert_eq!(case.engine.publish.plan.slots.len(), 1);
     assert!(case.session.attached_slots.is_empty());

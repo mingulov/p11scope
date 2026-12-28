@@ -367,15 +367,16 @@ pub(crate) fn evidence_for(
         discovery_truncated,
     ] = facts.discovery_losses();
     let pause_status = pause.status();
-    let pid_descendant_gaps = engine.pid_descendant_gaps();
-    let pid_descendant_gaps_admitted = engine.pid_descendant_gaps_admitted();
+    let unseen = engine.unseen_programs();
+    let some_unseen = unseen.total() > 0;
+    let read_late = engine.pid_descendant_gaps_admitted();
     let (member_stop_attached, member_stop_unattached) = engine.member_stop_coverage();
     let mut interface_selection = if include_selection {
         engine.interface_selection()
     } else {
         Default::default()
     };
-    if pid_descendant_gaps > 0 {
+    if some_unseen || read_late > 0 {
         interface_selection.mark_descendant_gap();
     }
     let mut ev = render::Evidence {
@@ -503,8 +504,8 @@ pub(crate) fn evidence_for(
         attach_backend,
         object_capture,
         exit_rescans: engine.exit_rescan_evidence(),
-        pid_descendant_gaps,
-        pid_descendant_gaps_admitted,
+        unseen,
+        read_late,
         member_stop_attached,
         member_stop_unattached,
         multi_rebuild_gaps: engine.multi_rebuild_gaps(),
@@ -587,10 +588,7 @@ pub(crate) fn evidence_for(
             ev.skipped.push(out);
         }
     }
-    if !include_selection
-        && pid_descendant_gaps > pid_descendant_gaps_admitted
-        && !engine.is_owned_run()
-    {
+    if !include_selection && some_unseen && !engine.is_owned_run() {
         ev.skipped.push(render::capture_skipped_out(
             &crate::discovery::scan::Skipped {
                 subject: render::METRICS_SHORT_LIVED_SUBJECT.into(),

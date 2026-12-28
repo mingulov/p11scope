@@ -539,7 +539,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
                 .unwrap_or_else(|error| panic!("{what}: apply failed: {error:#}"));
             let settled = owned.iter().all(|pid| {
                 engine
-                    .leader_exit.unmatched_leader_exit_events
+                    .unseen.ends
                     .iter()
                     .any(|(exit_pid, _)| exit_pid == pid)
             });
@@ -549,7 +549,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             assert!(
                 std::time::Instant::now() < deadline,
                 "{what}: owned exits unsettled after 90s: ledger has {:?}",
-                engine.leader_exit.unmatched_leader_exit_events
+                engine.unseen.ends
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -718,7 +718,7 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let mut pending = PendingViewRetirements::new();
-    for index in 0..=MAX_SCAN_PIDS {
+    for index in 0..=crate::discovery::unseen::MAX_UNSEEN {
         let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
         exit.kind = DISCOVERY_KIND_LEADER_EXIT;
         exit.pid_tgid = (index as u64 + 1) << 32;
@@ -728,12 +728,12 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
     let after_overflow = engine.pid_descendant_gaps();
     let mut further: DiscoveryRecord = unsafe { std::mem::zeroed() };
     further.kind = DISCOVERY_KIND_LEADER_EXIT;
-    further.pid_tgid = (MAX_SCAN_PIDS as u64 + 2) << 32;
-    further.hook_ts_ns = MAX_SCAN_PIDS as u64 + 2;
+    further.pid_tgid = (crate::discovery::unseen::MAX_UNSEEN as u64 + 2) << 32;
+    further.hook_ts_ns = crate::discovery::unseen::MAX_UNSEEN as u64 + 2;
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &further, &mut pending);
-    assert_eq!(after_overflow, MAX_SCAN_PIDS as u64 + 1);
-    assert_eq!(engine.pid_descendant_gaps(), after_overflow);
-    assert!(engine.leader_exit.cgroup_ingress_overflow);
+    assert_eq!(after_overflow, crate::discovery::unseen::MAX_UNSEEN as u64 + 1);
+    assert_eq!(engine.pid_descendant_gaps(), after_overflow + 1);
+    assert!(engine.unseen.ends_overflow);
     assert_eq!(
         engine
             .publish.counters

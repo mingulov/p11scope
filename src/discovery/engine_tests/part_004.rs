@@ -293,7 +293,7 @@ fn generational_removal_carry_stays_claimless_across_unrelated_refresh() {
     // Empty preserve set: System scope with no newcomers waiting (pinned
     // so the purge below cannot pass vacuously behind a preserve).
     assert!(
-        engine.newcomer.newcomer_first_seen.is_empty(),
+        engine.unseen.waiting.is_empty(),
         "no newcomers wait, so the refresh preserves nothing"
     );
     let refreshed = vec![(view_b, Vec::new(), PinnedObjects::empty())];
@@ -335,7 +335,7 @@ fn generational_removal_carry_stays_claimless_across_unrelated_refresh() {
     engine.publish.pinned = next.pinned;
     engine.publish.modules = next.modules;
     assert!(
-        engine.newcomer.newcomer_first_seen.is_empty(),
+        engine.unseen.waiting.is_empty(),
         "no newcomers wait, so the second refresh preserves nothing"
     );
     let refreshed_again = vec![(view_b, Vec::new(), PinnedObjects::empty())];

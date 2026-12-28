@@ -7,7 +7,7 @@ use super::*;
 pub(crate) fn empty_catalog() -> Catalog {
     Catalog {
         collection_start_ns: None,
-        arrivals_seen: None,
+        collection_end_ns: None,
         scan_status: "complete",
         lowering: None,
         enumerated: 0,

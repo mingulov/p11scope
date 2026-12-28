@@ -215,10 +215,6 @@ change, or when more than 32 programs ran in the group.
 The two commands follow programs and libraries in different ways, so their
 reports can differ:
 
-- Programs that ended before p11scope could look at them: `profile` counts every
-  such program, also a forked child, when the functions of its library are
-  hooked already. `inventory` counts only programs started with `exec` that two
-  scans missed, and with `--cgroup` none.
 - Sessions and operations: after unusual courses, such as a call whose mechanism
   cannot be read or a session closed twice, the two can count sessions and
   operations differently.
@@ -1066,7 +1062,7 @@ Since: 0.1.0 behaves the same. Fix: planned.
 
 Fixed in 0.8.2: a reused slot counts as a new arrival.
 
-Before that, in a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `seen after start`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
+Before that, in a live `--cgroup` capture, a process that joins the cgroup after the capture starts is not counted in `pid_descendant_gaps_admitted` (rendered `read only after they started`) when it reuses an internal slot freed by a process that exited. The run still reads PARTIAL in every case tested (64 of 64 live runs) because other gap causes are present, but the count of late arrivals in the report can be too low (often 0).
 
 Since: 0.2.0 behaves the same, up to and including v0.8.1. Fixed in: 0.8.2.
 
@@ -1434,10 +1430,12 @@ slowly on long, busy system-wide captures; the rate depends on the host
 and workload, and shows in the observer's peak memory.
 A tighter bound is planned for a later release.
 
-### Short-lived processes never scanned
+### Short-lived programs that nobody could read
 
-Processes that exit before any scan examines them still count only in
-the aggregate `short-lived processes never scanned` gap. Exit-time
+Programs that end before p11scope can read them are counted, and named by
+process number, but not attributed: `unseen_programs` in the report of
+`profile`, `trace` and `run`, and the row `programs not read` of
+`inventory`. Exit-time
 verdicts (`mapped`/`unknown`, plus `STATIC HINT` identity hints under
 `--track-short-lived`) classify them, but full per-caller call
 attribution below the discovery floor is still planned.
@@ -2536,10 +2534,10 @@ Short-lived processes missed at system scale are counted only as gaps
 (`pid_descendant_gaps`); their calls through attached providers still
 count. A process whose main thread had already exited when the capture
 first met it is not admitted, and its calls are not counted; with `--cgroup`
-it is admitted when exactly one other thread goes on. The
-`short-lived processes never scanned` inventory gap counts only captures
-with the native EXEC lane; scan-only captures cannot count inter-pass
-deaths, and processes already gone at first contact are never admitted.
+it is admitted when exactly one other thread goes on. `inventory` counts
+the same programs in its row `programs not read`. With `--capture scan` it
+gets no event when a program ends, so it names only the programs that still
+ran at the end.
 Every process admitted after the initial membership sweep — a fork child,
 an ambient fork, any newcomer — and every leader exit that matches no
 admitted generation counts `pid_descendant_gaps` and keeps the observation
@@ -2741,8 +2739,8 @@ admission rows.
 
 Processes that exit before any scan examines them (tens to hundreds
 of milliseconds on a loaded host) never gain caller records at all:
-they count only in the aggregate `short-lived processes never
-scanned` gap together with ambient churn, not in the per-caller
+they are counted and named by process number in the row `programs not
+read` together with other programs of the machine, not in the per-caller
 gaps above. Per-caller attribution below the discovery floor needs
 exit-time identity the observer does not retain by default.
 

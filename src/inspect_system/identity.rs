@@ -145,6 +145,7 @@ pub(super) fn collect_userspace(
     // A failed clock read stays unmeasured (None): no shield, old
     // absence behavior. Never a silent zero stamp.
     catalog.collection_start_ns = collection_start_ns;
+    catalog.collection_end_ns = monotonic_ns();
     progress!("p11scope: collector {}", handles.diagnostic_line());
     Ok(catalog)
 }
@@ -794,6 +795,7 @@ pub(crate) fn collect_system_with_identity(
     // A failed clock read stays unmeasured (None): no shield, old
     // absence behavior. Never a silent zero stamp.
     catalog.collection_start_ns = collection_start_ns;
+    catalog.collection_end_ns = monotonic_ns();
     progress!("p11scope: collector {}", handles.diagnostic_line());
     Ok(catalog)
 }

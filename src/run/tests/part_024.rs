@@ -163,7 +163,7 @@ fn a_process_tracking_failure_is_reported_and_forces_partial() {
         None,
     );
 
-    assert_eq!(evidence.pid_descendant_gaps, 0);
+    assert_eq!(evidence.pid_descendant_gaps(), 0);
     assert_eq!(evidence.multi_rebuild_gaps, 0);
     assert_eq!(evidence.process_tracking_failures, 1);
     assert_eq!(evidence.completeness, "PARTIAL");

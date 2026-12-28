@@ -284,7 +284,7 @@ impl Engine {
         {
             return false;
         }
-        if self.leader_exit.has_unmatched_exit(pid) {
+        if self.unseen.has_end(pid) {
             return false;
         }
         true

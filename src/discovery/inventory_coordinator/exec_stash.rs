@@ -506,16 +506,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             );
         }
         let Some(caller) = self.adapter.live_id(pid) else {
-            // A hook for a process no pass ever admitted: it waits for
-            // the next scan enumerations, which cover it when they see
-            // it or count it short-lived when they twice miss it; hooks
-            // still pending at the stop are post-pass newcomers the
-            // terminal disclosure names. Cgroup scope stays out
-            // (transaction coverage, not scan passes).
-            if !matches!(self.engine.inputs.scope(), Scope::Cgroup { .. }) {
-                self.newcomers.started_after_pass(pid, original_ticket);
-                self.track_exec_newcomer(pid);
-            }
+            self.note_unread_start(pid, hook_ts_ns);
             return Vec::new();
         };
         if self.binder.holds_image(domain, caller) {

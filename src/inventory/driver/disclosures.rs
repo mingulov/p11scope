@@ -25,20 +25,12 @@ impl ClassicDriver<'_> {
         }
     }
 
-    /// Scan-lane terminal newcomer disclosure, shared by both run tails
-    /// (the native lane discloses in `on_lane_stopped`, which scan mode
-    /// skips): diff the stop-time enumeration against the completed
-    /// passes. True when anything staged, so the tail can publish it;
-    /// silent runs commit nothing extra.
+    /// Names the programs that nobody read, at the end of a run without a
+    /// native lane (the lane does it in `on_lane_stopped`). True when it
+    /// filed a row, so the tail can publish it.
     pub(in crate::inventory) fn disclose_scan_terminal_newcomers(&mut self) -> bool {
         self.coordinator.enter_terminal_phase();
-        let (live_at_stop, stop_lost) = crate::discovery::engine::scope_pids(&Scope::System);
-        let staged = self
-            .coordinator
-            .note_post_pass_newcomers(&live_at_stop, stop_lost.len());
-        // The counted short-lived gap stages beside the named disclosure.
-        let counted = self.coordinator.note_short_lived_never_scanned();
-        staged || counted
+        self.coordinator.note_unseen_programs()
     }
 
     /// Publish one staged terminal disclosure; on failure stage the

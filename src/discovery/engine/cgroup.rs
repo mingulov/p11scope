@@ -7,12 +7,8 @@ use super::*;
 owned_state! {
     pub(in crate::discovery::engine) struct EngineCgroupState {
         base_counters: DiscoveryCounters,
-        pid_descendant_gaps: u64,
-        /// Fresh mid-run admissions inside `pid_descendant_gaps`: the gap
-        /// sites for exits, prune and finish sweeps, sentinels
-        /// and removal-boundary gaps never bump this.
-        /// Read alongside the total; the remainder was never observed.
-        pid_descendant_gaps_admitted: u64,
+        /// Programs that were read only after they had started.
+        read_late: u64,
         admitted_cgroup_views: BTreeMap<ProcessViewId, CgroupAdmission>,
         /// Per-pid admission counts behind `admitted_cgroup_views`: one entry
         /// per pid on record (open or closed), counting its admissions. The
@@ -84,11 +80,6 @@ impl EngineCgroupState {
     /// The counters of the startup scan that belong to no retained view.
     pub(in crate::discovery::engine) fn base_counters(&self) -> &DiscoveryCounters {
         &self.base_counters
-    }
-
-    /// One process generation came and went without a view.
-    pub(in crate::discovery::engine) fn note_descendant_gap(&mut self) {
-        self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
     }
 
     /// Records one admission, keeping the pid counts in step: overwriting an
@@ -169,8 +160,7 @@ impl EngineCgroupState {
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {
             base_counters: DiscoveryCounters::default(),
-            pid_descendant_gaps: 0,
-            pid_descendant_gaps_admitted: 0,
+            read_late: 0,
             admitted_cgroup_views: BTreeMap::new(),
             admitted_cgroup_pid_counts: BTreeMap::new(),
         }
@@ -178,11 +168,19 @@ impl EngineCgroupState {
 }
 
 impl Engine {
+    /// Programs of which the start or everything is missing: those that were
+    /// never read ([`Self::unseen_programs`]) and those that were read late.
+    #[cfg(test)]
     pub(crate) fn pid_descendant_gaps(&self) -> u64 {
+        (self.unseen_programs().total()).saturating_add(self.pid_descendant_gaps_admitted())
+    }
+
+    /// The programs that ran without being read. Empty in PID scope.
+    pub(crate) fn unseen_programs(&self) -> crate::discovery::unseen::Unseen {
         if self.admits_generations() {
-            self.cgroup.pid_descendant_gaps
+            self.unseen.report().clone()
         } else {
-            0
+            Default::default()
         }
     }
 
@@ -193,7 +191,7 @@ impl Engine {
     /// minus this, saturating.
     pub(crate) fn pid_descendant_gaps_admitted(&self) -> u64 {
         if self.admits_generations() {
-            self.cgroup.pid_descendant_gaps_admitted
+            self.cgroup.read_late
         } else {
             0
         }
@@ -246,9 +244,7 @@ impl Engine {
                 .record(view, view_data)
                 .is_some_and(|old| old.pid == pid && old.admitted_ns == admitted_ns);
             if !recorded_again {
-                self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
-                self.cgroup.pid_descendant_gaps_admitted =
-                    self.cgroup.pid_descendant_gaps_admitted.saturating_add(1);
+                self.cgroup.read_late = self.cgroup.read_late.saturating_add(1);
             }
             // 6.14 Option B and A: an admitted PID's exits match its
             // admission, never a gap, so what waits for one is dead.
@@ -311,7 +307,7 @@ impl Engine {
             reason: "the monotonic removal boundary was unavailable; the descendant gap count is a lower bound".into(),
         };
         if !self.cgroup.base_counters.object_skips.contains(&skipped) {
-            self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
+            self.unseen.note_end_without_time();
             attribution::note(&skipped);
             self.cgroup.base_counters.object_skips.push(skipped.clone());
         }

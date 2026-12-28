@@ -676,7 +676,7 @@
         );
         assert_eq!(outcome.evidence.completeness, "PARTIAL");
         assert_eq!(
-            outcome.evidence.pid_descendant_gaps, 1,
+            outcome.evidence.pid_descendant_gaps(), 1,
             "the retired grandchild is one honest gap"
         );
     }

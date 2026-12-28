@@ -505,7 +505,7 @@ fn departed_newcomer_prunes_from_pending_and_counts_short_lived_gap() {
     engine.request_refresh(departed, crate::attach::monotonic_ns());
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&departed),
+        engine.unseen.waiting.contains_key(&departed),
         "the listed newcomer marks on its first pass"
     );
     let waiting = engine.newcomer_stats(crate::attach::monotonic_ns());
@@ -515,7 +515,7 @@ fn departed_newcomer_prunes_from_pending_and_counts_short_lived_gap() {
     e06_write_listing(dir.path(), &[live]);
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&departed),
+        !engine.unseen.waiting.contains_key(&departed),
         "the departed mark prunes"
     );
     assert!(

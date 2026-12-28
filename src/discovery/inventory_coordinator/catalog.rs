@@ -338,29 +338,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let native_callers = native.len();
         let pass = self.scan_pass.number();
         self.advance_pass_clock();
-        // The scan completed: hooks that drained before it are covered
-        // (or pre-pass), so only later arrivals count as post-pass.
-        // Hooks drained after the collection ended (a pending
-        // publication's service window) stay, unless their process is
-        // one the collection examined.
-        self.newcomers.pass_covers_starts(&catalog);
         // This pass's examined tasks seed the next pass's freshness
         // selection, so a rotated-out newcomer gets priority next time.
         self.note_applied_scan_tasks(&catalog);
-        // The scan completed: reconcile hooks that drained before it
-        // against this pass's examination instead of clearing them.
-        // Admitted pids are covered (their fate is tracked); examined
-        // pids were disclosed elsewhere (admission verdicts, skip gaps,
-        // the unexamined record). A pid neither admitted nor examined
-        // may have exec'd after this pass's listing and still be alive,
-        // so it earns a second miss before it counts: only two
-        // consecutive misses prove no scan ever examined it. (Pid reuse
-        // inside the two-pass window would misread a dead pid as
-        // covered; the window is seconds on a four-million pid space, so
-        // the count treats examination as authoritative.) Hooks drained
-        // between this collection's end and this apply reconcile the
-        // same way next pass.
-        self.reconcile_exec_newcomers(&catalog);
         self.prune_departed_native_state(now_ns);
         // Release the collected catalog (objects, observations, processes)
         // on the reclaim worker: it was allocated on the collector
@@ -368,7 +348,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // resident. The handoff never waits (D3): a busy worker keeps
         // it in custody for the next pass.
         self.scan_pass.reclaim().hand_off(catalog);
-        self.newcomers.pass_completed();
+        self.read_programs.pass_completed();
         PassReport {
             pass,
             scanned,

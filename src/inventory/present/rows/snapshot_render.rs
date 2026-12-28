@@ -347,7 +347,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         for line in concise_gap_summary_block(&presentation.gaps, &presentation.modules) {
             let _ = writeln!(out, "{line}");
         }
-        if let Some(line) = concise_short_lived_pointer(&presentation.gaps) {
+        if let Some(line) = concise_unseen_pointer(&presentation.gaps) {
             let _ = writeln!(out, "{line}");
         }
         for line in concise_unset_hook_lines(presentation) {

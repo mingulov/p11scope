@@ -264,7 +264,8 @@ fn module_only_dispatch_taps_leader_exits_without_scanning() {
             "kind {kind}: scan-only order ledger stays empty in module-only"
         );
         assert_eq!(
-            engine.cgroup.pid_descendant_gaps, 0,
+            engine.pid_descendant_gaps(),
+            0,
             "kind {kind}: no gap filing"
         );
         assert!(no_live_loss(&engine), "kind {kind}");
@@ -385,7 +386,7 @@ fn module_only_process_records_taps_leader_exits_in_order() {
     assert!(records.is_empty());
     assert!(closure.required_complete());
     assert_eq!(taps(&mut engine), vec![(222, 20), (444, 40)]);
-    assert_eq!(engine.cgroup.pid_descendant_gaps, 0);
+    assert_eq!(engine.pid_descendant_gaps(), 0);
     assert!(no_live_loss(&engine));
     assert_eq!(engine.publish.counters.scan_ms, 0);
 }
@@ -410,7 +411,7 @@ fn module_only_batch_taps_leader_exits_from_pending_and_fresh() {
         .unwrap();
     assert!(!changed);
     assert_eq!(taps(&mut engine), vec![(555, 50), (666, 60)]);
-    assert_eq!(engine.cgroup.pid_descendant_gaps, 0);
+    assert_eq!(engine.pid_descendant_gaps(), 0);
     assert!(no_live_loss(&engine));
     assert_eq!(engine.publish.counters.scan_ms, 0);
     assert_eq!(engine.newcomer.inventory_passes, 0);

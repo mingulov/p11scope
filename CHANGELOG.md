@@ -17,6 +17,18 @@ versioned separately and are opaque, exact dispatch keys.
   too. Before, both files lost their hooks.
 - The JSON report of `profile` says why such a file is not hooked. Before, it
   said only `discovery unavailable`.
+- `profile`, `trace`, `run` and `inventory` count the programs that nobody
+  could read in one way: programs that ended before p11scope read them, also
+  forked children, and programs that still ran unread at the end. Before,
+  `inventory` left out forked children, and with `--cgroup` it counted none.
+- `profile`, `trace` and `run` name these programs by process number, as
+  `inventory` does: in the text and in the new object `unseen_programs` of the
+  report. `pid_descendant_gaps` stays, as the sum.
+- `inventory` has one gap row for them, `programs not read, calls may be
+  missing`, instead of `short-lived processes never scanned`, `discovery
+  coverage ended before stop` and `processes missed by the latest scan`. A
+  program that an earlier pass read is no longer named because the last pass
+  missed it.
 
 ### Fixed
 
@@ -70,6 +82,8 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory` goes on counting the calls of a library that is a container's own
   copy after a `chmod` or `touch` of it. Before, they could be left out until
   the capture ended.
+- Kernel threads that end during a capture are never counted as programs that
+  nobody read.
 
 ## [0.8.3] - 2026-12-29
 

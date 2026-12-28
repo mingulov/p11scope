@@ -798,7 +798,7 @@ fn partial_is_sticky_for_every_named_live_discovery_loss() {
                 SelectionAuthority::None,
             ))
         }),
-        ("pid descendant gap", |ev| ev.pid_descendant_gaps = 1),
+        ("pid descendant gap", |ev| ev.unseen.not_tracked = 1),
         ("multi rebuild gap", |ev| ev.multi_rebuild_gaps = 1),
         ("changed provider", |ev| ev.provider_changed = true),
         ("zero modules", |ev| ev.discovery.modules.clear()),

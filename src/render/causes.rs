@@ -539,19 +539,15 @@ pub(super) fn cause_fragments(
             ),
             "interface_selection" => "function list not fully identified".to_string(),
             "pid_descendant_gaps" => {
-                // Interim split: admitted (scanned, pre-admission life
-                // unobserved) versus never observed. The total still
-                // gates the verdict; a corrupt split clamps instead of
-                // rendering a negative remainder.
-                let total = ev.pid_descendant_gaps;
-                let admitted = ev.pid_descendant_gaps_admitted.min(total);
-                let never = total.saturating_sub(admitted);
-                format!(
-                    "{} ({} seen after start, {} never seen)",
-                    count(total, "short-lived process gap", "short-lived process gaps"),
-                    admitted,
-                    never
-                )
+                let late = (ev.read_late > 0).then(|| {
+                    format!(
+                        "{} read only after {} started",
+                        count(ev.read_late, "program", "programs"),
+                        if ev.read_late == 1 { "it" } else { "they" }
+                    )
+                });
+                let parts: Vec<String> = ev.unseen.text().into_iter().chain(late).collect();
+                parts.join("; ")
             }
             "multi_rebuild_gaps" => count(
                 ev.multi_rebuild_gaps,

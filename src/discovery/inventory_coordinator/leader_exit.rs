@@ -453,6 +453,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             let pid = (record.pid_tgid >> 32) as u32;
             self.note_leader_exit_witness(pid, record.hook_ts_ns);
+            self.note_program_end(pid, record.hook_ts_ns);
             let Some(caller) = self.adapter.live_id(pid) else {
                 continue;
             };

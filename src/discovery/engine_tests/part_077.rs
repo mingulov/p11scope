@@ -368,7 +368,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     );
     assert!(
         !engine
-            .leader_exit.unmatched_leader_exit_events
+            .unseen.ends
             .contains(&(pid, exit_hook)),
         "fixture precondition: the matched exit stays out of the unmatched ledger"
     );
@@ -619,7 +619,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
         "a matched exit lands in the order ledger"
     );
     assert!(
-        engine.leader_exit.unmatched_leader_exit_events.is_empty(),
+        engine.unseen.ends.is_empty(),
         "a matched exit stays out of gap attribution"
     );
 }
@@ -645,7 +645,7 @@ fn unmatched_exit_lands_in_both_ledgers() {
         "an unmatched exit lands in the order ledger"
     );
     assert!(
-        engine.leader_exit.unmatched_leader_exit_events.contains(&(pid, 6_000)),
+        engine.unseen.ends.contains(&(pid, 6_000)),
         "an unmatched exit lands in gap attribution"
     );
 }
@@ -680,35 +680,8 @@ fn covered_exit_lands_only_in_the_order_ledger() {
         "a covered exit lands in the order ledger"
     );
     assert!(
-        engine.leader_exit.unmatched_leader_exit_events.is_empty(),
+        engine.unseen.ends.is_empty(),
         "a covered exit stays out of gap attribution"
-    );
-}
-
-/// A proved-kthread exit lands in the order ledger (the death fact is
-/// real) while gap attribution skips kthreads.
-#[test]
-fn kthread_exit_lands_only_in_the_order_ledger() {
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    let pid = FAKE_PID_FLOOR + 40_000;
-    engine.newcomer.known_kernel_threads.insert(pid, 0);
-    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
-    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
-    exit.pid_tgid = u64::from(pid) << 32;
-    exit.hook_ts_ns = 6_000;
-    engine.dispatch_lifecycle_record(
-        &mut ScriptedSession::default(),
-        &exit,
-        &mut PendingViewRetirements::new(),
-    );
-    assert!(
-        engine.leader_exit.order.exits.contains(&(pid, 6_000)),
-        "a kthread exit lands in the order ledger"
-    );
-    assert!(
-        engine.leader_exit.unmatched_leader_exit_events.is_empty(),
-        "a kthread exit stays out of gap attribution"
     );
 }
 

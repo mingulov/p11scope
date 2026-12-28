@@ -70,7 +70,7 @@ fn redelivered_exit_drops_reseeded_stash_and_exec_timing() {
 #[test]
 fn overflow_sentinel_drops_stash_and_exec_timing() {
     let mut engine = armed_cgroup_engine();
-    engine.leader_exit.unmatched_leader_exit_events = (0..MAX_SCAN_PIDS)
+    engine.unseen.ends = (0..crate::discovery::unseen::MAX_UNSEEN)
         .map(|index| (index as u32 + 1, index as u64 + 1))
         .collect();
     let dir = tempfile::tempdir().unwrap();
@@ -85,11 +85,11 @@ fn overflow_sentinel_drops_stash_and_exec_timing() {
     );
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     assert!(engine.leader_exit.exit_map.execs.contains_key(&7201));
-    let mut exit = exit_mappings_record(7201, MAX_SCAN_PIDS as u64 + 100);
+    let mut exit = exit_mappings_record(7201, crate::discovery::unseen::MAX_UNSEEN as u64 + 100);
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.leader_exit.cgroup_ingress_overflow);
+    assert!(engine.unseen.ends_overflow);
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     assert!(!engine.leader_exit.exit_map.execs.contains_key(&7201));
     assert!(engine.exit_mapping_reasons_for_test().is_empty());

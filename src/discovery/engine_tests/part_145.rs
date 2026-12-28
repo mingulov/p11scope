@@ -773,7 +773,7 @@ fn retire_into_carrier(
     mark: u32,
 ) {
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.newcomer.newcomer_first_seen.insert(mark, None);
+    engine.unseen.waiting.insert(mark, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();

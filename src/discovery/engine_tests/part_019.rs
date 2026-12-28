@@ -668,7 +668,7 @@ fn live_tick_desires_user_processes_only() {
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            !engine.newcomer.newcomer_first_seen.contains_key(&pid),
+            !engine.unseen.waiting.contains_key(&pid),
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
@@ -715,7 +715,7 @@ fn live_tick_desires_user_processes_only() {
 /// before the live-tick filter: every kthread entered the desired set
 /// and the 64/tick window deferred the tail with a skip.
 #[test]
-fn system_kthread_excluded_from_desired_exit_never_gaps() {
+fn listed_kernel_threads_are_never_awaited() {
     const KTHREADS: u32 = 70;
     const KTHREAD_BASE: u32 = 4_290_000_000;
     const PF_KTHREAD: u32 = 0x0020_0000;
@@ -743,11 +743,7 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            engine.newcomer.known_kernel_threads.contains_key(&pid),
-            "the scope walk still proves listed kthread {pid}"
-        );
-        assert!(
-            !engine.newcomer.newcomer_first_seen.contains_key(&pid),
+            !engine.unseen.waiting.contains_key(&pid),
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
@@ -771,25 +767,6 @@ fn system_kthread_excluded_from_desired_exit_never_gaps() {
         0,
         "no user admission, no gaps"
     );
-    // The exit half runs under system scope: the same records the trunk
-    // kworker twins pin, now for tick-proved pids.
-    engine.inputs.scope = Scope::System;
-    for index in 0..KTHREADS {
-        let pid = KTHREAD_BASE + index;
-        drain_newcomer_exit(&mut engine, pid, 1000 + u64::from(index));
-    }
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        0,
-        "proved kthread exits never gap"
-    );
-    for index in 0..KTHREADS {
-        let pid = KTHREAD_BASE + index;
-        assert!(
-            !engine.newcomer.newcomer_first_seen.contains_key(&pid),
-            "kthread {pid} still unmarked after its exit"
-        );
-    }
 }
 
 /// Scan-view port (codex rv2 F1): a pressure-selected kernel thread must
@@ -837,7 +814,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     });
     refresh_inventory_once(&mut selected);
     assert!(
-        !selected.newcomer.newcomer_first_seen.contains_key(&KTHREAD_PID),
+        !selected.unseen.waiting.contains_key(&KTHREAD_PID),
         "a PF_KTHREAD-listed pid must not mark as a newcomer; pressure_selected=true"
     );
     assert!(
@@ -855,7 +832,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     );
     refresh_inventory_once(&mut ordinary);
     assert!(
-        !ordinary.newcomer.newcomer_first_seen.contains_key(&KTHREAD_PID),
+        !ordinary.unseen.waiting.contains_key(&KTHREAD_PID),
         "ordinary tick: a PF_KTHREAD-listed pid must not mark as a newcomer"
     );
 }

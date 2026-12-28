@@ -431,10 +431,10 @@ fn coverage_counts_use_singular_for_one() {
             "2 session-tracking gaps",
         ),
         (
-            |ev| ev.pid_descendant_gaps = 1,
-            |ev| ev.pid_descendant_gaps = 2,
-            "1 short-lived process gap",
-            "2 short-lived process gaps",
+            |ev| ev.unseen.not_tracked = 1,
+            |ev| ev.unseen.not_tracked = 2,
+            "1 program could not be followed",
+            "2 programs could not be followed",
         ),
         (
             |ev| {

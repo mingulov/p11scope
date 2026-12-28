@@ -295,10 +295,10 @@ fn cgroup_pruned_unadmitted_newcomer_counts_a_descendant_gap() {
     engine.mark_newcomer_arrival(4242, Some(100));
     assert_eq!(engine.pid_descendant_gaps(), 0);
     // 4242 is gone from the live enumeration without ever being admitted.
-    engine.close_pruned_newcomer_gaps(&BTreeSet::new());
+    engine.note_scope_walk(&BTreeSet::new(), None, None);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     // A second sweep never double-counts the same birth.
-    engine.close_pruned_newcomer_gaps(&BTreeSet::new());
+    engine.note_scope_walk(&BTreeSet::new(), None, None);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 }
 
@@ -320,7 +320,7 @@ fn cgroup_pruned_newcomer_skips_an_exit_matched_birth() {
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    engine.close_pruned_newcomer_gaps(&BTreeSet::new());
+    engine.note_scope_walk(&BTreeSet::new(), None, None);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 }
 
@@ -383,7 +383,7 @@ fn descendant_gap_admissions_split_from_never_observed() {
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // A pruned newcomer gaps the total alone: never observed.
     engine.mark_newcomer_arrival(4242, Some(100));
-    engine.close_pruned_newcomer_gaps(&BTreeSet::new());
+    engine.note_scope_walk(&BTreeSet::new(), None, None);
     assert_eq!(engine.pid_descendant_gaps(), 3);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // PID scope admits nothing: both sides read zero.
@@ -679,7 +679,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&pid),
+        !engine.unseen.waiting.contains_key(&pid),
         "lingering zombie re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -714,7 +714,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&pid),
+        !engine.unseen.waiting.contains_key(&pid),
         "unreadable tracked pid re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -746,7 +746,7 @@ fn tick_still_marks_running_newcomer_without_view() {
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the running newcomer is processed, never skipped.
-    let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
+    let marked = engine.unseen.waiting.contains_key(&pid);
     let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -767,7 +767,7 @@ fn tick_still_marks_unreadable_pid_without_view() {
     engine.inputs.proc_root = test_empty_proc_root();
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&pid),
+        engine.unseen.waiting.contains_key(&pid),
         "unreadable untracked pid must still mark (fail-closed)"
     );
 }
@@ -796,7 +796,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.newcomer.newcomer_first_seen.contains_key(&pid),
+        !engine.unseen.waiting.contains_key(&pid),
         "unreadable settled pid re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -806,60 +806,6 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
         engine.pid_descendant_gaps(),
         0,
         "reap of an unreadable settled pid filed a prune gap"
-    );
-}
-
-/// A pre-existing kernel thread that exits before the first live-tick walk
-/// must still skip the gap ledger: initial discovery already listed it, so
-/// its exit is proved like a walk-listed one. (Without the seed, early
-/// kthread-idle bursts gap once each on wide scopes.)
-#[test]
-fn pre_walk_kthread_exit_skips_after_initial_seed() {
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::Cgroup {
-        id: 1,
-        path: PathBuf::from("/sys/fs/cgroup/test"),
-        dir: Arc::new(File::open("/dev/null").unwrap()),
-    };
-    let procdir = tempfile::tempdir().expect("fixture proc root");
-    write_proc_stat_fixture(procdir.path(), 4242, "S", 4194304 | 0x200000, 1, 100);
-    std::fs::write(procdir.path().join("4242").join("maps"), "").expect("empty maps");
-    engine.inputs.proc_root = procdir.path().to_path_buf();
-    engine.seed_initial_kernel_threads(&[4242]);
-    let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
-    exit.kind = DISCOVERY_KIND_LEADER_EXIT;
-    exit.pid_tgid = u64::from(4242u32) << 32;
-    exit.hook_ts_ns = 200;
-    let mut pending = PendingViewRetirements::new();
-    engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        0,
-        "seeded kthread exit must skip the gap ledger"
-    );
-}
-
-/// Initial kthread seeding must read `engine.proc_root` rather than
-/// hardcoded `/proc`: an empty fixture `proc_root` seeds nothing, while a
-/// non-default fixture `proc_root` proves the kthread at origin 0.
-#[test]
-fn initial_kthread_seed_honours_engine_proc_root() {
-    let mut engine = Engine::empty();
-    engine.inputs.proc_root = test_empty_proc_root();
-    engine.seed_initial_kernel_threads(&[4242]);
-    assert!(
-        !engine.newcomer.known_kernel_threads.contains_key(&4242),
-        "empty proc_root must not seed any kthread"
-    );
-    let procdir = tempfile::tempdir().expect("fixture proc root");
-    write_proc_stat_fixture(procdir.path(), 4242, "S", 4194304 | 0x200000, 1, 100);
-    std::fs::write(procdir.path().join("4242").join("maps"), "").expect("empty maps");
-    engine.inputs.proc_root = procdir.path().to_path_buf();
-    engine.seed_initial_kernel_threads(&[4242]);
-    assert_eq!(
-        engine.newcomer.known_kernel_threads.get(&4242),
-        Some(&0),
-        "non-default proc_root must seed the kthread at origin 0"
     );
 }
 

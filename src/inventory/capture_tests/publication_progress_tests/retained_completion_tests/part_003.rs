@@ -215,42 +215,23 @@
                 .any(|gap| gap.reason.contains("a new process"))
         }
 
-        const POST_PASS_GAP_SUBJECT: &str = "discovery coverage ended before stop";
-
-        const STOP_DIFF_GAP_SUBJECT: &str = "processes missed by the latest scan";
-
         const STOP_ENUMERATION_LOST_SUBJECT: &str = "stop-time enumeration incomplete";
 
         const DROPPED_COVERAGE_SUBJECT: &str = "dropped collection coverage";
 
-        fn post_pass_gap_reason(pids: &[u32]) -> String {
-            format!(
-                "calls of {} process(es) may be missing: they started after the last completed pass and were not scanned; their provider mappings are unknown (pids {})",
-                pids.len(),
-                pids.iter()
-                    .map(|pid| pid.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+        /// Every row about programs that nobody read.
+        fn unseen_rows(scene: &Scene) -> Vec<String> {
+            use crate::discovery::engine::inventory_coordinator::UNSEEN_PROGRAMS_SUBJECT;
+            (scene.coordinator.registry().gaps().iter())
+                .filter(|gap| gap.subject == UNSEEN_PROGRAMS_SUBJECT)
+                .map(|gap| gap.reason.clone())
+                .collect()
         }
 
-        fn has_post_pass_gap(scene: &Scene, pids: &[u32]) -> bool {
-            let reason = post_pass_gap_reason(pids);
-            scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .any(|gap| gap.subject == POST_PASS_GAP_SUBJECT && gap.reason == reason)
-        }
-
-        fn has_any_post_pass_gap(scene: &Scene) -> bool {
-            scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .any(|gap| gap.subject == POST_PASS_GAP_SUBJECT)
+        /// The one row for these programs.
+        fn unseen_row(ended: &[u32], alive: &[u32]) -> [String; 1] {
+            let unseen = crate::discovery::unseen::Unseen::for_test(ended, alive, 0);
+            [unseen.text().unwrap()]
         }
 
         // A stop that lands between collection and apply drops a catalog
@@ -657,7 +638,7 @@
 
         // EXEC hooks for never-admitted pids that drain after the last
         // completed pass: two newcomers (one hooks twice) leave one
-        // coverage gap naming two unknown processes.
+        // row that names two programs.
         #[test]
         fn post_pass_exec_newcomers_mark_unknown_coverage() {
             let log = Log::default();
@@ -678,112 +659,7 @@
                     && driver.scene.coordinator.adapter().live_id(10).is_none(),
                 "post-pass newcomers are never admitted"
             );
-            assert!(
-                has_post_pass_gap(&driver.scene, &[9, 10]),
-                "two post-pass EXEC newcomers must mark unknown coverage: {:?}",
-                driver.scene.gap_subjects(),
-            );
-        }
-
-        // The post-pass coverage mark names the unscanned processes,
-        // not just their count: two newcomers (one hooks twice) leave
-        // one gap listing both pids.
-        #[test]
-        fn post_pass_exec_newcomers_name_their_pids() {
-            let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[]);
-            driver.stop_on_emission = false;
-            driver.stop_on_scan = Some(2);
-            let mut lane = ScriptedLane::new(&log);
-            lane.staged_execs.push_back(vec![9, 10, 9]);
-            let outcome = drive(&mut driver, lane, windows());
-            assert!(
-                outcome.retained.is_none(),
-                "the mid-pass stop discards synchronously"
-            );
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == POST_PASS_GAP_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("two post-pass EXEC newcomers must mark unknown coverage");
-            assert!(
-                reason.contains("pids 9, 10"),
-                "the gap must name the unscanned pids, got: {reason}"
-            );
-        }
-
-        // The pid list is bounded: twelve newcomers name ten and count
-        // the rest, so a fork storm cannot flood the report.
-        #[test]
-        fn post_pass_exec_newcomers_bound_a_long_pid_list() {
-            let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[]);
-            driver.stop_on_emission = false;
-            driver.stop_on_scan = Some(2);
-            let mut lane = ScriptedLane::new(&log);
-            lane.staged_execs.push_back((20..32).collect::<Vec<u32>>());
-            let outcome = drive(&mut driver, lane, windows());
-            assert!(
-                outcome.retained.is_none(),
-                "the mid-pass stop discards synchronously"
-            );
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == POST_PASS_GAP_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("twelve post-pass EXEC newcomers must mark unknown coverage");
-            assert!(
-                reason.starts_with("calls of 12 process(es) may be missing"),
-                "the count stays exact, got: {reason}"
-            );
-            assert!(
-                reason.contains("pids 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, and 2 more"),
-                "the list names ten and counts the rest, got: {reason}"
-            );
-        }
-
-        // Twin: the same pid hooking as two tasks (pid reuse: the first
-        // exits, the number is reused) counts twice — the producer task
-        // ticket, not the pid number, is the counted identity.
-        #[test]
-        fn post_pass_exec_reused_pid_counts_each_task() {
-            let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[]);
-            driver.stop_on_emission = false;
-            driver.stop_on_scan = Some(2);
-            let mut lane = ScriptedLane::new(&log);
-            lane.staged_ticketed_execs
-                .push_back(vec![(9, 101), (9, 102)]);
-            let outcome = drive(&mut driver, lane, windows());
-            assert!(
-                outcome.retained.is_none(),
-                "the mid-pass stop discards synchronously"
-            );
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == POST_PASS_GAP_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("two post-pass tasks must mark unknown coverage");
-            assert!(
-                reason.starts_with("calls of 2 process(es) may be missing"),
-                "each reused task counts, got: {reason}"
-            );
-            assert!(
-                reason.contains("pids 9"),
-                "the gap names the reused pid, got: {reason}"
-            );
+            assert_eq!(unseen_rows(&driver.scene), unseen_row(&[9, 10], &[]));
         }
 
         // A process live at stop that no completed pass ever enumerated
@@ -802,26 +678,12 @@
                 "the mid-pass stop discards synchronously"
             );
             assert_eq!((driver.scene.scans, driver.applies), (2, 1));
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == STOP_DIFF_GAP_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("a never-enumerated live process must mark unknown coverage");
-            assert!(
-                reason.contains("(pids 99)"),
-                "the gap names exactly the newcomer, got: {reason}"
-            );
+            assert_eq!(unseen_rows(&driver.scene), unseen_row(&[], &[99]));
         }
 
-        // A task the first pass enumerated but the latest missed still
-        // reports: enumeration memory keeps the latest pass only, so
-        // the gap names the latest completed pass, never every pass.
+        // The last pass missed it, an earlier one had read it.
         #[test]
-        fn stop_diff_names_a_task_only_the_latest_pass_missed() {
+        fn a_program_that_an_earlier_pass_read_stays_read() {
             let log = Log::default();
             let mut driver = Driver::new(&log, false, &[]);
             driver.stop_on_emission = false;
@@ -834,21 +696,5 @@
                 "the mid-pass stop discards synchronously"
             );
             assert_eq!((driver.scene.scans, driver.applies), (3, 2));
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == STOP_DIFF_GAP_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("a task the latest pass missed must mark unknown coverage");
-            assert!(
-                reason.contains("not enumerated by the latest completed pass"),
-                "the gap names the latest pass, got: {reason}"
-            );
-            assert!(
-                reason.contains("(pids 99)"),
-                "the gap names exactly the leaver, got: {reason}"
-            );
+            assert!(unseen_rows(&driver.scene).is_empty());
         }

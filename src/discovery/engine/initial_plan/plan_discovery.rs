@@ -107,10 +107,6 @@ pub(in crate::discovery::engine) fn discover_plan(
     discovered
         .scheduler
         .note_enumeration(&pids.iter().copied().collect());
-    // Prove the enumerated kernel threads up front: without this, an exit
-    // before the first live-tick walk gaps as unproved although the capture
-    // listed the thread from the start.
-    discovered.seed_initial_kernel_threads(&pids);
     // The pid the operator named is the capture; a cgroup's processes are many,
     // however few happen to be in it right now.
     let named = matches!(scope, Scope::Pid(_));

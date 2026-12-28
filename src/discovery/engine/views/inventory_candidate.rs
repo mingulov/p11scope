@@ -58,7 +58,8 @@ impl Engine {
                 self.inputs.proc_root(),
                 pid,
                 self.cgroup.admitted_pid_counts(),
-            ) {
+            ) || !pid_is_user_process(self.inputs.proc_root(), pid)
+            {
                 continue;
             }
             self.mark_newcomer_arrival(pid, now);
@@ -315,15 +316,14 @@ impl Engine {
         } else {
             BTreeSet::new()
         };
-        let preserve_refreshed: Vec<PinnedObjectId> = if matches!(
-            self.inputs.scope(),
-            Scope::Cgroup { .. }
-        ) || !self.newcomer.no_arrivals()
-        {
-            carry_objects.iter().copied().collect()
-        } else {
-            Vec::new()
-        };
+        let preserve_refreshed: Vec<PinnedObjectId> =
+            if matches!(self.inputs.scope(), Scope::Cgroup { .. })
+                || !self.unseen.waiting().is_empty()
+            {
+                carry_objects.iter().copied().collect()
+            } else {
+                Vec::new()
+            };
         let preserve_modules_refreshed = self.owned_run.child_pid().is_some();
         if declined.is_empty()
             && self.publish.rebuild_is_stable()

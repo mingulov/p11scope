@@ -604,16 +604,8 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         // carry the terminal flag and may use the stop-time headroom,
         // never crowded out by a per-drain flood.
         self.coordinator.enter_terminal_phase();
-        // Terminal coverage disclosure first: post-last-pass newcomers
-        // (exec hooks plus the stop-time diff over starters no
-        // completed pass saw) stage before the final commit publishes
-        // them. Unlisted stop-time members count against the diff,
-        // never silently covered.
-        let (live_at_stop, stop_lost) = crate::discovery::engine::scope_pids(&Scope::System);
-        self.coordinator
-            .note_post_pass_newcomers(&live_at_stop, stop_lost.len());
-        // The counted short-lived gap stages beside the named disclosure.
-        self.coordinator.note_short_lived_never_scanned();
+        // The final commit publishes the programs that nobody read.
+        self.coordinator.note_unseen_programs();
         // A scan seal that never seated would otherwise misread as
         // "needs --manifest": disclose the terminal state here for
         // native runs (the scan-only finish covers runs with no lane).

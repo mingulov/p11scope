@@ -381,7 +381,7 @@ impl PassDriver<Pin> for Driver {
         self.lane_stops += 1;
         self.scene
             .coordinator
-            .note_post_pass_newcomers(&self.stopped_pids, self.stop_lost);
+            .note_unseen_at_stop(&self.stopped_pids, self.stop_lost);
     }
 }
 

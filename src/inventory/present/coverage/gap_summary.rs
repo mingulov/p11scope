@@ -454,32 +454,16 @@ pub(in crate::inventory_present) fn concise_gap_summary_block(
     lines
 }
 
-/// Concise pointer for missed short-lived processes: the gap group may
-/// fold beyond [`GAP_GROUPS_SHOWN`], but a one-shot workload's owner
-/// still needs the why and the right mode at first sight. The count
-/// parses from the pinned reason's leading number; an unparsable
-/// reason still names the mode. Verbose and JSON keep the full gap.
-pub(in crate::inventory_present) fn concise_short_lived_pointer(
-    gaps: &[GapView],
-) -> Option<String> {
+/// Where to look at programs that nobody read: the group of their row may be
+/// folded away, and who watches a short command needs the right mode.
+pub(in crate::inventory_present) fn concise_unseen_pointer(gaps: &[GapView]) -> Option<String> {
     let gap = gaps.iter().find(|gap| {
-        gap.subject
-            == crate::discovery::engine::inventory_coordinator::SHORT_LIVED_NEVER_SCANNED_SUBJECT
+        gap.subject == crate::discovery::engine::inventory_coordinator::UNSEEN_PROGRAMS_SUBJECT
     })?;
-    let tail = "one-shot commands are best observed with `p11scope run`";
-    let count = gap
-        .reason
-        .split_whitespace()
-        .next()
-        .and_then(|head| head.parse::<u64>().ok());
-    match count {
-        Some(n) => Some(format!(
-            "note: {n} short-lived process(es) exited before any scan; {tail}."
-        )),
-        None => Some(format!(
-            "note: short-lived processes exited before any scan; {tail}."
-        )),
-    }
+    Some(format!(
+        "note: {}; one-shot commands are best observed with `p11scope run`.",
+        gap.reason
+    ))
 }
 
 /// One sentence for each library with hooks that were not set when the

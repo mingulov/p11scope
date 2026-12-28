@@ -34,11 +34,12 @@ pub(super) fn insert_engine_evidence(
     object: &mut serde_json::Map<String, serde_json::Value>,
     ev: &Evidence,
 ) {
-    object.insert("pid_descendant_gaps".into(), ev.pid_descendant_gaps.into());
+    object.insert("unseen_programs".into(), ev.unseen.json());
     object.insert(
-        "pid_descendant_gaps_admitted".into(),
-        ev.pid_descendant_gaps_admitted.into(),
+        "pid_descendant_gaps".into(),
+        ev.pid_descendant_gaps().into(),
     );
+    object.insert("pid_descendant_gaps_admitted".into(), ev.read_late.into());
     insert_exit_rescan_counts(object, ev);
     object.insert(
         "member_stop_attached".into(),

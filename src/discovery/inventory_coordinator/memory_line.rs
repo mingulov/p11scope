@@ -135,7 +135,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             placement_generations,
             recoveries: self.recovery.retention(),
             rendered_callers: self.fold.retention(),
-            ever_enumerated: self.newcomers.retention(),
+            ever_enumerated: self.read_programs.retention(),
             scan_freshness: counter_row(
                 self.engine.budget.pass_owner_ref().cursor().examined_len(),
                 size_of::<(u32, Option<u64>)>(),

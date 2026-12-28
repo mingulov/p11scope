@@ -28,7 +28,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.newcomer.newcomer_first_seen.contains_key(&pid),
+        engine.unseen.waiting.contains_key(&pid),
         "reused running pid with a pending view must still mark"
     );
     child.inner_mut().wait().ok();
@@ -51,7 +51,7 @@ fn tick_still_marks_zombie_leader_with_live_threads() {
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the zombie leader is processed, never skipped.
-    let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
+    let marked = engine.unseen.waiting.contains_key(&pid);
     let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -121,7 +121,7 @@ int main(void) {
     // Live proc root: the tick parses the real field 20, not a fixture.
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     refresh_inventory_once(&mut engine);
-    let marked = engine.newcomer.newcomer_first_seen.contains_key(&pid);
+    let marked = engine.unseen.waiting.contains_key(&pid);
     let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -235,7 +235,7 @@ fn admitted_pid_counts_match_views_after_admit_close_churn() {
 
 /// One drained leader exit for `pid` at `hook_ts` (unadmitted, so it
 /// reaches the generation ledger).
-fn drain_newcomer_exit(engine: &mut Engine, pid: u32, hook_ts: u64) {
+pub(super) fn drain_newcomer_exit(engine: &mut Engine, pid: u32, hook_ts: u64) {
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;

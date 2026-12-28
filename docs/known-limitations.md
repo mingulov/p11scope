@@ -39,6 +39,37 @@ These limits are known in 0.8.3. The fixes in this release are listed
 under 0.8.3 in the [changelog](../CHANGELOG.md); the older sections
 below still apply wherever an entry is not marked fixed.
 
+<a id="ki-67"></a>
+### KI-67: On Linux 6.6 to 6.11 and RHEL 9 the kernel can crash when p11scope ends after a hooked library was changed in a container
+
+This is a fault of these kernels that p11scope can set off. It needs all of this:
+
+- the library file comes from the image of a container (it is on an overlay file
+  system) and p11scope has hooked it;
+- during the capture somebody changes that file in place in the container, also
+  when only its mode, owner or time changes (`chmod`, `chown`, `touch`), or
+  updates its package with `dpkg` or `apt`, so that the container gets its own
+  copy of the old file;
+- p11scope then takes the hooks out, at the end of the capture or before.
+
+The kernel then does not find its hooks again and leaves them behind, although
+their memory is freed. Programs that use the library are killed, and the whole
+machine can stop. A new file put in place of the old one with `mv` does not do
+this; `dpkg` does, because it first makes a second name for the old file.
+
+To be safe on these kernels, watch containers with `--attach-backend singles`
+(`profile`, `trace`, `run` and `inventory`). Starting and stopping takes longer
+with it, and it can need `CAP_SYS_ADMIN`. Linux 6.12 and later do not have the
+fault.
+
+Measured in virtual machines with one test: on 6.6.161 and on Ubuntu's 6.8 the
+programs were killed with `profile` and `inventory`, and Rocky Linux 9.9 stopped
+completely. With `--attach-backend singles` on 6.6.161 nothing happened. The
+steps of `dpkg` were repeated by a script. 6.7 and 6.9 to 6.11 are named because
+of their source code; they were not run.
+
+Since: 0.8.2 does the same. p11scope will avoid it by itself in a later version.
+
 <a id="ki-60"></a>
 ### KI-60: Writing over a library file during a capture can break programs
 

@@ -884,6 +884,10 @@ file exports are hooked. A file that exports only the functions that hand
 out its table, as NSS's `libsoftokn3.so` does, counts none of the calls made
 through it. The report names each such file under `modules_skipped` with
 `calls may be missing`; capture without `--module-only` to read the table.
+For such a file name it twice instead: `--module <provider.so>
+--prearm-module <provider.so>` hooks only this provider too, reads the table
+from the file before the capture starts, and so counts also the first program
+that loads it.
 
 The boundary is the listed inode, nothing wider: a same-path copy
 under another mount or inode (an overlay copy-up, another mount

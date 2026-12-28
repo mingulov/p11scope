@@ -39,6 +39,12 @@ __attribute__((noinline, used)) unsigned p11_exec_dumpability(void) {
     return !((long (*)(void *, unsigned, const void *))113)(&flags, sizeof(flags), task)
         && flags == 1;
 }
+__attribute__((noinline, used)) unsigned p11_exec_kernel_thread(void) {
+    void *task = ((void *(*)(void))158)();
+    unsigned flags = 0;
+    return !((long (*)(void *, unsigned, const void *))113)(&flags, sizeof(flags), task)
+        && (flags & 0x00200000U);
+}
 /* 6.14 Option B exe-identity boundary: two out-word pointers and a u32
  * success result, same checked-helper body shape as the predicate. */
 __attribute__((noinline, used)) unsigned p11_exe_identity(unsigned long *dev, unsigned long *ino) {
@@ -95,7 +101,7 @@ SEC("raw_tp/sched_process_exec") int sched_process_exec(void *ctx) {
 #endif
 }
 SEC("raw_tp/sched_process_exit") int sched_process_exit(void *ctx) {
-    return p11_owner_cleanup(ctx) + p11_root_current_exit(ctx);
+    return p11_owner_cleanup(ctx) + p11_exec_kernel_thread() + p11_root_current_exit(ctx);
 }
 /* Task 3 Stage A continuity witness hooks (Detailed objects only). */
 SEC("fentry/uprobe_mmap") int p11_inst_vma_map(void *ctx) { return 0; }

@@ -461,7 +461,9 @@ REQUIRED_GLOBAL_SCALAR_HELPERS = frozenset({"p11_read_ia32_arg"})
 OBJECT_CAPTURE_GLOBAL_HELPERS = frozenset({
     "p11_stable_cell", "p11_alias_scan", "p11_alias_capacity", "p11_request_cell",
 })
-REQUIRED_GLOBAL_EXEC_HELPERS = frozenset({"p11_exec_dumpability"})
+REQUIRED_GLOBAL_EXEC_HELPERS = frozenset({
+    "p11_exec_dumpability", "p11_exec_kernel_thread",
+})
 # 6.14 Option B: exec-time exe-file identity. Outside the no-argument
 # p11_exec_ global namespace: this helper needs two out-word pointers.
 REQUIRED_GLOBAL_EXE_HELPERS = frozenset({"p11_exe_identity"})
@@ -778,30 +780,32 @@ def validate_owner_helpers(elf, inventory=False, *, journal=False):
 
 
 def validate_exec_helpers(elf, inventory=False):
-    """Keep EXEC candidacy behind one no-argument, no-map kernel predicate."""
+    """Keep what is asked of the current task behind no-argument, no-map
+    kernel predicates."""
     validate_private_helpers(elf, "p11_exec_", frozenset(), frozenset(), "EXEC",
                              REQUIRED_GLOBAL_EXEC_HELPERS, inventory=inventory)
-    selected = [symbol for symbol in elf.symbols if symbol[0] == "p11_exec_dumpability"]
-    if not selected:
-        return  # Generic fixtures have no lifecycle producer.
-    helper = selected[0]
-    btf = Btf(elf.sections[".BTF"][1])
-    function = next(node for node in btf.types[1:] if node[:2] == (12, helper[0]))
-    scalar = btf.resolve(btf.types[function[2]][2])
-    if scalar[5] != (32,):
-        raise RuntimeError("EXEC predicate requires an unsigned u32 return")
-    body = checked_slice(elf.sections[".text"][1], helper[4], helper[5], "EXEC body")
-    calls = set()
-    for pos in range(0, len(body), 8):
-        op, reg, _, imm = struct.unpack_from("<BBhi", body, pos)
-        if op == 0x18:
-            raise RuntimeError("EXEC predicate cannot carry map/global-data relocations")
-        if op == 0x85:
-            if reg >> 4 or imm not in {113, 158}:
-                raise RuntimeError("EXEC predicate permits only current-task and kernel-read helpers")
-            calls.add(imm)
-    if calls != {113, 158}:
-        raise RuntimeError("EXEC predicate requires both checked kernel helper boundaries")
+    # Generic fixtures have no lifecycle producer.
+    for helper in elf.symbols:
+        if helper[0] not in REQUIRED_GLOBAL_EXEC_HELPERS:
+            continue
+        btf = Btf(elf.sections[".BTF"][1])
+        function = next(node for node in btf.types[1:] if node[:2] == (12, helper[0]))
+        scalar = btf.resolve(btf.types[function[2]][2])
+        if scalar[5] != (32,):
+            raise RuntimeError("EXEC predicate requires an unsigned u32 return")
+        body = checked_slice(elf.sections[".text"][1], helper[4], helper[5], "EXEC body")
+        calls = set()
+        for pos in range(0, len(body), 8):
+            op, reg, _, imm = struct.unpack_from("<BBhi", body, pos)
+            if op == 0x18:
+                raise RuntimeError("EXEC predicate cannot carry map/global-data relocations")
+            if op == 0x85:
+                if reg >> 4 or imm not in {113, 158}:
+                    raise RuntimeError(
+                        "EXEC predicate permits only current-task and kernel-read helpers")
+                calls.add(imm)
+        if calls != {113, 158}:
+            raise RuntimeError("EXEC predicate requires both checked kernel helper boundaries")
 
 
 def validate_exe_helpers(elf, inventory=False):

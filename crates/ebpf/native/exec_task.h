@@ -6,6 +6,10 @@
 /* A finite kernel-only predicate, never a task/mm identity receipt. */
 unsigned int p11_exec_dumpability(void);
 
+/* Whether current is a thread of the kernel itself, which runs no program.
+ * Zero also when the kernel does not let this be read. */
+unsigned int p11_exec_kernel_thread(void);
+
 /* 6.14 Option B: exec-time executable file identity. Reads
  * current->mm->exe_file's raw s_dev and i_ino into the out-words.
  * Returns nonzero only when every read succeeds; any missing field,

@@ -467,6 +467,11 @@ fn sched_process_exit_impl(_ctx: RawTracePointContext) -> u32 {
     if pid_tgid as u32 != (pid_tgid >> 32) as u32 {
         return 0;
     }
+    // A thread of the kernel runs no program: its end would count as a
+    // program that nobody had read.
+    if unsafe { p11_exec_kernel_thread() } != 0 {
+        return 0;
+    }
     if let Some(scope) = scope_auth() {
         // 6.14 Option A: extensive mode replaces the bare leader-exit
         // record with the exit-time mapping summary (kind 7). Every

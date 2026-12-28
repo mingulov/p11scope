@@ -21,6 +21,7 @@
 struct task_struct___p11exec {
     void *mm;
     void *exec_state;
+    unsigned int flags;
 } EXEC_BTF;
 struct mm_struct___p11exec_scalar {
     unsigned long flags;
@@ -75,6 +76,22 @@ __attribute__((noinline)) unsigned int p11_exec_dumpability(void)
             return 0;
     }
     return (flags & 3UL) == 1UL;
+}
+
+/* PF_KTHREAD. An exec clears it, so a program that the kernel starts is not
+ * a kernel thread any more. */
+#define EXEC_PF_KTHREAD 0x00200000U
+
+__attribute__((noinline)) unsigned int p11_exec_kernel_thread(void)
+{
+    struct task_struct___p11exec *task = exec_current_task();
+    unsigned int flags = 0;
+
+    if (!task || !EXEC_EXISTS(task->flags) || EXEC_SIZE(task->flags) != sizeof(flags))
+        return 0;
+    if (EXEC_READ(flags, task->flags))
+        return 0;
+    return (flags & EXEC_PF_KTHREAD) != 0;
 }
 
 /* 6.14 Option B: the exe-identity chain. Flavored partial shapes, one

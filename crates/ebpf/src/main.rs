@@ -540,6 +540,7 @@ include!("main/part_007.rs");
 
 unsafe extern "C" {
     fn p11_exec_dumpability() -> u32;
+    fn p11_exec_kernel_thread() -> u32;
     // 6.14 Option B: exec-time exe-file identity. Out-words are stack
     // slots; nonzero return means both words were written.
     fn p11_exe_identity(dev: *mut u64, ino: *mut u64) -> u32;

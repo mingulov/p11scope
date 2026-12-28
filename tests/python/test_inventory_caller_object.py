@@ -53,6 +53,7 @@ PROGRAMS = {"p11_usage_entry_lp64", "p11_usage_entry_ia32", "dl_debug_state",
             "p11_inventory_image_baseline",
             "p11_info_entry_lp64", "p11_info_entry_ia32", "p11_info_return"}
 SYMBOLS = {"p11_owner_lease", "p11_owner_refund", "p11_read_ia32_arg", "p11_exec_dumpability",
+           "p11_exec_kernel_thread",
            "p11_exe_identity", "p11_link_current_identity", "p11_link_current_cookie"}
 MASK = (1 << 64) - 1
 VALUE = 40  # CALLER_USE layout version 2: the 32-byte witness plus entry_count

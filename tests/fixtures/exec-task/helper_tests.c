@@ -5,6 +5,7 @@
 
 /* Model only CO-RE metadata and the two kernel helper boundaries. The
  * predicate body and all refusal branches are the actual production unit. */
+static int has_flags, flags_bytes;
 static int layout, has_exec_state, has_mm, word_bytes, ptr_bytes, signed_word;
 static int scalar_lshift, scalar_rshift;
 static int null_task, failed_read, reads;
@@ -14,6 +15,7 @@ static int exists(const char *field)
 {
     if (!strcmp(field, "task->exec_state")) return has_exec_state;
     if (!strcmp(field, "task->mm")) return has_mm;
+    if (!strcmp(field, "task->flags")) return has_flags;
     if (!strcmp(field, "scalar->flags")) return layout == 1;
     if (!strcmp(field, "bitmap->flags.__mm_flags")) return layout == 2;
     if (!strcmp(field, "emm->exe_file")) return has_exe_file;
@@ -27,6 +29,7 @@ static int exists(const char *field)
 static int field_size(const char *field)
 {
     if (!strcmp(field, "task->mm")) return ptr_bytes;
+    if (!strcmp(field, "task->flags")) return flags_bytes;
     if (!strcmp(field, "scalar->flags") || !strcmp(field, "bitmap->flags") ||
         !strcmp(field, "bitmap->flags.__mm_flags") ||
         !strcmp(field, "bitmap->flags.__mm_flags[0]")) return word_bytes;
@@ -61,7 +64,8 @@ static void *current_task(void) { return null_task ? 0 : &current; }
 static long read_kernel(void *out, unsigned int size, const void *address)
 {
     reads++;
-    if (address == (const void *)&fake_sb.s_dev) {
+    if (address == (const void *)&fake_sb.s_dev ||
+        address == (const void *)&current.flags) {
         assert(size == 4);
     } else {
         assert(size == 8);
@@ -78,12 +82,30 @@ static long read_kernel(void *out, unsigned int size, const void *address)
 static void reset(int shape)
 {
     layout = shape;
-    has_exec_state = 0; has_mm = 1;
+    has_exec_state = 0; has_mm = has_flags = 1; flags_bytes = 4;
     word_bytes = ptr_bytes = 8; signed_word = 0;
     scalar_lshift = scalar_rshift = 0;
     null_task = failed_read = reads = 0;
     current.mm = &mm_flags;
     mm_flags = 1;
+}
+/* Only the flag of a kernel thread says so, and what cannot be read does
+ * not. */
+static void check_kernel_thread(void)
+{
+    reset(1); current.flags = 0x00200000U;
+    assert(p11_exec_kernel_thread() == 1 && reads == 1);
+    current.flags = ~0x00200000U;
+    assert(!p11_exec_kernel_thread());
+    current.flags = 0x00200000U;
+    reset(1); null_task = 1;
+    assert(!p11_exec_kernel_thread() && reads == 0);
+    reset(1); has_flags = 0;
+    assert(!p11_exec_kernel_thread() && reads == 0);
+    reset(1); flags_bytes = 8;
+    assert(!p11_exec_kernel_thread() && reads == 0);
+    reset(1); failed_read = 1;
+    assert(!p11_exec_kernel_thread() && reads == 1);
 }
 static void reset_exe(void)
 {
@@ -180,5 +202,6 @@ int main(void)
     reset(0);
     assert(!p11_exec_dumpability() && reads == 1);
     check_exe_identity();
+    check_kernel_thread();
     return 0;
 }

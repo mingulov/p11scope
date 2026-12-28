@@ -603,7 +603,14 @@ fn build_object(object: &RustObject, config: Config) {
     }
     // The exec-time exe identity is exported in every flavor like the
     // predicate beside it (behaviour is runtime-gated).
-    export(&mut flags, &["p11_exec_dumpability", "p11_exe_identity"]);
+    export(
+        &mut flags,
+        &[
+            "p11_exec_dumpability",
+            "p11_exec_kernel_thread",
+            "p11_exe_identity",
+        ],
+    );
     if !inventory {
         export(
             &mut flags,

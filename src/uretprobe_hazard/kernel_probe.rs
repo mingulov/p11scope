@@ -142,7 +142,7 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
     // SAFETY: nothing below the fork allocates, locks, or touches libc state
     // that a forked child may not: prctl, seccomp, read, write and `_exit` are
     // async-signal-safe, and `probe_point` is arithmetic.
-    let child = unsafe { crate::process::child::fork() };
+    let child = unsafe { crate::process::child::fork_helper() };
     if child < 0 {
         return Err(anyhow!(
             "fork for the uretprobe self-probe: {}",

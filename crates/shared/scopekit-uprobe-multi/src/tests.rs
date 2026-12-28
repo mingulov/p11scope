@@ -283,7 +283,7 @@ fn the_probe_target_resolves_to_an_executable_file_offset() {
 #[test]
 fn the_pid_filter_probe_reaches_the_kernel() {
     // Privileged lanes count hits; elsewhere the kernel answers.
-    match probe_pid_filter_hits() {
+    match probe_pid_filter_hits(fork, wait) {
         Ok(hits) => {
             eprintln!(
                 "PIDFLT_PROBE own={} other={} proves={}",
@@ -347,7 +347,7 @@ fn pid_filter_probe_under_ignored_sigchld_inner() {
     );
     println!(
         "PIDFLT_SIGCHLD_IGNORED {}",
-        outcome_line(&probe_pid_filter_hits())
+        outcome_line(&probe_pid_filter_hits(fork, wait))
     );
 }
 
@@ -359,7 +359,7 @@ fn pid_filter_probe_under_ignored_sigchld_inner() {
 #[test]
 fn an_ignored_sigchld_changes_no_probe_outcome() {
     use std::os::unix::process::CommandExt as _;
-    let baseline = outcome_line(&probe_pid_filter_hits());
+    let baseline = outcome_line(&probe_pid_filter_hits(fork, wait));
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -399,7 +399,7 @@ fn an_ignored_sigchld_changes_no_probe_outcome() {
 /// uprobe-multi or without privilege the kernel answers instead.
 #[test]
 fn a_pid_ignoring_filter_fails_the_negative_leg() {
-    match probe_pid_filter_with(0) {
+    match probe_pid_filter_with(0, fork, wait) {
         Ok(hits) => {
             eprintln!(
                 "PIDFLT_PROBE_PID0 own={} other={}",
@@ -425,4 +425,14 @@ fn only_both_own_threads_and_no_other_process_prove_pid_scope() {
     );
     assert!(!hits(2, 1).proves_pid_scope(), "a pid-ignoring filter");
     assert!(!hits(0, 0).proves_pid_scope(), "a probe that never fired");
+}
+
+fn fork() -> libc::pid_t {
+    // SAFETY: the probe keeps its child to async-signal-safe calls.
+    unsafe { libc::fork() }
+}
+
+fn wait(pid: libc::pid_t, status: &mut libc::c_int) -> libc::pid_t {
+    // SAFETY: `status` is valid for the write.
+    unsafe { libc::waitpid(pid, status, 0) }
 }

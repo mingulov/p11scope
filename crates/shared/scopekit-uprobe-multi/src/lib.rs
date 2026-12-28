@@ -604,13 +604,23 @@ impl PidFilterHits {
 ///   process that later reuses it).
 ///
 /// The link, program and map are dropped before return.
-pub fn probe_pid_filter_hits() -> io::Result<PidFilterHits> {
-    probe_pid_filter_with(std::process::id())
+///
+/// `fork` and `wait` (`waitpid`) are the caller's, who can so tell this child from the
+/// processes of the machine.
+pub fn probe_pid_filter_hits(
+    fork: impl FnOnce() -> libc::pid_t,
+    wait: impl Fn(libc::pid_t, &mut libc::c_int) -> libc::pid_t,
+) -> io::Result<PidFilterHits> {
+    probe_pid_filter_with(std::process::id(), fork, wait)
 }
 
 /// The probe with the link naming `link_pid` (tests pass 0 to model a
 /// kernel that ignores the pid).
-fn probe_pid_filter_with(link_pid: u32) -> io::Result<PidFilterHits> {
+fn probe_pid_filter_with(
+    link_pid: u32,
+    fork: impl FnOnce() -> libc::pid_t,
+    wait: impl Fn(libc::pid_t, &mut libc::c_int) -> libc::pid_t,
+) -> io::Result<PidFilterHits> {
     // One probe at a time: concurrent probes in one process would count
     // each other's calls of the shared target.
     static PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -679,10 +689,9 @@ fn probe_pid_filter_with(link_pid: u32) -> io::Result<PidFilterHits> {
     // with SIGCHLD ignored the kernel reaps the child itself and `waitpid`
     // answers ECHILD, which then means "ended", not a failed probe.
     let (handshake, report) = cloexec_pipe()?;
-    // SAFETY: the child only calls a pure function, `write`s one byte and
-    // `_exit`s, all async-signal-safe, so forking a multithreaded process
-    // is sound.
-    let child = unsafe { libc::fork() };
+    // The child only calls a pure function, `write`s one byte and `_exit`s,
+    // all async-signal-safe, so forking a multithreaded process is sound.
+    let child = fork();
     if child < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -700,8 +709,7 @@ fn probe_pid_filter_with(link_pid: u32) -> io::Result<PidFilterHits> {
     let called = read_handshake(&handshake)?;
     let mut status = 0;
     let reaped = loop {
-        // SAFETY: waiting for our own child.
-        let reaped = unsafe { libc::waitpid(child, &mut status, 0) };
+        let reaped = wait(child, &mut status);
         if reaped == child {
             break true;
         }

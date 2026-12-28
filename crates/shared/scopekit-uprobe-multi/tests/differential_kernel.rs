@@ -156,7 +156,13 @@ fn pid_filter_probe_matches_contract() {
     // own=1 instead of 2; kernels without multi refuse), so the
     // absolute pin matches the unit tests' own strength: bounds plus
     // refusal sets. The counts are reported for privileged-log audit.
-    match ported::probe_pid_filter_hits() {
+    let hits = ported::probe_pid_filter_hits(
+        // SAFETY: the probe keeps its child to async-signal-safe calls.
+        || unsafe { libc::fork() },
+        // SAFETY: `status` is valid for the write.
+        |pid, status| unsafe { libc::waitpid(pid, status, 0) },
+    );
+    match hits {
         Ok(hits) => {
             eprintln!(
                 "PIDFLT_PORTED own={} other={} proves={}",

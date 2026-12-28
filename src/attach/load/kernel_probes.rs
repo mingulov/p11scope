@@ -20,7 +20,7 @@ pub(crate) fn kernel_multi_pid_filter() -> std::result::Result<(), String> {
     static VERDICT: std::sync::OnceLock<std::result::Result<(), String>> =
         std::sync::OnceLock::new();
     VERDICT
-        .get_or_init(|| match scopekit_uprobe_multi::probe_pid_filter_hits() {
+        .get_or_init(|| match pid_filter_hits() {
             Ok(hits) if hits.proves_pid_scope() => Ok(()),
             Ok(hits) if hits.other_process > 0 => Err(format!(
                 "the kernel uprobe-multi pid filter also fired for another process \
@@ -35,6 +35,17 @@ pub(crate) fn kernel_multi_pid_filter() -> std::result::Result<(), String> {
             Err(error) => Err(format!("the uprobe-multi pid filter probe failed: {error}")),
         })
         .clone()
+}
+
+/// The probe forks a helper of p11scope.
+fn pid_filter_hits() -> std::io::Result<scopekit_uprobe_multi::PidFilterHits> {
+    use crate::process::child;
+    scopekit_uprobe_multi::probe_pid_filter_hits(
+        // SAFETY: the probe keeps its child to async-signal-safe calls.
+        || unsafe { child::fork_helper() },
+        // SAFETY: `status` is valid for the write.
+        |pid, status| unsafe { child::waitpid(pid, status, 0) },
+    )
 }
 
 /// The production functional probe: a mapless no-op program linked as a

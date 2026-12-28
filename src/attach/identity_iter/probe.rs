@@ -232,7 +232,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
     // release behavior identical.
     #[cfg(test)]
     let owner = std::process::id();
-    let pid = unsafe { crate::process::child::fork() };
+    let pid = unsafe { crate::process::child::fork_helper() };
     if pid < 0 {
         let error = io::Error::last_os_error();
         unsafe {
@@ -371,7 +371,7 @@ pub fn spawn_pause_children(count: u32) -> io::Result<Vec<MappedChild>> {
         // SAFETY: like `spawn_exec_mapping_child`, but the child only
         // arms, reports readiness (test builds), and pauses: no exec
         // report, no return.
-        let pid = unsafe { crate::process::child::fork() };
+        let pid = unsafe { crate::process::child::fork_helper() };
         if pid < 0 {
             #[cfg(test)]
             unsafe {

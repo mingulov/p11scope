@@ -235,47 +235,8 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
-    let view_r = ProcessView::open(id_r, me).unwrap();
-    let mut module = overlay_module(key);
-    module.view = id_r;
-    let mut pins = overlay_view_pin(&module, 6100, OVERLAY_SHA, 1, false);
-    record_scan_ownership(&mut pins, id_r, key, &module.path);
-    pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
-    let seed = engine
-        .inventory_candidate(
-            &empty,
-            &[],
-            &[(view_r, vec![module], pins)],
-            Vec::new(),
-            &empty,
-        )
-        .unwrap();
-    engine.publish.plan = seed.plan;
-    engine.publish.pinned = seed.pinned;
-    engine.publish.modules = seed.modules;
-    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
-    let object = engine
-        .publish.modules
-        .iter()
-        .find(|module| module.scanned.view == id_r)
-        .expect("the seed row commits")
-        .object;
-    engine.newcomer.newcomer_first_seen.insert(424243, None);
-    let removed = engine
-        .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
-        .unwrap();
-    engine.publish.plan = removed.plan;
-    engine.publish.pinned = removed.pinned;
-    engine.publish.modules = removed.modules;
-    engine.view_table.views.retain(|view| view.id() != id_r);
-    engine.release_view_id(id_r);
-    assert!(
-        engine.publish.modules.iter().any(|module| {
-            module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
-        }),
-        "the carrier commits under the pending mark"
-    );
+    let (id_r, object) = seed_overlay_row(&mut engine, key, 6100);
+    retire_into_carrier(&mut engine, id_r, object, 424243);
     // Fill every view slot with rowless views: timing marks drain, but an
     // unscanned member may still map the file outside the admitted set.
     engine.turnover.max_scan_pids = 4;
@@ -597,34 +558,8 @@ fn carried_fix1_quiet_tick_retires_proven_unmapped_carrier() {
     let p1 = child.id();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[p1]);
     let key = overlay_key(781);
-    let me = std::process::id();
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
-    let view_r = ProcessView::open(id_r, me).unwrap();
-    let mut module = overlay_module(key);
-    module.view = id_r;
-    let mut pins = overlay_view_pin(&module, 6200, OVERLAY_SHA, 1, false);
-    record_scan_ownership(&mut pins, id_r, key, &module.path);
-    pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
-    let seed = engine
-        .inventory_candidate(
-            &empty,
-            &[],
-            &[(view_r, vec![module], pins)],
-            Vec::new(),
-            &empty,
-        )
-        .unwrap();
-    engine.publish.plan = seed.plan;
-    engine.publish.pinned = seed.pinned;
-    engine.publish.modules = seed.modules;
-    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
-    let object = engine
-        .publish.modules
-        .iter()
-        .find(|module| module.scanned.view == id_r)
-        .expect("the seed row commits")
-        .object;
+    let (id_r, object) = seed_overlay_row(&mut engine, key, 6200);
     assert!(
         engine
             .publish.plan

@@ -6,51 +6,11 @@ fn carried_fix2_queued_refresh_keeps_carrier() {
     // held-back set and spare view capacity — the queued pid may still map
     // the file. Draining the queue re-proves absence and the carrier drops.
     let key = overlay_key(782);
-    let me = std::process::id();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
-    let view_r = ProcessView::open(id_r, me).unwrap();
-    let mut module = overlay_module(key);
-    module.view = id_r;
-    let mut pins = overlay_view_pin(&module, 6300, OVERLAY_SHA, 1, false);
-    record_scan_ownership(&mut pins, id_r, key, &module.path);
-    pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
-    let seed = engine
-        .inventory_candidate(
-            &empty,
-            &[],
-            &[(view_r, vec![module], pins)],
-            Vec::new(),
-            &empty,
-        )
-        .unwrap();
-    engine.publish.plan = seed.plan;
-    engine.publish.pinned = seed.pinned;
-    engine.publish.modules = seed.modules;
-    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
-    let object = engine
-        .publish.modules
-        .iter()
-        .find(|module| module.scanned.view == id_r)
-        .expect("the seed row commits")
-        .object;
-    engine.newcomer.newcomer_first_seen.insert(424244, None);
-    let removed = engine
-        .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
-        .unwrap();
-    engine.publish.plan = removed.plan;
-    engine.publish.pinned = removed.pinned;
-    engine.publish.modules = removed.modules;
-    engine.view_table.views.retain(|view| view.id() != id_r);
-    engine.release_view_id(id_r);
-    assert!(
-        engine.publish.modules.iter().any(|module| {
-            module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
-        }),
-        "the carrier commits under the pending mark"
-    );
+    let (id_r, object) = seed_overlay_row(&mut engine, key, 6300);
+    retire_into_carrier(&mut engine, id_r, object, 424244);
     engine.newcomer.newcomer_first_seen.remove(&424244);
     assert!(
         engine.newcomer.newcomer_first_seen.is_empty(),
@@ -115,51 +75,11 @@ fn carried_fix2_held_back_keeps_carrier() {
     // admission set, so only this arm sees it. Releasing the hold re-proves
     // absence and the carrier drops.
     let key = overlay_key(783);
-    let me = std::process::id();
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
-    let view_r = ProcessView::open(id_r, me).unwrap();
-    let mut module = overlay_module(key);
-    module.view = id_r;
-    let mut pins = overlay_view_pin(&module, 6400, OVERLAY_SHA, 1, false);
-    record_scan_ownership(&mut pins, id_r, key, &module.path);
-    pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
-    let seed = engine
-        .inventory_candidate(
-            &empty,
-            &[],
-            &[(view_r, vec![module], pins)],
-            Vec::new(),
-            &empty,
-        )
-        .unwrap();
-    engine.publish.plan = seed.plan;
-    engine.publish.pinned = seed.pinned;
-    engine.publish.modules = seed.modules;
-    engine.view_table.views.push(ProcessView::open(id_r, me).unwrap());
-    let object = engine
-        .publish.modules
-        .iter()
-        .find(|module| module.scanned.view == id_r)
-        .expect("the seed row commits")
-        .object;
-    engine.newcomer.newcomer_first_seen.insert(424245, None);
-    let removed = engine
-        .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
-        .unwrap();
-    engine.publish.plan = removed.plan;
-    engine.publish.pinned = removed.pinned;
-    engine.publish.modules = removed.modules;
-    engine.view_table.views.retain(|view| view.id() != id_r);
-    engine.release_view_id(id_r);
-    assert!(
-        engine.publish.modules.iter().any(|module| {
-            module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object
-        }),
-        "the carrier commits under the pending mark"
-    );
+    let (id_r, object) = seed_overlay_row(&mut engine, key, 6400);
+    retire_into_carrier(&mut engine, id_r, object, 424245);
     engine.newcomer.newcomer_first_seen.remove(&424245);
     assert!(
         engine.newcomer.newcomer_first_seen.is_empty(),

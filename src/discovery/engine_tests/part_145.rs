@@ -726,23 +726,20 @@ fn admission_owner1_snapshot_binds_no_refused_module() {
     }
 }
 
-#[test]
-fn carried_fix1_cached_currency_excludes_reserved_carrier() {
-    // Finding 1: a stable committed carrier with a pending newcomer must
-    // never enter generation-currency checks. The cached builders must use
-    // the same process-generation predicate as the full builder, or
-    // preflight reports the reserved owner as a lost process generation
-    // and refuses a checked-clean admission on an unchanged state.
-    let key = overlay_key(778);
+/// Commits one overlay row, pinned as `inode`, for a view of this process;
+/// returns that view and the row's object.
+fn seed_overlay_row(
+    engine: &mut Engine,
+    key: scopekit_procfs::maps::ObjectKey,
+    inode: u64,
+) -> (ProcessViewId, crate::discovery::identity::PinnedObjectId) {
     let me = std::process::id();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let id_r = engine.allocate_view_id_for_newcomer(me).unwrap();
     let view_r = ProcessView::open(id_r, me).unwrap();
     let mut module = overlay_module(key);
     module.view = id_r;
-    let mut pins = overlay_view_pin(&module, 6000, OVERLAY_SHA, 1, false);
+    let mut pins = overlay_view_pin(&module, inode, OVERLAY_SHA, 1, false);
     record_scan_ownership(&mut pins, id_r, key, &module.path);
     pins.prove_scanned_entries_for_test(std::slice::from_ref(&module));
     let seed = engine
@@ -764,7 +761,19 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.newcomer.newcomer_first_seen.insert(424242, None);
+    (id_r, object)
+}
+
+/// Retires the seeding view while newcomer `mark` still waits for admission:
+/// the row must stay, carried by the reserved view.
+fn retire_into_carrier(
+    engine: &mut Engine,
+    id_r: ProcessViewId,
+    object: crate::discovery::identity::PinnedObjectId,
+    mark: u32,
+) {
+    let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
+    engine.newcomer.newcomer_first_seen.insert(mark, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -779,6 +788,22 @@ fn carried_fix1_cached_currency_excludes_reserved_carrier() {
         }),
         "the carrier commits under the pending mark"
     );
+}
+
+#[test]
+fn carried_fix1_cached_currency_excludes_reserved_carrier() {
+    // Finding 1: a stable committed carrier with a pending newcomer must
+    // never enter generation-currency checks. The cached builders must use
+    // the same process-generation predicate as the full builder, or
+    // preflight reports the reserved owner as a lost process generation
+    // and refuses a checked-clean admission on an unchanged state.
+    let key = overlay_key(778);
+    let me = std::process::id();
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::System;
+    let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
+    let (id_r, object) = seed_overlay_row(&mut engine, key, 6000);
+    retire_into_carrier(&mut engine, id_r, object, 424242);
     engine.publish.plan_rebuild_stable = true;
     // Cached path 1: the unchanged tick.
     let unchanged = engine

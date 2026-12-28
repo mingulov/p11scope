@@ -258,6 +258,18 @@ fn an_ifunc_getter_presence_bit_survives_pin_and_bind() {
     );
 }
 
+/// A table of version 2.0 has 67 functions, one less than the later ones. All
+/// of them show their mechanisms.
+#[test]
+fn every_old_version_has_its_mechanisms() {
+    for (minor, functions) in [(0, 67), (1, 68), (40, 68)] {
+        let plan = Loaded::build(Variant::Labelled(minor)).plan();
+        assert_eq!(plan.modules[0].tables[0].version, (2, minor));
+        assert_eq!(plan.slots.len(), functions, "2.{minor}");
+        assert_sole_authorized(&plan);
+    }
+}
+
 /// An interface getter can hand out a wider table than the old one beside it,
 /// so the exports alone do not prove the old one then. NSS's names for such a
 /// getter count as the standard ones do.

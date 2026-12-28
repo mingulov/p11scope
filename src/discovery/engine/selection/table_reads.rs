@@ -4,7 +4,9 @@
 
 use super::*;
 use p11scope_ebpf_common::le_bytes::u16_at;
-use p11scope_file_functions::{old_part_bytes, table_addresses, whole_table_bytes};
+use p11scope_file_functions::{
+    MOST_FIELDS, OLD_FIELDS, old_part_bytes, table_addresses, whole_table_bytes,
+};
 
 pub(in crate::discovery::engine) fn stable_selection_mapping(
     before: Option<&MapEntry>,
@@ -172,9 +174,11 @@ impl Engine {
         let hinted =
             p11scope_ebpf_common::discovery_table_slots(record.kind, version.0, version.1) as usize;
         let limit = if record.kind == DISCOVERY_KIND_FUNCTION_LIST_RETURN {
-            68
+            OLD_FIELDS
         } else {
-            hinted.max(usize::from(record.completed_prefix)).min(104)
+            hinted
+                .max(usize::from(record.completed_prefix))
+                .min(MOST_FIELDS)
         };
         let mut words = Vec::with_capacity(limit);
         for ordinal in 0..limit {

@@ -3,6 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
+use p11scope_file_functions::MOST_FIELDS;
 
 mod candidate;
 mod interfaces;
@@ -20,7 +21,7 @@ pub(in crate::discovery::scan) use self::tables::*;
 
 pub(crate) const MAX_TABLE_CANDIDATES: usize = 512;
 
-pub(super) const MAX_DECODED_TABLE_ENTRIES: usize = 512 * 104;
+pub(super) const MAX_DECODED_TABLE_ENTRIES: usize = MAX_TABLE_CANDIDATES * MOST_FIELDS;
 
 pub(crate) const MAX_INTERFACE_RECORDS: usize = 512;
 

@@ -3,13 +3,17 @@
 //! Tables that only look like function lists, beside a proven one.
 
 use super::*;
+use p11scope_file_functions::{function_names, getter_kind};
 
 const GUESS_REASON: &str = "a possible second function table was not used: nothing connects it to \
      this provider's proven table";
 
-/// Positions of the getters. A manifest or an export list names them without
-/// any table, so they prove none.
-const GETTERS: [u16; 3] = [3, 68, 69];
+/// Whether the function at this position is a getter. A manifest or an export
+/// list names those without any table, so they prove none.
+fn is_getter(position: u16) -> bool {
+    let name = function_names().get(usize::from(position));
+    name.is_some_and(|name| getter_kind(name).is_some())
+}
 
 /// Drops the targets of every guessed table of a provider that also has a
 /// proven one, and names each dropped table once. A guess stays when it is
@@ -23,7 +27,7 @@ pub(super) fn without_guesses_beside_proven(mut found: Vec<Discovered<'_>>) -> V
         for target in &module.targets {
             if target.name_authorized
                 && let Some(ordinal) = target.ordinal.map(|slot| slot.ordinal)
-                && !GETTERS.contains(&ordinal)
+                && !is_getter(ordinal)
             {
                 proven.entry(module.object).or_default().insert((
                     ordinal,

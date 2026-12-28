@@ -12,7 +12,7 @@ pub const OLD_FIELDS: usize = 68;
 /// Fields of a 3.0 or 3.1 table.
 pub const FIELDS_3_0: usize = 92;
 /// Fields of the longest table.
-pub(crate) const MOST_FIELDS: usize = 104;
+pub const MOST_FIELDS: usize = 104;
 
 /// The table that a version stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

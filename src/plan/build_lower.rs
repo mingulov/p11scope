@@ -3,6 +3,7 @@
 //! split-from: src/plan.rs
 
 use super::*;
+use p11scope_file_functions::{OLD_FIELDS, table_shape};
 
 /// Mislabel guard: an unlinked heuristic table's ordinal label is a positional
 /// guess — its slots are named `unknown`, never e.g. `C_Sign`. Only
@@ -61,20 +62,16 @@ pub(super) const SOLE_COMPLETE_REQUIRED_2X: [&str; 20] = [
     "C_SetOperationState",
 ];
 
-/// Standard-layout shape (controller ruling 2026-11-11 clause 1): the
-/// table's version field is 2.x/3.x and its decoded slot count matches
-/// that version's standard layout (2.x = 68, 3.0/3.1 = 92, 3.2+ = 104),
-/// or it is the proven 68-slot legacy prefix of a 3.x table whose wider
-/// layouts were refuted (`extension_impossible`).
+/// Whether the table has all functions of its version, or is the old part of
+/// a 3.x table that was proven to have no longer one.
 pub(super) fn standard_layout_shape(table: &ScannedTable) -> bool {
-    let expected = match table.version {
-        (2, _) => 68,
-        (3, 0 | 1) => 92,
-        (3, _) => 104,
-        _ => return false,
+    let (major, minor) = table.version;
+    let Some(shape) = table_shape(u16::from_le_bytes([major, minor]).into()) else {
+        return false;
     };
-    table.decoded_slot_count() == expected
-        || (table.version.0 == 3 && table.extension_impossible && table.decoded_slot_count() == 68)
+    let functions = table.decoded_slot_count();
+    functions == shape.fields
+        || (major == 3 && table.extension_impossible && functions == OLD_FIELDS)
 }
 
 /// The ruling's common prerequisites (controller ruling 2026-11-11

@@ -3,6 +3,7 @@
 //! split-from: src/plan.rs
 
 use super::*;
+use p11scope_file_functions::MOST_FIELDS;
 
 /// How a plan orders module admission against its one capture-lifetime slot
 /// budget. Carried by the plan for the whole capture, like [`AdmissionPolicy`],
@@ -60,13 +61,10 @@ pub enum AdmissionScope {
 /// meaning for smaller budgets (128 of 512 on the comparison build).
 pub(crate) const SHARED_SCOPE_RESERVE_PERCENT: usize = 25;
 
-/// Entries of the largest standard function list (PKCS#11 3.2).
-pub(super) const LARGEST_STANDARD_TABLE_ENTRIES: usize = 104;
-
 /// Slots a shared-scope plan keeps free of uncorroborated modules.
 pub(crate) fn shared_scope_reserve(capacity: usize) -> usize {
     (capacity * SHARED_SCOPE_RESERVE_PERCENT / 100)
-        .max(LARGEST_STANDARD_TABLE_ENTRIES)
+        .max(MOST_FIELDS)
         .min(capacity)
 }
 

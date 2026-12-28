@@ -15,7 +15,7 @@ pub use names::{
     function_names, getter_kind,
 };
 pub use shape::{
-    FIELDS_3_0, OLD_FIELDS, TableShape, old_part_bytes, table_addresses, table_shape,
+    FIELDS_3_0, MOST_FIELDS, OLD_FIELDS, TableShape, old_part_bytes, table_addresses, table_shape,
     whole_table_bytes,
 };
 pub use sweep::{

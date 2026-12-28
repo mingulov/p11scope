@@ -5,6 +5,7 @@
 //! prefix, published tables only, function by function) until one fits the
 //! slot budget or the provider is refused.
 use super::*;
+use p11scope_file_functions::MOST_FIELDS;
 
 /// What an admitting pass took: fresh targets, admitted tables, the closure
 /// prefix, published-only and provider prefix records, revived keys and the
@@ -496,7 +497,7 @@ pub(super) fn admit_group(
                 // one standard function list; anything bigger is
                 // refused here and retried published-only below, so a
                 // forwarding layer can never crowd out a provider.
-                if closure_bounded_whole && scan_union.len() > LARGEST_STANDARD_TABLE_ENTRIES {
+                if closure_bounded_whole && scan_union.len() > MOST_FIELDS {
                     break 'refused scan_union;
                 }
                 if budget

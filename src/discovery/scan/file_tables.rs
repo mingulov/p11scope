@@ -20,7 +20,7 @@ use super::{
     provider_facts_for, raw_anchor_overlaps_metadata, same_interface, scanned_table, target_layout,
 };
 use p11scope_file_functions::{
-    Field, INTERFACE_NAME_BYTES, Interface, Looked, Stopped, Table, TableSource, Work,
+    Field, INTERFACE_NAME_BYTES, Interface, Looked, MOST_FIELDS, Stopped, Table, TableSource, Work,
     sweep_interfaces, sweep_tables,
 };
 use pkcs11_module::{LinuxLayout, table_bytes};
@@ -416,7 +416,7 @@ impl FileTableSearch {
         let overlap = if to == length {
             0
         } else {
-            table_bytes(layout, 104).unwrap_or(0)
+            table_bytes(layout, MOST_FIELDS).unwrap_or(0)
         };
         let next = to.saturating_sub(overlap);
         let next = if to == length || next <= from {

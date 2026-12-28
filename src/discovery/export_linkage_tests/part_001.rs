@@ -35,6 +35,8 @@ enum Variant {
     IfuncGetter,
     /// Like `Agreeing`, plus a function of this name that is in no table.
     With(&'static str),
+    /// Like `Agreeing`, with this minor version of 2.x in the table.
+    Labelled(u8),
     /// The Fedora/Chromium shape: the table is stamped 3.2 (with a
     /// deterministic non-pointer tail refuting wider layouts), and the
     /// loader preloads a second provider exporting `C_GetFunctionList`,
@@ -89,6 +91,11 @@ fn source(variant: Variant) -> String {
         full_3x_names()
     } else {
         legacy_names()
+    };
+    let names = match variant {
+        // `C_WaitForSlotEvent` came with 2.01.
+        Variant::Labelled(0) => &names[..LEGACY_ORDINALS - 1],
+        _ => &names[..],
     };
     let count = names.len();
     let mut c = String::new();
@@ -167,10 +174,14 @@ fn source(variant: Variant) -> String {
             tail.join(", ")
         ));
     } else {
+        let minor = match variant {
+            Variant::Labelled(minor) => minor,
+            _ => 40,
+        };
         c.push_str(&format!(
             "struct p11scope_legacy_table {{ unsigned char major, minor; void *fns[{count}]; }};\n\
              __attribute__((used)) static const struct p11scope_legacy_table p11scope_table = \
-             {{ 2, 40, {{ {} }} }};\n",
+             {{ 2, {minor}, {{ {} }} }};\n",
             entries.join(", ")
         ));
     }

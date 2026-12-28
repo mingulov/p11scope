@@ -4,6 +4,7 @@
 //! Decoding one module's tables and interfaces from the target's memory, and
 //! staging the cursor the next pass resumes from.
 use super::*;
+use p11scope_file_functions::MOST_FIELDS;
 
 /// Returns true when a budget stop ended the module: the caller leaves its
 /// loop after publishing it.
@@ -137,8 +138,8 @@ pub(super) fn decode_module_tables<'maps>(
     let width = layout.word_bytes();
     // Word-aligned (rounded up): the continuation read and the sweep
     // below both step whole words from it.
-    let resume_overlap = table_bytes(layout, 104)
-        .unwrap_or(width.saturating_mul(105))
+    let resume_overlap = table_bytes(layout, MOST_FIELDS)
+        .unwrap_or(width.saturating_mul(MOST_FIELDS + 1))
         .div_ceil(width)
         .saturating_mul(width);
     let read_from = frontier_tables.snapshot.min(frontier_ifaces.snapshot);

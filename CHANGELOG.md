@@ -23,6 +23,8 @@ versioned separately and are opaque, exact dispatch keys.
   function of another library is still read from a running program only.
 - In a provider file with many data tables that look like function tables, the
   tables that an interface names are used. Until now none was.
+- A provider with a function table of version 2.0, which has 67 functions, shows
+  its mechanisms. Until now its calls were only counted.
 - A provider file that becomes shorter while p11scope searches it for function
   tables is named in the report.
 

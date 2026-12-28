@@ -373,15 +373,18 @@ fn only_walkable_version_words_become_candidates() {
         (0x0203, Some(((3, 2), 8 + 104 * 8))),
         (0x0903, Some(((3, 9), 8 + 104 * 8))),
     ] {
-        let (version, spans, _) = spans_for(word).expect("walkable");
+        let shape = table_shape(word).expect("walkable");
         assert_eq!(
-            Some((version, span_bytes(LinuxLayout::Lp64, spans).unwrap())),
+            Some((
+                shape.version,
+                table_bytes(LinuxLayout::Lp64, shape.fields).unwrap()
+            )),
             expected
         );
     }
     // Padding bytes set, unknown major, all-zero word.
     for word in [0x1_2802u64, 0x0304, 0x0004, 0] {
-        assert!(spans_for(word).is_none(), "{word:#x} must not be a table");
+        assert!(table_shape(word).is_none(), "{word:#x} must not be a table");
     }
 }
 
@@ -400,17 +403,17 @@ fn f_package_known_abi_bounds_walk_full_only_for_supported_shapes() {
         (0x0103, (3, 1), 92),
         (0x0203, (3, 2), 104),
     ] {
-        let (decoded, spans, walk) = spans_for(word).expect("supported shape walks");
-        assert_eq!((decoded, walk), (version, "full"));
+        let shape = table_shape(word).expect("supported shape walks");
+        assert_eq!((shape.version, shape.complete), (version, true));
         assert_eq!(
-            spans.iter().map(|span| span.fields().len()).sum::<usize>(),
+            shape.fields,
             slots,
             "{version:?} walks its exact slot count"
         );
     }
-    let (_, _, walk) = spans_for(0x2702).expect("a 2.39 prefix decodes");
-    assert_eq!(
-        walk, "known_prefix",
+    let shape = table_shape(0x2702).expect("a 2.39 prefix decodes");
+    assert!(
+        !shape.complete,
         "non-listed minors stay explicitly bounded"
     );
     for (word, version, slots) in [
@@ -418,23 +421,23 @@ fn f_package_known_abi_bounds_walk_full_only_for_supported_shapes() {
         (0x0303, (3, 3), 104),
         (0x0903, (3, 9), 104),
     ] {
-        let (decoded, spans, walk) = spans_for(word).expect("future minor walks");
-        assert_eq!((decoded, walk), (version, "known_prefix"));
+        let shape = table_shape(word).expect("future minor walks");
+        assert_eq!((shape.version, shape.complete), (version, false));
         assert_eq!(
-            spans.iter().map(|span| span.fields().len()).sum::<usize>(),
+            shape.fields,
             slots,
             "{version:?} walks its known-prefix slot count"
         );
     }
     for word in [0x0004u64, 0x0204, 0x0000, 0xffff, 0x1_0000, u64::MAX] {
-        assert!(spans_for(word).is_none(), "{word:#x} must not be a table");
+        assert!(table_shape(word).is_none(), "{word:#x} must not be a table");
     }
     let mut full = Vec::new();
     for word in 0..=0xffffu64 {
-        if let Some(((major, minor), _, walk)) = spans_for(word)
-            && walk == "full"
+        if let Some(shape) = table_shape(word)
+            && shape.complete
         {
-            full.push((major, minor));
+            full.push(shape.version);
         }
     }
     full.sort();
@@ -601,7 +604,7 @@ fn ilp32_tables_use_four_byte_words_and_ignore_adjacent_poison() {
             snapshot[offset..offset + 4].copy_from_slice(&0x1500u32.to_le_bytes());
         }
         assert_eq!(
-            exact_table_bytes(&snapshot[..4], LinuxLayout::Ilp32),
+            whole_table_bytes(&snapshot[..4], LinuxLayout::Ilp32),
             Some(4 + fields * 4)
         );
         let (tables, skipped) = detect_tables_for_layout(
@@ -816,7 +819,7 @@ fn mislabelled_3x_prefix_decodes_without_an_extended_snapshot() {
                 assert_eq!(partial.decoded_slot_count(), 68);
             }
             assert_eq!(
-                exact_table_addresses_n(&snapshot, layout, table.decoded_slot_count()),
+                table_addresses(&snapshot, layout, table.decoded_slot_count()),
                 Some(vec![0x1500; 68])
             );
             let mut dependencies = ScanDependencies::default();

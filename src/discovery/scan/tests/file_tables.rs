@@ -3,7 +3,12 @@
 //! Tables read from a provider file, compared with a scan of a process that
 //! has it loaded.
 use super::*;
+use crate::discovery::scan::{ScanRequest, scan_process_view};
+use crate::process::ProcessView;
 use crate::test_support::half_loaded::{HalfLoadable, Symbols};
+use scopekit_elf::ElfAbi;
+use scopekit_procfs::maps::Device;
+use std::path::Path;
 
 const VIEW: ProcessViewId = ProcessViewId::for_test(7);
 const KEY: ObjectKey = ObjectKey {
@@ -119,11 +124,25 @@ fn every_kind_of_library_is_read() {
     }
 }
 
+/// The file names the function of another library but not its place, so the
+/// table keeps its other 67 and says which one is missing. In a process that
+/// one is known too.
 #[test]
-fn a_table_with_a_function_of_another_library_is_left_to_a_living_process() {
+fn a_table_with_a_function_of_another_library_keeps_the_others() {
     let files = HalfLoadable::with_a_foreign_function();
-    assert_eq!(read(&files.provider), None);
-    // A finished one beside it is used.
+    let module = read(&files.provider).unwrap();
+    assert_eq!(module.tables.len(), 1);
+    let table = &module.tables[0];
+    assert_eq!((table.entries.len(), table.version), (67, (2, 40)));
+    let elsewhere: Vec<_> = table.unpinned.iter().map(|it| &*it.subject).collect();
+    assert_eq!(elsewhere, ["C_GetFunctionList"]);
+    let whole = read(&HalfLoadable::new(Symbols::None).provider).unwrap();
+    let names =
+        |table: &ScannedTable| -> Vec<_> { table.entries.iter().map(|entry| entry.name).collect() };
+    let mut expected = names(&whole.tables[0]);
+    expected.retain(|name| *name != "C_GetFunctionList");
+    assert_eq!(names(table), expected);
+    // A list of nothing but another library's functions has no place to hook.
     let files = HalfLoadable::with_a_foreign_list();
     assert_eq!(read(&files.provider).unwrap().tables.len(), 1);
 }
@@ -242,31 +261,20 @@ fn a_program_is_not_searched() {
     assert!(search(&std::env::current_exe().unwrap()).is_none());
 }
 
-/// The file is never taken to be mapped where its own link-time numbers point.
+/// Data that the loader leaves alone holds no addresses, also where its numbers
+/// are the link-time addresses of functions.
 #[test]
-fn a_file_is_not_put_where_its_link_time_numbers_point() {
-    let load = |vaddr| {
-        let load = LoadSegment {
-            vaddr,
-            offset: 0x1000,
-            filesz: 0x800,
-            memsz: 0x3000,
-            executable: false,
-        };
-        [(load, true)]
-    };
-    let place = |abi, vaddr| {
-        let mappings = mappings_of(&load(vaddr), abi, KEY);
-        mappings.map(|mappings| mappings[0].0.start)
-    };
-    for (abi, first) in PLACES {
-        let put = place(abi, first + 0x2000).unwrap();
-        assert!(put.abs_diff(first) > 0x10_0000, "{put:#x}");
-    }
-    assert_eq!(place(ElfAbi::Lp64, 0x1000), Some(PLACES[0].1));
-    assert_eq!(place(ElfAbi::Ilp32, 0x1000), Some(PLACES[2].1));
-    // One that fits nowhere is not read this way.
-    let mut huge = load(0x1000);
-    huge[0].0.memsz = 0xf000_0000;
-    assert!(mappings_of(&huge, ElfAbi::Ilp32, KEY).is_none());
+fn numbers_that_look_like_functions_are_no_table() {
+    let files = HalfLoadable::with_numbers_like_functions();
+    let (search, _) = search(&files.provider).unwrap();
+    let code = place_of(&search.parts, HalfLoadable::NUMBER_IN_THE_CODE);
+    assert!(code.is_some_and(|(_, code)| code));
+    let tables = read(&files.provider).unwrap().tables;
+    assert_eq!(tables.len(), 1);
+    assert!(
+        tables[0]
+            .entries
+            .iter()
+            .all(|entry| Some(entry.file_offset) != code.map(|it| it.0))
+    );
 }

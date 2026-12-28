@@ -11,31 +11,14 @@ mod table_identity;
 mod tables;
 pub(crate) use self::candidate::*;
 pub(in crate::discovery::scan) use self::interfaces::*;
-pub(in crate::discovery::scan) use self::readiness::{LoaderWork, no_table_row};
+pub(in crate::discovery::scan) use self::readiness::{LoaderWork, complete_words, no_table_row};
 pub(crate) use self::readiness::{
     names_unknown_tables, refused_tables_reason, unfinished_tables_reason, unread_tables_reason,
 };
 pub(crate) use self::table_identity::*;
 pub(in crate::discovery::scan) use self::tables::*;
 
-pub(super) const INTERFACE_NAME_CAP: usize = 64;
-
-pub(super) const STANDARD_INTERFACE_NAME: &[u8] = b"PKCS 11";
-
 pub(crate) const MAX_TABLE_CANDIDATES: usize = 512;
-
-/// Slots in the 2.x `CK_FUNCTION_LIST` prefix every 3.x layout starts
-/// with: the accepted width when a 3.x-labelled table validates only
-/// its legacy prefix (a provider mislabelling quirk).
-pub(super) const LEGACY_PREFIX_SLOTS: usize = 68;
-
-/// Slots in a 3.0/3.1 `CK_FUNCTION_LIST_3_0`: a structural failure inside
-/// `LEGACY_PREFIX_SLOTS..STANDARD_30_SLOTS` — unmapped memory, file-backed
-/// non-executable memory, or anonymous non-executable memory — refutes both
-/// the 92-wide and the 104-wide hypotheses, leaving the 68-slot prefix
-/// complete. Executable anonymous memory and executable unusable-path
-/// mappings prove nothing: they may hold a real extension.
-pub(super) const STANDARD_30_SLOTS: usize = 92;
 
 pub(super) const MAX_DECODED_TABLE_ENTRIES: usize = 512 * 104;
 

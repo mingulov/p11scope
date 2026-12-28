@@ -6,8 +6,23 @@
 //! runs a library.
 
 mod names;
+mod shape;
+mod sweep;
+mod table;
 
 pub use names::{
     GETTERS, GetterKind, INTERFACE_GETTER_NAMES, STANDARD_GETTER_NAMES, function_id,
     function_names, getter_kind,
 };
+pub use shape::{
+    FIELDS_3_0, OLD_FIELDS, TableShape, old_part_bytes, table_addresses, table_shape,
+    whole_table_bytes,
+};
+pub use sweep::{
+    INTERFACE_NAME_BYTES, Interface, Looked, STANDARD_INTERFACE_NAME, Swept, sweep_interfaces,
+    sweep_tables,
+};
+pub use table::{Field, FoundBy, Stopped, Table, TableSource, Work, fields_of, table_at};
+
+#[cfg(test)]
+mod tests;

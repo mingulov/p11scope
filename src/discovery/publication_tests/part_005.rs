@@ -658,7 +658,7 @@ fn f_e08_null_default_and_failure_request_matrix() {
 /// `{3,0}` heap tables admit the walked prefix identically on both
 /// routes; non-listed minors (`{2,39}`, `{2,41}`, `{3,3}`) admit the
 /// same known prefix on both (owner-approved 2026-09-27: the live-export
-/// path follows the helper's versioning rule through `spans_for`); only
+/// path follows the helper's versioning rule through `table_shape`); only
 /// the new major `{4,0}` refuses identically with the explicit decode
 /// omission.
 #[test]

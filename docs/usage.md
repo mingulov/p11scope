@@ -1011,8 +1011,9 @@ does not have it; the exclusion is still not reported as one that matched
 nothing. The
 function tables a provider file holds in its own data are read from the
 file, so a tool that lives a fraction of a second is counted too. A table
-that needs another library or is made while the provider runs is read from
-a running program; calls of very short tools through it can be missing
+that is made while the provider runs, and a table's functions of another
+library, are read from a running program; such calls of very short tools can
+be missing
 ([KI-57](known-limitations.md#ki-57)). When learning is not available
 (no fanotify privilege), that is a named gap, never a failed capture. Set `P11SCOPE_DISABLE_FILE_LEARNING=1` to turn
 learning off (also a named gap); see

@@ -7,9 +7,8 @@
 //! matching the walked layout. Untrusted version words never select an
 //! unbounded walk, and hostile pointers never become attributed entries.
 
-use super::{
-    CaptureWorkBudget, ScannedTable, decode_exact_table, exact_table_addresses, exact_table_bytes,
-};
+use super::{CaptureWorkBudget, ScannedTable, decode_exact_table, exact_table_addresses};
+use p11scope_file_functions::whole_table_bytes;
 use pkcs11_module::LinuxLayout;
 use scopekit_procfs::maps::{MapIndex, parse_maps};
 
@@ -129,7 +128,7 @@ fn hostile_valid_seed_decodes_with_validated_entries() {
             4
         };
         assert_eq!(
-            exact_table_bytes(&seed[..width], layout),
+            whole_table_bytes(&seed[..width], layout),
             Some(width + 68 * width),
             "{layout:?}: exact table size"
         );
@@ -161,7 +160,7 @@ fn hostile_version_words_select_only_bounded_walks() {
                     let word = high | (minor << 8) | major;
                     let mut header = vec![0u8; width];
                     header[..width].copy_from_slice(&word.to_le_bytes()[..width]);
-                    let bytes = exact_table_bytes(&header, layout);
+                    let bytes = whole_table_bytes(&header, layout);
                     if high == 0 && matches!(major, 2 | 3) {
                         let size =
                             bytes.unwrap_or_else(|| panic!("{layout:?} {word:#x} must walk"));
@@ -179,12 +178,12 @@ fn hostile_version_words_select_only_bounded_walks() {
         for word in [0u64, u64::MAX, 0x0004, 0x0304, 0x1_2802] {
             let header = word.to_le_bytes();
             assert_eq!(
-                exact_table_bytes(&header, LinuxLayout::Lp64),
+                whole_table_bytes(&header, LinuxLayout::Lp64),
                 None,
                 "{word:#x}"
             );
             assert_eq!(
-                exact_table_bytes(&header[..4], LinuxLayout::Ilp32),
+                whole_table_bytes(&header[..4], LinuxLayout::Ilp32),
                 None,
                 "{word:#x}"
             );

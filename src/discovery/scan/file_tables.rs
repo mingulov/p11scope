@@ -1,21 +1,35 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The function tables that a provider file holds in its own data. Most of
-//! what the loader writes into them follows from the file and the load
-//! address. So the file is read as if it were mapped at an address where
-//! nothing else is, and the search for tables in a process's memory runs over
-//! that. The tables of a tool that ends before its memory can be read are
-//! known this way too. It is never the last word: a provider can hand out a
-//! table that it makes while it runs, and only a living process shows that.
+//! what the loader writes into them follows from the file, so they can be read
+//! at their link-time addresses, before any process has them. The tables of a
+//! tool that ends before its memory can be read are known this way too. A
+//! function of another library has a name in the file but no place; the table
+//! keeps its others. It is never the last word: a provider can hand out a table
+//! that it makes while it runs, and only a living process shows that.
 //!
-//! Anybody can put a file there, so the work and the memory for one file are
-//! bounded, whatever is in it.
+//! What counts as a table is decided in `p11scope-file-functions`. Anybody can
+//! put a file there, so the work and the memory for one file are bounded,
+//! whatever is in it.
 
-use super::*;
+use super::{
+    CaptureWorkBudget, ElfExportFacts, FilePlace, HookRegistry, LEARNED_RETRY_TOTAL_IO_BYTES,
+    MAX_MERGED_TABLES_PER_MODULE, ObjectKey, PROOF_PER_OPERATION_IO_BYTES, ProcessViewId,
+    ScanLimits, ScannedInterface, ScannedModule, ScannedTable, complete_words, interface_name,
+    provider_facts_for, raw_anchor_overlaps_metadata, same_interface, scanned_table, target_layout,
+};
+use p11scope_file_functions::{
+    Field, INTERFACE_NAME_BYTES, Interface, Looked, Stopped, Table, TableSource, Work,
+    sweep_interfaces, sweep_tables,
+};
+use pkcs11_module::{LinuxLayout, table_bytes};
 use scopekit_elf::{
-    FileMapping, LoadSegment, LoaderFilledError, LoaderFilledSpan, is_program_file,
+    FileMapping, FilledBy, LoadSegment, LoaderFilledError, LoaderFilledSpan, is_program_file,
     read_file_filled, read_loaded_segments,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::os::unix::fs::FileExt as _;
 
 /// Data searched in one step.
 const STEP: usize = 1024 * 1024;
@@ -30,92 +44,46 @@ const SEARCHED_FOR_A_BYTE: u64 = 4;
 const SECOND_READING: u64 = 16 * 1024 * 1024;
 /// Words that a resting search may keep, so that it need not read them again.
 const KEPT_WORDS: usize = 16 * 1024;
-/// Where the file is taken to be mapped. Its link-time numbers must not fall
-/// there, or a word that the loader never fills in could pass for an address.
-const PLACES: [(ElfAbi, u64); 4] = [
-    (ElfAbi::Lp64, 0x7000_0000_0000),
-    (ElfAbi::Lp64, 0x2000_0000_0000),
-    (ElfAbi::Ilp32, 0x4000_0000),
-    (ElfAbi::Ilp32, 0x9000_0000),
-];
-/// Stands for the file's path during the search, which copies it into every
-/// entry it finds.
-const ANY_PATH: &[u8] = b"/file";
+/// The file's bytes at the link-time addresses that a loaded segment gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Part {
+    start: u64,
+    length: u64,
+    offset: u64,
+    /// The program can change it, but not run it: there are the tables.
+    data: bool,
+    code: bool,
+}
 
-/// The mappings a loader would make of the file, and the end of what the file
-/// stands behind in each.
-fn mappings_of(
-    segments: &[(LoadSegment, bool)],
-    abi: ElfAbi,
-    key: ObjectKey,
-) -> Option<Vec<(MapEntry, u64)>> {
-    // The loader places segments by whole pages of this kernel.
-    let page = scopekit_hostenv::kernel::page_size() as u64;
-    let segments = || segments.iter().filter(|(load, _)| load.memsz > 0);
-    let low = segments().map(|(load, _)| load.vaddr).min()? & !(page - 1);
-    let mut high = low;
-    for (load, _) in segments() {
-        high = high.max(load.vaddr.checked_add(load.memsz)?);
-    }
-    let length = high.checked_next_multiple_of(page)? - low;
-    let limit = match abi {
-        ElfAbi::Lp64 => 1 << 47,
-        ElfAbi::Ilp32 => 1 << 32,
-    };
-    let (_, place) = PLACES.into_iter().find(|(of, place)| {
-        let end = place.checked_add(length).filter(|end| *end <= limit);
-        *of == abi && end.is_some_and(|end| high <= *place || low >= end)
-    })?;
-    segments()
-        .filter(|(load, _)| load.filesz > 0)
-        .map(|(load, writable)| {
-            let skew = load.vaddr % page;
-            let start = place + (load.vaddr - skew - low);
-            let backed_end = start + skew + load.filesz.min(load.memsz);
-            let entry = MapEntry {
-                start,
-                end: backed_end.next_multiple_of(page),
-                file_offset: load.offset.checked_sub(skew)?,
-                permissions: [
-                    b'r',
-                    if *writable { b'w' } else { b'-' },
-                    if load.executable { b'x' } else { b'-' },
-                    b'p',
-                ],
-                device: key.device,
-                inode: key.inode,
-                raw_path: Some(ANY_PATH.to_vec()),
-            };
-            Some((entry, backed_end))
+impl Part {
+    fn of((load, writable): &(LoadSegment, bool), width: u64) -> Option<Self> {
+        // Words are looked at where the loader sees whole ones.
+        let skew = load.vaddr % width;
+        let start = load.vaddr - skew;
+        let length = load.filesz.min(load.memsz).checked_add(skew)?;
+        start.checked_add(length)?;
+        Some(Self {
+            start,
+            length,
+            offset: load.offset.checked_sub(skew)?,
+            data: *writable && !load.executable,
+            code: load.executable,
         })
-        .collect()
-}
-
-/// The memory of the imagined process, before the loader has worked on it.
-struct FileMemory<'a> {
-    file: &'a File,
-    maps: &'a [MapEntry],
-    backed_ends: &'a [u64],
-}
-
-impl ScanMemory for FileMemory<'_> {
-    fn read_memory_at(&self, bytes: &mut [u8], address: u64) -> std::io::Result<usize> {
-        let mut maps = self.maps.iter().zip(self.backed_ends);
-        let Some((entry, backed_end)) =
-            maps.find(|(entry, _)| (entry.start..entry.end).contains(&address))
-        else {
-            return Ok(0);
-        };
-        let zeros = address >= *backed_end;
-        let end = if zeros { entry.end } else { *backed_end };
-        let len = bytes.len().min((end - address) as usize);
-        if zeros {
-            bytes[..len].fill(0);
-            return Ok(len);
-        }
-        let offset = entry.file_offset + (address - entry.start);
-        std::os::unix::fs::FileExt::read_at(self.file, &mut bytes[..len], offset)
     }
+
+    /// How far into this part `address` is.
+    fn distance(&self, address: u64) -> Option<u64> {
+        let distance = address.checked_sub(self.start)?;
+        (distance < self.length).then_some(distance)
+    }
+}
+
+/// The place in the file of a link-time address, and whether there is code.
+fn place_of(parts: &[Part], address: u64) -> Option<(u64, bool)> {
+    parts.iter().find_map(|part| {
+        let distance = part.distance(address)?;
+        Some((part.offset + distance, part.code))
+    })
 }
 
 /// Why the tables of a file are not all known.
@@ -130,12 +98,13 @@ pub(crate) enum EarlyEnd {
 /// A search through one file's data that can stop between two steps.
 #[derive(Debug)]
 pub(crate) struct FileTableSearch {
-    maps: Vec<MapEntry>,
-    backed_ends: Vec<u64>,
-    /// The writable data: an index into `maps` and the words that the loader
-    /// fills in. It writes nowhere else. `None` while the search rests.
-    data: Option<Vec<(usize, LoaderFilledSpan)>>,
+    parts: Vec<Part>,
+    /// The writable data, with the words that the loader fills in. It writes
+    /// nowhere else. `None` while the search rests.
+    data: Option<Vec<(Part, LoaderFilledSpan)>>,
     facts: ElfExportFacts,
+    /// The numbers of the functions that the file exports, by address.
+    own_names: BTreeMap<u64, Vec<usize>>,
     module: ScannedModule,
     /// The tables are known and the interfaces that name them are looked for.
     for_interfaces: bool,
@@ -145,25 +114,137 @@ pub(crate) struct FileTableSearch {
     left: u64,
 }
 
-/// The writable data of `maps`, with the words that the loader fills in.
+/// The writable data of `parts`, with the words that the loader fills in.
 fn filled_data(
     file: &File,
-    maps: &[MapEntry],
-) -> Result<Vec<(usize, LoaderFilledSpan)>, LoaderFilledError> {
-    let written = |entry: &MapEntry| entry.permissions[1..3] == *b"w-";
-    let spans: Vec<_> = (maps.iter().filter(|entry| written(entry)))
-        .map(|entry| (entry.start, entry.end - entry.start))
-        .collect();
-    let mappings: Vec<_> = (maps.iter())
-        .map(|entry| FileMapping {
-            start: entry.start,
-            end: entry.end,
-            offset: entry.file_offset,
+    parts: &[Part],
+) -> Result<Vec<(Part, LoaderFilledSpan)>, LoaderFilledError> {
+    let data: Vec<_> = parts.iter().filter(|part| part.data).copied().collect();
+    let spans: Vec<_> = data.iter().map(|part| (part.start, part.length)).collect();
+    let mappings: Vec<_> = (parts.iter())
+        .map(|part| FileMapping {
+            start: part.start,
+            end: part.start + part.length,
+            offset: part.offset,
         })
         .collect();
     let filled = read_file_filled(file, &mappings, &spans)?;
-    let data = (0..maps.len()).filter(|index| written(&maps[*index]));
-    Ok(data.zip(filled).collect())
+    Ok(data.into_iter().zip(filled).collect())
+}
+
+/// One stretch of data in which tables or interfaces are looked for.
+struct FileTables<'a> {
+    search: &'a FileTableSearch,
+    layout: LinuxLayout,
+    /// The address of the first word of `filled`.
+    base: u64,
+    filled: &'a LoaderFilledSpan,
+    budget: CaptureWorkBudget,
+}
+
+impl FileTables<'_> {
+    fn filled_by(&self, at: u64) -> Option<FilledBy> {
+        let distance = at.checked_sub(self.base)?;
+        self.filled
+            .filled_by(distance as usize / self.layout.word_bytes())
+    }
+
+    /// The name at `address`, of which only the bytes of this file up to its
+    /// end are read.
+    fn name_at(&self, file: &File, address: u64) -> Option<Vec<u8>> {
+        let (part, distance) =
+            (self.search.parts.iter()).find_map(|part| Some((part, part.distance(address)?)))?;
+        let mut name = [0; INTERFACE_NAME_BYTES];
+        let most = (part.length - distance).min(name.len() as u64) as usize;
+        let read = file
+            .read_at(&mut name[..most], part.offset + distance)
+            .ok()?;
+        let end = name[..read].iter().position(|byte| *byte == 0)?;
+        Some(name[..end].to_vec())
+    }
+
+    fn interface(&self, file: &File, found: Interface) -> Option<ScannedInterface> {
+        let table = self.layout.interface().function_list_offset as u64;
+        // A number that the loader leaves alone is no address.
+        if self.filled_by(found.at + table) != Some(FilledBy::TheFile) {
+            return None;
+        }
+        let tables = &self.search.module.tables;
+        let table = tables.iter().position(|it| it.address == found.table)?;
+        let name = match self.filled_by(found.at + self.layout.interface().name_offset as u64) {
+            Some(FilledBy::TheFile) => Some(self.name_at(file, found.name)),
+            Some(_) => Some(None),
+            None => (found.name != 0).then_some(None),
+        };
+        let (name_class, name_lossy, name_private) = interface_name(name);
+        Some(ScannedInterface {
+            index: 0,
+            name_class,
+            name_lossy,
+            name_private,
+            flags: found.flags,
+            table: Some(table),
+        })
+    }
+}
+
+impl Work for FileTables<'_> {
+    fn spend(&mut self, words: u64) -> bool {
+        self.budget.charge(words)
+    }
+
+    fn go_on(&mut self) -> bool {
+        // One step is short, whatever is in the file.
+        true
+    }
+}
+
+impl TableSource for FileTables<'_> {
+    type Place = FilePlace;
+    type Kept = ScannedTable;
+
+    fn field(&mut self, table: u64, number: usize, value: u64) -> Field<FilePlace> {
+        let at = table + ((number + 1) * self.layout.word_bytes()) as u64;
+        match self.filled_by(at) {
+            Some(FilledBy::AnotherFile) => Field::InAnotherLibrary,
+            Some(FilledBy::TheLoaderAlone) => Field::NotKnown,
+            None if value == 0 => Field::Empty,
+            // A number that the loader leaves alone is no address.
+            None => Field::NotCode,
+            Some(FilledBy::TheFile) => match place_of(&self.search.parts, value) {
+                Some((offset, true)) => {
+                    Field::Here(FilePlace::in_file(self.search.module.key, offset))
+                }
+                _ => Field::NotCode,
+            },
+        }
+    }
+
+    fn own_names(&self, at: u64, value: u64) -> Vec<usize> {
+        let names = self.search.own_names.get(&value);
+        let names = names.filter(|_| self.filled_by(at) == Some(FilledBy::TheFile));
+        names.cloned().unwrap_or_default()
+    }
+
+    fn can_be_table(&self, at: u64) -> bool {
+        let headers = &self.search.facts.excluded_anchor_ranges;
+        let width = self.layout.word_bytes();
+        place_of(&self.search.parts, at)
+            .is_some_and(|(offset, _)| !raw_anchor_overlaps_metadata(headers, offset, width))
+    }
+
+    fn is_address(&self, at: u64) -> bool {
+        self.filled_by(at).is_some()
+    }
+
+    fn keep(&mut self, at: u64, table: Table<FilePlace>) -> Result<ScannedTable, Stopped> {
+        let fields = table.fields.len();
+        if !self.budget.admit_decoded_table(fields) || !self.budget.admit_table(fields) {
+            return Err(Stopped::InTable);
+        }
+        let offset = place_of(&self.search.parts, at).map(|(offset, _)| offset);
+        Ok(scanned_table(at, offset, table))
+    }
 }
 
 impl FileTableSearch {
@@ -181,11 +262,11 @@ impl FileTableSearch {
             return Err(None);
         }
         let segments = read_loaded_segments(file).map_err(|_| None)?;
-        let (maps, backed_ends): (Vec<_>, Vec<_>) = mappings_of(&segments.loads, segments.abi, key)
-            .ok_or(None)?
-            .into_iter()
-            .unzip();
-        let data = filled_data(file, &maps).map_err(|error| match error {
+        let width = target_layout(segments.abi).word_bytes() as u64;
+        let held_in_file = segments.loads.iter().filter(|(load, _)| load.filesz > 0);
+        let parts: Option<Vec<_>> = held_in_file.map(|load| Part::of(load, width)).collect();
+        let parts = parts.ok_or(None)?;
+        let data = filled_data(file, &parts).map_err(|error| match error {
             LoaderFilledError::TooMuchWork => Some(EarlyEnd::MoreThanAProvider),
             LoaderFilledError::Unreadable(_) => None,
         })?;
@@ -200,6 +281,21 @@ impl FileTableSearch {
             .filter(|(name, _)| hooks.abi(name).is_some())
             .map(|(name, _)| name.clone())
             .collect();
+        let mut own_names = BTreeMap::<u64, Vec<usize>>::new();
+        for (name, offset) in &facts.definition_exports {
+            let Some(number) = p11scope_file_functions::function_id(name) else {
+                continue;
+            };
+            for part in parts.iter().filter(|part| part.code) {
+                let distance = offset.checked_sub(part.offset);
+                if let Some(distance) = distance.filter(|distance| *distance < part.length) {
+                    let numbers = own_names.entry(part.start + distance).or_default();
+                    if !numbers.contains(&(number as usize)) {
+                        numbers.push(number as usize);
+                    }
+                }
+            }
+        }
         let module = ScannedModule {
             table_decode_attempted: true,
             key_is_identity: false,
@@ -220,10 +316,10 @@ impl FileTableSearch {
             interfaces: Vec::new(),
         };
         Ok(Self {
-            maps,
-            backed_ends,
+            parts,
             data: Some(data),
             facts,
+            own_names,
             module,
             for_interfaces: false,
             next: (0, 0),
@@ -272,13 +368,13 @@ impl FileTableSearch {
             return true;
         }
         if self.data.is_none() {
-            self.data = filled_data(file, &self.maps).ok();
+            self.data = filled_data(file, &self.parts).ok();
         }
         let Some(data) = &self.data else {
             // It could be read before, so it is no longer what it was.
             return true;
         };
-        let Some((map, span)) = data.get(self.next.0) else {
+        let Some((part, span)) = data.get(self.next.0) else {
             if self.for_interfaces || self.module.tables.is_empty() {
                 return true;
             }
@@ -288,9 +384,8 @@ impl FileTableSearch {
             return false;
         };
         let layout = target_layout(self.facts.abi);
-        let mut budget = step_budget();
-        let entry = &self.maps[*map];
-        let length = (entry.end - entry.start) as usize;
+        let part = *part;
+        let length = part.length as usize;
         let from = self.next.1;
         let to = length.min(from + size);
         self.left = self.left.saturating_sub((to - from) as u64);
@@ -316,42 +411,29 @@ impl FileTableSearch {
             self.next = next;
             return false;
         }
-        let memory = FileMemory {
-            file,
-            maps: &self.maps,
-            backed_ends: &self.backed_ends,
-        };
-        let part = MapEntry {
-            end: entry.start + to as u64,
-            ..entry.clone()
-        };
-        let mut io = 0;
-        let (bytes, ..) = read_mapping_from(&memory, &part, from, &mut budget, &mut io);
-        let mut shot = DataSnapshot {
-            index: 0,
-            base: entry.start + from as u64,
-            bytes,
-            truncated: false,
-            read_start: from,
-        };
-        let work = LoaderWork::complete_with(span, &mut shot, layout);
-        let Ok(index) = index_maps_or_refuse(&self.maps, &mut budget) else {
-            self.next = (data.len(), 0);
-            return false;
+        let base = part.start + from as u64;
+        let mut bytes = vec![0; to - from];
+        if (file.read_exact_at(&mut bytes, part.offset + from as u64)).is_err() {
+            // It was longer before.
+            return true;
+        }
+        complete_words(&span, &mut bytes, layout);
+        let mut source = FileTables {
+            search: self,
+            layout,
+            base,
+            filled: &span,
+            budget: step_budget(),
         };
         if self.for_interfaces {
-            let (found, _) = scan_interfaces_for_layout(
-                layout,
-                &shot.bytes,
-                shot.base,
-                &memory,
-                &self.module.tables,
-                &index,
-                self.module.key,
-                &mut budget,
-                &mut io,
-                Some(self.module.view),
-            );
+            let mut found = Vec::new();
+            sweep_interfaces(layout, &bytes, base, 0, &mut source, |source, interface| {
+                found.extend(source.interface(file, interface));
+                if found.len() > MAX_MERGED_TABLES_PER_MODULE {
+                    return Looked::Stop;
+                }
+                Looked::Done
+            });
             for interface in found {
                 let known = &mut self.module.interfaces;
                 if !known.iter().any(|it| same_interface(it, &interface)) {
@@ -362,24 +444,8 @@ impl FileTableSearch {
                 }
             }
         } else {
-            let evidence = ObjectExports {
-                object: self.module.key,
-                symbols: &self.facts.definition_exports,
-                getter_present: self.facts.getter_present,
-                witness_fault: self.facts.witness_fault,
-            };
-            let (mut tables, _) = detect_tables_with_clock(
-                layout,
-                &shot.bytes,
-                shot.base,
-                &index,
-                &mut budget,
-                Some(&evidence),
-                &self.facts.excluded_anchor_ranges,
-                crate::attach::monotonic_ns,
-            );
-            work.drop_open(&mut tables, &shot, layout);
-            let last = entry.start + (to - overlap) as u64;
+            let (tables, _) = sweep_tables(layout, &bytes, base, 0, &mut source);
+            let last = part.start + (to - overlap) as u64;
             for table in tables {
                 let inside = |known: &ScannedTable| {
                     let slots = known.decoded_slot_count() as u64 + 1;
@@ -417,8 +483,8 @@ impl FileTableSearch {
             return (None, end);
         }
         for table in &mut self.module.tables {
-            // The addresses are of a process that does not exist. The place in
-            // the file is what identifies a table.
+            // No process has the table there. Its place in the file is what
+            // identifies it.
             table.address = 0;
             for entry in &mut table.entries {
                 entry.object_path.clone_from(&self.module.path);

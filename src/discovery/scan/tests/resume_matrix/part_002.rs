@@ -281,7 +281,7 @@ fn unreadable_tail_of_a_full_v32_row_keeps_the_cursor_unchanged() {
             .cloned()
             .expect("the cursor carries the full 3.2 row");
         assert!(
-            row.version == (3, 2) && row.decoded_slot_count() > LEGACY_PREFIX_SLOTS,
+            row.version == (3, 2) && row.decoded_slot_count() > OLD_FIELDS,
             "calibration: a full 3.2 row is cached ({:?}, {} slots)",
             row.version,
             row.decoded_slot_count()

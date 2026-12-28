@@ -19,7 +19,7 @@ fn fedora_softhsm_copy_carries_a_mislabelled_68_slot_table() {
     // `.data`). Translated to a file offset through the program
     // headers below; never used as a file offset directly.
     const TABLE_VADDR: u64 = 0xe7000;
-    // The 2.x `CK_FUNCTION_LIST` width (`LEGACY_PREFIX_SLOTS`): the
+    // The 2.x `CK_FUNCTION_LIST` width (`OLD_FIELDS`): the
     // number of slot relocations the Fedora table must carry.
     const TABLE_SLOTS: usize = 68;
     const EXPECTED_VERSION: u64 = 0x0203;
@@ -445,10 +445,10 @@ fn every_layout_a_version_word_selects_is_fully_nameable() {
     let mut checked = 0;
     for major in [2u64, 3] {
         for minor in 0u64..=40 {
-            let Some((version, spans, _)) = spans_for(major | (minor << 8)) else {
+            let Some(shape) = table_shape(major | (minor << 8)) else {
                 continue;
             };
-            let fields: usize = spans.iter().map(|span| span.fields().len()).sum();
+            let (version, fields) = (shape.version, shape.fields);
             assert!(fields > 0, "{version:?}");
             for ordinal in 0..fields {
                 assert!(

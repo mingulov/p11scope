@@ -98,6 +98,19 @@ enum Fill {
     Symbol(u64, Option<u64>),
     /// Nothing when the symbol is absent: a weak reference may stay zero.
     Optional,
+    /// The address of a symbol that another file has to define.
+    Elsewhere,
+}
+
+/// Who knows the value that the loader writes into a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilledBy {
+    /// It follows from this file and its load address.
+    TheFile,
+    /// It is the address of something in another file, which this one names.
+    AnotherFile,
+    /// Nobody before the loader has run.
+    TheLoaderAlone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +185,7 @@ impl LoaderFilledSpan {
                 memory.get(word.index) == Some(&word.raw)
                     && match word.fill {
                         Fill::Relative(_) => self.loaded(word) != Some(word.raw),
-                        Fill::Resolved(_) | Fill::Symbol(..) => true,
+                        Fill::Resolved(_) | Fill::Symbol(..) | Fill::Elsewhere => true,
                         Fill::Optional => word.raw != 0,
                     }
             })
@@ -197,6 +210,19 @@ impl LoaderFilledSpan {
             pieces: Vec::new(),
             inside: inside.filter(|inside| !inside.is_empty()).collect(),
             filled: filled.collect(),
+        }
+    }
+
+    /// Who knows the value of the word `index` of the span. `None` for a word
+    /// that keeps what the file holds.
+    pub fn filled_by(&self, index: usize) -> Option<FilledBy> {
+        let at = self.filled.binary_search_by_key(&index, |word| word.index);
+        let word = &self.filled[at.ok()?];
+        match word.fill {
+            Fill::Optional => None,
+            Fill::Elsewhere => Some(FilledBy::AnotherFile),
+            _ if self.loaded(word).is_some() => Some(FilledBy::TheFile),
+            _ => Some(FilledBy::TheLoaderAlone),
         }
     }
 
@@ -774,6 +800,11 @@ impl Reader<'_> {
             if undefined {
                 if entry[info_at] >> 4 == elf::STB_WEAK && filled.raw == 0 {
                     filled.fill = Fill::Optional;
+                } else if let Fill::Symbol(_, addend) = filled.fill
+                    && own
+                    && addend.unwrap_or(filled.raw) == 0
+                {
+                    filled.fill = Fill::Elsewhere;
                 }
             } else if let Fill::Symbol(_, addend) = filled.fill
                 && own

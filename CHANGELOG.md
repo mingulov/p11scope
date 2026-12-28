@@ -16,6 +16,10 @@ versioned separately and are opaque, exact dispatch keys.
 - All nine functions with which NSS hands out its tables are watched, not five:
   `NSC_GetInterfaceList`, `NSC_GetInterface`, `FC_GetInterfaceList` and
   `FC_GetInterface` were missing.
+- A function table with a function of another library in it is now read from the
+  library's file. Its other functions are watched from the first call on, and
+  the report says that one is missing. Until now the whole table was left out until
+  a running program showed it.
 
 ## [0.8.3] - 2026-12-29
 

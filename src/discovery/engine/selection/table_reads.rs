@@ -4,6 +4,7 @@
 
 use super::*;
 use p11scope_ebpf_common::le_bytes::u16_at;
+use p11scope_file_functions::{old_part_bytes, table_addresses, whole_table_bytes};
 
 pub(in crate::discovery::engine) fn stable_selection_mapping(
     before: Option<&MapEntry>,
@@ -277,7 +278,7 @@ impl Engine {
                 Ok(())
             };
         read_exact(&mut bytes, address)?;
-        let table_bytes = exact_table_bytes(&bytes, layout).ok_or(ExactReadRefusal::Undecodable)?;
+        let table_bytes = whole_table_bytes(&bytes, layout).ok_or(ExactReadRefusal::Undecodable)?;
         // Prefer the complete declared extent when maps A proves it
         // readable under this reader's span policy. Otherwise a plausible
         // 3.x table may expose its complete legacy prefix alone. This is
@@ -310,7 +311,7 @@ impl Engine {
             (table_bytes, span)
         } else {
             let prefix_bytes =
-                exact_legacy_prefix_bytes(&bytes, layout).ok_or(ExactReadRefusal::Undecodable)?;
+                old_part_bytes(&bytes, layout).ok_or(ExactReadRefusal::Undecodable)?;
             let span = readable_span(prefix_bytes).ok_or(ExactReadRefusal::Undecodable)?;
             (prefix_bytes, span)
         };
@@ -332,7 +333,7 @@ impl Engine {
                 Ok(None) => return Err(ExactReadRefusal::Undecodable),
                 Ok(Some(table)) => table,
             };
-        let raw_addresses = exact_table_addresses_n(&bytes, layout, table.decoded_slot_count())
+        let raw_addresses = table_addresses(&bytes, layout, table.decoded_slot_count())
             .ok_or(ExactReadRefusal::Undecodable)?;
         let mut addresses = Vec::with_capacity(raw_addresses.len() + 1);
         addresses.push(address);

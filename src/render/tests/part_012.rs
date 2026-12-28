@@ -406,21 +406,20 @@ fn every_gap_counter_opens_the_evidence_gate_alone() {
     }
 }
 // Owner-approved 2026-09-27: a scanned [3,9] provider yields a
-// `known_prefix` surface — the scan's own `spans_for` label flows
+// `known_prefix` surface — the scan's own `table_shape` label flows
 // into the report — and the verdict is PARTIAL with a disclosed
 // "surface gaps" cause, never the retired version skip. What a
 // `known_prefix` surface means is unchanged; only its source grew.
 #[test]
 fn scanned_future_minor_prefix_is_a_surface_gap_not_a_version_skip() {
-    let (_, spans, walk) =
-        crate::discovery::scan::spans_for(0x0903).expect("[3,9] is walked by the scan");
-    assert_eq!(walk, "known_prefix");
+    let shape = p11scope_file_functions::table_shape(0x0903).expect("[3,9] is walked by the scan");
+    assert!(!shape.complete);
     let mut ev = evidence();
     ev.surfaces = vec![crate::plan::SurfaceSummary {
         source: "interface".into(),
-        walk: walk.into(),
+        walk: "known_prefix".into(),
         acquisition: "ok".into(),
-        functions: spans.iter().map(|span| span.fields().len()).sum(),
+        functions: shape.fields,
     }];
     assert_eq!(ev.surfaces[0].functions, 104);
     assert!(

@@ -29,10 +29,7 @@ use crate::process::{
     MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
 };
 use p11scope_manifest::identity::InspectedObject;
-use pkcs11_module::{
-    LinuxLayout, Surface, TableSet, TableSpan, function_name, read_function_pointer, read_word_le,
-    table_bytes, tables_for,
-};
+use pkcs11_module::{LinuxLayout, read_function_pointer, read_word_le, table_bytes};
 use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use scopekit_heldfile::open_object;
 use scopekit_identity::Stamp;
@@ -54,6 +51,11 @@ use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+#[cfg(test)]
+use {
+    p11scope_file_functions::{OLD_FIELDS, table_addresses, table_shape, whole_table_bytes},
+    pkcs11_module::function_name,
+};
 
 mod acquire;
 mod bracket;
@@ -338,16 +340,11 @@ impl ReplayProof {
 /// Addresses are capture-local and are used only to close the maps-A/maps-B
 /// stability bracket; callers must not persist them as identity.
 /// Test-only: production sizes reads by the decoded slot count
-/// (`exact_table_addresses_n`).
+/// (`table_addresses`).
 #[cfg(test)]
 pub(crate) fn exact_table_addresses(snapshot: &[u8], layout: LinuxLayout) -> Option<Vec<u64>> {
     let word = read_word_le(snapshot, layout, 0).ok()?;
-    let (_, spans, _) = spans_for(word)?;
-    exact_table_addresses_n(
-        snapshot,
-        layout,
-        spans.iter().map(|span| span.fields().len()).sum(),
-    )
+    table_addresses(snapshot, layout, table_shape(word)?.fields)
 }
 
 /// Every 8-byte-aligned candidate in one snapshot, longest match kept on overlap.

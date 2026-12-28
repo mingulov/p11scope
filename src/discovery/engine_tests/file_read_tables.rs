@@ -278,14 +278,20 @@ fn waits_at_most(holes: HalfLoadable, most: usize) {
     assert!(has_row(&engine, ended));
 }
 
+/// The 67 functions of the file are hooked, and its exported getter. The one of
+/// the other library is a gap that the report has.
 #[test]
-fn a_learned_table_with_a_foreign_function_is_still_owed() {
+fn a_learned_table_with_a_foreign_function_has_its_others() {
     let files = HalfLoadable::with_a_foreign_function();
     let (mut engine, _) = learned(&files);
-    assert_eq!(hooks(&engine, &files).len(), 1, "the exported getter alone");
+    assert_eq!(hooks(&engine, &files).len(), 67 + 1);
+    let missing = engine.publish.plan.modules.iter();
+    let missing = missing.flat_map(|module| &module.skipped);
+    let elsewhere = missing.filter(|it| it.reason.starts_with("a function of another library"));
+    assert_eq!(elsewhere.count(), 1);
     assert_eq!(engine.learn.table_scans_asked(), [0]);
     engine.shutdown_file_learning();
-    assert_eq!(rows(&engine), [true, false, true]);
+    assert_eq!(rows(&engine), [true, true, false]);
 }
 
 /// A file named in advance has all its hooks before the capture starts. No

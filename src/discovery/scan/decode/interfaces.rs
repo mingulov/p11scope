@@ -5,6 +5,28 @@
 //! Interface triple admission and scanning.
 
 use super::*;
+use p11scope_file_functions::{
+    INTERFACE_NAME_BYTES, Looked, STANDARD_INTERFACE_NAME, sweep_interfaces,
+};
+
+/// The class of an interface's name, the name for reports, and its bytes. `None`
+/// for an interface without a name, `Some(None)` for one that cannot be read.
+pub(in crate::discovery::scan) fn interface_name(
+    name: Option<Option<Vec<u8>>>,
+) -> (&'static str, Option<String>, Option<Vec<u8>>) {
+    let raw = match name {
+        None => return ("null", None, None),
+        Some(None) => return ("unreadable", None, None),
+        Some(Some(raw)) => raw,
+    };
+    let class = if raw == STANDARD_INTERFACE_NAME {
+        "exact_standard"
+    } else {
+        "other"
+    };
+    let lossy = String::from_utf8_lossy(&raw).into_owned();
+    (class, Some(lossy), Some(raw))
+}
 
 /// One interface triple's admission: name read plus identity and
 /// cardinality checks plus the row build. Shared by the sweep (triples
@@ -45,27 +67,17 @@ pub(in crate::discovery::scan) fn admit_interface_triple(
         })
         .map(|entry| entry.end);
     let mut io_exhausted = false;
-    let (name_class, name_lossy, name_private) = match name_ptr {
-        0 => ("null", None, None),
-        _ if mapping_end.is_none() => ("unreadable", None, None),
-        _ => match read_name(mem, name_ptr, mapping_end.unwrap(), budget, operation_bytes) {
-            Ok(Some(raw)) if raw == STANDARD_INTERFACE_NAME => (
-                "exact_standard",
-                Some(String::from_utf8_lossy(&raw).into_owned()),
-                Some(raw),
-            ),
-            Ok(Some(raw)) => (
-                "other",
-                Some(String::from_utf8_lossy(&raw).into_owned()),
-                Some(raw),
-            ),
-            Ok(None) => ("unreadable", None, None),
-            Err(()) => {
+    let name = match (name_ptr, mapping_end) {
+        (0, _) => None,
+        (_, None) => Some(None),
+        (_, Some(end)) => Some(
+            read_name(mem, name_ptr, end, budget, operation_bytes).unwrap_or_else(|()| {
                 io_exhausted = true;
-                ("unreadable", None, None)
-            }
-        },
+                None
+            }),
+        ),
     };
+    let (name_class, name_lossy, name_private) = interface_name(name);
     // Repeat recognition under the cap: the name read above already
     // charged attempted I/O whether or not this triple is new, and
     // only a new distinct interface consumes a lifetime record. A
@@ -134,11 +146,8 @@ pub(in crate::discovery::scan) fn scan_interfaces_with_clock<F: FnMut() -> Optio
     runtime_view: Option<ProcessViewId>,
     mut now: F,
 ) -> (Vec<ScannedInterface>, Vec<String>) {
-    let word_at = |offset: usize| read_word_le(snapshot, layout, offset).ok();
-    let interface = layout.interface();
     let mut found = Vec::new();
     let mut skipped = Vec::new();
-    let mut io_exhausted = false;
     let by_address: HashMap<u64, usize> =
         tables
             .iter()
@@ -149,91 +158,33 @@ pub(in crate::discovery::scan) fn scan_interfaces_with_clock<F: FnMut() -> Optio
             });
     // Resumed sweep: start where the earlier pass stopped (call entry
     // consumes the resume).
-    let resume_word = budget.take_iface_resume();
-    let resume_start = usize::try_from(resume_word)
+    let from = usize::try_from(budget.take_iface_resume())
         .unwrap_or(usize::MAX)
         .saturating_mul(layout.word_bytes());
-    debug_assert!(resume_start <= snapshot.len());
-    let mut offset = resume_start.min(snapshot.len());
-    // Fully examined words this call (every early break excludes its
-    // current word). Completion is loop exit: every break clears it
-    // first (a break falls through to the single report below).
-    let mut swept = 0u64;
-    let mut completed = true;
-    while offset + interface.stride <= snapshot.len() {
-        if (offset / layout.word_bytes()).is_multiple_of(4096)
-            && budget.has_deadline()
-            && budget.check_deadline(now()).is_some()
-        {
-            if let Some(reason) = budget.take_scan_stop_reason() {
-                skipped.push(reason.into());
-            }
-            completed = false;
-            break;
-        }
-        // A zero function-list word anchors no triple (a decoded
-        // table's address is never zero), and provider data pages
-        // are mostly zero: bulk-charge the run of such offsets and
-        // skip it. The charge total matches the per-word walk;
-        // deadline polls stay at visited 4096-word boundaries, and a
-        // skip can pass one boundary, so worst-case poll spacing is
-        // 8192 words (bounded overshoot). No triple can start inside
-        // the run.
-        if word_at(offset + interface.function_list_offset) == Some(0) {
-            let mut run = 1usize;
-            while run <= 4095
-                && word_at(offset + run * layout.word_bytes() + interface.function_list_offset)
-                    == Some(0)
-            {
-                run += 1;
-            }
-            if !budget.charge(run as u64) {
-                if let Some(reason) = budget.take_scan_stop_reason() {
-                    skipped.push(reason.into());
-                }
-                completed = false;
-                break;
-            }
-            offset += run * layout.word_bytes();
-            swept += run as u64;
-            continue;
-        }
-        // No cardinality pre-check: only the repeat-aware admission below
-        // can tell a free repeat from a new interface, so a saturated cap
-        // must still attempt every triple. Refused triples are skipped with
-        // evidence while later triples — which may be repeats — still decode.
-        if !budget.charge(1) {
-            if let Some(reason) = budget.take_scan_stop_reason() {
-                skipped.push(reason.into());
-            }
-            completed = false;
-            break;
-        }
-        // A refused triple is unproven bytes: set by the admission
-        // checks below, read after the triple resolves.
-        let mut refused = false;
-        let scanned = (|| {
-            let name_ptr = word_at(offset + interface.name_offset)?;
-            let table_ptr = word_at(offset + interface.function_list_offset)?;
-            let flags = word_at(offset + interface.flags_offset)?;
-            // The function-list pointer is the anchor: without it a triple of words
-            // is just data. Requiring a decoded table also keeps the byte budget —
-            // only the provider's own mappings are ever read. A triple whose
-            // table is still unknown is recorded as an unlinked hint (not
-            // dropped): a later pass re-reads it from current memory once
-            // the table set is final.
-            let Some(table) = by_address.get(&table_ptr).copied() else {
-                if let Some(address) = base_address.checked_add(offset as u64) {
-                    let target_mapped = maps.containing(table_ptr).is_some();
-                    budget.note_unlinked_triple(address, target_mapped);
-                }
-                return None;
+    debug_assert!(from <= snapshot.len());
+    let mut source = MappedTables::new(layout, maps, budget, &mut now);
+    let swept = sweep_interfaces(
+        layout,
+        snapshot,
+        base_address,
+        from.min(snapshot.len()),
+        &mut source,
+        |source, interface| {
+            let budget = &mut *source.budget;
+            // The address of a table is the anchor: without it three words are
+            // just data. Requiring a decoded table also keeps the byte budget
+            // — only the provider's own mappings are ever read. An interface
+            // whose table is still unknown is recorded as an unlinked hint: a
+            // later pass reads it again once the table set is final.
+            let Some(table) = by_address.get(&interface.table).copied() else {
+                let target_mapped = maps.containing(interface.table).is_some();
+                budget.note_unlinked_triple(interface.at, target_mapped);
+                return Looked::Done;
             };
-            // Name read plus admission through the one shared rule.
-            let (admitted, reasons, triple_refused, triple_io) = admit_interface_triple(
-                name_ptr,
+            let (admitted, reasons, refused, io_exhausted) = admit_interface_triple(
+                interface.name,
                 table,
-                flags,
+                interface.flags,
                 tables,
                 maps,
                 key,
@@ -243,44 +194,35 @@ pub(in crate::discovery::scan) fn scan_interfaces_with_clock<F: FnMut() -> Optio
                 runtime_view,
             );
             skipped.extend(reasons);
-            refused = triple_refused;
-            if triple_io {
-                io_exhausted = true;
+            found.extend(admitted);
+            // A refused interface holds the frontier for a retry with fresh
+            // admission: a resumed pass stops at it, a single one goes on to
+            // later ones, whose repeats decode free.
+            if refused && budget.resume_armed() {
+                return Looked::Stop;
             }
-            admitted
-        })();
-        if let Some(scanned) = scanned {
-            found.push(scanned);
-        }
-        if refused {
-            // The refused triple holds the frontier for a retry with
-            // fresh admission: a resumed pass breaks at the refused
-            // word (breaks exclude it, so the next pass re-examines
-            // exactly it), while a single-shot pass keeps examining
-            // later triples, whose repeats decode free.
-            completed = false;
-            if budget.resume_armed() {
-                break;
+            if io_exhausted {
+                let reason = budget.take_scan_stop_reason().unwrap_or(IO_CEILING_REASON);
+                skipped.push(reason.into());
+                return Looked::Stop;
             }
-        }
-        if io_exhausted {
-            skipped.push(
-                budget
-                    .take_scan_stop_reason()
-                    .unwrap_or(IO_CEILING_REASON)
-                    .into(),
-            );
-            completed = false;
-            break;
-        }
-        offset += layout.word_bytes();
-        swept += 1;
+            if refused {
+                Looked::Refused
+            } else {
+                Looked::Done
+            }
+        },
+    );
+    if swept.stopped.is_some()
+        && let Some(reason) = budget.take_scan_stop_reason()
+    {
+        skipped.push(reason.into());
     }
-    budget.note_iface_swept(swept, completed);
+    budget.note_iface_swept(swept.words, swept.finished);
     (found, skipped)
 }
 
-/// A NUL-terminated name of at most `INTERFACE_NAME_CAP` bytes, or `None` when the
+/// A NUL-terminated name of at most `INTERFACE_NAME_BYTES` bytes, or `None` when the
 /// target memory could not be read or the name reaches the mapping end or cap.
 pub(in crate::discovery::scan) fn read_name(
     mem: &impl ScanMemory,
@@ -292,7 +234,7 @@ pub(in crate::discovery::scan) fn read_name(
     let Some(mapping_bytes) = mapping_end.checked_sub(address) else {
         return Ok(None);
     };
-    let limit = mapping_bytes.min(INTERFACE_NAME_CAP as u64) as usize;
+    let limit = mapping_bytes.min(INTERFACE_NAME_BYTES as u64) as usize;
     let mut raw: Vec<u8> = Vec::with_capacity(limit);
     while raw.len() < limit {
         if budget.check_deadline_now().is_some() {

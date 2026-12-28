@@ -386,10 +386,11 @@ named with `--prearm-module`. The first run of a provider that nobody named
 still teaches p11scope the file, so its calls are not counted; the report
 says so.
 
-What stays: a file does not tell every table. One that names functions of
-another library, or that the provider makes or changes while it runs, is still
-read from a running program. When only very short tools use the provider, calls
-through such a table can be missing. If a provider hands out another table than
+What stays: a file does not tell every table. One that the provider makes or
+changes while it runs is still read from a running program, and so are the
+functions of another library in a table: the file names them, but not where
+they are. When only very short tools use the provider, such calls can be
+missing. If a provider hands out another table than
 the one in its file, calls of short tools that reach the functions of the file
 are shown under the names of the file's table, which can be wrong for them.
 

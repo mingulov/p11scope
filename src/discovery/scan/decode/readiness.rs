@@ -104,36 +104,10 @@ impl LoaderWork {
             work.too_much = true;
         }
         for (snapshot, span) in snapshots.iter_mut().zip(spans.unwrap_or_default()) {
-            work.complete_one(span, snapshot, layout);
+            complete_words(&span, &mut snapshot.bytes, layout);
+            work.spans.insert(snapshot.index, span);
         }
         work
-    }
-
-    /// The same for one snapshot whose words are known already.
-    pub(in crate::discovery::scan) fn complete_with(
-        span: LoaderFilledSpan,
-        snapshot: &mut DataSnapshot,
-        layout: LinuxLayout,
-    ) -> Self {
-        let mut work = Self::default();
-        work.complete_one(span, snapshot, layout);
-        work
-    }
-
-    fn complete_one(
-        &mut self,
-        span: LoaderFilledSpan,
-        snapshot: &mut DataSnapshot,
-        layout: LinuxLayout,
-    ) {
-        let mut words = words_of(snapshot, layout);
-        span.clear_dead(&mut words);
-        span.complete(&mut words);
-        let width = layout.word_bytes();
-        for (bytes, word) in snapshot.bytes.chunks_exact_mut(width).zip(words) {
-            bytes.copy_from_slice(&word.to_le_bytes()[..width]);
-        }
-        self.spans.insert(snapshot.index, span);
     }
 
     /// Whether the file has more relocations than a scan reads.
@@ -152,7 +126,7 @@ impl LoaderWork {
         let before = tables.len();
         if let Some(span) = self.spans.get(&snapshot.index) {
             let width = layout.word_bytes();
-            let words = words_of(snapshot, layout);
+            let words = words_of(&snapshot.bytes, layout);
             tables.retain(|table| {
                 let first = table.address.saturating_sub(snapshot.base) as usize / width;
                 let slots = first..first + table.decoded_slot_count() + 1;
@@ -174,16 +148,32 @@ impl LoaderWork {
         self.refused && !self.too_much
             || snapshots.iter().any(|snapshot| {
                 (self.spans.get(&snapshot.index)).is_some_and(|span| {
-                    let words = words_of(snapshot, layout);
+                    let words = words_of(&snapshot.bytes, layout);
                     span.unfinished(0..words.len(), &words)
                 })
             })
     }
 }
 
-fn words_of(snapshot: &DataSnapshot, layout: LinuxLayout) -> Vec<u64> {
+/// Gives each word of `bytes` whose loaded value follows from the file that
+/// value.
+pub(in crate::discovery::scan) fn complete_words(
+    span: &LoaderFilledSpan,
+    bytes: &mut [u8],
+    layout: LinuxLayout,
+) {
+    let mut words = words_of(bytes, layout);
+    span.clear_dead(&mut words);
+    span.complete(&mut words);
     let width = layout.word_bytes();
-    (0..snapshot.bytes.len() / width)
-        .map_while(|index| read_word_le(&snapshot.bytes, layout, index * width).ok())
+    for (bytes, word) in bytes.chunks_exact_mut(width).zip(words) {
+        bytes.copy_from_slice(&word.to_le_bytes()[..width]);
+    }
+}
+
+fn words_of(bytes: &[u8], layout: LinuxLayout) -> Vec<u64> {
+    let width = layout.word_bytes();
+    (0..bytes.len() / width)
+        .map_while(|index| read_word_le(bytes, layout, index * width).ok())
         .collect()
 }

@@ -442,6 +442,14 @@ fn a_symbol_of_the_file_itself_is_an_address() {
             let file = image.file_with_symbol(section, value);
             let at = (loaded_at + (DATA - LINKED), 2 * width as u64);
             let told = read_file_filled(&file, &loaded(loaded_at), &[at]).unwrap();
+            // With an addend it is a place inside something: no answer.
+            let by = if section == 0 {
+                FilledBy::TheLoaderAlone
+            } else {
+                FilledBy::TheFile
+            };
+            assert_eq!(told[0].filled_by(0), Some(by));
+            assert_eq!(told[0].filled_by(1), None);
             let mut memory = image.words.clone();
             let changed = told[0].complete(&mut memory);
             let expected = loaded_at + 0x100 + 0x20;
@@ -458,6 +466,31 @@ fn a_symbol_of_the_file_itself_is_an_address() {
             let spans = read_loader_filled(&file, &loaded(loaded_at), &[at], &mut |_| Ok(()));
             assert_eq!(spans.unwrap()[0].complete(&mut memory), 0, "{machine}");
         }
+    }
+}
+
+/// The file names a function of another library. A weak one may be nowhere, and
+/// in a process only the loader knows any of them.
+#[test]
+fn a_symbol_of_another_file_is_told_as_such() {
+    let info = 1 << 32 | u64::from(elf::R_X86_64_64);
+    for (weak, expected) in [(false, Some(FilledBy::AnotherFile)), (true, None)] {
+        let image = Image {
+            width: 8,
+            machine: elf::EM_X86_64,
+            words: vec![0; 4],
+            table: Some((7, 8, vec![DATA + 16, info, 0])),
+            weak,
+        };
+        let file = image.file();
+        let at = (LOADED + (DATA - LINKED), 32);
+        let told = read_file_filled(&file, &loaded(LOADED), &[at]).unwrap();
+        assert_eq!(told[0].filled_by(2), expected);
+        assert_eq!(told[0].part(1..4).filled_by(1), expected);
+        assert_eq!(told[0].unfinished(2..3, &image.words), !weak);
+        let spans = read_loader_filled(&file, &loaded(LOADED), &[at], &mut |_| Ok(()));
+        let in_a_process = expected.map(|_| FilledBy::TheLoaderAlone);
+        assert_eq!(spans.unwrap()[0].filled_by(2), in_a_process);
     }
 }
 

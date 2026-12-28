@@ -270,10 +270,10 @@ fn future_minor_version_words_walk_the_known_prefix() {
         (0x0903, (3, 9), 104),
         (0xff03, (3, 255), 104),
     ] {
-        let (decoded, spans, walk) = spans_for(word).expect("future minor walks");
-        assert_eq!((decoded, walk), (version, "known_prefix"), "{word:#x}");
+        let shape = table_shape(word).expect("future minor walks");
+        assert_eq!((shape.version, shape.complete), (version, false), "{word:#x}");
         assert_eq!(
-            spans.iter().map(|span| span.fields().len()).sum::<usize>(),
+            shape.fields,
             slots,
             "{version:?} walks its known-prefix slot count"
         );
@@ -288,7 +288,7 @@ fn future_minor_version_words_walk_the_known_prefix() {
         0x1_0000,
         u64::MAX,
     ] {
-        assert!(spans_for(word).is_none(), "{word:#x} must not be a table");
+        assert!(table_shape(word).is_none(), "{word:#x} must not be a table");
     }
 }
 
@@ -332,7 +332,7 @@ fn future_minor_tables_decode_as_known_prefix_without_a_version_skip() {
 // an unknown layout is data, not a table.
 #[test]
 fn new_major_version_word_is_refused_without_a_skip() {
-    assert!(spans_for(0x0004).is_none());
+    assert!(table_shape(0x0004).is_none());
     let maps = parse_maps(b"1000-3000 r-xp 00000000 08:01 7 /lib/provider.so\n").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     let mut snapshot = vec![0u8; 64];

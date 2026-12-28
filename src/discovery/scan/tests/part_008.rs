@@ -314,30 +314,6 @@ fn long_aliased_tail_charges_two_tables_for_thirty_six_aliases() {
 }
 
 #[test]
-fn anchor_skip_equal_length_tie_goes_to_the_earlier_start() {
-    // D1: unvalidated dominator with equal length but later start,
-    // scanned first. The overlap pass (validated desc, length desc,
-    // start asc) keeps the earlier start; the skip must mirror it,
-    // so the later-scanned earlier candidate is not dominated.
-    assert!(
-        !super::anchor_kept_dominates(100, 64, false, 90, 64),
-        "later start must not dominate an overlapping earlier start of equal length"
-    );
-    assert!(
-        super::anchor_kept_dominates(90, 64, false, 100, 64),
-        "earlier start dominates a later start of equal length"
-    );
-    assert!(
-        super::anchor_kept_dominates(100, 72, false, 90, 64),
-        "longer decode still dominates a shorter overlap"
-    );
-    assert!(
-        !super::anchor_kept_dominates(90, 64, false, 100, 72),
-        "shorter decode never dominates a longer overlap"
-    );
-}
-
-#[test]
 fn private_capacity_tail_exposes_shared_reserve_without_api_name_proof() {
     use crate::discovery::identity::{PinnedObjectId, PinnedObjects, ReconciledModule};
     use crate::plan::{
@@ -561,10 +537,10 @@ fn retain_tables_ignores_mapped_data_tail_words_beyond_the_decoded_prefix() {
 fn exact_table_addresses_n_bounds_reads_to_the_decoded_prefix() {
     let bounded = mislabelled_snapshot(0x0203, 68, 36);
     let prefix =
-        exact_table_addresses_n(&bounded, LinuxLayout::Lp64, 68).expect("the decoded prefix reads");
+        table_addresses(&bounded, LinuxLayout::Lp64, 68).expect("the decoded prefix reads");
     assert_eq!(prefix.len(), 68);
     assert!(prefix.iter().all(|address| *address == 0x1500));
-    let whole = exact_table_addresses_n(&bounded, LinuxLayout::Lp64, 104)
+    let whole = table_addresses(&bounded, LinuxLayout::Lp64, 104)
         .expect("the declared layout still reads whole");
     assert_eq!(whole.len(), 104);
     assert_ne!(prefix, whole, "the bound must exclude the tail words");
@@ -574,12 +550,12 @@ fn exact_table_addresses_n_bounds_reads_to_the_decoded_prefix() {
         "the unbounded form keeps reading the declared layout"
     );
     assert_eq!(
-        exact_table_addresses_n(&bounded, LinuxLayout::Lp64, 105),
+        table_addresses(&bounded, LinuxLayout::Lp64, 105),
         None,
         "a count wider than the walked layout refuses"
     );
     assert_eq!(
-        exact_table_addresses_n(&[0u8; 8], LinuxLayout::Lp64, 68),
+        table_addresses(&[0u8; 8], LinuxLayout::Lp64, 68),
         None,
         "a header no layout walks refuses"
     );

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::plan;
-use p11scope_file_functions::{function_names, getter_kind};
+use p11scope_file_functions::{FIELDS_3_0, OLD_FIELDS, function_names, getter_kind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How each of these rows starts.
@@ -204,9 +204,9 @@ pub(crate) fn add_library_gaps<'a>(
 /// its interfaces.
 pub(crate) fn standard_functions(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'static str> {
     let count = if exported.contains("C_GetInterface") {
-        92
+        FIELDS_3_0
     } else {
-        68
+        OLD_FIELDS
     };
     function_names()[..count].iter().copied()
 }

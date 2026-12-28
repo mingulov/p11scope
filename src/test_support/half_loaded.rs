@@ -49,6 +49,9 @@ struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(
 extern unsigned long foreign(void);
 #define C_GetFunctionList foreign
 #endif
+#ifdef NUMBERS
+unsigned long numbers[69] = { 0x2802, [1 ... 68] = NUMBERS };
+#endif
 #ifdef MANY_POINTERS
 void *pointers[40000] = { [0 ... 39999] = (void *)f10 };
 #endif
@@ -241,6 +244,15 @@ impl HalfLoadable {
     /// The list holds one function of another library.
     pub(crate) fn with_a_foreign_function() -> Self {
         Self::built(Symbols::None, &["-DFOREIGN_ENTRY"])
+    }
+
+    /// A link-time address in the library's code: its text starts there.
+    pub(crate) const NUMBER_IN_THE_CODE: u64 = 0x1000_1000;
+
+    /// A second list holds that number, which the loader does not change.
+    pub(crate) fn with_numbers_like_functions() -> Self {
+        let number = format!("-DNUMBERS={:#x}", Self::NUMBER_IN_THE_CODE);
+        Self::built(Symbols::None, &[&number])
     }
 
     /// The getter hands out a changed copy of the list in the file, on the

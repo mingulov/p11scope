@@ -5,6 +5,7 @@
 //! Replaying cached tables against current memory.
 
 use super::*;
+use p11scope_file_functions::{OLD_FIELDS, old_part_bytes, whole_table_bytes};
 
 /// The outcome of re-reading one cached table's extent for a replay.
 pub(in crate::discovery::scan) enum ReplayRead {
@@ -35,10 +36,8 @@ pub(in crate::discovery::scan) fn reread_table_extent(
     budget: &mut CaptureWorkBudget,
 ) -> ReplayRead {
     let version_word = u64::from(table.version.0) | (u64::from(table.version.1) << 8);
-    let Some((_, spans, _)) = spans_for(version_word) else {
-        return ReplayRead::Divergent;
-    };
-    let Some(len) = span_bytes(layout, spans) else {
+    let header = &version_word.to_le_bytes()[..layout.word_bytes()];
+    let Some(len) = whole_table_bytes(header, layout) else {
         return ReplayRead::Divergent;
     };
     let mut extent = vec![0u8; len];
@@ -55,13 +54,11 @@ pub(in crate::discovery::scan) fn reread_table_extent(
     let kept = if read == len {
         len
     } else {
-        match exact_legacy_prefix_bytes(&extent[..read], layout) {
+        match old_part_bytes(&extent[..read], layout) {
             // Only a cached row no wider than the legacy prefix can be
             // re-proved from it: an unread tail proves nothing about a
             // wider cached row's tail entries, so that row waits.
-            Some(prefix) if prefix <= read && table.decoded_slot_count() <= LEGACY_PREFIX_SLOTS => {
-                prefix
-            }
+            Some(prefix) if prefix <= read && table.decoded_slot_count() <= OLD_FIELDS => prefix,
             _ => return ReplayRead::Unavailable,
         }
     };

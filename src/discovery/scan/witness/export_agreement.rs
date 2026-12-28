@@ -5,6 +5,7 @@
 //! Export tables, agreement and evidence ordering.
 
 use super::*;
+use p11scope_file_functions::OLD_FIELDS;
 use std::collections::HashMap;
 
 /// The catalog ordinal of a standard function name, `None` for anything
@@ -187,7 +188,7 @@ pub(in crate::discovery::scan) fn proven_complete_legacy_prefix(
     if table.version.0 != 3 || table.walk != "known_prefix" {
         return false;
     }
-    if table.decoded_slot_count() != LEGACY_PREFIX_SLOTS || !table.unpinned.is_empty() {
+    if table.decoded_slot_count() != OLD_FIELDS || !table.unpinned.is_empty() {
         return false;
     }
     if table.file_offset.is_none() {

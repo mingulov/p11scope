@@ -262,6 +262,9 @@ impl Engine {
             self.forget_dead_pid(pid);
             return;
         }
+        if crate::process::child::is_helper(pid, Some(record.hook_ts_ns)) {
+            return;
+        }
         self.make_room_for_ends();
         match self.unseen.ended(pid, record.hook_ts_ns) {
             EndTaken::Repeated => {

@@ -36,6 +36,9 @@ impl Engine {
         pid: u32,
         now_ns: Option<u64>,
     ) {
+        if crate::process::child::is_helper(pid, now_ns) {
+            return;
+        }
         let since = self.unseen.earliest_end(pid);
         if !self.unseen.wait_for(pid, now_ns, since) {
             self.newcomer.newcomer_ages.note_mark_dropped();

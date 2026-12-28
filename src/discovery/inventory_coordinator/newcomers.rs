@@ -342,6 +342,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// A program without a caller started: no pass has read it yet.
     pub(super) fn note_unread_start(&mut self, pid: u32, hook_ts_ns: u64) {
         let at = self.record_time(hook_ts_ns);
+        if crate::process::child::is_helper(pid, at) {
+            return;
+        }
         self.read_programs.read.remove(&pid);
         // The end can have been handled first. On another clock its order is
         // not known.
@@ -359,7 +362,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.engine.unseen.note_end_without_time();
             return;
         };
-        if self.adapter.live_id(pid).is_some() || self.read_programs.take_end(pid, at) {
+        if crate::process::child::is_helper(pid, Some(at))
+            || self.adapter.live_id(pid).is_some()
+            || self.read_programs.take_end(pid, at)
+        {
             return;
         }
         if self.engine.unseen.wants_room() {

@@ -38,7 +38,10 @@ impl Engine {
     /// not be listed.
     pub(in crate::discovery::engine) fn user_programs_in_scope(&self) -> (Vec<u32>, usize) {
         let (mut live, lost) = scope_pids(self.inputs.scope());
-        live.retain(|pid| pid_is_user_process(self.inputs.proc_root(), *pid));
+        live.retain(|pid| {
+            pid_is_user_process(self.inputs.proc_root(), *pid)
+                && !crate::process::child::is_helper(*pid, None)
+        });
         (live, lost.len())
     }
 

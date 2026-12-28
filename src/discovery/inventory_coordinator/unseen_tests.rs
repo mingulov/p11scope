@@ -300,7 +300,7 @@ fn records_on_another_clock_count_a_program_once() {
     scene.0.leader_exit.exit_clocks_comparable = false;
     scene.read((10, 20), &[1]);
     scene.0.note_program_end(GONE, 5);
-    scene.0.note_unread_start(GONE, 6);
+    scene.0.note_unread_start(GONE, u64::MAX);
     assert_eq!(scene.stop(&[1]), Unseen::new(&[GONE], &[], 0));
 }
 
@@ -361,4 +361,32 @@ fn a_process_with_a_row_of_its_own_is_not_counted_again() {
     scene.0.looked_rows.filed.insert(row, false);
     scene.0.note_unread_start(me, 25);
     assert_eq!(scene.stop(&[1, me]), Unseen::default());
+}
+
+/// p11scope forks helpers to learn what the kernel can do. They are no
+/// programs of the machine, for any command.
+#[test]
+fn the_helpers_of_p11scope_do_not_count() {
+    // SAFETY: the child only ends.
+    let pid = unsafe { crate::process::child::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        crate::process::child::exit_child(0);
+    }
+    let (helper, at) = (pid as u32, crate::attach::monotonic_ns().unwrap());
+    let mut scene = Scene::system();
+    scene.read((10, 20), &[1]);
+    scene.0.note_unread_start(helper, at);
+    scene.0.note_program_end(helper, at);
+    assert_eq!(scene.stop(&[1]), Unseen::default());
+
+    let mut engine = Engine::empty();
+    engine.inputs.scope = unlistable_cgroup();
+    engine.note_scope_walk(&BTreeSet::from([1]), Some(10), Some(20));
+    engine.mark_newcomer_arrival(helper, Some(at));
+    super::super::tests::drain_newcomer_exit(&mut engine, helper, at);
+    engine.settle_frame_deferrals_at_capture_end();
+    assert_eq!(engine.unseen_programs(), Unseen::default());
+    // SAFETY: no status is asked for.
+    unsafe { crate::process::child::waitpid(pid, std::ptr::null_mut(), 0) };
 }

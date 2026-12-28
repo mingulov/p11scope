@@ -201,7 +201,7 @@ versioned separately and are opaque, exact dispatch keys.
   and programs started afterwards are counted with the new file.
 - `inventory` could leave out calls of a program that was already running when it
   loaded its provider: on a small machine with `--prearm-module` 1 of 91 calls
-  was shown, the others only as a gap. It is now rare; see
+  was shown, the others only as a gap. It happens less now; see
   [KI-58](docs/known-limitations.md#ki-58).
 - A running program could be taken for an ended one when p11scope could not
   check it (no pidfd for it, and `/proc` not readable just then): later calls

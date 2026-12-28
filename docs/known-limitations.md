@@ -303,12 +303,14 @@ You see fewer calls for that program than it made, and a gap that says "the
 current physical owner is not proven for absolute count range" with the number
 of calls that are missing. No call is given to a wrong program.
 
-Seen in small virtual machines with kernels 6.6 and 7.4: 10 of 13 calls of one
-program missing in 5 of 18 runs, and 90 of 91 in 1 of 18 runs. Not seen in five
-runs on a Fedora machine with kernel 7.2. `profile` is not affected.
+It comes when a program calls right after it has loaded the provider, and more
+often on a busy machine. In small virtual machines with kernel 7.4, 10 of 13
+calls of one program were missing in 3 of 28 runs, and in 9 of 14 runs when all
+processors were busy. Earlier, 90 of 91 were missing in 1 of 18 runs. Not seen in
+five runs on a Fedora machine with kernel 7.2. `profile` is not affected.
 
 What to do: use `profile` when you need the counts of such a program.
-Since: before v0.8.3. No fix is planned yet.
+Since: before v0.8.3. Planned for the next version.
 
 ## Known limitations in 0.8.2
 

@@ -324,9 +324,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let source = self.adapter.source();
         let whole = !catalog.seen.part_of_scope;
-        (self.engine.unseen).listed(&live, start, catalog.collection_end_ns, whole, |pid| {
-            look_at(source, pid)
-        });
+        (self.engine.unseen).listed(
+            &live,
+            start,
+            catalog.collection_end_ns,
+            whole,
+            |pid| look_at(source, pid),
+            BTreeSet::new,
+        );
         self.note_unread_members(unread, start);
     }
 

@@ -149,6 +149,16 @@ impl LeaderExitState {
 pub(in crate::discovery::engine) const ENDS_OVERFLOW_REASON: &str =
     "the bounded unmatched-exit ledger overflowed; one program can be counted twice";
 
+/// The processes of which a record can come again: a record leaves the ring
+/// once, so only one that was put back can.
+pub(super) fn pids_in_hand(intake: &DiscoveryIntake, terminal: &TerminalState) -> BTreeSet<u32> {
+    let batch = terminal.batch();
+    let batch = batch.iter().flat_map(|batch| batch.records.iter());
+    (intake.pending().iter().chain(batch))
+        .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+        .collect()
+}
+
 impl Engine {
     /// A generation of `pid` ended: its pending exe identity and exec timing
     /// die with it, so that a reused pid cannot consume them as its own.
@@ -250,15 +260,7 @@ impl Engine {
         hooks_refused: bool,
     ) {
         let pid = (record.pid_tgid >> 32) as u32;
-        let (parked, batch) = (self.intake.pending(), self.terminal.batch());
-        // A record leaves the ring once: only one that was put back can come
-        // again.
-        let in_hand = || {
-            let batch = batch.iter().flat_map(|batch| batch.records.iter());
-            (parked.iter().chain(batch))
-                .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-                .collect()
-        };
+        let in_hand = || pids_in_hand(&self.intake, &self.terminal);
         let ended = self.unseen.ended(pid, record.hook_ts_ns, true, in_hand);
         self.name_unseen_overflow();
         // The exit proves this generation ended: reclaim the dead entry's

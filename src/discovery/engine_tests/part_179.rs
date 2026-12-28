@@ -56,7 +56,7 @@ fn member_stop_without_hooks_names_who_went_on() {
     }
     engine.service_member_stops(&mut io, &mut session, Some(bound + 10));
     let now = crate::attach::monotonic_ns().unwrap();
-    (engine.unseen).listed(&BTreeSet::new(), Some(now), Some(now + 1), true, |_| None);
+    (engine.unseen).listed(&BTreeSet::new(), Some(now), Some(now + 1), true, |_| None, BTreeSet::new);
     an_unread_program_ends(&mut engine, 4_100_000_002);
     assert_eq!(engine.pid_descendant_gaps(), 2);
 }

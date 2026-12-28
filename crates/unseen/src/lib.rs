@@ -270,6 +270,9 @@ pub struct UnseenPrograms {
     ended: usize,
     /// Running processes that found no room and are counted as not tracked.
     no_room: BTreeSet<u32>,
+    /// Processes that ended and were let go to keep the limit, and when at the
+    /// latest. A record of that end says nothing new.
+    let_go: BTreeMap<u32, u64>,
     /// Every process of the last list, with the start of the last list that
     /// did not name it: it is not older. 0 when the first list named it.
     listed_since: BTreeMap<u32, u64>,
@@ -419,7 +422,9 @@ impl UnseenPrograms {
         })
     }
 
-    /// Changes one process and what the report says of it.
+    /// Changes one process and what the report says of it. The one place where
+    /// a process on record becomes an ended one, so the limit of these is kept
+    /// here: without room it is let go, and counts as not tracked.
     fn change(&mut self, pid: u32, index: usize, change: impl FnOnce(&mut Life)) {
         let Some(life) = (self.lives.get_mut(&pid)).and_then(|lives| lives.get_mut(index)) else {
             return;
@@ -437,9 +442,30 @@ impl UnseenPrograms {
         if let Some(is_over) = was {
             self.seen.count(pid, is_over, self.finished, false);
         }
+        if self.ended > MAX_UNSEEN && !before.is_over() {
+            self.let_go(pid, index, is.is_some());
+            return;
+        }
         if let Some(is_over) = is {
             self.seen.count(pid, is_over, self.finished, true);
         }
+    }
+
+    /// Forgets a process that just ended, because there is no room for it.
+    fn let_go(&mut self, pid: u32, index: usize, missed: bool) {
+        let Some(lives) = self.lives.get_mut(&pid) else {
+            return;
+        };
+        let life = lives.remove(index);
+        if lives.is_empty() {
+            self.lives.remove(&pid);
+        }
+        self.ended -= 1;
+        self.overflow = true;
+        if missed {
+            self.note_end_without_time();
+        }
+        let_go(&mut self.let_go, pid, &life);
     }
 
     /// One more process under `pid`, known by a fact of `at`: the one before
@@ -468,11 +494,12 @@ impl UnseenPrograms {
         if self.is_missed(pid, &self.lives[&pid][index]) {
             self.seen.count(pid, is_over, self.finished, true);
         }
-        if let Some(before) = index.checked_sub(1) {
-            self.change(pid, before, |life| life.gone_by(since));
-        }
+        // The later one first: a change can take its process off the record.
         if let Some(next) = next {
             self.change(pid, index, |life| life.gone_by(next));
+        }
+        if let Some(before) = index.checked_sub(1) {
+            self.change(pid, before, |life| life.gone_by(since));
         }
     }
 
@@ -602,20 +629,15 @@ impl UnseenPrograms {
         if lives.iter().any(|life| life.end == Some(at)) {
             return Ended::Repeated;
         }
-        let known = lives.iter().rposition(|life| {
-            life.since <= at && life.end.is_none() && life.gone.is_none_or(|gone| at <= gone)
-        });
-        let Some(index) = known else {
+        let Some(index) = self.ends_at(pid, at) else {
             if self.only.is_some() && !lives.is_empty() {
                 return Ended::NotAsked;
             }
-            // It ran without room and is counted.
-            if self.no_room.remove(&pid) {
+            // It ran or ended without room and is counted.
+            if self.no_room.remove(&pid) || self.let_go.get(&pid).is_some_and(|end| at <= *end) {
                 return Ended::NoRoom;
             }
-            if self.ended >= MAX_UNSEEN {
-                self.forget_old_ends(in_hand);
-            }
+            self.make_room(1, in_hand);
             if self.ended >= MAX_UNSEEN {
                 self.overflow = true;
                 self.note_end_without_time();
@@ -627,19 +649,40 @@ impl UnseenPrograms {
                 end: Some(at),
                 ..Life::default()
             };
+            let verdict = self.verdict(pid, &life, false);
             self.add(pid, at, life);
-            return self.verdict(pid, at, false);
+            return verdict;
         };
+        if !lives[index].is_over() {
+            self.make_room(1, in_hand);
+        }
+        // Old ends that made room can have been in front of it.
+        let Some(index) = self.ends_at(pid, at) else {
+            return Ended::NoRoom;
+        };
+        let mut life = self.lives[&pid][index].clone();
+        life.end = Some(at);
+        let verdict = self.verdict(pid, &life, true);
         self.change(pid, index, |life| life.end = Some(at));
-        self.verdict(pid, at, true)
+        let kept = (self.lives.get(&pid)).is_some_and(|lives| lives.contains(&life));
+        match verdict {
+            Ended::Unread { .. } if !kept => Ended::NoRoom,
+            verdict => verdict,
+        }
     }
 
-    /// What the end at `at` meant. `known`: the process was, before its end.
-    fn verdict(&self, pid: u32, at: u64, known: bool) -> Ended {
-        let life = self.lives[&pid].iter().find(|life| life.end == Some(at));
-        let Some(life) = life.filter(|life| life.unread()) else {
+    /// The process under `pid` whose end a record of `at` can be.
+    fn ends_at(&self, pid: u32, at: u64) -> Option<usize> {
+        self.lives.get(&pid)?.iter().rposition(|life| {
+            life.since <= at && life.end.is_none() && life.gone.is_none_or(|gone| at <= gone)
+        })
+    }
+
+    /// What the end of `life` meant. `known`: the process was, before its end.
+    fn verdict(&self, pid: u32, life: &Life, known: bool) -> Ended {
+        if !life.unread() {
             return Ended::Read;
-        };
+        }
         let waited = known && life.waits.is_some();
         if self.is_missed(pid, life) {
             Ended::Unread { waited }
@@ -671,8 +714,17 @@ impl UnseenPrograms {
 
     /// The process was gone at `at`, or the caller lost sight of it: an end
     /// after that is another's, unless this one is seen again. `false` when it
-    /// did not wait to be read.
-    pub fn found_gone(&mut self, pid: u32, at: u64, born: Option<Born>) -> bool {
+    /// did not wait to be read. `in_hand` as in [`Self::ended`].
+    pub fn found_gone(
+        &mut self,
+        pid: u32,
+        at: u64,
+        born: Option<Born>,
+        in_hand: impl FnOnce() -> BTreeSet<u32>,
+    ) -> bool {
+        if self.lives.contains_key(&pid) {
+            self.make_room(1, in_hand);
+        }
         let Some(lives) = self.lives.get(&pid) else {
             return false;
         };
@@ -690,7 +742,7 @@ impl UnseenPrograms {
     /// it is `whole` did a running process that it lacks leave. `runs`
     /// looks at one process: `None` when it is gone. Who is not on the list
     /// and gone has ended, unless it was seen after the list began; who still
-    /// runs left what the list covers.
+    /// runs left what the list covers. `in_hand` as in [`Self::ended`].
     pub fn listed(
         &mut self,
         live: &BTreeSet<u32>,
@@ -698,9 +750,20 @@ impl UnseenPrograms {
         end: Option<u64>,
         whole: bool,
         runs: impl Fn(u32) -> Option<Option<Born>>,
+        in_hand: impl FnOnce() -> BTreeSet<u32>,
     ) {
         let previous = self.last_list.replace(start).flatten().unwrap_or(0);
         self.list_before = previous;
+        self.no_room.retain(|pid| live.contains(pid));
+        self.let_go.retain(|_, end| *end >= previous);
+        self.listed_since.retain(|pid, _| live.contains(pid));
+        for pid in live {
+            self.listed_since.entry(*pid).or_insert(previous);
+        }
+        let left = (self.lives.iter()).filter(|(pid, lives)| {
+            !live.contains(pid) && lives.last().is_some_and(|life| !life.is_over())
+        });
+        self.make_room(left.count(), in_hand);
         let absent: Vec<(u32, usize)> = (self.lives.iter())
             .filter(|(pid, _)| !live.contains(pid))
             .filter_map(|(pid, lives)| Some((*pid, lives.len() - 1, lives.last()?)))
@@ -719,10 +782,12 @@ impl UnseenPrograms {
                 life.left = !gone && (whole || life.left);
             });
         }
-        self.no_room.retain(|pid| live.contains(pid));
-        self.listed_since.retain(|pid, _| live.contains(pid));
-        for pid in live {
-            self.listed_since.entry(*pid).or_insert(previous);
+    }
+
+    /// Forgets old ends when there is no room for `more` ended processes.
+    fn make_room(&mut self, more: usize, in_hand: impl FnOnce() -> BTreeSet<u32>) {
+        if self.ended.saturating_add(more) > MAX_UNSEEN {
+            self.forget_old_ends(in_hand);
         }
     }
 
@@ -737,7 +802,7 @@ impl UnseenPrograms {
         }
         let in_hand = in_hand();
         let (listed, ended) = (&self.listed_since, &mut self.ended);
-        let overflow = &mut self.overflow;
+        let (overflow, forgotten) = (&mut self.overflow, &mut self.let_go);
         self.lives.retain(|pid, lives| {
             let since = listed.get(pid).copied().unwrap_or(last);
             lives.retain(|life| {
@@ -747,7 +812,10 @@ impl UnseenPrograms {
                 }
                 *ended -= 1;
                 // The record of this end can still come.
-                *overflow |= life.end.is_none();
+                if life.end.is_none() {
+                    *overflow = true;
+                    let_go(forgotten, *pid, life);
+                }
                 false
             });
             !lives.is_empty()
@@ -811,6 +879,14 @@ impl UnseenPrograms {
         let since = born.and_then(|born| born.not_before);
         let since = since.unwrap_or(self.not_before(pid));
         self.lives.contains_key(&pid) && self.find(pid, u64::MAX, born, since).is_none()
+    }
+}
+
+/// Remembers for a while when a process ended that is on record no more.
+fn let_go(ends: &mut BTreeMap<u32, u64>, pid: u32, life: &Life) {
+    if ends.len() < MAX_RUNNING || ends.contains_key(&pid) {
+        let end = ends.entry(pid).or_default();
+        *end = (*end).max(life.latest().unwrap_or(0));
     }
 }
 

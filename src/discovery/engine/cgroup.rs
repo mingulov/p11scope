@@ -348,7 +348,8 @@ impl Engine {
         for view in self.view_table.views().iter().filter(open) {
             let born = process::born(view.start_time());
             let at = at.unwrap_or(view.admitted_ns());
-            self.unseen.found_gone(view.pid(), at, born);
+            let in_hand = || pids_in_hand(&self.intake, &self.terminal);
+            self.unseen.found_gone(view.pid(), at, born, in_hand);
         }
         self.update_cgroup_admissions_at_removal(views, at);
     }

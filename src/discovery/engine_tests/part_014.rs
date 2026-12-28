@@ -309,10 +309,8 @@ fn exit_mappings_overflow_sentinel_carries_no_split() {
     let mut session = ScriptedSession::default();
     session.instance_hooks_live.set(true);
     let mut pending = PendingViewRetirements::new();
-    // The book never heard of this program: one that it knows needs no room to
-    // end.
-    engine.extensive.note_exec_record(&observed_exec_record(7201, 5));
-    engine.leader_exit.note_exec(7201, 5);
+    let exec = observed_exec_record(7201, 5);
+    engine.dispatch_lifecycle_record(&mut session, &exec, &mut pending);
     let mut exit = exit_mappings_record(7201, p11scope_unseen::MAX_UNSEEN as u64 + 100);
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);

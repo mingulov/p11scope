@@ -23,7 +23,8 @@ impl Engine {
         walk_end: Option<u64>,
         whole: bool,
     ) {
-        (self.unseen).listed(live, walk_start, walk_end, whole, look_at);
+        let in_hand = || pids_in_hand(&self.intake, &self.terminal);
+        (self.unseen).listed(live, walk_start, walk_end, whole, look_at, in_hand);
         self.name_unseen_overflow();
     }
 
@@ -39,7 +40,8 @@ impl Engine {
     /// it. The next walk and a late exit record find it counted.
     pub(in crate::discovery::engine) fn newcomer_end_is_counted(&mut self, pid: u32) -> bool {
         let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
-        self.unseen.found_gone(pid, now, None)
+        let in_hand = || pids_in_hand(&self.intake, &self.terminal);
+        self.unseen.found_gone(pid, now, None, in_hand)
     }
 
     /// The user programs that the scope holds now, and how many members could
@@ -56,6 +58,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn count_unread_at_finish(&mut self) {
         let (live, _) = self.user_programs_in_scope();
         self.unseen.finish(&live, look_at);
+        self.name_unseen_overflow();
     }
 }
 

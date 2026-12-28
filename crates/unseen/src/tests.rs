@@ -34,7 +34,18 @@ fn only(pids: &[u32]) -> impl Fn(u32) -> Option<Option<Born>> + '_ {
 /// A list of `pids` made between `start` and the next moment; nobody else
 /// runs.
 fn list(book: &mut UnseenPrograms, pids: &[u32], start: u64) {
-    book.listed(&live(pids), Some(start), Some(start + 1), true, only(pids));
+    book.listed(
+        &live(pids),
+        Some(start),
+        Some(start + 1),
+        true,
+        only(pids),
+        BTreeSet::new,
+    );
+}
+
+fn gone(book: &mut UnseenPrograms, pid: u32, at: u64) -> bool {
+    book.found_gone(pid, at, None, BTreeSet::new)
 }
 
 fn end(book: &mut UnseenPrograms, pid: u32, at: u64) -> Ended {
@@ -55,7 +66,7 @@ fn an_end_and_a_wait_of_one_program_count_once_in_any_order() {
     assert!(end_first.arrived(PID, Some(10), None));
     let mut found = UnseenPrograms::default();
     assert!(found.arrived(PID, Some(10), None));
-    assert!(found.found_gone(PID, 25, None));
+    assert!(found.found_gone(PID, 25, None, BTreeSet::new));
     assert_eq!(end(&mut found, PID, 20), Ended::Unread { waited: true });
     for book in [&mut end_last, &mut end_first, &mut found] {
         assert!(!book.waits(PID));
@@ -95,7 +106,14 @@ fn a_program_first_seen_after_the_list_stays_in_the_book() {
 fn a_process_off_the_list_that_still_runs_did_not_end() {
     let mut book = UnseenPrograms::default();
     book.arrived(PID, Some(10), None);
-    book.listed(&live(&[]), Some(20), Some(21), true, only(&[PID]));
+    book.listed(
+        &live(&[]),
+        Some(20),
+        Some(21),
+        true,
+        only(&[PID]),
+        BTreeSet::new,
+    );
     assert_eq!(counts(&book), (0, 0, 0));
     assert!(!book.waits(PID));
     book.finish(&[], only(&[PID]));
@@ -184,7 +202,7 @@ fn an_end_after_the_process_was_lost_from_sight_is_another_one() {
     for (again, unread) in [(false, 1), (true, 0)] {
         let mut book = UnseenPrograms::default();
         book.read(PID, 10, born(5));
-        assert!(!book.found_gone(PID, 20, born(5)));
+        assert!(!book.found_gone(PID, 20, born(5), BTreeSet::new));
         if again {
             book.read(PID, 30, born(5));
         }
@@ -267,8 +285,8 @@ fn ends_without_room_are_not_tracked_and_old_ones_make_room() {
     }
     assert!(book.new_overflow() && !book.new_overflow());
     assert_eq!(counts(&book), (u64::from(many), 0, 2));
-    list(&mut book, &[7], 10);
     let in_hand = || live(&[8]);
+    book.listed(&live(&[7]), Some(10), Some(11), true, only(&[7]), in_hand);
     assert_eq!(
         book.ended(many + 3, 12, true, in_hand),
         Ended::Unread { waited: false }
@@ -282,15 +300,19 @@ fn ends_without_room_are_not_tracked_and_old_ones_make_room() {
 }
 
 #[test]
-fn a_waiting_program_needs_no_room_to_end() {
+fn a_waiting_program_that_ends_without_room_counts_once() {
     let mut book = UnseenPrograms::default();
     book.arrived(9_999, Some(4), None);
     for pid in 1..=MAX_UNSEEN as u32 {
         end(&mut book, pid, 5);
     }
-    assert_eq!(end(&mut book, 9_999, 6), Ended::Unread { waited: true });
+    for _ in 0..2 {
+        assert_eq!(end(&mut book, 9_999, 6), Ended::NoRoom);
+    }
     list(&mut book, &[], 10);
-    assert_eq!(counts(&book), (MAX_UNSEEN as u64 + 1, 0, 0));
+    assert_eq!(counts(&book), (MAX_UNSEEN as u64, 0, 1));
+    // The next program with this number is another one.
+    assert_eq!(end(&mut book, 9_999, 12), Ended::Unread { waited: false });
 }
 
 /// Every running program without room counts, and each only once.
@@ -309,6 +331,66 @@ fn a_running_program_without_room_counts_once() {
     assert_eq!(end(&mut book, late, 6), Ended::NoRoom);
     book.read(late + 1, 6, None);
     assert_eq!(counts(&book), (0, 0, 1));
+}
+
+/// Most programs are known before they end: by their start (exec), or because
+/// they were seen to run. Each way in which such a one ends keeps the limit.
+#[test]
+fn programs_that_were_known_before_their_end_keep_the_limit() {
+    let many = 2 * MAX_UNSEEN as u32 + 1_000;
+    for way in 0..4 {
+        let mut book = UnseenPrograms::default();
+        list(&mut book, &[], 1);
+        for round in 0..3_u64 {
+            let at = 100 * (round + 1);
+            let first = 1 + round as u32 * many;
+            let pids: Vec<u32> = (first..first + many).collect();
+            for pid in &pids {
+                book.started(*pid, at, true);
+                match way {
+                    0 => assert_ne!(end(&mut book, *pid, at + 1), Ended::Repeated),
+                    1 => assert!(gone(&mut book, *pid, at + 1)),
+                    // Another process has the number by now.
+                    2 => book.read(*pid, at + 3, born(at + 2)),
+                    // The next list lacks them all.
+                    _ => {}
+                }
+                assert!(book.ended <= MAX_UNSEEN);
+            }
+            list(&mut book, &[], at + 50);
+            // The records of those that were only found gone.
+            if way == 1 || way == 3 {
+                for pid in &pids {
+                    end(&mut book, *pid, at + 1);
+                }
+            }
+            assert!(book.ended <= MAX_UNSEEN);
+        }
+        // Nobody counts twice, and nobody is lost.
+        let (ended, running, not_tracked) = counts(&book);
+        assert_eq!(
+            (ended + not_tracked, running),
+            (3 * u64::from(many), 0),
+            "way {way}: {ended} ended, {not_tracked} not tracked"
+        );
+        assert!(ended >= MAX_UNSEEN as u64 && not_tracked > 0);
+        assert!(book.overflowed());
+        let kept = (book.lives.values().flatten()).filter(|life| life.is_over());
+        assert_eq!(kept.count(), book.ended);
+    }
+}
+
+/// A program that was read has nothing to count when it ends without room.
+#[test]
+fn read_programs_that_end_without_room_do_not_count() {
+    let mut book = UnseenPrograms::default();
+    let many = 2 * MAX_UNSEEN as u32;
+    for pid in 1..=many {
+        book.read(pid, 5, None);
+        assert_eq!(end(&mut book, pid, 6), Ended::Read);
+    }
+    assert_eq!(counts(&book), (0, 0, 0));
+    assert!(book.retained().0 <= MAX_UNSEEN);
 }
 
 /// An end belongs to one program: the next one with this number is another.
@@ -358,8 +440,11 @@ fn room_is_looked_for_once_after_each_list() {
         end(&mut book, pid, 50);
     }
     for start in [10, 20] {
-        list(&mut book, &[], start);
         let asked = std::cell::Cell::new(0);
+        book.listed(&live(&[]), Some(start), None, true, only(&[]), || {
+            asked.set(asked.get() + 1);
+            BTreeSet::new()
+        });
         for pid in [9_998, 9_999] {
             book.ended(pid, 50, true, || {
                 asked.set(asked.get() + 1);
@@ -421,15 +506,36 @@ fn a_late_reading_of_the_former_process_says_nothing_of_the_new_one() {
 fn a_process_that_left_and_came_back_is_read_again() {
     let runs = |pids: &'static [u32]| move |pid: u32| pids.contains(&pid).then_some(born(50));
     let mut book = UnseenPrograms::default();
-    book.listed(&live(&[PID]), Some(100), Some(101), true, runs(&[PID]));
+    book.listed(
+        &live(&[PID]),
+        Some(100),
+        Some(101),
+        true,
+        runs(&[PID]),
+        BTreeSet::new,
+    );
     book.read(PID, 100, born(50));
-    book.found_gone(PID, 200, born(50));
-    book.listed(&live(&[]), Some(210), Some(211), true, runs(&[PID]));
+    book.found_gone(PID, 200, born(50), BTreeSet::new);
+    book.listed(
+        &live(&[]),
+        Some(210),
+        Some(211),
+        true,
+        runs(&[PID]),
+        BTreeSet::new,
+    );
     // It can have started another program outside.
     let mut only_at_the_stop = book.clone();
     only_at_the_stop.finish(&[PID], runs(&[PID]));
     assert_eq!(counts(&only_at_the_stop), (0, 1, 0));
-    book.listed(&live(&[PID]), Some(300), Some(301), true, runs(&[PID]));
+    book.listed(
+        &live(&[PID]),
+        Some(300),
+        Some(301),
+        true,
+        runs(&[PID]),
+        BTreeSet::new,
+    );
     book.arrived(PID, Some(301), born(50));
     assert!(book.waits(PID));
     let mut runs_on = book.clone();
@@ -450,7 +556,7 @@ fn a_part_of_the_list_does_not_say_who_left() {
     list(&mut book, &[PID], 10);
     book.read(PID, 12, born(5));
     let runs = |_: u32| Some(born(5));
-    book.listed(&live(&[]), Some(20), Some(21), false, runs);
+    book.listed(&live(&[]), Some(20), Some(21), false, runs, BTreeSet::new);
     book.arrived(PID, Some(30), born(5));
     book.finish(&[PID], runs);
     assert_eq!(counts(&book), (0, 0, 0));
@@ -460,7 +566,14 @@ fn a_part_of_the_list_does_not_say_who_left() {
 fn a_program_that_a_followed_one_starts_has_to_be_read_again() {
     let runs = |pid: u32| (pid == PID).then_some(born(50));
     let mut book = UnseenPrograms::default();
-    book.listed(&live(&[PID]), Some(100), Some(101), true, runs);
+    book.listed(
+        &live(&[PID]),
+        Some(100),
+        Some(101),
+        true,
+        runs,
+        BTreeSet::new,
+    );
     book.read(PID, 100, born(50));
     book.started(PID, 200, true);
     // A reading that began before says nothing of the new program.
@@ -613,8 +726,10 @@ fn only_programs_that_ran_while_files_stopped_nobody_count() {
     end(&mut book, 9, 80);
     assert_eq!(counts(&book), (1, 0, 0));
     assert_eq!(book.report().ended_unread.pids(), [8]);
-    book.finish(&[PID], only(&[PID]));
-    let said = book.report().clone();
+    book.arrived(10, Some(85), None);
+    book.finish(&[PID, 10], only(&[PID, 10]));
+    // What is said stays said.
     book.hold_fails(90);
-    assert_eq!(book.report(), &said);
+    end(&mut book, 10, 95);
+    assert_eq!(counts(&book), (1, 0, 0));
 }

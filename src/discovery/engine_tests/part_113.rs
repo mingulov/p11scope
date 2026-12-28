@@ -78,10 +78,11 @@ fn overflow_sentinel_drops_stash_and_exec_timing() {
     let mut pending = PendingViewRetirements::new();
     let mut session = ScriptedSession::default();
     session.instance_hooks_live.set(true);
-    // The book never heard of this program: one that it knows needs no room to
-    // end.
-    engine.extensive.note_exec_record(&gap_exe_exec_record(7201, 5, dev, ino, 7));
-    engine.leader_exit.note_exec(7201, 5);
+    engine.dispatch_lifecycle_record(
+        &mut session,
+        &gap_exe_exec_record(7201, 5, dev, ino, 7),
+        &mut pending,
+    );
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     assert!(engine.leader_exit.exit_map.execs.contains_key(&7201));
     let mut exit = exit_mappings_record(7201, p11scope_unseen::MAX_UNSEEN as u64 + 100);

@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Providers whose table has a function of another library. The file names it
 //! without its place; a process shows all of the table.
-use super::file_read_tables::{hooks, learned, rows, scan, system_engine};
+use super::file_read_tables::{hooks, learned, named_in_advance, rows, scan, system_engine};
 use super::*;
 use crate::discovery::scan::IN_ANOTHER_LIBRARY_REASON;
 use crate::test_support::half_loaded::HalfLoadable;
@@ -123,4 +123,33 @@ fn a_table_with_a_foreign_getter_keeps_its_mechanisms() {
     let _process = show(&mut engine, &mut session, &files);
     assert_eq!(reading(&engine, &files), expected);
     assert_eq!(told(&engine, &files), told(&living, &files));
+}
+
+/// The same for a file that is named in advance, when a plan is built from the
+/// start. All functions of the file are still hooked before the capture.
+#[test]
+fn a_named_file_with_a_foreign_function_is_completed_by_a_process() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
+    let mut engine = named_in_advance(&files);
+    let before = told(&engine, &files);
+    assert_eq!((before.planned, before.missing[0]), (vec![67], 1));
+    let mut other = system_engine();
+    let process = show(&mut other, &mut ScriptedSession::default(), &files);
+    let path = files.provider.to_string_lossy();
+    let mut rows = other.publish.modules.iter().map(|it| it.scanned.clone());
+    let row = rows.find(|row| row.path == path).unwrap();
+    let mut budget = CaptureWorkBudget::default();
+    let pins = crate::discovery::identity::pin_scanned_objects(
+        process.pid(),
+        std::slice::from_ref(&row),
+        &mut budget,
+    );
+    engine.seed_scan_input_for_test(vec![row], pins.unwrap().0);
+    rebuild_discovered(&mut engine).unwrap();
+    let after = told(&engine, &files);
+    assert_eq!((after.planned, after.missing[0]), (vec![68], 0));
+    let modules = &engine.publish.plan.modules;
+    let module = modules.iter().find(|module| module.path == path).unwrap();
+    let watch = engine.prearm_watch.watches().get(module.object).unwrap();
+    assert_eq!(watch.declared().len(), 67);
 }

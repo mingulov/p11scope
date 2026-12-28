@@ -283,12 +283,8 @@ fn waits_at_most(holes: HalfLoadable, most: usize) {
     assert!(has_row(&engine, ended));
 }
 
-/// A file named in advance has all its hooks before the capture starts. No
-/// process had it mapped, and reading it is no second witness for it.
-#[test]
-fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
-    let files = HalfLoadable::new(Symbols::None);
-    let expected = hooks_of_a_living_process(&files);
+/// An engine that knows the file from `--prearm-module`.
+pub(super) fn named_in_advance(files: &HalfLoadable) -> Engine {
     let mut engine = system_engine();
     let pinning = crate::discovery::identity::pin_prearm_objects_in_views_with_budget_and_filing(
         std::slice::from_ref(&files.provider),
@@ -306,6 +302,16 @@ fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
     });
     engine.read_tables_of_named_files();
     rebuild_discovered(&mut engine).unwrap();
+    engine
+}
+
+/// A file named in advance has all its hooks before the capture starts. No
+/// process had it mapped, and reading it is no second witness for it.
+#[test]
+fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
+    let files = HalfLoadable::new(Symbols::None);
+    let expected = hooks_of_a_living_process(&files);
+    let mut engine = named_in_advance(&files);
     assert_eq!(hooks(&engine, &files), expected);
     let [module] = &engine.publish.plan.modules[..] else {
         panic!("one provider");

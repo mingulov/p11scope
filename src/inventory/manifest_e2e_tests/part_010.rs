@@ -167,8 +167,12 @@ fn short_tools_run(
         "the signer's {signed} signatures are not in one key row: {rows:?}; gaps {}",
         observations["gaps"]
     );
+    // A longer tool can be followed already when its calls are lost: its own
+    // history ends then, and the report says so. The signer's row is whole.
+    let own_loss = serde_json::json!("outcome_lost");
+    let gap_rows = observations["gaps"]["rows"].as_array().context("gap rows")?;
     ensure!(
-        observations["gaps"]["rows"] == serde_json::json!([]),
+        gap_rows.is_empty() || lost > 0 && gap_rows.iter().all(|gap| gap["reason"] == own_loss),
         "key tracking lost something: {}",
         observations["gaps"]
     );

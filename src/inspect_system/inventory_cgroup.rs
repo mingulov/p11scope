@@ -376,6 +376,8 @@ pub(crate) struct CgroupCollection {
     looked_earlier: crate::discovery::scan_pass::LookedMembers,
     /// Members whose memory map this pass had no work left to read.
     unread: BTreeSet<u32>,
+    /// Those of them that loaded or unloaded a library while they were read.
+    moving: BTreeMap<u32, String>,
     /// The walk returned every member in this one pass.
     whole_scope: bool,
     turn: parts::Turn,
@@ -855,20 +857,20 @@ fn member_gap_truncates_transaction(reason: &str) -> bool {
         && reason != crate::discovery::scan::REPLACED_PROVIDER_REASON
 }
 
-/// Whether all that is wrong with the scan of a member is that the program
-/// mapped or unmapped a file meanwhile, as one that starts does with its
-/// libraries. The loader may not have finished one of them then. Without such
-/// a change that can last for good, so it alone is not enough.
-fn still_loading(member: &MemberResult, original: &MemberTransaction) -> bool {
+/// The library that the program mapped or unmapped while it was read, as one
+/// that starts does, when nothing else is wrong with its scan. The loader may
+/// not have finished one of them then. Without such a change that can last for
+/// good, so it alone is not enough.
+fn still_loading<'a>(member: &'a MemberResult, original: &MemberTransaction) -> Option<&'a str> {
     use crate::discovery::scan::{MAPPING_CHANGED_REASON, unfinished_tables_reason};
-    matches!(member.status, MemberStatus::Scanned)
+    let cut = |gap: &&PidGap| member_gap_truncates_transaction(&gap.reason);
+    let moved = |gap: &&PidGap| gap.reason == MAPPING_CHANGED_REASON;
+    let moving = (member.gaps.iter()).find(moved)?;
+    (matches!(member.status, MemberStatus::Scanned)
         && member.generation.as_ref() == Some(&original.generation)
-        && (member.gaps.iter()).any(|gap| gap.reason == MAPPING_CHANGED_REASON)
-        && (member.gaps.iter())
-            .filter(|gap| member_gap_truncates_transaction(&gap.reason))
-            .all(|gap| {
-                gap.reason == MAPPING_CHANGED_REASON || gap.reason == unfinished_tables_reason()
-            })
+        && (member.gaps.iter().filter(cut))
+            .all(|gap| moved(&gap) || gap.reason == unfinished_tables_reason()))
+    .then_some(moving.subject.as_str())
 }
 
 /// Append one scripted gap per reason to a scanned member (test

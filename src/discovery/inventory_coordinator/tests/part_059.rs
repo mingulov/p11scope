@@ -89,3 +89,89 @@ fn a_program_that_replaces_itself_twice_fails_no_pass() {
     assert_ne!(new, old);
     assert!(scene.coordinator.successor.held().is_empty());
 }
+
+impl OwnCopies {
+    /// A pass that finds `gaps` in what it reads of this program.
+    fn pass_with_gaps(&mut self, program: usize, gaps: &[&str]) -> ScopedCollectionOutcome {
+        let coordinator = &mut self.coordinator;
+        let Scope::Cgroup { dir, .. } = &coordinator.engine.inputs.scope else {
+            panic!("a cgroup is watched");
+        };
+        let root = Arc::clone(dir);
+        let crate::discovery::scan::DiscoveryPolicy::Inventory(work) =
+            coordinator.engine.budget.policy()
+        else {
+            panic!("an inventory has its own work policy");
+        };
+        let request = CgroupCollectRequest {
+            round: crate::inspect_system::inventory_cgroup::CgroupRound {
+                looked: coordinator.looked_rows.looked().clone(),
+                ..Default::default()
+            },
+            root,
+            execs: coordinator.cgroup_pass.execs.issue(),
+            state: std::mem::take(&mut self.walk),
+            limits: CgroupWalkLimits::default(),
+            control: CollectionControl::new(None),
+            max_scan_pids: Some(self.scan_limit),
+            scan_budget: coordinator.collector_budget(
+                crate::discovery::scan::CaptureWorkBudget::for_inventory(work),
+                false,
+            ),
+            observer: None,
+            count_manifests: Vec::new(),
+            prearm_prior: (0, 0),
+            progress: scopekit_cgroup::walk::CollectionProgress::new(),
+            scripted_member_gaps: gaps.iter().map(|gap| (*gap).into()).collect(),
+            scripted_member_gaps_only: Some(self.children[program].id()),
+        };
+        let hints = coordinator.engine.inputs.module_hints.clone();
+        let hooks = coordinator.engine.inputs.hooks.clone();
+        let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+        let collection =
+            crate::inspect_system::inventory_cgroup::collect(request, &hints, &hooks, policy);
+        let now = crate::discovery::caller_registry::now_ns();
+        coordinator.apply_cgroup_collection(collection, now).unwrap();
+        self.publish()
+    }
+}
+
+/// It was looked at before, but nobody knows what it loads now. The row names
+/// it and the library, and goes when a pass reads it whole.
+#[test]
+fn a_program_that_every_pass_meets_while_it_loads_is_named() {
+    use crate::discovery::scan::{MAPPING_CHANGED_REASON, MAPPINGS_KEPT_CHANGING_REASON};
+    use crate::inspect_system::inventory_cgroup::ScopedCollectionGap;
+    for looked_before in [true, false] {
+        let mut scene = OwnCopies::new(2);
+        scene.scan_limit = 32;
+        for _ in 0..if looked_before { 3 } else { 0 } {
+            scene.pass();
+        }
+        let loads = scene.children[1].id();
+        let told = |scene: &OwnCopies| {
+            let registry = &scene.coordinator.registry;
+            let rows: Vec<_> = (registry.gaps().iter().zip(registry.gap_classes()))
+                .filter(|(gap, _)| gap.reason == MAPPINGS_KEPT_CHANGING_REASON)
+                .filter(|(_, class)| **class == crate::discovery::caller_registry::GapClass::Loss)
+                .map(|(gap, _)| (gap.pid, gap.subject.clone()))
+                .collect();
+            rows
+        };
+        let named = vec![(Some(loads), "scripted member gap".to_owned())];
+        for round in 0..2 {
+            for pass in 0..4 {
+                let outcome = scene.pass_with_gaps(1, &[MAPPING_CHANGED_REASON]);
+                assert_eq!(
+                    outcome,
+                    ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::NotAllLookedAt)
+                );
+                // Once is what every program does when it starts.
+                let expected = if pass == 0 { Vec::new() } else { named.clone() };
+                assert_eq!(told(&scene), expected, "{looked_before}, {round}, {pass}");
+            }
+            scene.pass();
+            assert_eq!(told(&scene), Vec::new(), "{looked_before}, {round}");
+        }
+    }
+}

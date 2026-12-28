@@ -42,6 +42,9 @@ pub(crate) struct MapsSeen {
     pub(crate) covered: BTreeSet<u32>,
     /// Processes whose map this pass had no work left to read.
     pub(crate) unread: BTreeSet<u32>,
+    /// Those of them that were read, but loaded or unloaded a library in the
+    /// middle of it, each with that library.
+    pub(crate) moving: BTreeMap<u32, String>,
 }
 
 /// The processes some pass has looked at, each with what it mapped then.

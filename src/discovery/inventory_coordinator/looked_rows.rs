@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::discovery::caller_registry::GapClass;
+use crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON;
 use crate::discovery::scan_pass::{LookedMembers, MappedFiles, MemberOutcome, MemberTask};
 use crate::inspect_system::MemberStatus;
 
@@ -22,6 +23,9 @@ owned_state! {
         exited_unseen: bool,
         /// Whether the last applied pass left nobody to look at.
         all_looked: bool,
+        /// Whom the last pass read while a library came or went. One that
+        /// starts is read whole by the next pass and needs no row.
+        moving: BTreeSet<u32>,
     }
 }
 
@@ -32,6 +36,7 @@ impl LookedRows {
             filed: HashMap::new(),
             exited_unseen: false,
             all_looked: false,
+            moving: BTreeSet::new(),
         }
     }
 
@@ -103,6 +108,27 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && self.looked_at(catalog, process.pid)
     }
 
+    /// Files a row for each program that this pass and the one before both read
+    /// while it loaded or unloaded a library. What an earlier look found says
+    /// nothing about that library.
+    fn name_the_moving(&mut self, catalog: &crate::inspect_system::Catalog) {
+        let before = std::mem::take(&mut self.looked_rows.moving);
+        for (pid, library) in &catalog.seen.moving {
+            if before.contains(pid) {
+                self.record_until_looked(RegistryGap {
+                    caller: self.adapter.live_id(*pid),
+                    module: None,
+                    pid: Some(*pid),
+                    subject: library.clone(),
+                    reason: MAPPINGS_KEPT_CHANGING_REASON.into(),
+                    budget: None,
+                    units: None,
+                });
+            }
+        }
+        self.looked_rows.moving = catalog.seen.moving.keys().copied().collect();
+    }
+
     /// Takes back the rows of earlier passes that say something was not
     /// looked at, once it has been. A row stays for a process no pass looked
     /// at; the rows about the whole scope stay while there is one.
@@ -111,6 +137,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         catalog: &crate::inspect_system::Catalog,
         taken: Option<&BTreeSet<u32>>,
     ) {
+        self.name_the_moving(catalog);
         // A process whose map was not read this time is not known to have
         // changed: it waits only when no pass ever looked at it.
         let mut waiting = self.looked_rows.exited_unseen
@@ -132,13 +159,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 return true;
             };
-            if self.looked_at(catalog, pid) {
+            // One that loaded libraries was read whole now. The files it maps
+            // are not known where every member is scanned.
+            let loaded = row.reason == MAPPINGS_KEPT_CHANGING_REASON;
+            if loaded && taken.is_some_and(|taken| taken.contains(&pid))
+                || self.looked_at(catalog, pid)
+            {
                 retired.push(row.clone());
                 return false;
             }
             waiting = true;
             let exited = crate::process::process_start_time(pid).is_err();
-            self.looked_rows.exited_unseen |= exited;
+            // It can have been looked at before it loaded them.
+            self.looked_rows.exited_unseen |= exited && !loaded;
             !exited
         });
         // A cgroup pass that could not hook looked at nobody, and a pass that

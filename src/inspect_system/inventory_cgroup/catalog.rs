@@ -43,6 +43,7 @@ impl CgroupCollection {
         // Before the rows of those an earlier pass looked at are left out.
         let mut seen = maps_seen(&collection, attributed.as_ref());
         seen.unread = std::mem::take(&mut self.unread);
+        seen.moving = std::mem::take(&mut self.moving);
         // Past the deep-scan limit: who maps something that no scan of this
         // pass or an earlier one has examined.
         let not_looked: BTreeSet<u32> = attributed

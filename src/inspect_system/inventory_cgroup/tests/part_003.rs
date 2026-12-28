@@ -424,12 +424,12 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
             for gap in &mut member.gaps {
                 gap.reason = MAPPING_CHANGED_REASON.into();
             }
-            assert!(still_loading(member, original));
+            assert_eq!(still_loading(member, original), Some("scripted member gap"));
             let generation = member.generation.take();
-            assert!(!still_loading(member, original));
+            assert_eq!(still_loading(member, original), None);
             member.generation = generation;
             member.status = MemberStatus::Exited;
-            assert!(!still_loading(member, original));
+            assert_eq!(still_loading(member, original), None);
         }
     }
 }

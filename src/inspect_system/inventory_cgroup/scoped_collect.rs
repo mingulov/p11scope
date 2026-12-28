@@ -161,6 +161,7 @@ pub(crate) fn collect_with(
     let mut sweep = Vec::new();
     let mut sweep_unavailable = BTreeSet::new();
     let mut unread = BTreeSet::new();
+    let mut moving = BTreeMap::new();
     let mut selected = pids.clone();
     if cap_hit {
         checkpoint(CollectionStage::Sweep);
@@ -272,8 +273,11 @@ pub(crate) fn collect_with(
         };
         // The pass has not looked at it: it keeps what it had, and a later
         // pass scans it again.
-        if still_loading(&member, original) && !left.is_out(original) {
+        if let Some(library) = still_loading(&member, original)
+            && !left.is_out(original)
+        {
             unread.insert(*pid);
+            moving.insert(*pid, library.to_owned());
             continue;
         }
         members.push(member);
@@ -470,6 +474,7 @@ pub(crate) fn collect_with(
         eligible,
         looked_earlier: request.round.looked,
         unread,
+        moving,
         whole_scope,
         timings,
         observer,

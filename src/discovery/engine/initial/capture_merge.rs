@@ -289,7 +289,7 @@ impl CaptureFacts {
                             functions,
                         });
                 }
-                let table_fact = (table.version, table.entries.len());
+                let table_fact = (table.version, table.entries.len(), table.file_offset);
                 let table_occurrence = tables.entry(table_fact).or_insert(0usize);
                 let table_score = table_evidence_score(
                     table_index,
@@ -305,6 +305,7 @@ impl CaptureFacts {
                     module: owner,
                     version: table_fact.0,
                     entries: table_fact.1,
+                    file_offset: table_fact.2,
                     occurrence: *table_occurrence,
                 };
                 history.note_open_table(table_key.clone(), table);
@@ -325,7 +326,7 @@ impl CaptureFacts {
                         version: table_fact.0,
                         entries: table_fact.1,
                         source: "scan",
-                        file_offset: table.file_offset,
+                        file_offset: table_fact.2,
                         linkage,
                         exports_agreeing: Some(exports_agreeing),
                     });

@@ -63,7 +63,7 @@ struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(
 #ifdef THEIR_DATA
 extern unsigned long their_data[2];
 #define D(n) their_data,
-#define LOOK { 3, { (void *)f10, (void *)f11, TEN(D, 1) TEN(D, 2) TEN(D, 3) TEN(D, 4) TEN(D, 5) TEN(D, 6) } }
+#define LOOK { 3, { (void *)f10, (void *)f11, (void *)f12, (void *)f13, TEN(D, 1) TEN(D, 2) TEN(D, 3) TEN(D, 4) TEN(D, 5) TEN(D, 6) } }
 struct list look_alikes[5] = { LOOK, LOOK, LOOK, LOOK, LOOK };
 #endif
 #ifdef NUMBERS
@@ -76,6 +76,10 @@ void *pointers[40000] = { [0 ... 39999] = (void *)f10 };
 struct list many[MANY_LISTS] = { [0 ... MANY_LISTS - 1] = LIST((void *)C_GetFunctionList) };
 #endif
 KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
+#ifdef WITH_A_HOLE
+#undef f45
+struct list behind __attribute__((section(".data1"))) = LIST(0);
+#endif
 #ifdef MANY_MORE
 #define HUNDRED TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4)
 void *more[] __attribute__((section(".data1"), visibility("hidden"))) = { HUNDRED HUNDRED HUNDRED HUNDRED HUNDRED };

@@ -26,8 +26,9 @@ pub(super) struct PinOmissionWindow {
     /// note; the proof compares sets.
     pub(super) entries_skipped: BTreeSet<(String, String)>,
     /// The module's history-skip records at filing (occurrence to
-    /// record): history skips are append-only first-wins, so endpoint
-    /// equality of the full map is a sound no-movement proof.
+    /// record). A skip is also taken back when a process shows the function
+    /// that a file only names. It can go and come back between two looks, but
+    /// it is the same record then: equal maps mean that nothing new is missing.
     pub(super) history_skips: BTreeMap<DecodedOccurrence, Skipped>,
     /// The module's refusal record at filing, if any: refusals replace
     /// (prefix over whole), so the boolean was unsound; the full record

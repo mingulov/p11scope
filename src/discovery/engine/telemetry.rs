@@ -110,6 +110,10 @@ pub(super) enum TableOccurrence {
         module: plan::ModuleId,
         version: (u8, u8),
         entries: usize,
+        /// The place in the file, so that a table keeps its key when another
+        /// one goes. A table that is in memory only has none.
+        file_offset: Option<u64>,
+        /// Counts the tables that are equal in all of this.
         occurrence: usize,
     },
     Manifest {

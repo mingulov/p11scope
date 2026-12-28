@@ -106,6 +106,17 @@ fn a_learned_table_with_a_foreign_function_has_its_others() {
     }
 }
 
+/// The table behind the open one has a hole and so as many functions as that.
+/// Each of the two is told once, also when a process completes the first.
+#[test]
+fn a_table_behind_a_completed_one_is_told_once() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN", "-DWITH_A_HOLE"]);
+    let (mut engine, mut session) = learned(&files);
+    assert_eq!(told(&engine, &files).reported, [67, 67]);
+    let _process = show(&mut engine, &mut session, &files);
+    assert_eq!(told(&engine, &files).reported, [67, 68]);
+}
+
 /// With a getter of another library in the table only a process can prove the
 /// table. Its functions must not be hooked for counting before: such a hook
 /// never starts to read arguments.

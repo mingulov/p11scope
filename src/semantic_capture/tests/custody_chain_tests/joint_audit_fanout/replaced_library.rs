@@ -179,6 +179,12 @@ fn a_call_open_at_the_change_holds_nobody() {
                 let told = if returns { 10 } else { 5 };
                 let keys = scene.keys_by_library(pid);
                 assert_eq!(keys, [[told], [5]], "{what} {:#?}", scene.rows());
+                if returns {
+                    // Nothing of the call is kept after it was told.
+                    let capture = scene.machine.scene.real.scene.coordinator.joint_capture();
+                    let open = capture.adapter().retained_starts_for_test().len();
+                    assert_eq!((scene.claims(), open), (0, 0), "{what}");
+                }
             }
         }
     }

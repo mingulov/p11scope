@@ -2792,13 +2792,21 @@
       "file": "src/forced_cells/skipped_hook.rs",
       "path": "forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording",
       "reason": "privileged: forces skipped hooks with real-time program starts (root, BPF, trace probes)",
-      "cell": "privileged"
+      "cell": "privileged",
+      "until": {
+        "item": "permanent: needs a kernel booted with preempt=full; the guest cell of the privileged library group runs it",
+        "owner": "maintainer"
+      }
     },
     {
       "file": "src/forced_cells/skipped_hook.rs",
       "path": "forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop",
       "reason": "privileged: a stop after many skipped hooks ends with a report and status 0 (root, BPF, trace probes)",
-      "cell": "privileged"
+      "cell": "privileged",
+      "until": {
+        "item": "permanent: needs a kernel booted with preempt=full; the guest cell of the privileged library group runs it",
+        "owner": "maintainer"
+      }
     },
     {
       "file": "src/s2s3_tests.rs",

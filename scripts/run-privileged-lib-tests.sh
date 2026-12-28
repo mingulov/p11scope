@@ -857,11 +857,9 @@ inventory_present::reload_disclosure_privileged_tests::privileged_inventory_relo
 # Faults forced on a running capture, judged against what really happened
 # (src/forced_cells.rs). Under a minute each.
 forced_cells::moving_mapping::privileged_forced_moving_mapping_is_hooked_soon_after_it_stops
-forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
 forced_cells::file_change::privileged_forced_file_change_keeps_the_program_named
 forced_cells::file_change::privileged_forced_stop_after_a_file_change_counts_every_call
 forced_cells::file_change::privileged_forced_rewrite_in_an_idle_trace_takes_the_hooks_off
-forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
 forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row
 # Typed counter readers: real anonymous native maps, with no program load,
 # attach, external workload or opt-in object build required.
@@ -1170,8 +1168,6 @@ MEASURED_CELLS=(
     "127 discovery::engine::flood_admission_tests::privileged_profile_system_flood_shortlived_exact_per_window"
     "126 manifest_getter_privileged_tests::privileged_getter_manifest_counts_a_dynamic_program_under_cgroup_exactly"
     "121 inventory::manifest_e2e_tests::privileged_inventory_pid_key_operations_attach_after_start_without_own_kernel_config"
-    "118 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording"
-    "118 forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop"
     "112 attach::inventory::activation::privileged_tests::privileged_task4_inventory_2112_lp64"
     "109 attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2048_lp64"
     "109 attach::inventory::activation::privileged_tests::privileged_task4_inventory_n2049_lp64"
@@ -1217,6 +1213,10 @@ discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale
 # take minutes, a short form of the first is in every ordinary run.
 s2s3_tests::many_random_courses_give_no_call_to_another_run
 s2s3_tests::no_order_of_two_ends_and_two_starts_gives_a_call_to_another_run
+# The kernel skips a hook only when a program start interrupts one in
+# progress, so these two need a kernel booted with full preemption.
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_does_not_end_the_recording
+forced_cells::skipped_hook::privileged_forced_skipped_program_change_hook_leaves_a_clean_stop
 )
 SKIP_REASONS=(
 "needs a P11SCOPE_SMALL_STATE_MAPS=1 libtest build (the default binary fails its build gate by design); run by hand as root from that build with the variable set"
@@ -1239,6 +1239,8 @@ SKIP_REASONS=(
 "unprivileged system-population graph sizing (4096 pin files plus 16384 native links; memory, drain and release asserts gate, the stop time is measured, not gated); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture on a host whose hard RLIMIT_NOFILE fits the population"
 "unprivileged search over random courses of several threads (minutes); not a campaign cell: run by hand with --exact <path> --ignored"
 "unprivileged search over all 420,420 orders of two ends and two starts (minutes); not a campaign cell: run by hand with --exact <path> --ignored"
+"needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); scripts/ci/lib-cells-vng.sh runs it in the guest v6.12.111+preempt=full in every CI run"
+"needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); scripts/ci/lib-cells-vng.sh runs it in the guest v6.12.111+preempt=full in every CI run"
 )
 
 # Btrfs campaign cells: run only with --include-btrfs. Each needs

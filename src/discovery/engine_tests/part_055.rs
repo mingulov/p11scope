@@ -809,55 +809,6 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
     // speculative cap) fresh live tables drop and count instead of
     // appending. A provider returning a fresh heap table per call must
     // not grow one module without limit.
-    let table = |slot: u64| ScannedTable {
-        version: (3, 0),
-        walk: "full",
-        entries: vec![],
-        null_entries: vec![],
-        unpinned: vec![],
-        address: 0x1000 + slot,
-        file_offset: Some(slot),
-        live_return: false,
-        manifest_supported: false,
-        extension_impossible: false,
-    };
-    let live_table = |slot: u64| ScannedTable {
-        version: (3, 2),
-        walk: "full",
-        entries: vec![],
-        null_entries: vec![],
-        unpinned: vec![],
-        address: 0x7f00_0000 + slot,
-        file_offset: None,
-        live_return: true,
-        manifest_supported: false,
-        extension_impossible: false,
-    };
-    let module = |tables: Vec<ScannedTable>| ScannedModule {
-        table_decode_attempted: false,
-        key_is_identity: false,
-        module_hint: None,
-        mapped_identity: None,
-        double_loaded: false,
-        same_file_loads: 1,
-        pre_copy_up: None,
-        view: ProcessViewId::for_test(0),
-        mount_namespace: crate::process::MountNamespaceId {
-            device: 1,
-            inode: 2,
-        },
-        key: ObjectKey {
-            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
-            inode: 42,
-        },
-        path: "/opt/p.so".into(),
-        tables_scan_finished: true,
-        tables_decode_stopped: false,
-        decoder_abi: None,
-        exports: vec![],
-        tables,
-        interfaces: vec![],
-    };
     let cap = MAX_MERGED_TABLES_PER_MODULE;
     let live_cap = MAX_LIVE_TABLES_PER_MODULE;
     assert_eq!(
@@ -865,9 +816,9 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
         (64, 64),
         "the speculative cap and the live allowance mirror at 64; raise neither silently"
     );
-    let mut merged = vec![module((0..cap as u64).map(table).collect())];
-    let live: Vec<ScannedTable> = (0..live_cap as u64 + 6).map(live_table).collect();
-    let overflow = merge_scanned_module(&mut merged, module(live));
+    let mut merged = vec![merge_module((0..cap as u64).map(merge_table).collect())];
+    let live: Vec<ScannedTable> = (0..live_cap as u64 + 6).map(merge_live_table).collect();
+    let overflow = merge_scanned_module(&mut merged, merge_module(live));
     let live_kept = merged[0].tables.iter().filter(|t| t.live_return).count();
     assert!(
         live_kept <= live_cap,

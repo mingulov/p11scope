@@ -1,4 +1,64 @@
 
+/// Decoded and live-returned tables, told apart by `slot`, and one provider
+/// that carries them, for the tests of the merge caps.
+fn merge_table(slot: u64) -> ScannedTable {
+    ScannedTable {
+        version: (3, 0),
+        walk: "full",
+        entries: vec![],
+        null_entries: vec![],
+        unpinned: vec![],
+        address: 0x1000 + slot,
+        file_offset: Some(slot),
+        live_return: false,
+        manifest_supported: false,
+        extension_impossible: false,
+    }
+}
+
+fn merge_live_table(slot: u64) -> ScannedTable {
+    ScannedTable {
+        version: (3, 2),
+        walk: "full",
+        entries: vec![],
+        null_entries: vec![],
+        unpinned: vec![],
+        address: 0x7f00_0000 + slot,
+        file_offset: None,
+        live_return: true,
+        manifest_supported: false,
+        extension_impossible: false,
+    }
+}
+
+fn merge_module(tables: Vec<ScannedTable>) -> ScannedModule {
+    ScannedModule {
+        table_decode_attempted: false,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: ProcessViewId::for_test(0),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        path: "/opt/p.so".into(),
+        tables_scan_finished: true,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: vec![],
+        tables,
+        interfaces: vec![],
+    }
+}
+
 #[test]
 fn merge_scanned_module_entry_bounds_live_tables_with_counted_overflow() {
     // The entry path already bounds: a fresh module carrying more live
@@ -73,65 +133,16 @@ fn merge_scanned_module_keeps_the_proxy_live_table_in_arrival_order() {
     // live publication unions in. The proven table survives with zero
     // live overflow — the shape whose loss counted 0/N proxy-layer
     // calls before the live-survival fix.
-    let table = |slot: u64| ScannedTable {
-        version: (3, 0),
-        walk: "full",
-        entries: vec![],
-        null_entries: vec![],
-        unpinned: vec![],
-        address: 0x1000 + slot,
-        file_offset: Some(slot),
-        live_return: false,
-        manifest_supported: false,
-        extension_impossible: false,
-    };
-    let live_table = |slot: u64| ScannedTable {
-        version: (3, 2),
-        walk: "full",
-        entries: vec![],
-        null_entries: vec![],
-        unpinned: vec![],
-        address: 0x7f00_0000 + slot,
-        file_offset: None,
-        live_return: true,
-        manifest_supported: false,
-        extension_impossible: false,
-    };
-    let module = |tables: Vec<ScannedTable>| ScannedModule {
-        table_decode_attempted: false,
-        key_is_identity: false,
-        module_hint: None,
-        mapped_identity: None,
-        double_loaded: false,
-        same_file_loads: 1,
-        pre_copy_up: None,
-        view: ProcessViewId::for_test(0),
-        mount_namespace: crate::process::MountNamespaceId {
-            device: 1,
-            inode: 2,
-        },
-        key: ObjectKey {
-            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
-            inode: 42,
-        },
-        path: "/opt/p.so".into(),
-        tables_scan_finished: true,
-        tables_decode_stopped: false,
-        decoder_abi: None,
-        exports: vec![],
-        tables,
-        interfaces: vec![],
-    };
     let cap = MAX_MERGED_TABLES_PER_MODULE;
     let mut merged = Vec::new();
     let overflow = merge_scanned_module(
         &mut merged,
-        module((0..cap as u64 + 3).map(table).collect()),
+        merge_module((0..cap as u64 + 3).map(merge_table).collect()),
     );
     assert_eq!(overflow.dropped, 3);
     assert_eq!(overflow.live_dropped, 0);
     assert_eq!(merged[0].tables.len(), cap);
-    let overflow = merge_scanned_module(&mut merged, module(vec![live_table(1)]));
+    let overflow = merge_scanned_module(&mut merged, merge_module(vec![merge_live_table(1)]));
     assert_eq!(
         overflow.dropped, 0,
         "the one proven table admits with zero overflow"
@@ -151,62 +162,13 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
     // on its own counter and marks live loss with the named gap, so a
     // dropped observation fails visible (PARTIAL) instead of silent.
     // Heuristic overflow beside it counts without the live gap.
-    let table = |slot: u64| ScannedTable {
-        version: (3, 0),
-        walk: "full",
-        entries: vec![],
-        null_entries: vec![],
-        unpinned: vec![],
-        address: 0x1000 + slot,
-        file_offset: Some(slot),
-        live_return: false,
-        manifest_supported: false,
-        extension_impossible: false,
-    };
-    let live_table = |slot: u64| ScannedTable {
-        version: (3, 2),
-        walk: "full",
-        entries: vec![],
-        null_entries: vec![],
-        unpinned: vec![],
-        address: 0x7f00_0000 + slot,
-        file_offset: None,
-        live_return: true,
-        manifest_supported: false,
-        extension_impossible: false,
-    };
-    let module = |tables: Vec<ScannedTable>| ScannedModule {
-        table_decode_attempted: false,
-        key_is_identity: false,
-        module_hint: None,
-        mapped_identity: None,
-        double_loaded: false,
-        same_file_loads: 1,
-        pre_copy_up: None,
-        view: ProcessViewId::for_test(0),
-        mount_namespace: crate::process::MountNamespaceId {
-            device: 1,
-            inode: 2,
-        },
-        key: ObjectKey {
-            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
-            inode: 42,
-        },
-        path: "/opt/p.so".into(),
-        tables_scan_finished: true,
-        tables_decode_stopped: false,
-        decoder_abi: None,
-        exports: vec![],
-        tables,
-        interfaces: vec![],
-    };
     let cap = MAX_MERGED_TABLES_PER_MODULE;
     let live_cap = MAX_LIVE_TABLES_PER_MODULE;
     let mut engine = Engine::empty();
     assert_eq!(engine.merge_live_tables_dropped(), 0);
     // A heuristic-only overflow counts without the live gap.
-    let mut modules = vec![module((0..cap as u64).map(table).collect())];
-    engine.merge_tables_marked(&mut modules, module(vec![table(10_000)]));
+    let mut modules = vec![merge_module((0..cap as u64).map(merge_table).collect())];
+    engine.merge_tables_marked(&mut modules, merge_module(vec![merge_table(10_000)]));
     assert_eq!(engine.merge_tables_dropped(), 1);
     assert_eq!(engine.merge_live_tables_dropped(), 0);
     assert!(
@@ -219,10 +181,10 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
         engine.publish.counters.object_skips
     );
     // A live overflow counts on its own counter with the named gap.
-    let mut full: Vec<ScannedTable> = (0..cap as u64).map(table).collect();
-    full.extend((0..live_cap as u64).map(live_table));
-    let mut modules = vec![module(full)];
-    engine.merge_tables_marked(&mut modules, module(vec![live_table(10_000)]));
+    let mut full: Vec<ScannedTable> = (0..cap as u64).map(merge_table).collect();
+    full.extend((0..live_cap as u64).map(merge_live_table));
+    let mut modules = vec![merge_module(full)];
+    engine.merge_tables_marked(&mut modules, merge_module(vec![merge_live_table(10_000)]));
     assert_eq!(engine.merge_tables_dropped(), 1);
     assert_eq!(engine.merge_live_tables_dropped(), 1);
     assert!(

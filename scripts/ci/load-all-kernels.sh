@@ -14,7 +14,9 @@
 set -u -o pipefail
 
 [ $# -eq 4 ] || { echo "usage: load-all-kernels.sh INPUTS GATE1_INPUTS OUT GATE1_OUT" >&2; exit 2; }
-IN=$1 GATE1=$2 OUT=$3 GATE1_OUT=$4
+# Absolute: the guests change into the output directory first.
+IN=$(realpath -e -- "$1") && GATE1=$(realpath -e -- "$2") || exit 2
+OUT=$(realpath -m -- "$3") && GATE1_OUT=$(realpath -m -- "$4") || exit 2
 : "${BPF_EXPECT_COUNTER_OBJECTS:?}"
 
 ROCKY=rocky-9.9-5.14.0-741.29.1.el9_9.x86_64

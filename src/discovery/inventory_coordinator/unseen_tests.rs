@@ -157,6 +157,11 @@ fn a_program_that_was_read_is_not_counted() {
         scene.0.note_program_end(GONE, 25);
         scene.read((30, 40), &[1]);
         scene.0.note_program_end(GONE + 2, 26);
+        // The program that had the number before the read one.
+        let mut older = Scene::system();
+        older.read((10, 20), &[1, GONE]);
+        older.0.note_program_end(GONE, 5);
+        assert_eq!(older.stop(&[1]), Unseen::new(&[GONE], &[], 0));
         assert_eq!(scene.stop(&[1]), Unseen::default());
         assert!(scene.rows().is_empty());
         // The next program with this number was not read.
@@ -177,7 +182,12 @@ fn another_program_in_a_read_process_has_to_be_read_again() {
     scene.0.note_unread_start(me, 25);
     scene.0.note_unread_start(GONE, 25);
     scene.0.note_program_end(GONE, 26);
-    assert_eq!(scene.stop(&[1, me]), Unseen::new(&[GONE], &[me], 0));
+    // Another process took over the number, and ended too.
+    scene.0.note_unread_start(GONE, 27);
+    scene.0.note_program_end(GONE, 28);
+    let report = scene.stop(&[1, me]).json();
+    assert_eq!(report["ended_unread"], 2);
+    assert_eq!(report["alive_at_end_pids"], serde_json::json!([me]));
 
     // Started after the pass had looked, and before it was applied.
     let mut late = Scene::system();
@@ -290,7 +300,7 @@ fn records_on_another_clock_count_a_program_once() {
     scene.0.leader_exit.exit_clocks_comparable = false;
     scene.read((10, 20), &[1]);
     scene.0.note_program_end(GONE, 5);
-    scene.0.note_unread_start(GONE, 4);
+    scene.0.note_unread_start(GONE, 6);
     assert_eq!(scene.stop(&[1]), Unseen::new(&[GONE], &[], 0));
 }
 
@@ -316,6 +326,9 @@ fn a_program_that_started_after_the_last_walk_is_named() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let (before, _) = engine.user_programs_in_scope();
+    if std::fs::read_to_string("/proc/2/comm").is_ok_and(|name| name == "kthreadd\n") {
+        assert!(!before.contains(&2), "a kernel thread is no program");
+    }
     engine.note_scope_walk(&before.iter().copied().collect(), Some(10), Some(20));
     let mut late = std::process::Command::new("sleep")
         .arg("60")
@@ -328,4 +341,24 @@ fn a_program_that_started_after_the_last_walk_is_named() {
     let named: Vec<u32> = serde_json::from_value(report["alive_at_end_pids"].clone()).unwrap();
     assert!(named.contains(&late.id()), "{report}");
     assert!(!named.contains(&std::process::id()), "{report}");
+}
+
+/// A process that a row names as not looked at is not counted here as well.
+#[test]
+fn a_process_with_a_row_of_its_own_is_not_counted_again() {
+    let me = std::process::id();
+    let mut scene = Scene::system();
+    scene.read((10, 20), &[1]);
+    let row = RegistryGap {
+        caller: None,
+        module: None,
+        pid: Some(me),
+        subject: "not looked at yet".into(),
+        reason: "test".into(),
+        budget: None,
+        units: None,
+    };
+    scene.0.looked_rows.filed.insert(row, false);
+    scene.0.note_unread_start(me, 25);
+    assert_eq!(scene.stop(&[1, me]), Unseen::default());
 }

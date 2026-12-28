@@ -297,6 +297,14 @@ impl UnseenPrograms {
     /// The process started another program at `now_ns`: what was seen of it
     /// before is not this one.
     pub fn started(&mut self, pid: u32, now_ns: Option<u64>, since: u64) -> bool {
+        // The last recorded end is older: another process has the number now.
+        let ends = &self.ends;
+        let mut of_pid = ends.range((pid, 0)..=(pid, u64::MAX));
+        if self.counted.get(&pid) == Some(&CountedBy::End)
+            && of_pid.next_back().is_some_and(|(_, at)| *at < since)
+        {
+            self.settle(pid);
+        }
         if !self.has_ended(pid)
             && let Some(seen) = self.waiting.get_mut(&pid)
         {
@@ -338,7 +346,12 @@ impl UnseenPrograms {
         if self.waiting.contains_key(&pid) && self.earliest_end(pid) <= at {
             self.matched_ends.insert((pid, at));
             match self.counted.insert(pid, CountedBy::End) {
-                Some(CountedBy::End | CountedBy::Gone) => return EndTaken::OfWaiting,
+                Some(CountedBy::Gone) => return EndTaken::OfWaiting,
+                // A process ends once: this was another one.
+                Some(CountedBy::End) => {
+                    self.seen.ended_unread.add(pid);
+                    return EndTaken::OfOther;
+                }
                 Some(CountedBy::CaptureEnd) => self.seen.alive_at_end.take_back(pid),
                 None => {}
             }

@@ -117,6 +117,72 @@ fn ends_without_room_are_not_tracked_and_old_ones_make_room() {
     assert_eq!(book.ended(many + 3, 12), EndTaken::OfOther);
 }
 
+/// An end belongs to one program: the next one with this number is another.
+#[test]
+fn an_end_speaks_for_one_program_only() {
+    let mut book = UnseenPrograms::default();
+    book.ended(PID, 5);
+    book.wait_for(PID, Some(6), 0);
+    book.listed(&live(&[]), Some(10), Some(11));
+    book.wait_for(PID, Some(12), 0);
+    assert!(!book.has_ended(PID));
+    book.finish(&[], |_, _| true, |_| true);
+    assert_eq!(counts(&book), (2, 0, 0));
+
+    // The list at 10 did not name it: an end at 5 is that of an older one.
+    let mut late = UnseenPrograms::default();
+    late.listed(&live(&[]), Some(10), Some(11));
+    late.listed(&live(&[PID]), Some(20), Some(21));
+    late.wait_for(PID, Some(21), late.earliest_end(PID));
+    assert_eq!(late.ended(PID, 5), EndTaken::OfOther);
+    late.finish(&[], |_, _| true, |_| false);
+    assert_eq!(counts(&late), (1, 1, 0));
+}
+
+/// Two processes had one number between two lists.
+#[test]
+fn a_second_end_or_a_start_after_the_end_is_another_program() {
+    let mut book = UnseenPrograms::default();
+    book.started(PID, Some(10), 10);
+    book.started(PID, Some(11), 11);
+    book.ended(PID, 20);
+    assert_eq!(book.ended(PID, 30), EndTaken::OfOther);
+    assert_eq!(counts(&book), (2, 0, 0));
+    // An older start that comes late is that of a program that ended.
+    book.started(PID, Some(15), 15);
+    assert!(book.has_ended(PID));
+    book.started(PID, Some(40), 40);
+    assert!(!book.has_ended(PID));
+    book.finish(&[], |_, _| true, |_| false);
+    assert_eq!(counts(&book), (2, 1, 0));
+}
+
+#[test]
+fn the_end_counts_who_runs_unread_and_only_once() {
+    let mut book = UnseenPrograms::default();
+    book.listed(&live(&[7]), Some(10), Some(11));
+    let read = |book: &UnseenPrograms, pid| book.was_listed(pid);
+    book.finish(&[7, PID], read, |_| false);
+    assert_eq!(book.report().alive_at_end.pids(), [PID]);
+    book.finish(&[7, PID, PID + 1], read, |_| false);
+    assert_eq!(counts(&book), (0, 1, 0));
+}
+
+/// The walk over all ends is made once after each list, however many come.
+#[test]
+fn room_is_looked_for_once_after_each_list() {
+    let mut book = UnseenPrograms::default();
+    for pid in 1..=MAX_UNSEEN as u32 {
+        book.ended(pid, 50);
+    }
+    for start in [10, 20] {
+        book.listed(&live(&[]), Some(start), Some(start + 1));
+        assert!(book.wants_room());
+        book.forget_old_ends(&live(&[]));
+        assert!(!book.wants_room());
+    }
+}
+
 #[test]
 fn the_text_says_how_many_and_which_and_nothing_when_all_were_read() {
     assert_eq!(Unseen::default().text(), None);

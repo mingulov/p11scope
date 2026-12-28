@@ -1,14 +1,17 @@
 const SHORT_TOOLS: usize = 40;
 const SIGNER_SIGNS: u32 = 500;
+/// How much work a tool does, in turn: how long p11scope knows a program before
+/// it follows its keys depends on the machine.
+const TOOL_WORK: [&str; 4] = ["1", "8", "40", "160"];
 /// Runs until one had every hook run and a tool that hit the case.
 const SHORT_TOOLS_RUNS: usize = 3;
 
 /// A program signs all the time while short tools use the same provider. A
-/// tool ends some 10 ms after its first call, before its key history can
+/// short tool ends some 10 ms after its first call, before its key history can
 /// begin: its lost calls are its own and must leave the signer's one key row
-/// whole. About one tool in ten is known but not yet followed when its calls
-/// are lost, so the cell runs forty, and again when none was or when the
-/// kernel skipped some of our hooks: such a run does not test the rule.
+/// whole. Only some tools are known but not yet followed when their calls are
+/// lost, so the cell runs forty of four lengths, and again when none was or when
+/// the kernel skipped some of our hooks: such a run does not test the rule.
 #[test]
 #[ignore = "privileged: short tools beside a signer that runs all the time, --system key rows"]
 fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> Result<()> {
@@ -95,10 +98,10 @@ fn short_tools_run(
     }
     mt_key_wait_matched(&event_log, &std::fs::read_to_string(&signer_out)?, pid)?;
     std::fs::write(&gate, b"open\n")?;
-    for _ in 0..SHORT_TOOLS {
+    for tool_work in TOOL_WORK.into_iter().cycle().take(SHORT_TOOLS) {
         std::thread::sleep(Duration::from_millis(250));
         let status = Command::new(&tool.ledger)
-            .args(["mech", "--cell", "T", "--module", module, "--iters", "1"])
+            .args(["mech", "--cell", "T", "--module", module, "--iters", tool_work])
             .env("SOFTHSM2_CONF", &tool.conf)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

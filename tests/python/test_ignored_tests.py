@@ -2301,7 +2301,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "BTRFS_TESTS=18",
             f"OVERLAY_TESTS={len(OVERLAY_EXPECTED)}",
             "EXPECTED_FAILURE_TESTS=3",
-            "SKIP_TESTS=20",
+            "SKIP_TESTS=22",
             "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=2",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",

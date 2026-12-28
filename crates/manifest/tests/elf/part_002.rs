@@ -835,7 +835,7 @@ fn export_facts_refuse_a_lying_dynstr_size_with_its_named_gap() {
         "the unchecked walk still skips unreadable names"
     );
     let file = scopekit_heldfile::open_object(&path).unwrap();
-    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)).unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&[], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)).unwrap();
     assert!(
         facts.exports.is_empty(),
         "unreadable names must skip: {:?}",

@@ -8,7 +8,7 @@ use super::*;
 /// `metrics` stays `None` until `--mode` is given so `--trace`/`trace` can
 /// refuse a mode whichever order the two were typed in.
 /// `HookRegistry`'s own `Default` is the builtin set, so a defaulted `Common`
-/// starts with exactly the five documented hook symbols.
+/// starts with exactly the nine documented hook symbols.
 #[derive(Debug, Default)]
 pub(super) struct Common {
     pub(super) modules: Vec<PathBuf>,

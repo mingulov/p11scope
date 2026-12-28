@@ -8,23 +8,10 @@
 use p11scope_ebpf_common::{
     MAX_DESCRIPTORS, SlotSemantics, direct, lifecycle, operation, semantic_flags, transition,
 };
-use std::collections::HashMap;
+use p11scope_file_functions::function_names;
 use std::sync::LazyLock;
 
-/// Position of a standard function in the pinned catalog. Plan builds ask for
-/// every entry of every mapped provider, so this is an index, not a walk.
-pub fn function_id(name: &str) -> Option<u32> {
-    static INDEX: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| {
-        pkcs11_module::FUNCTION_LIST_FIELDS
-            .iter()
-            .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
-            .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
-            .zip(0..)
-            .map(|(field, index)| (field.name, index))
-            .collect()
-    });
-    INDEX.get(name).copied()
-}
+pub use p11scope_file_functions::function_id;
 
 /// The calls of one operation. They get a place together or not at all, so
 /// an Init is never kept without what follows it.
@@ -168,14 +155,9 @@ pub fn object_descriptor(
 /// canonical published function follows at `function_id(name) + 1`.
 pub static DESCRIPTORS: LazyLock<[SlotSemantics; MAX_DESCRIPTORS as usize]> = LazyLock::new(|| {
     let mut descriptors = [SlotSemantics::COUNT_ONLY; MAX_DESCRIPTORS as usize];
-    for (index, field) in pkcs11_module::FUNCTION_LIST_FIELDS
-        .iter()
-        .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
-        .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
-        .enumerate()
-    {
-        descriptors[index + 1] = descriptor(field.name)
-            .unwrap_or_else(|| panic!("{} lacks a capture descriptor", field.name));
+    for (index, name) in function_names().iter().enumerate() {
+        descriptors[index + 1] =
+            descriptor(name).unwrap_or_else(|| panic!("{name} lacks a capture descriptor"));
     }
     descriptors
 });

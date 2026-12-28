@@ -151,7 +151,7 @@ pub(crate) fn unverified_forward_refusal(name: &str) -> &'static str {
 /// bind additionally requires a function-entry proof for every
 /// uncorroborated entry (see `bind_scanned_modules_strict`).
 pub(crate) fn forwardable_getter(name: &str) -> bool {
-    p11scope_manifest::validate::GETTER_NAMES.contains(&name)
+    p11scope_file_functions::STANDARD_GETTER_NAMES.contains(&name)
 }
 
 /// Whether a getter entry forwarded out of its module is a genuine linker
@@ -849,7 +849,7 @@ pub(super) fn pin_scanned_object_inner(
                     None,
                 )
             },
-            &standard_function_names(),
+            function_names(),
         )
         .map_err(|error| PinOutcome::for_inspect_error(&error))?;
         budget.pass_owner().drop_hash_resume(&cache_key);

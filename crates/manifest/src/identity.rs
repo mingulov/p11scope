@@ -27,7 +27,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 #[cfg(feature = "identify")]
-use crate::validate::INTERFACE_GETTER_NAMES;
+use p11scope_file_functions::INTERFACE_GETTER_NAMES;
 #[cfg(feature = "identify")]
 use scopekit_elf::ProofMeter;
 #[cfg(feature = "identify")]

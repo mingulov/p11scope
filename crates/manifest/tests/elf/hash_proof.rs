@@ -109,7 +109,7 @@ fn raw_scan_metadata_only_skips_the_exports_proof_on_the_fast_path() {
         read_raw_scan_facts_bounded_with_reader(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             |file, buf, offset| {
                 let read = file.read_at(buf, offset)?;

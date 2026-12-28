@@ -6,26 +6,20 @@ use super::*;
 use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 use crate::bpf_maps::map_key;
 use crate::bpf_maps::{Shape, Variant};
+use p11scope_file_functions::function_names;
 
 pub(in crate::attach) fn standard_async_catalog() -> Result<BTreeMap<FunctionNameKey, u32>> {
-    let fields = pkcs11_module::FUNCTION_LIST_FIELDS
-        .iter()
-        .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
-        .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS);
     let mut catalog = BTreeMap::new();
-    for (id, field) in fields.enumerate() {
-        if field.name.len() > FUNCTION_NAME_MAX_BYTES {
-            bail!("standard function name is too long: {}", field.name);
+    for (id, name) in function_names().iter().enumerate() {
+        if name.len() > FUNCTION_NAME_MAX_BYTES {
+            bail!("standard function name is too long: {name}");
         }
         let mut snapshot = [0u8; FUNCTION_NAME_MAX_BYTES + 1];
-        snapshot[..field.name.len()].copy_from_slice(field.name.as_bytes());
-        let key = FunctionNameKey::from_bytes(&snapshot[..=field.name.len()])
-            .with_context(|| format!("invalid standard function name {}", field.name))?;
+        snapshot[..name.len()].copy_from_slice(name.as_bytes());
+        let key = FunctionNameKey::from_bytes(&snapshot[..=name.len()])
+            .with_context(|| format!("invalid standard function name {name}"))?;
         if let Some(previous) = catalog.insert(key, id as u32) {
-            bail!(
-                "duplicate standard function name {} at ids {previous} and {id}",
-                field.name
-            );
+            bail!("duplicate standard function name {name} at ids {previous} and {id}");
         }
     }
     Ok(catalog)

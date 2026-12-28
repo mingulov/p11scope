@@ -238,6 +238,9 @@ mod first_programs;
 #[path = "engine_tests/returned_tables.rs"]
 mod returned_tables;
 
+#[path = "engine_tests/nss_getters.rs"]
+mod nss_getters;
+
 #[path = "engine_tests/prearm_health.rs"]
 mod prearm_health;
 

@@ -712,7 +712,7 @@ fn blind_sysv_hash_positive_refuses_through_raw_scan_facts() {
         read_raw_scan_facts_bounded(
             &file,
             &[name.as_str()],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )

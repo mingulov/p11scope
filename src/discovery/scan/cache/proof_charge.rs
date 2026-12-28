@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The pass budget as the owner of each open's proof meter.
 use super::*;
-use p11scope_manifest::validate::INTERFACE_GETTER_NAMES;
+use p11scope_file_functions::INTERFACE_GETTER_NAMES;
 use scopekit_elf::{ProofCharge, ProofSpend, RawScanElfFacts};
 
 /// An open's proof spend lands on the pass budget on every outcome.

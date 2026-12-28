@@ -728,7 +728,7 @@ fn raw_metadata_preserves_a_real_elf_zero_fill_table_in_the_last_file_page() {
     );
     let file = open_object(&path).unwrap();
     let elf = ElfSnapshot::read(&file).unwrap();
-    let (facts, _) = ProofMeter::tallied(|m| elf.raw_scan_facts(&["C_GetFunctionList"], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m));
+    let (facts, _) = ProofMeter::tallied(|m| elf.raw_scan_facts(&["C_GetFunctionList"], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m));
     let facts = facts.unwrap();
     let table_va = elf
         .defined_symbol_virtual_address("t240", 69 * 8)

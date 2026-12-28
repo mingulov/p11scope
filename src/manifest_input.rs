@@ -10,7 +10,7 @@ use scopekit_heldfile::open_regular;
 use std::io::Read as _;
 use std::path::Path;
 
-pub use p11scope_manifest::validate::{GETTER_NAMES, MAX_MANIFEST_BYTES, validate_structure};
+pub use p11scope_manifest::validate::{MAX_MANIFEST_BYTES, validate_structure};
 pub(crate) use p11scope_manifest::validate::{
     MAX_OBJECTS, effective_surface_walk, selection_surface_usable,
     selection_table_inventory_incomplete, selection_table_name_authorized,

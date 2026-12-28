@@ -100,12 +100,9 @@ pub(crate) fn manifest_selection_targets<'a>(
                 let Some(object) = pinned.id_for_manifest(key, path) else {
                     continue;
                 };
-                let Some(canonical_name) = pkcs11_module::FUNCTION_LIST_FIELDS
+                let Some(canonical_name) = p11scope_file_functions::function_names()
                     .iter()
-                    .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
-                    .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
-                    .find(|field| field.name == function.name)
-                    .map(|field| field.name)
+                    .find(|name| **name == function.name)
                 else {
                     continue;
                 };

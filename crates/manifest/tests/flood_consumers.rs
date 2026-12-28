@@ -191,7 +191,7 @@ fn raw_scan_bytes_arm_refuses_duplicate_flood() {
         read_raw_scan_facts_bounded_with_reader(
             &file,
             &wanted,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             |file, bytes, offset| {
                 if first {
@@ -219,7 +219,7 @@ fn raw_scan_bytes_arm_returns_facts_on_clean_input() {
         read_raw_scan_facts_bounded_with_reader(
             &file,
             &wanted,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             |file, bytes, offset| {
                 if first {

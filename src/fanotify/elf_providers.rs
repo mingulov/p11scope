@@ -3,6 +3,7 @@
 //! split-from: src/fanotify.rs
 
 use super::*;
+use p11scope_file_functions::{GETTERS, getter_kind};
 use p11scope_manifest::identity::{ProofRefusal, RefusalCause};
 
 /// Kernel identity of the opened file behind a held fd.
@@ -120,7 +121,7 @@ pub(crate) fn prove_with_loader(
     let bounded = p11scope_manifest::identity::inspect_file_with_reader_bounded(
         file,
         |file, bytes, offset| file.read_at(bytes, offset),
-        &crate::discovery::scan::standard_function_names(),
+        &GETTERS.map(|(name, _)| name),
         meter,
     )
     .map_err(|refusal| ProofRefusal {
@@ -150,16 +151,7 @@ pub(crate) fn prove_with_loader(
 /// name, exact or version-suffixed (`C_GetFunctionList@@NSS_3.4`).
 /// No vendor or path list is consulted.
 pub(crate) fn exports_entry_point(exports: &[(String, u64)]) -> bool {
-    exports.iter().any(|(name, _)| {
-        p11scope_manifest::validate::GETTER_NAMES
-            .iter()
-            .any(|entry| {
-                name == entry
-                    || name
-                        .strip_prefix(entry)
-                        .is_some_and(|rest| rest.starts_with('@'))
-            })
-    })
+    exports.iter().any(|(name, _)| getter_kind(name).is_some())
 }
 
 /// Cheap sound pre-test before the whole-file parse: walks the ELF

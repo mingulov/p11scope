@@ -794,9 +794,9 @@ World-readable entries such as `/proc/<pid>/cmdline` stay visible. Ioctls of
 filesystems outside the listed types still pass until a later allowlist
 lands.
 
-Provider entry points are hooked through five built-ins
-(`C_GetFunctionList`, `C_GetInterfaceList`, `C_GetInterface`,
-`NSC_GetFunctionList`, `FC_GetFunctionList`). `--hook-symbol NAME[:ABI]`
+Provider entry points are hooked through nine built-ins:
+`C_GetFunctionList`, `C_GetInterfaceList`, `C_GetInterface`, and the same
+three with the prefixes of NSS, `NSC_` and `FC_`. `--hook-symbol NAME[:ABI]`
 adds one more symbol to hook; `:ABI` is `functionlist` (the default),
 `interfacelist`, or `interface`, and may be repeated. It is accepted by
 profile, trace, run, inspect, and inventory.

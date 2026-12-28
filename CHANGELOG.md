@@ -6,6 +6,17 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [Unreleased]
+
+### Fixed
+
+- A library whose only functions to get a table are those of NSS
+  (`NSC_GetFunctionList`, `FC_GetInterface`, ...) is now recognised as a
+  provider when a program opens it during a capture.
+- All nine functions with which NSS hands out its tables are watched, not five:
+  `NSC_GetInterfaceList`, `NSC_GetInterface`, `FC_GetInterfaceList` and
+  `FC_GetInterface` were missing.
+
 ## [0.8.3] - 2026-12-29
 
 ### Removed

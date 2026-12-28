@@ -7,14 +7,6 @@
 use super::*;
 use std::collections::HashMap;
 
-/// Every name in the pinned 104-field PKCS#11 function catalog, in ordinal
-/// order: the `.dynsym` names export linkage reads. Every walkable layout
-/// (2.x = 68, 3.0/3.1 = 92, 3.2 = 104) is a prefix of this catalog, so a
-/// decoded entry's name is already its version-specific standard name.
-pub(crate) fn standard_function_names() -> Vec<&'static str> {
-    (0..).map_while(function_name).collect()
-}
-
 /// The catalog ordinal of a standard function name, `None` for anything
 /// else (vendor labels, `unknown`).
 pub(crate) fn standard_ordinal(name: &str) -> Option<u16> {

@@ -408,7 +408,7 @@ pub(super) fn prove_prearm_requests_in_views(
                     batch_spent = batch_spent.saturating_add(read as u64);
                     Ok(read)
                 },
-                &standard_function_names(),
+                function_names(),
             )?;
             #[cfg(test)]
             prearm_pin_test::change_while_read(&file, &mut injected);

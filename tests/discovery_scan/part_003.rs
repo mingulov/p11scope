@@ -308,7 +308,7 @@ fn elf_table_bytes(so: &Path) -> u64 {
     let (file, hooks) = (std::fs::File::open(so).unwrap(), HookRegistry::builtin());
     let (wanted, len) = (hooks.names(), file.metadata().unwrap().len());
     let (facts, proof) = scopekit_elf::ProofMeter::tallied(|m| {
-        scopekit_elf::read_raw_scan_facts_bounded(&file, &wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, len, m)
+        scopekit_elf::read_raw_scan_facts_bounded(&file, &wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, len, m)
     });
     facts.unwrap().structural_bytes + proof.bytes
 }

@@ -595,6 +595,7 @@ dependencies = [
  "object",
  "p11scope-discover",
  "p11scope-ebpf-common",
+ "p11scope-file-functions",
  "p11scope-manifest",
  "p11scope-model",
  "pkcs11-module",
@@ -647,12 +648,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "p11scope-file-functions"
+version = "0.0.0"
+dependencies = [
+ "pkcs11-module",
+]
+
+[[package]]
 name = "p11scope-manifest"
 version = "0.0.0"
 dependencies = [
  "cryptoki-sys",
  "libc",
  "object",
+ "p11scope-file-functions",
  "pkcs11-module",
  "scopekit-elf",
  "scopekit-heldfile",

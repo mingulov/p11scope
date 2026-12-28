@@ -744,7 +744,7 @@ fn metered_rawscan_charges_hash_work_on_refusal() {
         read_raw_scan_facts_bounded(
             &file,
             &["C_GetFunctionList"],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -872,7 +872,7 @@ fn exhaustion_named_and_metered_on_every_arm() {
         read_raw_scan_facts_bounded(
             &file,
             &["C_GetFunctionList"],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )

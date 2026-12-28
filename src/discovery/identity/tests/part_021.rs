@@ -378,7 +378,7 @@
         let inspected = inspect_file_with_reader_exporting(
             &file,
             |file, bytes, offset| file.read_at(bytes, offset),
-            &standard_function_names(),
+            function_names(),
         )
         .unwrap();
         let key = object_key(mapping_file_key(&file).unwrap());
@@ -434,7 +434,7 @@
         let inspected = inspect_file_with_reader_exporting(
             &file,
             |file, bytes, offset| file.read_at(bytes, offset),
-            &standard_function_names(),
+            function_names(),
         )
         .unwrap();
         let key = object_key(mapping_file_key(&file).unwrap());
@@ -442,7 +442,7 @@
         let second_inspected = inspect_file_with_reader_exporting(
             &second_file,
             |file, bytes, offset| file.read_at(bytes, offset),
-            &standard_function_names(),
+            function_names(),
         )
         .unwrap();
         let second_key = object_key(mapping_file_key(&second_file).unwrap());

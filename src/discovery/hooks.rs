@@ -1,18 +1,11 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Which exported symbols hand out a PKCS#11 function table, and with what ABI.
-//! Built-ins cover the standard three plus NSS's `NSC_`/`FC_` pair; `--hook-symbol`
+//! The built-in ones are the getters of `p11scope-file-functions`; `--hook-symbol`
 //! adds vendor names (spec §2, §4.3).
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HookAbi {
-    /// `CK_RV f(CK_FUNCTION_LIST_PTR_PTR)` — the table is written to `*arg0`.
-    FunctionList,
-    /// `CK_RV f(CK_INTERFACE_PTR, CK_ULONG_PTR)`.
-    InterfaceList,
-    /// `CK_RV f(name, version, CK_INTERFACE_PTR_PTR, flags)`.
-    Interface,
-}
+use p11scope_file_functions::GETTERS;
+pub use p11scope_file_functions::GetterKind as HookAbi;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookRegistry {
@@ -21,20 +14,11 @@ pub struct HookRegistry {
     first_id_overflows_export_cookie: bool,
 }
 
-const BUILTIN: [(&str, HookAbi); 5] = [
-    ("C_GetFunctionList", HookAbi::FunctionList),
-    ("C_GetInterfaceList", HookAbi::InterfaceList),
-    ("C_GetInterface", HookAbi::Interface),
-    ("NSC_GetFunctionList", HookAbi::FunctionList),
-    ("FC_GetFunctionList", HookAbi::FunctionList),
-];
-
 impl HookRegistry {
-    /// The five built-ins (spec §2): C_GetFunctionList, C_GetInterfaceList,
-    /// C_GetInterface, NSC_GetFunctionList, FC_GetFunctionList.
+    /// The getters that are known by their names, and no name of a vendor.
     pub fn builtin() -> Self {
         Self {
-            entries: BUILTIN
+            entries: GETTERS
                 .iter()
                 .map(|(name, abi)| ((*name).to_string(), *abi))
                 .collect(),
@@ -144,7 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_registry_is_the_five_documented_names() {
+    fn builtin_registry_is_the_nine_documented_names() {
         let r = HookRegistry::builtin();
         let mut names = r.names();
         names.sort();
@@ -155,7 +139,11 @@ mod tests {
                 "C_GetInterface",
                 "C_GetInterfaceList",
                 "FC_GetFunctionList",
+                "FC_GetInterface",
+                "FC_GetInterfaceList",
                 "NSC_GetFunctionList",
+                "NSC_GetInterface",
+                "NSC_GetInterfaceList",
             ]
         );
         assert_eq!(r.abi("C_GetFunctionList"), Some(HookAbi::FunctionList));
@@ -203,7 +191,7 @@ mod tests {
     #[test]
     fn ids_are_one_based_stable_and_duplicates_keep_their_id() {
         let mut r = HookRegistry::builtin();
-        for (position, (name, abi)) in BUILTIN.iter().enumerate() {
+        for (position, (name, abi)) in GETTERS.iter().enumerate() {
             let id = (position + 1) as u32;
             assert_eq!(r.id(name), Some(id));
             assert_eq!(r.by_id(id), Some((*name, *abi)));
@@ -212,13 +200,13 @@ mod tests {
 
         r.add_spec("V_GetTable:interfacelist").unwrap();
         let id = r.id("V_GetTable").unwrap();
-        assert_eq!(id, 6);
+        assert_eq!(id, 10);
         r.add_spec("V_GetTable:interface").unwrap();
         assert_eq!(r.id("V_GetTable"), Some(id));
         assert_eq!(r.by_id(id), Some(("V_GetTable", HookAbi::Interface)));
 
         r.add_spec("V_Other").unwrap();
-        assert_eq!(r.id("V_Other"), Some(7));
+        assert_eq!(r.id("V_Other"), Some(11));
     }
 
     #[test]
@@ -231,7 +219,7 @@ mod tests {
             Some(("C_GetFunctionList", HookAbi::FunctionList))
         );
         assert_eq!(r.by_id(1), None);
-        for (position, (name, abi)) in BUILTIN.iter().enumerate().skip(1) {
+        for (position, (name, abi)) in GETTERS.iter().enumerate().skip(1) {
             let id = (position + 1) as u32;
             assert_eq!(r.id(name), Some(id));
             assert_eq!(r.by_id(id), Some((*name, *abi)));

@@ -84,11 +84,7 @@ fn hostile_gnu_chain_provider() -> ElfExportFactsFixture {
 fn refused_spend(file: &File) -> scopekit_elf::ProofSpend {
     let snapshot = ElfSnapshot::read(file).unwrap();
     let (result, spend) = ProofMeter::tallied(|m| {
-        snapshot.raw_scan_facts(
-            WANTED,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
-            m,
-        )
+        snapshot.raw_scan_facts(WANTED, &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)
     });
     assert!(
         result

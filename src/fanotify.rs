@@ -198,7 +198,7 @@ pub(crate) fn observer_mount_namespace_differs_from_init() -> bool {
 /// that consumes the bytes. Its own module, so nothing outside it can
 /// reach the span: the symbol walk is linear by construction.
 mod name_span {
-    use p11scope_manifest::validate::GETTER_NAMES;
+    use p11scope_file_functions::STANDARD_GETTER_NAMES;
 
     /// What the pre-filter knows about the declared string table.
     pub(super) struct NameSpan {
@@ -250,6 +250,7 @@ mod name_span {
 
     /// Suffix-shared string tables store `C_GetFunctionList` inside a
     /// longer token (`PrefixC_GetFunctionList`): search at any offset,
+    /// which also finds the getters with another prefix (`NSC_`, `FC_`),
     /// requiring only the trailing delimiter (NUL or the version `@`).
     /// A longer name that merely contains an entry name mid-word still
     /// passes this pre-test and is refused by the full parse; the
@@ -267,7 +268,7 @@ mod name_span {
                 break;
             };
             let at = start + relative;
-            for entry in GETTER_NAMES.map(str::as_bytes) {
+            for entry in STANDARD_GETTER_NAMES.map(str::as_bytes) {
                 if names[at..].starts_with(entry)
                     && matches!(names.get(at + entry.len()), None | Some(0) | Some(b'@'))
                 {

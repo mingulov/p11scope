@@ -153,7 +153,7 @@ FOREIGN = {"expect": "foreign", "hint": "foreign.so", "label": "table[0]", "ordi
 CELL_ORDER = ("control", "proxy", "static", "vendor", "direct-no-table", "anonymous-jit")
 # Unhinted --system scans an object's memory only when its .dynsym defines a
 # registry factory (C_GetFunctionList, C_GetInterfaceList, C_GetInterface,
-# NSC_/FC_GetFunctionList; scan.rs exports filter). Static, vendor-only and
+# and the same three with NSC_ or FC_; scan.rs exports filter). Static, vendor-only and
 # direct-export objects are therefore skipped there without any record: an
 # `unhinted-gap` cell passes only when that silence also attributes nothing
 # and the capture does not claim COMPLETE. It is a measured coverage gap,
@@ -839,8 +839,8 @@ def build_fixtures(build):
         require(result.returncode == 0, f"fixture build {output} failed: {result.stderr}")
         records.append({"output": output, "command": command,
                         "sha256": sha256_path(build / output)})
-    factories = {"C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface",
-                 "NSC_GetFunctionList", "FC_GetFunctionList"}
+    factories = {prefix + name for prefix in ("C_", "NSC_", "FC_")
+                 for name in ("GetFunctionList", "GetInterfaceList", "GetInterface")}
     require(not factories & dynamic_symbols(build / "static-driver"),
             "static driver must not export a registry factory")
     require(not factories & dynamic_symbols(build / "direct.so")

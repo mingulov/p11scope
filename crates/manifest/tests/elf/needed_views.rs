@@ -455,7 +455,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
                 metered(|m| read_raw_scan_facts_bounded(
                     &file,
                     &[],
-                    &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+                    &p11scope_file_functions::INTERFACE_GETTER_NAMES,
                     u64::MAX,
                     m
                 ))
@@ -481,7 +481,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -495,7 +495,7 @@ fn overlapping_load_over_the_dynamic_array_refuses_on_both_arms() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -539,7 +539,7 @@ fn a_second_dynamic_segment_refuses_on_both_arms() {
             metered(|m| read_raw_scan_facts_bounded(
                 &file,
                 &[],
-                &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+                &p11scope_file_functions::INTERFACE_GETTER_NAMES,
                 u64::MAX,
                 m
             ))

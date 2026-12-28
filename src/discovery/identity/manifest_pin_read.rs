@@ -150,7 +150,7 @@ pub(super) fn inspect_count_manifest_file(
                 Some(&mut *batch_spent),
             )
         },
-        &standard_function_names(),
+        function_names(),
     )?;
     budget.pass_owner().drop_hash_resume(&cache_key);
     if pin_of(file)? != before {
@@ -311,7 +311,7 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                         batch_spent = batch_spent.saturating_add(read as u64);
                         Ok(read)
                     },
-                    &standard_function_names(),
+                    function_names(),
                 )
             }?;
             Ok((inspected, crate::attach::monotonic_ns()))

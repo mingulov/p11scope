@@ -710,3 +710,35 @@ fn learn_prefilter_clears_a_string_table_split_across_contiguous_loads() {
         "a delimited name past the seam admits"
     );
 }
+
+/// NSS hands out its tables under names of its own. A library that has only
+/// such a getter is a provider when it is opened, as it is for a scan.
+#[test]
+fn learn_a_library_with_only_an_nss_getter_is_a_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut number = 0;
+    let mut is_provider = |body: &str| {
+        number += 1;
+        let name = format!("nss{number}");
+        shared_object(dir.path(), &name, body);
+        let file = std::fs::File::open(dir.path().join(format!("lib{name}.so"))).unwrap();
+        super::check_elf_provider(&file).unwrap()
+    };
+    for getter in [
+        "NSC_GetFunctionList",
+        "NSC_GetInterfaceList",
+        "NSC_GetInterface",
+        "FC_GetFunctionList",
+        "FC_GetInterfaceList",
+        "FC_GetInterface",
+    ] {
+        let body = format!("unsigned long {getter}(void) {{ return 5; }}\n");
+        assert!(is_provider(&body), "{getter}");
+    }
+    // Another prefix can stand for a function with other arguments.
+    assert!(!is_provider(
+        "int log_C_GetFunctionList(void) { return 5; }\n"
+    ));
+    // It has PKCS#11 functions, but hands out no table.
+    assert!(!is_provider("int NSC_Sign(void) { return 5; }\n"));
+}

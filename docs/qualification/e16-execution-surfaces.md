@@ -33,7 +33,7 @@ invent names or semantics either: every admitted endpoint is count-only
 
 Unhinted `--system` reads an object's memory only when its `.dynsym`
 defines a registry factory (`C_GetFunctionList`, `C_GetInterfaceList`,
-`C_GetInterface`, `NSC_GetFunctionList`, `FC_GetFunctionList`, or a
+`C_GetInterface`, the same three with `NSC_` or `FC_`, or a
 `--hook-symbol`). The static, vendor-only and direct-export shapes are
 therefore skipped there without any skip record. That is a coverage gap,
 not an explicit refusal: E16 measures it so it stays visible. `--module`

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::plan;
-use p11scope_manifest::validate::GETTER_NAMES;
+use p11scope_file_functions::{function_names, getter_kind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How each of these rows starts.
@@ -179,7 +179,7 @@ pub(crate) fn add_library_gaps<'a>(
             let not_exported = standard_functions(&exported)
                 .filter(|name| !exported.contains(name))
                 .count();
-            if !names.is_empty() && names.iter().all(|name| GETTER_NAMES.contains(name)) {
+            if !names.is_empty() && names.iter().all(|name| getter_kind(name).is_some()) {
                 rows.insert((module.path.clone(), ONLY_TABLE_GETTERS.into()));
             } else if not_exported > 0 {
                 rows.insert((
@@ -202,14 +202,11 @@ pub(crate) fn add_library_gaps<'a>(
 
 /// The functions every provider has, and those of 3.0 for a file that offers
 /// its interfaces.
-pub(crate) fn standard_functions<'a>(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'a str> {
-    let interfaces = exported.contains("C_GetInterface");
-    pkcs11_module::FUNCTION_LIST_FIELDS
-        .iter()
-        .chain(
-            pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS
-                .iter()
-                .filter(move |_| interfaces),
-        )
-        .map(|field| field.name)
+pub(crate) fn standard_functions(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'static str> {
+    let count = if exported.contains("C_GetInterface") {
+        92
+    } else {
+        68
+    };
+    function_names()[..count].iter().copied()
 }

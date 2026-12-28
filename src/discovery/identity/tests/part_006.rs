@@ -486,7 +486,7 @@
         let inspected = inspect_file_with_reader_exporting(
             &file,
             |file, bytes, offset| file.read_at(bytes, offset),
-            &standard_function_names(),
+            function_names(),
         )
         .unwrap();
         let mut manifest = manifest_for(object_key(mapping));
@@ -813,7 +813,7 @@
             let inspected = inspect_file_with_reader_exporting(
                 &file,
                 |file, bytes, offset| file.read_at(bytes, offset),
-                &standard_function_names(),
+                function_names(),
             )
             .unwrap();
             assert_eq!(inspected.identity, manifest.objects[0].identity);

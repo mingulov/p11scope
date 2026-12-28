@@ -98,8 +98,8 @@ use crate::discovery::scan::{
     COLLECTION_STOP_REASON, CaptureWorkBudget, INTERFACE_WINDOW_CEILING_REASON, IO_CEILING_REASON,
     InspectedFileKey, MOUNTINFO_PARK_REFUSED_REASON, SCAN_CLOCK_REASON, SCAN_DEADLINE_REASON,
     ScannedEntry, ScannedModule, Skipped, TABLE_WINDOW_CEILING_REASON, WORK_CEILING_REASON,
-    standard_function_names,
 };
+use p11scope_file_functions::function_names;
 use scopekit_procfs::maps_read::{read_maps_or_refuse, read_settled_maps};
 use scopekit_procfs::mountinfo::{MOUNTINFO_BYTE_STRIDE, MOUNTINFO_STRIDE, read_mountinfo};
 

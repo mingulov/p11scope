@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+[package]
+name = "p11scope-file-functions"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-3.0-or-later"
+description = "Which PKCS#11 functions a library file holds: their names and their tables"
+publish = false
+
+[lib]
+name = "p11scope_file_functions"
+path = "src/lib.rs"
+
+[dependencies]
+pkcs11-module = { version = "0.2.4", default-features = false }

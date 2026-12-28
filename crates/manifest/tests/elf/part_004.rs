@@ -263,7 +263,7 @@ fn decoy_dynsym_section_doubts_while_the_loader_exports() {
 fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, String> {
     let file = scopekit_heldfile::open_object(path).unwrap();
     let snapshot = ElfSnapshot::read(&file)?;
-    metered(|m| snapshot.raw_scan_facts(wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m))
+    metered(|m| snapshot.raw_scan_facts(wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, m))
 }
 
 /// The raw-scan fast path must equal the whole-file snapshot oracle
@@ -272,7 +272,7 @@ fn raw_scan_oracle(path: &Path, wanted: &[&str]) -> Result<RawScanElfFacts, Stri
 /// contiguous read, so a mismatch is a mirror bug, never a verdict.
 fn assert_raw_scan_matches_oracle(path: &Path, wanted: &[&str]) {
     let file = scopekit_heldfile::open_object(path).unwrap();
-    let seen = metered(|m| read_raw_scan_facts_bounded(&file, wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, u64::MAX, m));
+    let seen = metered(|m| read_raw_scan_facts_bounded(&file, wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, u64::MAX, m));
     match (raw_scan_oracle(path, wanted), seen) {
         (Ok(expected), Ok(seen)) => {
             assert_eq!(seen, expected, "facts for {}", path.display())
@@ -317,7 +317,7 @@ fn raw_scan_fast_path_matches_snapshot_on_provider_and_system_objects() {
         .unwrap_or(false);
     assert!(ok, "the W7 test environment requires gcc -m32");
     let file = scopekit_heldfile::open_object(&ilp32).unwrap();
-    let facts = metered(|m| read_raw_scan_facts_bounded(&file, REGISTRY, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, u64::MAX, m)).unwrap();
+    let facts = metered(|m| read_raw_scan_facts_bounded(&file, REGISTRY, &p11scope_file_functions::INTERFACE_GETTER_NAMES, u64::MAX, m)).unwrap();
     assert_eq!(facts.abi, ElfAbi::Ilp32);
     assert_raw_scan_matches_oracle(&ilp32, REGISTRY);
 
@@ -372,7 +372,7 @@ fn raw_scan_fast_path_reads_tables_not_files() {
     let seen = metered(|m| {
         read_raw_scan_facts_bounded_with_reader(
             &file,
-            REGISTRY, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            REGISTRY, &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             |file, buf, offset| {
                 let read = file.read_at(buf, offset)?;
@@ -591,7 +591,7 @@ fn raw_scan_fallback_matches_oracle_on_corrupt_and_truncated_tables() {
         let wanted = [&*name];
         assert_raw_scan_matches_oracle(&path, &wanted);
         let file = scopekit_heldfile::open_object(&path).unwrap();
-        let seen = metered(|m| read_raw_scan_facts_bounded(&file, &wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, u64::MAX, m));
+        let seen = metered(|m| read_raw_scan_facts_bounded(&file, &wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, u64::MAX, m));
         if copies == 15 {
             assert_eq!(seen.unwrap().exports.len(), 16, "16 twins kept");
         } else {

@@ -66,7 +66,7 @@ fn raw_scan_metadata_clips_loaded_headers_at_the_exact_file_extent() {
     let loaded = metered(|m| {
         ElfSnapshot::read(&scopekit_heldfile::open_object(&path).unwrap())
             .unwrap()
-            .raw_scan_facts(&[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)
+            .raw_scan_facts(&[], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)
     })
     .unwrap();
     assert!(
@@ -86,7 +86,7 @@ fn raw_scan_metadata_clips_loaded_headers_at_the_exact_file_extent() {
         let facts = metered(|m| {
             ElfSnapshot::read(&scopekit_heldfile::open_object(&clipped).unwrap())
                 .unwrap()
-                .raw_scan_facts(&[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)
+                .raw_scan_facts(&[], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)
         })
         .unwrap();
         assert_eq!(facts.excluded_anchor_ranges[0], (0, filesz));
@@ -148,7 +148,7 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
     let facts = metered(|m| {
         ElfSnapshot::read(&file)
             .unwrap()
-            .raw_scan_facts(&["C_GetFunctionList"], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)
+            .raw_scan_facts(&["C_GetFunctionList"], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)
     })
     .unwrap();
     assert_eq!(
@@ -203,7 +203,7 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
     let alias = metered(|m| {
         ElfSnapshot::read(&scopekit_heldfile::open_object(&alias_path).unwrap())
             .unwrap()
-            .raw_scan_facts(&["C_GetFunctionList"], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)
+            .raw_scan_facts(&["C_GetFunctionList"], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)
     })
     .unwrap();
     assert_eq!(alias.exports, facts.exports);
@@ -259,9 +259,9 @@ int main(void) { return puts("metadata fixture"); }
         let object = object::File::parse(bytes.as_slice()).unwrap();
         let file = scopekit_heldfile::open_object(&path).unwrap();
         let snapshot = ElfSnapshot::read(&file).unwrap();
-        let facts = metered(|m| snapshot.raw_scan_facts(&["C_GetFunctionList"], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)).unwrap();
+        let facts = metered(|m| snapshot.raw_scan_facts(&["C_GetFunctionList"], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)).unwrap();
         let mapped = metered(|m| {
-            read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, bytes.len() as u64, m)
+            read_raw_scan_facts_bounded(&file, &["C_GetFunctionList"], &p11scope_file_functions::INTERFACE_GETTER_NAMES, bytes.len() as u64, m)
         })
         .unwrap();
         assert_eq!(facts.excluded_anchor_ranges, mapped.excluded_anchor_ranges);
@@ -272,7 +272,7 @@ int main(void) { return puts("metadata fixture"); }
         );
         assert!(facts.structural_bytes <= bytes.len() as u64);
         assert!(
-            metered(|m| read_raw_scan_facts_bounded(&file, &[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, bytes.len() as u64 - 1, m))
+            metered(|m| read_raw_scan_facts_bounded(&file, &[], &p11scope_file_functions::INTERFACE_GETTER_NAMES, bytes.len() as u64 - 1, m))
                 .is_err()
         );
         let overlaps = |start: u64, len: u64| {
@@ -351,7 +351,7 @@ int main(void) { return puts("metadata fixture"); }
             ElfSnapshot::read(&scopekit_heldfile::open_object(&bare_path).unwrap())
                 .unwrap();
         assert_eq!(
-            metered(|m| bare.raw_scan_facts(&[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m))
+            metered(|m| bare.raw_scan_facts(&[], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m))
                 .unwrap()
                 .excluded_anchor_ranges,
             vec![(0, headers_end)]
@@ -457,7 +457,7 @@ fn ifunc_getter_counts_as_export_with_presence_bit() {
     ];
     let file = scopekit_heldfile::open_object(&so).unwrap();
     let snapshot = ElfSnapshot::read(&file).unwrap();
-    let facts = metered(|m| snapshot.raw_scan_facts(&wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)).unwrap();
+    let facts = metered(|m| snapshot.raw_scan_facts(&wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)).unwrap();
     let names: Vec<&str> = facts
         .exports
         .iter()
@@ -539,7 +539,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
 
     let healthy = cc_so(&d, "healthy", source);
     let file = scopekit_heldfile::open_object(&healthy).unwrap();
-    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)).unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)).unwrap();
     assert_eq!(facts.exports.len(), 2, "healthy control exports both");
     assert!(!facts.marker_present);
     assert!(!facts.witness_fault, "healthy control walks without faults");
@@ -550,7 +550,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
         bytes[entry..entry + 4].copy_from_slice(&0x00ff_ffff_u32.to_le_bytes());
     });
     let file = scopekit_heldfile::open_object(&bad_name).unwrap();
-    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)).unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)).unwrap();
     assert!(
         !facts.exports.iter().any(|(name, _)| name == "C_Initialize"),
         "the unreadable name drops out of exports"
@@ -576,7 +576,7 @@ fn per_symbol_faults_set_the_sticky_witness_flag() {
         bytes[entry + 8..entry + 16].copy_from_slice(&(u64::MAX - 4096).to_le_bytes());
     });
     let file = scopekit_heldfile::open_object(&bad_address).unwrap();
-    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)).unwrap();
+    let facts = metered(|m| ElfSnapshot::read(&file).unwrap().raw_scan_facts(&wanted, &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)).unwrap();
     assert!(
         !facts
             .exports

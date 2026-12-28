@@ -180,7 +180,7 @@ pub(super) fn scan_view_examined_mode(
     };
 
     let mut wanted = request.hooks.names();
-    wanted.extend(standard_function_names());
+    wanted.extend(p11scope_file_functions::function_names());
     wanted.sort_unstable();
     wanted.dedup();
     let hint_ids: Vec<Option<(u64, u64)>> =

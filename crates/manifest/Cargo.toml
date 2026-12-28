@@ -18,6 +18,7 @@ identify = ["dep:libc", "dep:object", "dep:sha2", "dep:scopekit-elf", "dep:scope
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 cryptoki-sys = "0.5"
+p11scope-file-functions = { version = "0.0.0", path = "../file-functions" }
 pkcs11-module = "0.2.4"
 object = { version = "0.39", default-features = false, features = ["read"], optional = true }
 libc = { version = "0.2", optional = true }

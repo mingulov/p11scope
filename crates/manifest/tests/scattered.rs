@@ -371,7 +371,7 @@ fn raw_scan_facts_decline_past_tables_with_a_cacheable_gap() {
         read_raw_scan_facts_bounded(
             &file,
             WANTED,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -428,7 +428,7 @@ fn sparse_two_gig_provider_proves_without_following_stat() {
         read_raw_scan_facts_bounded(
             &file,
             WANTED,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -729,7 +729,7 @@ fn fifo_facts_refuse_without_reading() {
         read_raw_scan_facts_bounded(
             &file,
             WANTED,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -751,7 +751,7 @@ fn rawscan_fast_path_charges_hash_proof_io() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -767,7 +767,7 @@ fn rawscan_fast_path_charges_hash_proof_io() {
         read_raw_scan_facts_bounded(
             &file,
             WANTED,
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -791,7 +791,7 @@ fn rawscan_metadata_only_charges_no_hash_proof() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -801,7 +801,7 @@ fn rawscan_metadata_only_charges_no_hash_proof() {
     let snapshot = metered(|m| {
         scopekit_elf::ElfSnapshot::read(&file)
             .unwrap()
-            .raw_scan_facts(&[], &p11scope_manifest::validate::INTERFACE_GETTER_NAMES, m)
+            .raw_scan_facts(&[], &p11scope_file_functions::INTERFACE_GETTER_NAMES, m)
     })
     .unwrap();
     assert_eq!(

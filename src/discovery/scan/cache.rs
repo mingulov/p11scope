@@ -3,7 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
-use p11scope_manifest::validate::INTERFACE_GETTER_NAMES;
+use p11scope_file_functions::INTERFACE_GETTER_NAMES;
 use {scopekit_elf::ProofMeter, scopekit_procfs::metered};
 
 mod expiry;

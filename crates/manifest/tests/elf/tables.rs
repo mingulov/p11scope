@@ -144,7 +144,7 @@ fn program_table_over_64kib_refuses_on_every_entry_point() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -174,7 +174,7 @@ fn program_table_at_64kib_parses_and_one_entry_over_refuses() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -189,7 +189,7 @@ fn program_table_at_64kib_parses_and_one_entry_over_refuses() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -210,7 +210,7 @@ fn section_table_over_1mib_refuses_on_every_entry_point() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -240,7 +240,7 @@ fn section_table_at_1mib_parses_and_one_entry_over_refuses() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -254,7 +254,7 @@ fn section_table_at_1mib_parses_and_one_entry_over_refuses() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -274,7 +274,7 @@ fn extended_program_count_in_section0_is_gated() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -294,7 +294,7 @@ fn extended_section_count_in_section0_is_gated() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -337,7 +337,7 @@ fn extended_section_count_small_parses() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -382,7 +382,7 @@ fn extended_program_count_small_parses() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -402,7 +402,7 @@ fn elf32_program_table_is_gated() {
         metered(|m| read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m
         ))
@@ -456,7 +456,7 @@ fn zero_phentsize_with_pn_xnum_charges_no_program_entries() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -554,7 +554,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -577,7 +577,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -605,7 +605,7 @@ fn corrupt_headers_keep_their_legacy_refusals() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -869,7 +869,7 @@ fn pandoc_sized_spans_admit_on_snapshot_pin_and_mmap() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )
@@ -891,7 +891,7 @@ fn huge_shstrtab_charges_only_examined_name_bytes() {
         read_raw_scan_facts_bounded(
             &file,
             &[],
-            &p11scope_manifest::validate::INTERFACE_GETTER_NAMES,
+            &p11scope_file_functions::INTERFACE_GETTER_NAMES,
             u64::MAX,
             m,
         )

@@ -393,7 +393,11 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
         (vec![MAPPING_CHANGED_REASON, &unfinished], true),
         // Its file waits for a proof as well: it is looked at anew all the same.
         (vec![MAPPING_CHANGED_REASON, WAITS_FOR_PROOF], true),
+        // It unmapped the library that was read: the rest of it is not there.
+        (vec![UNMAPPED], true),
+        (vec![UNMAPPED, MAPPING_CHANGED_REASON, &unfinished], true),
         (vec![&unfinished], false),
+        (vec!["partial snapshot of one data mapping: read 1 of 9 bytes: the read failed: Permission denied (os error 13)"], false),
         (vec![MAPPING_CHANGED_REASON, IO_CEILING_REASON], false),
     ] {
         let (stays, other) = (OwnedStoppedChild::new(), Changes::into("sleep 300"));
@@ -425,6 +429,16 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
                 gap.reason = MAPPING_CHANGED_REASON.into();
             }
             assert_eq!(still_loading(member, original), Some("scripted member gap"));
+            // Half of the tables were read when the library went.
+            let mut half = member.gaps[0].clone();
+            half.subject = crate::discovery::scan_pass::SCAN_IN_PROGRESS_SUBJECT.into();
+            half.reason = crate::discovery::scan_pass::scan_in_progress_reason(1, 2, 3);
+            member.gaps.push(half.clone());
+            assert_eq!(still_loading(member, original), Some("scripted member gap"));
+            let whole = std::mem::replace(&mut member.gaps, vec![half]);
+            // Alone it is progress: the pass keeps what it found so far.
+            assert_eq!(still_loading(member, original), None);
+            member.gaps = whole;
             let generation = member.generation.take();
             assert_eq!(still_loading(member, original), None);
             member.generation = generation;
@@ -434,6 +448,7 @@ fn a_member_that_still_loads_its_libraries_waits_for_the_next_pass() {
     }
 }
 
+const UNMAPPED: &str = "partial snapshot of one data mapping: read 4096 of 8192 bytes: the read failed: Input/output error (os error 5)";
 const WAITS_FOR_PROOF: &str = "original_file_unproven: kernel witness unavailable: this pass has asked its share; the next pass goes on";
 
 /// Its scan has ended and only the proof of a file waits for the next pass:

@@ -859,17 +859,24 @@ fn member_gap_truncates_transaction(reason: &str) -> bool {
 
 /// The library that the program mapped or unmapped while it was read, as one
 /// that starts does, when nothing else is wrong with its scan. The loader may
-/// not have finished one of them then. Without such a change that can last for
-/// good, so it alone is not enough.
+/// not have finished one of them then, or its tables may be half read. Without
+/// such a change that can last for good, so it alone is not enough.
 fn still_loading<'a>(member: &'a MemberResult, original: &MemberTransaction) -> Option<&'a str> {
-    use crate::discovery::scan::{MAPPING_CHANGED_REASON, unfinished_tables_reason};
+    use crate::discovery::scan::{
+        MAPPING_CHANGED_REASON, unfinished_tables_reason, unmapped_while_read,
+    };
+    use crate::discovery::scan_pass::SCAN_IN_PROGRESS_SUBJECT;
     let cut = |gap: &&PidGap| member_gap_truncates_transaction(&gap.reason);
-    let moved = |gap: &&PidGap| gap.reason == MAPPING_CHANGED_REASON;
+    let moved =
+        |gap: &&PidGap| gap.reason == MAPPING_CHANGED_REASON || unmapped_while_read(&gap.reason);
     let moving = (member.gaps.iter()).find(moved)?;
     (matches!(member.status, MemberStatus::Scanned)
         && member.generation.as_ref() == Some(&original.generation)
-        && (member.gaps.iter().filter(cut))
-            .all(|gap| moved(&gap) || gap.reason == unfinished_tables_reason()))
+        && (member.gaps.iter().filter(cut)).all(|gap| {
+            moved(&gap)
+                || gap.reason == unfinished_tables_reason()
+                || gap.subject == SCAN_IN_PROGRESS_SUBJECT
+        }))
     .then_some(moving.subject.as_str())
 }
 

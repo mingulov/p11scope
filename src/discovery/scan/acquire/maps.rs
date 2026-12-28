@@ -267,12 +267,21 @@ pub(in crate::discovery::scan) fn read_mapping_from(
             cause
         } else {
             format!(
-                "partial snapshot of one data mapping: read {} of {mapping_len} bytes: {cause}",
+                "{PARTIAL_SNAPSHOT}: read {} of {mapping_len} bytes: {cause}",
                 start_offset.saturating_add(done),
             )
         }
     });
     (bytes, short, exhausted)
+}
+
+const PARTIAL_SNAPSHOT: &str = "partial snapshot of one data mapping";
+
+/// Whether the reason says that the mapping was gone when it was read. The
+/// kernel answers so for memory that a running program has unmapped.
+pub(crate) fn unmapped_while_read(reason: &str) -> bool {
+    reason.starts_with(PARTIAL_SNAPSHOT)
+        && reason.ends_with(&std::io::Error::from_raw_os_error(libc::EIO).to_string())
 }
 
 /// A zero-length read against a provably exited group names the exit

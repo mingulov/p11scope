@@ -188,30 +188,24 @@ ended for good in all of them. A repair is planned for a later version.
 In a container, `chmod`, `chown`, `touch` or a write into a library makes a
 changed copy of the file. Programs that run already keep the old file.
 
-- `profile`: after a change during the capture, the calls of programs that load
-  the copy later are left out. The report says partial, with the reason. In one
-  test 40 of 70 calls were shown. Start p11scope again after the change; then
-  all are counted.
+- `profile`: the calls of a program that loads the copy are missing until the
+  copy is hooked too, mostly within a second or two. The report is partial then,
+  with the reason. p11scope looks for this at growing pauses of up to 60
+  seconds when a program with the old file cannot be read.
 - `run`: see [KI-59](#ki-59).
 - `inventory`: programs that run already and programs that load the copy are
-  counted (see the last point for the exception), but after a change during the
-  capture later signatures have no key.
-  A program with the old file has its calls and no keys. In one test, where the
-  program that used the file had ended before the change, none of 25 later
-  calls was shown (`changed identity`). Start again after the change to get the
-  keys of the changed copy.
-- `inventory --cgroup` when more programs run in the group than one pass reads
-  (32 by default) and the library is changed during the capture: the calls of
-  the programs that load the changed file later are not counted. The report says
-  `not attached` and is partial, and key tracking may not begin. What helps:
-  `--max-scan-pids` with a number above that of the programs in the group (at
-  most 128 is used), or a restart of the programs that have the old file.
+  counted, but after a change during the capture later signatures have no key.
+  A program with the old file has its calls and no keys. Start again after the
+  change to get the keys of the changed copy.
+- A copy that is written over while programs use it: under `inventory` calls
+  just before and after that can be missing, also those of programs with the
+  file before the copy. The report names them.
 
 `trace` was not run.
 
-Since: in the case with more than 32 programs 0.8.2 counted the calls of the
-changed copy, without naming the programs and without keys. Up to 32 programs
-0.8.3 counts more than 0.8.2 did. Planned for a later version.
+Since: 0.8.3 and earlier left out the calls of the changed copy in `profile`,
+and in `inventory` when the program with the old file had ended before the
+change, or when more than 32 programs ran in the group.
 
 <a id="ki-64"></a>
 ### KI-64: `profile` and `inventory` can give different numbers for the same work
@@ -1236,11 +1230,10 @@ new one are others, its later calls can be missing.
 
 New times or a new mode make such a copy too, with the same bytes and the same
 number as the old file. The program that loaded the library before is counted
-on. A program that loads the copy is counted when p11scope also knows the old
-file by another container. Else it is not: two files under one number cannot
-both be followed, and the one that was known first can stay until the capture
-ends, also when its last program has ended. The report is partial then and says that calls through one of
-the two were not counted. A new capture counts the programs that have the copy.
+on. A program that loads the copy is counted from the moment in which p11scope has
+hooked the copy too; for that it first reads the programs with the old file
+again. The report is partial then and names this. Two files are followed under
+one number, the library and its copy: a third one is refused with a reason.
 
 The file is not hooked again on kernels before 6.6, and with `--module-only`,
 which reads no process a second time. A file named with `--prearm-module` or a manifest

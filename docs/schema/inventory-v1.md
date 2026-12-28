@@ -370,7 +370,7 @@ and never proves an app identity. See the app identity rows of
   refused once earlier modules hold the budget. Refusals by the run's
   attach set — the run-lifetime endpoint or module-record budget, an
   object that could not be resolved or retained, and a module whose
-  object changed identity since its endpoints were taken — are also
+  library file was written over since its endpoints were taken — are also
   recorded in `gaps[]` (`inventory attach set refused module`, or
   `inventory attach target changed identity`), once per module and
   refusal kind (bounded: past the bound one `inventory attach set

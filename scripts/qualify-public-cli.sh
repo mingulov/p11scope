@@ -40,7 +40,7 @@ RECORDS=$HERE/qualify_records.py
 [ -f "$HERE/runner_inputs.py" ] && [ -r "$HERE/runner_inputs.py" ] || { echo "qualify-public-cli.sh: required input missing: $HERE/runner_inputs.py" >&2; exit 64; }
 python3 -I "$HERE/runner_inputs.py" check "$HERE/.." scripts/qualify-public-cli.sh run || exit 64
 if [ "${1:-}" = "--list-cells" ] && [ $# = 1 ]; then
-  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay one-file-stays one-file-ended counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
   exit 0
 fi
 CONTROL=0
@@ -63,8 +63,8 @@ fi
 # shellcheck disable=SC2086
 for _cell in ${P11SCOPE_PUBLIC_CLI_CELLS:-}; do
   case $_cell in
-    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-prearm-overlay|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
-    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-prearm-overlay counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
+    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-prearm-overlay|one-file-stays|one-file-ended|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
+    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-prearm-overlay one-file-stays one-file-ended counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
   esac
 done
 unset _cell
@@ -639,21 +639,26 @@ counter_cell() {
   fi
   counter_refused "$cell" "$@"
 }
+# provider_on_overlay TOP: a container's view of the provider, at
+# TOP/merged/provider.so. It is unmounted at the next call or at the end.
+provider_on_overlay() {
+  local top=$1
+  if [ -n "$OVERLAY" ]; then umount -R -l -- "$OVERLAY" || return 1; OVERLAY=''; fi
+  mkdir -p -- "$top" && mount -t tmpfs -o mode=755 tmpfs "$top" && OVERLAY=$top \
+    && mkdir "$top/lower" "$top/upper" "$top/work" "$top/merged" \
+    && cp -- "$MODULE" "$top/lower/provider.so" && chmod 755 "$top/lower/provider.so" \
+    && mount -t overlay -o "lowerdir=$top/lower,upperdir=$top/upper,workdir=$top/work" overlay "$top/merged"
+}
 # A provider named with --prearm-module on an overlay. Before 6.8 the maps
 # of a program there show another device and inode than the opened file, and
 # the counter modes showed no call at all.
 counter_prearm_overlay_cell() {
   local cell=counter-prearm-overlay out detail pp rc=124 iters=43
-  local top=$OUT/counter-prearm-overlay.d
   out=$(product_output "$cell.json")
-  local module=$top/merged/provider.so
+  local module=$OUT/$cell.d/merged/provider.so
   local -a args=(run --mode metrics --counter-mode counts --prearm-module "$module" -o "$out" -- "$GATED" "$module" "$iters" 0 -)
   if [ "$COUNTER_SUPPORTED" != 1 ]; then counter_refused "$cell" "${args[@]}"; return; fi
-  mkdir -p -- "$top" && mount -t tmpfs -o mode=755 tmpfs "$top" && OVERLAY=$top \
-    && mkdir "$top/lower" "$top/upper" "$top/work" "$top/merged" \
-    && cp -- "$MODULE" "$top/lower/provider.so" && chmod 755 "$top/lower/provider.so" \
-    && mount -t overlay -o "lowerdir=$top/lower,upperdir=$top/upper,workdir=$top/work" overlay "$top/merged" \
-    || { result "$cell" 0 'overlay setup failed' failed; return 1; }
+  provider_on_overlay "$OUT/$cell.d" || { result "$cell" 0 'overlay setup failed' failed; return 1; }
   SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" "${args[@]}" > "$cell.stdout" 2> "$cell.stderr" & pp=$!; register "$pp" || true
   if finish "$pp" "$EXIT_TICKS"; then rc=$LAST_EXIT; fi
   [ "$rc" = 0 ] || { result "$cell" 0 "run failed rc=$rc" failed; return 1; }
@@ -671,6 +676,59 @@ print(calls)
 sys.exit(any(count != int(sys.argv[2]) for count in calls.values()))
 PY
   ) || { result "$cell" 0 "want $iters of each, got ${detail:-nothing}" failed; return 1; }
+  result "$cell" 1 "$detail"
+}
+# one_file_cell SCENE: a container touches its library while p11scope watches,
+# and a program loads the copy that this makes. The program that loaded the
+# library before still runs (stays) or has ended (ended). `profile` and
+# `inventory` watch the same scene, and both must have the calls of each.
+one_file_cell() {
+  local cell=one-file-$1 kind old='' new='' rc detail exits=''
+  local CG=/sys/fs/cgroup/p11scope-qual-one-file-$1-$$ module=$OUT/one-file-$1.d/merged/provider.so
+  local -A observers=()
+  rm -f -- "$cell".*.gate "$cell".*.wl "$cell.wl"
+  provider_on_overlay "$OUT/$cell.d" || { result "$cell" 0 'overlay setup failed' failed; return 1; }
+  mkdir "$CG" || { result "$cell" 0 "cgroup mkdir failed $CG" failed; return 1; }
+  CGROUPS+=("$CG")
+  # one_file_program NAME ITERS SLEEP_US: started in the group, waits at its gate.
+  one_file_program() {
+    ( echo "$BASHPID" > "$CG/cgroup.procs" && asuser "$GATED" "$module" "$2" "$3" "$OUT/$cell.$1.gate" ) > "$cell.$1.wl" 2>&1 & STARTED=$!
+    register "$STARTED" && waitfor "$cell.$1.wl" "^READY pid=$STARTED$" "$STARTED" "$READY_TICKS"
+  }
+  one_file_scene() {
+    one_file_program old 20 200000 || return 1; old=$STARTED
+    for kind in profile inventory; do
+      "$P" "$kind" --cgroup "$CG" --duration 50 -o "$(product_output "$cell.$kind.json")" > "$cell.$kind.stdout" 2> "$cell.$kind.stderr" & observers[$kind]=$!
+      register "${observers[$kind]}" || true
+    done
+    for kind in profile inventory; do
+      observer_gate "$kind" "$cell.$kind.stderr" "${observers[$kind]}" || return 1
+    done
+    sleep 5; touch "$OUT/$cell.old.gate"
+    if [ "$1" = ended ]; then
+      waitfor "$cell.old.wl" '^LEDGER ' "$old" "$LEDGER_TICKS" 1 || return 1
+      terminate "$old"; sleep 3
+    fi
+    touch "$module" && one_file_program new 30 1000 || return 1; new=$STARTED
+    sleep 8; touch "$OUT/$cell.new.gate"
+    waitfor "$cell.new.wl" '^LEDGER ' "$new" "$LEDGER_TICKS" 1 || return 1
+    grep -q '^LEDGER ' "$cell.old.wl" || return 1
+    for kind in profile inventory; do
+      if finish "${observers[$kind]}" "$EXIT_TICKS"; then exits+="$LAST_EXIT "; else exits+='124 '; fi
+    done
+  }
+  one_file_scene "$1"; rc=$?
+  local pid
+  for pid in "${observers[@]}" $new $old; do
+    if [ -n "${CHILDREN[$pid]:-}" ]; then terminate "$pid"; fi
+  done
+  rmdir "$CG" 2>/dev/null || true
+  [ "$rc" = 0 ] && [ "$exits" = '0 0 ' ] || { result "$cell" 0 "scene failed rc=$rc observers=${exits:-none}" failed; return 1; }
+  for kind in profile inventory; do
+    publish_output "$cell.$kind.json" || { result "$cell" 0 'output copy failed' failed; return 1; }
+  done
+  detail=$(python3 -I "$ORACLE" one-file "$1" "$cell.profile.json" "$cell.inventory.json" "$cell.old.wl" "$cell.new.wl" 2>&1) \
+    || { result "$cell" 0 "$detail" failed; return 1; }
   result "$cell" 1 "$detail"
 }
 # P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr
@@ -1220,6 +1278,8 @@ if [ -n "${P11SCOPE_PUBLIC_CLI_CELLS:-}" ]; then
       mt-system-trace) gated mt-system-trace system "$MTF" trace --system --module "$MODULE" --duration 25 -o "$OUT/mt-system-trace.txt" ;;
       metrics-shortlived-scope) metrics_shortlived_scope_cell ;;
       counter-prearm-overlay) counter_prearm_overlay_cell ;;
+      one-file-stays) one_file_cell stays ;;
+      one-file-ended) one_file_cell ended ;;
       inventory-mt-pid) MT_MIXED_HOLD=1 gated inventory-mt-pid pid "$MTM" inventory --pid @PID@ --capture native --duration 120 --event-log "$OUT/inventory-mt-pid.eventlog.jsonl" -o "$OUT/inventory-mt-pid.json" ;;
       inventory-mt-system) MT_MIXED_HOLD=1 gated inventory-mt-system system "$MTF" inventory --system --module "$MODULE" --capture native --duration 120 --event-log "$OUT/inventory-mt-system.eventlog.jsonl" -o "$OUT/inventory-mt-system.json" ;;
       inventory-provider-info-pid) gated inventory-provider-info-pid pid "$PINFO" inventory --pid @PID@ --capture native --provider-info --duration 120 --event-log "$OUT/inventory-provider-info-pid.eventlog.jsonl" -o "$OUT/inventory-provider-info-pid.json" ;;
@@ -1346,6 +1406,8 @@ counter_cell counter-counts-pid pid "$GATED" profile --mode metrics --counter-mo
 counter_cell counter-timestamps-pid pid "$GATED" profile --mode metrics --counter-mode timestamps --pid @PID@ --duration 12 -o "$OUT/counter-timestamps-pid.json"
 counter_cell counter-latency-pid pid "$GATED" profile --mode metrics --counter-mode latency --pid @PID@ --duration 12 -o "$OUT/counter-latency-pid.json"
 counter_prearm_overlay_cell
+one_file_cell stays
+one_file_cell ended
 counter_cell counter-counts-system system "$GATED" profile --mode metrics --counter-mode counts --system --module "$MODULE" --duration 25 -o "$OUT/counter-counts-system.json"
 counter_cell counter-timestamps-system system "$GATED" profile --mode metrics --counter-mode timestamps --system --module "$MODULE" --duration 25 -o "$OUT/counter-timestamps-system.json"
 counter_cell counter-latency-system system "$GATED" profile --mode metrics --counter-mode latency --system --module "$MODULE" --duration 25 -o "$OUT/counter-latency-system.json"
@@ -1411,5 +1473,5 @@ startup_cell() {
   result "$cell" 1 "$detail"
 }
 startup_cell
-summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay one-file-stays one-file-ended counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
 exit $?

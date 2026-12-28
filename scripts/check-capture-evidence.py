@@ -1586,7 +1586,7 @@ UNREAD_FILE_REASON = (
 SECOND_COPY_REASON = (
     "a program loaded a changed copy of a provider file while another program "
     "still used the file from before; both have one number, and calls through "
-    "one of them were not counted"
+    "one of them are missing until it was hooked as well"
 )
 REWRITTEN_FILE_PAUSE_REASON = (
     "a provider file was rewritten again and again; its new bytes were read "

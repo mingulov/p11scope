@@ -8,6 +8,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Changed
+
+- All commands now decide in one place whether a library file is one that is
+  hooked already. When the kernel cannot tell, `profile`, `trace` and `run` keep
+  the hooks they have and name the other file. Before, both files lost theirs.
+
 ### Fixed
 
 - A library whose only functions to get a table are those of NSS
@@ -39,6 +45,16 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory` no longer keeps a row about a program and a library file that the
   program never had, and the row that a proof about a file in a container is
   missing goes once the proof is there.
+- `profile` and `trace` also count programs that load a library after a
+  container changed it (`chmod`, `touch` or a write), while others still use the
+  file from before. Before, their calls were left out until the capture ended.
+- `inventory` counts the calls of a changed library also when the program that
+  used the old file had ended before the change. Before, none was shown
+  ("changed identity").
+- A program whose library was only renamed or touched keeps its hooks in
+  `profile`, `trace` and `run`. Before, its later calls could be missing.
+- When a great many programs start at once, a program that p11scope only wanted
+  to look at again no longer loses its hooks for it.
 
 ## [0.8.3] - 2026-12-29
 

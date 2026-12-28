@@ -5313,5 +5313,31 @@ class CensusTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
 
 
+class OneFileJudge(unittest.TestCase):
+    """A library that a container touched: both commands have every call."""
+
+    @staticmethod
+    def judge(scene, *, profile=50, old=120, new=186):
+        def ledger(pid, calls):
+            rows = [{"name": name, "attempts": calls} for name in NAMES]
+            return "LEDGER " + json.dumps({"pid": pid, "complete": True, "functions": rows})
+        report = {"functions": [{"names": [name], "calls": calls}
+                                for name in NAMES for calls in (20, profile - 20)]}
+        inventory = {
+            "callers": [{"id": "c0", "pid": 7}, {"id": "c1", "pid": 8}],
+            "edges": [{"caller": "c0", "entries": {"count": old}},
+                      {"caller": "c1", "entries": {"count": new}}]}
+        return _ORACLE_MOD["one_file_judge"](
+            scene, report, inventory, ledger(7, 20), ledger(8, 30))
+
+    def test_every_call_is_needed_in_both_reports(self):
+        self.assertIn("50 C_Digest", self.judge("stays"))
+        # inventory lets a program go that has ended.
+        self.judge("ended", old=0)
+        for missing in ({"profile": 40}, {"old": 119}, {"new": 0}, {"new": 187}):
+            with self.assertRaises(_ORACLE_MOD["EvidenceError"], msg=missing):
+                self.judge("stays", **missing)
+
+
 if __name__ == "__main__":
     unittest.main()

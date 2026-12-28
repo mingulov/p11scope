@@ -50,6 +50,8 @@ NEED = frozenset({
     "profile-cgroup", "metrics-cgroup", "trace-cgroup", "inventory-cgroup",
     "counter-counts-pid", "counter-timestamps-pid", "counter-latency-pid",
     "counter-prearm-overlay",
+    "one-file-stays",
+    "one-file-ended",
     "counter-counts-system", "counter-timestamps-system",
     "counter-latency-system", "select-endpoint-pid", "select-endpoint-system",
     "profile-pid-ia32", "run-ia32", "startup-to-capturing",

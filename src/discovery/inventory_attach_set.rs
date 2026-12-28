@@ -12,6 +12,9 @@
 //! budget. It is the existing discovery path (catalog scan plus plan
 //! lowering) retained, not a second discovery engine.
 //!
+//! Whether a file is one that is retained already, and what follows, is the
+//! answer of `p11scope_providers::choose`, as in every other command.
+//!
 //! Invariants:
 //!
 //! - Endpoint IDs are dense, append-only and never reused or renumbered: a

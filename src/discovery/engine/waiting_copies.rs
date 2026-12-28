@@ -33,7 +33,12 @@ impl WaitingCopies {
         }
     }
 
-    fn note(&mut self, key: ObjectKey, views: impl Iterator<Item = ProcessViewId>, now: u64) {
+    pub(in crate::discovery::engine) fn note(
+        &mut self,
+        key: ObjectKey,
+        views: impl Iterator<Item = ProcessViewId>,
+        now: u64,
+    ) {
         let copy = self.copies.entry(key).or_default();
         copy.views.extend(views);
         if copy.due.is_none() {

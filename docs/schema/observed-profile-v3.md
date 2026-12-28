@@ -2120,7 +2120,7 @@ is `{name: "counting coverage", reason}` with `reason` one of:
   read a second time in this mode.
 - `a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes`: only its times or its
   mode are known to have changed.
-- `a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them were not counted`: a container
+- `a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them are missing until it was hooked as well`: a container
   changed the times or the mode of its library, which copies the file. The calls of the programs that had it before are counted on.
 - `a provider file was rewritten again and again; its new bytes were read
   only after a pause of up to 60 seconds, and calls in the pause were not

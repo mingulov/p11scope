@@ -4,7 +4,7 @@
 
 /// A container changed the times or the mode of its library, and a program loaded
 /// that copy while another one still uses the file from before.
-pub const SECOND_COPY_REASON: &str = "a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them were not counted";
+pub const SECOND_COPY_REASON: &str = "a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them are missing until it was hooked as well";
 
 /// What is held stays in every case but [`Self::Forged`], where nobody can say
 /// any more which file a program has.

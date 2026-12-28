@@ -1900,7 +1900,46 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                                      "per-caller attribution is not established")
 
 
+def one_file_judge(scene, profile, inventory, old, new):
+    """A container touched its library while both commands watched. Returns what
+    they counted; every call of the loops must be in both reports."""
+    ledgers = {}
+    for name, text in (("old", old), ("new", new)):
+        rows = [parse(line[7:]) for line in text.splitlines() if line.startswith("LEDGER ")]
+        require(len(rows) == 1 and rows[0].get("complete") is True, name + ": no complete ledger")
+        ledgers[name] = rows[0]
+    want = {name: sum(row["functions"][at]["attempts"] for row in ledgers.values())
+            for at, name in enumerate(NAMES)}
+    got = dict.fromkeys(NAMES, 0)
+    for row in profile["functions"]:
+        for name in set(row["names"]) & set(NAMES):
+            got[name] += row["calls"]
+    require(got == want, f"profile: want {want}, got {got}")
+    pids = {row["id"]: row["pid"] for row in inventory["callers"]}
+    seen = {}
+    for edge in inventory["edges"]:
+        pid = pids[edge["caller"]]
+        seen[pid] = seen.get(pid, 0) + ((edge.get("entries") or {}).get("count") or 0)
+    # inventory lets a program go that has ended.
+    for name in ("old", "new") if scene == "stays" else ("new",):
+        loop = sum(row["attempts"] for row in ledgers[name]["functions"])
+        count = seen.get(ledgers[name]["pid"], 0)
+        # A program that starts while it is watched sets its session up as well.
+        extra = 0 if name == "old" else 6
+        require(loop <= count <= loop + extra, f"inventory, {name}: want {loop}, got {count}")
+    return f"{want['C_Digest']} C_Digest calls in profile; inventory {sorted(seen.values())}"
+
+
 def main(argv=None):
+    if argv is None and sys.argv[1:2] == ["one-file"]:
+        scene, profile, inventory, old, new = sys.argv[2:]
+        try:
+            print(one_file_judge(scene, parse(read(Path(profile))), parse(read(Path(inventory))),
+                                 read(Path(old)), read(Path(new))))
+        except (EvidenceError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
+            print(f"{type(error).__name__}: {error}")
+            return 1
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("report", "ledger", "receipt", "cell"):
         parser.add_argument("--" + option, required=True)

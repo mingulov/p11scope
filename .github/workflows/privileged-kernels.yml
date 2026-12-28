@@ -176,6 +176,7 @@ jobs:
               --require counter-counts-pid --require counter-timestamps-pid \
               --require counter-latency-pid \
               --require counter-prearm-overlay \
+              --require one-file-stays --require one-file-ended \
               --intermittent-failure counter-counts-system=task/v072-c16 \
               --intermittent-failure counter-timestamps-system=task/v072-c16 \
               --intermittent-failure counter-latency-system=task/v072-c16 \
@@ -340,6 +341,7 @@ jobs:
             --require counter-counts-pid --require counter-timestamps-pid \
             --require counter-latency-pid \
             --require counter-prearm-overlay \
+            --require one-file-stays --require one-file-ended \
             --intermittent-failure counter-counts-system=task/v072-c16 \
             --intermittent-failure counter-timestamps-system=task/v072-c16 \
             --intermittent-failure counter-latency-system=task/v072-c16 \
@@ -369,7 +371,7 @@ jobs:
                   "fifo-refused", "inventory-event-stdout",
                   "profile-cgroup", "metrics-cgroup", "trace-cgroup", "inventory-cgroup",
                   "counter-counts-pid", "counter-timestamps-pid", "counter-latency-pid",
-                  "counter-prearm-overlay",
+                  "counter-prearm-overlay", "one-file-stays", "one-file-ended",
                   "counter-counts-system", "counter-timestamps-system", "counter-latency-system",
                   "select-endpoint-pid", "select-endpoint-system",
                   "profile-pid-ia32", "run-ia32", "startup-to-capturing"}

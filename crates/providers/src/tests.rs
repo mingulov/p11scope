@@ -80,8 +80,10 @@ struct Seen {
     bytes: &'static str,
     below: bool,
     overlay: bool,
-    /// The kernel answers questions about it.
+    /// Whether its number means anything.
     told: bool,
+    /// Whether the kernel answers questions about it.
+    asked: bool,
 }
 
 impl SeenFile for Seen {
@@ -114,7 +116,7 @@ impl SeenFile for Seen {
         }
     }
     fn kernel_tells_apart(&self, other: &Self) -> bool {
-        self.sameness(other) == Sameness::Different
+        self.asked && other.asked && self.sameness(other) == Sameness::Different
     }
 }
 
@@ -127,6 +129,7 @@ fn two_files_have_one_relation() {
         below: false,
         overlay: true,
         told: true,
+        asked: true,
     };
     let copy = Seen { file: 2, ..FILE };
     let other_bytes = Seen {
@@ -158,6 +161,24 @@ fn two_files_have_one_relation() {
             Relation::Untold,
         ),
         ("not told", untold(FILE), copy, Relation::Untold),
+        (
+            "below, other bytes, not told",
+            untold(Seen {
+                file: 2,
+                ..other_bytes
+            }),
+            below(FILE),
+            Relation::Apart,
+        ),
+        (
+            "only the numbers differ",
+            Seen {
+                asked: false,
+                ..FILE
+            },
+            copy,
+            Relation::Untold,
+        ),
         (
             "not told, other bytes",
             untold(FILE),

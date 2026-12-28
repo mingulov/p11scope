@@ -539,7 +539,7 @@ fn reexec_diagnostic_actual_trace_branches_preserve_results() {
             event.image.task_cookie = if mode == 1 { 0 } else { 37 };
             let pid = u64::from(std::process::id());
             event.pid_tgid = (pid << 32) | pid;
-            let domain = tracker.producer_domain();
+            let domain = 901;
             let mut remaining = Some(if mode == 2 { 0 } else { 2 });
             let mut writer = Writer {
                 error: match mode {

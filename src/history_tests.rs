@@ -3,7 +3,6 @@
 //! Private acceptance tests: actual reducers/drains, only task membership injected.
 use super::*;
 use crate::events::{EventDrain, ScriptedRecords};
-use crate::history::{Membership, TaskMembership};
 use p11scope_ebpf_common::{Event, ImageIdentity, capture, event_type};
 include!("history_tests/part_001.rs");
 #[path = "history_tests_first_call.rs"]

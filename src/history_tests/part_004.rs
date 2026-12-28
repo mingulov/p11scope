@@ -1,7 +1,7 @@
 
 #[test]
 fn domain_boundary_malformed_affiliation_has_no_reducer_effects() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let mut records = vec![vec![0; 320]];
     for affiliation in [2, u64::MAX] {
         let mut event = ev(100, 90, 0, 0);
@@ -35,7 +35,7 @@ fn domain_boundary_state_refuses_foreign_history_and_fork_custody() {
 #[test]
 fn domain_boundary_valid_affiliations_preserve_history_without_root_retirement() {
     for tag in [0, 1] {
-        let (mut s, mut t, _) = setup(16);
+        let (mut s, mut t) = setup(16);
         let mut parent = ev(100, 90, 0, 0);
         parent.root_affiliation = tag;
         feed(&mut s, &mut t, [parent]);
@@ -57,7 +57,7 @@ fn domain_boundary_valid_affiliations_preserve_history_without_root_retirement()
 
 #[test]
 fn domain_boundary_malformed_trace_never_counts_or_emits_or_reduces() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let records = [2, u64::MAX].map(|tag| {
         let mut event = ev(100, 90, 0, 0);
         event.root_affiliation = tag;
@@ -757,7 +757,7 @@ fn e20_f75_same_domain_collision_refuses_join_and_completion_without_wrong_bindi
         complete
     };
 
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let a = key(90, 0);
     let b = semantics::ProcessKey::history(1, 20, 0, 200);
     let mut open_a8 = ev(100, 90, 0, 0);
@@ -855,7 +855,7 @@ fn e20_f75_same_domain_collision_refuses_join_and_completion_without_wrong_bindi
 #[test]
 fn e20_valid_cross_process_transfer_still_completes_with_own_mechanism() {
     let target = crate::kinds::function_id("C_SignInit").unwrap();
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     let mut init = ev(100, 90, 0, 1);
     init.rv = pkcs11_types::CkRv::PENDING.0;

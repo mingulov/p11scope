@@ -601,7 +601,7 @@ fn live_profile_ready_loop_drains_two_quanta_of_backlog() {
     use crate::events::{EventDrain, LIVE_POLL_QUANTUM, ScriptedRecords};
     let plan = crate::plan::AttachPlan::from_slots(vec![]);
     let mut state = semantics::State::new(&plan);
-    let mut tracker = process::Tracker::new();
+    let mut tracker = process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16);
     let events = (0..2 * LIVE_POLL_QUANTUM).map(|_| call_event());
     let mut drain = EventDrain::over_test_domain(ScriptedRecords::events(events, usize::MAX), 1);
     let budget = ReadyBudget::for_test(usize::MAX, Duration::from_secs(60));

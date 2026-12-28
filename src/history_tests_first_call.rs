@@ -9,7 +9,7 @@ use super::{capture, ev, feed, key, setup, vector};
 
 #[test]
 fn history_first_call_exec_zero_finalize_reinitialize_and_empty_watermark() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0)]);
     assert_eq!(vector(&s), (1, 0, 0, 1, 1, 0));
     let mut init = ev(100, 90, 0, 1);

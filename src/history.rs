@@ -4,28 +4,6 @@
 use crate::semantics::ProcessKey;
 use p11scope_ebpf_common::ImageIdentity;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-#[cfg(test)]
-use std::{os::fd::OwnedFd, sync::Arc};
-
-/// Tests still hand a membership adapter to the tracker, which never asks it.
-#[cfg(test)]
-#[expect(dead_code, reason = "the tracker only holds the adapter")]
-#[derive(Clone, Copy)]
-pub(crate) enum Membership {
-    Live { domain: u64, cookie: u64 },
-    Exited,
-    Unavailable,
-}
-
-/// The adapter retains authenticated original pidfds. Candidate selection is
-/// an external task-membership decision, not authority granted by a PID/event.
-/// `sample` must operate on this SAME descriptor; it supplies no exec counter.
-#[cfg(test)]
-#[expect(dead_code, reason = "the tracker only holds the adapter")]
-pub(crate) trait TaskMembership {
-    fn candidate(&mut self, pid: u32) -> Option<Arc<OwnedFd>>;
-    fn sample(&mut self, original: &OwnedFd) -> Membership;
-}
 struct Task {
     key: ProcessKey,
     closed: bool,
@@ -200,28 +178,6 @@ pub(crate) struct Registry {
     post_leader_windows: BTreeMap<u32, u64>,
 }
 impl Registry {
-    // Legacy-ladder support only (SYSPLAN residual F-44): the production
-    // tracker always carries a live registry from `for_producer`.
-    #[cfg(test)]
-    pub(crate) fn disabled() -> Self {
-        Self {
-            domain: None,
-            limit: 0,
-            tasks: BTreeMap::new(),
-            root_completed: false,
-            pid_index: BTreeSet::new(),
-            pending_exits: VecDeque::new(),
-            late_reap: BTreeSet::new(),
-            exit_tie_skipped: 0,
-            exit_retire_unmatched: 0,
-            exit_retire_reopened: 0,
-            exit_retire_late: 0,
-            exit_call_tallies: VecDeque::new(),
-            unadmitted_call_pids: BTreeSet::new(),
-            unadmitted_call_overflow: false,
-            post_leader_windows: BTreeMap::new(),
-        }
-    }
     pub(crate) fn new(domain: crate::events::EventsDomain, limit: usize) -> Self {
         Self {
             domain: Some(domain),

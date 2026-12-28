@@ -4,50 +4,8 @@
 
 use super::*;
 use crate::events::{EventDrain, ScriptedRecords};
-use crate::history::{Membership, TaskMembership};
 use p11scope_ebpf_common::{Event, ImageIdentity, capture, event_type};
-use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    os::fd::{AsRawFd, OwnedFd, RawFd},
-    rc::Rc,
-};
 
-#[derive(Default)]
-struct MembershipScript {
-    candidates: BTreeMap<u32, Arc<OwnedFd>>,
-    samples: BTreeMap<RawFd, Membership>,
-    queries: usize,
-}
-#[derive(Clone, Default)]
-struct Adapter(Rc<RefCell<MembershipScript>>);
-impl TaskMembership for Adapter {
-    fn candidate(&mut self, pid: u32) -> Option<Arc<OwnedFd>> {
-        self.0.borrow_mut().queries += 1;
-        self.0.borrow().candidates.get(&pid).cloned()
-    }
-    fn sample(&mut self, original: &OwnedFd) -> Membership {
-        self.0.borrow_mut().queries += 1;
-        self.0
-            .borrow()
-            .samples
-            .get(&original.as_raw_fd())
-            .copied()
-            .unwrap_or(Membership::Unavailable)
-    }
-}
-impl Adapter {
-    fn bind(&self, pid: u32, cookie: u64) -> Arc<OwnedFd> {
-        let fd: OwnedFd = File::open("/dev/null").unwrap().into();
-        let fd = Arc::new(fd);
-        self.0.borrow_mut().candidates.insert(pid, fd.clone());
-        self.set(&fd, Membership::Live { domain: 1, cookie });
-        fd
-    }
-    fn set(&self, fd: &OwnedFd, sample: Membership) {
-        self.0.borrow_mut().samples.insert(fd.as_raw_fd(), sample);
-    }
-}
 fn plan(authorized: bool) -> crate::plan::AttachPlan {
     crate::plan::AttachPlan::from_slots(
         ["C_OpenSession", "C_Sign", "C_GetInfo"]
@@ -93,25 +51,25 @@ struct Consumer {
     state: semantics::State,
     tracker: process::Tracker,
     tracer: trace::Tracer,
-    adapter: Adapter,
     trace: bool,
     output: Vec<u8>,
 }
 impl Consumer {
     fn new(trace: bool, authorized: bool) -> Self {
-        let adapter = Adapter::default();
         let plan = plan(authorized);
         Self {
             state: semantics::State::new(&plan),
-            tracker: process::Tracker::with_membership(1, 16, 16, Box::new(adapter.clone())),
+            tracker: process::Tracker::for_producer(
+                crate::events::EventsDomain::test_standin(1),
+                16,
+            ),
             tracer: trace::Tracer::new(&plan),
-            adapter,
             trace,
             output: Vec::new(),
         }
     }
     fn feed(&mut self, records: impl IntoIterator<Item = Event>) {
-        self.feed_domain(self.tracker.producer_domain(), records);
+        self.feed_domain(1, records);
     }
     fn feed_domain(&mut self, domain: u64, records: impl IntoIterator<Item = Event>) {
         let mut drain =
@@ -169,13 +127,10 @@ impl Consumer {
 fn replacement_first_open_retains_unfenced_predecessor_in_both_drains() {
     for trace in [false, true] {
         let mut c = Consumer::new(trace, true);
-        let old = c.adapter.bind(100, 90);
         let mut pending = event(100, 90, 1);
         pending.rv = pkcs11_types::CkRv::PENDING.0;
         c.feed([event(100, 90, 0), pending]);
         assert_eq!(c.vector(), (1, 0, 0, 1, 1, 1));
-        let replacement = c.adapter.bind(100, 4);
-        c.adapter.set(&old, Membership::Exited);
         // Actual capture drains before polling exits. No preceding poll here.
         c.feed([event(100, 4, 0)]);
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 1));
@@ -189,7 +144,6 @@ fn replacement_first_open_retains_unfenced_predecessor_in_both_drains() {
         c.feed([event(100, 90, 0)]);
         assert_eq!(c.vector(), (2, 0, 1, 1, 2, 0));
         assert_eq!(c.state.semantic_evidence().semantic_history_drops, 1);
-        c.adapter.set(&replacement, Membership::Exited);
         assert_eq!(c.vector(), (2, 0, 1, 1, 2, 0));
         apply_confirmed_retirement(
             &mut c.tracker,
@@ -209,33 +163,15 @@ fn replacement_first_open_retains_unfenced_predecessor_in_both_drains() {
 }
 
 #[test]
-fn producer_admission_ignores_optional_control_samples_without_retiring() {
+fn producer_admission_keeps_every_history_without_retiring() {
     for trace in [false, true] {
-        for old_sample in [
-            Membership::Live {
-                domain: 1,
-                cookie: 90,
-            },
-            Membership::Unavailable,
-            Membership::Live {
-                domain: 2,
-                cookie: 90,
-            },
-        ] {
-            let mut c = Consumer::new(trace, true);
-            let old = c.adapter.bind(100, 90);
-            c.adapter.bind(200, 20);
-            c.feed([event(100, 90, 0), event(200, 20, 0)]);
-            c.adapter.bind(100, 4);
-            c.adapter.set(&old, old_sample);
-            c.feed([event(100, 4, 0), event(100, 4, 2)]);
-            assert_eq!(c.vector(), (3, 0, 0, 3, 3, 0));
-            assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
-            // Exit alone changes no semantic eligibility; all histories survive.
-            c.adapter.set(&old, Membership::Exited);
-            c.feed([event(100, 4, 2)]);
-            assert_eq!(c.vector(), (3, 0, 0, 3, 3, 0));
-        }
+        let mut c = Consumer::new(trace, true);
+        c.feed([event(100, 90, 0), event(200, 20, 0)]);
+        c.feed([event(100, 4, 0), event(100, 4, 2)]);
+        assert_eq!(c.vector(), (3, 0, 0, 3, 3, 0));
+        assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
+        c.feed([event(100, 4, 2)]);
+        assert_eq!(c.vector(), (3, 0, 0, 3, 3, 0));
     }
 }
 
@@ -243,11 +179,7 @@ fn producer_admission_ignores_optional_control_samples_without_retiring() {
 fn replacement_first_birth_fork_keeps_independent_unfenced_old_child() {
     for trace in [false, true] {
         let mut c = Consumer::new(trace, true);
-        c.adapter.bind(100, 90);
-        let old_child = c.adapter.bind(200, 80);
         c.feed([event(100, 90, 0), event(200, 80, 0)]);
-        c.adapter.bind(200, 4);
-        c.adapter.set(&old_child, Membership::Exited);
         let mut birth = event(100, 90, 0);
         birth.event_type = event_type::FORK;
         birth.session = 200;
@@ -271,9 +203,7 @@ fn authentic_unbound_and_closed_trace_withholds_unverified_provider_semantics() 
     for closed in [false, true] {
         let mut c = Consumer::new(true, false);
         if closed {
-            let fd = c.adapter.bind(100, 90);
             c.feed([event(100, 90, 2)]);
-            c.adapter.set(&fd, Membership::Exited);
             apply_confirmed_retirement(
                 &mut c.tracker,
                 &mut c.state,
@@ -302,35 +232,22 @@ fn authentic_unbound_and_closed_trace_withholds_unverified_provider_semantics() 
 }
 
 #[test]
-fn correction2_unseeded_first_call_after_reap_or_unavailable_is_admitted() {
+fn correction2_unseeded_first_call_is_admitted() {
     for trace in [false, true] {
-        for outcome in [Membership::Exited, Membership::Unavailable] {
-            let mut c = Consumer::new(trace, true);
-            let fd = c.adapter.bind(100, 90);
-            c.adapter.set(&fd, outcome);
-            c.feed([event(100, 90, 0)]);
-            assert_eq!(c.vector(), (1, 0, 0, 1, 1, 0));
-            assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
-            assert_eq!(
-                c.adapter.0.borrow().queries,
-                0,
-                "events grant no live/control binding"
-            );
-            if trace {
-                assert_eq!(c.tracer.raw_calls(), 1);
-            }
+        let mut c = Consumer::new(trace, true);
+        c.feed([event(100, 90, 0)]);
+        assert_eq!(c.vector(), (1, 0, 0, 1, 1, 0));
+        assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
+        if trace {
+            assert_eq!(c.tracer.raw_calls(), 1);
         }
     }
 }
 
 #[test]
-fn correction2_first_fork_after_both_reaped_preserves_inheritance_once() {
+fn correction2_first_fork_of_unseen_parent_and_child_preserves_inheritance_once() {
     for trace in [false, true] {
         let mut c = Consumer::new(trace, true);
-        let parent = c.adapter.bind(100, 90);
-        let child = c.adapter.bind(200, 4);
-        c.adapter.set(&parent, Membership::Exited);
-        c.adapter.set(&child, Membership::Exited);
         c.feed([event(100, 90, 0)]);
         let mut birth = event(100, 90, 0);
         birth.event_type = event_type::FORK;
@@ -344,7 +261,6 @@ fn correction2_first_fork_after_both_reaped_preserves_inheritance_once() {
         c.feed([event(200, 4, 2), birth]);
         assert_eq!(c.vector(), (1, 1, 0, 2, 2, 0));
         assert_eq!(c.state.semantic_evidence().semantic_history_drops, 1);
-        assert_eq!(c.adapter.0.borrow().queries, 0);
     }
 }
 
@@ -372,16 +288,12 @@ fn correction2_first_fork_establishes_empty_parent_without_inventing_sessions() 
 fn correction2_same_pid_live_original_does_not_activate_or_close_other_cookie() {
     for trace in [false, true] {
         let mut c = Consumer::new(trace, true);
-        let original = c.adapter.bind(100, 90);
         c.feed([event(100, 90, 0)]);
-        c.adapter.bind(100, 4);
         c.feed([event(100, 4, 0)]);
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 0));
-        c.adapter.set(&original, Membership::Exited);
         c.feed([event(100, 90, 2)]);
         assert_eq!(c.vector(), (2, 0, 0, 2, 2, 0));
         assert_eq!(c.state.semantic_evidence().semantic_history_drops, 0);
-        assert_eq!(c.adapter.0.borrow().queries, 0);
     }
 }
 
@@ -505,11 +417,9 @@ fn correction2_production_admission_split_marks_unadmitted_per_cgroup() {
 fn correction2_exit_without_fence_preserves_tail_and_pending_until_explicit_retirement() {
     for trace in [false, true] {
         let mut c = Consumer::new(trace, true);
-        let fd = c.adapter.bind(100, 90);
         let mut pending = event(100, 90, 1);
         pending.rv = pkcs11_types::CkRv::PENDING.0;
         c.feed([event(100, 90, 0), pending]);
-        c.adapter.set(&fd, Membership::Exited);
         let mut tail = event(100, 90, 0);
         tail.session = 8;
         c.feed([tail]);
@@ -521,7 +431,6 @@ fn correction2_exit_without_fence_preserves_tail_and_pending_until_explicit_reti
         apply_confirmed_retirement(&mut c.tracker, &mut c.state, key);
         apply_confirmed_retirement(&mut c.tracker, &mut c.state, key);
         assert_eq!(c.vector(), (2, 0, 2, 0, 2, 0));
-        assert_eq!(c.adapter.0.borrow().queries, 0);
     }
 }
 

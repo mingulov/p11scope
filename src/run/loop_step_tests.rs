@@ -174,7 +174,10 @@ impl Consumed {
     fn new() -> Self {
         Self {
             state: semantics::State::new(&one_slot_plan()),
-            tracker: process::Tracker::default(),
+            tracker: process::Tracker::for_producer(
+                crate::events::EventsDomain::test_standin(1),
+                16,
+            ),
             malformed: 0,
             scheduling: SchedulingAccumulator::default(),
         }

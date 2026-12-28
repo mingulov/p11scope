@@ -1,34 +1,4 @@
 
-type MembershipBindings = BTreeMap<u32, (Arc<OwnedFd>, Membership)>;
-
-#[derive(Clone)]
-pub(super) struct Adapter(Rc<RefCell<MembershipBindings>>);
-impl TaskMembership for Adapter {
-    fn candidate(&mut self, pid: u32) -> Option<Arc<OwnedFd>> {
-        self.0.borrow().get(&pid).map(|(fd, _)| fd.clone())
-    }
-    fn sample(&mut self, original: &OwnedFd) -> Membership {
-        self.0
-            .borrow()
-            .values()
-            .find(|(fd, _)| fd.as_raw_fd() == original.as_raw_fd())
-            .map_or(Membership::Unavailable, |(_, m)| *m)
-    }
-}
-impl Adapter {
-    pub(super) fn new() -> Self {
-        Self(Rc::new(RefCell::new(BTreeMap::new())))
-    }
-    pub(super) fn bind(&self, pid: u32, cookie: u64) {
-        let fd: OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
-        self.0
-            .borrow_mut()
-            .insert(pid, (Arc::new(fd), Membership::Live { domain: 1, cookie }));
-    }
-    fn sample(&self, pid: u32, sample: Membership) {
-        self.0.borrow_mut().get_mut(&pid).unwrap().1 = sample;
-    }
-}
 fn plan() -> crate::plan::AttachPlan {
     crate::plan::AttachPlan::from_slots(
         [
@@ -79,12 +49,10 @@ fn ev(pid: u32, cookie: u64, exec_id: u64, slot: u32) -> Event {
         ..Event::default()
     }
 }
-fn setup(limit: usize) -> (semantics::State, process::Tracker, Adapter) {
-    let adapter = Adapter::new();
-    adapter.bind(100, 90);
-    adapter.bind(200, 20);
-    let tracker = process::Tracker::with_membership(1, limit, limit, Box::new(adapter.clone()));
-    (semantics::State::new(&plan()), tracker, adapter)
+fn setup(limit: usize) -> (semantics::State, process::Tracker) {
+    let domain = crate::events::EventsDomain::test_standin(1);
+    let tracker = process::Tracker::for_producer(domain, limit);
+    (semantics::State::new(&plan()), tracker)
 }
 fn feed(
     state: &mut semantics::State,
@@ -121,7 +89,7 @@ fn key(cookie: u64, exec_id: u64) -> semantics::ProcessKey {
 
 #[test]
 fn history_birth_fork_once_before_child_call_and_exact_death() {
-    let (mut s, mut t, a) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0)]);
     let mut birth = ev(100, 90, 0, 0);
     birth.event_type = event_type::FORK;
@@ -141,11 +109,9 @@ fn history_birth_fork_once_before_child_call_and_exact_death() {
     feed(&mut s, &mut t, [ev(200, 20, 0, 2), birth]);
     assert_eq!(vector(&s), (1, 1, 0, 2, 2, 0));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 2);
-    a.sample(100, Membership::Exited);
     apply_confirmed_retirement(&mut t, &mut s, key(90, 0));
     assert_eq!(vector(&s), (1, 1, 1, 1, 2, 0));
     assert_eq!(s.sessions().closed, 1);
-    a.sample(200, Membership::Exited);
     apply_confirmed_retirement(
         &mut t,
         &mut s,
@@ -206,7 +172,7 @@ fn history_registry_exec_bump_clears_forked_latch() {
 
 #[test]
 fn history_same_cookie_exec_closes_before_open_and_late_old_never_reduces() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0)]);
     let mut pending = ev(100, 90, 0, 2);
     pending.rv = pkcs11_types::CkRv::PENDING.0;
@@ -236,7 +202,7 @@ fn exit_tap_retires_by_kernel_time_and_spares_reuse_successor() {
     // pid's successor admitted after the exit; a `first_ts_ns ==
     // hook_ts_ns` tie retires nothing and counts the skip. Fails
     // while exit matching is unwired: nothing is due.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut first = ev(100, 90, 0, 0);
     first.ts_ns = 100;
     let mut init = ev(100, 90, 0, 1);
@@ -331,7 +297,7 @@ fn tie_exit_drops_immediately_with_single_count() {
     // with its own named outcome (one tie count, no requeue, never
     // unmatched). Fails while ties retry: pending stays 1 and the tie
     // recounts, then miscounts as unmatched.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut tied = ev(101, 92, 0, 0);
     tied.ts_ns = 200;
     feed(&mut s, &mut t, [tied]);
@@ -373,7 +339,7 @@ fn retire_waits_for_drain_past_tap_position() {
     // position-passing drains, then drops with a counted gap. Fails
     // while the drains consume no exits: nothing ever retires.
     use crate::discovery::engine::Engine;
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut first = ev(100, 90, 0, 0);
     first.ts_ns = 100;
     let mut drain = EventDrain::over_test_domain(
@@ -537,7 +503,7 @@ fn retired_cookie_reopens_and_clears_exit_timestamp() {
     // reaped by the re-armed synthetic exit (admission is data-always,
     // retention is not). Fails while admission ignores the exit
     // timestamp: nothing reopens or counts late.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut first = ev(100, 90, 0, 0);
     first.ts_ns = 100;
     feed(&mut s, &mut t, [first]);
@@ -604,7 +570,7 @@ fn trace_drain_retires_exits_like_profile() {
     // the exit timestamp set, `closed` never set. Fails while the trace
     // drain consumes no exits: nothing ever retires.
     use crate::discovery::engine::Engine;
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut first = ev(100, 90, 0, 0);
     first.ts_ns = 100;
     let mut drain = EventDrain::over_test_domain(ScriptedRecords::events([first], usize::MAX), 1);
@@ -736,7 +702,7 @@ fn exit_retire_budget_carries_unexamined_exits_to_the_next_drain() {
     // Budget twin: one retire call examines at most `budget` exits in
     // tap order; due-but-unexamined exits carry over to the next drain
     // instead of dropping.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     for (pid, cookie) in [(100u32, 90u64), (101, 91), (102, 92)] {
         let mut first = ev(pid, cookie, 0, 0);
         first.ts_ns = 100;

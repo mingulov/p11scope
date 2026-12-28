@@ -193,7 +193,7 @@ fn cgroup_creator_events_are_hints_and_never_count_descendant_gaps() {
     };
     let plan = crate::plan::build_from_reconciled_modules(&[]);
     let mut state = semantics::State::new(&plan);
-    let mut tracker = process::Tracker::new();
+    let mut tracker = process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16);
     for event_type in [
         p11scope_ebpf_common::event_type::FORK,
         p11scope_ebpf_common::event_type::FORK_INTO_CGROUP,
@@ -203,7 +203,7 @@ fn cgroup_creator_events_are_hints_and_never_count_descendant_gaps() {
         event.pid_tgid = u64::from(std::process::id()) << 32;
         event.session = u64::from(std::process::id());
         assert!(observe_fork(
-            tracker.producer_domain(),
+            1,
             &mut tracker,
             &mut state,
             &scope,
@@ -235,7 +235,7 @@ fn system_scope_admits_fork_children_without_a_destination_check() {
     let mut state = semantics::State::new(&plan);
     let mut tracker =
         process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16);
-    let domain = tracker.producer_domain();
+    let domain = 1;
     let parent_image = p11scope_ebpf_common::ImageIdentity {
         task_cookie: 90,
         exec_id: 0,

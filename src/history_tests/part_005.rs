@@ -31,7 +31,7 @@ fn e20_fu1_history_remint_on_live_tombstone_refuses_without_binding() {
         complete
     };
 
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     feed(
         &mut s,
@@ -88,7 +88,7 @@ fn e20_fu2_history_close_on_live_tombstone_preserves_refusal() {
     };
 
     // --- C_CloseSession by each owner. ---
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     feed(
         &mut s,
@@ -116,7 +116,7 @@ fn e20_fu2_history_close_on_live_tombstone_preserves_refusal() {
     assert_eq!(s.pending_at_end(), 1);
 
     // --- C_CloseAllSessions by each owner (fresh collision). ---
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     feed(
         &mut s,
@@ -153,7 +153,7 @@ fn e20_fu2_history_close_on_live_tombstone_preserves_refusal() {
 #[test]
 fn e20_exec_reuse_cannot_adopt_pre_exec_async() {
     let target = crate::kinds::function_id("C_SignInit").unwrap();
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let old = key(90, 0);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0)]);
     let mut init = ev(100, 90, 0, 1);
@@ -228,7 +228,7 @@ fn e20_exec_reuse_cannot_adopt_pre_exec_async() {
 #[test]
 fn e20_persisted_async_value_reuse_after_finalize() {
     let target = crate::kinds::function_id("C_SignInit").unwrap();
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let a = key(90, 0);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0)]);
     let mut init = ev(100, 90, 0, 1);
@@ -314,7 +314,7 @@ fn e20_persisted_async_value_reuse_after_finalize() {
 #[test]
 fn e20_transfer_without_receiver_open_refuses_without_adoption() {
     let target = crate::kinds::function_id("C_SignInit").unwrap();
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let a = key(90, 0);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     let mut init = ev(100, 90, 0, 1);
@@ -396,7 +396,7 @@ fn producer_history_limit_is_the_ticket_budget() {
 fn probe_fork_admitted_reuse_successor_is_spared() {
     // Real reducer seam: FORK records carry ts_ns 0 from BPF
     // (p11_link_emit_fork builds `..Event::default()`).
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut popen = ev(50, 80, 0, 0);
     popen.ts_ns = 10;
     let mut ocall = ev(100, 90, 0, 0);
@@ -438,7 +438,7 @@ fn probe_fork_admitted_reuse_successor_is_spared() {
 
 #[test]
 fn probe_exec_bump_via_fork_spares_post_exec_generation() {
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut pre = ev(100, 90, 0, 0);
     pre.ts_ns = 100;
     feed(&mut s, &mut t, [pre]);
@@ -481,7 +481,7 @@ fn probe_exec_bump_via_fork_spares_post_exec_generation() {
 
 #[test]
 fn probe_leader_exit_with_live_threads_session_continuity() {
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open7 = ev(100, 90, 0, 0);
     open7.ts_ns = 100;
     feed(&mut s, &mut t, [open7]);
@@ -526,7 +526,7 @@ fn probe_leader_exit_with_live_threads_session_continuity() {
 
 #[test]
 fn probe_fork_exec_child_exit_frees_every_r10_entry() {
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut popen = ev(50, 80, 0, 0);
     popen.ts_ns = 10;
     feed(&mut s, &mut t, [popen]);
@@ -568,7 +568,7 @@ fn probe_fork_exec_child_exit_frees_every_r10_entry() {
 
 #[test]
 fn probe_exit_retire_keeps_pending_at_end() {
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open = ev(100, 90, 0, 0);
     open.ts_ns = 100;
     let mut pending = ev(100, 90, 0, 2);
@@ -623,7 +623,7 @@ fn rv2_trace(
 fn rv2_trace_path_keeps_pseudonym_continuity() {
     // I-3 on the trace output path: the emitted line reduces through
     // Tracer::on_event_process_with_executable, not reduce_profile_event.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut tracer = trace::Tracer::new(&plan());
     let mut out = Vec::new();
     let mut open7 = ev(100, 90, 0, 0);
@@ -660,7 +660,7 @@ fn rv2_trace_path_keeps_pseudonym_continuity() {
 fn rv2_exec_bump_session_numbering_matches_pre_b1() {
     // Pre-B1: an exec bump frees the old generation's counter, so the new
     // image's first session is #1. Detects the fix2 reseed-on-bump change.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open7 = ev(100, 90, 0, 0);
     open7.ts_ns = 100;
     feed(&mut s, &mut t, [open7]);
@@ -683,7 +683,7 @@ fn exit_retired_session_keeps_its_label_for_late_calls() {
     // late call on a retired session still prints `sess#N`; the
     // operation itself is orphaned (bindings retired with the exit),
     // and a late close still matches silently, consuming the label.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut tracer = trace::Tracer::new(&plan());
     let mut out = Vec::new();
     let mut open7 = ev(100, 90, 0, 0);
@@ -724,7 +724,7 @@ fn exec_bump_keeps_no_tombstones() {
     // M3: bump-retired sessions leave no tombstones — the old key
     // carries the superseded exec id and could never match — while
     // exit-retired sessions do (their label survives for late calls).
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open7 = ev(100, 90, 0, 0);
     open7.ts_ns = 100;
     feed(&mut s, &mut t, [open7]);
@@ -758,7 +758,7 @@ fn late_event_rows_are_reaped_by_a_synthetic_exit() {
     // session counts stay balanced. Fails while late rows leak: the
     // reopened session stays open with its R10 entry and counter.
     use crate::discovery::engine::Engine;
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open7 = ev(100, 90, 0, 0);
     open7.ts_ns = 100;
     let mut drain = EventDrain::over_test_domain(
@@ -810,7 +810,7 @@ fn synthetic_exit_waits_for_drain_past_its_stamp() {
     // drive: admission plus matching only, with positions chosen by
     // hand. Fails while late admits arm nothing: the first retire
     // leaves no pending work and the rows are never reaped.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open7 = ev(100, 90, 0, 0);
     open7.ts_ns = 100;
     feed(&mut s, &mut t, [open7]);

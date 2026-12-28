@@ -9,7 +9,7 @@ fn retired_sessions_count_as_closed_declared_diff() {
     // twin below declares the same for bumps: the old image's
     // unresolved rows stay named in `pending_at_end` (the honest value;
     // pre-B1 they vanished) while only the balance fields move.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut first = ev(100, 90, 0, 0);
     first.ts_ns = 100;
     // The retired process also leaves an unresolved async call behind in
@@ -152,7 +152,7 @@ fn retired_sessions_count_as_closed_declared_diff() {
     // never appears in the diff, and the new image restarts at #1. The
     // bump event itself is one more observed call opening one more
     // session, so those two counters move as well.
-    let (mut s2, mut t2, _) = setup(64);
+    let (mut s2, mut t2) = setup(64);
     let mut first = ev(100, 90, 0, 0);
     first.ts_ns = 100;
     let mut staying = ev(100, 90, 0, 2);
@@ -256,7 +256,7 @@ fn churned_processes_free_all_dead_owned_rows_on_exit() {
     // pending call — then all exit. The A0 dead-owned lens proves the
     // effect: before the exits drain, every R12 row reads dead-owned;
     // after, no process owns rows and every dead count returns to zero.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut events = Vec::new();
     for i in 0..8u32 {
         let pid = 1000 + i;
@@ -341,7 +341,7 @@ fn churned_fork_exec_processes_free_all_dead_owned_rows_on_exit() {
     // the eight unfinished async calls stay named in `pending_at_end`.
     // Fails while exec bumps retire through the single path: the
     // superseded generations' R10 entries stay dead-owned.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut popen = ev(50, 80, 0, 0);
     popen.ts_ns = 10;
     feed(&mut s, &mut t, [popen]);
@@ -430,29 +430,13 @@ fn churned_fork_exec_processes_free_all_dead_owned_rows_on_exit() {
 
 #[test]
 fn history_cookie_fd_and_pid_changes_never_order_independent_producer_histories() {
-    let (mut s, mut t, a) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0)]);
-    a.sample(100, Membership::Unavailable);
     feed(&mut s, &mut t, [ev(100, 91, 0, 0)]);
     assert_eq!(vector(&s), (2, 0, 0, 2, 2, 0));
-    a.sample(
-        100,
-        Membership::Live {
-            domain: 2,
-            cookie: 90,
-        },
-    );
     feed(&mut s, &mut t, [ev(100, 90, 0, 7)]);
-    a.sample(
-        100,
-        Membership::Live {
-            domain: 1,
-            cookie: 4,
-        },
-    );
     feed(&mut s, &mut t, [ev(100, 4, 9, 0)]);
     assert_eq!(vector(&s), (3, 0, 0, 3, 3, 0));
-    a.bind(100, 900);
     feed(&mut s, &mut t, [ev(100, 900, 0, 0)]);
     assert_eq!(vector(&s), (4, 0, 0, 4, 4, 0));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 0);
@@ -491,7 +475,7 @@ fn history_nonactivating_state_and_tuple_domains_do_not_alias() {
 
 #[test]
 fn history_old_init_and_detached_state_cannot_enrich_successor_or_late_fork() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let mut init = ev(100, 90, 0, 1);
     init.capture = capture::MECHANISM_VALUE;
     init.mechanism = 1;
@@ -540,7 +524,7 @@ fn history_old_init_and_detached_state_cannot_enrich_successor_or_late_fork() {
 /// part in admission.
 #[test]
 fn ar13_delayed_init_and_fork_admit_only_to_the_authenticated_generation() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let mut init = ev(100, 90, 0, 1);
     init.capture = capture::MECHANISM_VALUE;
     init.mechanism = 1;
@@ -609,7 +593,7 @@ fn ar13_delayed_init_and_fork_admit_only_to_the_authenticated_generation() {
     // admitted identically at zero, at the maximum, and older than the
     // parent's own CALL.
     for ts_ns in [0, u64::MAX, 1] {
-        let (mut s, mut t, _) = setup(16);
+        let (mut s, mut t) = setup(16);
         let mut opened = ev(100, 90, 0, 0);
         opened.ts_ns = 1_000;
         let mut birth = old_fork;
@@ -642,7 +626,7 @@ fn ar13_stale_generation_call_mark_cannot_suppress_successor_first_fork() {
         exec_id: 1,
     };
     for (mark, inherited) in [(None, 1), (Some(child(0)), 1), (Some(child(1)), 0)] {
-        let (mut s, mut t, _) = setup(16);
+        let (mut s, mut t) = setup(16);
         feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 7)]);
         // Task 20 execs: generation 1 is admitted with no CALL of its own.
         assert_eq!(
@@ -659,8 +643,7 @@ fn ar13_stale_generation_call_mark_cannot_suppress_successor_first_fork() {
 
 #[test]
 fn history_authentic_reaped_first_trace_has_semantics_without_raw_identity_output() {
-    let (mut s, mut t, a) = setup(16);
-    a.sample(100, Membership::Exited);
+    let (mut s, mut t) = setup(16);
     let mut event = ev(100, 90, 0, 0);
     event.capture |= capture::MECHANISM_VALUE;
     event.mechanism = 1;
@@ -694,7 +677,7 @@ fn history_authentic_reaped_first_trace_has_semantics_without_raw_identity_outpu
 
 #[test]
 fn history_terminal_tail_precedes_confirmation_and_late_closed_record_is_loss() {
-    let (mut s, mut t, a) = setup(16);
+    let (mut s, mut t) = setup(16);
     let mut pending = ev(200, 20, 0, 2);
     pending.rv = pkcs11_types::CkRv::PENDING.0;
     feed(
@@ -711,7 +694,6 @@ fn history_terminal_tail_precedes_confirmation_and_late_closed_record_is_loss() 
     );
     drain_profile_events(&mut drain, &mut s, &mut t, &scope(), Some(1)).unwrap();
     assert_eq!(drain.source().remaining(), 1);
-    a.sample(100, Membership::Exited);
     drain_profile_events(&mut drain, &mut s, &mut t, &scope(), None).unwrap();
     assert_eq!(vector(&s), (3, 0, 1, 2, 2, 1));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 0);
@@ -726,7 +708,7 @@ fn history_terminal_tail_precedes_confirmation_and_late_closed_record_is_loss() 
 #[test]
 fn history_trace_max_events_and_output_failure_still_reduce_finite_tail() {
     for fail in [false, true] {
-        let (mut s, mut t, _) = setup(16);
+        let (mut s, mut t) = setup(16);
         let mut tracer = trace::Tracer::new(&plan());
         let mut drain = EventDrain::over_test_domain(
             ScriptedRecords::events([ev(100, 90, 0, 0), ev(100, 90, 1, 0), ev(100, 90, 0, 0)], 3),
@@ -815,7 +797,7 @@ fn history_detached_join_cannot_cross_loaded_object_domains() {
 
 #[test]
 fn history_finite_membership_refuses_new_tasks_but_never_forgets_empty_known_task() {
-    let (mut s, mut t, a) = setup(1);
+    let (mut s, mut t) = setup(1);
     feed(
         &mut s,
         &mut t,
@@ -823,15 +805,7 @@ fn history_finite_membership_refuses_new_tasks_but_never_forgets_empty_known_tas
     );
     assert_eq!(vector(&s), (1, 0, 0, 1, 1, 0));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 1);
-    a.sample(100, Membership::Exited);
     apply_confirmed_retirement(&mut t, &mut s, key(90, 0));
-    a.sample(
-        100,
-        Membership::Live {
-            domain: 1,
-            cookie: 90,
-        },
-    );
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     assert_eq!(vector(&s), (1, 0, 1, 0, 1, 0));
     assert_eq!(s.semantic_evidence().semantic_history_drops, 3);
@@ -839,7 +813,7 @@ fn history_finite_membership_refuses_new_tasks_but_never_forgets_empty_known_tas
 
 #[test]
 fn history_detached_join_changes_exact_custody_before_retirement() {
-    let (mut s, mut t, a) = setup(16);
+    let (mut s, mut t) = setup(16);
     feed(&mut s, &mut t, [ev(100, 90, 0, 0), ev(200, 20, 0, 0)]);
     let mut pending = ev(100, 90, 0, 2);
     pending.rv = pkcs11_types::CkRv::PENDING.0;
@@ -852,10 +826,8 @@ fn history_detached_join_changes_exact_custody_before_retirement() {
     join.async_value = 123;
     feed(&mut s, &mut t, [pending, get, join]);
     assert_eq!(s.pending_at_end(), 1);
-    a.sample(100, Membership::Exited);
     apply_confirmed_retirement(&mut t, &mut s, key(90, 0));
     assert_eq!(s.pending_at_end(), 1);
-    a.sample(200, Membership::Exited);
     apply_confirmed_retirement(
         &mut t,
         &mut s,
@@ -867,7 +839,7 @@ fn history_detached_join_changes_exact_custody_before_retirement() {
 
 #[test]
 fn domain_boundary_unbound_drain_has_no_history_authority() {
-    let (mut s, mut t, _) = setup(16);
+    let (mut s, mut t) = setup(16);
     let mut drain = EventDrain::over(ScriptedRecords::events([ev(100, 90, 0, 0)], 1));
     drain_profile_events(&mut drain, &mut s, &mut t, &scope(), None).unwrap();
     assert_eq!(s.sessions().opened, 0);

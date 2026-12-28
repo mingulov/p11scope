@@ -152,7 +152,7 @@ fn a_live_profile_poll_returns_at_its_quantum_with_the_backlog_still_queued() {
     use crate::events::{EventDrain, LIVE_POLL_QUANTUM, ScriptedRecords};
     let plan = crate::plan::AttachPlan::from_slots(vec![]);
     let mut state = semantics::State::new(&plan);
-    let mut tracker = process::Tracker::new();
+    let mut tracker = process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16);
     let events = (0..=LIVE_POLL_QUANTUM).map(|_| call_event());
     let mut drain =
         EventDrain::over_test_domain(ScriptedRecords::events(events, LIVE_POLL_QUANTUM), 1);
@@ -204,10 +204,8 @@ fn cgroup_process_creation_inherits_once_and_tags_into_cgroup_no_inherit() {
         module_ids: vec![crate::plan::ModuleId(0)],
     }]);
     let mut state = semantics::State::new(&plan);
-    let adapter = super::history_tests::Adapter::new();
-    adapter.bind(41, 41);
-    adapter.bind(42, 42);
-    let mut tracker = process::Tracker::with_membership(1, 16, 16, Box::new(adapter));
+    let mut tracker =
+        process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16);
     let parent_event = p11scope_ebpf_common::Event {
         image: p11scope_ebpf_common::ImageIdentity {
             task_cookie: 41,
@@ -217,7 +215,7 @@ fn cgroup_process_creation_inherits_once_and_tags_into_cgroup_no_inherit() {
         ..Default::default()
     };
     let parent_process = identify_tracked(
-        tracker.producer_domain(),
+        1,
         &mut tracker,
         &mut state,
         &parent_event,
@@ -275,7 +273,7 @@ fn trace_fixture() -> (semantics::State, process::Tracker, trace::Tracer) {
     let plan = crate::plan::AttachPlan::from_slots(vec![]);
     (
         semantics::State::new(&plan),
-        process::Tracker::new(),
+        process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 16),
         trace::Tracer::new(&plan),
     )
 }

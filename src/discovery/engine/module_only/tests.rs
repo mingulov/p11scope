@@ -442,19 +442,6 @@ fn module_only_backlog_defers_leader_exit_tap_to_frame_batch() {
     assert_eq!(taps(&mut engine), vec![(777, 70)], "frame batch taps it");
 }
 
-/// Membership stub for the chain twin below: CALL admission keys
-/// generations by the event image directly, so no candidate or
-/// sample is ever consulted on this path.
-struct NoMembership;
-impl crate::history::TaskMembership for NoMembership {
-    fn candidate(&mut self, _pid: u32) -> Option<std::sync::Arc<std::os::fd::OwnedFd>> {
-        None
-    }
-    fn sample(&mut self, _original: &std::os::fd::OwnedFd) -> crate::history::Membership {
-        crate::history::Membership::Unavailable
-    }
-}
-
 fn semantic_plan() -> crate::plan::AttachPlan {
     crate::plan::AttachPlan::from_slots(
         ["C_OpenSession", "C_SignInit"]
@@ -506,7 +493,8 @@ fn module_only_exit_tap_retires_generation_and_spares_pid_reuse() {
     use crate::semantics::{ProcessKey, State};
     let plan = semantic_plan();
     let mut state = State::new(&plan);
-    let mut tracker = crate::process::Tracker::with_membership(1, 64, 64, Box::new(NoMembership));
+    let mut tracker =
+        crate::process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 64);
     let feed = |state: &mut State,
                 tracker: &mut crate::process::Tracker,
                 ev: &p11scope_ebpf_common::Event| {
@@ -584,7 +572,8 @@ fn module_only_exit_tap_retires_count_only_reduced_history() {
         slot.semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
     }
     let mut state = State::new(&plan);
-    let mut tracker = crate::process::Tracker::with_membership(1, 64, 64, Box::new(NoMembership));
+    let mut tracker =
+        crate::process::Tracker::for_producer(crate::events::EventsDomain::test_standin(1), 64);
     let feed = |state: &mut State,
                 tracker: &mut crate::process::Tracker,
                 ev: &p11scope_ebpf_common::Event| {

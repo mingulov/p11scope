@@ -7,7 +7,7 @@ fn terminal_retire_loop_reaps_past_the_per_drain_budget() {
     // nothing pending. Fails while the terminal path retires once:
     // 476 processes stay "still open" with their rows.
     const N: u32 = 1500;
-    let (mut s, mut t, _) = setup(2048);
+    let (mut s, mut t) = setup(2048);
     let mut events = Vec::new();
     for i in 0..N {
         let mut open = ev(1000 + i, u64::from(100 + i), 0, 0);
@@ -46,7 +46,7 @@ fn rv3_terminal_loop_reaps_past_unmatched_front_block() {
     // silent. Fails while the loop quits after a pass that only touches
     // requeued unmatched exits: closed stays 0 with 1034 pending.
     const N: u32 = 10;
-    let (mut s, mut t, _) = setup(2048);
+    let (mut s, mut t) = setup(2048);
     let mut events = Vec::new();
     for i in 0..N {
         let mut open = ev(1000 + i, u64::from(100 + i), 0, 0);
@@ -96,7 +96,7 @@ fn rv3_synthetic_exit_spares_pid_reuse_successor() {
     // A late event and a successor's event in one drain: the synthetic
     // exit reaps only the dead task's late rows and spares the pid-reuse
     // successor's state and label.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut a = ev(100, 90, 0, 0);
     a.ts_ns = 100;
     feed(&mut s, &mut t, [a]);
@@ -141,7 +141,7 @@ fn rv3_synthetic_exit_spares_reopened_live_task() {
     // Leader exit with a live thread: a late event and a post-exit event
     // land in one drain. The post-exit event reopens the task, so the
     // synthetic exit must not reap its rows.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open7 = ev(100, 90, 0, 0);
     open7.ts_ns = 100;
     feed(&mut s, &mut t, [open7]);
@@ -189,7 +189,7 @@ fn trace_open_event_skips_retired_label() {
     // C_OpenSession trace line must show the fresh label (#2), never the
     // retired one (#1). Fails while the trace pre-lookup falls back to
     // the retired record: the line prints sess#1.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut tracer = trace::Tracer::new(&plan());
     let mut out = Vec::new();
     let mut open7 = ev(100, 90, 0, 0);
@@ -251,7 +251,7 @@ fn tap_exit(t: &mut process::Tracker, pid: u32, hook_ts_ns: u64, final_drain: bo
 /// an exit that owns no task and no tie is a final zero.
 #[test]
 fn exit_call_tallies_are_exact_or_unknown() {
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open = ev(100, 90, 0, 0);
     open.ts_ns = 100;
     let mut sign = ev(100, 90, 0, 2);
@@ -273,7 +273,7 @@ fn exit_call_tallies_are_exact_or_unknown() {
     );
 
     // A tie: the count cannot be exact.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut tied = ev(100, 90, 0, 0);
     tied.ts_ns = 200;
     feed(&mut s, &mut t, [tied]);
@@ -284,7 +284,7 @@ fn exit_call_tallies_are_exact_or_unknown() {
     );
 
     // An unadmitted CALL of the pid (no task cookie): unknown.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut admitted = ev(100, 90, 0, 0);
     admitted.ts_ns = 100;
     let mut unadmitted = ev(100, 0, 0, 2);
@@ -297,7 +297,7 @@ fn exit_call_tallies_are_exact_or_unknown() {
     );
 
     // No task and no tie: a final zero once the exit drops.
-    let (_, mut t, _) = setup(64);
+    let (_, mut t) = setup(64);
     tap_exit(&mut t, 200, 500, false);
     assert!(
         t.take_exit_call_tallies().is_empty(),
@@ -318,7 +318,7 @@ fn exit_call_tallies_are_exact_or_unknown() {
 #[test]
 fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
     // The first CALL lands after the zero tally: a late unknown follows.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     tap_exit(&mut t, 100, 200, true);
     assert_eq!(
         t.take_exit_call_tallies(),
@@ -344,7 +344,7 @@ fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
 
     // The first CALL lands before the unmatched exit drops: the tally
     // itself reads unknown.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     t.note_exit_taps(
         vec![crate::history::ExitTap {
             pid: 100,
@@ -362,7 +362,7 @@ fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
     );
 
     // An unadmitted first CALL (no task cookie) in the window: unknown.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     tap_exit(&mut t, 100, 200, true);
     t.take_exit_call_tallies();
     let mut unadmitted = ev(100, 0, 0, 2);
@@ -376,7 +376,7 @@ fn a_first_call_after_an_unmatched_leader_exit_makes_its_count_unknown() {
     // A matched exit proves its group by the leader cookie: a CALL of
     // another cookie on the pid afterwards is a reused pid's successor,
     // and the exit stays exact.
-    let (mut s, mut t, _) = setup(64);
+    let (mut s, mut t) = setup(64);
     let mut open = ev(100, 90, 0, 0);
     open.ts_ns = 100;
     feed(&mut s, &mut t, [open]);

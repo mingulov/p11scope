@@ -17,54 +17,21 @@ pub struct TrackingEvidence {
 
 pub struct Tracker {
     pub(super) history: crate::history::Registry,
-    // Optional control provenance; producer event admission never calls it.
-    #[cfg(test)]
-    pub(super) _control_adapter: Option<Box<dyn crate::history::TaskMembership>>,
     pub(super) evidence: TrackingEvidence,
 }
 
 impl Tracker {
-    /// A tracker without history, for tests that only need one to hand on.
-    #[cfg(test)]
-    pub fn new() -> Self {
-        Self {
-            history: crate::history::Registry::disabled(),
-            _control_adapter: None,
-            evidence: TrackingEvidence::default(),
-        }
-    }
-
     /// One private consumer context owns one retained EVENTS map. Its domain
     /// is supplied by that context; it grants historical semantics only.
     pub(crate) fn for_producer(domain: crate::events::EventsDomain, limit: usize) -> Self {
         // Every return/entry link pair burns fds against RLIMIT_NOFILE, and
-        // the capture path never ran through Tracker::new, so raise here:
+        // the capture path opens them itself, so raise here:
         // a 1024 soft limit dies near slot 256 otherwise.
         let _ = crate::fd_budget::raise_nofile_soft_to_hard();
         Self {
             history: crate::history::Registry::new(domain, limit),
-            #[cfg(test)]
-            _control_adapter: None,
             evidence: TrackingEvidence::default(),
         }
-    }
-    /// Existing proof harness constructor: optional control adapter is retained
-    /// separately, with no event-driven candidate lookup or liveness sampling.
-    #[cfg(test)]
-    pub(crate) fn with_membership(
-        domain: u64,
-        limit: usize,
-        _fd_limit: usize,
-        adapter: Box<dyn crate::history::TaskMembership>,
-    ) -> Self {
-        let mut tracker =
-            Self::for_producer(crate::events::EventsDomain::test_standin(domain), limit);
-        tracker._control_adapter = Some(adapter);
-        tracker
-    }
-    #[cfg(test)]
-    pub(crate) fn producer_domain(&self) -> u64 {
-        self.history.domain()
     }
     pub(crate) fn admit_history(
         &mut self,
@@ -174,12 +141,5 @@ impl Tracker {
     /// A0 lens (R9): admitted task cookies ever, via the registry.
     pub(crate) fn memory_tasks_row(&self) -> crate::memory_counters::CounterRow {
         self.history.memory_tasks_row()
-    }
-}
-
-#[cfg(test)]
-impl Default for Tracker {
-    fn default() -> Self {
-        Self::new()
     }
 }

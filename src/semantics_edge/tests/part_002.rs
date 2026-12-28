@@ -369,3 +369,52 @@
         assert!(effects.is_empty(), "detached drops are silent");
         assert_eq!(edge.detached.len(), 0, "the matching id drops");
     }
+
+    #[test]
+    fn oldest_waiting_call_that_makes_room_may_be_one_known_by_its_id() {
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_OpenSession", 1, CkRv::OK.0, 10));
+        let pending = |session, ts_ns| call("C_Sign", session, CkRv::PENDING.0, ts_ns);
+        edge.observe(&pending(1, 20));
+        let mut get_id = call("C_AsyncGetID", 1, CkRv::OK.0, 30);
+        get_id.target_function = crate::kinds::function_id("C_Sign").unwrap();
+        get_id.async_value = 42;
+        edge.observe(&get_id);
+        assert_eq!((edge.pending.len(), edge.detached.len()), (0, 1));
+        for session in 2..2 + MAX_EDGE_PENDING as u64 {
+            edge.observe(&pending(session, 40));
+        }
+        assert_eq!(
+            (edge.pending.len(), edge.detached.len()),
+            (MAX_EDGE_PENDING, 0)
+        );
+    }
+
+    #[test]
+    fn answered_waiting_call_is_not_asked_again_about_its_run() {
+        // It lasted so long that, counted back from its completion, it began
+        // before the session that joined it was opened.
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_OpenSession", 1, CkRv::OK.0, 20));
+        let mut pending = init("C_SignInit", 1, RSA_PSS, 1600);
+        pending.rv = CkRv::PENDING.0;
+        pending.duration_ns = 1500;
+        edge.observe(&pending);
+        let target = crate::kinds::function_id("C_SignInit").unwrap();
+        let mut get_id = call("C_AsyncGetID", 1, CkRv::OK.0, 1700);
+        get_id.target_function = target;
+        get_id.async_value = 42;
+        edge.observe(&get_id);
+        edge.observe(&call("C_OpenSession", 2, CkRv::OK.0, 1800));
+        let mut join = call("C_AsyncJoin", 2, CkRv::OK.0, 1900);
+        join.target_function = target;
+        join.async_value = 42;
+        edge.observe(&join);
+        let mut complete = call("C_AsyncComplete", 2, CkRv::OK.0, 2000);
+        complete.target_function = target;
+        edge.observe(&complete);
+        assert_eq!(
+            (edge.active.len(), edge.started(), edge.unknown()),
+            (1, 1, 0)
+        );
+    }

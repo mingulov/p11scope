@@ -752,8 +752,8 @@ fn native_semantic_resource_close_all_sessions_scratch_peak() {
         (peak.live_bytes, peak.live_blocks, peak.failed_requests),
         (0, 0, 0)
     );
-    assert!(peak.peak_bytes <= SEMANTIC_TRANSITION_SCRATCH);
-    assert!(peak.realloc_overlap_bytes <= SEMANTIC_TRANSITION_SCRATCH);
+    assert!(peak.peak_bytes <= resources::SCRATCH_PROVEN_BYTES);
+    assert!(peak.realloc_overlap_bytes <= resources::SCRATCH_PROVEN_BYTES);
     assert_eq!(edge.resource_usage(), S1Occupancy::default());
     assert_eq!(edge.unknown(), MAX_EDGE_ACTIVE_OPS as u64);
     assert_eq!(

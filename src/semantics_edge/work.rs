@@ -54,6 +54,7 @@ pub(super) enum EndOfAll {
 
 /// How a call goes on that a caller in steps has begun.
 #[allow(clippy::large_enum_variant)] // One at a time, and it moves only once.
+#[must_use = "a call that was begun in steps must be polled to its end"]
 pub(crate) enum CallStart {
     /// It is only to be observed, and that reads nothing.
     Nothing,
@@ -65,6 +66,7 @@ pub(crate) enum CallStart {
 }
 
 /// Started work that touches many records, with its place in them.
+#[must_use = "started work must be polled to its end"]
 pub(crate) struct WorkCursor(Work);
 
 enum Work {
@@ -238,6 +240,7 @@ impl EdgeSemantics {
     /// Begin a call for a caller that goes in steps: decide what it does and,
     /// when that touches many records, count it and start the work. `None`
     /// when `budget` cannot pay for the decision; nothing changed then.
+    #[must_use = "a call that was begun in steps must be polled to its end"]
     pub(crate) fn begin(
         &mut self,
         call: &SemanticCall,

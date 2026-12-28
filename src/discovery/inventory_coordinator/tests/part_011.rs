@@ -631,6 +631,11 @@ fn dup_high_marker(file: &std::fs::File, min_fd: libc::c_int) -> std::os::fd::Ow
 
 #[test]
 fn rust_spawn_scrubs_fds_above_lowered_limit() {
+    // The limit is of the whole process: other tests would fail to open files.
+    const TEST: &str = "discovery::engine::inventory_coordinator::tests::rust_spawn_scrubs_fds_above_lowered_limit";
+    if !crate::test_support::isolation::enter(TEST, "fd-limit-rust") {
+        return;
+    }
     // Lowered-limit twin for the Rust pre-exec scrub: a marker fd
     // opened BEFORE the soft limit drops survives the lowering,
     // and an rlimit-bounded sweep then misses it. The shell
@@ -648,8 +653,7 @@ fn rust_spawn_scrubs_fds_above_lowered_limit() {
     let target = std::fs::read_link(format!("/proc/self/fd/{}", high.as_raw_fd())).unwrap();
     let mut limit = crate::test_support::isolation::FdLimitGuard::lower_soft(lowered);
     // The child's table is fixed at spawn, so the suite's limit
-    // is restored inside the handshake: concurrent tests never
-    // observe the lowered ceiling.
+    // is restored inside the handshake.
     let child = OwnedStoppedChild::spawn_stopped(
         std::process::Command::new("/bin/sh")
             .args(["-c", "kill -STOP $$; exit 99"])
@@ -675,6 +679,11 @@ fn rust_spawn_scrubs_fds_above_lowered_limit() {
 
 #[test]
 fn catalog_driver_scrubs_fds_above_lowered_limit() {
+    // The limit is of the whole process: other tests would fail to open files.
+    const TEST: &str = "discovery::engine::inventory_coordinator::tests::catalog_driver_scrubs_fds_above_lowered_limit";
+    if !crate::test_support::isolation::enter(TEST, "fd-limit-driver") {
+        return;
+    }
     // Lowered-limit twin for the C startup scrub: the driver is
     // spawned WITHOUT the Rust hardening, so only its own live
     // table sweep stands between the high marker and the fixture.

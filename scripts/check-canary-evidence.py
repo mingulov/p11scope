@@ -1921,7 +1921,7 @@ def lane_extra_maps(lane):
     """Auxiliary maps a lane dumps beside its capture inventory.
 
     The owned lanes dump the five hook maps when their hooks start
-    (or none on a refused start); every other lane dumps the capture
+    (none with `--pause never`); every other lane dumps the capture
     inventory only. The caller passes this as the `extra` set, so a
     lane that never produces hook maps can never accept them.
     """

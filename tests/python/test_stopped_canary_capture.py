@@ -1123,15 +1123,8 @@ facts = {'child_still_running': True, 'handoff_child_pid': child.pid,
 member_stop_gap = {'name': 'run first-map stop',
                    'reason': 'the run first-map stop was unavailable; '
                              'descendants ran without first-map protection'}
-if watchdog is None and case not in ('silent_zero', 'verdict_missing'):
+if case in ('false_skip', 'zero_skip'):
     facts['skipped'] = [dict(member_stop_gap)]
-    facts['completeness'] = 'PARTIAL'
-if case == 'false_skip':
-    facts['skipped'] = [dict(member_stop_gap)]
-    facts['completeness'] = 'COMPLETE'
-if case == 'verdict_missing':
-    facts['skipped'] = [dict(member_stop_gap)]
-    facts['completeness'] = 'COMPLETE'
 if case == 'handoff_foreign':
     facts['handoff_child_pid'] = control['outside_pid']
 elif case == 'handoff_end':
@@ -1469,13 +1462,9 @@ def owned_case(pid, directory, case, program, provider):
                 error.issues
             workload_group = next(group for group in owner.groups if group.role == 'workload')
             assert workload_group.wait_owner == 'observer', 'handoff claimed the workload'
-        if case in ('silent_zero', 'false_skip', 'verdict_missing'):
-            want = {
-                'silent_zero': 'owned zero member-stop state without a reported hook-start refusal',
-                'false_skip': 'owned member-stop refusal row beside healthy hook state',
-                'verdict_missing': 'owned zero member-stop state without PARTIAL loss disclosure',
-            }[case]
-            assert error.issues[0] == want, error.issues
+        if case in ('false_skip', 'zero_skip'):
+            assert error.issues[0] == 'owned run --pause never reports a refused child stop', \
+                error.issues
             workload_group = next(group for group in owner.groups if group.role == 'workload')
             assert workload_group.wait_owner == 'observer', 'handoff claimed the workload'
         if case.startswith('missing_ready') or case == 'missing_capture':
@@ -2248,14 +2237,8 @@ class OwnedWatchdogMapCoherenceTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][:3], (1111, 2222, 3333))
 
-    def test_zero_zero_passes_coherence_subject_to_finish_disclosure(self):
-        """Coherence accepts zero/zero structurally; finish demands the gap row.
-
-        This pins only the mid-acquire structural half (child and map states
-        agree). Admitting the state additionally requires the product's typed
-        hook-start refusal plus PARTIAL in the final report, enforced by
-        finish_owned_observer: silent_zero, false_skip and verdict_missing.
-        """
+    def test_no_watchdog_and_no_maps_passes(self):
+        """`run --pause never` starts no child stop hooks: neither is there."""
         calls, error = self.run_check(None, [])
         self.assertIsNone(error)
         self.assertEqual(len(calls), 1)
@@ -3260,23 +3243,18 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
     def test_member_stop_gap_row_tracks_rust_render(self):
         """The disclosure correlation matches the product's exact gap literals.
 
-        finish_owned_observer admits the zero/zero state only beside the
-        typed hook-start refusal row and PARTIAL verdict. The literals are
-        parsed from src/render.rs so a one-sided rename fails here instead
-        of silently refusing (or admitting) live owned lanes.
+        finish_owned_observer refuses a report with this row. The literals
+        are parsed from src/render.rs so a one-sided rename fails here
+        instead of silently admitting such a report.
         """
         render = splitsources.read("src/render.rs")
         subject = re.findall(
             r'pub\(crate\) const MEMBER_STOP_SKIP_SUBJECT: &str = "([^"]+)";', render)
         reason = re.findall(
             r'pub\(crate\) const MEMBER_STOP_UNAVAILABLE_REASON: &str =\s+"([^"]+)"', render)
-        verdict = re.findall(
-            r'\{\s*"(COMPLETE)"\s*\}\s*else\s*\{\s*"([^"]+)"\s*\}', render)
-        assert len(subject) == 1 and len(reason) == 1 and len(verdict) == 1, (
-            subject, reason, verdict)
+        assert len(subject) == 1 and len(reason) == 1, (subject, reason)
         self.assertEqual(capture.MEMBER_STOP_SKIP_SUBJECT, subject[0])
         self.assertEqual(capture.MEMBER_STOP_UNAVAILABLE_REASON, reason[0])
-        self.assertEqual(capture.MEMBER_STOP_PARTIAL_VERDICT, verdict[0][1])
 
     def test_inventory_requires_the_exact_cgroup_filter_definition(self):
         """The checked-in ELF map list is the authority for CGROUP_FILTER too.
@@ -4304,7 +4282,7 @@ for case in ('ready_first', 'ready_first_515', 'ready_first_terminal_barrier', '
              'death_unknown', 'death_stopped', 'wrong_executable', 'extra_child', 'watchdog_death',
              'watchdog_death_late', 'maps_without_watchdog', 'watchdog_without_maps',
              'inventory_ms_changed', 'inventory_ms_planted_add', 'capture_first_ms_pids_churn',
-             'silent_zero', 'false_skip', 'verdict_missing',
+             'false_skip', 'zero_skip',
              'stale_generation',
              'foreign_ready', 'unavailable_children', 'root_missing', 'root_invalid', 'root_control',
              'cookie', 'cookie_history', 'owner', 'start', 'events', 'observer_bad_exit',

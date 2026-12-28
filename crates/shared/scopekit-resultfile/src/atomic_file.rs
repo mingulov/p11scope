@@ -194,31 +194,8 @@ impl<N: Names> AtomicFile<N> {
     /// so callers treat a saved fallback identically.
     pub fn fail_write_with_recovery(self, bytes: &[u8], write_error: String) -> CommitFailure {
         let base = recovered_base_dir::<N>();
-        match save_recovered_bytes::<N>(bytes, &self.final_path, &base) {
-            Ok(saved) => {
-                let euid = unsafe { libc::geteuid() } as u32;
-                let note = recovery_saved_note(euid, account_name(euid).as_deref());
-                CommitFailure {
-                    message: format!(
-                        "writing {} failed: {write_error}; capture saved to {} {note}",
-                        self.final_path.display(),
-                        saved.display()
-                    ),
-                    kind: CommitFailureKind::SavedToRecovery,
-                    saved: Some(saved),
-                }
-            }
-            Err(e2) => CommitFailure {
-                message: format!(
-                    "writing {} failed: {write_error}; saving to {} also failed: {}; capture lost",
-                    self.final_path.display(),
-                    e2.attempted().display(),
-                    e2.message(),
-                ),
-                kind: CommitFailureKind::RecoveryFailed,
-                saved: None,
-            },
-        }
+        let saved = save_recovered_bytes::<N>(bytes, &self.final_path, &base);
+        commit_failure_for_recovery_save(&self.final_path, write_error, saved)
     }
 
     /// Saves a finished streaming export (already in `staging`) to
@@ -327,33 +304,14 @@ impl<N: Names> AtomicFile<N> {
             }
             AttemptFailure::Failed(e1) => {
                 let base = recovered_base_dir::<N>();
-                match save_recovered_capture::<N>(&self.temp_file, &self.final_path, &base) {
-                    Ok(saved) => {
-                        let euid = unsafe { libc::geteuid() } as u32;
-                        let note = recovery_saved_note(euid, account_name(euid).as_deref());
-                        Err(CommitFailure {
-                            message: format!(
-                                "writing {} failed: {e1}; capture saved to {} {note}",
-                                self.final_path.display(),
-                                saved.display()
-                            ),
-                            kind: CommitFailureKind::SavedToRecovery,
-                            saved: Some(saved),
-                        })
-                    }
-                    Err(e2) => Err(CommitFailure {
-                        message: format!(
-                            "writing {} failed: {e1}; saving to {} also failed: {}; capture lost",
-                            self.final_path.display(),
-                            e2.attempted().display(),
-                            e2.message(),
-                        ),
-                        kind: CommitFailureKind::RecoveryFailed,
-                        saved: None,
-                    }),
-                }
+                let saved = save_recovered_capture::<N>(&self.temp_file, &self.final_path, &base);
                 // cleanup stays true: Drop unlinks the temp only while it
                 // is still this run's private file.
+                Err(commit_failure_for_recovery_save(
+                    &self.final_path,
+                    e1,
+                    saved,
+                ))
             }
         }
     }

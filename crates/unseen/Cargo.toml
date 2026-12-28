@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+[package]
+name = "p11scope-unseen"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-3.0-or-later"
+description = "The programs that ended or still run without p11scope having read them: one count and one text, no I/O"
+publish = false
+
+[lib]
+name = "p11scope_unseen"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

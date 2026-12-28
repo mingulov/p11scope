@@ -533,8 +533,8 @@ fn concise_inventory_points_short_lived_misses_to_run() {
         caller: None,
         module: None,
         pid: None,
-        subject: crate::discovery::engine::inventory_coordinator::UNSEEN_PROGRAMS_SUBJECT.into(),
-        reason: crate::discovery::unseen::Unseen::for_test(&[54, 55], &[], 0)
+        subject: p11scope_unseen::UNSEEN_PROGRAMS_SUBJECT.into(),
+        reason: p11scope_unseen::Unseen::new(&[54, 55], &[], 0)
             .text()
             .unwrap(),
         budget: None,

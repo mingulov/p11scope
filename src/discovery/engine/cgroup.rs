@@ -176,7 +176,7 @@ impl Engine {
     }
 
     /// The programs that ran without being read. Empty in PID scope.
-    pub(crate) fn unseen_programs(&self) -> crate::discovery::unseen::Unseen {
+    pub(crate) fn unseen_programs(&self) -> p11scope_unseen::Unseen {
         if self.admits_generations() {
             self.unseen.report().clone()
         } else {

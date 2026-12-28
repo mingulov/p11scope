@@ -36,7 +36,6 @@
 use crate::metrics::value_at_rank;
 use scopekit_procfs::stat::{parse_stat_cpu_ms, parse_statm_rss_kb};
 use scopekit_procfs::status::{parse_io_bytes, parse_status_hwm_kb};
-use std::collections::BTreeMap;
 
 /// Discovery/capture stages with per-stage timers. Order is fixed: it is the
 /// evidence order and the `StageMs` serialization order.
@@ -616,15 +615,6 @@ impl Default for PinSweepGate {
         Self::new()
     }
 }
-
-/// First-seen arrival marks for diff-discovered newcomers, keyed by pid.
-/// Bounded by [`MAX_NEWCOMER_MARKS`]; pruned to the enumerated scope every
-/// inventory tick (the same bound argument as the scheduler's cooling map).
-pub type NewcomerMarks = BTreeMap<u32, Option<u64>>;
-
-/// Hard cap on retained newcomer arrival marks. Past it, marks drop (counted
-/// in [`NewcomerStats::marks_dropped`]) and those admissions sample unknown.
-pub const MAX_NEWCOMER_MARKS: usize = 4096;
 
 #[cfg(test)]
 mod tests {

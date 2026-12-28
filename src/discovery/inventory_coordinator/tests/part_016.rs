@@ -355,10 +355,10 @@ fn mid_capture_exec_newcomers_never_enumerated_are_counted_not_silenced() {
     native.scene.coordinator.commit_batch(false).unwrap();
     let gaps = native.scene.coordinator.registry.gaps();
     let unseen: Vec<_> = (gaps.iter())
-        .filter(|gap| gap.subject == UNSEEN_PROGRAMS_SUBJECT)
+        .filter(|gap| gap.subject == p11scope_unseen::UNSEEN_PROGRAMS_SUBJECT)
         .map(|gap| gap.reason.as_str())
         .collect();
-    let both = crate::discovery::unseen::Unseen::for_test(&[9, 10], &[], 0);
+    let both = p11scope_unseen::Unseen::new(&[9, 10], &[], 0);
     assert_eq!(unseen, [both.text().unwrap()]);
 }
 

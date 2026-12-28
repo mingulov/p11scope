@@ -761,7 +761,7 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn unmatched_finish_exit_for_test(&self, pid: u32, at: u64) -> bool {
-        self.unseen.ends.contains(&(pid, at))
+        self.unseen.ends().contains(&(pid, at))
     }
 }
 

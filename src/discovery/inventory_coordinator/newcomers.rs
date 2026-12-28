@@ -3,14 +3,12 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 //! What an applied pass leaves for the next one, and which programs a pass
 //! has read. The programs that nobody read are in the book of the engine
-//! ([`crate::discovery::unseen`]), as for every other command.
+//! ([`p11scope_unseen`]), as for every other command.
 
 use super::*;
 use crate::discovery::scan_pass::MemberOutcome;
 use crate::inspect_system::MemberStatus;
-
-/// The row that names the programs nobody read.
-pub(crate) const UNSEEN_PROGRAMS_SUBJECT: &str = "programs not read, calls may be missing";
+use p11scope_unseen::{UNSEEN_PROGRAMS_SUBJECT, UnseenPrograms};
 
 /// At most this many programs are remembered as read. One past it is named as
 /// not read when it is still there at the end.
@@ -34,8 +32,6 @@ owned_state! {
         read: BTreeMap<u32, ReadProgram>,
         /// At least one pass completed: without one another row says so.
         completed_pass: bool,
-        /// The report at the end is made once.
-        said: bool,
     }
 }
 
@@ -44,7 +40,6 @@ impl ReadPrograms {
         Self {
             read: BTreeMap::new(),
             completed_pass: false,
-            said: false,
         }
     }
 
@@ -448,9 +443,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// runs. Silent when no pass completed, and the second time. True when it
     /// filed a row.
     pub(crate) fn note_unseen_at_stop(&mut self, live_at_stop: &[u32], stop_lost: usize) -> bool {
-        if !self.read_programs.completed_pass
-            || std::mem::replace(&mut self.read_programs.said, true)
-        {
+        if !self.read_programs.completed_pass || self.engine.unseen.is_finished() {
             return false;
         }
         let scope = self.engine.inputs.scope();

@@ -221,7 +221,7 @@
 
         /// Every row about programs that nobody read.
         fn unseen_rows(scene: &Scene) -> Vec<String> {
-            use crate::discovery::engine::inventory_coordinator::UNSEEN_PROGRAMS_SUBJECT;
+            use p11scope_unseen::UNSEEN_PROGRAMS_SUBJECT;
             (scene.coordinator.registry().gaps().iter())
                 .filter(|gap| gap.subject == UNSEEN_PROGRAMS_SUBJECT)
                 .map(|gap| gap.reason.clone())
@@ -230,7 +230,7 @@
 
         /// The one row for these programs.
         fn unseen_row(ended: &[u32], alive: &[u32]) -> [String; 1] {
-            let unseen = crate::discovery::unseen::Unseen::for_test(ended, alive, 0);
+            let unseen = p11scope_unseen::Unseen::new(ended, alive, 0);
             [unseen.text().unwrap()]
         }
 

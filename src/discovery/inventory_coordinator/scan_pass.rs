@@ -136,9 +136,9 @@ pub(crate) struct PassStateSnapshot {
     pub(crate) passes: u64,
     pub(crate) maps_prior: BTreeMap<u32, (Option<u64>, u64)>,
     pub(crate) mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
-    pub(crate) read_programs: BTreeMap<u32, ReadProgram>,
-    pub(crate) unread_programs: crate::timing::NewcomerMarks,
-    pub(crate) unseen: crate::discovery::unseen::Unseen,
+    pub(crate) read_programs: BTreeMap<u32, super::newcomers::ReadProgram>,
+    pub(crate) unread_programs: p11scope_unseen::Waiting,
+    pub(crate) unseen: p11scope_unseen::Unseen,
     pub(crate) last_scan_progress: Option<(usize, usize, usize)>,
     pub(crate) scanned_owners: BTreeSet<ProcessViewId>,
     pub(crate) churned_owners: BTreeSet<ProcessViewId>,
@@ -596,7 +596,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             unscanned.insert(process.pid);
         }
         if !unscanned.is_empty() {
-            let pids = crate::discovery::unseen::bounded_pid_list(
+            let pids = p11scope_unseen::bounded_pid_list(
                 unscanned.len() as u64,
                 unscanned.iter().copied(),
             );

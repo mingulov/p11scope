@@ -112,7 +112,7 @@ fn verbose_drops_the_dominant_class_fragment() {
 #[test]
 fn programs_never_read_and_read_late_are_told_apart() {
     let mut ev = evidence();
-    ev.unseen = crate::discovery::unseen::Unseen::for_test(&[12, 15], &[], 0);
+    ev.unseen = p11scope_unseen::Unseen::new(&[12, 15], &[], 0);
     ev.read_late = 5;
     ev.verdict();
     assert_eq!(ev.completeness, "PARTIAL");
@@ -143,7 +143,7 @@ fn programs_never_read_and_read_late_are_told_apart() {
 #[test]
 fn versioned_evidence_publishes_the_new_gap_keys() {
     let mut ev = evidence();
-    ev.unseen.not_tracked = 27;
+    ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 27);
     ev.read_late = 5;
     ev.member_stop_attached = 1;
     ev.member_stop_unattached = 0;

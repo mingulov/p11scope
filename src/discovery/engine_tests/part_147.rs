@@ -11,9 +11,9 @@ fn carried_fix2_queued_refresh_keeps_carrier() {
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let (id_r, object) = seed_overlay_row(&mut engine, key, 6300);
     retire_into_carrier(&mut engine, id_r, object, 424244);
-    engine.unseen.waiting.remove(&424244);
+    engine.unseen.settle(424244);
     assert!(
-        engine.unseen.waiting.is_empty(),
+        engine.unseen.waiting().is_empty(),
         "no timing mark remains"
     );
     assert!(engine.newcomer.held_back.is_empty(), "no held-back retry waits");
@@ -80,9 +80,9 @@ fn carried_fix2_held_back_keeps_carrier() {
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let (id_r, object) = seed_overlay_row(&mut engine, key, 6400);
     retire_into_carrier(&mut engine, id_r, object, 424245);
-    engine.unseen.waiting.remove(&424245);
+    engine.unseen.settle(424245);
     assert!(
-        engine.unseen.waiting.is_empty(),
+        engine.unseen.waiting().is_empty(),
         "no timing mark remains"
     );
     assert!(engine.refresh_queue.is_empty(), "no refresh request waits");

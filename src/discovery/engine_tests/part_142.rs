@@ -122,7 +122,7 @@ fn merge_ownership_e1_inventory_shared_pin_stays_claimless() {
     // purging them, so R's carried module binds again through the rebind
     // under test (with an empty preserve set the co-owned raw would decay
     // at the purge instead — see the decay twin below).
-    engine.unseen.waiting.insert(999_999, Some(1));
+    engine.unseen.wait_for(999_999, Some(1), 0);
     let refreshed = vec![(view_b, Vec::new(), PinnedObjects::empty())];
     let next = engine
         .inventory_candidate(&empty, &refreshed, &[], Vec::new(), &empty)
@@ -591,7 +591,7 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
         .find(|module| module.scanned.view == id_s)
         .expect("the re-admit commits under a fresh object after the reclaim")
         .object;
-    engine.unseen.waiting.insert(424242, None);
+    engine.unseen.wait_for(424242, None, 0);
     let recarried = engine
         .inventory_candidate(&BTreeSet::from([id_s]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -608,7 +608,7 @@ fn carried_view_ids_system_carried_row_reports_until_detach() {
         engine.publish.pinned.summary(object).is_some(),
         "the re-admitted pin survives while the new carrier holds"
     );
-    engine.unseen.waiting.remove(&424242);
+    engine.unseen.settle(424242);
     engine.publish.plan_rebuild_stable = true;
     let settled = engine
         .inventory_candidate(&empty, &[], &[], Vec::new(), &empty)
@@ -744,7 +744,7 @@ fn merge_ownership_e1_inventory_shared_pin_empty_preserve_ends_carry() {
     engine.publish.pinned = carried.pinned;
     engine.publish.modules = carried.modules;
     assert!(
-        engine.unseen.waiting.is_empty(),
+        engine.unseen.waiting().is_empty(),
         "no newcomers wait, so the refresh preserves nothing"
     );
     let refreshed = vec![(view_b, Vec::new(), PinnedObjects::empty())];

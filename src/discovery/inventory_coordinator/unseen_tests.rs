@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::discovery::caller_registry::OsProcessSource;
-use crate::discovery::unseen::Unseen;
 use crate::inspect_system::MemberStatus;
+use p11scope_unseen::Unseen;
 
 /// Process numbers that no process can have: gone at every look.
 const GONE: u32 = 4_100_000_000;
@@ -100,7 +100,7 @@ impl Scene {
 
     fn rows(&self) -> Vec<String> {
         (self.0.registry.gaps().iter())
-            .filter(|gap| gap.subject == UNSEEN_PROGRAMS_SUBJECT)
+            .filter(|gap| gap.subject == p11scope_unseen::UNSEEN_PROGRAMS_SUBJECT)
             .map(|gap| gap.reason.clone())
             .collect()
     }
@@ -114,7 +114,7 @@ fn every_command_counts_the_same_programs() {
     let me = std::process::id();
     let forked: Vec<u32> = (0..50).map(|index| GONE + index).collect();
     let execed: Vec<u32> = (50..99).map(|index| GONE + index).collect();
-    let expected = Unseen::for_test(&[&forked[..], &execed[..]].concat(), &[me], 0);
+    let expected = Unseen::new(&[&forked[..], &execed[..]].concat(), &[me], 0);
 
     for mut scene in [Scene::system(), Scene::cgroup()] {
         scene.read((10, 20), &[1]);
@@ -164,7 +164,7 @@ fn a_program_that_was_read_is_not_counted() {
         scene.0.note_program_end(GONE, 50);
         assert_eq!(
             *scene.0.engine.unseen.report(),
-            Unseen::for_test(&[GONE], &[], 0)
+            Unseen::new(&[GONE], &[], 0)
         );
     }
 }
@@ -178,13 +178,13 @@ fn another_program_in_a_read_process_has_to_be_read_again() {
     scene.0.note_unread_start(me, 25);
     scene.0.note_unread_start(GONE, 25);
     scene.0.note_program_end(GONE, 26);
-    assert_eq!(scene.stop(&[1, me]), Unseen::for_test(&[GONE], &[me], 0));
+    assert_eq!(scene.stop(&[1, me]), Unseen::new(&[GONE], &[me], 0));
 
     // Started after the pass had looked, and before it was applied.
     let mut late = Scene::system();
     late.0.note_unread_start(me, 25);
     late.read((10, 20), &[1, me]);
-    assert_eq!(late.stop(&[1, me]), Unseen::for_test(&[], &[me], 0));
+    assert_eq!(late.stop(&[1, me]), Unseen::new(&[], &[me], 0));
 
     let mut in_time = Scene::system();
     in_time.0.note_unread_start(me, 15);
@@ -216,7 +216,7 @@ fn only_a_program_that_exited_before_its_turn_counts() {
         let expected = if read {
             Unseen::default()
         } else {
-            Unseen::for_test(&[GONE], &[], 0)
+            Unseen::new(&[GONE], &[], 0)
         };
         assert_eq!(scene.stop(&[]), expected, "{status:?}");
     }
@@ -232,7 +232,7 @@ fn a_member_that_waits_for_its_turn_counts_until_it_is_taken() {
     waiting.pass((10, 20), &listed, &[1]);
     // The next pass lists only a part of the cgroup.
     waiting.pass((30, 40), &listed[..1], &[1]);
-    assert_eq!(waiting.stop(&[1, me]), Unseen::for_test(&[], &[me], 0));
+    assert_eq!(waiting.stop(&[1, me]), Unseen::new(&[], &[me], 0));
     let mut taken = Scene::cgroup();
     taken.pass((10, 20), &listed, &[1]);
     taken.pass((30, 40), &listed, &[me]);
@@ -246,13 +246,13 @@ fn the_list_at_the_end_finds_programs_that_no_pass_listed() {
     let me = std::process::id();
     let mut scene = Scene::system();
     scene.read((10, 20), &[1]);
-    assert_eq!(scene.stop(&[1, me]), Unseen::for_test(&[], &[me], 0));
+    assert_eq!(scene.stop(&[1, me]), Unseen::new(&[], &[me], 0));
 
     let mut reused = Scene::system();
     reused.read((10, 20), &[1, me]);
     let start = reused.0.read_programs.read.get_mut(&me).unwrap();
     start.start_time = start.start_time.map(|start| start + 1);
-    assert_eq!(reused.stop(&[1, me]), Unseen::for_test(&[], &[me], 0));
+    assert_eq!(reused.stop(&[1, me]), Unseen::new(&[], &[me], 0));
 
     let mut target = Scene::over(Scope::Pid(me));
     target.read((10, 20), &[me]);
@@ -292,7 +292,7 @@ fn records_on_another_clock_count_a_program_once() {
     scene.read((10, 20), &[1]);
     scene.0.note_program_end(GONE, 5);
     scene.0.note_unread_start(GONE, 4);
-    assert_eq!(scene.stop(&[1]), Unseen::for_test(&[GONE], &[], 0));
+    assert_eq!(scene.stop(&[1]), Unseen::new(&[GONE], &[], 0));
 }
 
 /// A process that execs twice is one program that nobody read; one that ends

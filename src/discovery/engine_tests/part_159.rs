@@ -159,21 +159,20 @@ fn an_unreadable_process_is_a_gap_only_while_it_is_unread() {
         reason: UNREADABLE_MEMBER_REASON.into(),
     };
     let ends_with_row = |engine: &mut Engine| {
-        engine.unseen.waiting.insert(43, Some(1));
+        engine.unseen.wait_for(43, Some(1), 0);
         engine.withdraw_completed_quantum_deferrals();
         engine.publish.counters.object_skips.contains(&row)
     };
-    for (counted, stands) in [
-        (None, true),
-        (Some(crate::discovery::unseen::CountedBy::CaptureEnd), true),
-        (Some(crate::discovery::unseen::CountedBy::End), false),
-        (Some(crate::discovery::unseen::CountedBy::Gone), false),
+    let went_on: fn(&mut UnseenPrograms) = |_| {};
+    for (then, stands) in [
+        (went_on, true),
+        (|unseen| unseen.finish(&[], |_, _| true, |_| false), true),
+        (|unseen| _ = unseen.ended(41, 5), false),
+        (|unseen| _ = unseen.found_gone(41), false),
     ] {
         let mut engine = Engine::empty();
-        engine.unseen.waiting.insert(41, Some(1));
-        engine
-            .unseen.counted
-            .extend(counted.map(|counted| (41, counted)));
+        engine.unseen.wait_for(41, Some(1), 0);
+        then(&mut engine.unseen);
         assert_eq!(engine.unread_newcomer(41, true, "gone"), None);
         let filed = engine.unread_newcomer(41, false, "failed").unwrap();
         engine.note_object_skips(vec![filed]);

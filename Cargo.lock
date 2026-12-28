@@ -599,6 +599,7 @@ dependencies = [
  "p11scope-manifest",
  "p11scope-model",
  "p11scope-providers",
+ "p11scope-unseen",
  "pkcs11-module",
  "pkcs11-types",
  "proc-macro2",
@@ -685,6 +686,13 @@ name = "p11scope-providers"
 version = "0.0.0"
 dependencies = [
  "scopekit-identity",
+]
+
+[[package]]
+name = "p11scope-unseen"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

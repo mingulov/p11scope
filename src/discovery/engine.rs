@@ -63,7 +63,6 @@ use crate::discovery::scheduler::{
     MAX_POLLING_RESCANS,
 };
 use crate::discovery::sweep_shards;
-use crate::discovery::unseen::{EndTaken, UnseenPrograms};
 use crate::manifest_input::{read_manifest, selection_surface_usable, validate_structure};
 use crate::observer_fatal::{FatalSite, ObserverFatal};
 use crate::process::{self, Life, PidPin, ProcessView, ProcessViewId, ViewAdmission};
@@ -92,6 +91,7 @@ use p11scope_manifest::manifest::{
     Acquisition, Manifest, Resolution, SCHEMA, SelectionAcquisition, SelectionAuthority,
     SelectionNameClass, SelectionRequest, SelectionVersionClass, SurfaceSource,
 };
+use p11scope_unseen::{EndTaken, UnseenPrograms};
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};
 use scopekit_identity::file::change::{CHANGED_AT_EVERY_READ, pin_of, read_steady};

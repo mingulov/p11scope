@@ -719,7 +719,7 @@ fn carried_fix5_rejected_carriers_pace_sixty_four_per_rebuild() {
     engine.publish.pinned.reapply_rejected_keys(&targets);
     // Absence stays unproven so normalization keeps every row and
     // only the rejection filter drops them.
-    engine.unseen.waiting.insert(424310, None);
+    engine.unseen.wait_for(424310, None, 0);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let weaks: Vec<std::sync::Weak<std::fs::File>> = objects
         .iter()
@@ -802,7 +802,7 @@ fn carried_fix5_bind_dropped_carriers_pace_sixty_four_per_rebuild() {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
-    engine.unseen.waiting.insert(424312, None);
+    engine.unseen.wait_for(424312, None, 0);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let weaks: Vec<std::sync::Weak<std::fs::File>> = objects
         .iter()

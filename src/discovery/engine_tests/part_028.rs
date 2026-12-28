@@ -366,7 +366,8 @@ fn attached_selection_route() -> (
 pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
     let mut gapped = Engine::empty();
     gapped.inputs.scope = Scope::System;
-    gapped.unseen.seen.not_tracked = 2;
+    gapped.unseen.note_end_without_time();
+    gapped.unseen.note_end_without_time();
     gapped.cgroup.read_late = 1;
     let mut owned = Engine::empty();
     owned.inputs.scope = Scope::Cgroup {
@@ -375,7 +376,8 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
     owned.owned_run.owned_run_pid = Some(4242);
-    owned.unseen.seen.not_tracked = 2;
+    owned.unseen.note_end_without_time();
+    owned.unseen.note_end_without_time();
     owned.cgroup.read_late = 1;
     let mut quiet = Engine::empty();
     quiet.inputs.scope = Scope::System;
@@ -388,7 +390,6 @@ pub(crate) fn metrics_scope_gap_engines() -> (Engine, Engine, Engine) {
 pub(crate) fn metrics_scope_all_admitted_engine() -> Engine {
     let mut admitted = Engine::empty();
     admitted.inputs.scope = Scope::System;
-    admitted.unseen.seen.not_tracked = 0;
     admitted.cgroup.read_late = 2;
     admitted
 }

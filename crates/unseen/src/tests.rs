@@ -113,20 +113,20 @@ fn ends_without_room_are_not_tracked_and_old_ones_make_room() {
     book.listed(&live(&[7]), Some(10), Some(11));
     assert!(book.wants_room());
     book.forget_old_ends(&live(&[8]));
-    assert_eq!(book.ends_kept(), 2, "7 is on the list, 8 is still held");
+    assert_eq!(book.ends().len(), 2, "7 is on the list, 8 is still held");
     assert_eq!(book.ended(many + 3, 12), EndTaken::OfOther);
 }
 
 #[test]
 fn the_text_says_how_many_and_which_and_nothing_when_all_were_read() {
     assert_eq!(Unseen::default().text(), None);
-    let one = Unseen::for_test(&[12], &[], 0);
+    let one = Unseen::new(&[12], &[], 0);
     assert_eq!(
         one.text().unwrap(),
         "1 program ended before p11scope could read it (pids 12)"
     );
     let ended: Vec<u32> = (1..=12).collect();
-    let all = Unseen::for_test(&ended, &[20, 21], 3);
+    let all = Unseen::new(&ended, &[20, 21], 3);
     assert_eq!(
         all.text().unwrap(),
         "12 programs ended before p11scope could read them (pids 1, 2, 3, 4, 5, 6, 7, 8, \

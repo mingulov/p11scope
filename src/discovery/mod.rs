@@ -43,7 +43,6 @@ pub(crate) mod scheduler;
 pub(crate) mod sweep_attribution;
 pub(crate) mod sweep_shards;
 pub(crate) mod unbound_exe;
-pub mod unseen;
 
 #[cfg(test)]
 mod both_file_stores_tests;

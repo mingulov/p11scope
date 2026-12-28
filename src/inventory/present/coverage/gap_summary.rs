@@ -457,9 +457,9 @@ pub(in crate::inventory_present) fn concise_gap_summary_block(
 /// Where to look at programs that nobody read: the group of their row may be
 /// folded away, and who watches a short command needs the right mode.
 pub(in crate::inventory_present) fn concise_unseen_pointer(gaps: &[GapView]) -> Option<String> {
-    let gap = gaps.iter().find(|gap| {
-        gap.subject == crate::discovery::engine::inventory_coordinator::UNSEEN_PROGRAMS_SUBJECT
-    })?;
+    let gap = gaps
+        .iter()
+        .find(|gap| gap.subject == p11scope_unseen::UNSEEN_PROGRAMS_SUBJECT)?;
     Some(format!(
         "note: {}; one-shot commands are best observed with `p11scope run`.",
         gap.reason

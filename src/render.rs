@@ -325,7 +325,7 @@ pub struct Evidence {
     pub exit_rescans: ExitRescanEvidence,
     /// The programs that ran without being read.
     #[serde(skip)]
-    pub unseen: crate::discovery::unseen::Unseen,
+    pub unseen: p11scope_unseen::Unseen,
     /// Programs that were read only after they had started: what they did
     /// before is not known.
     #[serde(skip)]

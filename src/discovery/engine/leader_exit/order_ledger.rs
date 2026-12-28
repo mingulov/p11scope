@@ -183,7 +183,7 @@ impl Engine {
         in_hand: &[QueuedDiscoveryRecord],
     ) {
         if self.leader_exit.order.exits.len() < EXIT_ORDER_RETIRE_FLOOR
-            && (self.unseen.ends_kept() < EXIT_ORDER_RETIRE_FLOOR
+            && (self.unseen.ends().len() < EXIT_ORDER_RETIRE_FLOOR
                 || self.unseen.last_list_start().is_none())
         {
             return;

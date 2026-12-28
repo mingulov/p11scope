@@ -117,7 +117,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             leader_exit: leader_exit::LeaderExits::new(),
             native_witness: native_witness::NativeWitness::new(),
             stop: stop::StopState::new(),
-            read_programs: newcomers::ReadPrograms::new(),
+            read_programs: ReadPrograms::new(),
             cgroup_pass: cgroup_pass::CgroupPass::new(),
             diag: diagnostics::DiagnosticsState::new(),
             #[cfg(test)]

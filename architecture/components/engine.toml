@@ -376,7 +376,7 @@ fields = [
 [[component]]
 field = "unseen"
 struct_name = "UnseenPrograms"
-owner_file = "src/discovery/unseen.rs"
+owner_file = "crates/unseen/src/lib.rs"
 fields = [
   "waiting",
   "counted",
@@ -388,6 +388,7 @@ fields = [
   "matched_ends",
   "full_at_list",
   "ends_overflow",
+  "finished",
   "seen",
 ]
 

@@ -439,12 +439,12 @@ fn pause_never_names_auto_only_where_a_child_may_have_been_missed() {
     let mut ev = evidence();
     ev.facts.members_not_held = true;
     assert!(!said(&ev), "nothing was missed");
-    ev.unseen.not_tracked = 1;
+    ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 1);
     assert!(said(&ev));
     ev.facts.members_not_held = false;
     assert!(!said(&ev), "the children were held, or could not be under any policy");
     ev.facts.members_not_held = true;
-    ev.unseen.not_tracked = 0;
+    ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 0);
     ev.skipped.push(SkippedOut {
         name: LEARNED_SKIP_SUBJECT.into(),
         reason: LEARNED_FIRST_RUN_REASON.into(),

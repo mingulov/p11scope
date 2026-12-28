@@ -731,8 +731,8 @@ fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
                 );
             }
         }
-        assert_eq!(engine.unseen.ends_overflow, !walks);
-        let held = &engine.unseen.ends;
+        assert_eq!(engine.unseen.lost_an_end(), !walks);
+        let held = engine.unseen.ends();
         if walks {
             assert_eq!(
                 engine.pid_descendant_gaps(),
@@ -817,7 +817,7 @@ fn order_ledger_proven_backlog_never_files_false_partial() {
 /// claim must stay: then the ledger is really full and says so.
 #[test]
 fn one_batch_of_counted_exits_may_exceed_the_ledger() {
-    const EXITS: u32 = 3 * crate::discovery::unseen::MAX_UNSEEN as u32;
+    const EXITS: u32 = 3 * p11scope_unseen::MAX_UNSEEN as u32;
     for walked_after in [true, false] {
         let mut engine = Engine::empty();
         engine.inputs.scope = Scope::System;
@@ -831,8 +831,8 @@ fn one_batch_of_counted_exits_may_exceed_the_ledger() {
                 &mut PendingViewRetirements::new(),
             );
         }
-        assert_eq!(engine.unseen.ends_overflow, !walked_after);
-        assert!(engine.unseen.ends.len() <= crate::discovery::unseen::MAX_UNSEEN);
+        assert_eq!(engine.unseen.lost_an_end(), !walked_after);
+        assert!(engine.unseen.ends().len() <= p11scope_unseen::MAX_UNSEEN);
         if walked_after {
             assert_eq!(engine.pid_descendant_gaps(), u64::from(EXITS));
         }

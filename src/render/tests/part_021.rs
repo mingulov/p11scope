@@ -81,7 +81,7 @@ fn every_gap_counter_files_its_cause_in_its_class() {
     ev.stdout_data_sink = true;
     ev.scheduling.sink_dropped_bytes = 1;
     ev.trace_truncated = true;
-    ev.unseen.not_tracked = 1;
+    ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 1);
     ev.interface_selection.selection_truncated = true;
     ev.multi_rebuild_gaps = 1;
     ev.semantic_unverified_slots = 5;

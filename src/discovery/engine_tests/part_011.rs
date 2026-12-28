@@ -679,7 +679,7 @@ fn tick_does_not_remark_lingering_zombie_of_tracked_generation() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.unseen.waiting.contains_key(&pid),
+        !engine.unseen.waiting().contains_key(&pid),
         "lingering zombie re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -714,7 +714,7 @@ fn tick_does_not_remark_unreadable_pid_with_pending_view() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.unseen.waiting.contains_key(&pid),
+        !engine.unseen.waiting().contains_key(&pid),
         "unreadable tracked pid re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");
@@ -746,7 +746,7 @@ fn tick_still_marks_running_newcomer_without_view() {
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the running newcomer is processed, never skipped.
-    let marked = engine.unseen.waiting.contains_key(&pid);
+    let marked = engine.unseen.waiting().contains_key(&pid);
     let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -767,7 +767,7 @@ fn tick_still_marks_unreadable_pid_without_view() {
     engine.inputs.proc_root = test_empty_proc_root();
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.unseen.waiting.contains_key(&pid),
+        engine.unseen.waiting().contains_key(&pid),
         "unreadable untracked pid must still mark (fail-closed)"
     );
 }
@@ -796,7 +796,7 @@ fn tick_does_not_remark_unreadable_pid_with_settled_view() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        !engine.unseen.waiting.contains_key(&pid),
+        !engine.unseen.waiting().contains_key(&pid),
         "unreadable settled pid re-marked as newcomer"
     );
     child.inner_mut().wait().expect("reap the sleeper");

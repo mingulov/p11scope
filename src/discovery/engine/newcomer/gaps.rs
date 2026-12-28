@@ -42,18 +42,27 @@ impl Engine {
         (live, lost.len())
     }
 
-    /// The end of the capture: lists the scope once more, for the programs that
-    /// started after the last walk. Every newcomer that still waits is counted,
-    /// so a capture that ends with one reads PARTIAL. PID scope counts nothing,
-    /// and without an earlier walk nobody is known to be new.
-    pub(in crate::discovery::engine) fn close_remaining_newcomer_gaps_at_finish(&mut self) {
+    /// Who runs in the scope at the end of the capture: lists it once more, for
+    /// the programs that started after the last walk. Empty with PID scope,
+    /// which counts nobody else, and without an earlier walk, when nobody is
+    /// known to be new.
+    pub(in crate::discovery::engine) fn programs_at_finish(&self) -> Vec<u32> {
+        if self.admits_generations() && self.unseen.last_list_start().is_some() {
+            self.user_programs_in_scope().0
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The end of the capture, with `live` still running. Every newcomer that
+    /// still waits is counted, so a capture that ends with one reads PARTIAL.
+    pub(in crate::discovery::engine) fn close_remaining_newcomer_gaps_at_finish(
+        &mut self,
+        live: &[u32],
+    ) {
         if self.admits_generations() {
-            let live = match self.unseen.last_list_start() {
-                Some(_) => self.user_programs_in_scope().0,
-                None => Vec::new(),
-            };
             let listed = |unseen: &UnseenPrograms, pid| unseen.was_listed(pid);
-            (self.unseen).finish(&live, listed, |pid| process::look(pid).gone());
+            (self.unseen).finish(live, listed, |pid| process::look(pid).gone());
         }
     }
 }

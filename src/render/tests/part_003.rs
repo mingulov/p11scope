@@ -311,7 +311,7 @@ fn metrics_verdict_gates_on_descendant_gaps() {
         quiet.gap_classes.observation.causes
     );
     let mut gapped = evidence();
-    gapped.unseen.not_tracked = 1;
+    gapped.unseen = p11scope_unseen::Unseen::new(&[], &[], 1);
     gapped.read_late = 1;
     gapped.facts.counts_only = true;
     gapped.verdict();
@@ -339,7 +339,7 @@ fn metrics_verdict_gates_on_descendant_gaps() {
 fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
     let reason = METRICS_SHORT_LIVED_REASON;
     let mut ev = evidence();
-    ev.unseen.not_tracked = 3;
+    ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 3);
     ev.skipped = vec![SkippedOut {
         name: METRICS_SHORT_LIVED_SUBJECT.into(),
         reason: reason.into(),
@@ -538,7 +538,7 @@ fn metrics_short_lived_scope_row_projects_named_without_target_data() {
 #[test]
 fn metrics_evidence_base_carries_gap_and_learned_counts() {
     let mut ev = evidence();
-    ev.unseen.not_tracked = 5;
+    ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 5);
     ev.read_late = 2;
     ev.member_stop_attached = 3;
     ev.member_stop_unattached = 1;

@@ -169,7 +169,7 @@ fn carried_fix4_rejected_carrier_reclaims_pin() {
     // Absence stays unproven so normalization keeps the row and only
     // the rejection filter drops it; the full rebuild runs past the
     // keep-verdict fast path.
-    engine.unseen.waiting.insert(424310, None);
+    engine.unseen.wait_for(424310, None, 0);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     engine.publish.plan_rebuild_stable = true;
@@ -197,7 +197,7 @@ fn carried_fix4_rejected_carrier_reclaims_pin() {
     engine
         .publish.pinned
         .reapply_rejected_keys(&BTreeSet::from([target]));
-    engine.unseen.waiting.insert(424311, None);
+    engine.unseen.wait_for(424311, None, 0);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let me = std::process::id();
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();
@@ -286,7 +286,7 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
-    engine.unseen.waiting.insert(424312, None);
+    engine.unseen.wait_for(424312, None, 0);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     engine.publish.plan_rebuild_stable = true;
@@ -311,7 +311,7 @@ fn carried_fix4_bind_dropped_carrier_reclaims_pin() {
             module.scanned.decoder_abi = Some(scopekit_elf::ElfAbi::Ilp32);
         }
     }
-    engine.unseen.waiting.insert(424313, None);
+    engine.unseen.wait_for(424313, None, 0);
     engine.set_disable_empty_tick_fast_path_for_test(true);
     let me = std::process::id();
     let id_c = engine.allocate_view_id_for_newcomer(me).unwrap();

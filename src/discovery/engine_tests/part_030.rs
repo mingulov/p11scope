@@ -256,7 +256,7 @@ fn owned_tree_watch_tracks_unseen_members_and_scans_newest_plus_oldest() {
         "noticed members take first-seen times"
     );
     assert!(
-        engine.refresh_queue.is_empty() && engine.unseen.waiting.is_empty(),
+        engine.refresh_queue.is_empty() && engine.unseen.waiting().is_empty(),
         "the watch never queues frame work nor marks (exits gap exactly)"
     );
     // Newest plus oldest scan per run (neither maps a provider, so

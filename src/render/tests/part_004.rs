@@ -880,7 +880,7 @@ fn module_only_proved_shape_keeps_global_loss_causes() {
     let mut mutations: Vec<fn(&mut Evidence)> = vec![
         |e: &mut Evidence| e.discovery.scan_unavailable = Some("ptrace".into()),
         |e: &mut Evidence| e.discovery_ring_loss = 1,
-        |e: &mut Evidence| e.unseen.not_tracked = 1,
+        |e: &mut Evidence| e.unseen = p11scope_unseen::Unseen::new(&[], &[], 1),
         |e: &mut Evidence| e.unprotected_live_windows = 1,
     ];
     for mutate in mutations.drain(..) {

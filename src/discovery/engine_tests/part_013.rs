@@ -619,7 +619,7 @@ fn outer_batch_coalesces_pre_admission_exit_into_the_admission_gap() {
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unseen.ends.contains(&(pid, 0)));
+    assert!(engine.unseen.ends().contains(&(pid, 0)));
 }
 
 #[test]
@@ -640,7 +640,7 @@ fn outer_batch_counts_deferred_exit_once_when_no_view_is_admitted() {
         .expect("a vanished candidate leaves its deferred exit processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unseen.ends.contains(&(pid, 1)));
+    assert!(engine.unseen.ends().contains(&(pid, 1)));
 }
 
 /// Mutation caught: treating coalescing-ledger overflow as a novel unseen
@@ -650,9 +650,9 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
     let pid = std::process::id();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     // Later than the tick's walk: a mark of the next one can claim them.
-    engine.unseen.ends = (0..crate::discovery::unseen::MAX_UNSEEN)
-        .map(|index| (index as u32 + 1, u64::MAX - index as u64))
-        .collect();
+    for index in 0..p11scope_unseen::MAX_UNSEEN as u64 {
+        engine.unseen.ended(index as u32 + 1, u64::MAX - index);
+    }
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
@@ -663,7 +663,7 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
         .expect("the accepted admission coalesces despite a full replay ledger");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unseen.ends_overflow);
+    assert!(engine.unseen.lost_an_end());
     assert_eq!(
         engine
             .publish.counters
@@ -684,7 +684,7 @@ fn cgroup_exits_without_room_are_counted_and_named_once() {
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
     let mut pending = PendingViewRetirements::new();
-    for index in 0..=crate::discovery::unseen::MAX_UNSEEN {
+    for index in 0..=p11scope_unseen::MAX_UNSEEN {
         let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
         exit.kind = DISCOVERY_KIND_LEADER_EXIT;
         exit.pid_tgid = (index as u64 + 1) << 32;
@@ -694,15 +694,15 @@ fn cgroup_exits_without_room_are_counted_and_named_once() {
     let after_overflow = engine.pid_descendant_gaps();
     let mut replay: DiscoveryRecord = unsafe { std::mem::zeroed() };
     replay.kind = DISCOVERY_KIND_LEADER_EXIT;
-    replay.pid_tgid = (crate::discovery::unseen::MAX_UNSEEN as u64 + 1) << 32;
-    replay.hook_ts_ns = crate::discovery::unseen::MAX_UNSEEN as u64 + 1;
+    replay.pid_tgid = (p11scope_unseen::MAX_UNSEEN as u64 + 1) << 32;
+    replay.hook_ts_ns = p11scope_unseen::MAX_UNSEEN as u64 + 1;
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &replay, &mut pending);
     let mut further: DiscoveryRecord = unsafe { std::mem::zeroed() };
     further.kind = DISCOVERY_KIND_LEADER_EXIT;
-    further.pid_tgid = (crate::discovery::unseen::MAX_UNSEEN as u64 + 2) << 32;
-    further.hook_ts_ns = crate::discovery::unseen::MAX_UNSEEN as u64 + 2;
+    further.pid_tgid = (p11scope_unseen::MAX_UNSEEN as u64 + 2) << 32;
+    further.hook_ts_ns = p11scope_unseen::MAX_UNSEEN as u64 + 2;
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &further, &mut pending);
-    assert_eq!(after_overflow, crate::discovery::unseen::MAX_UNSEEN as u64 + 1);
+    assert_eq!(after_overflow, p11scope_unseen::MAX_UNSEEN as u64 + 1);
     assert_eq!(engine.pid_descendant_gaps(), after_overflow + 2);
     assert_eq!(
         engine

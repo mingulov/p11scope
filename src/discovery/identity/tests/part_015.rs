@@ -445,3 +445,43 @@
                 .is_empty()
         );
     }
+
+    /// A scan and another reading give one file two keys. It is one file for
+    /// every question also when it was touched between the two readings.
+    #[test]
+    fn a_file_touched_between_two_readings_is_one_file_under_both_keys() {
+        use super::test_fixture::{
+            FakeSelfMappingProbe, PATH, SHA, backing_file, manifest_pin, overlay, reback,
+            split_prearm_pin, split_scan_pin,
+        };
+        let (fd_key, maps_key) = (overlay(41), overlay(21));
+        let dir = tempfile::tempdir().unwrap();
+        let file = backing_file(&dir, "provider.so");
+        let both = |mut second: PinnedObjects| {
+            let mut pins = split_scan_pin(maps_key, fd_key, SHA, 1);
+            reback(&mut pins, &file);
+            reback(&mut second, &file);
+            assert!(pins.absorb(second).is_empty());
+            let ids: Vec<_> = pins.pinned().map(|it| it.id).collect();
+            assert_eq!(ids.len(), 2);
+            (pins, ids[0], ids[1])
+        };
+        for time in [1, 2] {
+            let (mut pins, scan, prearm) = both(split_prearm_pin(fd_key, maps_key, SHA, time));
+            assert_eq!(pins.note_owner_groups(fd_key).len(), 1, "{time}");
+            assert_eq!(pins.split_proof_target(prearm, &[scan]), Some(scan), "{time}");
+            assert_eq!(pins.resolve_exact_note_target(fd_key, &[prearm]), Some(prearm), "{time}");
+            let at = |id, offset| BTreeSet::from([(id, offset)]);
+            assert!(pins.exactly_same_targets(&at(scan, 8), &pins, &at(prearm, 8)), "{time}");
+            assert!(pins.shares_targets(&at(scan, 8), &pins, &at(prearm, 8)), "{time}");
+            assert!(!pins.shares_targets(&at(scan, 8), &pins, &at(prearm, 9)), "{time}");
+            pins.refile_split_prearm_alias(PATH);
+            assert_eq!(pins.pinned().map(|it| it.id).collect::<Vec<_>>(), [scan], "{time}");
+
+            let (mut pins, scan, _) = both(manifest_pin(fd_key, SHA, time));
+            let probe = FakeSelfMappingProbe::new(true, Some(maps_key));
+            let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
+            pins.refile_split_manifest_alias(maps_key, PATH, &mut budget, &probe);
+            assert_eq!(pins.pinned().map(|it| it.id).collect::<Vec<_>>(), [scan], "{time}");
+        }
+    }

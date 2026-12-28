@@ -465,7 +465,7 @@ impl PinnedObjects {
             if raw.mount_namespace.is_none() || raw.key != recorded {
                 continue;
             }
-            if self.exactly_matches(*id, self, manifest_id) {
+            if self.is_same_file(*id, self, manifest_id) {
                 scans.insert(*id);
             }
         }
@@ -559,7 +559,7 @@ impl PinnedObjects {
             if raw.mount_namespace.is_none() || raw.key != recorded {
                 continue;
             }
-            if self.exactly_matches(*id, self, prearm_id) {
+            if self.is_same_file(*id, self, prearm_id) {
                 scans.insert(*id);
             }
         }

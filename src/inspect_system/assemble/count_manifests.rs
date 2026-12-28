@@ -272,7 +272,7 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                 .filter(|(_, _, module)| {
                     bound
                         .aggregate
-                        .exactly_matches(module.object, &pinning.pins, own)
+                        .is_same_file(module.object, &pinning.pins, own)
                 })
                 .map(|(_, _, module)| &module.scanned)
                 .collect();

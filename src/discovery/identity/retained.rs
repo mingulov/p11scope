@@ -625,9 +625,6 @@ impl ReconciledModule {
     }
 }
 
-/// One target under its complete opened-file identity plus offset.
-pub(super) type TargetKey = (MappingFileKey, u64, Pin, String, u64);
-
 /// Which process generation proved one view's scan custody. The single
 /// owner of the fresh-versus-carried distinction: resolution and the
 /// per-view proof fence read this tag, never ownership-claim presence

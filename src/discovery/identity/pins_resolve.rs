@@ -48,7 +48,7 @@ impl PinnedObjects {
             let mut placed = false;
             for group in groups.iter_mut() {
                 let member = group.iter().next().expect("groups never empty");
-                if self.exactly_matches(owner, self, *member) {
+                if self.is_same_file(owner, self, *member) {
                     group.insert(owner);
                     placed = true;
                     break;
@@ -99,7 +99,7 @@ impl PinnedObjects {
     /// planned object answering that maps key
     /// ([`object_matches_key`](Self::object_matches_key), a selector)
     /// with the same complete opened-file identity
-    /// ([`exactly_matches`](Self::exactly_matches), the authority)
+    /// ([`is_same_file`](Self::is_same_file), the authority)
     /// takes the note. Mirrors
     /// [`refile_split_prearm_alias`](Self::refile_split_prearm_alias).
     pub(super) fn split_proof_target(
@@ -119,7 +119,7 @@ impl PinnedObjects {
             ) {
                 continue;
             }
-            if !self.exactly_matches(*target, self, owner) {
+            if !self.is_same_file(*target, self, owner) {
                 continue;
             }
             targets.insert(*target);
@@ -217,7 +217,7 @@ impl PinnedObjects {
         }
         if let Some(group) = groups.first() {
             for member in group {
-                if !self.exactly_matches(*member, self, adopted) {
+                if !self.is_same_file(*member, self, adopted) {
                     return None;
                 }
             }
@@ -294,9 +294,9 @@ impl PinnedObjects {
         })
     }
 
-    /// Exact equality for target sets whose IDs belong to separate pin stores.
-    /// Numeric IDs are never compared across stores; the ordered key is the same
-    /// complete opened-file identity used by `exactly_matches`, plus the offset.
+    /// Whether two target sets, whose IDs can belong to separate pin stores, are
+    /// the same places in the same files ([`Self::is_same_file`]). Numeric IDs
+    /// are never compared across stores.
     pub fn exactly_same_targets(
         &self,
         targets: &BTreeSet<(PinnedObjectId, u64)>,
@@ -306,8 +306,8 @@ impl PinnedObjects {
         self.compare_targets(targets, other, other_targets, |ours, theirs| ours == theirs)
     }
 
-    /// Whether any of `other_targets` is among `targets`, under the same
-    /// complete opened-file identity as [`Self::exactly_same_targets`]. A
+    /// Whether any of `other_targets` is among `targets`, compared as in
+    /// [`Self::exactly_same_targets`]. A
     /// getter-only manifest claims no table, only where its getters are:
     /// a decoded table that holds one of them at that exact place
     /// corroborates it, and a table that lacks one says nothing against it
@@ -323,34 +323,53 @@ impl PinnedObjects {
         })
     }
 
-    pub(super) fn compare_targets(
+    /// The objects of `targets`; none when one is missing or has no digest.
+    fn files_of(
+        &self,
+        targets: &BTreeSet<(PinnedObjectId, u64)>,
+    ) -> Option<BTreeMap<PinnedObjectId, &Entry>> {
+        let entry = |id| self.by_id.get(id).filter(|it| !it.sha256.is_empty());
+        targets
+            .iter()
+            .map(|(id, _)| Some((*id, entry(id)?)))
+            .collect()
+    }
+
+    fn compare_targets(
         &self,
         targets: &BTreeSet<(PinnedObjectId, u64)>,
         other: &Self,
         other_targets: &BTreeSet<(PinnedObjectId, u64)>,
-        compare: impl FnOnce(BTreeSet<TargetKey>, BTreeSet<TargetKey>) -> bool,
+        compare: impl FnOnce(BTreeSet<(usize, u64)>, BTreeSet<(usize, u64)>) -> bool,
     ) -> bool {
-        let keys = |pinned: &Self, targets: &BTreeSet<(PinnedObjectId, u64)>| {
-            let keys: Option<BTreeSet<TargetKey>> = targets
-                .iter()
-                .map(|(id, offset)| {
-                    let entry = pinned.by_id.get(id)?;
-                    (!entry.sha256.is_empty()).then(|| {
-                        (
-                            entry.mapping,
-                            entry.fd_dev,
-                            entry.proof.accepted(),
-                            entry.sha256.clone(),
-                            *offset,
-                        )
-                    })
-                })
-                .collect();
-            keys.filter(|keys| keys.len() == targets.len())
+        let (Some(ours), Some(theirs)) = (self.files_of(targets), other.files_of(other_targets))
+        else {
+            return false;
         };
-        keys(self, targets)
-            .zip(keys(other, other_targets))
-            .is_some_and(|(ours, theirs)| compare(ours, theirs))
+        // Each file has one number here, whichever store and ID it comes from.
+        let mut files: Vec<&Entry> = Vec::new();
+        let mut numbers = Vec::new();
+        for entry in ours.values().chain(theirs.values()).copied() {
+            let known = files
+                .iter()
+                .position(|it| Relation::between(*it, entry) == Relation::Same);
+            numbers.push(known.unwrap_or(files.len()));
+            if known.is_none() {
+                files.push(entry);
+            }
+        }
+        let (of_ours, of_theirs) = numbers.split_at(ours.len());
+        let places = |targets: &BTreeSet<_>, ids: Vec<PinnedObjectId>, numbers: &[usize]| {
+            let numbers: BTreeMap<_, _> = ids.into_iter().zip(numbers.iter().copied()).collect();
+            let places: BTreeSet<_> = targets.iter().map(|(id, at)| (numbers[id], *at)).collect();
+            (places.len() == targets.len()).then_some(places)
+        };
+        let both = places(targets, ours.into_keys().collect(), of_ours).zip(places(
+            other_targets,
+            theirs.into_keys().collect(),
+            of_theirs,
+        ));
+        both.is_some_and(|(ours, theirs)| compare(ours, theirs))
     }
 
     /// Resolves a scanned raw only when the resolving view proved it:

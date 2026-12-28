@@ -19,6 +19,7 @@ pub(super) struct Left {
     replaced: BTreeSet<u32>,
     /// Groups that were removed while the walk read them.
     groups: usize,
+    execs: PassExecs,
 }
 
 /// How many of each kind a pass met.
@@ -31,6 +32,26 @@ pub(crate) struct LeftCounts {
 }
 
 impl Left {
+    pub(super) fn of(execs: PassExecs) -> Self {
+        Self {
+            execs,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn issued_by(&self, owner: &ExecNotes) -> bool {
+        owner.issued(&self.execs)
+    }
+
+    pub(super) fn take_noted<'a>(&mut self, members: impl Iterator<Item = &'a MemberTransaction>) {
+        for member in members {
+            let pid = member.original.pid();
+            if !self.contains(pid) && self.execs.since(pid, member.pinned_ns) {
+                self.replaced.insert(pid);
+            }
+        }
+    }
+
     pub(super) fn groups(&mut self, removed: usize) {
         self.groups += removed;
     }
@@ -58,8 +79,12 @@ impl Left {
 
     fn replaced(&mut self, member: &MemberTransaction) -> bool {
         let pid = member.original.pid();
+        if self.execs.since(pid, member.pinned_ns) {
+            self.replaced.insert(pid);
+            return true;
+        }
         let (exe, places) = (&member.generation.exe, member.places);
-        // The file says it, or for one that starts itself again the places.
+        // The kernel may not have told yet. The file says it, or for one that starts itself again the places.
         // What cannot be read says nothing.
         let replaced = exe
             .as_ref()

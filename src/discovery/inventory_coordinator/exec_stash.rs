@@ -497,6 +497,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let pid = (record.pid_tgid >> 32) as u32;
         let hook_ts_ns = record.hook_ts_ns;
         let original_ticket = record.exec_task_ticket();
+        // Also of a program that has no caller, or whose caller the binder
+        // holds: a pass may have read its memory before.
+        if matches!(self.engine.inputs.scope(), Scope::Cgroup { .. }) {
+            self.cgroup_pass.note_exec(
+                pid,
+                (self.leader_exit.clocks_comparable()).then_some(hook_ts_ns),
+            );
+        }
         let Some(caller) = self.adapter.live_id(pid) else {
             // A hook for a process no pass ever admitted: it waits for
             // the next scan enumerations, which cover it when they see
@@ -513,10 +521,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.binder.holds_image(domain, caller) {
             return Vec::new();
         }
-        if matches!(self.engine.inputs.scope(), Scope::Cgroup { .. }) {
-            self.cgroup_pass.invalidate_fence();
-        }
-        self.cgroup_pass.invalidate_member(pid);
         // The stale-hook guard is the exit guard's: without comparable
         // clocks a hook cannot be ordered against the admission, and
         // minting could retire a live caller for a stale hook. Unlike
@@ -752,10 +756,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Vec<CallerEvent> {
         let caller = transition.caller();
         let transition_pid = transition.pid();
-        if matches!(self.engine.inputs.scope(), Scope::Cgroup { .. }) {
-            self.cgroup_pass.invalidate_fence();
-        }
-        self.cgroup_pass.invalidate_member(transition_pid);
+        self.cgroup_pass.note_proven_exec(transition_pid);
         // The binder emits a transition only for the live incarnation that
         // held the row's tgid, so the pid matches by construction; whether
         // that incarnation is still live is what may have changed since.

@@ -380,7 +380,7 @@ fn cgroup_stop_acceptance_partial_eof_and_deadline_cannot_complete_exchange() {
 fn request(root: Arc<File>) -> CgroupCollectRequest {
     CgroupCollectRequest {
         root,
-        fence: CgroupFence::default().issue(),
+        execs: PassExecs::default(),
         state: CgroupWalkState::default(),
         round: Default::default(),
         limits: CgroupWalkLimits::default(),
@@ -829,7 +829,6 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
     let work = SharedCollectionWork::new(
         limits,
         CollectionControl::new(None),
-        CgroupFence::default().issue(),
     );
     CgroupCollection {
         turn: Default::default(),
@@ -846,7 +845,6 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
         outcome: ScopedCollectionOutcome::Complete,
         end: None,
         ready: BTreeSet::new(),
-        invalidated: BTreeSet::new(),
         left: Default::default(),
         eligible: BTreeSet::new(),
         looked_earlier: Default::default(),

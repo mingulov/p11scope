@@ -269,7 +269,8 @@ fn only_the_same_process_with_the_same_program_waits_for_its_turn() {
     other.exe = crate::discovery::caller_registry::read_exe_identity(std::process::id());
     assert_eq!(of(&other), BTreeSet::new());
     // It ran another program while this pass was under way.
-    collection.invalidate(pid);
+    scene.coordinator.cgroup_pass.note_exec(pid, crate::attach::monotonic_ns());
+    collection.leave_out_replaced();
     assert!(collection.waiting().all(|(waits, _)| waits != pid));
 }
 

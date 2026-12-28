@@ -76,9 +76,7 @@ impl CgroupCollection {
             let only_wait = allowed.iter().all(|pid| self.originals.contains_key(pid))
                 && (self.originals.keys())
                     .filter(|pid| !allowed.contains(pid) && !self.left.contains(**pid))
-                    .all(|pid| {
-                        !collection.selected.contains(pid) && !self.invalidated.contains(pid)
-                    });
+                    .all(|pid| !collection.selected.contains(pid));
             self.note(ScopedCollectionOutcome::Incomplete(if only_wait {
                 ScopedCollectionGap::NotAllLookedAt
             } else {

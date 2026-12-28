@@ -70,6 +70,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut scoped_scan_callers = 0;
         let mut cgroup_share_proven = false;
         if let Some((collection, now_ns)) = &mut publishing_cgroup {
+            collection.leave_out_replaced();
             // Data-always scan-only: an operator stop
             // during the first pass publishes the members it actually
             // scanned, without end-sample permits or native attach. Later
@@ -110,9 +111,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     break;
                 }
                 if let Some(&old) = handoff_pids.get(&pid) {
-                    // Handoff members never take the ordinary fresh-open
-                    // path: verify the held handoff against current truth
-                    // and require the walk to show its current image.
+                    // While its handoff stands, a member does not take the
+                    // ordinary fresh-open path: verify the held handoff
+                    // against current truth and require the walk to show its
+                    // current image.
                     // Anything unproven here stays held silently for a
                     // fresher walk; only terminal refusals consume.
                     let Some(pending) = self.successor.held().get(&old) else {
@@ -126,29 +128,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                     if let Err(HandoffRefusal::Refused(failure)) = verified {
                         self.successor.take(old);
-                        collection.preparation_failed(pid);
                         scoped_events.push(CallerEvent::AdmitFailed {
                             pid,
                             reason: failure.reason,
                             budget: failure.budget,
                         });
+                        // A program that replaced itself once more is no
+                        // failure of this pass, which read what it is now:
+                        // it is admitted below like one met anew.
+                    } else {
+                        let Some(preparation) = collection.preparation(pid) else {
+                            continue;
+                        };
+                        if preparation.generation().start_time == mint_start
+                            && preparation.generation().exe == mint_exe
+                        {
+                            // The verified pre-sample generation travels with
+                            // the handoff: commit matches it against the end
+                            // sample with no post-sample generation recapture;
+                            // permit.check() custody liveness reread excepted
+                            // (refuses on mismatch, supplies no replacement
+                            // identity).
+                            prepared_handoffs.insert(pid, (old, preparation.generation().clone()));
+                        }
                         continue;
                     }
-                    let Some(preparation) = collection.preparation(pid) else {
-                        continue;
-                    };
-                    if preparation.generation().start_time == mint_start
-                        && preparation.generation().exe == mint_exe
-                    {
-                        // The verified pre-sample generation travels with
-                        // the handoff: commit matches it against the end
-                        // sample with no post-sample generation recapture;
-                        // permit.check() custody liveness reread excepted
-                        // (refuses on mismatch, supplies no replacement
-                        // identity).
-                        prepared_handoffs.insert(pid, (old, preparation.generation().clone()));
-                    }
-                    continue;
                 }
                 let Some(preparation) = collection.preparation(pid) else {
                     continue;

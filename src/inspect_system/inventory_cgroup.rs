@@ -13,10 +13,12 @@ use scopekit_cgroup::walk::{
 };
 use scopekit_procfs::maps_read::MapsReadLimits;
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod catalog;
+mod execs;
+pub(crate) use execs::{ExecNotes, PassExecs};
 mod left;
 pub(crate) use left::LeftCounts;
 mod parts;
@@ -46,8 +48,8 @@ pub(crate) enum ScopedCollectionGap {
     NotAllLookedAt,
     /// Nothing failed; the cgroup has more members than one pass pins.
     PartOfScope,
-    /// Nothing failed; members ended or were moved while the pass looked at
-    /// them.
+    /// Nothing failed; members went away or replaced themselves while the
+    /// pass looked at them.
     MembersLeft,
     /// A `--max-scan-pids` request above the per-transaction pin limit met
     /// a cgroup with more members than one transaction pins.
@@ -82,7 +84,8 @@ impl ScopedCollectionOutcome {
                 "not every process of the cgroup has been looked at yet"
             }
             Self::Incomplete(ScopedCollectionGap::MembersLeft) => {
-                "programs ended or were moved while the pass looked at them"
+                "programs ended, were moved or replaced themselves (exec), or a cgroup was removed, \
+                 while the pass looked at them"
             }
             Self::Incomplete(ScopedCollectionGap::PartOfScope) => {
                 "the cgroup has more members than the 128 one pass takes; the passes take turns"
@@ -126,43 +129,6 @@ impl From<CollectionOutcome> for ScopedCollectionOutcome {
     }
 }
 
-/// Coordinator-owned job freshness. It detects witnessed EXEC even while a
-/// job is outside the coordinator; exhaustion never wraps into old authority.
-#[derive(Clone, Default)]
-pub(crate) struct CgroupFence(Arc<AtomicU64>);
-#[derive(Clone)]
-pub(crate) struct CgroupJobFence {
-    owner: CgroupFence,
-    issued: u64,
-}
-impl CgroupFence {
-    pub(crate) fn issue(&self) -> CgroupJobFence {
-        CgroupJobFence {
-            owner: self.clone(),
-            issued: self.0.load(Ordering::SeqCst),
-        }
-    }
-    pub(crate) fn invalidate(&self) {
-        let _ = self
-            .0
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
-                value.checked_add(1)
-            });
-    }
-    #[cfg(test)]
-    pub(crate) fn exhaust(&self) {
-        self.0.store(u64::MAX, Ordering::SeqCst);
-    }
-}
-impl CgroupJobFence {
-    fn current(&self) -> bool {
-        self.issued != u64::MAX && self.owner.0.load(Ordering::SeqCst) == self.issued
-    }
-    fn issued_by(&self, owner: &CgroupFence) -> bool {
-        Arc::ptr_eq(&self.owner.0, &owner.0)
-    }
-}
-
 /// One remaining allowance shared by walking, both samples, actual scanner
 /// checkpoints and publication. It is never renewed inside a transaction.
 #[derive(Clone)]
@@ -171,22 +137,20 @@ pub(crate) struct SharedCollectionWork {
     limit: usize,
     budget: Arc<Mutex<CgroupWalkBudget>>,
     control: CollectionControl,
-    fence: CgroupJobFence,
     stopped: Arc<Mutex<Option<CollectionOutcome>>>,
     /// Set where a pass-0 worker returned its collection: the stop state
     /// recorded by then is final, and later work (apply, the end sample,
     /// publication) checks `frozen`, which never stops, instead of the
-    /// worker's control. Budgets and the generation fence still apply.
+    /// worker's control. Budgets still apply.
     returned: Arc<AtomicBool>,
     frozen: CollectionControl,
 }
 impl SharedCollectionWork {
-    fn new(limits: CgroupWalkLimits, control: CollectionControl, fence: CgroupJobFence) -> Self {
+    fn new(limits: CgroupWalkLimits, control: CollectionControl) -> Self {
         Self {
             limit: limits.work_units,
             budget: Arc::new(Mutex::new(CgroupWalkBudget::new(limits))),
             control,
-            fence,
             stopped: Arc::new(Mutex::new(None)),
             returned: Arc::new(AtomicBool::new(false)),
             frozen: CollectionControl::new(None),
@@ -218,12 +182,6 @@ impl SharedCollectionWork {
             self.note_stop(CollectionOutcome::Cancelled(stop));
             return false;
         }
-        if !self.fence.current() {
-            self.note_stop(CollectionOutcome::Incomplete(
-                CgroupIncomplete::ChangedMembership,
-            ));
-            return false;
-        }
         if self.stopped.lock().unwrap().is_some() {
             return false;
         }
@@ -241,15 +199,12 @@ impl SharedCollectionWork {
     /// Charge work without latching any stop: for post-acceptance
     /// maintenance (the departed-generation prune) whose verdict
     /// inputs are already fixed. A refusal returns false and records
-    /// nothing — control cancellation, fence loss and budget
-    /// exhaustion stay for the collection's own outcome poll to
+    /// nothing — control cancellation and budget exhaustion
+    /// stay for the collection's own outcome poll to
     /// report, so a refused maintenance charge can neither downgrade
     /// a complete collection nor rewrite another stop.
     pub(crate) fn try_charge(&self, units: usize) -> bool {
         if self.control().check().is_err() {
-            return false;
-        }
-        if !self.fence.current() {
             return false;
         }
         if self.stopped.lock().unwrap().is_some() {
@@ -296,6 +251,8 @@ struct MemberTransaction {
     generation: MemberGeneration,
     /// Where its program was in memory when it was pinned.
     places: Option<[u64; 3]>,
+    /// Before anything was read of it.
+    pinned_ns: u64,
 }
 /// Pin preparation can read identity, but cannot mint an ID or authorize it.
 pub(crate) struct CgroupPreparation<'a> {
@@ -364,7 +321,7 @@ const MAPS_SHARE: usize = 8;
 /// into one worker and returns the continuation only after publication.
 pub(crate) struct CgroupCollectRequest {
     pub(crate) root: Arc<File>,
-    pub(crate) fence: CgroupJobFence,
+    pub(crate) execs: PassExecs,
     pub(crate) state: CgroupWalkState,
     pub(crate) round: CgroupRound,
     pub(crate) limits: CgroupWalkLimits,
@@ -414,7 +371,6 @@ pub(crate) struct CgroupCollection {
     outcome: ScopedCollectionOutcome,
     end: Option<MembershipSamples>,
     ready: BTreeSet<u32>,
-    invalidated: BTreeSet<u32>,
     left: left::Left,
     eligible: BTreeSet<u32>,
     looked_earlier: crate::discovery::scan_pass::LookedMembers,
@@ -455,8 +411,8 @@ impl CgroupCollection {
     pub(crate) fn root(&self) -> &Arc<File> {
         &self.root
     }
-    pub(crate) fn issued_by(&self, fence: &CgroupFence) -> bool {
-        self.work.fence.issued_by(fence)
+    pub(crate) fn issued_by(&self, owner: &ExecNotes) -> bool {
+        self.left.issued_by(owner)
     }
     /// The pass ran into the end of its work allowance.
     pub(crate) fn out_of_work(&self) -> bool {
@@ -483,7 +439,7 @@ impl CgroupCollection {
     }
     /// The pass has nothing more to say about this member.
     fn is_out(&self, pid: u32) -> bool {
-        self.invalidated.contains(&pid) || self.left.contains(pid)
+        self.left.contains(pid)
     }
     /// The members this pass took for a deep scan.
     pub(crate) fn taken(&self) -> BTreeSet<u32> {
@@ -522,9 +478,6 @@ impl CgroupCollection {
         let stopped = self.work.stopped();
         if let Some(CollectionOutcome::Cancelled(stop)) = stopped {
             return ScopedCollectionOutcome::Cancelled(stop);
-        }
-        if !self.work.fence.current() {
-            return ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::GenerationChanged);
         }
         stopped.map_or(self.outcome, ScopedCollectionOutcome::from)
     }
@@ -565,16 +518,14 @@ impl CgroupCollection {
             ScopedCollectionGap::ProcessUnavailable,
         ));
     }
-    pub(crate) fn invalidate(&mut self, pid: u32) {
-        if self.originals.contains_key(&pid) {
-            self.invalidated.insert(pid);
-            self.note(ScopedCollectionOutcome::Incomplete(
-                ScopedCollectionGap::GenerationChanged,
-            ));
-        }
+    /// Before the pass is published: nothing it read of a program that has
+    /// replaced itself since may be used, also where the new one looks alike.
+    pub(crate) fn leave_out_replaced(&mut self) {
+        self.left.take_noted(self.originals.values());
+        self.note_left();
     }
     pub(crate) fn preparation(&self, pid: u32) -> Option<CgroupPreparation<'_>> {
-        if !self.work.fence.current() || self.is_out(pid) || !self.eligible.contains(&pid) {
+        if self.is_out(pid) || !self.eligible.contains(&pid) {
             return None;
         }
         let member = self.originals.get(&pid)?;
@@ -614,8 +565,7 @@ impl CgroupCollection {
         // Who waits for its turn is asked too: it keeps what it had only when
         // it is still here. The walker-owned locators move through the
         // transaction; no extra path copies escape the walker path budget.
-        self.locators
-            .retain(|pid, _| !self.invalidated.contains(pid) && !self.left.contains(*pid));
+        self.locators.retain(|pid, _| !self.left.contains(*pid));
         // A frozen pass 0 hands the stop-acceptance gate its never-stopping
         // control, so the gate ignores SIGINT there; the harness never
         // selects pass 0.

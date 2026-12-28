@@ -7,7 +7,8 @@ use super::*;
 owned_state! {
     /// The cgroup scope's transaction and the facts carried between its passes.
     pub(crate) struct CgroupPass {
-        cgroup_fence: CgroupFence,
+        /// Tells a pass that works on its own thread who replaced its program.
+        execs: crate::inspect_system::inventory_cgroup::ExecNotes,
         pending_cgroup: Option<(CgroupCollection, u64)>,
         completed_cgroup: Option<CgroupCompletion>,
         /// File-derived scan facts carried between cgroup passes. Each entry
@@ -53,7 +54,7 @@ owned_state! {
 impl CgroupPass {
     pub(crate) fn new() -> Self {
         Self {
-            cgroup_fence: CgroupFence::default(),
+            execs: Default::default(),
             pending_cgroup: None,
             completed_cgroup: None,
             cgroup_file_facts: crate::discovery::scan::RetainedFileFacts::default(),
@@ -69,17 +70,15 @@ impl CgroupPass {
         }
     }
 
-    /// The scope changed under a collection: it may not commit as it is.
-    pub(crate) fn invalidate_fence(&mut self) {
-        self.cgroup_fence.invalidate();
+    /// The process replaced its program at `at`: a pass under way or waiting
+    /// to publish must not use what it read of it before.
+    pub(crate) fn note_exec(&mut self, pid: u32, at: Option<u64>) {
+        self.execs.note(pid, at);
     }
 
-    /// The process changed its image: a collection waiting to publish
-    /// must not use what it read of it.
-    pub(crate) fn invalidate_member(&mut self, pid: u32) {
-        if let Some((collection, _)) = &mut self.pending_cgroup {
-            collection.invalidate(pid);
-        }
+    /// The same when only a call of the new program proves it.
+    pub(crate) fn note_proven_exec(&self, pid: u32) {
+        self.execs.note_proven(pid);
     }
 
     /// Whether the passes have walked the whole cgroup at least once.
@@ -656,7 +655,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let request = CgroupCollectRequest {
             round,
             root,
-            fence: self.cgroup_pass.cgroup_fence.issue(),
+            execs: self.cgroup_pass.execs.issue(),
             state,
             limits,
             control,
@@ -725,7 +724,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let Scope::Cgroup { dir, .. } = self.engine.inputs.scope() else {
             bail!("scoped cgroup collection cannot apply to a PID/System coordinator");
         };
-        if !collection.issued_by(&self.cgroup_pass.cgroup_fence) {
+        if !collection.issued_by(&self.cgroup_pass.execs) {
             bail!("cgroup collection was not issued by this coordinator");
         }
         if !Arc::ptr_eq(dir, collection.root()) {

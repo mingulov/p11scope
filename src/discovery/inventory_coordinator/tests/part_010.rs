@@ -259,7 +259,7 @@ fn collect_with_window(
     let shrunk = InventoryDiscoveryLimits::new(work.per_operation_bytes, window, work.retained())
         .expect("the test window keeps the run's byte ceiling");
     let carried = std::mem::take(&mut coordinator.cgroup_pass.cgroup_file_facts);
-    let fence = coordinator.cgroup_pass.cgroup_fence.issue();
+    let execs = coordinator.cgroup_pass.execs.issue();
     let scan_budget = coordinator.collector_budget(
         CaptureWorkBudget::for_inventory(shrunk).with_retained_file_facts(carried),
         false,
@@ -267,7 +267,7 @@ fn collect_with_window(
     let request = CgroupCollectRequest {
         round: Default::default(),
         root,
-        fence,
+        execs,
         state,
         limits,
         control: CollectionControl::new(None),

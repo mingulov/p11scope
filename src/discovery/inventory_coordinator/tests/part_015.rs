@@ -693,7 +693,7 @@ fn a_collection_exec_requires_the_original_same_domain_live_ticket() {
 }
 
 #[test]
-fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
+fn cgroup_collection_exec_refuses_mismatch_and_leaves_out_only_the_program() {
     let child = crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();
     let pid = child.id();
     let mut scene = CaptureScene::new(2);
@@ -715,7 +715,6 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
     scene.coordinator.engine.inputs.scope = crate::scope::cgroup(scene._dir.path()).unwrap();
     let mut native = NativeScene::over(scene, 0);
     native.scene.coordinator.leader_exit.exit_clocks_comparable = true;
-    // The staged transaction is usable before the EXEC invalidation.
     let collection = native
         .scene
         .coordinator
@@ -731,10 +730,8 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
         collection
             .preparation(pid)
             .is_some_and(|preparation| preparation.check()),
-        "the pending scan transaction is usable before EXEC invalidation"
+        "the pending scan transaction is usable before the EXEC"
     );
-    let work = collection.work();
-    assert!(work.charge(0), "the job fence starts fresh");
     native.scene.coordinator.cgroup_pass.pending_cgroup = Some((collection, 2_000));
     // A mismatching in-window ticket refuses: invalidations only.
     native.answer(pid, birth, 99);
@@ -771,15 +768,19 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
         staged.contains(&"collection-window exec task unproven".to_string()),
         "the refusal is disclosed: {staged:?}"
     );
-    assert!(
-        !work.charge(0),
-        "the refused hook invalidated the job fence"
-    );
-    let (pending, _) = native.scene.coordinator.cgroup_pass.pending_cgroup.as_ref().unwrap();
-    assert!(
-        pending.preparation(pid).is_none(),
-        "the refused hook invalidated the pending collection"
-    );
+    // It was before the pass met the program, so the pass read the new one.
+    // One that comes later takes out this program and nobody else.
+    let coordinator = &mut native.scene.coordinator;
+    let (mut pending, _) = coordinator.cgroup_pass.pending_cgroup.take().unwrap();
+    pending.leave_out_replaced();
+    assert!(pending.preparation(pid).is_some());
+    let hooked = crate::attach::monotonic_ns().unwrap();
+    let mut later = exec_hook_drain_for_pid(native.domain, pid, at + 1, hooked);
+    later.records[0].binding_id = 41;
+    native.stage(NativeBatch::Lifecycle(later));
+    pending.leave_out_replaced();
+    assert!(pending.preparation(pid).is_none());
+    assert!(pending.proves_its_share());
 }
 
 #[test]

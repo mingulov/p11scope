@@ -67,7 +67,7 @@ use crate::discovery::scan::{
 use crate::discovery::sweep_attribution::AttributionLoss;
 use crate::discovery::unbound_exe::{ExeResolver, ProcReads, ScanLearned};
 use crate::inspect_system::inventory_cgroup::{
-    CgroupAdmissionPermit, CgroupCollectRequest, CgroupCollection, CgroupFence,
+    CgroupAdmissionPermit, CgroupCollectRequest, CgroupCollection,
     OPERATOR_STOP_PARTIAL_SCAN_GAP_SUBJECT, ScopedCollectionOutcome, SharedCollectionWork,
 };
 use crate::inventory_diagnostics::{

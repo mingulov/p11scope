@@ -27,7 +27,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
     let request = CgroupCollectRequest {
         round: Default::default(),
         root: Arc::clone(dir),
-        fence: coordinator.cgroup_pass.cgroup_fence.issue(),
+        execs: coordinator.cgroup_pass.execs.issue(),
         state: CgroupWalkState::default(),
         limits: CgroupWalkLimits::default(),
         control: control.clone(),
@@ -188,60 +188,6 @@ fn cgroup_tiny_remaining_budget_stops_before_provider_preparation() {
         0,
         "no next provider identity read after allowance exhaustion"
     );
-    assert_eq!(coordinator.adapter.len(), 0);
-    assert_eq!(coordinator.attach_set.len(), 0);
-    assert_ne!(
-        coordinator.take_cgroup_completion().unwrap().outcome,
-        ScopedCollectionOutcome::Complete
-    );
-}
-
-#[test]
-fn cgroup_exhausted_exec_fence_never_wraps_or_reads_provider_inputs() {
-    use crate::discovery::inventory_attach_set::provider_read_test;
-    let (_fixture, child, mut coordinator) = cgroup_provider_scene();
-    let old = coordinator
-        .cgroup_collector(
-            CgroupWalkState::default(),
-            CgroupWalkLimits::default(),
-            CollectionControl::new(None),
-            None,
-            scopekit_cgroup::walk::CollectionProgress::new(),
-        )
-        .unwrap()();
-    assert!(old.preparation(child.id()).is_some());
-    coordinator.cgroup_pass.cgroup_fence.exhaust();
-    coordinator.cgroup_pass.cgroup_fence.invalidate();
-    let stale_work = old.work();
-    assert!(!stale_work.charge(0));
-    coordinator.apply_cgroup_collection(old, 1_000).unwrap();
-    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = reads.clone();
-    provider_read_test::observe(
-        move || counter.set(counter.get() + 1),
-        || coordinator.commit_batch(false).unwrap(),
-    );
-    let stale = coordinator.take_cgroup_completion().unwrap();
-    assert_eq!(
-        stale.outcome,
-        ScopedCollectionOutcome::Incomplete(
-            crate::inspect_system::inventory_cgroup::ScopedCollectionGap::GenerationChanged
-        )
-    );
-    assert_eq!(reads.get(), 0);
-    assert_eq!(coordinator.adapter.len(), 0);
-    let fresh = coordinator
-        .cgroup_collector(
-            stale.state,
-            CgroupWalkLimits::default(),
-            CollectionControl::new(None),
-            None,
-            scopekit_cgroup::walk::CollectionProgress::new(),
-        )
-        .unwrap()();
-    assert_eq!(fresh.member_pids().count(), 0);
-    coordinator.apply_cgroup_collection(fresh, 2_000).unwrap();
-    coordinator.commit_batch(false).unwrap();
     assert_eq!(coordinator.adapter.len(), 0);
     assert_eq!(coordinator.attach_set.len(), 0);
     assert_ne!(

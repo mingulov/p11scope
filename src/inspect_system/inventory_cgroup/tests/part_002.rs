@@ -400,7 +400,6 @@ fn object_confirmation_stop_after_returning_metadata_blocks_next_check() {
     let work = SharedCollectionWork::new(
         CgroupWalkLimits::default(),
         control.clone(),
-        CgroupFence::default().issue(),
     );
     let checks = ReturningChecks {
         file: tempfile::tempfile().unwrap(),

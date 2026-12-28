@@ -23,7 +23,7 @@ pub(crate) fn collect_with(
 ) -> CgroupCollection {
     let started = monotonic_ns();
     let observer = request.observer.as_ref().map(|observer| observer.launch());
-    let work = SharedCollectionWork::new(request.limits.clone(), request.control, request.fence);
+    let work = SharedCollectionWork::new(request.limits.clone(), request.control);
     work.budget.lock().unwrap().set_progress(request.progress);
     // One that has left since the last pass is not a failure of this one.
     let mut held = request.round.parts.held();
@@ -90,12 +90,14 @@ pub(crate) fn collect_with(
     };
     let mut pinned = BTreeMap::new();
     let mut requests = BTreeMap::new();
-    let mut left = left::Left::default();
+    let mut left = left::Left::of(request.execs);
     left.groups(candidates.removed);
     for (index, (pid, locator)) in candidates.candidates.into_iter().enumerate() {
         if !work.charge(7) {
             break;
         }
+        // Without a clock every exec counts as a later one.
+        let pinned_ns = monotonic_ns().unwrap_or(0);
         #[allow(clippy::disallowed_methods)] // An inspection holds no view table.
         match ProcessView::open_with_budget(ProcessViewId::at_index(index as u32), pid, &mut budget)
         {
@@ -108,6 +110,7 @@ pub(crate) fn collect_with(
                     original: Arc::new(view),
                     generation,
                     places: left::program_places(pid),
+                    pinned_ns,
                 };
                 if member.generation.start_time.is_some()
                     && member.generation.exe.is_some()
@@ -458,7 +461,6 @@ pub(crate) fn collect_with(
         outcome,
         end: None,
         ready: BTreeSet::new(),
-        invalidated: BTreeSet::new(),
         left,
         eligible,
         looked_earlier: request.round.looked,

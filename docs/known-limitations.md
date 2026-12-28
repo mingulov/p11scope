@@ -167,8 +167,10 @@ signs all the time:
   seconds, for 45 seconds: 67 to 180 of about 490 were under its key in four
   runs, and key tracking ended early in one of them.
 
-`--system` shares this code; it was not tested beside short jobs. `--pid` was
-not affected in the one run made.
+`--system` shares this code. Beside 40 short programs, one after the other, all
+500 signatures of another program were under its key in one row in 12 of 13 runs;
+in one run, on a busy machine, 484 were, in two rows. `--pid` was not affected in
+the one run made.
 
 What helps: watch the program with `--pid`. If tracking has stopped, start the
 capture again.

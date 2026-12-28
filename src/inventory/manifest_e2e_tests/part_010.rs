@@ -3,15 +3,17 @@ const SIGNER_SIGNS: u32 = 500;
 /// How much work a tool does, in turn: how long p11scope knows a program before
 /// it follows its keys depends on the machine.
 const TOOL_WORK: [&str; 4] = ["1", "8", "40", "160"];
-/// Runs until one had every hook run and a tool that hit the case.
-const SHORT_TOOLS_RUNS: usize = 3;
+/// Runs until one had every hook run, no new start of the key histories, and a
+/// tool that hit the case.
+const SHORT_TOOLS_RUNS: usize = 5;
 
 /// A program signs all the time while short tools use the same provider. A
 /// short tool ends some 10 ms after its first call, before its key history can
 /// begin: its lost calls are its own and must leave the signer's one key row
 /// whole. Only some tools are known but not yet followed when their calls are
-/// lost, so the cell runs forty of four lengths, and again when none was or when
-/// the kernel skipped some of our hooks: such a run does not test the rule.
+/// lost, so the cell runs forty of four lengths, and again when none was, when the
+/// kernel skipped some of our hooks, or when all key histories began again beside
+/// the short tools (KI-62): such a run does not test the rule.
 #[test]
 #[ignore = "privileged: short tools beside a signer that runs all the time, --system key rows"]
 fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> Result<()> {
@@ -25,11 +27,11 @@ fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> 
             match short_tools_run(run, &signer, &tool, &module, &observer)? {
                 ShortTools::Tested => return Ok(()),
                 ShortTools::NoToolHit => complete += 1,
-                ShortTools::HooksSkipped => {}
+                ShortTools::HistoriesEnded => {}
             }
         }
         anyhow::bail!(
-            "none of {SHORT_TOOLS_RUNS} runs tested the rule: the kernel skipped hooks in {}, and in \
+            "none of {SHORT_TOOLS_RUNS} runs tested the rule: all key histories ended in {}, and in \
              {complete} no tool lost calls while it was known",
             SHORT_TOOLS_RUNS - complete
         )
@@ -57,7 +59,39 @@ fn calls_lost_while_known(report: &serde_json::Value) -> Result<u64> {
 enum ShortTools {
     Tested,
     NoToolHit,
-    HooksSkipped,
+    HistoriesEnded,
+}
+
+/// All key histories ended and began again. Each signature is then in a key row,
+/// is one whose key is not known, or is one of the calls that the report names as
+/// not in key tracking (two calls each).
+fn judge_ended_histories(
+    observations: &serde_json::Value,
+    signed: u64,
+    rows: &[(u64, u64)],
+) -> Result<String> {
+    const CKM_SHA256_RSA_PKCS: u64 = 0x40;
+    let list = |field: &str| observations[field].as_array().context(field.to_string());
+    let in_rows: u64 = rows.iter().map(|(_, completed)| completed).sum();
+    let without_key: u64 = list("unknown_key_operations")?
+        .iter()
+        .filter(|bucket| bucket["category"] == "sign")
+        .filter_map(|bucket| bucket["mechanisms"].as_array())
+        .flatten()
+        .filter(|mechanism| mechanism["mechanism"] == CKM_SHA256_RSA_PKCS)
+        .filter_map(|mechanism| mechanism["terminals"].as_u64())
+        .sum();
+    let calls_named: u64 = list("unattributed")?
+        .iter()
+        .filter_map(|row| row["count"].as_u64())
+        .sum();
+    let told = in_rows + without_key;
+    ensure!(
+        in_rows > 0 && told <= signed && 2 * (signed - told) <= calls_named,
+        "signed {signed}: {in_rows} in key rows, {without_key} without a key, and the report names \
+         {calls_named} calls outside key tracking"
+    );
+    Ok(format!("rows={in_rows} without_key={without_key} calls_named={calls_named}"))
 }
 
 fn short_tools_run(
@@ -161,20 +195,22 @@ fn short_tools_run(
         .iter()
         .find(|gap| gap["subject"] == "joint audit made no progress");
     ensure!(stall.is_none(), "key tracking stood still: {stall:?}");
-    if !hooks_ran {
-        // The kernel skipped some of our hooks. That ends the histories of
-        // every process, by design: each signature is still counted, with
-        // its key or as one whose key is not known. After the last call no
-        // history begins again: the view is then partial, and says so.
+    let whole = rows.contains(&(signed, signed));
+    if !hooks_ran || !whole && observations["reason"] == "proof_refused_fallback" {
+        // The kernel skipped some of our hooks, or a refused proof about a tool
+        // ended the histories of every process (KI-62; mostly it ends only the
+        // tool's own). After the last call no history begins again: the view is
+        // then partial, and says so.
         println!(
-            "SHORT_TOOLS status={} {}",
+            "SHORT_TOOLS status={} reason={} {}",
             observations["status"],
-            judge_mt_key_counts(observations, signed, of_the_signer)?
+            observations["reason"],
+            judge_ended_histories(observations, signed, &rows)?
         );
-        return Ok(ShortTools::HooksSkipped);
+        return Ok(ShortTools::HistoriesEnded);
     }
     ensure!(
-        rows.contains(&(signed, signed)),
+        whole,
         "the signer's {signed} signatures are not in one key row: {rows:?}; gaps {}",
         observations["gaps"]
     );

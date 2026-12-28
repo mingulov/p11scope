@@ -2,7 +2,16 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::resources::SemanticResourceRefusal;
+use super::work::Unusable;
+use super::{
+    EdgeMechStat, EdgeSemantics, EffectOrigin, EndState, KeyReceipt, MAX_EDGE_MECHANISMS,
+    MAX_EDGE_PROVENANCE_FUNCTIONS, MAX_EDGE_PROVENANCE_RETURNS, OperationSink, SemanticCall,
+    resources,
+};
+use crate::keymeta::CompletionEvidence;
+use p11scope_ebpf_common::{SlotSemantics, capture, direct, lifecycle, transition};
+use pkcs11_types::CkRv;
 
 impl EdgeSemantics {
     /// Feed one completed call. Returns the number of per-edge keys
@@ -13,7 +22,7 @@ impl EdgeSemantics {
     #[cfg(test)]
     pub(crate) fn observe(&mut self, call: &SemanticCall) -> u64 {
         let origin = EffectOrigin::placeholder();
-        self.observe_with_effects(call, &origin, &mut NoSink)
+        self.observe_with_effects(call, &origin, &mut super::NoSink)
     }
 
     /// Feed one completed call with typed transition notifications:

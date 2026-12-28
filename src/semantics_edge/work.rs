@@ -4,12 +4,19 @@
 //! here for every caller: one that wants the call done runs its work to the
 //! end, the disposal takes it in bounded steps.
 
-use super::*;
+use super::cursors::{
+    EdgeInvalidationCursor, EdgeRetireCursor, EdgeRetireScope, PendingAdmissionCursor, SessionPost,
+};
+use super::{EdgeSemantics, EffectOrigin, KeyReceipt, OperationSink, SemanticCall};
+use crate::keymeta::CompletionEvidence;
 use crate::library_run::Refusal;
+use crate::semantics_objects::journal::LeafBudget;
+use p11scope_ebpf_common::{SESSION_NONE, SlotSemantics, lifecycle};
+use pkcs11_types::CkRv;
 
 /// What a call will do ([`EdgeSemantics::work_of`]).
 #[derive(Debug, Clone)]
-pub(crate) enum CallWork {
+pub(super) enum CallWork {
     /// Without usable content: it is counted by the reason.
     Nothing,
     /// It touches a few records and is never done in parts.
@@ -24,7 +31,7 @@ pub(crate) enum CallWork {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AtOnce {
+pub(super) enum AtOnce {
     /// It says nothing about the present run of the library.
     EarlierRun,
     /// A completion, an async id or a join.
@@ -36,7 +43,7 @@ pub(crate) enum AtOnce {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EndOfAll {
+pub(super) enum EndOfAll {
     /// `C_Finalize` succeeded.
     Finalized,
     /// The library says that it is not initialized.
@@ -45,11 +52,34 @@ pub(crate) enum EndOfAll {
     Lost,
 }
 
+/// How a call goes on that a caller in steps has begun.
+#[allow(clippy::large_enum_variant)] // One at a time, and it moves only once.
+pub(crate) enum CallStart {
+    /// It is only to be observed, and that reads nothing.
+    Nothing,
+    /// It is still to be observed; that touches a few records.
+    AtOnce,
+    /// This work is all it does ([`EdgeSemantics::poll_work`]); it must not be
+    /// observed as well.
+    InSteps(WorkCursor),
+}
+
 /// Started work that touches many records, with its place in them.
-pub(crate) enum WorkCursor {
+pub(crate) struct WorkCursor(Work);
+
+enum Work {
     Queue(PendingAdmissionCursor),
     EndAll(EdgeInvalidationCursor),
     End(EdgeRetireCursor),
+}
+
+impl WorkCursor {
+    pub(super) fn loss(origin: EffectOrigin) -> Self {
+        Self(Work::EndAll(EdgeInvalidationCursor::new(
+            EndOfAll::Lost,
+            origin,
+        )))
+    }
 }
 
 /// Why a call has no usable content.
@@ -85,7 +115,7 @@ impl EdgeSemantics {
 
     /// What the call will do; nothing changes. `None` when `budget` cannot pay
     /// for the one session row that a login or logout is judged by.
-    pub(crate) fn work_of(&self, call: &SemanticCall, budget: &mut LeafBudget) -> Option<CallWork> {
+    pub(super) fn work_of(&self, call: &SemanticCall, budget: &mut LeafBudget) -> Option<CallWork> {
         match Self::usable(call) {
             Ok(descriptor) => self.work_of_usable(call, &descriptor, budget),
             Err(_) => Some(CallWork::Nothing),
@@ -205,19 +235,25 @@ impl EdgeSemantics {
         Some(CallWork::End(scope))
     }
 
-    /// Count the call and start its work for a caller that goes on with
-    /// [`Self::poll_work`]. `None` for work that is not done in steps: such a
-    /// call is still to be observed.
-    pub(crate) fn start_in_steps(
+    /// Begin a call for a caller that goes in steps: decide what it does and,
+    /// when that touches many records, count it and start the work. `None`
+    /// when `budget` cannot pay for the decision; nothing changed then.
+    pub(crate) fn begin(
         &mut self,
         call: &SemanticCall,
         origin: &EffectOrigin,
-        work: CallWork,
-    ) -> Option<WorkCursor> {
-        if !matches!(work, CallWork::Nothing | CallWork::AtOnce(_)) {
-            self.count(call);
-        }
-        self.start(work, call, origin)
+        budget: &mut LeafBudget,
+    ) -> Option<CallStart> {
+        let work = self.work_of(call, budget)?;
+        Some(match work {
+            CallWork::Nothing => CallStart::Nothing,
+            CallWork::AtOnce(_) => CallStart::AtOnce,
+            work => {
+                self.count(call);
+                let cursor = self.start(work, call, origin);
+                CallStart::InSteps(cursor.expect("all other work goes in steps"))
+            }
+        })
     }
 
     fn start(
@@ -226,14 +262,14 @@ impl EdgeSemantics {
         call: &SemanticCall,
         origin: &EffectOrigin,
     ) -> Option<WorkCursor> {
-        Some(match work {
+        Some(WorkCursor(match work {
             CallWork::Nothing | CallWork::AtOnce(_) => return None,
-            CallWork::Queue => WorkCursor::Queue(PendingAdmissionCursor::new(call.clone())),
+            CallWork::Queue => Work::Queue(PendingAdmissionCursor::new(call.clone())),
             CallWork::EndAll(why) => {
                 if why == EndOfAll::Finalized {
                     self.run.ended(call.ts_ns);
                 }
-                WorkCursor::EndAll(EdgeInvalidationCursor::new(why, origin.clone()))
+                Work::EndAll(EdgeInvalidationCursor::new(why, origin.clone()))
             }
             CallWork::End(scope) => {
                 match &scope {
@@ -243,9 +279,9 @@ impl EdgeSemantics {
                     }
                     _ => {}
                 }
-                WorkCursor::End(EdgeRetireCursor::new(scope, origin.clone()))
+                Work::End(EdgeRetireCursor::new(scope, origin.clone()))
             }
-        })
+        }))
     }
 
     /// Go on with started work as far as `budget` reaches. Returns whether it
@@ -257,10 +293,10 @@ impl EdgeSemantics {
         sink: &mut S,
         budget: &mut LeafBudget,
     ) -> bool {
-        match cursor {
-            WorkCursor::Queue(cursor) => self.poll_pending_admission_step(cursor, sink, budget),
-            WorkCursor::EndAll(cursor) => self.poll_invalidation_step(cursor, sink, budget),
-            WorkCursor::End(cursor) => self.poll_retire_step(cursor, sink, budget),
+        match &mut cursor.0 {
+            Work::Queue(cursor) => self.poll_pending_admission_step(cursor, sink, budget),
+            Work::EndAll(cursor) => self.poll_invalidation_step(cursor, sink, budget),
+            Work::End(cursor) => self.poll_retire_step(cursor, sink, budget),
         }
     }
 

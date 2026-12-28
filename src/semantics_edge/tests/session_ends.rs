@@ -217,10 +217,13 @@ operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0
         effects: &mut Vec<OperationEffect>,
     ) {
         use crate::semantics_objects::journal::LeafBudget;
-        let work = edge.work_of(call, &mut LeafBudget::new(units)).unwrap();
-        let Some(mut cursor) = edge.start_in_steps(call, origin, work) else {
-            edge.observe_with_effects(call, origin, effects);
-            return;
+        let start = edge.begin(call, origin, &mut LeafBudget::new(units));
+        let mut cursor = match start.expect("enough to decide") {
+            CallStart::InSteps(cursor) => cursor,
+            CallStart::Nothing | CallStart::AtOnce => {
+                edge.observe_with_effects(call, origin, effects);
+                return;
+            }
         };
         for _ in 0..100_000 {
             let mut gate = LeafBudget::new(units);

@@ -2,13 +2,15 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::resources::ResourceLease;
+use super::work::EndOfAll;
+use super::{CallOrigin, EffectOrigin, EndState, OpenSession, PendingRoute, SemanticCall};
 
 /// Resumable budgeted invalidation cursor: drains active machines
 /// one per leaf, then pending/detached payloads and open bindings.
 /// Held by the disposal across credits; the edge maps themselves
 /// retain the remaining entries (pop reduces, no snapshot).
-pub(crate) struct EdgeInvalidationCursor {
+pub(super) struct EdgeInvalidationCursor {
     pub(super) phase: EdgeInvalidationPhase,
     pub(super) origin: EffectOrigin,
     pub(super) why: EndOfAll,
@@ -38,7 +40,7 @@ pub(super) enum EdgeInvalidationPhase {
 /// What follows the end of one session: a count (free) or the row of the new
 /// session (1 leaf).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum SessionPost {
+pub(super) enum SessionPost {
     /// CLOSE_SESSION OK: count unmatched_closes when no open existed.
     Close,
     /// SESSION_CLOSED/HANDLE_INVALID reconcile: count
@@ -52,7 +54,7 @@ pub(crate) enum SessionPost {
 /// The sessions and operations that one call ends, when it does not end all
 /// ([`EndOfAll`]).
 #[derive(Debug, Clone)]
-pub(crate) enum EdgeRetireScope {
+pub(super) enum EdgeRetireScope {
     /// One session: forget its open, end its machines as `end_unknown`
     /// (false=Cancelled), drop its pendings, float its async ids,
     /// then apply `post`. Covers CLOSE_SESSION OK (`Close`),
@@ -118,7 +120,7 @@ impl EdgeRetireScope {
 /// queue in the caller's assoc queue (same shared budget). Preserves
 /// terminal reasons (Cancelled for owned/selected, Unknown for
 /// unproven) and effect order (map order per phase).
-pub(crate) struct EdgeRetireCursor {
+pub(super) struct EdgeRetireCursor {
     pub(super) scope: EdgeRetireScope,
     pub(super) origin: EffectOrigin,
     pub(super) phase: EdgeRetirePhase,
@@ -221,7 +223,7 @@ pub(super) enum EdgeRetirePhase {
 /// [`MAX_EDGE_PENDING`] — every map lookup charged before it reads
 /// through the shared gate, one leaf per visit, with the charged
 /// visit and the eviction best retained across yields.
-pub(crate) struct PendingAdmissionCursor {
+pub(super) struct PendingAdmissionCursor {
     /// The call, until it is inserted. Eviction terminals name the evicted
     /// call, never this one, so its origin is not kept.
     pub(super) call: SemanticCall,

@@ -2,7 +2,12 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::{
+    AsyncId, CallOrigin, CompleteEligible, EdgeSemantics, EffectOrigin, OperationSink, PendingCall,
+    SemanticCall,
+};
+use p11scope_ebpf_common::{FUNCTION_NONE, SlotSemantics, capture, lifecycle};
+use pkcs11_types::CkRv;
 
 impl EdgeSemantics {
     /// Async lifecycle, mirroring `observe_async` minus the

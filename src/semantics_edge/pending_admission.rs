@@ -2,7 +2,15 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::cursors::{
+    EvictedRecord, PendingAdmissionBest, PendingAdmissionCursor, PendingAdmissionPhase,
+};
+use super::{
+    CallOrigin, EdgeSemantics, EffectOrigin, EndState, MAX_EDGE_PENDING, OperationSink,
+    PendingCall, PendingRoute,
+};
+use crate::keymeta::CompletionEvidence;
+use crate::semantics_objects::journal::LeafBudget;
 
 impl EdgeSemantics {
     /// Drive one budgeted pending-admission step through the shared

@@ -2,7 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::cursors::{EdgeInvalidationCursor, EdgeInvalidationPhase};
+use super::work::{EndOfAll, WorkCursor};
+use super::{EdgeSemantics, EffectOrigin, EndState, NoSink, OperationSink, resources};
+use crate::semantics_objects::journal::LeafBudget;
+use p11scope_ebpf_common::SESSION_NONE;
 
 impl EdgeSemantics {
     /// Capture-loss boundary / retirement / eviction (C2): every live
@@ -41,7 +45,7 @@ impl EdgeSemantics {
             EffectOrigin::placeholder()
         };
         self.run.lose_track();
-        WorkCursor::EndAll(EdgeInvalidationCursor::new(EndOfAll::Lost, origin))
+        WorkCursor::loss(origin)
     }
 
     /// Drive one budgeted invalidation step through the shared

@@ -3,6 +3,7 @@
 //! Before-growth boundaries over the actual production reducer and pool.
 
 use super::*;
+use p11scope_ebpf_common::transition;
 use resources::*;
 
 #[path = "../../build_support/semantic_rustc.rs"]

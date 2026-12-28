@@ -2,7 +2,18 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::resources::{ResourceLease, SemanticResourcePool, SemanticResourceRefusal};
+use super::{
+    AsyncId, CompleteEligible, EdgeMechStat, EdgeSemantics, EffectOrigin, MAX_EDGE_ACTIVE_OPS,
+    MAX_EDGE_MECHANISMS, MAX_EDGE_PROVENANCE_FUNCTIONS, MAX_EDGE_PROVENANCE_RETURNS,
+    MAX_EDGE_SESSIONS, NoSink, OpMachine, OpenSession, OperationSink, PendingCall, PendingRoute,
+    PreparedResourceTransition, S1Occupancy, SemanticCall, resources,
+};
+use p11scope_ebpf_common::{
+    FUNCTION_NONE, SESSION_NONE, SlotSemantics, capture, direct, lifecycle, semantic_flags,
+    transition,
+};
+use pkcs11_types::CkRv;
 
 impl EdgeSemantics {
     /// A0 lens (R3): this edge's session/operation/mechanism maps.

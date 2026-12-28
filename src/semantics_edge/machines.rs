@@ -2,7 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::{
+    EdgeSemantics, EffectOrigin, EndState, KeyReceipt, MAX_EDGE_ACTIVE_OPS, OpMachine, OpState,
+    OperationEffect, OperationId, OperationOutcome, OperationSink, SemanticCall, resources,
+};
+use crate::keymeta::{CompletionEvidence, LengthOutcome};
+use p11scope_ebpf_common::{SlotSemantics, capture, transition};
+use pkcs11_types::CkRv;
+use std::collections::BTreeSet;
 
 impl EdgeSemantics {
     /// Start (or replace) one operation machine: bound-checked,

@@ -4,8 +4,14 @@
 //! only now. They are counted, but they touch no session and no operation of
 //! the present run.
 
-use super::*;
+use super::{
+    EdgeSemantics, EffectOrigin, EndState, KeyReceipt, OpMachine, OpState, OperationEffect,
+    OperationId, OperationSink, SemanticCall,
+};
+use crate::keymeta::CompletionEvidence;
 use crate::library_run::Refusal;
+use p11scope_ebpf_common::{SlotSemantics, capture, direct, lifecycle, semantic_flags, transition};
+use pkcs11_types::CkRv;
 
 impl EdgeSemantics {
     /// Whether the call says nothing about the present run of the library

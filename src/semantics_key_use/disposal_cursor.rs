@@ -3,6 +3,7 @@
 //! split-from: src/semantics_key_use.rs
 
 use super::*;
+use crate::semantics_edge::{CallStart, WorkCursor};
 
 impl OperationSink for CaptureSink {
     const WANTS_EFFECTS: bool = true;
@@ -178,7 +179,7 @@ pub(crate) struct FeedDisposalCursor {
     /// credits: that of the pending head, which pops afterwards WITHOUT being
     /// observed (this work is all it does), or, with no head left, the end of
     /// what the throwaway still holds.
-    pub(super) work: Option<crate::semantics_edge::WorkCursor>,
+    pub(super) work: Option<WorkCursor>,
     /// Captured head effects awaiting the FIFO drain, in emission
     /// order: the drain empties this before the next head is selected
     /// or the feed finalizes, so preservation completes per head.
@@ -486,11 +487,12 @@ impl FeedDisposalCursor {
             if self.is_joint {
                 let peeked = self.pending_peek.as_ref().expect("peek retained");
                 let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
-                let Some(work) = throwaway.work_of(&peeked.facts, gate) else {
-                    return false;
-                };
-                bounded = matches!(work, crate::semantics_edge::CallWork::AtOnce(_));
-                self.work = throwaway.start_in_steps(&peeked.facts, &peeked.origin, work);
+                match throwaway.begin(&peeked.facts, &peeked.origin, gate) {
+                    None => return false,
+                    Some(CallStart::Nothing) => {}
+                    Some(CallStart::AtOnce) => bounded = true,
+                    Some(CallStart::InSteps(work)) => self.work = Some(work),
+                }
             }
             let peeked = self.pending_peek.take().expect("peek retained");
             let (position, native) = (peeked.position, peeked.native);

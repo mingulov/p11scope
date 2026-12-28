@@ -43,19 +43,13 @@
 //! still starts its operation (mechanism unknown) under A1, where the
 //! capture-wide reducer drops the binding.
 
-use crate::keymeta::{CompletionEvidence, LengthOutcome};
-use crate::semantics::{cancel_operation_mask, direct_cancel_flag};
-use crate::semantics_objects::journal::LeafBudget;
-use p11scope_ebpf_common::{
-    FUNCTION_NONE, SESSION_NONE, SlotSemantics, USER_TYPE_NONE, capture, direct, lifecycle,
-    semantic_flags, transition,
-};
+use p11scope_ebpf_common::{FUNCTION_NONE, SESSION_NONE, SlotSemantics, USER_TYPE_NONE, capture};
 use pkcs11_types::CkRv;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "semantics_edge/resources.rs"]
 pub(crate) mod resources;
-use resources::{ResourceLease, ScratchLease, SemanticResourcePool, SemanticResourceRefusal};
+use resources::{ResourceLease, ScratchLease};
 
 mod accounting;
 mod async_ops;
@@ -68,8 +62,7 @@ mod observe;
 mod pending_admission;
 mod retire;
 mod work;
-pub(crate) use cursors::*;
-pub(crate) use work::*;
+pub(crate) use work::{CallStart, WorkCursor};
 
 struct PreparedResourceTransition {
     reservation: ResourceLease,
@@ -82,7 +75,7 @@ struct PreparedResourceTransition {
 /// never erases retained evidence. Pending/detached async records are
 /// the one exception: like the capture-wide reducer they evict oldest
 /// past the bound, counted in `async_evictions`.
-pub(crate) const MAX_EDGE_SESSIONS: usize = 1024;
+const MAX_EDGE_SESSIONS: usize = 1024;
 pub(crate) const MAX_EDGE_MECHANISMS: usize = 256;
 // One active op machine per occupant plus headroom: the room's
 // 4,096 begins plus held associations exceed 4,096 occupants
@@ -750,9 +743,9 @@ mod budget_tests;
 /// unsupported, ambiguous, or unattributable semantics render
 /// `unknown`, never invented).
 pub(crate) const SEMANTIC_OBSERVED: &str = "observed";
-pub(crate) const SEMANTIC_UNKNOWN_UNAUTHORIZED: &str = "unknown (unauthoritative module)";
-pub(crate) const SEMANTIC_UNKNOWN_AMBIGUOUS: &str = "unknown (ambiguous descriptor)";
-pub(crate) const SEMANTIC_UNKNOWN_COUNT_ONLY: &str = "unknown (count-only slot)";
+const SEMANTIC_UNKNOWN_UNAUTHORIZED: &str = "unknown (unauthoritative module)";
+const SEMANTIC_UNKNOWN_AMBIGUOUS: &str = "unknown (ambiguous descriptor)";
+const SEMANTIC_UNKNOWN_COUNT_ONLY: &str = "unknown (count-only slot)";
 pub(crate) const SEMANTIC_UNKNOWN_NO_EVIDENCE: &str = "unknown (no operation evidence)";
 pub(crate) const SEMANTIC_UNKNOWN_DOUBLE_LOAD: &str = "unknown (same-file double-load)";
 /// The edge has no summary of its own, but its instances below it do.

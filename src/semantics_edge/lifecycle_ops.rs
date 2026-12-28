@@ -2,7 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::{EdgeSemantics, EffectOrigin, EndState, KeyReceipt, OperationSink, SemanticCall};
+use crate::keymeta::CompletionEvidence;
+use p11scope_ebpf_common::{SESSION_NONE, SlotSemantics, capture, lifecycle, semantic_flags};
+use pkcs11_types::CkRv;
 
 impl EdgeSemantics {
     /// Whether one login/logout call retires its slot's operations: a

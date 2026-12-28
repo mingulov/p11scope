@@ -2,7 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
-use super::*;
+use super::cursors::{
+    ActiveVisit, DetachedPreliminaryAction, DetachedVisit, DetachedVisitStage, EdgeRetireCursor,
+    EdgeRetirePhase, EdgeRetireScope, RetireActiveDecision, RetireDetachedAction, SessionPost,
+};
+use super::{EdgeSemantics, EndState, MAX_EDGE_SESSIONS, OpenSession, OperationSink, resources};
+use crate::semantics::{cancel_operation_mask, direct_cancel_flag};
+use crate::semantics_objects::journal::LeafBudget;
+use p11scope_ebpf_common::SlotSemantics;
 
 impl EdgeSemantics {
     /// Drive one budgeted subset-retire step through the shared

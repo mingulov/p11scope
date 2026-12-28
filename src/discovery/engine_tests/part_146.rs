@@ -11,21 +11,7 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_b], &mut pins);
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(bound.len(), 2, "both live views bind");
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.view_table.ids.set_next(100);
-    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
-    engine.publish.pinned = pins;
-    engine.publish.modules = bound;
-    engine
-        .publish.capture_facts
-        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
-        .unwrap();
-    for view in [MO_VIEW_R, MO_VIEW_B] {
-        engine
-            .view_table.views
-            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
-    }
+    let mut engine = engine_over_bound_rows(pins, bound, [MO_VIEW_R, MO_VIEW_B]);
     let view_r = ProcessViewId::for_test(MO_VIEW_R);
     let object_r = parts.object_r;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
@@ -113,21 +99,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, module_live], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(bound.len(), 2, "both live views bind");
-        let mut engine = Engine::empty();
-        engine.inputs.scope = Scope::System;
-        engine.view_table.ids.set_next(100);
-        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
-        engine.publish.pinned = pins;
-        engine.publish.modules = bound;
-        engine
-            .publish.capture_facts
-            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
-            .unwrap();
-        for view in [MO_VIEW_R, MO_VIEW_L] {
-            engine
-                .view_table.views
-                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
-        }
+        let engine = engine_over_bound_rows(pins, bound, [MO_VIEW_R, MO_VIEW_L]);
         assert!(
             engine
                 .publish.plan
@@ -302,21 +274,7 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(bound.len(), 2, "both live views bind");
-        let mut engine = Engine::empty();
-        engine.inputs.scope = Scope::System;
-        engine.view_table.ids.set_next(100);
-        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
-        engine.publish.pinned = pins;
-        engine.publish.modules = bound;
-        engine
-            .publish.capture_facts
-            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
-            .unwrap();
-        for view in [MO_VIEW_R, MO_VIEW_L] {
-            engine
-                .view_table.views
-                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
-        }
+        let engine = engine_over_bound_rows(pins, bound, [MO_VIEW_R, MO_VIEW_L]);
         (engine, parts.object)
     };
     for pending in [true, false] {

@@ -510,6 +510,31 @@ struct MoSharedPin {
     object: PinnedObjectId,
 }
 
+/// A System engine that holds `bound` as its committed rows over `pins`, with a
+/// view of this process under each of the `views` ids.
+fn engine_over_bound_rows(
+    pins: PinnedObjects,
+    bound: Vec<crate::discovery::identity::ReconciledModule>,
+    views: [u32; 2],
+) -> Engine {
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::System;
+    engine.view_table.ids.set_next(100);
+    engine.publish.plan = plan::build_from_reconciled_modules(&bound);
+    engine.publish.pinned = pins;
+    engine.publish.modules = bound;
+    engine
+        .publish.capture_facts
+        .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
+        .unwrap();
+    for view in views {
+        engine
+            .view_table.views
+            .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
+    }
+    engine
+}
+
 /// Two views, one canonical pin: R and L map the same file (same maps key,
 /// pin and digest), so absorb merges their pins into one id with two raw
 /// aliases — the production same-open-file shape, with no overlay

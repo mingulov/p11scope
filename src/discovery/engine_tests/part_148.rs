@@ -64,21 +64,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         let mut pins = parts.pins;
         let (bound, skipped) = bind_scanned_modules(&[parts.module_r, parts.module_l], &mut pins);
         assert!(skipped.is_empty(), "{skipped:?}");
-        let mut engine = Engine::empty();
-        engine.inputs.scope = Scope::System;
-        engine.view_table.ids.set_next(100);
-        engine.publish.plan = plan::build_from_reconciled_modules(&bound);
-        engine.publish.pinned = pins;
-        engine.publish.modules = bound;
-        engine
-            .publish.capture_facts
-            .bind_plan_module_ids(&mut engine.publish.plan, &engine.publish.modules, &[], &engine.publish.pinned)
-            .unwrap();
-        for view in [MO_VIEW_R, MO_VIEW_L] {
-            engine
-                .view_table.views
-                .push(ProcessView::open(ProcessViewId::for_test(view), std::process::id()).unwrap());
-        }
+        let mut engine = engine_over_bound_rows(pins, bound, [MO_VIEW_R, MO_VIEW_L]);
         let view_r = ProcessViewId::for_test(MO_VIEW_R);
         let object = parts.object;
         let exited = engine

@@ -207,7 +207,7 @@ impl Engine {
 
     fn nothing_waits_for_a_scan(&self) -> bool {
         self.carried.last_scope_walk_complete
-            && self.unseen.waiting().is_empty()
+            && self.unseen.none_seen()
             && self.refresh_queue.is_empty()
             && self.newcomer.none_held_back()
             && self.view_table.views().len() < self.turnover.scan_limit()
@@ -286,7 +286,7 @@ impl Engine {
             verdict: false,
             absence_proven,
             walk_complete: self.carried.last_scope_walk_complete,
-            marks_empty: self.unseen.waiting().is_empty(),
+            marks_empty: self.unseen.none_seen(),
             refresh_empty: self.refresh_queue.is_empty(),
             held_back_empty: self.newcomer.none_held_back(),
             spare_capacity: self.view_table.views().len() < self.turnover.scan_limit(),

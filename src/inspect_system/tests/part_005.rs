@@ -868,6 +868,7 @@
         let skip = unreadable_member_skip(pid, false, detail, &mut noise)
             .expect("a live pid earns a gap");
         MemberResult {
+            read_ns: None,
             mapping_scan_completed: false,
             application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
             complete_scan: None,

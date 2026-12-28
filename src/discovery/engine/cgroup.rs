@@ -137,13 +137,6 @@ impl EngineCgroupState {
         self.admitted_cgroup_views.get(&view)
     }
 
-    /// An admitted generation of `pid` was alive at `at`.
-    pub(in crate::discovery::engine) fn covers(&self, at: u64, pid: u32) -> bool {
-        self.admitted_cgroup_views
-            .values()
-            .any(|admission| admission.covers(at, pid))
-    }
-
     /// An exec proves the admitted generation is still alive.
     pub(in crate::discovery::engine) fn reopen_admission(&mut self, view: ProcessViewId) {
         if let Some(admission) = self.admitted_cgroup_views.get_mut(&view) {
@@ -198,6 +191,9 @@ impl Engine {
     }
 
     pub(super) fn seed_initial_cgroup_views(&mut self) {
+        for view in self.view_table.views() {
+            tell_read(&mut self.unseen, view);
+        }
         if self.admits_generations() {
             let seeds: Vec<(ProcessViewId, CgroupAdmission)> = self
                 .view_table
@@ -220,14 +216,26 @@ impl Engine {
         }
     }
 
+    /// The process of `view` was read when the view was taken. A held view
+    /// follows its process, so an exec in it is no unread program.
+    pub(super) fn tell_view_read(&mut self, view: &ProcessView) {
+        tell_read(&mut self.unseen, view);
+    }
+
     pub(super) fn record_cgroup_view_admissions(
         &mut self,
         views: impl IntoIterator<Item = ProcessViewId>,
     ) {
+        let ids: BTreeSet<_> = views.into_iter().collect();
+        for view in self.view_table.views() {
+            if ids.contains(&view.id()) {
+                tell_read(&mut self.unseen, view);
+            }
+        }
         if !self.admits_generations() {
             return;
         }
-        for view in views {
+        for view in ids {
             let Some(view_data) = self.view_table.view(view).map(|candidate| CgroupAdmission {
                 pid: candidate.pid(),
                 admitted_ns: candidate.admitted_ns(),
@@ -317,15 +325,32 @@ impl Engine {
     }
 
     pub(super) fn close_cgroup_admission_at_removal(&mut self, view: ProcessViewId) {
-        self.update_cgroup_admissions_at_removal(
-            &[view].into_iter().collect(),
-            crate::attach::monotonic_ns(),
-        );
+        self.close_cgroup_admissions_at_removal(&[view].into_iter().collect());
     }
 
     pub(super) fn close_cgroup_admissions_at_removal(&mut self, views: &BTreeSet<ProcessViewId>) {
-        self.update_cgroup_admissions_at_removal(views, crate::attach::monotonic_ns());
+        self.lose_cgroup_views(views, crate::attach::monotonic_ns());
     }
+
+    /// The processes of `views` ended or left the scope by `at`. One whose view
+    /// was only given away to another is still followed.
+    pub(super) fn lose_cgroup_views(&mut self, views: &BTreeSet<ProcessViewId>, at: Option<u64>) {
+        let open = |view: &&ProcessView| {
+            let admission = self.cgroup.admission(view.id());
+            views.contains(&view.id()) && admission.is_some_and(|known| known.closed_ns.is_none())
+        };
+        for view in self.view_table.views().iter().filter(open) {
+            let born = process::born(view.start_time());
+            let at = at.unwrap_or(view.admitted_ns());
+            self.unseen.found_gone(view.pid(), at, born);
+        }
+        self.update_cgroup_admissions_at_removal(views, at);
+    }
+}
+
+fn tell_read(unseen: &mut UnseenPrograms, view: &ProcessView) {
+    let born = process::born(view.start_time());
+    unseen.read(view.pid(), view.admitted_ns(), born);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,15 +411,5 @@ impl TraceWorkTicket {
             .as_ref()
             .and_then(|state| state.lock().ok())
             .map(|state| state.reads)
-    }
-}
-
-impl CgroupAdmission {
-    pub(super) fn covers(self, hook_ts_ns: u64, pid: u32) -> bool {
-        self.pid == pid
-            && hook_ts_ns >= self.admitted_ns
-            && self
-                .closed_ns
-                .is_none_or(|closed_ns| hook_ts_ns <= closed_ns)
     }
 }

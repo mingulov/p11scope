@@ -612,14 +612,15 @@ fn outer_batch_coalesces_pre_admission_exit_into_the_admission_gap() {
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
-    exit.hook_ts_ns = 0;
+    let before_the_view = crate::attach::monotonic_ns().unwrap();
+    exit.hook_ts_ns = before_the_view;
     let mut session = ScriptedSession::with_records([], 0);
 
     apply_ordinary_batch(&mut engine, &mut session, vec![exit])
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unseen.ends().contains(&(pid, 0)));
+    assert!(!engine.unseen.has_unread_end(pid, Some(before_the_view)));
 }
 
 #[test]
@@ -640,32 +641,31 @@ fn outer_batch_counts_deferred_exit_once_when_no_view_is_admitted() {
         .expect("a vanished candidate leaves its deferred exit processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unseen.ends().contains(&(pid, 1)));
+    assert!(engine.unseen.has_unread_end(pid, Some(1)));
 }
 
-/// Mutation caught: treating coalescing-ledger overflow as a novel unseen
-/// exit adds a second gap after the accepted admission already counted one.
+/// The end of a program that was read needs no room in a full ledger.
 #[test]
-fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
+fn an_admitted_exit_adds_no_gap_when_the_ledger_is_full() {
     let pid = std::process::id();
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     // Later than the tick's walk: a mark of the next one can claim them.
     for index in 0..p11scope_unseen::MAX_UNSEEN as u64 {
-        engine.unseen.ended(index as u32 + 1, u64::MAX - index);
+        engine.unseen.ended(index as u32 + 1, u64::MAX - index, BTreeSet::new);
     }
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
-    exit.hook_ts_ns = 0;
+    exit.hook_ts_ns = crate::attach::monotonic_ns().unwrap();
     let mut session = ScriptedSession::default();
 
     apply_ordinary_batch(&mut engine, &mut session, vec![exit])
         .expect("the accepted admission coalesces despite a full replay ledger");
 
-    // The ends that fill the ledger, and one more.
+    // The ends that fill the ledger, and the late admission.
     let filled = p11scope_unseen::MAX_UNSEEN as u64;
     assert_eq!(engine.pid_descendant_gaps(), filled + 1);
-    assert!(engine.unseen.lost_an_end());
+    assert!(!engine.unseen.overflowed());
     assert_eq!(
         engine
             .publish.counters
@@ -673,7 +673,7 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
             .iter()
             .filter(|skip| skip.subject == "cgroup ingress tracking")
             .count(),
-        1
+        0
     );
 }
 

@@ -136,13 +136,10 @@ pub(crate) struct PassStateSnapshot {
     pub(crate) passes: u64,
     pub(crate) maps_prior: BTreeMap<u32, (Option<u64>, u64)>,
     pub(crate) mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
-    pub(crate) read_programs: BTreeMap<u32, super::newcomers::ReadProgram>,
-    pub(crate) unread_programs: p11scope_unseen::Waiting,
-    pub(crate) unseen: p11scope_unseen::Unseen,
+    pub(crate) unseen: p11scope_unseen::UnseenPrograms,
     pub(crate) last_scan_progress: Option<(usize, usize, usize)>,
     pub(crate) scanned_owners: BTreeSet<ProcessViewId>,
     pub(crate) churned_owners: BTreeSet<ProcessViewId>,
-    pub(crate) completed_scan_pass: bool,
     pub(crate) walk_incomplete_passes: u64,
     pub(crate) scan_freshness: BTreeSet<(u32, Option<u64>)>,
 }
@@ -538,13 +535,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// deep-scan provider tables or interfaces, or a maps-match against
     /// a pinned provider — leave one named gap for their unobserved
     /// calls; unscanned members (`NotSelected` past the cap, or
-    /// `Unreadable` whose member gaps drop with the catalog) leave one
-    /// bounded gap naming their unknown provider mappings, so an
-    /// in-window process enumerated only in a discarded collection is
-    /// never silent. Provider-free and newcomer-free discards stay
-    /// silent. Cgroup retained collections carry transaction state
-    /// rather than final scan verdicts, so provider mappings there stay
-    /// unjudged.
+    /// `Unreadable` whose member gaps drop with the catalog) go to the
+    /// book of the programs that nobody read. Provider-free and
+    /// newcomer-free discards stay silent. Cgroup retained collections
+    /// carry transaction state rather than final scan verdicts, so
+    /// provider mappings there stay unjudged.
     pub(crate) fn note_discarded_collection(
         &mut self,
         collected: &crate::inventory_capture::CollectedPass,
@@ -580,34 +575,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 break;
             }
         }
-        let mut unscanned: BTreeSet<u32> = BTreeSet::new();
-        for process in &catalog.processes {
-            if self.adapter.live_id(process.pid).is_some() {
-                continue;
-            }
-            if !matches!(
+        // Its rows are thrown away with it, so an unreadable process was not
+        // read either.
+        let unread = catalog.processes.iter().filter(|process| {
+            matches!(
                 process.status,
                 crate::inspect_system::MemberStatus::NotSelected { .. }
                     | crate::inspect_system::MemberStatus::Unreadable { .. }
-            ) || super::newcomers::unchanged_unread(catalog, process)
-            {
-                continue;
-            }
-            unscanned.insert(process.pid);
-        }
-        if !unscanned.is_empty() {
-            let pids = p11scope_unseen::bounded_pid_list(
-                unscanned.len() as u64,
-                unscanned.iter().copied(),
-            );
-            self.note_scope_gap(
-                "dropped collection coverage".into(),
-                format!(
-                    "calls of {} process(es) may be missing: they were in the dropped collection and were not scanned; their provider mappings are unknown ({pids})",
-                    unscanned.len()
-                ),
-            );
-        }
+            )
+        });
+        self.note_unread_members(unread, catalog.collection_start_ns);
     }
 
     /// Test-only scripted maps-domain answers by path (strict when

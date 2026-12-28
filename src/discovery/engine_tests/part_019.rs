@@ -668,7 +668,7 @@ fn live_tick_desires_user_processes_only() {
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            !engine.unseen.waiting().contains_key(&pid),
+            !engine.unseen.first_seen(pid).is_some(),
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
@@ -743,7 +743,7 @@ fn listed_kernel_threads_are_never_awaited() {
     for index in 0..KTHREADS {
         let pid = KTHREAD_BASE + index;
         assert!(
-            !engine.unseen.waiting().contains_key(&pid),
+            !engine.unseen.first_seen(pid).is_some(),
             "kthread {pid} must never mark as a newcomer"
         );
         assert!(
@@ -814,7 +814,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     });
     refresh_inventory_once(&mut selected);
     assert!(
-        !selected.unseen.waiting().contains_key(&KTHREAD_PID),
+        !selected.unseen.first_seen(KTHREAD_PID).is_some(),
         "a PF_KTHREAD-listed pid must not mark as a newcomer; pressure_selected=true"
     );
     assert!(
@@ -832,7 +832,7 @@ fn selected_listed_kthread_never_marks_as_newcomer() {
     );
     refresh_inventory_once(&mut ordinary);
     assert!(
-        !ordinary.unseen.waiting().contains_key(&KTHREAD_PID),
+        !ordinary.unseen.first_seen(KTHREAD_PID).is_some(),
         "ordinary tick: a PF_KTHREAD-listed pid must not mark as a newcomer"
     );
 }

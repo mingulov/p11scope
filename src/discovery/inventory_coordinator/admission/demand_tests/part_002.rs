@@ -326,14 +326,17 @@ fn demand_t6_pass_state_untouched_by_admission() {
     coordinator.note_unread_start(4242, now);
     coordinator.note_unread_start(pid, now);
     let mut before = coordinator.pass_state_snapshot_for_test();
-    assert_eq!(before.unread_programs.len(), 2);
+    assert!(before.unseen.waits(pid) && before.unseen.waits(4242));
     let raw =
         RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
     let admission =
         coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
     assert_eq!(admission.attempted.len(), 1);
-    before.unread_programs.remove(&pid);
-    assert_eq!(coordinator.pass_state_snapshot_for_test(), before);
+    let mut after = coordinator.pass_state_snapshot_for_test();
+    assert!(!after.unseen.waits(pid) && after.unseen.waits(4242));
+    before.unseen = Default::default();
+    after.unseen = Default::default();
+    assert_eq!(after, before);
 }
 
 /// A program that starts and ends between two passes, admitted by its
@@ -358,10 +361,7 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
         "demand admitted the caller"
     );
     let state = coordinator.pass_state_snapshot_for_test();
-    assert_eq!(
-        state.unread_programs.into_keys().collect::<Vec<_>>(),
-        [4242]
-    );
+    assert!(!state.unseen.waits(pid) && state.unseen.waits(4242));
 }
 
 /// A complete scan of `pid`, begun at `stamp`, that shows no provider.
@@ -424,6 +424,7 @@ fn t5_catalog(pid: u32, start_time: Option<u64>, stamp: u64) -> crate::inspect_s
         excluded: Vec::new(),
         exclude_inputs: Vec::new(),
         stage_timings: crate::timing::StageTimings::new(),
+        read_ns: Default::default(),
         sweep_digests: BTreeMap::new(),
         seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),

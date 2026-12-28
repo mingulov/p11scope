@@ -345,6 +345,8 @@ pub(super) fn derive_member_work_disposition(
 /// the pins the scan earned. Empty unless a scan ran.
 pub(super) struct MemberResult {
     pub(super) pid: u32,
+    /// When its scan began.
+    pub(super) read_ns: Option<u64>,
     pub(super) view: ProcessViewId,
     pub(super) status: MemberStatus,
     pub(super) work_disposition: MemberWorkDisposition,

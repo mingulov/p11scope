@@ -15,7 +15,7 @@ fn carried_fix1_reused_numeric_id_commits_exact_claims_beside_carrier() {
     let view_r = ProcessViewId::for_test(MO_VIEW_R);
     let object_r = parts.object_r;
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
-    engine.unseen.wait_for(555001, None, 0);
+    engine.unseen.arrived(555001, None, None);
     let carried = engine
         .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -115,7 +115,7 @@ fn carried_fix1_exports_only_live_scan_keeps_carrier_tables() {
         let view_r = ProcessViewId::for_test(MO_VIEW_R);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         if pending {
-            engine.unseen.wait_for(777001, None, 0);
+            engine.unseen.arrived(777001, None, None);
         }
         // Phase 1: the exit tick carries R's row under the reserved owner.
         let exited = engine
@@ -212,14 +212,14 @@ fn carried_fix1_deferred_unmarked_member_keeps_carrier() {
     // Fill every view slot with rowless views: timing marks drain, but an
     // unscanned member may still map the file outside the admitted set.
     engine.turnover.max_scan_pids = 4;
-    engine.unseen.settle(424243);
+    engine.unseen.read(424243, u64::MAX, None);
     while engine.view_table.views.len() < engine.turnover.max_scan_pids {
         let id = engine.allocate_view_id_for_newcomer(me).unwrap();
         engine.view_table.views.push(ProcessView::open(id, me).unwrap());
     }
     assert_eq!(engine.view_table.views.len(), 4, "views sit at capacity");
     assert!(
-        engine.unseen.waiting().is_empty(),
+        engine.unseen.none_seen(),
         "no timing mark remains"
     );
     engine.publish.plan_rebuild_stable = true;
@@ -282,7 +282,7 @@ fn carried_fix1_equivalent_coverage_drops_redundant_carrier() {
         let view_r = ProcessViewId::for_test(MO_VIEW_R);
         let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
         if pending {
-            engine.unseen.wait_for(777002, None, 0);
+            engine.unseen.arrived(777002, None, None);
         }
         let exited = engine
             .inventory_candidate(&BTreeSet::from([view_r]), &[], &[], Vec::new(), &empty)
@@ -544,7 +544,7 @@ fn carried_fix1_quiet_tick_retires_proven_unmapped_carrier() {
     let id_p = engine.allocate_view_id_for_newcomer(p1).unwrap();
     engine.view_table.views.push(ProcessView::open(id_p, p1).unwrap());
     assert!(
-        engine.unseen.waiting().is_empty(),
+        engine.unseen.none_seen(),
         "no newcomer waits: the carrier is proven unmapped"
     );
     let changed = refresh_inventory_once_changed(&mut engine);

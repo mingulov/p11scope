@@ -7,23 +7,21 @@ use super::*;
 
 impl Engine {
     /// One complete scope walk that started at `walk_start` and ended at
-    /// `walk_end`, listing exactly `live`. PID scope counts nobody else.
+    /// `walk_end`, listing exactly `live`.
     pub(in crate::discovery::engine) fn note_scope_walk(
         &mut self,
         live: &BTreeSet<u32>,
         walk_start: Option<u64>,
         walk_end: Option<u64>,
     ) {
-        if !self.admits_generations() {
-            self.unseen.listed_one(live, walk_start, walk_end);
-            return;
-        }
-        if self.unseen.listed(live, walk_start, walk_end) {
-            let subject = self.ingress_subject();
-            self.mark_partial(
-                subject,
-                "the bounded newcomer gap ledger overflowed; a late exit may count its birth twice",
-            );
+        (self.unseen).listed(live, walk_start, walk_end, look_at);
+        self.name_unseen_overflow();
+    }
+
+    /// The row of a full book, once.
+    pub(in crate::discovery::engine) fn name_unseen_overflow(&mut self) {
+        if self.admits_generations() && self.unseen.new_overflow() {
+            self.mark_partial(self.ingress_subject(), ENDS_OVERFLOW_REASON);
         }
     }
 
@@ -31,7 +29,8 @@ impl Engine {
     /// is counted already. `false` when no arrival is known, so nothing counts
     /// it. The next walk and a late exit record find it counted.
     pub(in crate::discovery::engine) fn newcomer_end_is_counted(&mut self, pid: u32) -> bool {
-        self.admits_generations() && self.unseen.found_gone(pid)
+        let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
+        self.admits_generations() && self.unseen.found_gone(pid, now, None)
     }
 
     /// The user programs that the scope holds now, and how many members could
@@ -45,27 +44,20 @@ impl Engine {
         (live, lost.len())
     }
 
-    /// Who runs in the scope at the end of the capture: lists it once more, for
-    /// the programs that started after the last walk. Empty with PID scope,
-    /// which counts nobody else, and without an earlier walk, when nobody is
-    /// known to be new.
-    pub(in crate::discovery::engine) fn programs_at_finish(&self) -> Vec<u32> {
-        if self.admits_generations() && self.unseen.last_list_start().is_some() {
-            self.user_programs_in_scope().0
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// The end of the capture, with `live` still running. Every newcomer that
-    /// still waits is counted, so a capture that ends with one reads PARTIAL.
-    pub(in crate::discovery::engine) fn close_remaining_newcomer_gaps_at_finish(
-        &mut self,
-        live: &[u32],
-    ) {
+    /// The end of the capture: lists the scope once more, for the programs that
+    /// started after the last walk. Every newcomer that still waits is counted,
+    /// so a capture that ends with one reads PARTIAL. PID scope counts nobody
+    /// else.
+    pub(in crate::discovery::engine) fn count_unread_at_finish(&mut self) {
         if self.admits_generations() {
-            let listed = |unseen: &UnseenPrograms, pid| unseen.was_listed(pid);
-            (self.unseen).finish(live, listed, |pid| process::look(pid).gone());
+            let (live, _) = self.user_programs_in_scope();
+            self.unseen.finish(&live, look_at);
         }
     }
+}
+
+/// One look at the process `pid`: `None` when it is gone.
+fn look_at(pid: u32) -> Option<Option<p11scope_unseen::Born>> {
+    let start = || process::born(process::process_start_time(pid).ok());
+    (!process::look(pid).gone()).then(start)
 }

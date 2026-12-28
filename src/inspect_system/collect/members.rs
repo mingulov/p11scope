@@ -747,6 +747,7 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
         } => (modules, MemberStatus::MemoryUnavailable { reason }),
     };
     MemberResult {
+        read_ns: started_ns,
         mapping_scan_completed,
         application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
         complete_scan,
@@ -810,6 +811,7 @@ pub(in crate::inspect_system) fn member_not_scanned(
         None => MemberStatus::Exited,
     };
     MemberResult {
+        read_ns: None,
         mapping_scan_completed: false,
         application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
         complete_scan: None,

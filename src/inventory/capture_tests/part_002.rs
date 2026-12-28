@@ -384,11 +384,11 @@ struct Scene {
     /// decoded provider tables from scan 2 on. The discarded scan then
     /// holds a never-admitted provider member that is old, not new.
     straggler: Option<(u32, u64)>,
-    /// Forces the straggler's member status in every scan instead of
+    /// Forces the straggler's or joiner's member status in every scan instead of
     /// the default above. A forced unscanned status carries no decoded
     /// tables: the discarded scan then holds an unscanned
     /// never-admitted member for the dropped-coverage mark.
-    straggler_status: Option<crate::inspect_system::MemberStatus>,
+    forced_status: Option<crate::inspect_system::MemberStatus>,
     /// A process (pid, start) present while `scans < until`, then gone
     /// from every later catalog (the stop-diff leaver fixture): always
     /// `NotSelected`, never admitted. A leaver the first pass saw but
@@ -451,7 +451,7 @@ impl Scene {
             joiner_maps_matched: false,
             joiner_interfaces: false,
             straggler: None,
-            straggler_status: None,
+            forced_status: None,
             leaver: None,
             scans: 0,
             stops: 0,
@@ -549,7 +549,7 @@ impl Scene {
                     let is_joiner = self.joiner.is_some_and(|joiner| joiner.0 == *pid);
                     let is_straggler = self.straggler.is_some_and(|straggler| straggler.0 == *pid);
                     let straggler_scanned =
-                        is_straggler && self.scans >= 2 && self.straggler_status.is_none();
+                        is_straggler && self.scans >= 2 && self.forced_status.is_none();
                     crate::inspect_system::Observation {
                         pid: *pid,
                         path: path.clone(),
@@ -613,7 +613,8 @@ impl Scene {
                         pid: *pid,
                         status: if is_joiner && self.joiner_maps_matched {
                             crate::inspect_system::MemberStatus::MapsMatched
-                        } else if is_straggler && let Some(forced) = self.straggler_status.as_ref()
+                        } else if (is_straggler || is_joiner)
+                            && let Some(forced) = self.forced_status.as_ref()
                         {
                             forced.clone()
                         } else if (is_straggler && self.scans < 2)
@@ -662,6 +663,7 @@ impl Scene {
             excluded: Vec::new(),
             exclude_inputs: Vec::new(),
             stage_timings: crate::timing::StageTimings::new(),
+            read_ns: Default::default(),
             sweep_digests: std::collections::BTreeMap::new(),
             seen: Default::default(),
             unchanged: Default::default(),

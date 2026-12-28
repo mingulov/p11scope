@@ -214,16 +214,16 @@ fn replay_freshen_marks_unadmitted_listing_pids_only() {
     let (mut engine, _, _, _) = engine_with_overlay(82);
     engine.inputs.scope = cgroup;
     assert!(
-        engine.unseen.waiting().is_empty(),
+        engine.unseen.none_seen(),
         "the fixture starts unmarked"
     );
     engine.freshen_newcomer_marks();
     assert!(
-        engine.unseen.waiting().contains_key(&first),
+        engine.unseen.first_seen(first).is_some(),
         "unadmitted listing pids mark"
     );
     assert!(
-        engine.unseen.waiting().contains_key(&second),
+        engine.unseen.first_seen(second).is_some(),
         "unadmitted listing pids mark"
     );
 }
@@ -254,15 +254,15 @@ fn replay_freshen_skips_held_back_and_dead_tracked_pids() {
     engine.cgroup.admitted_cgroup_pid_counts.insert(tracked, 1);
     engine.freshen_newcomer_marks();
     assert!(
-        engine.unseen.waiting().contains_key(&fresh),
+        engine.unseen.first_seen(fresh).is_some(),
         "a true newcomer still marks"
     );
     assert!(
-        !engine.unseen.waiting().contains_key(&held),
+        !engine.unseen.first_seen(held).is_some(),
         "a held-back pid is never re-marked"
     );
     assert!(
-        !engine.unseen.waiting().contains_key(&tracked),
+        !engine.unseen.first_seen(tracked).is_some(),
         "a tracked pid with no live process is never re-marked"
     );
 }

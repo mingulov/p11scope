@@ -51,6 +51,7 @@ fn collection_with(
     pins: PinnedObjects,
 ) -> Collection {
     let member = MemberResult {
+        read_ns: None,
         pid,
         view,
         status: MemberStatus::Scanned,

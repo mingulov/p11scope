@@ -217,8 +217,6 @@
 
         const STOP_ENUMERATION_LOST_SUBJECT: &str = "stop-time enumeration incomplete";
 
-        const DROPPED_COVERAGE_SUBJECT: &str = "dropped collection coverage";
-
         /// Every row about programs that nobody read.
         fn unseen_rows(scene: &Scene) -> Vec<String> {
             use p11scope_unseen::UNSEEN_PROGRAMS_SUBJECT;
@@ -501,110 +499,51 @@
             );
         }
 
-        // An old process that every pass leaves unscanned (`NotSelected`
-        // past the cap, never admitted) and that the discarded pass also
-        // never scans: the drop names its pid, so an in-window process
-        // enumerated only in a discarded collection is never silent.
-        #[test]
-        fn stop_discard_with_unscanned_old_member_names_its_pid() {
+        /// A number that no process of this machine has.
+        const LATE: u32 = 4_100_000_009;
+
+        /// Drives a run whose second pass is thrown away: `LATE` gets `status` in
+        /// it, and in the first pass too when it is an `old` process.
+        fn thrown_away_pass(status: crate::inspect_system::MemberStatus, old: bool) -> Driver {
             let log = Log::default();
             let mut driver = Driver::new(&log, false, &[]);
             driver.stop_on_emission = false;
-            driver.scene.source.spawn(9, 900);
-            driver.scene.straggler = Some((9, 900));
-            driver.scene.straggler_status =
-                Some(crate::inspect_system::MemberStatus::NotSelected { loss: None });
+            driver.scene.source.spawn(LATE, 900);
+            driver.scene.joiner = (!old).then_some((LATE, 900, 2));
+            driver.scene.straggler = old.then_some((LATE, 900));
+            driver.scene.forced_status = Some(status);
             driver.stop_on_scan = Some(2);
+            driver.stopped_pids = vec![PID, LATE];
             let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
             assert!(
                 outcome.retained.is_none(),
                 "the mid-pass stop discards synchronously"
             );
             assert_eq!((driver.scene.scans, driver.applies), (2, 1));
-            assert!(
-                driver.scene.coordinator.adapter().live_id(9).is_none(),
-                "no pass ever admitted the capped-out member"
-            );
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == DROPPED_COVERAGE_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("an unscanned member dropped at stop must mark its pid");
-            assert!(
-                reason.contains("pids 9"),
-                "the gap must name the unscanned pid, got: {reason}"
-            );
+            assert!(driver.scene.coordinator.adapter().live_id(LATE).is_none());
+            driver
         }
 
-        // Twin: a selected-but-unreadable member in the discarded pass
-        // is unscanned too — its member gaps drop with the catalog, so
-        // the drop names its pid the same way.
+        // Only the pass that was thrown away listed the process, and it did not
+        // read it: one row names it, and no second one. A process that the
+        // first pass looked at has its row from there.
         #[test]
-        fn stop_discard_with_unreadable_old_member_names_its_pid() {
-            let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[]);
-            driver.stop_on_emission = false;
-            driver.scene.source.spawn(9, 900);
-            driver.scene.straggler = Some((9, 900));
-            driver.scene.straggler_status = Some(crate::inspect_system::MemberStatus::Unreadable {
+        fn a_process_that_only_a_thrown_away_pass_listed_is_named_once() {
+            use crate::inspect_system::MemberStatus;
+            let unreadable = || MemberStatus::Unreadable {
                 reason: "pin failed".into(),
-            });
-            driver.stop_on_scan = Some(2);
-            let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
-            assert!(
-                outcome.retained.is_none(),
-                "the mid-pass stop discards synchronously"
-            );
-            assert_eq!((driver.scene.scans, driver.applies), (2, 1));
-            assert!(
-                driver.scene.coordinator.adapter().live_id(9).is_none(),
-                "no pass ever admitted the unreadable member"
-            );
-            let reason = driver
-                .scene
-                .coordinator
-                .registry()
-                .gaps()
-                .iter()
-                .find(|gap| gap.subject == DROPPED_COVERAGE_SUBJECT)
-                .map(|gap| gap.reason.clone())
-                .expect("an unreadable member dropped at stop must mark its pid");
-            assert!(
-                reason.contains("pids 9"),
-                "the gap must name the unreadable pid, got: {reason}"
-            );
-        }
-
-        // Twin: a discarded pass whose members all scanned or already
-        // admitted leaves no dropped-coverage mark — the disclosure
-        // fires only for unscanned never-admitted members.
-        #[test]
-        fn stop_discard_with_scanned_members_marks_no_dropped_coverage() {
-            let log = Log::default();
-            let mut driver = Driver::new(&log, false, &[]);
-            driver.stop_on_emission = false;
-            driver.stop_on_scan = Some(2);
-            let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
-            assert!(
-                outcome.retained.is_none(),
-                "the mid-pass stop discards synchronously"
-            );
-            assert_eq!((driver.scene.scans, driver.applies), (2, 1));
-            assert!(
-                driver
-                    .scene
-                    .coordinator
-                    .registry()
-                    .gaps()
-                    .iter()
-                    .all(|gap| gap.subject != DROPPED_COVERAGE_SUBJECT),
-                "a clean discard must not mark dropped coverage: {:?}",
-                driver.scene.gap_subjects(),
-            );
+            };
+            for status in [MemberStatus::NotSelected { loss: None }, unreadable()] {
+                let driver = thrown_away_pass(status.clone(), false);
+                assert_eq!(unseen_rows(&driver.scene), unseen_row(&[], &[LATE]));
+                let naming = |gap: &&crate::discovery::caller_registry::RegistryGap| {
+                    gap.reason.contains(&LATE.to_string())
+                };
+                let gaps = driver.scene.coordinator.registry().gaps();
+                assert_eq!(gaps.iter().filter(naming).count(), 1);
+                let old = thrown_away_pass(status, true);
+                assert!(unseen_rows(&old.scene).is_empty());
+            }
         }
 
         // Twin: an applied pass records its scanned members' task
@@ -671,6 +610,7 @@
             let mut driver = Driver::new(&log, false, &[]);
             driver.stop_on_emission = false;
             driver.stop_on_scan = Some(2);
+            driver.scene.source.spawn(99, 990);
             driver.stopped_pids = vec![PID, 99];
             let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
             assert!(

@@ -253,34 +253,26 @@ impl Engine {
             return;
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        if self.cgroup.covers(record.hook_ts_ns, pid) {
-            // Covered but viewless: a scan/apply retired the view
-            // before this ring exit arrived. The admitted generation
-            // is dead, so its pending exe identity and exec timing
-            // die with it — otherwise a reused PID consumes the dead
-            // image with no loss and no PARTIAL.
-            self.forget_dead_pid(pid);
-            return;
-        }
         if crate::process::child::is_helper(pid, Some(record.hook_ts_ns)) {
             return;
         }
-        self.make_room_for_ends();
-        match self.unseen.ended(pid, record.hook_ts_ns) {
-            EndTaken::Repeated => {
-                // A redelivered exit starts no new generation; drop like
-                // the first delivery did, toward `unknown` rather than a
-                // stale image.
-                self.forget_dead_pid(pid);
-                return;
-            }
-            EndTaken::NoRoom { first } => {
-                if first {
-                    let subject = self.ingress_subject();
-                    self.mark_partial(subject, ENDS_OVERFLOW_REASON);
-                }
-                // Its hint is lost, but it is dead: this must not leave the
-                // PID's entries for a reused generation.
+        let (parked, batch) = (self.intake.pending(), self.terminal.batch());
+        // A record leaves the ring once: only one that was put back can come
+        // again.
+        let in_hand = || {
+            let batch = batch.iter().flat_map(|batch| batch.records.iter());
+            (parked.iter().chain(batch))
+                .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+                .collect()
+        };
+        let ended = self.unseen.ended(pid, record.hook_ts_ns, in_hand);
+        self.name_unseen_overflow();
+        match ended {
+            // The program was read, or this record came before: no new gap.
+            // Without room its hint is lost. It is dead in every case, so its
+            // pending exe identity and exec timing die with it; otherwise a
+            // reused PID consumes the dead image with no loss and no PARTIAL.
+            Ended::Read | Ended::Repeated | Ended::NoRoom => {
                 self.forget_dead_pid(pid);
                 return;
             }
@@ -288,12 +280,12 @@ impl Engine {
             // entry's bounded slot (a successor's renewal keeps it).
             // A reclaimed refresh drops its poll with it: no rescan
             // is owed for a generation that ended.
-            EndTaken::OfWaiting => {
+            Ended::Unread { waited: true } => {
                 if self.refresh_queue.reclaim_on_exit(pid, record.hook_ts_ns) {
                     self.turnover.settle_poll(pid);
                 }
             }
-            EndTaken::OfOther => {}
+            Ended::Unread { waited: false } => {}
         }
         // 6.14 Option B: exactly one static hint per novel unmatched
         // exit in extensive mode. The gap count above never depends
@@ -310,33 +302,6 @@ impl Engine {
         // verdict read it, so a reused PID never reads timely on the
         // dead EXEC.
         self.leader_exit.drop_exec(pid);
-    }
-
-    pub(super) fn coalesce_pre_admission_exits(
-        &mut self,
-        records: &mut Vec<QueuedDiscoveryRecord>,
-        admitted: &BTreeSet<ProcessViewId>,
-    ) {
-        records.retain(|queued| {
-            let record = &queued.record;
-            let pid = (record.pid_tgid >> 32) as u32;
-            let coalesced = matches!(
-                record.kind,
-                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
-            ) && admitted.iter().any(|view| {
-                self.cgroup.admission(*view).is_some_and(|admission| {
-                    admission.pid == pid && record.hook_ts_ns <= admission.admitted_ns
-                })
-            });
-            if coalesced {
-                self.make_room_for_ends();
-                if !self.unseen.keep_read_end(pid, record.hook_ts_ns) {
-                    let subject = self.ingress_subject();
-                    self.mark_partial(subject, ENDS_OVERFLOW_REASON);
-                }
-            }
-            !coalesced
-        });
     }
 
     /// Whether a recorded leader exit proves the generation behind a
@@ -764,7 +729,7 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn unmatched_finish_exit_for_test(&self, pid: u32, at: u64) -> bool {
-        self.unseen.ends().contains(&(pid, at))
+        self.unseen.has_unread_end(pid, Some(at))
     }
 }
 

@@ -54,8 +54,7 @@ impl Engine {
         self.name_unpaid_skip_debt_at_capture_end();
         self.file_owed_table_gaps();
         self.note_graph_inputs_mutated();
-        let live = self.programs_at_finish();
-        self.close_remaining_newcomer_gaps_at_finish(&live);
+        self.count_unread_at_finish();
         self.name_owed_arm_scans();
         self.name_owed_arms();
         if self.intake.pending().is_empty() {

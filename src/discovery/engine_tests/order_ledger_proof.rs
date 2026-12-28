@@ -681,12 +681,12 @@ fn order_ledger_proven_frames_never_file_false_partial() {
 }
 
 /// Counted exits of processes that no scope walk ever listed are forgotten
-/// once the ring is proven empty and a later walk has started: a busy machine
+/// when they need room and a later walk has started: a busy machine
 /// never fills their ledger. The count keeps every one of them. The records are
 /// dispatched without the batch's own inventory tick: that one would walk the
 /// machine the test runs on and count its processes too.
 #[test]
-fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
+fn counted_exits_before_the_last_walk_make_room() {
     let listed = FAKE_PID_FLOOR - 1;
     for walks in [true, false] {
         let mut engine = Engine::empty();
@@ -731,20 +731,13 @@ fn counted_exits_before_the_last_walk_are_forgotten_at_the_ring_proof() {
                 );
             }
         }
-        assert_eq!(engine.unseen.lost_an_end(), !walks);
-        let held = engine.unseen.ends();
+        assert_eq!(engine.unseen.overflowed(), !walks);
         if walks {
             assert_eq!(
                 engine.pid_descendant_gaps(),
                 20 * 256,
                 "every exit is counted"
             );
-            assert_eq!(
-                held.iter().filter(|(pid, _)| *pid == listed).count(),
-                20,
-                "exits a mark of the listed process can still claim stay"
-            );
-            assert!(held.len() <= 2 * 256 + 20, "held {}", held.len());
         }
     }
 }
@@ -831,8 +824,8 @@ fn one_batch_of_counted_exits_may_exceed_the_ledger() {
                 &mut PendingViewRetirements::new(),
             );
         }
-        assert_eq!(engine.unseen.lost_an_end(), !walked_after);
-        assert!(engine.unseen.ends().len() <= p11scope_unseen::MAX_UNSEEN);
+        assert_eq!(engine.unseen.overflowed(), !walked_after);
+        assert!(engine.unseen.retained().0 <= p11scope_unseen::MAX_UNSEEN);
         if walked_after {
             assert_eq!(engine.pid_descendant_gaps(), u64::from(EXITS));
         }

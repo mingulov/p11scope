@@ -278,8 +278,8 @@ fn gap_exe_identity_shares_unchanged_twin() {
     assert_eq!(armed.pid_descendant_gaps(), plain.pid_descendant_gaps());
     assert_eq!(armed.pid_descendant_gaps(), 1);
     assert_eq!(
-        armed.unseen.ends(),
-        plain.unseen.ends()
+        armed.unseen,
+        plain.unseen
     );
     assert_eq!(armed.gap_exe_hints().unwrap().total(), 1);
     assert!(plain.gap_exe_hints().is_none());

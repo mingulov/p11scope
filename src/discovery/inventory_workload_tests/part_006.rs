@@ -164,6 +164,7 @@ mod c1b {
             excluded: Vec::new(),
             exclude_inputs: Vec::new(),
             stage_timings: crate::timing::StageTimings::new(),
+            read_ns: Default::default(),
             sweep_digests: std::collections::BTreeMap::new(),
             seen: Default::default(),
             unchanged: std::collections::BTreeSet::new(),

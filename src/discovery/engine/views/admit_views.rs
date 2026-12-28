@@ -99,7 +99,7 @@ impl Engine {
                     // The dropped staged pins free their rows; the next
                     // tick's prune reaps them.
                     self.release_view_id(staged_view.id());
-                    self.unseen.settle(staged_pid);
+                    self.tell_view_read(&staged_view);
                     self.turnover.note_probation_completed();
                 }
             }
@@ -172,6 +172,8 @@ impl Engine {
                         && self.find_evictable_victim_for_selected(pid).is_none()
                     {
                         probed = true;
+                        let born = process::born(process::process_start_time(pid).ok());
+                        let read_ns = crate::attach::monotonic_ns();
                         let (provider_free, probe_skips) = self.probe_newcomer_provider_free(pid);
                         skipped.extend(probe_skips);
                         match ledger {
@@ -189,7 +191,7 @@ impl Engine {
                         // Attempted at last: kept-fresh priority is spent.
                         self.refresh_queue.note_attempted(pid);
                         if provider_free {
-                            self.unseen.settle(pid);
+                            self.unseen.read(pid, read_ns.unwrap_or(0), born);
                             self.turnover.note_probation_completed();
                             continue;
                         }

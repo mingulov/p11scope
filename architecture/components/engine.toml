@@ -378,16 +378,15 @@ field = "unseen"
 struct_name = "UnseenPrograms"
 owner_file = "crates/unseen/src/lib.rs"
 fields = [
-  "waiting",
-  "counted",
-  "pruned",
-  "pruned_overflow",
+  "lives",
+  "open",
+  "ended",
+  "no_room",
   "listed_since",
   "last_list",
-  "ends",
-  "matched_ends",
-  "full_at_list",
-  "ends_overflow",
+  "cleaned_at",
+  "overflow",
+  "overflow_said",
   "finished",
   "seen",
 ]

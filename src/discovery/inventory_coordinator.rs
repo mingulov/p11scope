@@ -166,7 +166,6 @@ pub(crate) use self::joint_publication::*;
 use self::leader_exit::*;
 pub(crate) use self::native_owner::*;
 pub(crate) use self::native_witness::*;
-use self::newcomers::ReadPrograms;
 pub(crate) use self::prearm_watch::*;
 use self::programs::DepartedExe;
 pub(crate) use self::publication::*;
@@ -249,7 +248,6 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     leader_exit: leader_exit::LeaderExits<Source::Pin>,
     native_witness: native_witness::NativeWitness,
     stop: stop::StopState,
-    read_programs: ReadPrograms,
     cgroup_pass: cgroup_pass::CgroupPass,
     diag: diagnostics::DiagnosticsState,
     #[cfg(test)]

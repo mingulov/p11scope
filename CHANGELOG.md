@@ -26,7 +26,8 @@ versioned separately and are opaque, exact dispatch keys.
   report. `pid_descendant_gaps` stays, as the sum.
 - `inventory` has one gap row for them, `programs not read, calls may be
   missing`, instead of `short-lived processes never scanned`, `discovery
-  coverage ended before stop` and `processes missed by the latest scan`. A
+  coverage ended before stop`, `processes missed by the latest scan` and
+  `dropped collection coverage`. A
   program that an earlier pass read is no longer named because the last pass
   missed it.
 

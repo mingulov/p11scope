@@ -190,6 +190,7 @@ fn empty_explanation_prefers_the_confinement_fix_to_sudo() {
             cap: 256,
             cap_hit: false,
             members: vec![super::MemberResult {
+                read_ns: None,
                 pid: 1001,
                 view: super::ProcessViewId::for_test(0),
                 status: super::MemberStatus::Unreadable {

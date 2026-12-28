@@ -16,7 +16,7 @@ fn carried_fix2_churn_tick_drops_proven_unmapped_carrier() {
         engine.inputs.scope = Scope::System;
         let (id_r, object) = seed_overlay_row(&mut engine, key, 6600);
         retire_into_carrier(&mut engine, id_r, object, 424249);
-        engine.unseen.settle(424249);
+        engine.unseen.read(424249, u64::MAX, None);
         // The churn newcomer files no modules; its ID differs before and
         // after the unconditional release insert (reuse vs over-held mint),
         // but either shape churns the same way.
@@ -144,9 +144,9 @@ fn carried_fix2_selection_deferred_keeps_carrier() {
     let empty: BTreeSet<ProcessViewId> = BTreeSet::new();
     let (id_r, object) = seed_overlay_row(&mut engine, key, 6700);
     retire_into_carrier(&mut engine, id_r, object, 424246);
-    engine.unseen.settle(424246);
+    engine.unseen.read(424246, u64::MAX, None);
     assert!(
-        engine.unseen.waiting().is_empty(),
+        engine.unseen.none_seen(),
         "no timing mark remains"
     );
     assert!(engine.refresh_queue.is_empty(), "no refresh request waits");

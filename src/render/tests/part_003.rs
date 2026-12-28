@@ -354,7 +354,7 @@ fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
     );
     let line = coverage_line(&ev, false);
     assert!(line.contains(reason), "{line}");
-    assert!(line.contains("3 programs could not be followed"), "{line}");
+    assert!(line.contains("up to 3 programs could not be followed"), "{line}");
     assert!(
         !line.contains("function skipped"),
         "the named row is not a skipped function: {line}"

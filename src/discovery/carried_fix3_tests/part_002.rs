@@ -612,7 +612,7 @@ fn fix4_seed_two_table_carrier(key_minor: u64, mark: u32) -> (Engine, PinnedObje
         .find(|module| module.scanned.view == id_r)
         .expect("the seed row commits")
         .object;
-    engine.unseen.wait_for(mark, None, 0);
+    engine.unseen.arrived(mark, None, None);
     let removed = engine
         .inventory_candidate(&BTreeSet::from([id_r]), &[], &[], Vec::new(), &empty)
         .unwrap();
@@ -621,7 +621,7 @@ fn fix4_seed_two_table_carrier(key_minor: u64, mark: u32) -> (Engine, PinnedObje
     engine.publish.modules = removed.modules;
     engine.view_table.views.retain(|view| view.id() != id_r);
     engine.release_view_id(id_r);
-    engine.unseen.settle(mark);
+    engine.unseen.read(mark, u64::MAX, None);
     assert!(
         engine.publish.modules.iter().any(|module| {
             module.scanned.view == Engine::CARRIED_VIEW_ID && module.object == object

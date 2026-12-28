@@ -97,6 +97,13 @@ impl RecordClocks {
     }
 }
 
+/// A process that started at `start_tick` did not start before this, on the
+/// clock of the records.
+pub fn not_started_before(start_tick: u64, clocks: RecordClocks) -> u64 {
+    let slept = clocks.boot_ns.saturating_sub(clocks.monotonic_ns);
+    (start_tick.saturating_mul(clock_tick_ns())).saturating_sub(slept)
+}
+
 /// Whether a time namespace shifts one of the clocks that we read; a BPF stamp
 /// is never shifted. No such file means no time namespaces.
 fn clocks_are_shifted() -> bool {

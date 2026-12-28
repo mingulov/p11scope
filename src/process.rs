@@ -38,7 +38,7 @@ pub(crate) use scopekit_process::{
 };
 pub use scopekit_process::{MissingNamedProcess, PidPin};
 pub(crate) use scopekit_process::{
-    RecordClocks, There, Unsure, clock_tick_ns, record_there_at, there_at,
+    RecordClocks, There, Unsure, clock_tick_ns, not_started_before, record_there_at, there_at,
 };
 pub(crate) use view_filesystem::{
     MappedOpenError, ViewFilesystem, cold_filesystem_deadline, observer_mount_namespace,
@@ -46,6 +46,14 @@ pub(crate) use view_filesystem::{
 };
 #[cfg(test)]
 pub(crate) use view_filesystem::{PinnedMountinfoGuard, pin_mountinfo_for_test};
+
+/// A `/proc` start time for the book of the programs that nobody read.
+pub(crate) fn born(start_tick: Option<u64>) -> Option<p11scope_unseen::Born> {
+    start_tick.map(|ticks| p11scope_unseen::Born {
+        ticks,
+        not_before: RecordClocks::read().map(|clocks| not_started_before(ticks, clocks)),
+    })
+}
 
 #[cfg(test)]
 thread_local! {

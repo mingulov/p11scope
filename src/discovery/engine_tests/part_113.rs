@@ -71,7 +71,7 @@ fn redelivered_exit_drops_reseeded_stash_and_exec_timing() {
 fn overflow_sentinel_drops_stash_and_exec_timing() {
     let mut engine = armed_cgroup_engine();
     for index in 0..p11scope_unseen::MAX_UNSEEN as u64 {
-        engine.unseen.ended(index as u32 + 1, index + 1);
+        engine.unseen.ended(index as u32 + 1, index + 1, BTreeSet::new);
     }
     let dir = tempfile::tempdir().unwrap();
     let (dev, ino) = gap_exe_hint_fixture(&mut engine, &dir, b"libgap.so.1", &[b"libgap.so.1"]);
@@ -91,7 +91,7 @@ fn overflow_sentinel_drops_stash_and_exec_timing() {
     // The ends that fill the ledger, and one more.
     let filled = p11scope_unseen::MAX_UNSEEN as u64;
     assert_eq!(engine.pid_descendant_gaps(), filled + 1);
-    assert!(engine.unseen.lost_an_end());
+    assert!(engine.unseen.overflowed());
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     assert!(!engine.leader_exit.exit_map.execs.contains_key(&7201));
     assert!(engine.exit_mapping_reasons_for_test().is_empty());
@@ -185,7 +185,7 @@ fn missing_removal_clock_also_drops_short_lived_state() {
     );
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     let removed = [ProcessViewId::for_test(36)].into_iter().collect();
-    engine.update_cgroup_admissions_at_removal(&removed, None);
+    engine.lose_cgroup_views(&removed, None);
     engine.view_table.views.retain(|view| view.id() != ProcessViewId::for_test(36));
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     let reused = exit_mappings_record(pid, admitted + 30);

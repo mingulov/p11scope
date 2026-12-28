@@ -317,9 +317,7 @@ impl Engine {
             BTreeSet::new()
         };
         let preserve_refreshed: Vec<PinnedObjectId> =
-            if matches!(self.inputs.scope(), Scope::Cgroup { .. })
-                || !self.unseen.waiting().is_empty()
-            {
+            if matches!(self.inputs.scope(), Scope::Cgroup { .. }) || !self.unseen.none_seen() {
                 carry_objects.iter().copied().collect()
             } else {
                 Vec::new()

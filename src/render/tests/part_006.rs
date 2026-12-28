@@ -433,8 +433,8 @@ fn coverage_counts_use_singular_for_one() {
         (
             |ev| ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 1),
             |ev| ev.unseen = p11scope_unseen::Unseen::new(&[], &[], 2),
-            "1 program could not be followed",
-            "2 programs could not be followed",
+            "up to 1 program could not be followed",
+            "up to 2 programs could not be followed",
         ),
         (
             |ev| {

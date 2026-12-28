@@ -538,10 +538,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
                 })
                 .unwrap_or_else(|error| panic!("{what}: apply failed: {error:#}"));
             let settled = owned.iter().all(|pid| {
-                engine
-                    .unseen.ends()
-                    .iter()
-                    .any(|(exit_pid, _)| exit_pid == pid)
+                engine.unseen.has_unread_end(*pid, None)
             });
             if settled {
                 break;
@@ -549,7 +546,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             assert!(
                 std::time::Instant::now() < deadline,
                 "{what}: owned exits unsettled after 90s: ledger has {:?}",
-                engine.unseen.ends()
+                engine.unseen
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -733,7 +730,7 @@ fn system_scope_ledger_overflow_latches_partial_with_system_subject() {
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &further, &mut pending);
     assert_eq!(after_overflow, p11scope_unseen::MAX_UNSEEN as u64 + 1);
     assert_eq!(engine.pid_descendant_gaps(), after_overflow + 1);
-    assert!(engine.unseen.lost_an_end());
+    assert!(engine.unseen.overflowed());
     assert_eq!(
         engine
             .publish.counters

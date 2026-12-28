@@ -144,6 +144,7 @@
         pins: PinnedObjects,
     ) -> MemberResult {
         MemberResult {
+            read_ns: None,
             mapping_scan_completed: true,
             application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
             complete_scan: None,

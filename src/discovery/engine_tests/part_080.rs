@@ -846,8 +846,11 @@ fn newcomer_arrival_to_admission_samples_queue_ages() {
     assert_eq!(waiting.oldest_pending_age_ms, Some(2010));
 
     engine.sample_newcomer_admission(4242, Some(1_005_000_000));
+    engine.unseen.read(4242, 1_005_000_000, None);
     engine.sample_newcomer_admission(4343, Some(2_004_000_000));
+    engine.unseen.read(4343, 2_004_000_000, None);
     engine.sample_newcomer_admission(4444, Some(2_004_000_000));
+    engine.unseen.read(4444, 2_004_000_000, None);
     let stats = engine.newcomer_stats(Some(3_010_000_000));
     assert_eq!(stats.admitted, 2);
     assert_eq!(stats.admitted_unknown, 1);

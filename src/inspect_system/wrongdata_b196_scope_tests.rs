@@ -39,6 +39,7 @@ pub(crate) fn empty_catalog() -> Catalog {
         excluded: Vec::new(),
         exclude_inputs: Vec::new(),
         stage_timings: StageTimings::new(),
+        read_ns: Default::default(),
         sweep_digests: BTreeMap::new(),
         seen: Default::default(),
         unchanged: std::collections::BTreeSet::new(),

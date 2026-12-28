@@ -24,6 +24,7 @@
             let mut driver = Driver::new(&log, false, &[]);
             driver.stop_on_emission = false;
             driver.stop_on_scan = Some(2);
+            driver.scene.source.spawn(9, 900);
             driver.stopped_pids = vec![9];
             let mut lane = ScriptedLane::new(&log);
             lane.staged_execs.push_back(vec![9]);
@@ -74,6 +75,7 @@
             let mut driver = Driver::new(&log, false, &[]);
             driver.stop_on_emission = false;
             driver.stop_on_scan = Some(2);
+            driver.scene.source.spawn(99, 990);
             driver.stopped_pids = vec![99];
             let outcome = drive(&mut driver, ScriptedLane::new(&log), windows());
             assert!(

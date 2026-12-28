@@ -182,10 +182,7 @@ impl Engine {
         session: &dyn EngineSession,
         in_hand: &[QueuedDiscoveryRecord],
     ) {
-        if self.leader_exit.order.exits.len() < EXIT_ORDER_RETIRE_FLOOR
-            && (self.unseen.ends().len() < EXIT_ORDER_RETIRE_FLOOR
-                || self.unseen.last_list_start().is_none())
-        {
+        if self.leader_exit.order.exits.len() < EXIT_ORDER_RETIRE_FLOOR {
             return;
         }
         let Ok(proof) = self
@@ -205,31 +202,5 @@ impl Engine {
             waiting.extend(batch.records.iter().map(|queued| pid(&queued.record)));
         }
         self.leader_exit.order.retire(&proof, &waiting);
-        self.retire_unmatched_exits(waiting);
-    }
-
-    /// Makes room for one more counted exit in a full ledger. One batch can
-    /// hold more exits than the ledger: they are dispatched after the scope
-    /// walk of their own pass, so most of them are settled already. A record
-    /// leaves the ring once, so only one that was put back can come again. A
-    /// sweep that frees nothing is not repeated before the next walk.
-    pub(super) fn make_room_for_ends(&mut self) {
-        if !self.unseen.wants_room() {
-            return;
-        }
-        let parked = self.intake.pending().iter();
-        let batch = self.terminal.batch();
-        let held = parked
-            .chain(batch.iter().flat_map(|batch| batch.records.iter()))
-            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-            .collect();
-        self.retire_unmatched_exits(held);
-    }
-
-    /// Forgets the counted exits no later step can ask about: no record in
-    /// `held` names the pid (a repeated delivery) and no view holds it.
-    fn retire_unmatched_exits(&mut self, mut held: BTreeSet<u32>) {
-        held.extend(self.view_table.views().iter().map(ProcessView::pid));
-        self.unseen.forget_old_ends(&held);
     }
 }

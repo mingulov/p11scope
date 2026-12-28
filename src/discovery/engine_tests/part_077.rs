@@ -337,14 +337,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     let view = ProcessViewId::for_test(6_001);
     engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
     let exit_hook = engine.view_table.views[0].admitted_ns();
-    engine.cgroup.admitted_cgroup_views.insert(
-        view,
-        CgroupAdmission {
-            pid,
-            admitted_ns: 1,
-            closed_ns: None,
-        },
-    );
+    engine.seed_initial_cgroup_views();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
@@ -368,8 +361,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     );
     assert!(
         !engine
-            .unseen.ends()
-            .contains(&(pid, exit_hook)),
+            .unseen.has_unread_end(pid, Some(exit_hook)),
         "fixture precondition: the matched exit stays out of the unmatched ledger"
     );
     // The view retires; the closed admission survives the removal.
@@ -596,14 +588,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
     let view = ProcessViewId::for_test(6_002);
     engine.view_table.views.push(ProcessView::open(view, pid).unwrap());
     let hook = engine.view_table.views[0].admitted_ns();
-    engine.cgroup.admitted_cgroup_views.insert(
-        view,
-        CgroupAdmission {
-            pid,
-            admitted_ns: 1,
-            closed_ns: None,
-        },
-    );
+    engine.seed_initial_cgroup_views();
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
@@ -619,7 +604,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
         "a matched exit lands in the order ledger"
     );
     assert!(
-        engine.unseen.ends().is_empty(),
+        !engine.unseen.has_unread_end(pid, None),
         "a matched exit stays out of gap attribution"
     );
 }
@@ -645,7 +630,7 @@ fn unmatched_exit_lands_in_both_ledgers() {
         "an unmatched exit lands in the order ledger"
     );
     assert!(
-        engine.unseen.ends().contains(&(pid, 6_000)),
+        engine.unseen.has_unread_end(pid, Some(6_000)),
         "an unmatched exit lands in gap attribution"
     );
 }
@@ -658,14 +643,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     let pid = FAKE_PID_FLOOR + 40_000;
-    engine.cgroup.admitted_cgroup_views.insert(
-        ProcessViewId::for_test(6_003),
-        CgroupAdmission {
-            pid,
-            admitted_ns: 1,
-            closed_ns: None,
-        },
-    );
+    engine.unseen.read(pid, 1, None);
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(pid) << 32;
@@ -680,7 +658,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
         "a covered exit lands in the order ledger"
     );
     assert!(
-        engine.unseen.ends().is_empty(),
+        !engine.unseen.has_unread_end(pid, None),
         "a covered exit stays out of gap attribution"
     );
 }

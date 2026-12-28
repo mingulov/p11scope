@@ -28,7 +28,7 @@ fn tick_still_marks_reused_pid_with_pending_view() {
     engine.inputs.proc_root = procdir.path().to_path_buf();
     refresh_inventory_once(&mut engine);
     assert!(
-        engine.unseen.waiting().contains_key(&pid),
+        engine.unseen.first_seen(pid).is_some(),
         "reused running pid with a pending view must still mark"
     );
     child.inner_mut().wait().ok();
@@ -51,7 +51,7 @@ fn tick_still_marks_zombie_leader_with_live_threads() {
     refresh_inventory_once(&mut engine);
     // Marked, then possibly admitted in the same tick (admission consumes
     // the mark): either way the zombie leader is processed, never skipped.
-    let marked = engine.unseen.waiting().contains_key(&pid);
+    let marked = engine.unseen.first_seen(pid).is_some();
     let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -121,7 +121,7 @@ int main(void) {
     // Live proc root: the tick parses the real field 20, not a fixture.
     let (mut engine, _scope_dir) = engine_over_cgroup_naming(&[pid]);
     refresh_inventory_once(&mut engine);
-    let marked = engine.unseen.waiting().contains_key(&pid);
+    let marked = engine.unseen.first_seen(pid).is_some();
     let admitted = engine.view_table.views.iter().any(|view| view.pid() == pid);
     assert!(
         marked || admitted,
@@ -613,6 +613,7 @@ fn cgroup_finish_sweep_adds_nothing_for_admitted_or_exit_matched_newcomers() {
     engine.mark_newcomer_arrival(4242, Some(110));
     engine.mark_newcomer_arrival(4343, Some(110));
     engine.sample_newcomer_admission(4242, Some(120));
+    engine.unseen.read(4242, 120, None);
     drain_newcomer_exit(&mut engine, 4343, 130);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     engine.settle_frame_deferrals_at_capture_end();
@@ -637,18 +638,19 @@ fn system_finish_sweep_counts_each_pending_generation_once() {
         engine.mark_newcomer_arrival(pid, Some(210));
     }
     engine.sample_newcomer_admission(4444, Some(215));
+    engine.unseen.read(4444, 215, None);
     drain_newcomer_exit(&mut engine, 4343, 220);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     walk_scope(&mut engine, &[4242, 4343], 300);
     engine.mark_newcomer_arrival(4242, Some(310));
     engine.mark_newcomer_arrival(4343, Some(310));
-    engine.close_remaining_newcomer_gaps_at_finish(&[4242, 4343]);
+    engine.unseen.finish(&[4242, 4343], |_| Some(None));
     assert_eq!(
         engine.pid_descendant_gaps(),
         2,
         "one finish gap for the pending birth, none for the drained zombie"
     );
-    engine.close_remaining_newcomer_gaps_at_finish(&[4242, 4343]);
+    engine.unseen.finish(&[4242, 4343], |_| Some(None));
     assert_eq!(engine.pid_descendant_gaps(), 2, "the sweep is idempotent");
 }
 

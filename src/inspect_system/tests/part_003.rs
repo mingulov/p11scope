@@ -128,6 +128,7 @@ mod application {
 
     fn member(pid: u32) -> MemberResult {
         MemberResult {
+            read_ns: None,
             mapping_scan_completed: true,
             hints_examined: true,
             pid,
@@ -786,6 +787,7 @@ fn catalog_with(objects: Vec<CatalogObject>) -> Catalog {
         exclude_inputs: Vec::new(),
         explanation: None,
         stage_timings: StageTimings::new(),
+        read_ns: Default::default(),
         sweep_digests: BTreeMap::new(),
         seen: Default::default(),
         unchanged: Default::default(),

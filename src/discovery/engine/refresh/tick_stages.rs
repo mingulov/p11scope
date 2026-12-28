@@ -565,7 +565,6 @@ impl Engine {
         &mut self,
         new_views: &mut Vec<InventoryNewView>,
         new_view_ids: &BTreeSet<ProcessViewId>,
-        records: &mut Vec<QueuedDiscoveryRecord>,
     ) {
         let (admitted, unpublished): (Vec<_>, Vec<_>) = std::mem::take(new_views)
             .into_iter()
@@ -588,7 +587,6 @@ impl Engine {
             self.close_revived_coverage_windows();
         }
         self.record_cgroup_view_admissions(new_view_ids.iter().copied());
-        self.coalesce_pre_admission_exits(records, new_view_ids);
     }
 
     /// The newcomers of an apply that lost another process: their function
@@ -599,7 +597,6 @@ impl Engine {
         &mut self,
         new_views: &mut Vec<InventoryNewView>,
         published: &BTreeSet<ProcessViewId>,
-        records: &mut Vec<QueuedDiscoveryRecord>,
     ) {
         let owed: Vec<_> = new_views
             .iter()
@@ -607,7 +604,7 @@ impl Engine {
             .filter(|view| published.contains(&view.id()))
             .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
             .collect();
-        self.retain_admitted_newcomers(new_views, published, records);
+        self.retain_admitted_newcomers(new_views, published);
         for (_, pid, _) in &owed {
             self.request_refresh(*pid, crate::attach::monotonic_ns());
         }

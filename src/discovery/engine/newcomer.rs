@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/engine.rs
 //! Owner of the newcomers' ages and holds and of the dropped passes. Which
-//! of them wait or ended unread: [`crate::discovery::unseen`].
+//! of them wait or ended unread: [`p11scope_unseen`].
 
 use super::*;
 

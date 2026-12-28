@@ -921,9 +921,9 @@ impl Engine {
             }
         }
         if outcome.accepted() && !conservative_only {
-            self.retain_admitted_newcomers(new_views, &new_view_ids, records);
+            self.retain_admitted_newcomers(new_views, &new_view_ids);
         } else if !outcome.published_newcomers.is_empty() {
-            self.retain_newcomers_to_arm(new_views, &outcome.published_newcomers, records);
+            self.retain_newcomers_to_arm(new_views, &outcome.published_newcomers);
         }
         self.queue_tick_outcome(&outcome, new_views, pending_views);
         closure.observe_apply(&outcome);

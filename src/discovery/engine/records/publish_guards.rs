@@ -63,7 +63,9 @@ impl Engine {
                             record.kind,
                             DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
                         ) {
-                            admission.covers(record.hook_ts_ns, pid)
+                            admission.pid == pid
+                                && (admission.closed_ns)
+                                    .is_none_or(|closed| record.hook_ts_ns <= closed)
                         } else {
                             admission.pid == pid
                                 && self

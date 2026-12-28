@@ -1,101 +1,17 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/inventory_coordinator.rs
-//! What an applied pass leaves for the next one, and which programs a pass
-//! has read. The programs that nobody read are in the book of the engine
-//! ([`p11scope_unseen`]), as for every other command.
+//! What an applied pass leaves for the next one, and what it tells the book of
+//! the programs that nobody read ([`p11scope_unseen`]), which is the engine's.
 
 use super::*;
 use crate::discovery::scan_pass::MemberOutcome;
 use crate::inspect_system::MemberStatus;
-use p11scope_unseen::{UNSEEN_PROGRAMS_SUBJECT, UnseenPrograms};
+use p11scope_unseen::{Born, UNSEEN_PROGRAMS_SUBJECT};
 
-/// At most this many programs are remembered as read. One past it is named as
-/// not read when it is still there at the end.
-const MAX_READ_PROGRAMS: usize = 65_536;
-
-/// A program that a pass has read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ReadProgram {
-    pub(super) start_time: Option<u64>,
-    /// Start of the pass that read it first. It ran then, so an older end
-    /// belongs to another program.
-    since: u64,
-    /// The last pass did not list it. Its end is recorded before the next one
-    /// is applied, so one more pass is enough to remember it.
-    left: bool,
-}
-
-owned_state! {
-    /// The programs that the passes have read, by process number.
-    pub(crate) struct ReadPrograms {
-        read: BTreeMap<u32, ReadProgram>,
-        /// At least one pass completed: without one another row says so.
-        completed_pass: bool,
-    }
-}
-
-impl ReadPrograms {
-    pub(crate) fn new() -> Self {
-        Self {
-            read: BTreeMap::new(),
-            completed_pass: false,
-        }
-    }
-
-    /// What this state keeps in memory, for the memory line.
-    pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
-        use crate::memory_counters::*;
-        use std::mem::size_of;
-        counter_row(
-            self.read.len(),
-            size_of::<(u32, ReadProgram)>(),
-            HEAP_MAP_ENTRY,
-        )
-    }
-
-    /// Whether the process `pid` that started at `start_time` was read. A
-    /// start time that is not known speaks for no other process.
-    fn knows(&self, pid: u32, start_time: Option<u64>) -> bool {
-        self.read.get(&pid).is_some_and(|read| {
-            read.start_time
-                .zip(start_time)
-                .is_none_or(|(was, is)| was == is)
-        })
-    }
-
-    fn note(&mut self, pid: u32, start_time: Option<u64>, since: u64) {
-        let known = self.read.get(&pid).filter(|_| self.knows(pid, start_time));
-        let since = known.map_or(since, |known| known.since);
-        let start_time = start_time.or(known.and_then(|known| known.start_time));
-        if self.read.len() < MAX_READ_PROGRAMS || self.read.contains_key(&pid) {
-            let left = false;
-            self.read.insert(
-                pid,
-                ReadProgram {
-                    start_time,
-                    since,
-                    left,
-                },
-            );
-        }
-    }
-
-    /// The end at `at` is that of a program that was read.
-    fn take_end(&mut self, pid: u32, at: u64) -> bool {
-        let read = self.read.get(&pid).is_some_and(|read| read.since <= at);
-        if read {
-            self.read.remove(&pid);
-        }
-        read
-    }
-
-    fn listed(&mut self, live: &BTreeSet<u32>) {
-        self.read.retain(|pid, read| {
-            let left = std::mem::replace(&mut read.left, !live.contains(pid));
-            !(left && read.left)
-        });
-    }
+/// One look at the process `pid`: `None` when it is gone.
+fn look_at<Source: ProcessSource>(source: &Source, pid: u32) -> Option<Option<Born>> {
+    (!source.gone(pid)).then(|| crate::process::born(source.start_time(pid)))
 }
 
 /// A member the pass left unread because its maps are the prior pass's.
@@ -339,56 +255,52 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// A program without a caller started: no pass has read it yet.
+    /// A program without a caller started.
     pub(super) fn note_unread_start(&mut self, pid: u32, hook_ts_ns: u64) {
         let at = self.record_time(hook_ts_ns);
         if crate::process::child::is_helper(pid, at) {
             return;
         }
-        self.read_programs.read.remove(&pid);
-        // The end can have been handled first. On another clock its order is
-        // not known.
-        let since = if self.leader_exit.clocks_comparable() {
-            hook_ts_ns
-        } else {
-            0
-        };
-        self.engine.unseen.started(pid, at, since);
+        let exact = self.leader_exit.clocks_comparable();
+        (self.engine.unseen).started(pid, at.unwrap_or(u64::MAX), exact);
     }
 
-    /// The main thread of `pid` ended: it counts unless the program was read.
+    /// The main thread of `pid` ended.
     pub(super) fn note_program_end(&mut self, pid: u32, hook_ts_ns: u64) {
         let Some(at) = self.record_time(hook_ts_ns) else {
             self.engine.unseen.note_end_without_time();
             return;
         };
-        if crate::process::child::is_helper(pid, Some(at))
-            || self.adapter.live_id(pid).is_some()
-            || self.read_programs.take_end(pid, at)
-        {
+        if crate::process::child::is_helper(pid, Some(at)) {
             return;
         }
-        if self.engine.unseen.wants_room() {
-            self.engine.unseen.forget_old_ends(&BTreeSet::new());
+        self.tell_caller(pid, at);
+        self.engine.unseen.ended(pid, at, BTreeSet::new);
+    }
+
+    /// The report shows the program of `pid` at `at` when it has a caller.
+    fn tell_caller(&mut self, pid: u32, at: u64) {
+        let record = (self.adapter.live_id(pid)).and_then(|caller| self.adapter.record(caller));
+        if let Some(record) = record {
+            let born = crate::process::born(record.start_time);
+            self.engine.unseen.has_own_row(pid, at, born);
         }
-        self.engine.unseen.ended(pid, at);
     }
 
-    /// A caller now stands for `pid`, so the report shows its program.
+    /// A caller now stands for `pid`.
     pub(super) fn shown_as_caller(&mut self, pid: u32) {
-        let since = self.engine.unseen.earliest_end(pid);
-        self.engine.unseen.was_read(pid, since);
+        self.tell_caller(pid, crate::attach::monotonic_ns().unwrap_or(u64::MAX));
     }
 
-    /// The applied pass read every process that it lists as not exited. A
-    /// pass over a cgroup (`taken`) read only those it took and those whose
-    /// files others had: the rest waits.
+    /// Tells the book what the applied pass listed and read. A pass over a
+    /// cgroup (`taken`) read only those it took and those whose files others
+    /// had: the rest waits.
     fn note_read_programs(
         &mut self,
         catalog: &crate::inspect_system::Catalog,
         taken: Option<&BTreeSet<u32>>,
     ) {
-        let (start, end) = (catalog.collection_start_ns, catalog.collection_end_ns);
+        let start = catalog.collection_start_ns;
         let mut live = BTreeSet::new();
         let mut unread = Vec::new();
         for process in &catalog.processes {
@@ -396,41 +308,31 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 continue;
             }
             let pid = process.pid;
-            let start_time = (process.generation.as_ref()).and_then(|member| member.start_time);
             live.insert(pid);
-            if taken.is_some_and(|taken| !taken.contains(&pid))
-                && !catalog.seen.covered.contains(&pid)
+            if taken.is_none_or(|taken| taken.contains(&pid)) || catalog.seen.covered.contains(&pid)
             {
-                if !self.read_programs.knows(pid, start_time) {
-                    unread.push(pid);
-                }
-                continue;
+                let at = catalog.read_ns.get(&pid).copied().or(start);
+                (self.engine.unseen).read(pid, at.unwrap_or(0), born_of(process));
+            } else {
+                unread.push(process);
             }
-            // It started another program after the pass had looked.
-            let seen = self.engine.unseen.waiting().get(&pid).copied().flatten();
-            if seen.zip(end).is_some_and(|(seen, end)| seen > end) {
-                continue;
-            }
-            let since = start.unwrap_or(0);
-            self.read_programs.note(pid, start_time, since);
-            self.engine.unseen.was_read(pid, since);
         }
-        // A pass may list only a part of the processes: who still runs is not
-        // gone.
-        let waiting = self.engine.unseen.waiting().keys();
-        let missing: Vec<u32> = (waiting.chain(self.read_programs.read.keys()))
-            .filter(|pid| !live.contains(pid) && !self.adapter.source().gone(**pid))
-            .copied()
-            .collect();
-        live.extend(missing);
-        self.read_programs.listed(&live);
-        self.read_programs.completed_pass = true;
-        self.engine.unseen.listed(&live, start, end);
-        self.engine.unseen.forget_old_ends(&BTreeSet::new());
-        for pid in unread {
-            if pid_is_user_process(self.engine.inputs.proc_root(), pid) {
-                let since = self.engine.unseen.earliest_end(pid);
-                self.engine.unseen.wait_for(pid, start, since);
+        let source = self.adapter.source();
+        (self.engine.unseen).listed(&live, start, catalog.collection_end_ns, |pid| {
+            look_at(source, pid)
+        });
+        self.note_unread_members(unread, start);
+    }
+
+    /// Processes that a pass listed from `start` on and did not read.
+    pub(super) fn note_unread_members<'a>(
+        &mut self,
+        unread: impl IntoIterator<Item = &'a crate::inspect_system::ProcessRecord>,
+        start: Option<u64>,
+    ) {
+        for process in unread {
+            if pid_is_user_process(self.engine.inputs.proc_root(), process.pid) {
+                (self.engine.unseen).arrived(process.pid, start, born_of(process));
             }
         }
     }
@@ -442,34 +344,26 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.note_unseen_at_stop(&live, lost)
     }
 
-    /// Names the programs that nobody read, `live_at_stop` being who still
-    /// runs. Silent when no pass completed, and the second time. True when it
-    /// filed a row.
+    /// Names the programs that nobody read, `live_at_stop` being who is still
+    /// listed. Silent when no pass completed (another row says so), and the
+    /// second time. True when it filed a row.
     pub(crate) fn note_unseen_at_stop(&mut self, live_at_stop: &[u32], stop_lost: usize) -> bool {
-        if !self.read_programs.completed_pass || self.engine.unseen.is_finished() {
+        if !self.engine.unseen.has_list() || self.engine.unseen.is_finished() {
             return false;
         }
-        let scope = self.engine.inputs.scope();
-        let target = match scope {
-            Scope::Pid(pid) => Some(*pid),
-            _ => None,
-        };
-        // These have a row of their own.
-        let looked: BTreeSet<u32> = self.looked_rows.named_pids().into_iter().collect();
-        for pid in &looked {
-            self.engine.unseen.settle(*pid);
+        let mut live = live_at_stop.to_vec();
+        if let Scope::Pid(target) = self.engine.inputs.scope() {
+            live.retain(|pid| pid == target);
         }
-        let (adapter, programs) = (&self.adapter, &self.read_programs);
-        let source = adapter.source();
-        let read = |_: &UnseenPrograms, pid: u32| {
-            target.is_some_and(|target| target != pid)
-                || looked.contains(&pid)
-                || adapter.live_id(pid).is_some()
-                || programs.knows(pid, source.start_time(pid))
-        };
-        (self.engine.unseen).finish(live_at_stop, read, |pid| {
-            !live_at_stop.contains(&pid) && source.gone(pid)
-        });
+        let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
+        for pid in self.looked_rows.named_pids() {
+            self.engine.unseen.has_own_row(pid, now, None);
+        }
+        for pid in &live {
+            self.tell_caller(*pid, now);
+        }
+        let source = self.adapter.source();
+        (self.engine.unseen).finish(&live, |pid| look_at(source, pid));
         if stop_lost > 0 {
             self.note_scope_gap(
                 "stop-time enumeration incomplete".into(),
@@ -479,11 +373,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 ),
             );
         }
+        let overflow = (self.engine.unseen.new_overflow()).then(|| ENDS_OVERFLOW_REASON.into());
         let text = self.engine.unseen.report().text();
         let named = text.is_some();
-        if let Some(text) = text {
-            self.note_scope_gap(UNSEEN_PROGRAMS_SUBJECT.into(), text);
+        for reason in text.into_iter().chain(overflow) {
+            self.note_scope_gap(UNSEEN_PROGRAMS_SUBJECT.into(), reason);
         }
         named || stop_lost > 0
     }
+}
+
+/// When the process of this record started.
+fn born_of(process: &crate::inspect_system::ProcessRecord) -> Option<Born> {
+    let generation = process.generation.as_ref();
+    crate::process::born(generation.and_then(|member| member.start_time))
 }

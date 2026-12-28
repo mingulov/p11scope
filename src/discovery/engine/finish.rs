@@ -623,10 +623,11 @@ impl Engine {
         (
             self.admits_generations(),
             self.view_table.views.iter().any(|view| view.pid() == pid),
-            self.cgroup
-                .admitted_cgroup_views
-                .values()
-                .any(|admission| admission.covers(at, pid)),
+            self.cgroup.admitted_cgroup_views.values().any(|admission| {
+                admission.pid == pid
+                    && at >= admission.admitted_ns
+                    && admission.closed_ns.is_none_or(|closed| at <= closed)
+            }),
         )
     }
 

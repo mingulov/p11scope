@@ -91,7 +91,7 @@ use p11scope_manifest::manifest::{
     Acquisition, Manifest, Resolution, SCHEMA, SelectionAcquisition, SelectionAuthority,
     SelectionNameClass, SelectionRequest, SelectionVersionClass, SurfaceSource,
 };
-use p11scope_unseen::{EndTaken, UnseenPrograms};
+use p11scope_unseen::{Ended, UnseenPrograms};
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};
 use scopekit_identity::file::change::{CHANGED_AT_EVERY_READ, pin_of, read_steady};

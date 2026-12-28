@@ -284,7 +284,7 @@ impl Engine {
         {
             return false;
         }
-        if self.unseen.has_end(pid) {
+        if self.unseen.has_unread_end(pid, None) {
             return false;
         }
         true
@@ -471,7 +471,7 @@ impl Engine {
                 self.scheduler.note_evicted(view.pid());
             }
         }
-        self.close_cgroup_admissions_at_removal(&victims);
+        self.update_cgroup_admissions_at_removal(&victims, crate::attach::monotonic_ns());
         for id in &victims {
             // Capacity eviction is a management decision even when the
             // victim's generation is unreadable: tracking ends

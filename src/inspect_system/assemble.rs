@@ -286,6 +286,9 @@ pub(crate) struct Catalog {
     /// program that started later is not in it. `None` is unmeasured.
     /// Never rendered.
     pub collection_end_ns: Option<u64>,
+    /// When each scanned process was read. The files of the others were
+    /// compared after `collection_start_ns`. Never rendered.
+    pub read_ns: BTreeMap<u32, u64>,
 }
 
 /// The one scan-only lowering behind a catalog's admission verdicts: the
@@ -945,6 +948,9 @@ pub(super) fn assemble(
     };
     // Next pass's skip priors: this pass's sweep digests paired with
     // the start-times read beside them, covering every swept pid.
+    let read_ns = (collection.members.iter())
+        .filter_map(|member| Some((member.pid, member.read_ns?)))
+        .collect();
     let sweep_digests = pair_priors(&collection.digests, &collection.generations);
     let seen = maps_seen(&collection, attributed.as_ref());
     Catalog {
@@ -984,5 +990,6 @@ pub(super) fn assemble(
         // entry clock); assemble leaves it unmeasured.
         collection_start_ns: None,
         collection_end_ns: None,
+        read_ns,
     }
 }

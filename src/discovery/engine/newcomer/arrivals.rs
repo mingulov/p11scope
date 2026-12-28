@@ -39,21 +39,20 @@ impl Engine {
         if crate::process::child::is_helper(pid, now_ns) {
             return;
         }
-        let since = self.unseen.earliest_end(pid);
-        if !self.unseen.wait_for(pid, now_ns, since) {
+        let born = process::born(process::process_start_time(pid).ok());
+        if !self.unseen.arrived(pid, now_ns, born) {
             self.newcomer.newcomer_ages.note_mark_dropped();
         }
     }
 
     /// The process under `pid` arrived and was neither scanned nor seen to end.
     pub(in crate::discovery::engine) fn still_waits(&self, pid: u32) -> bool {
-        self.newcomer.lost_some()
-            || (self.unseen.waiting().contains_key(&pid) && !self.unseen.has_ended(pid))
+        self.newcomer.lost_some() || self.unseen.waits(pid)
     }
 
     /// Every process that arrived was scanned, or its exit was counted.
     pub(in crate::discovery::engine) fn none_waits(&self) -> bool {
-        !self.newcomer.lost_some() && self.unseen.none_waits()
+        !self.newcomer.lost_some() && self.unseen.waiting().next().is_none()
     }
 
     /// Samples one newcomer admission age: first-observed-ready minus
@@ -69,8 +68,7 @@ impl Engine {
             .refresh_queue
             .get(&pid)
             .and_then(|request| request.first_seen_ns);
-        let mark = self.unseen.waiting().get(&pid).copied();
-        let diff_seen = mark.flatten();
+        let diff_seen = self.unseen.first_seen(pid).flatten();
         let seen = match (refresh_seen, diff_seen) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) => Some(a),
@@ -80,7 +78,6 @@ impl Engine {
         self.newcomer
             .newcomer_ages
             .note_admitted(newcomer_age_ms(seen, now_ns));
-        self.unseen.settle(pid);
     }
 }
 
@@ -95,15 +92,9 @@ impl Engine {
         // queued refresh waits once, not twice.
         // A mark whose exit already drained is a gone generation, kept only
         // until its pid leaves the scope: it is not pending.
-        let pending_mark = |pid: &u32| !self.unseen.has_ended(*pid);
-        let mut pending = self
-            .unseen
-            .waiting()
-            .keys()
-            .filter(|pid| pending_mark(pid))
-            .count() as u64;
+        let mut pending = self.unseen.waiting().count() as u64;
         for pid in self.refresh_queue.keys() {
-            if !(self.unseen.waiting().contains_key(pid) && pending_mark(pid)) {
+            if !self.unseen.waits(*pid) {
                 pending = pending.saturating_add(1);
             }
         }
@@ -113,13 +104,7 @@ impl Engine {
             .refresh_queue
             .values()
             .map(|request| request.first_seen_ns)
-            .chain(
-                self.unseen
-                    .waiting()
-                    .iter()
-                    .filter(|(pid, _)| pending_mark(pid))
-                    .map(|(_, seen)| *seen),
-            )
+            .chain(self.unseen.waiting().map(|(_, seen)| seen))
             .flatten()
         {
             let age = newcomer_age_ms(Some(seen), now_ns);

@@ -100,6 +100,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let [exec_exe, exec_pruned, exec_loss_domains, exe_probe_cache] =
             self.exec_stash.retention();
         let programs = self.programs.retention();
+        let (seen_programs, seen_program_bytes) = self.engine.unseen.retained();
         let [pair_targets, pair_counts] = self.pairs.retention();
         let [pair_tombstones, pair_totals] = self.pruned_pairs.retention();
         let [
@@ -135,7 +136,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             placement_generations,
             recoveries: self.recovery.retention(),
             rendered_callers: self.fold.retention(),
-            ever_enumerated: self.read_programs.retention(),
+            ever_enumerated: counter_row(seen_programs, seen_program_bytes, HEAP_MAP_ENTRY),
             scan_freshness: counter_row(
                 self.engine.budget.pass_owner_ref().cursor().examined_len(),
                 size_of::<(u32, Option<u64>)>(),

@@ -726,6 +726,7 @@ const SCRIPTED_PID: u32 = 424242;
 fn scripted_collection(work_units: usize) -> CgroupCollection {
     let (_fixture, root) = fixture(1);
     let member = MemberResult {
+        read_ns: None,
         pid: SCRIPTED_PID,
         view: crate::process::ProcessViewId::for_test(0),
         status: MemberStatus::Scanned,

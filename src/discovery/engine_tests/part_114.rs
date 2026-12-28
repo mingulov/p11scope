@@ -99,7 +99,7 @@ fn newcomer_flood_does_not_starve_marked_backlog_two_attempts() {
     opus_probe_refresh_with_permits(&mut engine, 0);
     assert!(!engine.view_table.views.iter().any(|view| view.pid() == backlog));
     assert!(
-        engine.unseen.waiting().contains_key(&backlog),
+        engine.unseen.first_seen(backlog).is_some(),
         "the deferred pid is marked"
     );
 
@@ -150,7 +150,7 @@ fn newcomer_flood_does_not_starve_marked_backlog_one_attempt() {
     opus_probe_refresh_with_permits(&mut engine, 0);
     assert!(!engine.view_table.views.iter().any(|view| view.pid() == backlog));
     assert!(
-        engine.unseen.waiting().contains_key(&backlog),
+        engine.unseen.first_seen(backlog).is_some(),
         "the deferred pid is marked"
     );
 
@@ -193,14 +193,14 @@ fn truly_new_pid_with_stale_mark_still_admits_first() {
     opus_probe_refresh_with_permits(&mut engine, 0);
     assert!(!engine.view_table.views.iter().any(|view| view.pid() == backlog));
     assert!(
-        engine.unseen.waiting().contains_key(&backlog),
+        engine.unseen.first_seen(backlog).is_some(),
         "the deferred pid is marked backlog"
     );
 
     e06_write_listing(scope_dir.path(), &[initial, backlog, newcomer]);
     // Simulate a stale mark (e.g. a pressure service pass marked the truly
     // new pid): classification must still see it as a newcomer.
-    engine.unseen.wait_for(newcomer, None, 0);
+    engine.unseen.arrived(newcomer, None, None);
     opus_probe_refresh_with_permits(&mut engine, 1);
     let kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     assert!(
@@ -680,11 +680,11 @@ fn reconcile_marked_waiter_vs_ungrouped_slice_settles_within_one_sweep() {
         "an ordinary pass"
     );
     assert!(!opus_probe_view_pids(&engine).contains(&waiter));
-    let marked = engine.unseen.waiting().contains_key(&waiter);
+    let marked = engine.unseen.first_seen(waiter).is_some();
     let mut settled_after = None;
     for pass in 0..24 {
         let marks: std::collections::BTreeSet<u32> =
-            engine.unseen.waiting().keys().copied().collect();
+            engine.unseen.waiting().map(|(pid, _)| pid).collect();
         let before = opus_probe_view_pids(&engine);
         let evictions = engine.turnover.exploratory_evictions;
         let order = crate::discovery::scheduler::DiscoveryScheduler::rotated_after(

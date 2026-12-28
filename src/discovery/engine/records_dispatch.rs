@@ -67,6 +67,8 @@ impl Engine {
                         record,
                         session.instance_hooks_refused(),
                     );
+                } else {
+                    self.unseen.ended(pid, record.hook_ts_ns, BTreeSet::new);
                 }
             }
             let mut refreshed_serial = None;
@@ -136,6 +138,11 @@ impl Engine {
         {
             // An exec replaces the image whose data broke the pass.
             self.newcomer.release_hold(pid);
+            // The program that nobody holds a view of can have been read
+            // before: this one was not.
+            if self.unseen.is_known(pid) {
+                self.unseen.started(pid, record.hook_ts_ns, true);
+            }
             self.request_refresh_consumed_for_record(
                 pid,
                 crate::attach::monotonic_ns(),

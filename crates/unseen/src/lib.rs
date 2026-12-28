@@ -4,21 +4,19 @@
 //! The programs that ran without being read, for every command: `profile`,
 //! `trace`, `run` and `inventory` fill the same book and print its text.
 //!
-//! The book takes three kinds of facts: a complete list of the processes that
-//! run, a process that started and still waits to be read, and the kernel's
-//! record that a main thread ended. Whether a process was read is the only
-//! thing that a command answers itself. Each program is counted once,
-//! whichever fact comes first.
+//! A caller reports facts with their times: a list of the processes that run,
+//! a process that started, was read or ended. Only the book judges. A process
+//! counts once, whichever fact comes first, and it is unread when nobody read
+//! the program that it ran last.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// How many waiting programs, unread ends and closed waits are remembered,
-/// each. More ends than that between two lists are counted as not tracked.
+/// How many ended processes are remembered. When more end between two lists,
+/// one that nobody had seen before is counted as not tracked.
 pub const MAX_UNSEEN: usize = 4096;
 
-/// Processes that wait to be read, with the time they were first seen: `None`
-/// when the clock could not be read.
-pub type Waiting = BTreeMap<u32, Option<u64>>;
+/// How many running processes are remembered. Others are not tracked.
+const MAX_RUNNING: usize = 65_536;
 
 /// The name of the row that carries [`Unseen::text`].
 pub const UNSEEN_PROGRAMS_SUBJECT: &str = "programs not read, calls may be missing";
@@ -27,50 +25,50 @@ pub const UNSEEN_PROGRAMS_SUBJECT: &str = "programs not read, calls may be missi
 const PIDS_KEPT: usize = 1024;
 const PIDS_SHOWN: usize = 10;
 
-/// `pids a, b, ...`: names the first ten of `pids` and says how many more
-/// `count` holds, so that a storm of processes cannot flood a report.
-pub fn bounded_pid_list(count: u64, pids: impl Iterator<Item = u32>) -> String {
-    let shown: Vec<String> = pids.take(PIDS_SHOWN).map(|pid| pid.to_string()).collect();
-    let more = count.saturating_sub(shown.len() as u64);
-    let mut text = format!("pids {}", shown.join(", "));
-    if more > 0 {
-        text.push_str(&format!(", and {more} more"));
-    }
-    text
-}
-
-/// Programs of one kind: all are counted, the first ones also by number.
+/// Programs of one kind: all are counted, the first ones also by number, with
+/// how many had that number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Counted {
     count: u64,
-    pids: BTreeSet<u32>,
+    pids: BTreeMap<u32, u64>,
 }
 
 impl Counted {
     fn add(&mut self, pid: u32) {
         self.count = self.count.saturating_add(1);
-        if self.pids.len() < PIDS_KEPT {
-            self.pids.insert(pid);
+        if self.pids.len() < PIDS_KEPT || self.pids.contains_key(&pid) {
+            *self.pids.entry(pid).or_default() += 1;
         }
     }
 
     fn take_back(&mut self, pid: u32) {
         self.count = self.count.saturating_sub(1);
-        self.pids.remove(&pid);
+        if let Some(programs) = self.pids.get_mut(&pid) {
+            *programs -= 1;
+            if *programs == 0 {
+                self.pids.remove(&pid);
+            }
+        }
     }
 
+    /// ` (pids a, b, and 7 more)`: the first ten numbers, so that a storm of
+    /// processes cannot flood a report. Empty when no number is known.
     fn numbers(&self) -> String {
-        bounded_pid_list(self.count, self.pids.iter().copied())
+        let shown: Vec<String> = (self.pids.keys().take(PIDS_SHOWN))
+            .map(u32::to_string)
+            .collect();
+        if shown.is_empty() {
+            return String::new();
+        }
+        let more = match self.count.saturating_sub(shown.len() as u64) {
+            0 => String::new(),
+            more => format!(", and {more} more"),
+        };
+        format!(" (pids {}{more})", shown.join(", "))
     }
 
-    #[cfg(test)]
-    fn count(&self) -> u64 {
-        self.count
-    }
-
-    #[cfg(test)]
     fn pids(&self) -> Vec<u32> {
-        self.pids.iter().copied().collect()
+        self.pids.keys().copied().collect()
     }
 }
 
@@ -81,8 +79,8 @@ pub struct Unseen {
     ended_unread: Counted,
     /// They still ran at the end of the capture and were not read.
     alive_at_end: Counted,
-    /// Ends that found no room in the book, so that one program can be in
-    /// here twice, and ends whose time is not known.
+    /// Programs that found no room in the book, and ends whose time is not
+    /// known. An upper limit: one of them can count twice or be read later.
     not_tracked: u64,
 }
 
@@ -102,7 +100,7 @@ impl Unseen {
         let mut parts = Vec::new();
         if self.ended_unread.count > 0 {
             parts.push(format!(
-                "{} ended before p11scope could read {} ({})",
+                "{} ended before p11scope could read {}{}",
                 programs(self.ended_unread.count),
                 if self.ended_unread.count == 1 {
                     "it"
@@ -114,27 +112,27 @@ impl Unseen {
         }
         if self.alive_at_end.count > 0 {
             parts.push(format!(
-                "{} still ran unread at the end ({})",
+                "{} still ran unread at the end{}",
                 programs(self.alive_at_end.count),
                 self.alive_at_end.numbers()
             ));
         }
         if self.not_tracked > 0 {
             parts.push(format!(
-                "{} could not be followed",
+                "up to {} could not be followed",
                 programs(self.not_tracked)
             ));
         }
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
-    /// The same facts for the JSON reports of all commands.
+    /// The same facts for the JSON reports of `profile`, `trace` and `run`.
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "ended_unread": self.ended_unread.count,
-            "ended_unread_pids": self.ended_unread.pids,
+            "ended_unread_pids": self.ended_unread.pids(),
             "alive_at_end": self.alive_at_end.count,
-            "alive_at_end_pids": self.alive_at_end.pids,
+            "alive_at_end_pids": self.alive_at_end.pids(),
             "not_tracked": self.not_tracked,
         })
     }
@@ -149,103 +147,133 @@ impl Unseen {
         alive.iter().for_each(|pid| unseen.alive_at_end.add(*pid));
         unseen
     }
+
+    /// Counts `life`, or takes it back.
+    fn count(&mut self, pid: u32, life: &Life, finished: bool, add: bool) {
+        let kind = match life.latest() {
+            _ if !life.unread() => return,
+            Some(_) => &mut self.ended_unread,
+            None if finished => &mut self.alive_at_end,
+            None => return,
+        };
+        if add {
+            kind.add(pid);
+        } else {
+            kind.take_back(pid);
+        }
+    }
 }
 
-/// Why a waiting program is in the count already.
+/// When a process started: `/proc` counts clock ticks, records count
+/// nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CountedBy {
-    /// The kernel's record of its end.
-    End,
-    /// It was found to have ended; the kernel's record may still come.
-    Gone,
-    /// The capture ended while it waited.
-    CaptureEnd,
+pub struct Born {
+    /// The start time in `/proc`. With the number it names one process.
+    pub ticks: u64,
+    /// On the clock of the kernel's records it did not start before this;
+    /// `None` when the clocks cannot be compared.
+    pub not_before: Option<u64>,
 }
 
-/// What a recorded end meant to the book.
+/// What is known of one process.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Life {
+    ticks: Option<u64>,
+    /// It did not start before this.
+    since: u64,
+    /// The last time it was known to run.
+    last: u64,
+    /// The last start of another program in it (exec).
+    exec: Option<u64>,
+    /// The last time it was read.
+    read: Option<u64>,
+    /// The kernel recorded the end of its main thread. Other threads can go
+    /// on.
+    end: Option<u64>,
+    /// It was gone at this time; the kernel's record can still come.
+    gone: Option<u64>,
+    /// It waits to be read, first seen at this time (`None`: no clock).
+    waits: Option<Option<u64>>,
+    /// It runs, but outside of what the last list covers.
+    left: bool,
+}
+
+impl Life {
+    /// The one rule: nobody read the program that the process ran last.
+    fn unread(&self) -> bool {
+        self.read
+            .is_none_or(|read| self.exec.is_some_and(|exec| exec > read))
+    }
+
+    fn gone_by(&mut self, at: u64) {
+        self.gone.get_or_insert(at);
+    }
+
+    /// The same process was seen at `at`, so it was not gone before.
+    fn seen_at(&mut self, at: u64) {
+        self.gone = self.gone.filter(|gone| at <= *gone);
+        self.left = false;
+    }
+
+    /// When it ended, at the latest; `None` while it runs.
+    fn latest(&self) -> Option<u64> {
+        self.end.or(self.gone)
+    }
+
+    fn is_over(&self) -> bool {
+        self.latest().is_some()
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.waits.is_some() && !self.is_over() && !self.left
+    }
+}
+
+/// What a recorded end meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EndTaken {
-    /// It belongs to a program that waited to be read.
-    OfWaiting,
-    /// The program does not wait.
-    OfOther,
+pub enum Ended {
+    /// The program was read.
+    Read,
+    /// Nobody had read it. `waited`: it was known before its end.
+    Unread { waited: bool },
     /// The same record came before.
     Repeated,
-    /// No room: counted as not tracked. `first` for the first one.
-    NoRoom { first: bool },
+    /// No room: counted as not tracked.
+    NoRoom,
 }
 
-/// The one book of the programs that ran without being read.
-#[derive(Default)]
+/// The one book of the programs that ran without being read. A caller reports
+/// what it saw, in any order; the book says what that means.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnseenPrograms {
-    /// Programs that wait to be read, with the time they were first seen.
-    /// Each leaves when it is read or when a list does not name it.
-    waiting: Waiting,
-    /// The waiting ones that are in the count already.
-    counted: BTreeMap<u32, CountedBy>,
-    /// Counted programs that a list no longer named, as `(pid, earliest,
-    /// latest end)`: a record of their end that comes later says nothing
-    /// new, and a reused number is outside of the two times.
-    pruned: BTreeSet<(u32, u64, u64)>,
-    /// An entry above found no room, so a late end can count twice.
-    pruned_overflow: bool,
-    /// Every process of the last list, with the start of the last list
-    /// that did not name it: its present program cannot be older. 0 when
-    /// the first list named it.
+    /// The processes that had each number, the oldest first.
+    lives: BTreeMap<u32, Vec<Life>>,
+    open: usize,
+    ended: usize,
+    /// Running processes that found no room and are counted as not tracked.
+    no_room: BTreeSet<u32>,
+    /// Every process of the last list, with the start of the last list that
+    /// did not name it: it is not older. 0 when the first list named it.
     listed_since: BTreeMap<u32, u64>,
-    /// Start and end of the last list.
-    last_list: Option<(Option<u64>, Option<u64>)>,
-    /// Recorded ends of programs that nobody had read.
-    ends: BTreeSet<(u32, u64)>,
-    /// Those of them that belong to a program known by another fact. An
-    /// end belongs to one program only.
-    matched_ends: BTreeSet<(u32, u64)>,
-    /// Start of the list after which there was still no room for ends.
-    full_at_list: Option<u64>,
-    ends_overflow: bool,
-    /// The capture ended and was counted.
+    /// Start of the last list; the inner `None`: no clock.
+    last_list: Option<Option<u64>>,
+    /// Start of the list after which no more room can be found.
+    cleaned_at: Option<u64>,
+    overflow: bool,
+    overflow_said: bool,
     finished: bool,
     seen: Unseen,
 }
+
 impl UnseenPrograms {
     /// What the report says.
     pub fn report(&self) -> &Unseen {
         &self.seen
     }
 
-    /// Start of the last list; `None` before the first one or when the clock
-    /// could not be read.
-    pub fn last_list_start(&self) -> Option<u64> {
-        self.last_list.and_then(|(start, _)| start)
-    }
-
-    /// The programs that wait, with the time they were first seen.
-    pub fn waiting(&self) -> &Waiting {
-        &self.waiting
-    }
-
-    /// Whether this waiting program is known to have ended.
-    pub fn has_ended(&self, pid: u32) -> bool {
-        matches!(
-            self.counted.get(&pid),
-            Some(CountedBy::End | CountedBy::Gone)
-        )
-    }
-
-    /// Whether every program that waited was read or has ended.
-    pub fn none_waits(&self) -> bool {
-        self.waiting.keys().all(|pid| self.has_ended(*pid))
-    }
-
-    /// Whether an end of `pid` is on record that nobody had read.
-    pub fn has_end(&self, pid: u32) -> bool {
-        let mut ends = self.ends.range((pid, 0)..=(pid, u64::MAX));
-        ends.next().is_some()
-    }
-
-    /// The ends on record that nobody had read, as `(pid, time)`.
-    pub fn ends(&self) -> &BTreeSet<(u32, u64)> {
-        &self.ends
+    /// Whether a list was made.
+    pub fn has_list(&self) -> bool {
+        self.last_list.is_some()
     }
 
     /// Whether [`Self::finish`] was called.
@@ -253,136 +281,284 @@ impl UnseenPrograms {
         self.finished
     }
 
-    /// Whether an end found no room.
-    pub fn lost_an_end(&self) -> bool {
-        self.ends_overflow
+    /// Whether something was forgotten, so that one program can count twice.
+    pub fn overflowed(&self) -> bool {
+        self.overflow
     }
 
-    /// Whether a list was made since the last try to make room for ends, and
-    /// there is none: [`Self::forget_old_ends`] can help.
-    pub fn wants_room(&self) -> bool {
-        self.ends.len() >= MAX_UNSEEN
-            && self.last_list_start().is_some()
-            && self.full_at_list != self.last_list_start()
+    /// The same, `true` only once.
+    pub fn new_overflow(&mut self) -> bool {
+        self.overflow && !std::mem::replace(&mut self.overflow_said, true)
     }
 
-    /// The present program of `pid` cannot have ended before this.
-    pub fn earliest_end(&self, pid: u32) -> u64 {
-        self.listed_since.get(&pid).copied().unwrap_or(0)
+    /// When `pid` was first seen, from then until it is read or off the list.
+    pub fn first_seen(&self, pid: u32) -> Option<Option<u64>> {
+        self.lives.get(&pid)?.last()?.waits
     }
 
-    /// A process that runs now waits to be read. Its program is not older
-    /// than `since`. `false` when there is no room: its end still counts.
-    pub fn wait_for(&mut self, pid: u32, now_ns: Option<u64>, since: u64) -> bool {
-        if self.waiting.contains_key(&pid) {
-            return true;
-        }
-        if self.waiting.len() >= MAX_UNSEEN {
-            return false;
-        }
-        self.waiting.insert(pid, now_ns);
-        // Its end can have been recorded before it was seen to start.
-        let own_end = self
-            .ends
-            .range((pid, since)..=(pid, u64::MAX))
-            .find(|end| !self.matched_ends.contains(end))
-            .copied();
-        if let Some(end) = own_end {
-            self.matched_ends.insert(end);
-            self.counted.insert(pid, CountedBy::End);
-        }
-        true
+    /// The programs that run and wait to be read, with the time they were
+    /// first seen.
+    pub fn waiting(&self) -> impl Iterator<Item = (u32, Option<u64>)> + '_ {
+        self.lives.iter().filter_map(|(pid, lives)| {
+            let life = lives.last().filter(|life| life.is_waiting())?;
+            Some((*pid, life.waits?))
+        })
     }
 
-    /// The process started another program at `now_ns`: what was seen of it
-    /// before is not this one.
-    pub fn started(&mut self, pid: u32, now_ns: Option<u64>, since: u64) -> bool {
-        // The last recorded end is older: another process has the number now.
-        let ends = &self.ends;
-        let mut of_pid = ends.range((pid, 0)..=(pid, u64::MAX));
-        if self.counted.get(&pid) == Some(&CountedBy::End)
-            && of_pid.next_back().is_some_and(|(_, at)| *at < since)
-        {
-            self.settle(pid);
-        }
-        if !self.has_ended(pid)
-            && let Some(seen) = self.waiting.get_mut(&pid)
-        {
-            *seen = now_ns;
-            return true;
-        }
-        self.wait_for(pid, now_ns, since)
+    /// Whether anything is known of a process with this number.
+    pub fn is_known(&self, pid: u32) -> bool {
+        self.lives.contains_key(&pid)
     }
 
-    /// The process was read, or it was looked at and needs no more.
-    pub fn settle(&mut self, pid: u32) {
-        self.waiting.remove(&pid);
-        self.counted.remove(&pid);
+    pub fn waits(&self, pid: u32) -> bool {
+        let life = self.lives.get(&pid).and_then(|lives| lives.last());
+        life.is_some_and(Life::is_waiting)
     }
 
-    /// The process was read by a look that began at `since`, and its end was
-    /// recorded before the result was in: it does not count.
-    pub fn was_read(&mut self, pid: u32, since: u64) {
-        self.settle(pid);
-        let end = (self.ends.range((pid, since)..=(pid, u64::MAX)).next()).copied();
-        if let Some(end) = end {
-            self.ends.remove(&end);
-            self.matched_ends.remove(&end);
-            self.seen.ended_unread.take_back(pid);
-        }
+    /// Whether every process that was seen to start was read or is off the
+    /// list.
+    pub fn none_seen(&self) -> bool {
+        !(self.lives.values().flatten()).any(|life| life.waits.is_some() && !life.left)
     }
 
-    /// The kernel recorded at `at` the end of a program that nobody had read.
-    pub fn ended(&mut self, pid: u32, at: u64) -> EndTaken {
-        if self.ends.contains(&(pid, at)) {
-            return EndTaken::Repeated;
-        }
-        if self.ends.len() >= MAX_UNSEEN {
-            self.seen.not_tracked = self.seen.not_tracked.saturating_add(1);
-            let first = !std::mem::replace(&mut self.ends_overflow, true);
-            return EndTaken::NoRoom { first };
-        }
-        self.ends.insert((pid, at));
-        if self.waiting.contains_key(&pid) && self.earliest_end(pid) <= at {
-            self.matched_ends.insert((pid, at));
-            match self.counted.insert(pid, CountedBy::End) {
-                Some(CountedBy::Gone) => return EndTaken::OfWaiting,
-                // A process ends once: this was another one.
-                Some(CountedBy::End) => {
-                    self.seen.ended_unread.add(pid);
-                    return EndTaken::OfOther;
-                }
-                Some(CountedBy::CaptureEnd) => self.seen.alive_at_end.take_back(pid),
-                None => {}
+    /// Whether the end of an unread program with this number is on record, at
+    /// `at` when that is given.
+    pub fn has_unread_end(&self, pid: u32, at: Option<u64>) -> bool {
+        self.lives
+            .get(&pid)
+            .into_iter()
+            .flatten()
+            .any(|life| life.unread() && life.end.is_some_and(|end| at.is_none_or(|at| at == end)))
+    }
+
+    /// The processes on record and the bytes of one.
+    pub fn retained(&self) -> (usize, usize) {
+        (self.open + self.ended, size_of::<(u32, Vec<Life>, Life)>())
+    }
+
+    /// The process that has the number now did not start before this.
+    fn not_before(&self, pid: u32) -> u64 {
+        let last = self.last_list.flatten().unwrap_or(0);
+        self.listed_since.get(&pid).copied().unwrap_or(last)
+    }
+
+    /// Which process a fact of `at` belongs to. It did not start before
+    /// `since`.
+    fn find(&self, pid: u32, at: u64, born: Option<Born>, since: u64) -> Option<usize> {
+        self.lives.get(&pid)?.iter().rposition(|life| {
+            if let (Some(born), Some(ticks)) = (born, life.ticks) {
+                return born.ticks == ticks;
             }
-            self.seen.ended_unread.add(pid);
-            return EndTaken::OfWaiting;
-        }
-        let pruned = self
-            .pruned
-            .range((pid, 0, 0)..=(pid, at, u64::MAX))
-            .find(|(_, _, latest)| at <= *latest)
-            .copied();
-        if let Some(entry) = pruned {
-            self.pruned.remove(&entry);
-            self.matched_ends.insert((pid, at));
-            return EndTaken::OfOther;
-        }
-        self.seen.ended_unread.add(pid);
-        EndTaken::OfOther
+            match life.latest() {
+                // Its main thread ended, others can go on until it is gone.
+                Some(end) => {
+                    (life.gone.is_none() && since <= end) || (life.since..=end).contains(&at)
+                }
+                // One that started after this was last seen is another.
+                None => {
+                    let started = born.and_then(|born| born.not_before);
+                    life.since <= at && started.is_none_or(|started| started <= life.last)
+                }
+            }
+        })
     }
 
-    /// Keeps the end of a program that was read, so that a second delivery
-    /// and a later program with this number find it taken. `false`: no room.
-    pub fn keep_read_end(&mut self, pid: u32, at: u64) -> bool {
-        let room = self.ends.len() < MAX_UNSEEN;
-        if room {
-            self.ends.insert((pid, at));
-            self.matched_ends.insert((pid, at));
-        } else {
-            self.ends_overflow = true;
+    /// Changes one process and what the report says of it.
+    fn change(&mut self, pid: u32, index: usize, change: impl FnOnce(&mut Life)) {
+        let Some(life) = (self.lives.get_mut(&pid)).and_then(|lives| lives.get_mut(index)) else {
+            return;
+        };
+        let before = life.clone();
+        change(life);
+        let after = life.clone();
+        match (before.is_over(), after.is_over()) {
+            (false, true) => (self.open, self.ended) = (self.open - 1, self.ended + 1),
+            (true, false) => (self.open, self.ended) = (self.open + 1, self.ended - 1),
+            _ => {}
         }
-        room
+        self.seen.count(pid, &before, self.finished, false);
+        self.seen.count(pid, &after, self.finished, true);
+    }
+
+    /// One more process under `pid`, known by a fact of `at`: the one before
+    /// it has ended.
+    fn add(&mut self, pid: u32, at: u64, mut life: Life) {
+        let lives = self.lives.entry(pid).or_default();
+        if life.ticks.is_none() {
+            let ends = lives.iter().filter_map(Life::latest);
+            let before = ends.filter(|end| *end < at).max();
+            life.since = life.since.max(before.unwrap_or(0));
+        }
+        let since = life.since;
+        let index = lives.partition_point(|other| other.since <= since);
+        let next = lives.get(index).map(|next| next.since);
+        if life.is_over() {
+            self.ended += 1;
+        } else {
+            self.open += 1;
+        }
+        self.seen.count(pid, &life, self.finished, true);
+        lives.insert(index, life);
+        if let Some(before) = index.checked_sub(1) {
+            self.change(pid, before, |life| life.gone_by(since));
+        }
+        if let Some(next) = next {
+            self.change(pid, index, |life| life.gone_by(next));
+        }
+    }
+
+    /// [`Self::add`] for a process that runs. `false` when there is no room:
+    /// then it is counted as not tracked, once.
+    fn add_running(&mut self, pid: u32, at: u64, life: Life) -> bool {
+        if self.open < MAX_RUNNING {
+            self.has_room_after_all(pid);
+            self.add(pid, at, life);
+            return true;
+        }
+        if self.no_room.insert(pid) {
+            self.note_end_without_time();
+        }
+        false
+    }
+
+    fn has_room_after_all(&mut self, pid: u32) {
+        if self.no_room.remove(&pid) {
+            self.seen.not_tracked = self.seen.not_tracked.saturating_sub(1);
+        }
+    }
+
+    /// The process runs and is not read yet. `false` when there is no room.
+    pub fn arrived(&mut self, pid: u32, now: Option<u64>, born: Option<Born>) -> bool {
+        if self.finished {
+            return true;
+        }
+        let ticks = born.map(|born| born.ticks);
+        let started = born.and_then(|born| born.not_before);
+        let since = started.unwrap_or(self.not_before(pid));
+        let last = now.unwrap_or(u64::MAX);
+        if let Some(index) = self.find(pid, last, born, since) {
+            self.change(pid, index, |life| {
+                life.waits.get_or_insert(now);
+                life.ticks = life.ticks.or(ticks);
+                life.seen_at(last);
+            });
+            return true;
+        }
+        let life = Life {
+            ticks,
+            since,
+            last,
+            waits: Some(now),
+            ..Life::default()
+        };
+        self.add_running(pid, last, life)
+    }
+
+    /// The process started another program (exec) at `at`. `exact`: this is
+    /// the time of the kernel's record. If not, it is only not later.
+    pub fn started(&mut self, pid: u32, at: u64, exact: bool) {
+        if self.finished {
+            return;
+        }
+        let not_before = self.not_before(pid);
+        let since = if exact { at } else { not_before };
+        if let Some(index) = self.find(pid, at, None, since) {
+            self.change(pid, index, |life| {
+                life.exec = life.exec.max(Some(at));
+                life.last = life.last.max(at);
+                if life.unread() && !life.is_over() {
+                    life.waits.get_or_insert(Some(at));
+                }
+            });
+            return;
+        }
+        let life = Life {
+            since: not_before.min(at),
+            last: at,
+            exec: Some(at),
+            waits: Some(Some(at)),
+            ..Life::default()
+        };
+        self.add_running(pid, at, life);
+    }
+
+    /// The process was read at `at`: what it ran then needs no more.
+    pub fn read(&mut self, pid: u32, at: u64, born: Option<Born>) {
+        self.has_room_after_all(pid);
+        let ticks = born.map(|born| born.ticks);
+        // Without a start time an older end is that of another process.
+        let since = born.and_then(|born| born.not_before).unwrap_or(at);
+        let Some(index) = self.find(pid, at, born, since) else {
+            // Without room it is not known as read: the last list names it.
+            if self.open < MAX_RUNNING {
+                let life = Life {
+                    ticks,
+                    since,
+                    last: at,
+                    read: Some(at),
+                    ..Life::default()
+                };
+                self.add(pid, at, life);
+            }
+            return;
+        };
+        self.change(pid, index, |life| {
+            life.ticks = life.ticks.or(ticks);
+            life.read = life.read.max(Some(at));
+            life.last = life.last.max(at);
+            life.seen_at(at);
+            if !life.unread() {
+                life.waits = None;
+            }
+        });
+    }
+
+    /// The kernel recorded at `at` the end of the main thread of `pid`.
+    /// `in_hand` names the processes of which records can come again; it is
+    /// asked when old ends have to make room.
+    pub fn ended(&mut self, pid: u32, at: u64, in_hand: impl FnOnce() -> BTreeSet<u32>) -> Ended {
+        let lives = self.lives.get(&pid).map_or(&[][..], Vec::as_slice);
+        if lives.iter().any(|life| life.end == Some(at)) {
+            return Ended::Repeated;
+        }
+        let known = lives.iter().rposition(|life| {
+            life.since <= at && life.end.is_none() && life.gone.is_none_or(|gone| at <= gone)
+        });
+        let Some(index) = known else {
+            // It ran without room and is counted.
+            if self.no_room.remove(&pid) {
+                return Ended::NoRoom;
+            }
+            if self.ended >= MAX_UNSEEN {
+                self.forget_old_ends(in_hand);
+            }
+            if self.ended >= MAX_UNSEEN {
+                self.overflow = true;
+                self.note_end_without_time();
+                return Ended::NoRoom;
+            }
+            let since = self.not_before(pid).min(at);
+            let life = Life {
+                since,
+                end: Some(at),
+                ..Life::default()
+            };
+            self.add(pid, at, life);
+            return Ended::Unread { waited: false };
+        };
+        self.change(pid, index, |life| life.end = Some(at));
+        let life = &self.lives[&pid][index];
+        if life.unread() {
+            let waited = life.waits.is_some();
+            Ended::Unread { waited }
+        } else {
+            Ended::Read
+        }
+    }
+
+    /// Another row of the report names the process.
+    pub fn has_own_row(&mut self, pid: u32, at: u64, born: Option<Born>) {
+        self.read(pid, at, born);
     }
 
     /// An end whose time could not be read: the count may be too low.
@@ -390,117 +566,142 @@ impl UnseenPrograms {
         self.seen.not_tracked = self.seen.not_tracked.saturating_add(1);
     }
 
-    /// Counts the end of a program that waits, unless it is counted. `false`
-    /// when it does not wait, so nothing counts it.
-    pub fn found_gone(&mut self, pid: u32) -> bool {
-        if !self.waiting.contains_key(&pid) {
+    /// The process was gone at `at`, or the caller lost sight of it: an end
+    /// after that is another's, unless this one is seen again. `false` when it
+    /// did not wait to be read.
+    pub fn found_gone(&mut self, pid: u32, at: u64, born: Option<Born>) -> bool {
+        let Some(lives) = self.lives.get(&pid) else {
             return false;
-        }
-        if let std::collections::btree_map::Entry::Vacant(uncounted) = self.counted.entry(pid) {
-            uncounted.insert(CountedBy::Gone);
-            self.seen.ended_unread.add(pid);
-        }
-        true
+        };
+        let ticks = born.map(|born| born.ticks);
+        let same = |life: &Life| ticks.is_none() || life.ticks.is_none() || life.ticks == ticks;
+        let Some(index) = lives.iter().rposition(same) else {
+            return false;
+        };
+        let waited = lives[index].waits.is_some();
+        self.change(pid, index, |life| life.gone_by(at));
+        waited
     }
 
-    /// A list made between `start` and `end` names exactly `live`. A waiting
-    /// program that it does not name has ended, unless it was first seen
-    /// after the list. `true` when a counted one found no room and may count
-    /// again; said once.
-    pub fn listed(&mut self, live: &BTreeSet<u32>, start: Option<u64>, end: Option<u64>) -> bool {
-        let previous = self.last_list_start();
-        self.last_list = Some((start, end));
-        let full = self.pruned_overflow;
-        let latest = end.unwrap_or(u64::MAX);
-        let after = |seen: Option<u64>| seen.zip(start).is_some_and(|(seen, start)| seen > start);
-        let gone: Vec<u32> = (self.waiting.iter())
-            .filter(|(pid, seen)| !live.contains(pid) && !after(**seen))
-            .map(|(pid, _)| *pid)
+    /// A list made between `start` and `end` names exactly `live`. `runs`
+    /// looks at one process: `None` when it is gone. Who is not on the list
+    /// and gone has ended, unless it was seen after the list began; who still
+    /// runs left what the list covers.
+    pub fn listed(
+        &mut self,
+        live: &BTreeSet<u32>,
+        start: Option<u64>,
+        end: Option<u64>,
+        runs: impl Fn(u32) -> Option<Option<Born>>,
+    ) {
+        let previous = self.last_list.replace(start).flatten().unwrap_or(0);
+        let absent: Vec<(u32, usize)> = (self.lives.iter())
+            .filter(|(pid, _)| !live.contains(pid))
+            .filter_map(|(pid, lives)| Some((*pid, lives.len() - 1, lives.last()?)))
+            .filter(|(_, _, life)| start.is_none_or(|start| life.last <= start))
+            .filter(|(_, _, life)| !life.is_over() || life.waits.is_some())
+            .map(|(pid, last, _)| (pid, last))
             .collect();
-        for pid in gone {
-            self.waiting.remove(&pid);
-            let earliest = self.earliest_end(pid);
-            match self.counted.remove(&pid) {
-                Some(CountedBy::End) => continue,
-                Some(CountedBy::Gone) => {}
-                Some(CountedBy::CaptureEnd) => {
-                    self.seen.alive_at_end.take_back(pid);
-                    self.seen.ended_unread.add(pid);
+        for (pid, index) in absent {
+            let life = &self.lives[&pid][index];
+            let gone = life.is_over() || !still_runs(life, runs(pid));
+            self.change(pid, index, |life| {
+                if gone {
+                    life.gone_by(end.unwrap_or(u64::MAX).max(life.last));
+                    life.waits = None;
                 }
-                None => self.seen.ended_unread.add(pid),
-            }
-            if self.pruned.len() >= MAX_UNSEEN {
-                self.pruned_overflow = true;
-            } else {
-                self.pruned.insert((pid, earliest, latest));
-            }
+                life.left = !gone;
+            });
         }
+        self.no_room.retain(|pid| live.contains(pid));
         self.listed_since.retain(|pid, _| live.contains(pid));
         for pid in live {
-            (self.listed_since.entry(*pid)).or_insert(previous.unwrap_or(0));
+            self.listed_since.entry(*pid).or_insert(previous);
         }
-        self.pruned_overflow && !full
     }
 
-    /// The same for a capture of one process, which counts nobody else.
-    pub fn listed_one(&mut self, live: &BTreeSet<u32>, start: Option<u64>, end: Option<u64>) {
-        self.last_list = Some((start, end));
-        self.waiting.retain(|pid, _| live.contains(pid));
-        self.counted.retain(|pid, _| live.contains(pid));
-    }
-
-    /// Forgets the ends that no later fact can ask about: `held` does not
-    /// name the process, and the end lies before every program that can still
-    /// be seen under this number.
-    pub fn forget_old_ends(&mut self, held: &BTreeSet<u32>) {
-        let Some(last) = self.last_list_start() else {
+    /// Forgets the ends that no later fact can ask about: they lie before every process that can still be seen under the
+    /// number.
+    fn forget_old_ends(&mut self, in_hand: impl FnOnce() -> BTreeSet<u32>) {
+        let Some(last) = self.last_list.flatten() else {
             return;
         };
-        let listed = &self.listed_since;
-        self.ends.retain(|(pid, at)| {
-            held.contains(pid) || *at >= listed.get(pid).copied().unwrap_or(last)
-        });
-        let kept = &self.ends;
-        self.matched_ends.retain(|end| kept.contains(end));
-        self.full_at_list = (self.ends.len() >= MAX_UNSEEN).then_some(last);
-    }
-
-    /// Whether the last list named `pid`.
-    pub fn was_listed(&self, pid: u32) -> bool {
-        self.listed_since.contains_key(&pid)
-    }
-
-    /// The capture ended with `live` running. A program that `read` does not
-    /// know started too late to be read. Counts every program that waits, as
-    /// ended when `gone` says so. Only the first call counts.
-    pub fn finish(
-        &mut self,
-        live: &[u32],
-        read: impl Fn(&Self, u32) -> bool,
-        gone: impl Fn(u32) -> bool,
-    ) {
-        if std::mem::replace(&mut self.finished, true) {
+        if self.cleaned_at == Some(last) {
             return;
         }
-        let last = self.last_list_start().unwrap_or(0);
+        let in_hand = in_hand();
+        let (listed, ended) = (&self.listed_since, &mut self.ended);
+        let overflow = &mut self.overflow;
+        self.lives.retain(|pid, lives| {
+            let since = listed.get(pid).copied().unwrap_or(last);
+            lives.retain(|life| {
+                let old = life.latest().is_some_and(|end| end < since);
+                if !old || in_hand.contains(pid) {
+                    return true;
+                }
+                *ended -= 1;
+                // The record of this end can still come.
+                *overflow |= life.end.is_none();
+                false
+            });
+            !lives.is_empty()
+        });
+        // A walk that frees little is not repeated before the next list.
+        if self.ended > MAX_UNSEEN / 2 {
+            self.cleaned_at = Some(last);
+        }
+    }
+
+    /// The capture stops now, with `live` on the list; `runs` as in
+    /// [`Self::listed`]. Who is new on the list started too late to be read.
+    /// Only the first call counts.
+    pub fn finish(&mut self, live: &[u32], runs: impl Fn(u32) -> Option<Option<Born>>) {
+        if self.finished {
+            return;
+        }
         for pid in live {
-            if !read(self, *pid) {
-                self.wait_for(*pid, None, last);
+            let Some(born) = runs(*pid) else {
+                continue;
+            };
+            // Of a process that the last list named and nobody spoke of,
+            // another row says what is missing.
+            let known = self.lives.contains_key(pid) || self.listed_since.contains_key(pid);
+            if self.has_list() && (self.is_another(*pid, born) || !known) {
+                self.arrived(*pid, None, born);
             }
         }
-        for pid in self.waiting.keys() {
-            if self.counted.contains_key(pid) {
-                continue;
+        let unread: Vec<(u32, usize)> = (self.lives.iter())
+            .filter_map(|(pid, lives)| Some((*pid, lives.len() - 1, lives.last()?)))
+            .filter(|(_, _, life)| !life.is_over() && life.unread())
+            .map(|(pid, index, _)| (pid, index))
+            .collect();
+        for (pid, index) in unread {
+            if !still_runs(&self.lives[&pid][index], runs(pid)) {
+                self.change(pid, index, |life| life.gone_by(u64::MAX));
             }
-            if gone(*pid) {
-                self.counted.insert(*pid, CountedBy::Gone);
-                self.seen.ended_unread.add(*pid);
-            } else {
-                self.counted.insert(*pid, CountedBy::CaptureEnd);
-                self.seen.alive_at_end.add(*pid);
+        }
+        self.finished = true;
+        for (pid, lives) in &self.lives {
+            for life in lives.iter().filter(|life| !life.is_over()) {
+                self.seen.count(*pid, life, true, true);
             }
         }
     }
+
+    /// Whether the process that runs under `pid` is none of those on record.
+    fn is_another(&self, pid: u32, born: Option<Born>) -> bool {
+        let since = born.and_then(|born| born.not_before);
+        let since = since.unwrap_or(self.not_before(pid));
+        self.lives.contains_key(&pid) && self.find(pid, u64::MAX, born, since).is_none()
+    }
+}
+
+/// Whether the process that a look at its number found is this one.
+fn still_runs(life: &Life, found: Option<Option<Born>>) -> bool {
+    found.is_some_and(|born| {
+        born.zip(life.ticks)
+            .is_none_or(|(born, ticks)| born.ticks == ticks)
+    })
 }
 
 #[cfg(test)]

@@ -234,8 +234,11 @@ impl InventoryAttachSet {
 impl InventoryAttachSet {
     /// The endpoint IDs a module's demand maps to right now, in ID order:
     /// its retained targets (kept and just added), never its refused ones.
+    /// A library and its copy with the same bytes are one module; the
+    /// endpoints of the one stay when a pass saw only the other.
     pub(super) fn members_of(
         &self,
+        key: &AttachModuleKey,
         wanted: &BTreeSet<(PinnedObjectId, u64)>,
         resolved: &BTreeMap<PinnedObjectId, Resolution>,
     ) -> Vec<EndpointId> {
@@ -248,6 +251,18 @@ impl InventoryAttachSet {
                 _ => None,
             })
             .collect();
+        let file = |id: &EndpointId| self.endpoints[id.0 as usize].object;
+        let seen: BTreeSet<AttachObjectId> = members.iter().map(file).collect();
+        let is_other_file = |id: &EndpointId| {
+            let raw = self.objects[file(id).0 as usize].target.object_key();
+            !seen.contains(&file(id))
+                && self.by_raw.get(&raw).is_some_and(|pair| {
+                    pair.contains(&file(id)) && pair.iter().any(|object| seen.contains(object))
+                })
+        };
+        let previous = self.modules.get(key).and_then(|it| it.members.as_ref());
+        let others = previous.into_iter().flatten().copied();
+        members.extend(others.filter(is_other_file));
         members.sort_unstable();
         members.dedup();
         members

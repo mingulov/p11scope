@@ -207,6 +207,8 @@ before calling a rerun green.
   out of scope, never observed): divergent digests with no pre/plain
   split admitted jointly stay both-Fresh and converge next pass via
   the changed mark.
+- Since 2026-12-28 a pair with one digest is no longer refused: both files are
+  hooked, in whichever pass each is met, so there is no order left to race.
 
 ## Privileged-CI signatures
 

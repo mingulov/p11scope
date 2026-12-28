@@ -1,5 +1,5 @@
 
-/// A same-digest pair aggregate (the D1 same-bytes shape): the
+/// A same-digest pair aggregate: the
 /// plain upper and the proven lower name one digest under one
 /// key. Returns the pins, the key, and the (plain, proven) plan
 /// object ids.
@@ -31,173 +31,88 @@ fn same_digest_pair_pins(
     (pins, key, plain, proven)
 }
 
-#[test]
-fn joint_same_digest_pair_refuses_plain_when_pre_first() {
-    // Trip-8 shape, pre slot first: both sides arrive in one pass
-    // under an empty key with one digest. No pair proof can link
-    // them, so the plain side is refused exactly like a
-    // sequential pass refuses it — only the pre side's endpoints
-    // attach.
-    let dir = tempfile::tempdir().unwrap();
-    let upper_path = provider(&dir, "upper.so", "provider-upper");
-    let lower_path = provider(&dir, "lower.so", "provider-lower");
-    let mut set = InventoryAttachSet::new(budget(4096));
-    let policy = AdmissionPolicy::Inventory(set.budget());
-    let (pins, key, plain, proven) = same_digest_pair_pins(&upper_path, &lower_path);
-    let plan = lower(
-        &[
-            copyup_module_for(&pins, &upper_path, proven, &offsets(3), Some(0)),
-            copyup_module_for(&pins, &upper_path, plain, &offsets(3), None),
-        ],
-        &pins,
-        policy,
-    );
-    let pass1 = set.absorb(&plan, &pins);
-    assert_eq!(set.len(), 3, "only the pre side's endpoints attach");
-    assert!(
-        pass1.decisions.notes.iter().any(|note| {
-            note.branch == "fresh-by-content" && note.incoming_pre && note.incoming == "sha-s"
-        }),
-        "the pre side admits fresh: {:?}",
-        pass1.decisions.notes
-    );
-    assert!(
-        pass1
-            .decisions
-            .notes
-            .iter()
-            .all(|note| { note.branch != "fresh-by-content" || note.incoming_pre }),
-        "no plain fresh note survives arbitration: {:?}",
-        pass1.decisions.notes
-    );
-    let refused = pass1
-        .decisions
-        .notes
-        .iter()
-        .find(|note| note.branch == "blocked-no-companion")
-        .expect("the plain side refuses for want of a companion");
-    assert_eq!(refused.key, key);
-    assert_eq!(refused.retained.as_deref(), Some("sha-s"));
-    assert_eq!(refused.incoming, "sha-s");
-    assert!(!refused.incoming_pre);
-    assert_eq!(
-        pass1
-            .decisions
-            .notes
-            .iter()
-            .filter(|note| note.branch == "blocked-no-companion")
-            .count(),
-        1,
-        "one refusal note per plain object, not one per endpoint: {:?}",
-        pass1.decisions.notes
-    );
-    // The joint pass admits the module: the pre side's admission
-    // stands with the plain side's refusal disclosed beside it
-    // (after-1 showed the refusal overwriting the admission).
-    match pass1.verdicts.get(&AttachModuleKey {
+/// The endpoints of the one module that both files of such a pair are.
+fn pair_members(set: &InventoryAttachSet, key: ObjectKey) -> usize {
+    let module = AttachModuleKey {
         object: key,
-        sha256: "sha-s".to_string(),
-    }) {
-        Some(AttachVerdict::Admitted { endpoints, reasons }) => {
-            assert_eq!(*endpoints, 3);
-            assert!(
-                reasons
-                    .iter()
-                    .any(|reason| reason.contains("same-pass verdict read refused")),
-                "the joint refusal is disclosed beside the admission: {reasons:?}"
-            );
-        }
-        other => panic!("the joint pass must admit the module: {other:?}"),
+        sha256: "sha-s".into(),
+    };
+    match set.module_members(&module) {
+        Some(ModuleMembers::Known(members)) => members.len(),
+        other => panic!("the module is admitted: {other:?}"),
     }
-    // The next pass converges to the sequential steady shape.
-    let pass2 = set.absorb(&plan, &pins);
-    assert_eq!(set.len(), 3, "the plain side stays refused");
-    assert!(
-        pass2
-            .decisions
-            .notes
-            .iter()
-            .any(|note| { note.branch == "known-by-identity" && note.incoming_pre }),
-        "the pre side resolves known: {:?}",
-        pass2.decisions.notes
-    );
-    assert!(
-        pass2
-            .decisions
-            .notes
-            .iter()
-            .any(|note| { note.branch == "blocked-no-companion" && !note.incoming_pre }),
-        "the plain side refuses again: {:?}",
-        pass2.decisions.notes
-    );
 }
 
 #[test]
-fn joint_same_digest_pair_refuses_plain_when_plain_first() {
-    // Same joint pair, plain slot first: the plan order must not
-    // matter — the plain side is still the refused one, and only
-    // the pre side's endpoints attach.
+fn a_library_and_its_copy_with_the_same_bytes_are_both_hooked() {
+    // As a `chmod` in a container makes it: programs from before run the file
+    // below, later ones the copy. Neither may cost the other its calls,
+    // whichever a pass meets first, or alone.
+    use std::slice::from_ref;
     let dir = tempfile::tempdir().unwrap();
     let upper_path = provider(&dir, "upper.so", "provider-upper");
     let lower_path = provider(&dir, "lower.so", "provider-lower");
+    let (pins, key, plain, proven) = same_digest_pair_pins(&upper_path, &lower_path);
+    let copy = copyup_module_for(&pins, &upper_path, plain, &offsets(3), None);
+    let below = copyup_module_for(&pins, &upper_path, proven, &offsets(3), Some(0));
+    let both = [copy.clone(), below.clone()];
+    let turned = [below.clone(), copy.clone()];
+    let courses: [&[&[ReconciledModule]]; 4] = [
+        &[&both],
+        &[&turned],
+        &[from_ref(&copy), &both],
+        &[from_ref(&below), &both],
+    ];
+    for passes in courses {
+        let mut set = InventoryAttachSet::new(budget(4096));
+        let policy = AdmissionPolicy::Inventory(set.budget());
+        for modules in passes {
+            let pass = set.absorb(&lower(modules, &pins, policy), &pins);
+            assert!(pass.gaps.is_empty(), "nothing refused: {:?}", pass.gaps);
+        }
+        assert_eq!(set.len(), 6, "both files have their endpoints");
+        assert_eq!(pair_members(&set, key), 6, "and they are the module's");
+        // A pass that sees one of them does not take the other away.
+        for alone in [&copy, &below] {
+            set.absorb(&lower(from_ref(alone), &pins, policy), &pins);
+            assert_eq!(pair_members(&set, key), 6);
+        }
+        assert_eq!(set.len(), 6, "a file is hooked once");
+    }
+}
+
+#[test]
+fn a_third_file_with_the_same_bytes_makes_no_pair() {
+    // What is hooked under the key is neither of the two files of this pass.
+    use crate::discovery::identity::test_fixture::real_scan_pin;
+    let dir = tempfile::tempdir().unwrap();
+    let upper_path = provider(&dir, "upper.so", "provider-upper");
+    let lower_path = provider(&dir, "lower.so", "provider-lower");
+    let older_path = provider(&dir, "older.so", "provider-older");
     let mut set = InventoryAttachSet::new(budget(4096));
     let policy = AdmissionPolicy::Inventory(set.budget());
-    let (pins, key, plain, proven) = same_digest_pair_pins(&upper_path, &lower_path);
-    let plan = lower(
-        &[
-            copyup_module_for(&pins, &upper_path, plain, &offsets(3), None),
-            copyup_module_for(&pins, &upper_path, proven, &offsets(3), Some(0)),
-        ],
-        &pins,
-        policy,
+    let (pins, key, plain, _) = same_digest_pair_pins(&upper_path, &lower_path);
+    let mut older = PinnedObjects::empty();
+    assert!(
+        older
+            .absorb(real_scan_pin(&older_path, Some(key), 1, "sha-s"))
+            .is_empty()
     );
-    let pass1 = set.absorb(&plan, &pins);
-    assert_eq!(set.len(), 3, "only the pre side's endpoints attach");
-    let refused = pass1
-        .decisions
-        .notes
-        .iter()
-        .find(|note| note.branch == "blocked-no-companion" && !note.incoming_pre)
-        .expect("the plain side refuses for want of a companion");
-    assert_eq!(refused.key, key);
-    assert_eq!(refused.retained.as_deref(), Some("sha-s"));
-    assert_eq!(refused.incoming, "sha-s");
-    assert_eq!(
-        pass1
-            .decisions
-            .notes
-            .iter()
-            .filter(|note| note.branch == "blocked-no-companion")
-            .count(),
-        1,
-        "one refusal note per plain object, not one per endpoint: {:?}",
-        pass1.decisions.notes
-    );
-    // Same merged verdict the other plan order reports: the
-    // admission stands with the refusal disclosed.
-    match pass1.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-s".to_string(),
-    }) {
-        Some(AttachVerdict::Admitted { endpoints, reasons }) => {
-            assert_eq!(*endpoints, 3);
-            assert!(
-                reasons
-                    .iter()
-                    .any(|reason| reason.contains("same-pass verdict read refused")),
-                "the joint refusal is disclosed beside the admission: {reasons:?}"
-            );
-        }
-        other => panic!("the joint pass must admit the module: {other:?}"),
-    }
+    let id = older.pinned().next().unwrap().id;
+    let first = copyup_module_for(&older, &older_path, id, &offsets(3), None);
+    set.absorb(&lower(&[first], &older, policy), &older);
+    assert_eq!(set.len(), 3);
+    let copy = copyup_module_for(&pins, &upper_path, plain, &offsets(3), None);
+    let pass = set.absorb(&lower(&[copy], &pins, policy), &pins);
+    assert_eq!(set.len(), 3, "not proven to be another file than the hooked one");
+    assert_eq!(pass.gaps.len(), 1, "{:?}", pass.gaps);
 }
 
 #[test]
 fn joint_divergent_pair_still_admits_both() {
     // Divergent digests with the pre/plain split are exactly what
     // the pair proof links: a joint divergent pair keeps both
-    // sides — the arbitration only quiets the unprovable
-    // same-digest shape.
+    // sides.
     let dir = tempfile::tempdir().unwrap();
     let upper_path = provider(&dir, "upper.so", "provider-upper");
     let lower_path = provider(&dir, "lower.so", "provider-lower");

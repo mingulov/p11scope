@@ -91,22 +91,7 @@ impl InventoryAttachSet {
                     // same kernel file (a real in-place rewrite); otherwise
                     // the alias is stale and drops, and the pinned file is
                     // looked up by content like any unseen key.
-                    let same = prepared.map_or_else(
-                        || {
-                            self.objects[object.0 as usize]
-                                .target
-                                .same_object_as(pins, id)
-                        },
-                        |facts| facts.relation(object, id).same_object,
-                    );
-                    let same_file = prepared.map_or_else(
-                        || {
-                            self.objects[object.0 as usize].target.sameness_in(pins, id)
-                                == Sameness::Same
-                        },
-                        |facts| facts.relation(object, id).same_kernel_file,
-                    );
-                    if !same && !same_file {
+                    if !self.is_file_of(object, pins, id, prepared) {
                         self.drop_raw_member(&summary.key, object);
                         self.aliases = self.aliases.saturating_sub(1);
                         continue;
@@ -118,15 +103,7 @@ impl InventoryAttachSet {
                 return self.resolve_by_content(pins, id, prepared, notes, pair_keys);
             }
             for &object in &live {
-                let same = prepared.map_or_else(
-                    || {
-                        self.objects[object.0 as usize]
-                            .target
-                            .same_object_as(pins, id)
-                    },
-                    |facts| facts.relation(object, id).same_object,
-                );
-                if same {
+                if self.is_object(object, pins, id, prepared) {
                     if let Some(reason) = &self.objects[object.0 as usize].changed {
                         return Resolution::Blocked {
                             reason: reason.clone(),
@@ -173,7 +150,7 @@ impl InventoryAttachSet {
                 }
             }
             // Admit a companion only through this pass's proven copy-up
-            // pair, which names both digests under the key. The fresh
+            // pair, whose other file is the member. The fresh
             // proof stands on its own: a changed mark on a member
             // vetoes nothing here (the marked object itself is still
             // never extended). A pair key keeps at most two members:
@@ -181,14 +158,13 @@ impl InventoryAttachSet {
             // third (a rewritten upper refuses below instead of
             // joining the pair).
             for &object in &live {
-                let digest = self.objects[object.0 as usize]
-                    .target
-                    .borrowed_file_and_digest()
-                    .1;
                 if live.len() < 2
-                    && let Some(direction) =
-                        Self::copyup_pair_links(pins, summary.key, digest, summary.sha256)
+                    && let Some(direction) = self.copyup_pair_links(object, pins, id, prepared)
                 {
+                    let digest = self.objects[object.0 as usize]
+                        .target
+                        .borrowed_file_and_digest()
+                        .1;
                     notes.push(AttachDecisionNote {
                         key: summary.key,
                         path: summary.path.to_string(),
@@ -265,7 +241,11 @@ impl InventoryAttachSet {
                     endpoints: None,
                 });
                 return Resolution::Blocked {
-                    reason: Self::no_companion_reason(summary.path),
+                    reason: format!(
+                        "{}: the witness-proven pre-copy-up observation has no proven companion \
+                         in this pass; it was not admitted",
+                        summary.path
+                    ),
                     recorded: false,
                 };
             }
@@ -345,59 +325,60 @@ impl InventoryAttachSet {
         }
     }
 
-    /// The deferred-companion refusal both the sequential
-    /// single-member path and the joint arbitration below report: a
-    /// proven side is present, but nothing proved its companion in
-    /// this pass.
-    pub(super) fn no_companion_reason(path: &str) -> String {
-        format!(
-            "{path}: the witness-proven pre-copy-up observation has no proven companion \
-             in this pass; it was not admitted"
+    /// Whether the pinned `id` is the retained `object`: the same file, unchanged.
+    fn is_object(
+        &self,
+        object: AttachObjectId,
+        pins: &PinnedObjects,
+        id: PinnedObjectId,
+        prepared: Option<&PreparedProviderFacts>,
+    ) -> bool {
+        prepared.map_or_else(
+            || {
+                self.objects[object.0 as usize]
+                    .target
+                    .same_object_as(pins, id)
+            },
+            |facts| facts.relation(object, id).same_object,
         )
     }
 
-    /// Whether this pass's aggregate pairs `retained` with `incoming`
-    /// under `key`: a pre-copy-up observation and a plain observation
-    /// naming the two digests, with the direction saying which side
-    /// carried the proof. The aggregate admits at most one pair per
-    /// key, so the key scopes the proof.
-    fn copyup_pair_links(
+    /// Whether the pinned `id` is the file of `object`, changed or not.
+    fn is_file_of(
+        &self,
+        object: AttachObjectId,
         pins: &PinnedObjects,
-        key: ObjectKey,
-        retained: &str,
-        incoming: &str,
+        id: PinnedObjectId,
+        prepared: Option<&PreparedProviderFacts>,
+    ) -> bool {
+        self.is_object(object, pins, id, prepared)
+            || prepared.map_or_else(
+                || self.objects[object.0 as usize].target.sameness_in(pins, id) == Sameness::Same,
+                |facts| facts.relation(object, id).same_kernel_file,
+            )
+    }
+
+    /// Whether this pass proved `incoming` and the file of `retained` to be
+    /// the two files under one key, and which of them is the one from before
+    /// the copy-up. Their bytes say nothing: after a `chmod` both have the same.
+    fn copyup_pair_links(
+        &self,
+        retained: AttachObjectId,
+        pins: &PinnedObjects,
+        incoming: PinnedObjectId,
+        prepared: Option<&PreparedProviderFacts>,
     ) -> Option<PairLinkDirection> {
-        if retained == incoming {
-            return None;
-        }
-        let (mut retained_pre, mut retained_plain, mut incoming_pre, mut incoming_plain) =
-            (false, false, false, false);
-        for summary in pins.pinned() {
-            if summary.key != key {
-                continue;
-            }
-            if summary.sha256 == retained {
-                if summary.pre_copy_up {
-                    retained_pre = true;
-                } else {
-                    retained_plain = true;
-                }
-            }
-            if summary.sha256 == incoming {
-                if summary.pre_copy_up {
-                    incoming_pre = true;
-                } else {
-                    incoming_plain = true;
-                }
-            }
-        }
-        if retained_pre && incoming_plain {
-            Some(PairLinkDirection::RetainedPre)
-        } else if retained_plain && incoming_pre {
-            Some(PairLinkDirection::RetainedPlain)
+        let incoming = pins.summary(incoming)?;
+        let other = pins.pinned().find(|other| {
+            other.key == incoming.key
+                && other.pre_copy_up != incoming.pre_copy_up
+                && self.is_file_of(retained, pins, other.id, prepared)
+        })?;
+        Some(if other.pre_copy_up {
+            PairLinkDirection::RetainedPre
         } else {
-            None
-        }
+            PairLinkDirection::RetainedPlain
+        })
     }
 
     /// The content fallback: the same file under another raw key or mount,
@@ -427,12 +408,8 @@ impl InventoryAttachSet {
         };
         let proven = self.by_content.get(&content).and_then(|candidates| {
             candidates.iter().copied().find(|object| {
-                let retained = &self.objects[object.0 as usize];
-                retained.changed.is_none()
-                    && prepared.map_or_else(
-                        || retained.target.same_object_as(pins, id),
-                        |facts| facts.relation(*object, id).same_object,
-                    )
+                self.objects[object.0 as usize].changed.is_none()
+                    && self.is_object(*object, pins, id, prepared)
             })
         });
         if let Some(object) = proven {

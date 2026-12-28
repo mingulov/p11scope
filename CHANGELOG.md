@@ -83,6 +83,9 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations` shows the keys when the PKCS#11 library
   lies on an overlay file system, as in every ordinary container. Before, the
   calls were counted, but no signature got a key.
+- `inventory` counts the calls of all programs after a `chmod` or `chown` of a
+  library in a container. The change makes a copy with the same bytes; a program
+  that still used the old file cost all others their calls.
 - A helper table that stops at an unreadable function now names that function
   (`C_GetSlotInfo unreadable after 5 complete function words`, not
   `function word 5 unreadable ...`).

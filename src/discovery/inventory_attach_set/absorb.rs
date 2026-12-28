@@ -78,83 +78,6 @@ impl InventoryAttachSet {
                 };
             }
         }
-        // Joint same-digest pairs: two fresh identities under a key
-        // that holds no live member, one witness-proven pre-copy-up
-        // and one plain, naming one digest. Each resolved Fresh
-        // against the empty key, so the pair-proof gate never ran —
-        // but no proof can link one digest, and sequential passes
-        // refuse the plain side. The plain side is refused here too,
-        // whichever plan order it resolved in, and its premature
-        // fresh note is recalled; the pass then reads exactly like
-        // the sequential one it converges to. Anything else keeps
-        // today's routing: divergent digests with the split are what
-        // the proof links (sequential passes admit both too), and a
-        // live member anchors the key through the paths above.
-        {
-            let mut fresh_by_key: BTreeMap<ObjectKey, Vec<(PinnedObjectId, String, String, bool)>> =
-                BTreeMap::new();
-            for slot in plan.slots.iter().filter(|slot| plan.is_active(slot.index)) {
-                if matches!(resolved.get(&slot.object), Some(Resolution::Fresh))
-                    && let Some(summary) = pins.summary(slot.object)
-                {
-                    // Slots are per endpoint; the arbitration below is
-                    // per object, so each object joins its key once —
-                    // otherwise one plain object earns a refusal note
-                    // per endpoint and can fill the note cap alone.
-                    let fresh = fresh_by_key.entry(summary.key).or_default();
-                    if !fresh.iter().any(|(id, _, _, _)| *id == slot.object) {
-                        fresh.push((
-                            slot.object,
-                            summary.path.to_string(),
-                            summary.sha256.to_string(),
-                            summary.pre_copy_up,
-                        ));
-                    }
-                }
-            }
-            for (key, fresh) in &fresh_by_key {
-                if fresh.len() < 2
-                    || self
-                        .by_raw
-                        .get(key)
-                        .is_some_and(|members| !members.is_empty())
-                {
-                    continue;
-                }
-                let digest = fresh[0].2.clone();
-                if fresh.iter().any(|(_, _, sha, _)| *sha != digest) {
-                    continue;
-                }
-                let plains: Vec<(PinnedObjectId, String)> = fresh
-                    .iter()
-                    .filter(|(_, _, _, pre)| !pre)
-                    .map(|(id, path, _, _)| (*id, path.clone()))
-                    .collect();
-                if plains.is_empty() || plains.len() == fresh.len() {
-                    continue;
-                }
-                outcome.decisions.recall_fresh(*key, &digest, false);
-                for (id, path) in plains {
-                    resolved.insert(
-                        id,
-                        Resolution::Blocked {
-                            reason: Self::no_companion_reason(&path),
-                            recorded: false,
-                        },
-                    );
-                    outcome.decisions.push(AttachDecisionNote {
-                        key: *key,
-                        path,
-                        branch: "blocked-no-companion",
-                        retained: Some(digest.clone()),
-                        incoming: digest.clone(),
-                        incoming_pre: false,
-                        direction: None,
-                        endpoints: None,
-                    });
-                }
-            }
-        }
         // Each module's demand: the exact targets of the active slots it
         // owns. A target two modules claim is one endpoint in both.
         let owners: BTreeMap<ModuleId, PinnedObjectId> = plan
@@ -229,16 +152,24 @@ impl InventoryAttachSet {
         }
         // Admitted by the lowering: decided in plan order against the
         // capture-lifetime budget.
-        let none = BTreeSet::new();
-        let mut decided = BTreeSet::new();
-        for module in &plan.modules {
-            if refused.contains_key(&module.object) || !decided.insert(module.object) {
-                continue;
-            }
-            let Some(key) = module_key(pins, module.object) else {
+        // A library and its copy with the same bytes are two files of one
+        // module: the module needs the endpoints of both.
+        let keyed = || {
+            let admitted =
+                |module: &&crate::plan::ModuleSummary| !refused.contains_key(&module.object);
+            let modules = plan.modules.iter().filter(admitted);
+            modules.filter_map(|module| Some((module, module_key(pins, module.object)?)))
+        };
+        let mut wanted: BTreeMap<AttachModuleKey, BTreeSet<(PinnedObjectId, u64)>> =
+            BTreeMap::new();
+        for (module, key) in keyed() {
+            let of_file = demand.remove(&module.object).unwrap_or_default();
+            wanted.entry(key).or_default().extend(of_file);
+        }
+        for (module, key) in keyed() {
+            let Some(wanted) = &wanted.remove(&key) else {
                 continue;
             };
-            let wanted = demand.get(&module.object).unwrap_or(&none);
             let verdict = self.admit(
                 &key,
                 &module.path,
@@ -285,12 +216,10 @@ impl InventoryAttachSet {
     }
 
     /// Inserts a module verdict, merging same-key collisions so an
-    /// admission is never overwritten by a refusal: the joint pair's
-    /// pre and plain modules share one module key, and the pre
-    /// side's admission must stand with the plain side's refusal
-    /// disclosed — like the sequential passes, where the refusal
-    /// arrives a pass later and is noted beside the standing
-    /// admission. Same-kind collisions keep today's last-wins.
+    /// admission is never overwritten by a refusal: a library and its copy
+    /// with the same bytes share one module key, and the admission of the
+    /// one must stand with the refusal of the other disclosed. Of two of one
+    /// kind the last wins.
     fn insert_verdict(
         verdicts: &mut BTreeMap<AttachModuleKey, AttachVerdict>,
         key: AttachModuleKey,
@@ -476,7 +405,7 @@ impl InventoryAttachSet {
         }) = refusal
         else {
             let endpoints = kept + fresh.len();
-            let members = self.members_of(wanted, resolved);
+            let members = self.members_of(key, wanted, resolved);
             self.record_module(key, endpoints, members);
             self.keep_named(key, path);
             if pair_keys.contains(&key.object) {
@@ -499,7 +428,7 @@ impl InventoryAttachSet {
         // Partial coverage belongs only to a module this set admitted
         // before: `kept` alone can count targets another module added.
         let verdict = if kept > 0 && self.modules.contains_key(key) {
-            let members = self.members_of(wanted, resolved);
+            let members = self.members_of(key, wanted, resolved);
             self.record_module(key, kept, members);
             self.keep_named(key, path);
             // The plan's growth-omission prefix, so

@@ -207,20 +207,6 @@ impl DecisionLog {
         }
     }
 
-    /// Drops this pass's fresh-by-content notes for `key` naming
-    /// `digest` with the given pre flag. Joint arbitration recalls
-    /// the premature fresh notes it downgrades to refusals, so the
-    /// log reads like the sequential pass it converges to; notes
-    /// already dropped by the cap have nothing to recall.
-    pub(crate) fn recall_fresh(&mut self, key: ObjectKey, digest: &str, incoming_pre: bool) {
-        self.notes.retain(|note| {
-            note.branch != "fresh-by-content"
-                || note.key != key
-                || note.incoming != digest
-                || note.incoming_pre != incoming_pre
-        });
-    }
-
     /// Moves another pass's probe notes in, honoring the same cap
     /// (a discarded routing probe must not overflow the log).
     pub(crate) fn append(&mut self, mut other: DecisionLog) {

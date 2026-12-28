@@ -275,6 +275,36 @@ pub(in crate::run) fn run_owned_inner_with_host(
         member_stops: None,
     };
 
+    // Every failure from here to the release pass settles the same report;
+    // only the step that failed differs.
+    let handoff_failure = |error: anyhow::Error,
+                           step: &'static str,
+                           engine: &mut Engine,
+                           session: &mut Session,
+                           owned: &mut Owned,
+                           out: &mut OutputSink| {
+        finish_owned_handoff_error(
+            error,
+            step,
+            engine,
+            session,
+            owned,
+            &stop,
+            out,
+            args.kind,
+            policy,
+            &scope,
+            args.ring_bytes,
+            resolve_drain_cadence(args.kind, args.drain_interval),
+            args.max_events,
+            uretprobe_override.clone(),
+            Some(&owned_command),
+            resource_start,
+            wall_start,
+            args.count_internal_calls,
+        )
+    };
+
     // Arm before the barrier: the owned window has to be protected from the
     // child's first loader event, not from the first tick after it. Owned is
     // already constructed so an arm failure uses coordinator-first cleanup.
@@ -291,48 +321,24 @@ pub(in crate::run) fn run_owned_inner_with_host(
             // collects unpaused with a pause_unavailable gap instead of
             // aborting before the capture. Lifecycle still aborts.
             if error.lifecycle() {
-                return Err(finish_owned_handoff_error(
+                return Err(handoff_failure(
                     pause_failure(error),
                     HANDOFF_STEP_PAUSE_ARM,
                     &mut engine,
                     &mut session,
                     &mut owned,
-                    &stop,
                     &mut out,
-                    args.kind,
-                    policy,
-                    &scope,
-                    args.ring_bytes,
-                    resolve_drain_cadence(args.kind, args.drain_interval),
-                    args.max_events,
-                    uretprobe_override.clone(),
-                    Some(&owned_command),
-                    resource_start,
-                    wall_start,
-                    args.count_internal_calls,
                 ));
             }
             let always = error.required();
             retire_pause_policy(error).map_err(|error| {
-                finish_owned_handoff_error(
+                handoff_failure(
                     error,
                     HANDOFF_STEP_PAUSE_ARM,
                     &mut engine,
                     &mut session,
                     &mut owned,
-                    &stop,
                     &mut out,
-                    args.kind,
-                    policy,
-                    &scope,
-                    args.ring_bytes,
-                    resolve_drain_cadence(args.kind, args.drain_interval),
-                    args.max_events,
-                    uretprobe_override.clone(),
-                    Some(&owned_command),
-                    resource_start,
-                    wall_start,
-                    args.count_internal_calls,
                 )
             })?;
             if always {
@@ -366,25 +372,13 @@ pub(in crate::run) fn run_owned_inner_with_host(
         )
         .map_err(|failure| anyhow!("run: {failure}"));
     if let Err(error) = release {
-        return Err(finish_owned_handoff_error(
+        return Err(handoff_failure(
             error,
             HANDOFF_STEP_EXEC,
             &mut engine,
             &mut session,
             &mut owned,
-            &stop,
             &mut out,
-            args.kind,
-            policy,
-            &scope,
-            args.ring_bytes,
-            resolve_drain_cadence(args.kind, args.drain_interval),
-            args.max_events,
-            uretprobe_override.clone(),
-            Some(&owned_command),
-            resource_start,
-            wall_start,
-            args.count_internal_calls,
         ));
     }
     owned.prearm_release_ns = owned.child.as_ref().and_then(|child| child.release_ns());
@@ -398,25 +392,13 @@ pub(in crate::run) fn run_owned_inner_with_host(
         let mut io = SessionPauseIo::new(&mut engine, &mut session, child, &marker, &cancelled);
         let revalidated = post_release_pass(&mut owned.coordinator, &mut io);
         if let Err(error) = revalidated {
-            return Err(finish_owned_handoff_error(
+            return Err(handoff_failure(
                 error,
                 HANDOFF_STEP_POST_RELEASE,
                 &mut engine,
                 &mut session,
                 &mut owned,
-                &stop,
                 &mut out,
-                args.kind,
-                policy,
-                &scope,
-                args.ring_bytes,
-                resolve_drain_cadence(args.kind, args.drain_interval),
-                args.max_events,
-                uretprobe_override.clone(),
-                Some(&owned_command),
-                resource_start,
-                wall_start,
-                args.count_internal_calls,
             ));
         }
     }

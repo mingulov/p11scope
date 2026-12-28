@@ -523,7 +523,7 @@ class StaticValidationTests(unittest.TestCase):
         self.assertEqual(checker.RELEASE_DRAFT_MARKER, "Status: draft (not released)")
         f = fixture(self)
         f.sample([row(target="0.8.0")])
-        target_doc = f.release_doc(
+        f.release_doc(
             "0.8.0",
             "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n")
         result = f.run_checker()
@@ -532,7 +532,7 @@ class StaticValidationTests(unittest.TestCase):
     def test_same_notes_without_the_marker_expire_rows(self):
         f = fixture(self)
         f.sample([row(target="0.8.0")])
-        target_doc = f.release_doc("0.8.0", "# p11scope v0.8.0 (draft notes)\n\n## [Unreleased]\n")
+        f.release_doc("0.8.0", "# p11scope v0.8.0 (draft notes)\n\n## [Unreleased]\n")
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rows expire at their target release", result.stderr)
@@ -540,7 +540,7 @@ class StaticValidationTests(unittest.TestCase):
     def test_undecodable_release_notes_still_expire_rows(self):
         f = fixture(self)
         f.sample([row(target="0.7.3")])
-        target_doc = f.release_doc("0.7.3", b"# p11scope v0.7.3\n\xff\n")
+        f.release_doc("0.7.3", b"# p11scope v0.7.3\n\xff\n")
         result = f.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rows expire at their target release", result.stderr)
@@ -557,7 +557,7 @@ class StaticValidationTests(unittest.TestCase):
             with self.subTest(label):
                 f = fixture(self)
                 f.sample([row(target="0.8.0")])
-                target_doc = f.release_doc("0.8.0", f"# p11scope v0.8.0\n\n{line}\n")
+                f.release_doc("0.8.0", f"# p11scope v0.8.0\n\n{line}\n")
                 result = f.run_checker()
                 self.assertNotEqual(result.returncode, 0, label)
                 self.assertIn("rows expire at their target release", result.stderr)
@@ -6504,7 +6504,7 @@ def checker_mutant_case(name, case):
         return f, None
     if name == "target-release-expiry":
         f.sample([row(target="0.7.3")])
-        target_doc = f.release_doc("0.7.3")
+        f.release_doc("0.7.3")
         return f, None
     if name == "strict-registration-required":
         f.registry()
@@ -6523,7 +6523,7 @@ def checker_mutant_case(name, case):
         return f, None
     if name == "draft-marker-recognized":
         f.sample([row(target="0.8.0")])
-        target_doc = f.release_doc(
+        f.release_doc(
             "0.8.0",
             "# p11scope v0.8.0 (draft notes)\n\nStatus: draft (not released)\n\n## [Unreleased]\n")
         return f, None

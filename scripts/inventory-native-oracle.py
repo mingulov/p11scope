@@ -1056,7 +1056,6 @@ def expected_activity_base(payload):
     edge or an edge_observed record's event): everything except the
     per-pass rise. `recent` is never the base — EDGE-ACTIVITY admits it
     only where a rise allows it."""
-    entries = payload.get("entries") or {}
     cov = coverage(payload)
     if (payload.get("operations") or {}).get("active"):
         return ACTIVITY["inflight"]

@@ -23,7 +23,6 @@ from oracle_common import (  # noqa: E402
     EvidenceError,
     require,
     integer,
-    unique_object,
     parse,
     read,
     identity,

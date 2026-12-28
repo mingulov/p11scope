@@ -291,7 +291,7 @@ class CliCellsCases:
         self.assertIn("cells-done witness_exit=0", result.stdout)
         release = os.uname().release
         self.assertEqual((out / "uname.txt").read_text().strip(), release)
-        setup = [f"mount -t tmpfs -o mode=755 tmpfs /boot",
+        setup = ["mount -t tmpfs -o mode=755 tmpfs /boot",
                  f"cp {out}/kernel-config /boot/config-{release}",
                  f"mount -t tmpfs -o mode=700,size=2G tmpfs {work}"]
         # The owned run child drops to the invoker: the workdir is its own

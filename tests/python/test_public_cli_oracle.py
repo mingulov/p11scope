@@ -11,7 +11,6 @@ import json
 import mmap
 import os
 from pathlib import Path
-import re
 import runpy
 import shutil
 import stat

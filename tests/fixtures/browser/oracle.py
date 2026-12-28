@@ -427,14 +427,21 @@ def check_skipped_structural(report: dict[str, Any]) -> list[str]:
     return failures
 
 
-#: The one learned-file reason a run-floor cell tolerates: the
-#: provider was first used before the pre-attach scan learned it
-#: (src/render.rs LEARNED_FIRST_RUN_REASON, verbatim). Every other
+#: The learned-file reasons a run-floor cell tolerates: the provider was
+#: first used before the pre-attach scan learned it (LEARNED_FIRST_RUN_REASON
+#: in src/render, verbatim), or its functions are hooked by the table in its
+#: file and no program was seen receiving one (LEARNED_TABLE_FILE_ONLY_REASON).
+#: The cells count the asserted signs exactly beside it. Every other
 #: learned-file reason (overflow, caps, unbound tables, unavailable
 #: learning, replaced files) stays refused: each hides unbounded loss.
 LEARNED_FIRST_USE_REASON = (
     "a provider file was learned after its first use; "
     "its earlier calls were not observed")
+LEARNED_TABLE_FILE_ONLY_REASON = (
+    "no program was seen receiving the function table of a learned provider "
+    "file; calls through another table than the ones in the file may be missing")
+RUN_FLOOR_LEARNED_REASONS = (
+    LEARNED_FIRST_USE_REASON, LEARNED_TABLE_FILE_ONLY_REASON)
 
 #: Short-lived run-tree children that exited while discovery still
 #: walked them (src/render.rs MID_FLIGHT_REASON, verbatim).
@@ -447,10 +454,11 @@ def check_skipped_run_floor(report: dict[str, Any]) -> list[str]:
     Beside the structural reasons (shared with the base check), two
     run-tree timing classes pass: subjects that exited mid-flight
     (owned short-lived descendants retiring between admission passes)
-    and the single learned-first-use record (the pre-attach window the
+    and the learned-first-use record (the pre-attach window the
     run-sign cells close with a spawn delay and CR-RUN-NODELAY holds
     with the first-map stop; window loss can only undercount, never
-    invent a sign). Any other record — a retire window, a detach gap,
+    invent a sign). So does the record of a table known from its file
+    only (another table could only undercount too). Any other record — a retire window, a detach gap,
     another learned-file reason — fails: it could hide the asserted
     signs.
     """
@@ -464,7 +472,7 @@ def check_skipped_run_floor(report: dict[str, Any]) -> list[str]:
         if name == "discovery subject" and reason == MID_FLIGHT_REASON:
             continue
         if (name == "learned provider file"
-                and reason == LEARNED_FIRST_USE_REASON):
+                and reason in RUN_FLOOR_LEARNED_REASONS):
             continue
         failures.append(
             f"skipped record {name!r} reason {reason!r}: "

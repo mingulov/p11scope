@@ -5783,6 +5783,8 @@ class BrowserS1Oracle(unittest.TestCase):
              "reason": "process exited mid-flight"},
             {"name": "learned provider file",
              "reason": oracle.LEARNED_FIRST_USE_REASON},
+            {"name": "learned provider file",
+             "reason": oracle.LEARNED_TABLE_FILE_ONLY_REASON},
         ]}}
         self.assertEqual(oracle.check_skipped_run_floor(healthy), [])
         self.assertEqual(
@@ -5822,6 +5824,7 @@ class BrowserS1Oracle(unittest.TestCase):
              "a re-mark pass was still pending or could not start; "
              "short-lived first loads of new provider files opened "
              "only there were not learned"),
+            ("C_Sign", oracle.LEARNED_TABLE_FILE_ONLY_REASON),
             # Retire/detach windows could hide the asserted signs.
             ("C_Sign",
              "counting probes were retired mid-capture; calls in the "

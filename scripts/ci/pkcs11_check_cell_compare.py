@@ -453,6 +453,10 @@ EXPECTED_TERMINAL = {
          ("discovery subject", "discovery unavailable")],
     ),
 }
+# The getters of a provider count as proven when its table was read before they
+# were hooked, which depends on the time the search in the file takes (since
+# 0.8.3). So a leg without a manifest may also name nothing here.
+GETTERS_UNPROVEN = ["semantic_unverified_slots"]
 # UNVERIFIED full-mode record (single pkcs11-check-full sample from
 # schedule run 46743861676 at 64658b4cc; out-of-window source, kept
 # for a future allowed calibration). The gate never reads this table.
@@ -757,7 +761,8 @@ def terminal_verdict_check(observed, mode, leg, coverage=None):
     detail says UNVERIFIED. Malformed evidence refuses in every
     mode. A drift in either direction (a new loss row or a silently
     healed PARTIAL) fails naming the field, as does an unproven
-    exit-rescan row. Two characterized exceptions: the transient
+    exit-rescan row. A leg pinned to unproven getters may name none
+    (:data:`GETTERS_UNPROVEN`). Two characterized exceptions: the transient
     (pinned empty semantics causes with a zero count, or the single
     semantic_capture_failures cause with a count of one -- a transient
     single-detail loss with recall intact; every other semantics
@@ -842,7 +847,8 @@ def terminal_verdict_check(observed, mode, leg, coverage=None):
             f"verdict_detail: want {want_detail!r}, "
             f"got {got_detail!r}")
     want = sorted(want_causes["attribution"])
-    if got_causes["attribution"] != want:
+    getters_proven = want == GETTERS_UNPROVEN and got_causes["attribution"] == []
+    if got_causes["attribution"] != want and not getters_proven:
         return False, (
             f"gap_classes.attribution.causes: want {want}, "
             f"got {got_causes['attribution']}")

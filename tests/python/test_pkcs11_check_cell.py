@@ -608,12 +608,24 @@ class TerminalVerdictTests(unittest.TestCase):
         self.assertIn("zzz_new_cause", detail)
 
     def test_dropped_cause_fails(self):
-        observed = {"evidence": pinned_evidence("smoke", "b")}
+        observed = {"evidence": pinned_evidence("smoke", "c")}
         observed["evidence"]["gap_classes"]["attribution"]["causes"] = []
         ok, detail = _COMPARE.terminal_verdict_check(
-            observed, "smoke", "b")
+            observed, "smoke", "c")
         self.assertFalse(ok, detail)
         self.assertIn("gap_classes.attribution.causes", detail)
+
+    def test_getters_may_be_proven_but_nothing_else_replaces_their_cause(self):
+        observed = {"evidence": pinned_evidence("smoke", "b")}
+        attribution = observed["evidence"]["gap_classes"]["attribution"]
+        for causes, want in (([], True),
+                             (["discovery_uncorroborated"], False),
+                             (["discovery_uncorroborated",
+                               "semantic_unverified_slots"], False)):
+            attribution["causes"] = causes
+            ok, detail = _COMPARE.terminal_verdict_check(
+                observed, "smoke", "b")
+            self.assertEqual(ok, want, (causes, detail))
 
     def test_detail_drift_fails(self):
         observed = {"evidence": pinned_evidence("smoke", "c")}

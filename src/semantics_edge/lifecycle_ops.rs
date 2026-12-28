@@ -32,6 +32,19 @@ impl EdgeSemantics {
         }
     }
 
+    /// Whether an `*Init` starts or cancels anything: only one that succeeded
+    /// in a named session.
+    pub(super) fn init_binds(call: &SemanticCall) -> bool {
+        call.rv == CkRv::OK.0 && call.session != SESSION_NONE
+    }
+
+    /// Whether this `*Init` only cancels: a `NULL` mechanism where the
+    /// descriptor says that it does.
+    pub(super) fn init_cancels(call: &SemanticCall, descriptor: &SlotSemantics) -> bool {
+        call.mechanism_capture() == capture::MECHANISM_NULL
+            && descriptor.semantic_flags & semantic_flags::NULL_MECHANISM_CANCEL != 0
+    }
+
     /// `*Init` OK: bind each operation bit, mirroring `apply_init`
     /// EXCEPT (F5) a trusted OK `Init` with an unreadable mechanism
     /// still starts its operation with the mechanism unknown — the OK
@@ -51,7 +64,7 @@ impl EdgeSemantics {
         internal: bool,
         sink: &mut S,
     ) {
-        if call.rv != CkRv::OK.0 || call.session == SESSION_NONE {
+        if !Self::init_binds(call) {
             return;
         }
         // An Init names at most one key: the first positional receipt
@@ -73,9 +86,7 @@ impl EdgeSemantics {
                         sink,
                     );
                 }
-                capture::MECHANISM_NULL
-                    if descriptor.semantic_flags & semantic_flags::NULL_MECHANISM_CANCEL != 0 =>
-                {
+                _ if Self::init_cancels(call, descriptor) => {
                     self.end_machine(
                         call.session,
                         bit,

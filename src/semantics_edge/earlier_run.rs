@@ -10,8 +10,48 @@ use super::{
 };
 use crate::keymeta::CompletionEvidence;
 use crate::library_run::Refusal;
-use p11scope_ebpf_common::{SlotSemantics, capture, direct, lifecycle, semantic_flags, transition};
+use p11scope_ebpf_common::{SlotSemantics, capture, direct, lifecycle, transition};
 use pkcs11_types::CkRv;
+
+/// What a call of an earlier run still does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LateWork {
+    /// A `C_Initialize`.
+    Start,
+    /// It waited or asked for a waiting call.
+    Forgotten,
+    /// A whole operation, told as ever.
+    Direct,
+    /// An operation that started and whose end nobody knows.
+    Init,
+    /// Parts without an operation.
+    Parts,
+}
+
+impl LateWork {
+    pub(super) fn of(call: &SemanticCall, descriptor: &SlotSemantics) -> Self {
+        if descriptor.lifecycle == lifecycle::CRYPTOKI_INITIALIZE {
+            return Self::Start;
+        }
+        let is_async = matches!(
+            descriptor.lifecycle,
+            lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN
+        );
+        if is_async || call.rv == CkRv::PENDING.0 {
+            Self::Forgotten
+        } else if descriptor.direct != direct::NONE {
+            Self::Direct
+        } else if descriptor.transition == transition::INITIALIZE {
+            Self::Init
+        } else {
+            Self::Parts
+        }
+    }
+
+    pub(super) fn records_mechanism(self) -> bool {
+        matches!(self, Self::Direct | Self::Init)
+    }
+}
 
 impl EdgeSemantics {
     /// Whether the call says nothing about the present run of the library
@@ -57,26 +97,24 @@ impl EdgeSemantics {
         internal: bool,
         sink: &mut S,
     ) {
-        if descriptor.lifecycle == lifecycle::CRYPTOKI_INITIALIZE {
-            self.run.late_start_returned();
-            return;
+        let late = LateWork::of(call, descriptor);
+        if late.records_mechanism() {
+            self.record_init_mechanism(call, descriptor);
         }
-        let is_async = matches!(
-            descriptor.lifecycle,
-            lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN
-        );
-        if is_async || call.rv == CkRv::PENDING.0 {
+        match late {
+            LateWork::Start => self.run.late_start_returned(),
             // The library forgot all calls it had not completed.
-            self.orphans = self.orphans.saturating_add(1);
-        } else if descriptor.direct != direct::NONE {
-            self.record_init_mechanism(call, descriptor);
-            self.apply_direct(call, descriptor, origin, keys, completion, internal, sink);
-        } else if descriptor.transition == transition::INITIALIZE {
-            self.record_init_mechanism(call, descriptor);
-            self.tell_late_start(call, descriptor, origin, keys, internal, sink);
-        } else {
-            let parts = crate::semantics::operation_bits(descriptor.operations).count() as u64;
-            self.orphans = self.orphans.saturating_add(parts);
+            LateWork::Forgotten => self.orphans = self.orphans.saturating_add(1),
+            LateWork::Direct => {
+                self.apply_direct(call, descriptor, origin, keys, completion, internal, sink);
+            }
+            LateWork::Init => {
+                self.tell_late_start(call, descriptor, origin, keys, internal, sink);
+            }
+            LateWork::Parts => {
+                let parts = crate::semantics::operation_bits(descriptor.operations).count() as u64;
+                self.orphans = self.orphans.saturating_add(parts);
+            }
         }
     }
 
@@ -89,12 +127,10 @@ impl EdgeSemantics {
         internal: bool,
         sink: &mut S,
     ) {
-        let captured = call.mechanism_capture();
-        let cancels = captured == capture::MECHANISM_NULL
-            && descriptor.semantic_flags & semantic_flags::NULL_MECHANISM_CANCEL != 0;
-        if call.rv != CkRv::OK.0 || cancels {
+        if call.rv != CkRv::OK.0 || Self::init_cancels(call, descriptor) {
             return;
         }
+        let captured = call.mechanism_capture();
         let mechanism = (captured == capture::MECHANISM_VALUE).then_some(call.mechanism);
         for (_, category) in crate::semantics::operation_bits(descriptor.operations) {
             self.started = self.started.saturating_add(1);

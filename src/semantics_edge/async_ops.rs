@@ -9,27 +9,57 @@ use super::{
 use p11scope_ebpf_common::{FUNCTION_NONE, SlotSemantics, capture, lifecycle};
 use pkcs11_types::CkRv;
 
+/// What an async call does with the calls that wait.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AsyncStep {
+    /// It names no function or no value.
+    Unroutable,
+    /// Nothing: the library is not done, or the call failed.
+    Nothing,
+    /// A completion, with the waiting call that it answers.
+    Complete(CompleteEligible),
+    GetId,
+    Join,
+}
+
 impl EdgeSemantics {
+    pub(super) fn async_step(&self, call: &SemanticCall) -> AsyncStep {
+        if call.target_function == FUNCTION_NONE
+            || call.capture & capture::ASYNC_VALUE_UNREADABLE != 0
+        {
+            return AsyncStep::Unroutable;
+        }
+        let descriptor =
+            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
+        match descriptor.lifecycle {
+            lifecycle::ASYNC_COMPLETE if call.rv != CkRv::PENDING.0 => {
+                AsyncStep::Complete(self.complete_eligible(call.session, call.target_function))
+            }
+            lifecycle::ASYNC_GET_ID if call.rv == CkRv::OK.0 => AsyncStep::GetId,
+            lifecycle::ASYNC_JOIN if call.rv == CkRv::OK.0 => AsyncStep::Join,
+            _ => AsyncStep::Nothing,
+        }
+    }
+
+    /// The waiting call as its completion answers it: the completion's return,
+    /// session and time.
+    pub(super) fn answered_call(completion: &SemanticCall, waiting: SemanticCall) -> SemanticCall {
+        let mut answered = waiting;
+        answered.rv = completion.rv;
+        answered.session = completion.session;
+        answered.ts_ns = completion.ts_ns;
+        answered
+    }
+
     /// Async lifecycle, mirroring `observe_async` minus the
     /// cross-process machinery (one caller incarnation per edge: no
     /// second claimant, no tombstone). Unroutable async evidence
     /// counts as orphans — never invented joins.
     pub(super) fn observe_async<S: OperationSink>(&mut self, call: &SemanticCall, sink: &mut S) {
-        if call.target_function == FUNCTION_NONE {
-            self.orphans = self.orphans.saturating_add(1);
-            return;
-        }
-        if call.capture & capture::ASYNC_VALUE_UNREADABLE != 0 {
-            self.orphans = self.orphans.saturating_add(1);
-            return;
-        }
-        let descriptor =
-            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
-        match descriptor.lifecycle {
-            lifecycle::ASYNC_COMPLETE => {
-                if call.rv == CkRv::PENDING.0 {
-                    return;
-                }
+        match self.async_step(call) {
+            AsyncStep::Unroutable => self.orphans = self.orphans.saturating_add(1),
+            AsyncStep::Nothing => {}
+            AsyncStep::Complete(eligible) => {
                 // 6.07b Complete-once (§3.3): eligible at the
                 // completion's own invocation cut are the pending
                 // (session, target) plus detached ids owned by the
@@ -37,9 +67,9 @@ impl EdgeSemantics {
                 // record consumes once; zero or ≥2 orphan with
                 // evidence and consume none. Pending-first and
                 // BTree-first selection are withdrawn as proof.
-                // Eligibility is shared with preflight, which reserves
-                // only the unique record's replay growth.
-                match self.complete_eligible(call.session, call.target_function) {
+                // Preflight asks the same step and reserves only the
+                // unique record's replay growth.
+                match eligible {
                     CompleteEligible::Zero => {
                         self.orphans = self.orphans.saturating_add(1);
                     }
@@ -80,7 +110,7 @@ impl EdgeSemantics {
                     }
                 }
             }
-            lifecycle::ASYNC_GET_ID if call.rv == CkRv::OK.0 => {
+            AsyncStep::GetId => {
                 let Some(slot) = self.open.get(&call.session).map(|open| open.slot) else {
                     self.orphans = self.orphans.saturating_add(1);
                     return;
@@ -120,7 +150,7 @@ impl EdgeSemantics {
                     },
                 );
             }
-            lifecycle::ASYNC_JOIN if call.rv == CkRv::OK.0 => {
+            AsyncStep::Join => {
                 let Some(slot) = self.open.get(&call.session).map(|open| open.slot) else {
                     self.orphans = self.orphans.saturating_add(1);
                     return;
@@ -138,7 +168,6 @@ impl EdgeSemantics {
                     None => self.orphans = self.orphans.saturating_add(1),
                 }
             }
-            _ => {}
         }
     }
 
@@ -193,10 +222,7 @@ impl EdgeSemantics {
             owned = EffectOrigin::placeholder();
             &owned
         };
-        let mut completed = pending;
-        completed.rv = completion.rv;
-        completed.session = completion.session;
-        completed.ts_ns = completion.ts_ns;
+        let completed = Self::answered_call(completion, pending);
         let descriptor =
             crate::kinds::descriptor(&completed.function).unwrap_or(SlotSemantics::COUNT_ONLY);
         self.observe_answered(&completed, &descriptor, effect_origin, sink);

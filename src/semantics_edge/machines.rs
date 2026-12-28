@@ -35,7 +35,7 @@ impl EdgeSemantics {
         sink: &mut S,
     ) {
         let key = (session, bit);
-        if !self.active.contains_key(&key) && self.active.len() >= MAX_EDGE_ACTIVE_OPS {
+        if !self.machine_fits(key, 0) {
             self.dropped = self.dropped.saturating_add(1);
             return;
         }
@@ -103,6 +103,24 @@ impl EdgeSemantics {
         }
     }
 
+    /// Whether there is room for this operation when `added` others are new
+    /// beside those in `active`.
+    pub(super) fn machine_fits(&self, key: (u64, u16), added: usize) -> bool {
+        self.active.contains_key(&key) || self.active.len() + added < MAX_EDGE_ACTIVE_OPS
+    }
+
+    /// The mechanisms of the session's operations that the call takes part in,
+    /// each once.
+    pub(super) fn bound_mechanisms(
+        &self,
+        session: u64,
+        descriptor: &SlotSemantics,
+    ) -> BTreeSet<u64> {
+        crate::semantics::operation_bits(descriptor.operations)
+            .filter_map(|(bit, _)| self.active.get(&(session, bit))?.mechanism)
+            .collect()
+    }
+
     /// Operational call: attribute to each bound mechanism (or count
     /// the orphan when no machine is active — unknown-origin evidence,
     /// never an invented operation), then run the transition, mirroring
@@ -119,18 +137,12 @@ impl EdgeSemantics {
         completion: &CompletionEvidence,
         sink: &mut S,
     ) {
-        let mut mechanisms = BTreeSet::new();
         for (bit, _) in crate::semantics::operation_bits(descriptor.operations) {
-            match self.active.get(&(call.session, bit)) {
-                Some(machine) => {
-                    if let Some(mechanism) = machine.mechanism {
-                        mechanisms.insert(mechanism);
-                    }
-                }
-                None => self.orphans = self.orphans.saturating_add(1),
+            if !self.active.contains_key(&(call.session, bit)) {
+                self.orphans = self.orphans.saturating_add(1);
             }
         }
-        for mechanism in mechanisms {
+        for mechanism in self.bound_mechanisms(call.session, descriptor) {
             self.attribute_op_call(call, mechanism);
         }
         let retain = match descriptor.transition {

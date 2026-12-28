@@ -13,6 +13,47 @@ use crate::keymeta::CompletionEvidence;
 use p11scope_ebpf_common::{SlotSemantics, capture, direct, lifecycle, transition};
 use pkcs11_types::CkRv;
 
+/// What a completed call that ends no session does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Effect {
+    /// It starts or cancels operations.
+    Init,
+    /// It continues or ends the session's operations.
+    Operations,
+    /// It is a whole operation of its own.
+    Direct,
+    Nothing,
+}
+
+impl Effect {
+    pub(super) fn of(descriptor: &SlotSemantics) -> Self {
+        if descriptor.transition == transition::INITIALIZE {
+            Self::Init
+        } else if descriptor.direct != direct::NONE {
+            Self::Direct
+        } else if descriptor.operations != 0 {
+            Self::Operations
+        } else {
+            Self::Nothing
+        }
+    }
+
+    /// Whether the call names the mechanism that is recorded.
+    pub(super) fn claims_mechanism(self) -> bool {
+        matches!(self, Self::Init | Self::Direct)
+    }
+}
+
+/// What a call records about its mechanism.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MechanismClaim {
+    Nothing,
+    /// A new mechanism, and the bound of mechanisms is reached.
+    NoRoom,
+    /// Recorded; it adds this many bytes.
+    Record(usize),
+}
+
 impl EdgeSemantics {
     /// Feed one completed call. Returns the number of per-edge keys
     /// refused past bounds by THIS call (the registry folds it into
@@ -176,7 +217,8 @@ impl EdgeSemantics {
         internal: bool,
         sink: &mut S,
     ) {
-        if descriptor.transition == transition::INITIALIZE || descriptor.direct != direct::NONE {
+        let effect = Effect::of(descriptor);
+        if effect.claims_mechanism() {
             self.record_init_mechanism(call, descriptor);
         }
         match descriptor.lifecycle {
@@ -186,12 +228,15 @@ impl EdgeSemantics {
             lifecycle::SESSION_CANCEL => self.count_unknown_cancel_flags(call.flags),
             _ => {}
         }
-        if descriptor.transition == transition::INITIALIZE {
-            self.apply_init(call, descriptor, origin, keys, internal, sink);
-        } else if descriptor.direct == direct::NONE && descriptor.operations != 0 {
-            self.apply_operations(call, descriptor, origin, completion, sink);
-        } else if descriptor.direct != direct::NONE {
-            self.apply_direct(call, descriptor, origin, keys, completion, internal, sink);
+        match effect {
+            Effect::Init => self.apply_init(call, descriptor, origin, keys, internal, sink),
+            Effect::Operations => {
+                self.apply_operations(call, descriptor, origin, completion, sink);
+            }
+            Effect::Direct => {
+                self.apply_direct(call, descriptor, origin, keys, completion, internal, sink);
+            }
+            Effect::Nothing => {}
         }
     }
 
@@ -207,17 +252,16 @@ impl EdgeSemantics {
     /// value only (the capture-wide allowlisted rule — S1 has no
     /// unsafe policy). A failed `Init` records no mechanism, like it
     /// creates no operation.
-    pub(super) fn record_init_mechanism(
-        &mut self,
+    pub(super) fn mechanism_claim(
+        &self,
         call: &SemanticCall,
         descriptor: &SlotSemantics,
-    ) {
+    ) -> MechanismClaim {
         if call.rv != CkRv::OK.0 || call.mechanism_capture() != capture::MECHANISM_VALUE {
-            return;
+            return MechanismClaim::Nothing;
         }
         if !self.mechs.contains_key(&call.mechanism) && self.mechs.len() >= MAX_EDGE_MECHANISMS {
-            self.dropped = self.dropped.saturating_add(1);
-            return;
+            return MechanismClaim::NoRoom;
         }
         let mut charge = self.provenance_growth(call.mechanism, call, call.rv);
         let prior = self.mechs.get(&call.mechanism);
@@ -231,6 +275,23 @@ impl EdgeSemantics {
         {
             charge += resources::CATEGORY_CHARGE;
         }
+        MechanismClaim::Record(charge)
+    }
+
+    /// Record the [`Self::mechanism_claim`] of the call.
+    pub(super) fn record_init_mechanism(
+        &mut self,
+        call: &SemanticCall,
+        descriptor: &SlotSemantics,
+    ) {
+        let charge = match self.mechanism_claim(call, descriptor) {
+            MechanismClaim::Nothing => return,
+            MechanismClaim::NoRoom => {
+                self.dropped = self.dropped.saturating_add(1);
+                return;
+            }
+            MechanismClaim::Record(charge) => charge,
+        };
         self.retain_resource_charge(charge);
         let stat = self.mechs.entry(call.mechanism).or_default();
         stat.calls = stat.calls.saturating_add(1);

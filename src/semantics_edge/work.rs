@@ -325,8 +325,18 @@ impl EdgeSemantics {
         );
     }
 
-    /// A call that waited has its answer. It was queued in this run of the
-    /// library, or it would be forgotten, so its age is not asked again.
+    /// What a call that waited does with its answer. It was queued in this run
+    /// of the library, or it would be forgotten, so its age is not asked again.
+    pub(super) fn work_of_answered(
+        &self,
+        call: &SemanticCall,
+        descriptor: &SlotSemantics,
+    ) -> CallWork {
+        self.work_in_this_run(call, descriptor, &mut LeafBudget::new(usize::MAX))
+            .expect("no limit")
+    }
+
+    /// A call that waited has its answer.
     pub(super) fn observe_answered<S: OperationSink>(
         &mut self,
         call: &SemanticCall,
@@ -334,9 +344,7 @@ impl EdgeSemantics {
         origin: &EffectOrigin,
         sink: &mut S,
     ) {
-        let work = self
-            .work_in_this_run(call, descriptor, &mut LeafBudget::new(usize::MAX))
-            .expect("no limit");
+        let work = self.work_of_answered(call, descriptor);
         // The model of the keys knows no completions, so there are no keys, no
         // lengths and no proof of nesting: such rows name an unknown key.
         let none = &CompletionEvidence::NONE;

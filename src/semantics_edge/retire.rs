@@ -12,6 +12,11 @@ use crate::semantics_objects::journal::LeafBudget;
 use p11scope_ebpf_common::SlotSemantics;
 
 impl EdgeSemantics {
+    /// Whether there is room for one more session beside `others`.
+    pub(super) fn session_fits(others: usize) -> bool {
+        others < MAX_EDGE_SESSIONS
+    }
+
     /// Drive one budgeted subset-retire step through the shared
     /// pre-debit gate. Returns whether the retire completed. On
     /// exhaustion yields WITHOUT advancing past the refused leaf (no
@@ -309,7 +314,7 @@ impl EdgeSemantics {
                             }
                             #[cfg(test)]
                             self.bump_edge_read_for_test();
-                            if self.open.len() >= MAX_EDGE_SESSIONS {
+                            if !Self::session_fits(self.open.len()) {
                                 self.dropped = self.dropped.saturating_add(1);
                             } else {
                                 self.retain_resource_charge(resources::OPEN_BINDING_CHARGE);

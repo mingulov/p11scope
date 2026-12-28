@@ -359,6 +359,56 @@ fn native_semantic_resource_n_and_n_plus_one() {
     }
 }
 
+/// A call of an earlier run of the library adds no session and no waiting
+/// call, so it must not ask for memory for one: a refusal would throw away the
+/// operations of the present run.
+#[test]
+fn native_semantic_resource_late_call_of_earlier_run_asks_nothing() {
+    let resources =
+        pool(REDUCER_BASE_CHARGE + sign_history_charge() + 8 * ACTIVE_MACHINE_CHARGE);
+    let mut edge = EdgeSemantics::with_resources(&resources).unwrap();
+    let at = |name: &str, session: u64, ts_ns: u64| SemanticCall {
+        ts_ns,
+        duration_ns: 10,
+        ..facts(name, session)
+    };
+    for (name, ts_ns) in [
+        ("C_Initialize", 100),
+        ("C_Finalize", 200),
+        ("C_Initialize", 300),
+    ] {
+        edge.observe_with_resources(&at(name, SESSION_NONE, ts_ns))
+            .unwrap();
+    }
+    for session in 1..=8 {
+        edge.observe_with_resources(&at("C_SignInit", session, 400))
+            .unwrap();
+    }
+    assert_eq!(
+        resources.snapshot().charged_bytes,
+        resources.snapshot().limit_bytes
+    );
+    // Both began before the restart and return only now.
+    for late in [
+        at("C_OpenSession", 9, 500),
+        SemanticCall {
+            rv: CkRv::PENDING.0,
+            ..at("C_SignInit", 9, 500)
+        },
+    ] {
+        edge.observe_with_resources(&SemanticCall {
+            duration_ns: 350,
+            ..late
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        (edge.resource_usage().active_machines, edge.unknown()),
+        (8, 0)
+    );
+    assert_eq!(resources.snapshot().refused, 0);
+}
+
 #[test]
 fn native_semantic_resource_release_preserves_history() {
     let first = sign_history_charge();

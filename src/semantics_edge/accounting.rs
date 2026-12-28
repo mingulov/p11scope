@@ -2,18 +2,20 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/semantics_edge.rs
 
+use super::async_ops::AsyncStep;
+use super::cursors::{EdgeRetireScope, SessionPost};
+use super::earlier_run::LateWork;
+use super::observe::{Effect, MechanismClaim};
 use super::resources::{ResourceLease, SemanticResourcePool, SemanticResourceRefusal};
+use super::work::{AtOnce, CallWork};
 use super::{
-    AsyncId, CompleteEligible, EdgeMechStat, EdgeSemantics, EffectOrigin, MAX_EDGE_ACTIVE_OPS,
-    MAX_EDGE_MECHANISMS, MAX_EDGE_PROVENANCE_FUNCTIONS, MAX_EDGE_PROVENANCE_RETURNS,
-    MAX_EDGE_SESSIONS, NoSink, OpMachine, OpenSession, OperationSink, PendingCall, PendingRoute,
-    PreparedResourceTransition, S1Occupancy, SemanticCall, resources,
+    AsyncId, CompleteEligible, EdgeMechStat, EdgeSemantics, EffectOrigin, MAX_EDGE_MECHANISMS,
+    MAX_EDGE_PROVENANCE_FUNCTIONS, MAX_EDGE_PROVENANCE_RETURNS, NoSink, OpMachine, OpenSession,
+    OperationSink, PendingCall, PendingRoute, PreparedResourceTransition, S1Occupancy,
+    SemanticCall, resources,
 };
-use p11scope_ebpf_common::{
-    FUNCTION_NONE, SESSION_NONE, SlotSemantics, capture, direct, lifecycle, semantic_flags,
-    transition,
-};
-use pkcs11_types::CkRv;
+use crate::semantics_objects::journal::LeafBudget;
+use p11scope_ebpf_common::{SESSION_NONE, SlotSemantics, lifecycle};
 
 impl EdgeSemantics {
     /// A0 lens (R3): this edge's session/operation/mechanism maps.
@@ -179,52 +181,113 @@ impl EdgeSemantics {
         }
     }
 
-    // Inspect the incoming descriptor and touched keys only. No allocation,
-    // accumulated provenance scan, deletion credit or cloned reducer.
+    /// The bytes that the call can add to the retained state.
+    /// [`Self::work_of`] says what it will do; every further condition is asked
+    /// of the code that does it. No accumulated provenance scan, deletion
+    /// credit or cloned reducer.
     pub(super) fn preflight_growth(&self, call: &SemanticCall) -> usize {
-        let Ok(descriptor) = Self::usable(call) else {
+        let work = self
+            .work_of(call, &mut LeafBudget::new(usize::MAX))
+            .expect("no limit");
+        self.growth_of(work, call)
+    }
+
+    fn growth_of(&self, work: CallWork, call: &SemanticCall) -> usize {
+        let descriptor =
+            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
+        match work {
+            CallWork::Nothing
+            | CallWork::EndAll(_)
+            | CallWork::AtOnce(AtOnce::OperationGone) => 0,
+            CallWork::End(EdgeRetireScope::Session {
+                session,
+                post: SessionPost::Open { .. },
+                ..
+            }) => {
+                // The session that had the number is forgotten first.
+                let others = self.open.len() - usize::from(self.open.contains_key(&session));
+                if Self::session_fits(others) {
+                    resources::OPEN_BINDING_CHARGE
+                } else {
+                    0
+                }
+            }
+            CallWork::End(_) => 0,
+            CallWork::Queue => match self.route_pending(call) {
+                PendingRoute::Fresh { charge, .. } => charge,
+                PendingRoute::Unroutable | PendingRoute::Duplicate => 0,
+            },
+            CallWork::AtOnce(AtOnce::EarlierRun) => {
+                if LateWork::of(call, &descriptor).records_mechanism() {
+                    self.claim_growth(call, &descriptor)
+                } else {
+                    0
+                }
+            }
+            CallWork::AtOnce(AtOnce::Async) => self.answered_growth(call),
+            CallWork::AtOnce(AtOnce::Completed) => self.completed_growth(call, &descriptor),
+        }
+    }
+
+    /// An async call adds only what the call that it answers adds.
+    fn answered_growth(&self, completion: &SemanticCall) -> usize {
+        let AsyncStep::Complete(eligible) = self.async_step(completion) else {
             return 0;
         };
-        if descriptor.lifecycle == lifecycle::ASYNC_COMPLETE {
-            if call.rv == CkRv::PENDING.0
-                || call.target_function == FUNCTION_NONE
-                || call.capture & capture::ASYNC_VALUE_UNREADABLE != 0
-            {
-                return 0;
+        let (waiting, origin) = match eligible {
+            CompleteEligible::Pending(key) => {
+                let record = &self.pending[&key];
+                (&record.call, &record.origin)
             }
-            // Shared exactly-one eligibility with execution (§3.3):
-            // zero or ambiguous completions grow nothing.
-            let original = match self.complete_eligible(call.session, call.target_function) {
-                CompleteEligible::Pending(key) => {
-                    let record = &self.pending[&key];
-                    (&record.call, &record.origin)
-                }
-                CompleteEligible::Detached(key) => {
-                    let record = &self.detached[&key];
-                    (&record.call, &record.origin)
-                }
-                CompleteEligible::Zero | CompleteEligible::Many => return 0,
-            };
-            if !self.origin_matches(call.session, original.1) {
-                return 0;
+            CompleteEligible::Detached(key) => {
+                let record = &self.detached[&key];
+                (&record.call, &record.origin)
             }
-            return self.completed_growth(original.0, call.session, call.rv);
-        }
-        if matches!(
-            descriptor.lifecycle,
-            lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN
-        ) {
+            CompleteEligible::Zero | CompleteEligible::Many => return 0,
+        };
+        if !self.origin_matches(completion.session, origin) {
             return 0;
         }
-        if call.rv == CkRv::PENDING.0 {
-            // Shared first-wins routing with execution (§3.5):
-            // unroutable and duplicate PENDINGs grow nothing.
-            match self.route_pending(call) {
-                PendingRoute::Fresh { charge, .. } => return charge,
-                PendingRoute::Unroutable | PendingRoute::Duplicate => return 0,
-            }
+        let answered = Self::answered_call(completion, waiting.clone());
+        let descriptor =
+            crate::kinds::descriptor(&answered.function).unwrap_or(SlotSemantics::COUNT_ONLY);
+        self.growth_of(self.work_of_answered(&answered, &descriptor), &answered)
+    }
+
+    fn claim_growth(&self, call: &SemanticCall, descriptor: &SlotSemantics) -> usize {
+        match self.mechanism_claim(call, descriptor) {
+            MechanismClaim::Record(bytes) => bytes,
+            MechanismClaim::Nothing | MechanismClaim::NoRoom => 0,
         }
-        self.completed_growth(call, call.session, call.rv)
+    }
+
+    /// The bytes of [`Self::apply_completed`].
+    fn completed_growth(&self, call: &SemanticCall, descriptor: &SlotSemantics) -> usize {
+        let effect = Effect::of(descriptor);
+        let mut bytes = if effect.claims_mechanism() {
+            self.claim_growth(call, descriptor)
+        } else {
+            0
+        };
+        match effect {
+            Effect::Init if Self::init_binds(call) && !Self::init_cancels(call, descriptor) => {
+                let mut added = 0;
+                for (bit, _) in crate::semantics::operation_bits(descriptor.operations) {
+                    let key = (call.session, bit);
+                    if !self.active.contains_key(&key) && self.machine_fits(key, added) {
+                        bytes += resources::ACTIVE_MACHINE_CHARGE;
+                        added += 1;
+                    }
+                }
+            }
+            Effect::Operations => {
+                for mechanism in self.bound_mechanisms(call.session, descriptor) {
+                    bytes += self.provenance_growth(mechanism, call, call.rv);
+                }
+            }
+            Effect::Init | Effect::Direct | Effect::Nothing => {}
+        }
+        bytes
     }
 
     pub(super) fn async_charge(call: &SemanticCall, descriptor: &SlotSemantics) -> usize {
@@ -263,75 +326,6 @@ impl EdgeSemantics {
             !s.returns.contains(&rv) && s.returns.len() < MAX_EDGE_PROVENANCE_RETURNS
         }) {
             bytes += resources::RETURN_CHARGE;
-        }
-        bytes
-    }
-
-    pub(super) fn completed_growth(&self, call: &SemanticCall, session: u64, rv: u64) -> usize {
-        let descriptor =
-            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
-        let init = descriptor.transition == transition::INITIALIZE;
-        let mut bytes = 0;
-        // Claims precede reconciliation in the real transition pipeline.
-        if (init || descriptor.direct != direct::NONE)
-            && rv == CkRv::OK.0
-            && call.mechanism_capture() == capture::MECHANISM_VALUE
-            && (self.mechs.contains_key(&call.mechanism) || self.mechs.len() < MAX_EDGE_MECHANISMS)
-        {
-            bytes += self.provenance_growth(call.mechanism, call, rv);
-            let stat = self.mechs.get(&call.mechanism);
-            for (_, name) in crate::semantics::operation_bits(descriptor.operations) {
-                if stat.is_none_or(|s| !s.ops.contains(name)) {
-                    bytes += resources::CATEGORY_CHARGE;
-                }
-            }
-            if let Some(name) = crate::semantics::direct_name(descriptor.direct)
-                && stat.is_none_or(|s| !s.ops.contains(name))
-            {
-                bytes += resources::CATEGORY_CHARGE;
-            }
-        }
-        if matches!(rv, x if x == CkRv::OPERATION_NOT_INITIALIZED.0 || x == CkRv::SESSION_CLOSED.0
-            || x == CkRv::SESSION_HANDLE_INVALID.0 || x == CkRv::CRYPTOKI_NOT_INITIALIZED.0)
-        {
-            return bytes;
-        }
-        if descriptor.lifecycle == lifecycle::OPEN_SESSION
-            && rv == CkRv::OK.0
-            && session != SESSION_NONE
-            && (self.open.contains_key(&session) || self.open.len() < MAX_EDGE_SESSIONS)
-        {
-            bytes += resources::OPEN_BINDING_CHARGE;
-        }
-        if init
-            && rv == CkRv::OK.0
-            && session != SESSION_NONE
-            && !(call.mechanism_capture() == capture::MECHANISM_NULL
-                && descriptor.semantic_flags & semantic_flags::NULL_MECHANISM_CANCEL != 0)
-        {
-            let mut additions = 0;
-            for (bit, _) in crate::semantics::operation_bits(descriptor.operations) {
-                if !self.active.contains_key(&(session, bit))
-                    && self.active.len() + additions < MAX_EDGE_ACTIVE_OPS
-                {
-                    bytes += resources::ACTIVE_MACHINE_CHARGE;
-                    additions += 1;
-                }
-            }
-        } else if !init && descriptor.direct == direct::NONE && descriptor.operations != 0 {
-            // A descriptor can touch multiple machines carrying one mechanism.
-            // Fixed scalar storage deduplicates only this call's bounded bits.
-            let mut seen = [None; 16];
-            let mut count = 0;
-            for (bit, _) in crate::semantics::operation_bits(descriptor.operations) {
-                if let Some(mechanism) = self.active.get(&(session, bit)).and_then(|m| m.mechanism)
-                    && !seen[..count].contains(&Some(mechanism))
-                {
-                    seen[count] = Some(mechanism);
-                    count += 1;
-                    bytes += self.provenance_growth(mechanism, call, rv);
-                }
-            }
         }
         bytes
     }

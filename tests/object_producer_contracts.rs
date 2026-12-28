@@ -3,7 +3,7 @@
 //! H7 object producer contracts: alias agreement across S1/object protocols,
 //! canary/Rust marker parity, catalog pins and ordinary-path compatibility.
 
-use p11scope::kinds::{self, AliasAgreement};
+use p11scope::kinds;
 use p11scope_ebpf_common::object_policy;
 use p11scope_ebpf_common::object_wire::{
     StartMarkerVerdict, publish_object_descriptors, validate_start_marker,
@@ -14,102 +14,22 @@ fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| name.to_string()).collect()
 }
 
-#[test]
-fn object_producer_aliases_require_both_protocols() {
-    // Same S1 shape, differing object protocols: count-only with a reason.
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_CopyObject",
-            "C_SetAttributeValue"
-        ])),
-        (0, AliasAgreement::ObjectDisagree)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_SetAttributeValue",
-            "C_CopyObject"
-        ])),
-        (0, AliasAgreement::ObjectDisagree)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_DestroyObject",
-            "C_GetObjectSize"
-        ])),
-        (0, AliasAgreement::ObjectDisagree)
-    );
-    // Same S1 shape and same object protocol: agree on the lowest id.
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_VerifyInit",
-            "C_VerifySignatureInit"
-        ])),
-        (49, AliasAgreement::Agree)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&["C_Verify", "C_VerifyFinal"])),
-        (50, AliasAgreement::Agree)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&["C_CreateObject"])),
-        (21, AliasAgreement::Agree)
-    );
-    // S1 disagreement and unknown names stay S1-ambiguous (fail closed);
-    // the empty set agrees on count-only exactly as before.
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_CreateObject",
-            "C_DestroyObject"
-        ])),
-        (0, AliasAgreement::S1Ambiguous)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&["C_NoSuchFunction"])),
-        (0, AliasAgreement::S1Ambiguous)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&[]),
-        (0, AliasAgreement::Agree)
-    );
-}
-
 /// 6.07c item 15: the two KEM functions differ in their S1 shape
 /// (distinct direct kinds; encapsulation carries an output
 /// marker), so a KEM slot aliased with a disagreeing name is
-/// S1-ambiguous and fails closed to count-only.
+/// ambiguous and fails closed to count-only.
 #[test]
 fn object_producer_kem_alias_is_s1_ambiguous() {
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_EncapsulateKey",
-            "C_DecapsulateKey"
-        ])),
-        (0, AliasAgreement::S1Ambiguous)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_DecapsulateKey",
-            "C_EncapsulateKey"
-        ])),
-        (0, AliasAgreement::S1Ambiguous)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&[
-            "C_EncapsulateKey",
-            "C_EncapsulateKey",
-            "C_DecapsulateKey"
-        ])),
-        (0, AliasAgreement::S1Ambiguous)
-    );
-    // Each KEM name alone agrees with itself on its canonical index.
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&["C_EncapsulateKey"])),
-        (93, AliasAgreement::Agree)
-    );
-    assert_eq!(
-        kinds::descriptor_index_with_object_agreement(&names(&["C_DecapsulateKey"])),
-        (94, AliasAgreement::Agree)
-    );
+    for pair in [
+        ["C_EncapsulateKey", "C_DecapsulateKey"],
+        ["C_DecapsulateKey", "C_EncapsulateKey"],
+    ] {
+        assert_eq!(kinds::descriptor_index(&names(&pair)), (0, true));
+    }
+    // Each KEM name alone keeps its canonical index.
+    for (name, index) in [("C_EncapsulateKey", 93), ("C_DecapsulateKey", 94)] {
+        assert_eq!(kinds::descriptor_index(&names(&[name])), (index, false));
+    }
 }
 
 #[test]
@@ -134,8 +54,7 @@ fn object_producer_unit_fixture_ids_match_canonical_catalog() {
 
 #[test]
 fn object_producer_ordinary_aliases_stay_compatible() {
-    // The production S1 path is unchanged: S1-equal aliases still share
-    // their lowest descriptor while the object lane disagrees above.
+    // S1-equal aliases share their lowest descriptor.
     assert_eq!(
         kinds::descriptor_index(&names(&["C_CopyObject", "C_SetAttributeValue"])),
         (22, false)

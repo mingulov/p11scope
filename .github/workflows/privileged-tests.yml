@@ -217,16 +217,17 @@ jobs:
           # The build script always emits the gate flag line; here it must
           # be 0 (never 1), and the OUT_DIR Detailed object must not carry
           # the gate maps.
-          grep -q 'cargo:rustc-env=P11SCOPE_LOADER_GATE_ENABLED=0' target/debug/build/p11scope-*/output
-          if grep -q 'cargo:rustc-env=P11SCOPE_LOADER_GATE_ENABLED=1' target/debug/build/p11scope-*/output; then
+          grep -q 'cargo:rustc-env=P11SCOPE_LOADER_GATE_ENABLED=0' target/debug/build/p11scope/*/run/stdout
+          if grep -q 'cargo:rustc-env=P11SCOPE_LOADER_GATE_ENABLED=1' target/debug/build/p11scope/*/run/stdout; then
             echo "refusing: a gate-1 build-script output is present" >&2
             exit 1
           fi
           shopt -s nullglob
-          detailed=(target/debug/build/p11scope-*/out/p11scope-ebpf)
+          detailed=(target/debug/build/p11scope/*/out/p11scope-ebpf)
           test "${#detailed[@]}" -ge 1
           for obj in "${detailed[@]}"; do
-            if nm "$obj" | grep -Eq ' (IMAGE_BANK_SELECT|TASK_COOKIE_B)$'; then
+            names=$(nm "$obj")
+            if grep -Eq ' (IMAGE_BANK_SELECT|TASK_COOKIE_B)$' <<<"$names"; then
               echo "refusing: gate maps in the default Detailed object: $obj" >&2
               exit 1
             fi
@@ -239,8 +240,8 @@ jobs:
           # freshest build-script output is the unit cargo just validated
           # or wrote; stale fingerprint dirs from other feature sets may
           # linger in a warm cache. Only the observer package has a build
-          # script, so every p11scope-*/output is its own.
-          outputs=(target/debug/build/p11scope-*/output)
+          # script, so every p11scope/*/run/stdout is its own.
+          outputs=(target/debug/build/p11scope/*/run/stdout)
           test "${#outputs[@]}" -ge 1
           freshest="${outputs[0]}"
           for output in "${outputs[@]}"; do
@@ -253,7 +254,7 @@ jobs:
           journal_enabled=$(sed -n 's/^cargo:rustc-env=P11SCOPE_JOURNAL_ENABLED=//p' "$freshest" | tail -1)
           test "$counter_enabled" = "$BPF_EXPECT_COUNTER_OBJECTS" || { echo "refusing: emitted counter selection '$counter_enabled', pinned '$BPF_EXPECT_COUNTER_OBJECTS'" >&2; exit 1; }
           test "$journal_enabled" = "$BPF_EXPECT_JOURNAL" || { echo "refusing: emitted journal selection '$journal_enabled', pinned '$BPF_EXPECT_JOURNAL'" >&2; exit 1; }
-          fresh_out="$(dirname "$freshest")/out"
+          fresh_out="${freshest%/run/stdout}/out"
           counter_outputs=$(sed -n 's/^cargo:rustc-env=P11SCOPE_COUNTER_OBJECTS_OUTPUTS=//p' "$freshest" | tail -1)
           journal_outputs=$(sed -n 's/^cargo:rustc-env=P11SCOPE_JOURNAL_OUTPUTS=//p' "$freshest" | tail -1)
           if [ "$counter_enabled" = 1 ]; then
@@ -275,7 +276,8 @@ jobs:
             journal=("$fresh_out"/journal-v1/p11scope-ebpf-journal-v1)
             test "${#journal[@]}" -ge 1
             for obj in "${journal[@]}"; do
-              if nm "$obj" | grep -Eq ' (IMAGE_BANK_SELECT|TASK_COOKIE_B)$'; then
+              names=$(nm "$obj")
+              if grep -Eq ' (IMAGE_BANK_SELECT|TASK_COOKIE_B)$' <<<"$names"; then
                 echo "refusing: gate maps in the default journal object: $obj" >&2
                 exit 1
               fi
@@ -593,14 +595,16 @@ jobs:
           # would pass and the 512 tripwire would go quiet: the
           # environment check above is not enough. Require the build
           # script's gate flag in its output and the gate maps in the
-          # OUT_DIR Detailed object.
-          grep -q 'cargo:rustc-env=P11SCOPE_LOADER_GATE_ENABLED=1' target/debug/build/p11scope-*/output
+          # OUT_DIR Detailed object. The names are read first: a `grep`
+          # that stops at its first match breaks nm's pipe, and pipefail reports it.
+          grep -q 'cargo:rustc-env=P11SCOPE_LOADER_GATE_ENABLED=1' target/debug/build/p11scope/*/run/stdout
           shopt -s nullglob
-          detailed=(target/debug/build/p11scope-*/out/p11scope-ebpf)
+          detailed=(target/debug/build/p11scope/*/out/p11scope-ebpf)
           test "${#detailed[@]}" -ge 1
           for obj in "${detailed[@]}"; do
-            nm "$obj" | grep -q ' IMAGE_BANK_SELECT$'
-            nm "$obj" | grep -q ' TASK_COOKIE_B$'
+            names=$(nm "$obj")
+            grep -q ' IMAGE_BANK_SELECT$' <<<"$names"
+            grep -q ' TASK_COOKIE_B$' <<<"$names"
           done
           echo "gate-1 Detailed object carries IMAGE_BANK_SELECT and TASK_COOKIE_B"
           # The companion set follows the build's own emitted selection,
@@ -610,8 +614,8 @@ jobs:
           # freshest build-script output is the unit cargo just validated
           # or wrote; stale fingerprint dirs from other feature sets may
           # linger in a warm cache. Only the observer package has a build
-          # script, so every p11scope-*/output is its own.
-          outputs=(target/debug/build/p11scope-*/output)
+          # script, so every p11scope/*/run/stdout is its own.
+          outputs=(target/debug/build/p11scope/*/run/stdout)
           test "${#outputs[@]}" -ge 1
           freshest="${outputs[0]}"
           for output in "${outputs[@]}"; do
@@ -624,7 +628,7 @@ jobs:
           journal_enabled=$(sed -n 's/^cargo:rustc-env=P11SCOPE_JOURNAL_ENABLED=//p' "$freshest" | tail -1)
           test "$counter_enabled" = "$BPF_EXPECT_COUNTER_OBJECTS" || { echo "refusing: emitted counter selection '$counter_enabled', pinned '$BPF_EXPECT_COUNTER_OBJECTS'" >&2; exit 1; }
           test "$journal_enabled" = "$BPF_EXPECT_JOURNAL" || { echo "refusing: emitted journal selection '$journal_enabled', pinned '$BPF_EXPECT_JOURNAL'" >&2; exit 1; }
-          fresh_out="$(dirname "$freshest")/out"
+          fresh_out="${freshest%/run/stdout}/out"
           counter_outputs=$(sed -n 's/^cargo:rustc-env=P11SCOPE_COUNTER_OBJECTS_OUTPUTS=//p' "$freshest" | tail -1)
           journal_outputs=$(sed -n 's/^cargo:rustc-env=P11SCOPE_JOURNAL_OUTPUTS=//p' "$freshest" | tail -1)
           if [ "$counter_enabled" = 1 ]; then
@@ -648,8 +652,9 @@ jobs:
             journal=("$fresh_out"/journal-v1/p11scope-ebpf-journal-v1)
             test "${#journal[@]}" -ge 1
             for obj in "${journal[@]}"; do
-              nm "$obj" | grep -q ' IMAGE_BANK_SELECT$' || { echo "refusing: gate-1 journal object lacks IMAGE_BANK_SELECT: $obj" >&2; exit 1; }
-              nm "$obj" | grep -q ' TASK_COOKIE_B$' || { echo "refusing: gate-1 journal object lacks TASK_COOKIE_B: $obj" >&2; exit 1; }
+              names=$(nm "$obj")
+              grep -q ' IMAGE_BANK_SELECT$' <<<"$names" || { echo "refusing: gate-1 journal object lacks IMAGE_BANK_SELECT: $obj" >&2; exit 1; }
+              grep -q ' TASK_COOKIE_B$' <<<"$names" || { echo "refusing: gate-1 journal object lacks TASK_COOKIE_B: $obj" >&2; exit 1; }
               python3 -I scripts/check-bpf-map-defs.py --inventory journal-wide-gate "$obj"
             done
             echo "gate-1 journal object carries IMAGE_BANK_SELECT and TASK_COOKIE_B"

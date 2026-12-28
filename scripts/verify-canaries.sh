@@ -264,11 +264,11 @@ for path in map(Path, sys.argv[6:]):
 print(f"target/helper ELF{bits} and x86-64 observers: OK")
 PY
 if [ "$OBJECT_PILOT" -eq 0 ]; then
-set -- "$WORK"/feature-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$WORK"/feature-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "feature BPF object is not unique"; exit 1; }
 FEATURE_BPF=$1
 fi
-set -- "$WORK"/default-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$WORK"/default-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "default BPF object is not unique"; exit 1; }
 DEFAULT_BPF=$1
 fi
@@ -306,7 +306,7 @@ fi
 if [ -n "$PREBUILT_DIR" ]; then
 echo "journal object check skipped: prebuilt inputs carry no journal ELF"
 else
-set -- "$WORK"/default-build/release/build/p11scope-*/out/journal-v1/p11scope-ebpf-journal-v1
+set -- "$WORK"/default-build/release/build/p11scope/*/out/journal-v1/p11scope-ebpf-journal-v1
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "journal BPF object is not unique"; exit 1; }
 if [ "$CAPTURE_MODE" = p0 ]; then
 python3 -I scripts/check-bpf-map-defs.py --inventory journal-wide-p0 "$1"

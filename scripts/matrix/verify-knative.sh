@@ -396,7 +396,7 @@ lane13_record_capture_provider() {
 lane13_record_generated_bpf() (
     lane13_bpf_list=$WORK/.lane13-bpf-list
     find "$PRODUCT/release/build" -type f \
-        -path "$PRODUCT/release/build/p11scope-*/out/p11scope-ebpf" \
+        -path "$PRODUCT/release/build/p11scope/*/out/p11scope-ebpf" \
         -print > "$lane13_bpf_list" || { rm -f -- "$lane13_bpf_list"; exit 1; }
     lane13_bpf_count=$(awk 'NF { count += 1 } END { print count + 0 }' "$lane13_bpf_list")
     [ "$lane13_bpf_count" -eq 1 ] || { rm -f -- "$lane13_bpf_list"; exit 1; }

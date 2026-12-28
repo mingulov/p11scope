@@ -1128,7 +1128,7 @@ class MatrixContract(unittest.TestCase):
             "p11scope": (elf(2, 62, bpf), "observer", work / "default-build/release/p11scope"),
             "p11scope-discover": (elf(*target), "helper" if bits == 32 else "observer",
                 work / ("helper-build/i686-unknown-linux-gnu/release/p11scope-discover" if bits == 32 else "default-build/release/p11scope-discover")),
-            "default-ebpf": (bpf, "observer", work / "default-build/release/build/p11scope-owned/out/p11scope-ebpf"),
+            "default-ebpf": (bpf, "observer", work / "default-build/release/build/p11scope/owned/out/p11scope-ebpf"),
             "canary_workload": (elf(*target), "workload", work / "canary_workload"),
             "matrix-provider.so": (elf(*target), "matrix-provider", work / "matrix-provider.so"),
             "privacy-provider.so": (elf(*target), "privacy-provider", work / "privacy-provider.so"),

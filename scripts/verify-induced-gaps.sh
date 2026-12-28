@@ -332,16 +332,16 @@ P11SCOPE_SMALLSTATE="$WORK/state-build/release/p11scope"
 P11SCOPE_FREEZE="$WORK/freeze-build/release/p11scope"
 
 python3 scripts/check-bpf-map-defs.py --self-test
-set -- "$WORK"/default-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$WORK"/default-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "default BPF object is not unique"; exit 1; }
 DEFAULT_BPF=$1
-set -- "$WORK"/ring-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$WORK"/ring-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "small-ring BPF object is not unique"; exit 1; }
 RING_BPF=$1
-set -- "$WORK"/state-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$WORK"/state-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "small-state BPF object is not unique"; exit 1; }
 STATE_BPF=$1
-set -- "$WORK"/freeze-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$WORK"/freeze-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "feature BPF object is not unique"; exit 1; }
 FREEZE_BPF=$1
 python3 scripts/check-bpf-map-defs.py "$DEFAULT_BPF" EVENTS=33554432 START=16384 RV_COUNTS=8192

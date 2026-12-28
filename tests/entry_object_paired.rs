@@ -31,12 +31,9 @@ fn target_dir(var: &str, kind: &str) -> PathBuf {
     PathBuf::from(dir)
 }
 
-fn is_root_out_dir(name: &str) -> bool {
-    name.len() == "p11scope-".len() + 16
-        && name.starts_with("p11scope-")
-        && name["p11scope-".len()..]
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit())
+/// Cargo keeps the units of the root package in `build/p11scope/<16 hex digits>`.
+fn is_unit_dir(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn paired_object(target_dir: &Path, kind: &str, var: &str) -> PathBuf {
@@ -47,7 +44,7 @@ fn paired_object(target_dir: &Path, kind: &str, var: &str) -> PathBuf {
     );
     let mut hits = Vec::new();
     for profile in ["debug", "release"] {
-        let build = target_dir.join(profile).join("build");
+        let build = target_dir.join(profile).join("build/p11scope");
         let entries = match std::fs::read_dir(&build) {
             Ok(entries) => entries,
             Err(_) => continue,
@@ -55,7 +52,7 @@ fn paired_object(target_dir: &Path, kind: &str, var: &str) -> PathBuf {
         for entry in entries {
             let entry = entry.expect("read build dir entry");
             if !entry.file_type().expect("entry type").is_dir()
-                || !is_root_out_dir(&entry.file_name().to_string_lossy())
+                || !is_unit_dir(&entry.file_name().to_string_lossy())
             {
                 continue;
             }

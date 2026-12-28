@@ -470,7 +470,7 @@ if kind == "cargo":
         bpf = elf(64, 247, b"controlled detailed BPF " + mode)
         write(target / "release/p11scope", elf(64, 62, b"observer " + bpf))
         write(target / "release/p11scope-discover", elf(64, 62))
-        write(target / "release/build/p11scope-owned/out/p11scope-ebpf", bpf)
+        write(target / "release/build/p11scope/owned/out/p11scope-ebpf", bpf)
 elif kind in ("gcc", "cc", "clang-18"):
     output = pathlib.Path(args[args.index("-o") + 1])
     bits = 32 if "-m32" in args else 64

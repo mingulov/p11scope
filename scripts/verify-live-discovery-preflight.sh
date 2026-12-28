@@ -125,7 +125,7 @@ freeze() {
 
     echo "=== build the exact product BPF object and runner ==="
     p11scope_product_build prepared --release --workspace --target-dir "$fz_root/build"
-    set -- "$fz_root"/build/release/build/p11scope-*/out/p11scope-ebpf
+    set -- "$fz_root"/build/release/build/p11scope/*/out/p11scope-ebpf
     [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "product BPF object is not unique"; exit 1; }
     FROZEN_BPF=$1
 

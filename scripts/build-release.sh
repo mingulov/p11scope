@@ -872,14 +872,14 @@ case "${RELEASE_CAPTURE_MODE-full}" in
     full) OFFICIAL_VARIANT=wide; JOURNAL_VARIANT=journal-wide ;;
     p0) OFFICIAL_VARIANT=default; JOURNAL_VARIANT=journal ;;
 esac
-set -- "$OFFICIAL_TARGET"/x86_64-unknown-linux-musl/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$OFFICIAL_TARGET"/x86_64-unknown-linux-musl/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "official BPF object is not unique"; exit 1; }
 OFFICIAL_BPF=$1
-set -- "$CANARY_WORK"/feature-build/release/build/p11scope-*/out/p11scope-ebpf
+set -- "$CANARY_WORK"/feature-build/release/build/p11scope/*/out/p11scope-ebpf
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "diagnostic BPF object is not unique"; exit 1; }
 DIAGNOSTIC_BPF=$1
 "$T4_TOOL_python3" -I scripts/check-bpf-map-defs.py --policy-inventory --safe-variant "$OFFICIAL_VARIANT" --unsafe-variant wide-diagnostic "$OFFICIAL_BPF" "$DIAGNOSTIC_BPF"
-set -- "$OFFICIAL_TARGET"/x86_64-unknown-linux-musl/release/build/p11scope-*/out/journal-v1/p11scope-ebpf-journal-v1
+set -- "$OFFICIAL_TARGET"/x86_64-unknown-linux-musl/release/build/p11scope/*/out/journal-v1/p11scope-ebpf-journal-v1
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "official journal object is not unique"; exit 1; }
 "$T4_TOOL_python3" -I scripts/check-bpf-map-defs.py --inventory "$JOURNAL_VARIANT" "$1"
 

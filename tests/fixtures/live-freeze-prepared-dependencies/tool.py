@@ -40,7 +40,7 @@ elif name in ("stable cargo", "bpf cargo") and args[0] == "metadata":
 elif name == "stable cargo" and args[0] == "build":
     assert private.is_dir() and Path(str(prefix) + ".initial.receipt.json").is_file()
     target = Path(args[args.index("--target-dir") + 1])
-    out = target / "release/build/p11scope-fixture/out/p11scope-ebpf"
+    out = target / "release/build/p11scope/fixture/out/p11scope-ebpf"
     out.parent.mkdir(parents=True)
     out.write_bytes(b"controlled BPF build bytes\n")
     shutil.copyfile("/bin/true", target / "release/p11scope")

@@ -32,7 +32,7 @@ fn receipt_receipt_lane14_release_work_is_private_and_single_owner() {
         "P11SCOPE_RECEIPT_WORK=\"$CANARY_WORK\" sh scripts/verify-canaries.sh",
         "P11SCOPE_RECEIPT_WORK=\"$ATTACH_WORK\" sh scripts/verify-attach-e2e.sh",
         "P11SCOPE_RECEIPT_WORK=\"$DISCOVER_BASE\" \\\n    sh scripts/verify-discover-containers.sh",
-        "\"$CANARY_WORK\"/feature-build/release/build/p11scope-*/out/p11scope-ebpf",
+        "\"$CANARY_WORK\"/feature-build/release/build/p11scope/*/out/p11scope-ebpf",
     ] {
         assert!(
             release.contains(invocation),

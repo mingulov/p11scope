@@ -242,7 +242,7 @@ fn lane13_generated_bpf_requires_real_elf_and_rejects_text() {
     let directory = tempfile::tempdir().expect("temporary generated-BPF directory");
     let bpf = directory
         .path()
-        .join("product/release/build/p11scope-1/out/p11scope-ebpf");
+        .join("product/release/build/p11scope/1/out/p11scope-ebpf");
     fs::create_dir_all(bpf.parent().unwrap()).expect("create generated-BPF directory");
     fs::write(&bpf, p11scope::EBPF_OBJECT).expect("write real embedded eBPF object");
     let source = directory.path().join("ebpf-source");
@@ -257,7 +257,7 @@ set -eu
 WORK={root}
 PRODUCT=$WORK/product
 FACTS=$WORK/facts.log
-BPF=$PRODUCT/release/build/p11scope-1/out/p11scope-ebpf
+BPF=$PRODUCT/release/build/p11scope/1/out/p11scope-ebpf
 SOURCE={source}
 failure=0
 lane13_fact() {{ printf '%s\n' "$1" >> "$FACTS"; }}
@@ -320,7 +320,7 @@ fn lane13_generated_bpf_rejects_path_swap_at_final_identity() {
     let directory = tempfile::tempdir().expect("temporary generated-BPF ABA directory");
     let bpf = directory
         .path()
-        .join("product/release/build/p11scope-1/out/p11scope-ebpf");
+        .join("product/release/build/p11scope/1/out/p11scope-ebpf");
     fs::create_dir_all(bpf.parent().unwrap()).expect("create generated-BPF ABA directory");
     fs::write(&bpf, p11scope::EBPF_OBJECT).expect("write original embedded eBPF object");
     let replacement = directory.path().join("replacement-ebpf");

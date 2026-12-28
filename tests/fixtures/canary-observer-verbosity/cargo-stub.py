@@ -33,7 +33,7 @@ release.mkdir(parents=True, exist_ok=True)
 if target.name == "default-build":
     shutil.copy2(elf, release / "p11scope")
     shutil.copy2(discover, release / "p11scope-discover")
-    channel = release / "build/p11scope-fixture/out"
+    channel = release / "build/p11scope/fixture/out"
     channel.mkdir(parents=True, exist_ok=True)
     (channel / "p11scope-ebpf").write_bytes(b"")
     journal = channel / "journal-v1"
@@ -41,7 +41,7 @@ if target.name == "default-build":
     (journal / "p11scope-ebpf-journal-v1").write_bytes(b"")
 elif target.name == "feature-build":
     shutil.copy2(elf, release / "p11scope")
-    channel = release / "build/p11scope-fixture/out"
+    channel = release / "build/p11scope/fixture/out"
     channel.mkdir(parents=True, exist_ok=True)
     (channel / "p11scope-ebpf").write_bytes(b"")
 else:

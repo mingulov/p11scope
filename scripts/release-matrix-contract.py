@@ -768,8 +768,8 @@ def _validate_canary_inputs(facts, bundle, candidate, input_uid, source):
         "dump-task-storage": (work / "task-storage-reader/dump-task-storage", "reader"),
         "dump-task-storage.bpf.o": (work / "task-storage-reader/dump-task-storage.bpf.o", "reader")}
     obj = Path(artifacts["default-ebpf"]["source"])
-    require(obj.parent.name == "out" and obj.parent.parent.name.startswith("p11scope-")
-            and obj.parent.parent.parent == work / "default-build/release/build" and obj.name == "p11scope-ebpf",
+    require(obj.parent.name == "out"
+            and obj.parent.parent.parent == work / "default-build/release/build/p11scope" and obj.name == "p11scope-ebpf",
             "canary BPF is not from the observer build")
     origins["default-ebpf"] = (obj, "observer")
     validate_canary_payloads(bundle, bits, embedded=True, input_uid=input_uid)
@@ -808,7 +808,7 @@ def export_canary_inputs(destination, work, mode, bits, build_mode, revision, tr
             and subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip() == tree,
             "source changed during canary input build")
     builds = [decode(line) for line in (work / "canary-build.commands.jsonl").read_text().splitlines()]
-    obj, = (work / "default-build/release/build").glob("p11scope-*/out/p11scope-ebpf")
+    obj, = (work / "default-build/release/build").glob("p11scope/*/out/p11scope-ebpf")
     origins = {"p11scope": (work / "default-build/release/p11scope", "observer"),
         "p11scope-discover": (work / ("helper-build/i686-unknown-linux-gnu/release/p11scope-discover" if bits == 32 else "default-build/release/p11scope-discover"), "helper" if bits == 32 else "observer"),
         "default-ebpf": (obj, "observer"), "canary_workload": (work / "canary_workload", "workload"),

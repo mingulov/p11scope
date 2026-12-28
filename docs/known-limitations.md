@@ -308,6 +308,11 @@ of calls that are missing. No call is given to a wrong program. On a very busy
 machine the gap "calls not attributed to a process" can name a few calls that are
 in a row or in the other gap already.
 
+In a rare form all calls of such a program are missing from its row. The report
+can then have them at the library, in `modules[].unbound_use`, with the program,
+its process number and the number of calls, and a gap that says "used by an
+unidentified caller image". Seen in 1 of about 110 test runs.
+
 It comes when a program calls right after it has loaded the provider, and more
 often on a busy machine. In small virtual machines with kernel 7.4, 10 of 13
 calls of one program were missing in 3 of 28 runs, and in 9 of 14 runs when all

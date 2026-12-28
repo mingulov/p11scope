@@ -370,3 +370,72 @@ operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0
         }
         assert_eq!(ending, 9, "open, close, close all, finalize, logins, cancel, state");
     }
+
+    /// `C_SignInit` that began at `began` and returned long afterwards.
+    fn slow_sign_init(began: u64) -> SemanticCall {
+        SemanticCall {
+            duration_ns: 900 - began,
+            ..init("C_SignInit", 7, RSA_PSS, 900)
+        }
+    }
+
+    #[test]
+    fn a_call_from_before_the_end_of_the_library_starts_nothing_after_it() {
+        for (began, live) in [(150, false), (250, true)] {
+            let mut edge = EdgeSemantics::default();
+            edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 50));
+            edge.observe(&call("C_Finalize", SESSION_NONE, CkRv::OK.0, 200));
+            edge.observe(&slow_sign_init(began));
+            assert_eq!(edge.has_live_operations(), live, "began at {began}");
+        }
+    }
+
+    /// The library was ended and started by two threads, and the return of the
+    /// end comes last. Then all that began before that start is over, and the
+    /// next end is one of the new run.
+    #[test]
+    fn a_late_end_of_the_library_separates_the_runs_once() {
+        let finalize = |began, ts| SemanticCall {
+            duration_ns: ts - began,
+            ..call("C_Finalize", SESSION_NONE, CkRv::OK.0, ts)
+        };
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 50));
+        edge.observe(&SemanticCall {
+            duration_ns: 50,
+            ..call("C_Initialize", SESSION_NONE, CkRv::OK.0, 300)
+        });
+        edge.observe(&call("C_OpenSession", 7, CkRv::OK.0, 350));
+        edge.observe(&finalize(200, 400));
+        assert_eq!(edge.open.len(), 1, "the session of the new run stays");
+        edge.observe(&SemanticCall {
+            session: 8,
+            ..slow_sign_init(240)
+        });
+        assert!(!edge.has_live_operations(), "a call of the run before");
+        edge.observe(&finalize(290, 950));
+        assert_eq!(edge.open.len(), 0, "only one end was late");
+    }
+
+    #[test]
+    fn after_a_loss_no_end_of_the_library_is_taken_for_a_late_one() {
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 50));
+        edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 300));
+        edge.invalidate();
+        edge.observe(&call("C_OpenSession", 7, CkRv::OK.0, 350));
+        edge.observe(&SemanticCall {
+            duration_ns: 200,
+            ..call("C_Finalize", SESSION_NONE, CkRv::OK.0, 400)
+        });
+        assert_eq!(edge.open.len(), 0);
+    }
+
+    #[test]
+    fn a_session_over_the_limit_is_counted_as_dropped() {
+        let mut edge = EdgeSemantics::default();
+        for session in 1..=MAX_EDGE_SESSIONS as u64 + 1 {
+            edge.observe(&call("C_OpenSession", session, CkRv::OK.0, 100 + session));
+        }
+        assert_eq!((edge.open.len(), edge.dropped), (MAX_EDGE_SESSIONS, 1));
+    }

@@ -12,6 +12,9 @@ use crate::inventory_present::reload_disclosure_privileged_tests::manifest_for;
 const BURSTS: u32 = 3;
 const BURST_MS: u32 = 2_500;
 
+/// Both sides stamp a call in the same probe hit, some microseconds apart.
+const STAMPS_APART_NS: u64 = 200_000;
+
 /// What one recording with skipped hooks gave.
 struct Recording {
     /// All the observer said: a failed cell is judged from its log.
@@ -35,6 +38,22 @@ fn record_skips(judge: impl Fn(&Recording)) -> (Recording, u64) {
     disturb::needs_a_kernel_that_interrupts_itself();
     disturb::until_forced(|| {
         let recording = record_once();
+        if let Some((counted, first_ns)) =
+            pkcs11::counted_for_no_process(&recording.report, recording.inode)
+        {
+            // On a slow machine the signer ends before the first pass over
+            // all programs: its calls are counted, but no process has them.
+            let made = (recording.made.iter())
+                .filter(|at| **at + STAMPS_APART_NS > first_ns)
+                .count();
+            assert_eq!(
+                counted, made as u64,
+                "calls are lost since the first counted one"
+            );
+            return Err(disturb::NotForced(
+                "the signer ended before the capture looked at it, all its calls are counted",
+            ));
+        }
         judge(&recording);
         match recording.skipped_by {
             Some(at) => Ok((recording, at)),
@@ -164,8 +183,6 @@ fn every_call_is_counted_or_named(
     let early = (made.len() as u64)
         .checked_sub(told)
         .expect("no more calls told than made") as usize;
-    // Both sides stamp a call in the same probe hit, some microseconds apart.
-    const STAMPS_APART_NS: u64 = 200_000;
     if let Some(last_early) = early.checked_sub(1).map(|last| made[last]) {
         assert!(
             last_early < counting.since_ns + STAMPS_APART_NS,

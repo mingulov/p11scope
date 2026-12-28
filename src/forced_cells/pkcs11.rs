@@ -382,6 +382,44 @@ fn rows_of(report: &serde_json::Value, module: &serde_json::Value) -> Rows {
     }
 }
 
+/// The count and the first call of a library whose calls the report gives to
+/// no process at all: its program ended before a pass could look at it.
+pub(super) fn counted_for_no_process(report: &serde_json::Value, inode: u64) -> Option<(u64, u64)> {
+    let rows = rows(report, inode);
+    if rows.unnamed == 0 || rows.all() != rows.unnamed {
+        return None;
+    }
+    let first_ns = list(&module(report, inode)["unbound_use"], "executables")
+        .iter()
+        .map(|program| number(&program["first_call_ns"], "first_call_ns"))
+        .min()
+        .expect("the calls name their program file");
+    Some((rows.unnamed, first_ns))
+}
+
+#[test]
+fn calls_of_no_process_are_told_apart_from_a_programs_row() {
+    let report = |row: u64, unbound: serde_json::Value| {
+        serde_json::json!({
+            "callers": [{"id": "c0", "pid": 7}],
+            "modules": [{"id": "m0", "identity": {"inode": 9}, "departed_use": null,
+                         "unbound_use": unbound}],
+            "edges": [{"caller": "c0", "module": "m0", "entries": {"count": row}}],
+        })
+    };
+    let unbound = serde_json::json!({
+        "entries": 5, "executables": [{"first_call_ns": 30}, {"first_call_ns": 20}],
+    });
+    let null = serde_json::Value::Null;
+    assert_eq!(
+        counted_for_no_process(&report(0, unbound.clone()), 9),
+        Some((5, 20))
+    );
+    assert_eq!(counted_for_no_process(&report(1, unbound), 9), None);
+    assert_eq!(counted_for_no_process(&report(6, null.clone()), 9), None);
+    assert_eq!(counted_for_no_process(&report(0, null), 9), None);
+}
+
 /// What the report says of the calls before its count of one library file.
 #[derive(Debug)]
 pub(super) struct Counting {

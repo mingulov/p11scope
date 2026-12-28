@@ -17,8 +17,8 @@ mod preserved;
 #[cfg(test)]
 pub(crate) use preserved::test_transport_with_reopen;
 use preserved::{
-    BorrowedDiagnostic, BorrowedDiagnosticWriter, borrowed_diagnostic_transport, is_fd_exhaustion,
-    stdout_transport_with_reopen, write_borrowed_diagnostic,
+    borrowed_diagnostic_transport, is_fd_exhaustion, stdout_transport_with_reopen,
+    write_borrowed_diagnostic,
 };
 pub(crate) use preserved::{
     preserve_stdio_private_descriptions, preserved_stdio_file, stdout_transport_on_fd,
@@ -420,14 +420,7 @@ fn bounded_writer_with_reopen(
         // path: a suitable existing transport writes immediately,
         // unsuitable types shed to the sink as before.
         Err(error) if is_fd_exhaustion(&error) => match borrowed_diagnostic_transport(fd) {
-            Some(BorrowedDiagnostic::File(raw)) => Box::new(BorrowedDiagnosticWriter {
-                fd: raw,
-                socket: false,
-            }),
-            Some(BorrowedDiagnostic::Socket(raw)) => Box::new(BorrowedDiagnosticWriter {
-                fd: raw,
-                socket: true,
-            }),
+            Some(borrowed) => Box::new(borrowed),
             None => Box::new(std::io::sink()),
         },
         Err(_) => Box::new(std::io::sink()),
@@ -554,30 +547,7 @@ impl<W: Write + AsRawFd> SinkWriter<W> {
     fn write_diagnostic_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         debug_assert!(self.buf.is_empty(), "diagnostics bypass the tick buffer");
         let mut remaining = bytes;
-        while !remaining.is_empty() {
-            match self.inner.write(remaining) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WriteZero,
-                        "sink wrote zero bytes with a non-empty buffer",
-                    ));
-                }
-                Ok(wrote) => {
-                    remaining = &remaining[wrote..];
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    // No room right now (or a stray signal): shed the
-                    // tail with counters rather than waiting for room.
-                    break;
-                }
-                Err(error) => return Err(error),
-            }
-        }
+        write_now(&mut self.inner, &mut remaining)?;
         if !remaining.is_empty() {
             self.drops.timeouts = self.drops.timeouts.saturating_add(1);
             self.drops.dropped_bytes = self
@@ -596,30 +566,12 @@ impl<W: Write + AsRawFd> SinkWriter<W> {
     /// returns without consulting the tick budget. Only transport
     /// errors propagate, as in the bounded path.
     fn abort_wait(&mut self) -> io::Result<()> {
-        while !self.buf.is_empty() {
-            match self.inner.write(&self.buf) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WriteZero,
-                        "sink wrote zero bytes with a non-empty buffer",
-                    ));
-                }
-                Ok(wrote) => {
-                    self.buf.drain(..wrote);
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    // No room right now (or a stray signal): shed the
-                    // rest with counters rather than waiting for room.
-                    break;
-                }
-                Err(error) => return Err(error),
-            }
-        }
+        let mut remaining = self.buf.as_slice();
+        let wrote = write_now(&mut self.inner, &mut remaining);
+        // What went out before an error is gone too: never send it twice.
+        let sent = self.buf.len() - remaining.len();
+        self.buf.drain(..sent);
+        wrote?;
         if !self.buf.is_empty() {
             self.drops.cancelled_sheds = self.drops.cancelled_sheds.saturating_add(1);
             self.drop_pending();
@@ -704,6 +656,33 @@ impl<W: Write + AsRawFd> SinkWriter<W> {
         self.tick_budget = self.tick_budget.saturating_sub(stalled);
         self.inner.flush()
     }
+}
+
+/// Writes what the transport takes now, advancing `remaining` past it,
+/// and stops at the first "no room" or stray signal. The caller counts
+/// what is left; nothing here waits.
+fn write_now(writer: &mut impl Write, remaining: &mut &[u8]) -> io::Result<()> {
+    while !remaining.is_empty() {
+        match writer.write(remaining) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "sink wrote zero bytes with a non-empty buffer",
+                ));
+            }
+            Ok(wrote) => *remaining = &remaining[wrote..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 impl<W: Write + AsRawFd> Write for SinkWriter<W> {

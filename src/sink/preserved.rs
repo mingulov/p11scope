@@ -299,59 +299,8 @@ pub(super) fn write_borrowed_diagnostic(
 ) -> io::Result<SinkDrops> {
     let mut drops = SinkDrops::default();
     let mut remaining = bytes;
-    while !remaining.is_empty() {
-        let wrote = match transport {
-            BorrowedDiagnostic::File(raw) => {
-                // SAFETY: `write` reads `remaining` only; the borrowed fd
-                // is open for the whole diagnostic call.
-                let wrote = unsafe { libc::write(raw, remaining.as_ptr().cast(), remaining.len()) };
-                if wrote < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(wrote as usize)
-                }
-            }
-            BorrowedDiagnostic::Socket(raw) => {
-                // SAFETY: `send` reads `remaining` only; the borrowed fd
-                // is open for the whole diagnostic call.
-                let sent = unsafe {
-                    libc::send(
-                        raw,
-                        remaining.as_ptr().cast(),
-                        remaining.len(),
-                        libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
-                    )
-                };
-                if sent < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(sent as usize)
-                }
-            }
-        };
-        match wrote {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "sink wrote zero bytes with a non-empty buffer",
-                ));
-            }
-            Ok(wrote) => {
-                remaining = &remaining[wrote..];
-            }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) =>
-            {
-                // No room right now (or a stray signal): shed the tail
-                // with counters rather than waiting for room.
-                break;
-            }
-            Err(error) => return Err(error),
-        }
-    }
+    let mut writer = transport;
+    super::write_now(&mut writer, &mut remaining)?;
     if !remaining.is_empty() {
         drops.timeouts = drops.timeouts.saturating_add(1);
         drops.dropped_bytes = drops.dropped_bytes.saturating_add(remaining.len() as u64);
@@ -359,45 +308,33 @@ pub(super) fn write_borrowed_diagnostic(
     Ok(drops)
 }
 
-/// A [`bounded_writer_on_fd`] fallback that writes through a borrowed
-/// channel without owning a descriptor. Single immediate attempts, like
-/// the owned transport: a full pipe fails fast for the caller to drop.
-/// Never closes the borrowed fd.
-pub(super) struct BorrowedDiagnosticWriter {
-    pub(super) fd: RawFd,
-    pub(super) socket: bool,
-}
-
-impl Write for BorrowedDiagnosticWriter {
+/// One immediate attempt per call, like the owned transport: a full pipe
+/// fails fast for the caller to drop. Also the [`bounded_writer_on_fd`]
+/// fallback that owns no descriptor. Never closes the borrowed fd.
+impl Write for BorrowedDiagnostic {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.is_empty() {
             return Ok(0);
         }
-        if self.socket {
+        let wrote = match *self {
+            // SAFETY: `write` reads `bytes` only; the borrowed fd is open
+            // while the borrowed channel is in use.
+            Self::File(raw) => unsafe { libc::write(raw, bytes.as_ptr().cast(), bytes.len()) },
             // SAFETY: `send` reads `bytes` only; the borrowed fd is open
-            // while this short-lived writer is alive.
-            let sent = unsafe {
+            // while the borrowed channel is in use.
+            Self::Socket(raw) => unsafe {
                 libc::send(
-                    self.fd,
+                    raw,
                     bytes.as_ptr().cast(),
                     bytes.len(),
                     libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
                 )
-            };
-            if sent < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(sent as usize)
-            }
+            },
+        };
+        if wrote < 0 {
+            Err(io::Error::last_os_error())
         } else {
-            // SAFETY: `write` reads `bytes` only; the borrowed fd is open
-            // while this short-lived writer is alive.
-            let wrote = unsafe { libc::write(self.fd, bytes.as_ptr().cast(), bytes.len()) };
-            if wrote < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(wrote as usize)
-            }
+            Ok(wrote as usize)
         }
     }
 

@@ -7,29 +7,9 @@
 fn learned_staging_invalidates_a_stable_plan() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let _drain_alive = &tx;
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, _, _drain_alive) = queue_learned(&library);
     engine.publish.plan_rebuild_stable = true;
     assert!(engine.discovery_shallow_idle());
-    engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     assert!(
@@ -564,23 +544,13 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
     let library = fixture._dir.path().join("seed-provider.so");
     let file = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
+    let _drain_alive = hand_candidate(
+        &mut engine,
         crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
             run_learned: true,
-            proving_retained: false,
-            loader_pid: None,
+            ..learned_candidate(file, stamp, &library)
         },
-    ))
-    .unwrap();
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    );
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -814,27 +784,7 @@ fn loader_reserve_refuses_member_arms_but_arms_the_child() {
 fn learned_staging_applies_without_a_discovery_batch() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let _drain_alive = &tx;
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
+    let (mut engine, _, _drain_alive) = queue_learned(&library);
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 1);
     assert!(

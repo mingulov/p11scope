@@ -279,8 +279,8 @@ fn terminal_flush_duplicate_note_folds_onto_planned_row() {
     engine.publish.discovery.modules = evidence.modules;
     let file = std::fs::File::open(&so).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
+    let _drain_alive = hand_candidate(
+        &mut engine,
         crate::fanotify::LearnedCandidate {
             file,
             stamp,
@@ -292,10 +292,7 @@ fn terminal_flush_duplicate_note_folds_onto_planned_row() {
             proving_retained: false,
             loader_pid: None,
         },
-    ))
-    .unwrap();
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    );
     engine.shutdown_file_learning();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -415,28 +412,9 @@ fn discovery_evidence_folds_a_note_through_a_refiled_alias() {
 fn learned_cap_names_the_excess_once() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
     // The drain stays alive for the whole service: dropping `tx` here
     // would model unexpected drain death (tested separately below).
-    let _drain_alive = &tx;
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, _, _drain_alive) = queue_learned(&library);
     for ordinal in 0..crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
         engine.learn.learned_notes.insert(
             ObjectKey {
@@ -450,7 +428,6 @@ fn learned_cap_names_the_excess_once() {
             },
         );
     }
-    engine.set_learned_rx_for_test(rx);
     engine.service_learned_files();
     assert_eq!(engine.learned_staged_files_for_test(), 0);
     assert_eq!(engine.learned_cap_skipped_for_test(), 1);
@@ -502,17 +479,7 @@ fn learned_service_bounds_pins_per_tick() {
         let file = std::fs::File::open(so).unwrap();
         let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
-            crate::fanotify::LearnedCandidate {
-                file,
-                stamp,
-                display_path: so.to_string_lossy().into_owned(),
-                kernel: None,
-                loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-                loader_unknown_reason: None,
-                run_learned: false,
-                proving_retained: false,
-                loader_pid: None,
-            },
+            learned_candidate(file, stamp, so),
         ))
         .unwrap();
     }
@@ -566,17 +533,7 @@ fn learned_capture_end_flushes_pending_candidates() {
         let file = std::fs::File::open(so).unwrap();
         let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
-            crate::fanotify::LearnedCandidate {
-                file,
-                stamp,
-                display_path: so.to_string_lossy().into_owned(),
-                kernel: None,
-                loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-                loader_unknown_reason: None,
-                run_learned: false,
-                proving_retained: false,
-                loader_pid: None,
-            },
+            learned_candidate(file, stamp, so),
         ))
         .unwrap();
     }
@@ -622,27 +579,7 @@ fn learned_shutdown_stages_unserviced_channel() {
             .unwrap()
             .success()
     );
-    let file = std::fs::File::open(&so).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: so.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, _, _drain_alive) = queue_learned(&so);
     engine.shutdown_file_learning();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -682,17 +619,7 @@ fn learned_clean_shutdown_after_drain_join_files_no_loss() {
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: so.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
+        learned_candidate(file, stamp, &so),
     ))
     .unwrap();
     // The joined drain: its sole sender is gone before the flush.
@@ -740,17 +667,7 @@ fn learned_terminal_record_publishes_unserviced_file() {
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: so.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
+        learned_candidate(file, stamp, &so),
     ))
     .unwrap();
     drop(tx);
@@ -812,17 +729,7 @@ fn learned_pin_refusal_after_proof_settles_without_staging() {
     })
     .unwrap();
     tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: bogus.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
+        learned_candidate(file, stamp, &bogus),
     ))
     .unwrap();
     let _drain_alive = &tx;

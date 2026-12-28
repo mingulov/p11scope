@@ -171,17 +171,7 @@ int main(int argc, char **argv) {
     // Tick 3: learned staging + drain.
     let file = std::fs::File::open(&trusted[3]).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: trusted[3].to_string_lossy().into_owned(),
-        kernel: None,
-        loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-        loader_unknown_reason: None,
-        run_learned: false,
-        proving_retained: false,
-        loader_pid: None,
-    });
+    engine.stage_learned_candidate(learned_candidate(file, stamp, &trusted[3]));
     engine.service_learned_files();
     assert!(
         engine.handles.handle_table.len() <= CAP,

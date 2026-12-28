@@ -6,22 +6,13 @@
 fn learn_through_the_drain(engine: &mut Engine, library: &Path) {
     let file = std::fs::File::open(library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
+    let _drain_alive = hand_candidate(
+        engine,
         crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
             loader_exe: None,
-            loader_unknown_reason: None,
-            loader_pid: None,
-            run_learned: false,
-            proving_retained: false,
+            ..learned_candidate(file, stamp, library)
         },
-    ))
-    .unwrap();
-    engine.set_learned_rx_for_test(rx);
+    );
     engine.service_learned_files();
 }
 

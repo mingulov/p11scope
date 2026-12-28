@@ -12,17 +12,7 @@ fn a_used_up_allowance_does_not_refuse_a_learned_file_for_good() {
     engine.budget = CaptureWorkBudget::with_work_ceiling(1);
     let file = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-        kernel: None,
-        file,
-        stamp,
-        display_path: library.to_string_lossy().into_owned(),
-        loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-        loader_unknown_reason: None,
-        run_learned: false,
-        proving_retained: false,
-        loader_pid: None,
-    });
+    engine.stage_learned_candidate(learned_candidate(file, stamp, &library));
     assert_eq!(engine.learned_staged_files_for_test(), 0);
     assert!(
         !engine

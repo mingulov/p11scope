@@ -10,25 +10,7 @@
 fn learned_pin_retry_recovers_on_its_pass_budget() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, _, _drain_alive) = queue_learned(&library);
     // The production lifecycle: the default DetailedLegacy allowance,
     // the same object the retry below reuses.
     assert_eq!(
@@ -37,8 +19,6 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
     );
     let limits = engine.budget.limits();
     let work_ceiling = engine.budget.work_ceiling();
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
@@ -101,27 +81,7 @@ fn learned_pin_retry_recovers_on_its_pass_budget() {
 fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
@@ -190,27 +150,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
 fn learned_pin_retry_stages_from_large_mount_table() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(2, 1_048_589);
     crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
@@ -264,27 +204,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
 fn learned_pin_refuses_overlimit_mount_table() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     crate::discovery::identity::prearm_pin_test::inject_mountinfo_append_for_reads(1, 67_108_865);
     engine.service_learned_files();
     assert!(
@@ -344,27 +264,7 @@ const OVERLAY_MAPS_PROBE_PADDING_BYTES: usize = 140 * 1024 * 1024;
 fn learned_pin_initial_completes_padded_overlay_maps_proof() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     crate::discovery::identity::prearm_pin_test::inject_overlay_maps_padding_for_pins(
         1,
         OVERLAY_MAPS_PROBE_PADDING_BYTES,
@@ -420,27 +320,7 @@ fn learned_pin_initial_completes_padded_overlay_maps_proof() {
 fn learned_pin_retry_completes_padded_overlay_maps_proof() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     crate::discovery::identity::prearm_pin_test::inject_overlay_maps_padding_for_pins(
         1,
         OVERLAY_MAPS_PROBE_PADDING_BYTES,
@@ -525,27 +405,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
 fn learned_pin_failure_files_after_bounded_retries() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     for _ in 0..10 {
         crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
         engine.service_learned_files();
@@ -630,26 +490,7 @@ fn learned_pin_lines_engine() -> (
 ) {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            loader_pid: None,
-            run_learned: false,
-            proving_retained: false,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
+    let (engine, stamp, tx) = queue_learned(&library);
     (fixture, engine, stamp, tx)
 }
 

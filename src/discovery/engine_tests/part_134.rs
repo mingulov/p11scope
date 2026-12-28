@@ -783,15 +783,8 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
     let file = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: library.to_string_lossy().into_owned(),
-        kernel: None,
         loader_exe: None,
-        loader_unknown_reason: None,
-        loader_pid: None,
-        run_learned: false,
-        proving_retained: false,
+        ..learned_candidate(file, stamp, &library)
     });
     // Sanity (passes with and without the fix): the key is rejected and
     // its pin scrubbed, so no slot can ever build for it.

@@ -6,27 +6,7 @@
 fn learned_pin_failure_files_immediately_at_flush() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.flush_learned_files_at_capture_end();
     assert!(
@@ -59,31 +39,11 @@ fn learned_pin_failure_files_immediately_at_flush() {
 fn learned_pin_waits_when_the_capture_allowance_is_used_up() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     // Spend the whole capture I/O allowance the way production scans do
     // (charged reads), so the mandatory observer mountinfo read refuses
     // with the attempted-I/O ceiling.
     engine.budget.record_io(512 * 1024 * 1024);
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
     engine.service_learned_files();
     assert!(
         !engine.learn.learned_settled.contains_key(&stamp.numbers().into()),
@@ -106,25 +66,7 @@ fn learned_pin_waits_when_the_capture_allowance_is_used_up() {
 fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     // Fill the retry map with foreign identities up to its cap; the new
     // candidate's identity is not among them.
     for index in 0u64..128 {
@@ -133,8 +75,6 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
         engine.learn.learned_pin_retries.insert(foreign.into(), 1);
     }
     assert_eq!(engine.learn.learned_pin_retries.len(), 128);
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
     crate::discovery::identity::prearm_pin_test::inject_file_change_at_every_reading();
     engine.service_learned_files();
     assert!(
@@ -177,28 +117,8 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
 fn learned_run_learned_scan_covered_file_still_stages() {
     let (fixture, _view, _module, pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: true,
-            proving_retained: false,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, _, _drain_alive) = queue_learned_as(&library, |candidate| candidate.run_learned = true);
     engine.publish.pinned.absorb(pins);
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -235,28 +155,8 @@ fn learned_run_learned_scan_covered_file_still_stages() {
 fn learned_run_learned_retained_covered_file_stages_silently() {
     let (fixture, _view, _module, pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
-    let file = std::fs::File::open(&library).unwrap();
-    let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
-        crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: true,
-            proving_retained: true,
-            loader_pid: None,
-        },
-    ))
-    .unwrap();
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
+    let (mut engine, _, _drain_alive) = queue_learned_as(&library, |candidate| { candidate.run_learned = true; candidate.proving_retained = true; });
     engine.publish.pinned.absorb(pins);
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -335,23 +235,13 @@ fn learned_run_learned_prearmed_file_dedupes_by_identity_not_spelling() {
     // Run-learned proof of the same file under the symlink spelling.
     let file = std::fs::File::open(&real).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    tx.send(crate::fanotify::LearnMsg::Candidate(
+    let _drain_alive = hand_candidate(
+        &mut engine,
         crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: link.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
             run_learned: true,
-            proving_retained: false,
-            loader_pid: None,
+            ..learned_candidate(file, stamp, &link)
         },
-    ))
-    .unwrap();
-    engine.set_learned_rx_for_test(rx);
-    let _drain_alive = &tx;
+    );
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),

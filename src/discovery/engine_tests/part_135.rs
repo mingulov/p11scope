@@ -48,15 +48,8 @@ fn learned_staging_refusals_record_the_hold_refusal() {
     let file = std::fs::File::open(&bogus).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.refuse_learned_candidate(crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: bogus.to_string_lossy().into_owned(),
-        kernel: None,
         loader_exe: None,
-        loader_unknown_reason: None,
-        loader_pid: None,
-        run_learned: false,
-        proving_retained: false,
+        ..learned_candidate(file, stamp, &bogus)
     });
     assert!(
         engine.hold_refused_for_test(stamp),
@@ -81,15 +74,8 @@ fn learned_staging_refusals_record_the_hold_refusal() {
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: bogus.to_string_lossy().into_owned(),
-            kernel: None,
             loader_exe: None,
-            loader_unknown_reason: None,
-            loader_pid: None,
-            run_learned: false,
-            proving_retained: false,
+            ..learned_candidate(file, stamp, &bogus)
         },
     ))
     .unwrap();
@@ -418,15 +404,9 @@ fn member_stop_superseded_attached_provider_with_queued_retry_never_refuses() {
     engine
         .learn.pending_learned
         .push(crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
             loader_exe: None,
             loader_unknown_reason: Some("test"),
-            loader_pid: None,
-            run_learned: false,
-            proving_retained: false,
+            ..learned_candidate(file, stamp, &library)
         });
     engine.service_member_stops(&mut io, &mut session, Some(20));
     let stats = engine.member_stop_stats_for_test();
@@ -759,15 +739,8 @@ fn member_stop_committed_supersede_refuses_the_hold() {
     let file = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: library.to_string_lossy().into_owned(),
-        kernel: None,
         loader_exe: None,
-        loader_unknown_reason: None,
-        loader_pid: None,
-        run_learned: false,
-        proving_retained: false,
+        ..learned_candidate(file, stamp, &library)
     });
     // Scan-covered staging stages silently (no count, no row): the pins
     // still join the committed set, and the staged key is recorded.

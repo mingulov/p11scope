@@ -18,15 +18,8 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     let (tx, rx) = std::sync::mpsc::sync_channel(8);
     tx.send(crate::fanotify::LearnMsg::Candidate(
         crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
             loader_exe: None,
-            loader_unknown_reason: None,
-            loader_pid: None,
-            run_learned: false,
-            proving_retained: false,
+            ..learned_candidate(file, stamp, &library)
         },
     ))
     .unwrap();
@@ -53,15 +46,8 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     let file = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: library.to_string_lossy().into_owned(),
-        kernel: None,
         loader_exe: None,
-        loader_unknown_reason: None,
-        loader_pid: None,
-        run_learned: false,
-        proving_retained: false,
+        ..learned_candidate(file, stamp, &library)
     });
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(

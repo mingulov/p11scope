@@ -109,15 +109,8 @@ impl LearnedLoad {
         let file = std::fs::File::open(library).unwrap();
         let stamp = crate::fanotify::file_generation(&file).unwrap();
         let candidate = crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
             loader_exe: None,
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
+            ..learned_candidate(file, stamp, library)
         };
         self.file_opened_by(stamp, pid);
         self.learner.send(crate::fanotify::LearnMsg::Candidate(candidate)).unwrap();

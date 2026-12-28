@@ -50,15 +50,8 @@ fn report(engine: &mut Engine, all: &[&HalfLoadable]) {
             .send(crate::fanotify::LearnMsg::Load { stamp, pid })
             .unwrap();
         let candidate = crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: files.provider.to_string_lossy().into_owned(),
-            kernel: None,
             loader_exe: None,
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
+            ..learned_candidate(file, stamp, &files.provider)
         };
         learner
             .send(crate::fanotify::LearnMsg::Candidate(candidate))
@@ -903,15 +896,10 @@ fn a_library_that_a_scan_hooked_is_not_late() {
     let file = std::fs::File::open(&files.provider).unwrap();
     let stamp = crate::fanotify::file_generation(&file).unwrap();
     let candidate = crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: files.provider.to_string_lossy().into_owned(),
-        kernel: None,
         loader_exe: None,
-        loader_unknown_reason: None,
         run_learned: true,
         proving_retained: true,
-        loader_pid: None,
+        ..learned_candidate(file, stamp, &files.provider)
     };
     assert!(engine.learn.queue_candidate(candidate).is_none());
     let mut session = attaching_session();

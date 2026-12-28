@@ -183,17 +183,7 @@ fn handle_table_learned_candidate_pushed_back_on_budget_wait() {
     engine.inputs.scope = Scope::System;
     let dir = tempfile::tempdir().unwrap();
     let live = fill_handle_table_to_cap_for_test(&mut engine, dir.path(), 1);
-    let candidate = crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: library.to_string_lossy().into_owned(),
-        kernel: None,
-        loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-        loader_unknown_reason: None,
-        run_learned: false,
-        proving_retained: false,
-        loader_pid: None,
-    };
+    let candidate = learned_candidate(file, stamp, &library);
     let gaps_before = engine.publish.counters.object_skips.len();
     engine.stage_learned_candidate(candidate);
     assert_eq!(
@@ -310,17 +300,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
     drop(held);
     let stage = |engine: &mut Engine| {
         let file = std::fs::File::open(&library).unwrap();
-        engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        });
+        engine.stage_learned_candidate(learned_candidate(file, stamp, &library));
     };
     stage(&mut engine);
     assert_eq!(
@@ -403,17 +383,7 @@ fn handle_table_learned_retry_under_full_table_proves_nothing() {
     drop(held);
     let stage = |engine: &mut Engine| {
         let file = std::fs::File::open(&library).unwrap();
-        engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-            file,
-            stamp,
-            display_path: library.to_string_lossy().into_owned(),
-            kernel: None,
-            loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-            loader_unknown_reason: None,
-            run_learned: false,
-            proving_retained: false,
-            loader_pid: None,
-        });
+        engine.stage_learned_candidate(learned_candidate(file, stamp, &library));
     };
     let io_before = engine.budget.attempted_io_bytes();
     stage(&mut engine);
@@ -557,17 +527,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
                 loader_pid: None,
             });
     }
-    let candidate = crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: library.to_string_lossy().into_owned(),
-        kernel: None,
-        loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-        loader_unknown_reason: None,
-        run_learned: false,
-        proving_retained: false,
-        loader_pid: None,
-    };
+    let candidate = learned_candidate(file, stamp, &library);
     engine.stage_learned_candidate(candidate);
     assert_eq!(
         engine.learn.pending_learned.len(),
@@ -621,17 +581,7 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
         let file = std::fs::File::open(&path).unwrap();
         let stamp = crate::fanotify::file_generation(&file).unwrap();
         tx.send(crate::fanotify::LearnMsg::Candidate(
-            crate::fanotify::LearnedCandidate {
-                file,
-                stamp,
-                display_path: path.to_string_lossy().into_owned(),
-                kernel: None,
-                loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-                loader_unknown_reason: None,
-                run_learned: false,
-                proving_retained: false,
-                loader_pid: None,
-            },
+            learned_candidate(file, stamp, &path),
         ))
         .unwrap();
     }

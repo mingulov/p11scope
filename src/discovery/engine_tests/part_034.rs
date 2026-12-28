@@ -147,15 +147,8 @@ fn learned_staging_rescans_owned_members_and_views_promptly() {
     let file = std::fs::File::open(&so).expect("open prompt fixture");
     let stamp = crate::fanotify::file_generation(&file).expect("fixture identity");
     engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
-        file,
-        stamp,
-        display_path: so.to_string_lossy().into_owned(),
-        kernel: None,
-        loader_exe: Some("/usr/bin/pkcs11-tool".to_string()),
-        loader_unknown_reason: None,
         run_learned: true,
-        proving_retained: false,
-        loader_pid: None,
+        ..learned_candidate(file, stamp, &so)
     });
     assert_eq!(
         engine.learned_staged_files_for_test(),

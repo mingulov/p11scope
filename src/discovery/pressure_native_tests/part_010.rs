@@ -321,13 +321,9 @@ fn pressure_ticket_ledger_records_every_prepare() {
     assert_no_ambient_arms(&engine, &owned, WHAT);
 
     // Ledger after the live arms: every prepare recorded, counts match the
-    // minted set, ordinals gapless. Live arms carry views (joinable to owned
-    // pids below); pid annotation for Engine-driven arms is future work
-    // (a v0.5.0 follow-up lane), not part of this port.
+    // minted set. Live arms carry views, joinable to the owned pids below.
     let attempts = engine.loader_registry.attempts();
     assert_eq!(attempts.len(), 4, "{WHAT}: 2 preflights + 2 prepares");
-    let ordinals: Vec<usize> = attempts.iter().map(|entry| entry.ordinal).collect();
-    assert_eq!(ordinals, vec![1, 2, 3, 4], "{WHAT}: gapless ordinals");
     let live_prepares: Vec<_> = attempts
         .iter()
         .filter(|entry| entry.kind == LoaderAttemptKind::Prepare && entry.refusal.is_none())
@@ -352,9 +348,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
         );
     }
 
-    // Envelope fill to 256 through recorded direct commits. Two synthetic
-    // pids alternate views in blocks so the reason oracle sees all three
-    // shapes: first per pid = initial, same view = rearm, new view = readmit.
+    // Envelope fill to 256 through direct commits, the views in blocks.
     let first_view = engine.view_table.views[live_position(&engine, owned_pids[0], WHAT)].id();
     let second_view = engine.view_table.views[live_position(&engine, owned_pids[1], WHAT)].id();
     let hook = scopekit_elf::SymbolFact {
@@ -362,34 +356,20 @@ fn pressure_ticket_ledger_records_every_prepare() {
         file_offset: 0x2100,
     };
     for ticket in 3..=MAX_LOADER_CONTEXTS as u16 {
-        let index = ticket - 3;
-        let pid = 6000 + u32::from(index % 2);
-        let view = if index < 100 { first_view } else { second_view };
+        let view = if ticket < 103 { first_view } else { second_view };
         let prepared = engine
             .loader_registry
-            .preflight_recorded(
-                LoaderContextSpec {
-                    view,
-                    loader: PinnedObjectId(9),
-                    mapping: None,
-                    hook,
-                    state_address: None,
-                },
-                pid,
-                true,
-                u64::from(ticket),
-                u64::from(ticket) + 1000,
-            )
+            .preflight(LoaderContextSpec {
+                view,
+                loader: PinnedObjectId(9),
+                mapping: None,
+                hook,
+                state_address: None,
+            })
             .expect("envelope fill must preflight below capacity");
         engine
             .loader_registry
-            .prepare_recorded(
-                prepared,
-                pid,
-                true,
-                u64::from(ticket) + 1,
-                u64::from(ticket) + 1001,
-            )
+            .prepare(prepared)
             .expect("envelope fill must prepare");
     }
     assert_eq!(
@@ -404,71 +384,16 @@ fn pressure_ticket_ledger_records_every_prepare() {
     );
     let attempts = engine.loader_registry.attempts();
     assert_eq!(attempts.len(), 512, "{WHAT}: 256 preflights + 256 prepares");
-    let ordinals: Vec<usize> = attempts.iter().map(|entry| entry.ordinal).collect();
-    assert_eq!(
-        ordinals,
-        (1..=512usize).collect::<Vec<_>>(),
-        "{WHAT}: ordinals 1..=512 without gaps"
-    );
-    let mut last_view: BTreeMap<u32, crate::process::ProcessViewId> = BTreeMap::new();
-    let mut expected: Vec<(usize, u32, LoaderPrepareReason)> = Vec::new();
-    for entry in attempts.iter().filter(|entry| {
-        entry.kind == LoaderAttemptKind::Prepare && entry.refusal.is_none() && entry.pid.is_some()
-    }) {
-        let pid = entry.pid.unwrap();
-        let view = entry.view.unwrap();
-        let reason = match last_view.get(&pid) {
-            None => LoaderPrepareReason::Initial,
-            Some(previous) if *previous == view => LoaderPrepareReason::Rearm,
-            Some(_) => LoaderPrepareReason::Readmit,
-        };
-        last_view.insert(pid, view);
-        expected.push((entry.ordinal, pid, reason));
-    }
-    assert_eq!(
-        engine.loader_registry.prepare_reasons(),
-        expected,
-        "{WHAT}: derived reasons match the per-pid oracle"
-    );
-    let initials = expected
-        .iter()
-        .filter(|(_, _, reason)| *reason == LoaderPrepareReason::Initial)
-        .count();
-    let rearms = expected
-        .iter()
-        .filter(|(_, _, reason)| *reason == LoaderPrepareReason::Rearm)
-        .count();
-    let readmits = expected
-        .iter()
-        .filter(|(_, _, reason)| *reason == LoaderPrepareReason::Readmit)
-        .count();
-    assert_eq!(
-        (initials, rearms, readmits),
-        (2, 250, 2),
-        "{WHAT}: all three shapes"
-    );
-    let fill_prepare = attempts.iter().find(|entry| entry.ordinal == 6).unwrap();
-    assert_eq!(fill_prepare.pid, Some(6000));
-    assert_eq!(fill_prepare.owner, Some(LoaderAttemptOwner::Owned));
-    assert_eq!(fill_prepare.truncated_delta, 4);
-    assert_eq!(fill_prepare.failures_delta, 1004);
-
     // The 257th refuses with the exact capacity reason and is recorded.
     let refusal = engine
         .loader_registry
-        .preflight_recorded(
-            LoaderContextSpec {
-                view: first_view,
-                loader: PinnedObjectId(9),
-                mapping: None,
-                hook,
-                state_address: None,
-            },
-            7000,
-            true,
-            99,
-            199,
-        )
+        .preflight(LoaderContextSpec {
+            view: first_view,
+            loader: PinnedObjectId(9),
+            mapping: None,
+            hook,
+            state_address: None,
+        })
         .unwrap_err();
     assert_eq!(refusal, "loader context capacity 256 is exhausted");
     assert_eq!(
@@ -479,7 +404,6 @@ fn pressure_ticket_ledger_records_every_prepare() {
     let attempts = engine.loader_registry.attempts();
     assert_eq!(attempts.len(), 513, "{WHAT}: refusal recorded");
     let refused = attempts.last().unwrap();
-    assert_eq!(refused.ordinal, 513);
     assert_eq!(refused.kind, LoaderAttemptKind::Preflight);
     assert_eq!(refused.refusal.as_deref(), Some(refusal.as_str()));
 

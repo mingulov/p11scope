@@ -551,6 +551,18 @@ fn every_internal_skip_publishes_a_documented_reason() {
         );
     }
 
+    // Another file under a known number: the row says why, without its path.
+    use p11scope_providers::FileRefusal;
+    for refusal in [
+        FileRefusal::NotProven,
+        FileRefusal::OtherFile,
+        FileRefusal::ThirdFile,
+        FileRefusal::Forged,
+    ] {
+        row(PRIVATE, refusal.text(), refusal.text());
+        row("pid 9", &format!("{PRIVATE}: {}", refusal.text()), refusal.text());
+    }
+
     // Function rows keep the function name and nothing else.
     row("C_Sign", "null pointer", NULL_POINTER_REASON);
     row(

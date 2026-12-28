@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::discovery::identity::test_fixture::{module, real_scan_pin};
-use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
+use crate::discovery::identity::{FileAnswer, ScriptedAnswer, let_kernel_say_for_test};
 use scopekit_identity::file::opened::fake::let_folder_be_an_overlay;
 
 /// The file has new times, which a file gets only some milliseconds later.
@@ -49,6 +49,34 @@ fn a_manifest_speaks_for_a_file_that_was_touched_meanwhile() {
     assert!(view.agrees);
     retarget_to_pins(&mut manifest, &[&modules[0]], &pins, &own);
     assert_eq!(manifest.provenance_objects[0].inode, key.inode);
+}
+
+/// Hooks that saw other bytes in their file stay ended, also when the first
+/// bytes come back: what was hooked in between is not known.
+#[test]
+fn an_owner_that_saw_other_bytes_does_not_take_the_first_ones_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("provider.so");
+    std::fs::copy("/bin/sh", &library).unwrap();
+    let path = library.display().to_string();
+    let first = std::fs::read(&library).unwrap();
+    let pins = pin_as_manifest_object(&path);
+    let id = pins.pinned().next().unwrap().id;
+    let saw_it = pins.retain_inventory_target(id).unwrap();
+    let saw_nothing = pins.retain_inventory_target(id).unwrap();
+
+    let mut other = first.clone();
+    *other.last_mut().unwrap() ^= 1;
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(&library, other).unwrap();
+    let answer = saw_it.file_answer_until(crate::clock::now() + std::time::Duration::from_secs(20));
+    assert_eq!(answer, Ok(FileAnswer::Changed));
+    std::fs::write(&library, first).unwrap();
+
+    let again = pin_as_manifest_object(&path);
+    let id = again.pinned().next().unwrap().id;
+    assert!(saw_nothing.same_object_as(&again, id));
+    assert!(!saw_it.same_object_as(&again, id));
 }
 
 fn hooks_stay(is_in_a_container: bool, mode: LoaderScanMode) {

@@ -351,7 +351,6 @@ fn joint_birth_witness_capture_latches_refuse_finally() {
         !Refusal::CurrentPartition.capture_ended(),
         "contention is never a capture end"
     );
-    assert!(!Refusal::RetainedWitnessMismatch.capture_ended());
 }
 
 /// The absence gate refuses a busy H0 owner (an awaited record or a

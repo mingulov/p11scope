@@ -525,15 +525,6 @@ fn seal_failure_delivery_disposition_falls_back_stale_witness() {
     assert_eq!(
         failure(
             JournalGap::BootstrapMismatch,
-            Some(Refusal::RetainedWitnessMismatch)
-        )
-        .delivery_disposition(),
-        SealFailureDisposition::Fallback,
-        "a stale retained witness keeps the prompt fallback"
-    );
-    assert_eq!(
-        failure(
-            JournalGap::BootstrapMismatch,
             Some(Refusal::CurrentPartition)
         )
         .delivery_disposition(),

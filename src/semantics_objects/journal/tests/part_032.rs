@@ -23,7 +23,6 @@ fn seal_bootstrap_arm_names_cover_every_variant() {
         Take::AppearanceNotAdvanced,
         Take::AppearanceRejected,
         Take::NegativeFenceMismatch,
-        Take::RetainedWitnessMismatch,
         Take::EpochDrift,
         Take::CaptureDrift,
         Take::WitnessStale,
@@ -74,22 +73,19 @@ fn seal_bootstrap_arm_names_cover_every_variant() {
             Take::NegativeFenceMismatch => {
                 assert_eq!((index, name), (15, Some("NegativeFenceMismatch")))
             }
-            Take::RetainedWitnessMismatch => {
-                assert_eq!((index, name), (16, Some("RetainedWitnessMismatch")))
-            }
-            Take::EpochDrift => assert_eq!((index, name), (17, Some("EpochDrift"))),
-            Take::CaptureDrift => assert_eq!((index, name), (18, Some("CaptureDrift"))),
-            Take::WitnessStale => assert_eq!((index, name), (19, Some("WitnessStale"))),
-            Take::TakeDeadline => assert_eq!((index, name), (20, Some("TakeDeadline"))),
+            Take::EpochDrift => assert_eq!((index, name), (16, Some("EpochDrift"))),
+            Take::CaptureDrift => assert_eq!((index, name), (17, Some("CaptureDrift"))),
+            Take::WitnessStale => assert_eq!((index, name), (18, Some("WitnessStale"))),
+            Take::TakeDeadline => assert_eq!((index, name), (19, Some("TakeDeadline"))),
             Take::SessionBorrowed => {
-                assert_eq!((index, name), (21, Some("SessionBorrowed")))
+                assert_eq!((index, name), (20, Some("SessionBorrowed")))
             }
-            Take::Stopped => assert_eq!((index, name), (22, Some("Stopped"))),
+            Take::Stopped => assert_eq!((index, name), (21, Some("Stopped"))),
             Take::AuthorityExhausted => {
-                assert_eq!((index, name), (23, Some("AuthorityExhausted")))
+                assert_eq!((index, name), (22, Some("AuthorityExhausted")))
             }
-            Take::CoverageFailed => assert_eq!((index, name), (24, Some("CoverageFailed"))),
-            Take::HooksMoved => assert_eq!((index, name), (25, Some("HooksMoved"))),
+            Take::CoverageFailed => assert_eq!((index, name), (23, Some("CoverageFailed"))),
+            Take::HooksMoved => assert_eq!((index, name), (24, Some("HooksMoved"))),
         }
     }
     assert!(

@@ -69,7 +69,7 @@ fn failure_rank_orders_stale_witness_with_fallback() {
     }
     let stale = failure_rank(&failure(
         JournalGap::BootstrapMismatch,
-        Some(Refusal::RetainedWitnessMismatch),
+        Some(Refusal::WitnessStale),
     ));
     let unknown = failure_rank(&failure(
         JournalGap::BootstrapMismatch,

@@ -56,7 +56,7 @@ arms! {
     CurrentPartition StreamCut AbsenceHistory MarkerNotReady LatchTripped SpentExhausted
     CustodyLost AttachmentMismatch MarkerPublished RowUnreadable BindingMismatch
     GenerationMismatch AppearanceForeign AppearanceNotAdvanced AppearanceRejected
-    NegativeFenceMismatch RetainedWitnessMismatch EpochDrift CaptureDrift WitnessStale
+    NegativeFenceMismatch EpochDrift CaptureDrift WitnessStale
     TakeDeadline SessionBorrowed Stopped AuthorityExhausted CoverageFailed HooksMoved
 }
 

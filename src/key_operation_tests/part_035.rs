@@ -357,7 +357,7 @@ fn joint_failed_take_falls_back_stale_witness() {
         &bootstrap,
         crate::semantics_objects::ObjectEffects::default(),
     );
-    failure.take_failed = Some(crate::attach::BirthObservationRefusal::RetainedWitnessMismatch);
+    failure.take_failed = Some(crate::attach::BirthObservationRefusal::WitnessStale);
     let mut h3 = ScriptedH3Source::once(H3DispositionEvidence::scripted_clean(u64::MAX));
     let outcome = guarded.registry.deliver_joint_algorithm_failure_for_test(
         joint_id,

@@ -430,20 +430,18 @@ pub(super) fn selection_table_for(
             id: 0,
             version,
             walk: match &snapshot.walk {
-                WalkOutcome::Unreadable { detail } => WalkOutcome::Unreadable {
-                    detail: if detail.starts_with("version header unreadable:") {
-                        format!(
-                            "version header unreadable: metadata unavailable; {} complete function words",
+                // Every word was read, so only the count is news. Any other
+                // detail already names the function that stopped the walk.
+                WalkOutcome::Unreadable { detail }
+                    if detail == "version header unreadable: metadata unavailable" =>
+                {
+                    WalkOutcome::Unreadable {
+                        detail: format!(
+                            "{detail}; {} complete function words",
                             snapshot.values.len()
-                        )
-                    } else {
-                        format!(
-                            "function word {} unreadable after {} complete function words",
-                            snapshot.values.len(),
-                            snapshot.values.len()
-                        )
-                    },
-                },
+                        ),
+                    }
+                }
                 walk => walk.clone(),
             },
             functions,

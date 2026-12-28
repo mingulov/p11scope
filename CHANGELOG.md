@@ -83,6 +83,9 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup --key-operations` shows the keys when the PKCS#11 library
   lies on an overlay file system, as in every ordinary container. Before, the
   calls were counted, but no signature got a key.
+- A helper table that stops at an unreadable function now names that function
+  (`C_GetSlotInfo unreadable after 5 complete function words`, not
+  `function word 5 unreadable ...`).
 - `run` no longer ends when a step of its start fails, for example when the
   discovery records cannot be read or the hook that finds libraries opened
   later cannot be set. The program starts, calls through the hooks that are set

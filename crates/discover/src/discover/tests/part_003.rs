@@ -299,3 +299,74 @@ fn selection_metadata_drift_preserves_real_words_but_changed_word_refuses() {
         "invalid observed words participate in coherence too"
     );
 }
+
+/// A table that ends in unmapped memory keeps the name of the first
+/// function that could not be read, with and without a readable header.
+#[test]
+fn selection_table_detail_names_the_unreadable_function() {
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize };
+    let base = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            page * 2,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    assert_ne!(base, libc::MAP_FAILED);
+    let second = unsafe { base.cast::<u8>().add(page) };
+    // Unmapped, not protected: /proc/self/mem reads through PROT_NONE.
+    assert_eq!(unsafe { libc::munmap(second.cast(), page) }, 0);
+    // The version word and five function words lie in front of the hole.
+    let pointer = base as usize + page - 6 * std::mem::size_of::<usize>();
+    let memory = ProcessMemory::open().unwrap();
+    let entries = read_self_maps().unwrap();
+    let mappings = validated_map_index(&entries).unwrap();
+    let executable = small_owned_elf();
+    let (key, identity) = identity_and_key(&executable, &IdentifyBudget::default()).unwrap();
+    let mut objects = ObjectTable::new(
+        executable,
+        key,
+        identity,
+        BTreeSet::from([key]),
+        Rc::new(IdentifyBudget::default()),
+    );
+    let version = cryptoki_sys::CK_VERSION {
+        major: 2,
+        minor: 40,
+    };
+    let sources: [Result<Surface, &str>; 2] = [
+        Ok(Surface::LegacyFunctionList { version }),
+        Err("header"),
+    ];
+    for source in sources {
+        let header_known = source.is_ok();
+        let snapshot = inventory_snapshot(&memory, pointer, source);
+        assert_eq!(snapshot.values.len(), 5);
+        let (table, _) = selection_table_for(
+            pointer,
+            Version {
+                major: 2,
+                minor: 40,
+            },
+            &snapshot,
+            &mappings,
+            &mut objects,
+        );
+        let WalkOutcome::Unreadable { detail } = table.walk else {
+            panic!("the walk stops at the hole");
+        };
+        let named = "C_GetSlotInfo unreadable after 5 complete function words";
+        if header_known {
+            assert_eq!(detail, named);
+        } else {
+            assert_eq!(
+                detail,
+                format!("version header unreadable: metadata unavailable; functions: {named}")
+            );
+        }
+    }
+    assert_eq!(unsafe { libc::munmap(base, page) }, 0);
+}

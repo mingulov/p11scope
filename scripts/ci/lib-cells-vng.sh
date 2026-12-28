@@ -75,6 +75,8 @@ fi
 command -v vng >/dev/null || { echo "lib-cells-vng.sh: vng not on PATH" >&2; exit 77; }
 command -v python3 >/dev/null || { echo "lib-cells-vng.sh: python3 not on PATH" >&2; exit 77; }
 [ -x "$LIBTEST" ] || { echo "lib-cells-vng.sh: libtest not executable: $LIBTEST" >&2; exit 2; }
+# The skipped-hook cells start the observer itself: the p11scope beside LIBTEST.
+OBSERVER="$(dirname -- "$LIBTEST")/p11scope"
 if [ "${LIB_CELLS_VNG_TEST:-0}" != 1 ]; then
     case "$LIBTEST:$OUT" in /tmp/*|/var/tmp/*|*:/tmp/*|*:/var/tmp/*)
         echo "lib-cells-vng.sh: libtest and OUTDIR must be under /home" >&2; exit 2;;
@@ -136,6 +138,7 @@ for SPEC in "$@"; do
     esac
     WANT_PREEMPT="${APPEND#preempt=}"
     if [ -n "$WANT_PREEMPT" ]; then
+        [ -x "$OBSERVER" ] || { echo "lib-cells-vng.sh: the $SPEC cells need an executable $OBSERVER" >&2; exit 2; }
         CELLS_TO_RUN=("${PREEMPT_CELLS[@]}")
     else
         CELLS_TO_RUN=("${CELLS[@]}")
@@ -173,6 +176,7 @@ chmod u+w /sys/fs/cgroup || exit 2
 ulimit -n 65536
 INNER_EOF
         if [ -n "$WANT_PREEMPT" ]; then
+            printf 'export P11SCOPE_E2E_OBSERVER=%s\n' "$(q "$OBSERVER")"
             printf '%s\n' 'P=/sys/kernel/debug/sched/preempt' \
                 '[ -r "$P" ] || mount -t debugfs none /sys/kernel/debug 2>/dev/null' \
                 'if [ -r "$P" ]; then cat "$P" > "$KOUT/preempt.txt"; else echo preempt-unreadable > "$KOUT/preempt.txt"; fi' \

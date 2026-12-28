@@ -408,7 +408,7 @@ jobs:
         run: |
           (cd "$GITHUB_WORKSPACE/bpf-load-inputs" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
-          chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/lib-tests"
+          chmod +x "$GITHUB_WORKSPACE/bpf-load-inputs/lib-tests" "$GITHUB_WORKSPACE/bpf-load-inputs/p11scope"
           mkdir -p "$GITHUB_WORKSPACE/lib-cells-out/v6.12.111-preempt-full"
           scripts/ci/lib-cells-vng.sh \
             "$GITHUB_WORKSPACE/bpf-load-inputs/lib-tests" \

@@ -127,6 +127,9 @@ class LibCellsVngTests(unittest.TestCase):
         libtest.write_text("#!/bin/sh\nexit 0\n")
         libtest.chmod(0o700)
         self.libtest = libtest
+        self.observer = self.work / "p11scope"
+        self.observer.write_text("#!/bin/sh\nexit 0\n")
+        self.observer.chmod(0o700)
 
     def run_script(self, *args, mode="all-pass", path=None, extra_env=None,
                    cells=None):
@@ -295,6 +298,15 @@ class LibCellsVngTests(unittest.TestCase):
         inner = (guest / "inner.sh").read_text()
         self.assertIn("sched/preempt", inner)
         self.assertIn("preempt.txt", inner)
+        self.assertIn(f"export P11SCOPE_E2E_OBSERVER='{self.observer}'\n", inner)
+
+    def test_preempt_mode_without_an_executable_observer_is_a_harness_error(self):
+        self.observer.chmod(0o600)
+        result, out = self.run_script("v6.12.111+preempt=full",
+                                      cells=EXPECTED_PREEMPT_CELLS)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(f"need an executable {self.observer}", result.stderr)
+        self.assertFalse((out / "v6.12.111+preempt-full").exists())
 
     def test_preempt_mode_with_another_guest_mode_is_a_harness_error(self):
         result, _ = self.run_script("v6.12.111+preempt=full", mode="wrong-preempt",

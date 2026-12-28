@@ -336,6 +336,9 @@ of 505 calls were shown without. All calls were counted in every run. 0.8.2 show
 them without names in two of seven runs. `--manifest` helps here too. A repair is
 planned for a later version.
 
+Haskoki 0.9.0.0 has the tables of its interfaces in its file: in each of three
+short test runs under `run`, all 518 calls had their names without `--manifest`.
+
 Before that, p11scope read such a table only from a running program. Some
 providers export only their getter functions (`C_GetFunctionList`,
 `C_GetInterface`) and hand out the other functions in a table. A command-line

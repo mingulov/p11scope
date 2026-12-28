@@ -662,7 +662,9 @@ fn coalesced_exit_ledger_overflow_marks_partial_without_a_second_gap() {
     apply_ordinary_batch(&mut engine, &mut session, vec![exit])
         .expect("the accepted admission coalesces despite a full replay ledger");
 
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    // The ends that fill the ledger, and one more.
+    let filled = p11scope_unseen::MAX_UNSEEN as u64;
+    assert_eq!(engine.pid_descendant_gaps(), filled + 1);
     assert!(engine.unseen.lost_an_end());
     assert_eq!(
         engine

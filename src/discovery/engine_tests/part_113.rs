@@ -88,7 +88,9 @@ fn overflow_sentinel_drops_stash_and_exec_timing() {
     let mut exit = exit_mappings_record(7201, p11scope_unseen::MAX_UNSEEN as u64 + 100);
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    // The ends that fill the ledger, and one more.
+    let filled = p11scope_unseen::MAX_UNSEEN as u64;
+    assert_eq!(engine.pid_descendant_gaps(), filled + 1);
     assert!(engine.unseen.lost_an_end());
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     assert!(!engine.leader_exit.exit_map.execs.contains_key(&7201));

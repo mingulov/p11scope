@@ -1210,6 +1210,10 @@ metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses
 # Unprivileged system-population graph sizing: memory, drain and release
 # are hard gates, the stop time is measured and disclosed (R-40).
 discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale
+# Unprivileged searches for calls given to the wrong run of a library: they
+# take minutes, a short form of the first is in every ordinary run.
+s2s3_tests::many_random_courses_give_no_call_to_another_run
+s2s3_tests::no_order_of_two_ends_and_two_starts_gives_a_call_to_another_run
 )
 SKIP_REASONS=(
 "needs a P11SCOPE_SMALL_STATE_MAPS=1 libtest build (the default binary fails its build gate by design); run by hand as root from that build with the variable set"
@@ -1230,6 +1234,8 @@ SKIP_REASONS=(
 "pre-5.17 kernel lane: proves preparation refuses cleanly without the bpf_loop helper (passes vacuously on newer hosts); run exact --ignored as root on that kernel lane"
 "6.1 E2BIG lane: proves the verifier-budget refusal maps before lifecycle without activating; run exact --ignored as root on the 6.1 verifier-budget host"
 "unprivileged system-population graph sizing (4096 pin files plus 16384 native links; memory, drain and release asserts gate, the stop time is measured, not gated); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture on a host whose hard RLIMIT_NOFILE fits the population"
+"unprivileged search over random courses of several threads (minutes); not a campaign cell: run by hand with --exact <path> --ignored"
+"unprivileged search over all 420,420 orders of two ends and two starts (minutes); not a campaign cell: run by hand with --exact <path> --ignored"
 )
 
 # Btrfs campaign cells: run only with --include-btrfs. Each needs

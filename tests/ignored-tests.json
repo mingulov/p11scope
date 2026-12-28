@@ -2804,13 +2804,21 @@
       "file": "src/s2s3_tests.rs",
       "path": "s2s3_tests::many_random_courses_give_no_call_to_another_run",
       "reason": "minutes; the short one above is in the ordinary run",
-      "cell": "performance"
+      "cell": "performance",
+      "until": {
+        "item": "permanent: long search run by hand, not a campaign cell",
+        "owner": "maintainer"
+      }
     },
     {
       "file": "src/s2s3_tests.rs",
       "path": "s2s3_tests::no_order_of_two_ends_and_two_starts_gives_a_call_to_another_run",
       "reason": "minutes: 420,420 orders",
-      "cell": "performance"
+      "cell": "performance",
+      "until": {
+        "item": "permanent: long search run by hand, not a campaign cell",
+        "owner": "maintainer"
+      }
     }
   ]
 }

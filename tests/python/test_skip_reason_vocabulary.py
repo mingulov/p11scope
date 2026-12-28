@@ -172,6 +172,13 @@ def producer_constant_from(path, name):
     return producer_constant_in(text, path, name)
 
 
+def refusal_text(source, name):
+    """What `FileRefusal::text` says for the refusal `name`."""
+    match = re.search(r'Self::%s => \{?\s*"((?:[^"\\]|\\.)*)"' % name, source, re.S)
+    assert match is not None, f"no text for the refusal {name}"
+    return re.sub(r"\\\n\s*", "", match.group(1))
+
+
 def producer_constant(name):
     """The exact string value of a `const NAME: &str = "..."` in render.rs."""
     return producer_constant_from(RENDER_RS, name)
@@ -195,7 +202,7 @@ def producer_reasons():
 
     Entry granularity (function subjects and the one gated null) renders
     "null pointer" or ENTRY_UNAVAILABLE; discovery scope renders one of the
-    twenty-five discovery reasons; the run-tree scope renders one of its three
+    twenty-nine discovery reasons; the run-tree scope renders one of its three
     reasons under its own subject, the learned-file scope renders one
     of its eighteen reasons under its own subject, the metrics
     short-lived scope renders its one reason under its own subject,
@@ -210,6 +217,12 @@ def producer_reasons():
     const["SECOND_COPY_REASON"] = producer_constant_from(
         ROOT / "crates" / "providers" / "src" / "refusal.rs", "SECOND_COPY_REASON"
     )
+    refusal = splitsources.read("crates/providers/src/refusal.rs")
+    rendered = re.search(r"fn file_refusal\(.*?\n}", splitsources.read("src/render.rs"), re.S)
+    refusals = {
+        refusal_text(refusal, name)
+        for name in re.findall(r"FileRefusal::([A-Z]\w+),", rendered.group(0))
+    }
     verdict_const = {
         name: producer_constant_from(
             ROOT / "src" / "render" / "verdict_matchers.rs", name
@@ -219,7 +232,7 @@ def producer_reasons():
     body = splitsources.read("src/render.rs")
     assert '"null pointer"' in body, "producer lost its null-slot literal"
     entry = {"null pointer", const["ENTRY_UNAVAILABLE"]}
-    discovery = {
+    discovery = refusals | {
         const["DISCOVERY_UNAVAILABLE"],
         const["TABLE_UNAVAILABLE"],
         const["SHARED_OVERLAY_UNCERTAINTY"],
@@ -307,7 +320,8 @@ def producer_reasons():
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
-        and len(discovery) == 25
+        and len(refusals) == 4
+        and len(discovery) == 29
         and len(run_tree) == 3
         and len(learned) == 24
         and len(metrics) == 1

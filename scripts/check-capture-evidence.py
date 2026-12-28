@@ -1439,6 +1439,24 @@ SHARED_OVERLAY_UNCERTAINTY = (
     "provider files with the same bytes could not be compared by the kernel; a "
     "call may be counted at more than one of them, or be missing"
 )
+# Another file under a known number got no hooks (crates/providers/src/refusal.rs).
+FILE_NOT_PROVEN = (
+    "the kernel could not say whether this is the file that is watched under "
+    "the same number already; that one stays, and if they are two, calls "
+    "through this one are missing until that is known"
+)
+FILE_OTHER_FILE = (
+    "another file is watched under the same number already; that one stays, "
+    "and calls through this one are not counted"
+)
+FILE_THIRD_FILE = (
+    "a library and its changed copy are watched under the same number "
+    "already; calls through a third file are not counted"
+)
+FILE_FORGED = (
+    "two different files with the same bytes have one number; which one a "
+    "program uses is not known"
+)
 # Audit F-13: render.rs `capture_skipped_out` emits this sixth reason when
 # equal mapping keys carry unequal or unavailable full opened-file
 # identities. It is a discovery-scope loss (subject `discovery subject`),
@@ -1879,6 +1897,10 @@ DISCOVERY_REASONS = {
     DISCOVERY_UNAVAILABLE,
     TABLE_UNAVAILABLE,
     SHARED_OVERLAY_UNCERTAINTY,
+    FILE_NOT_PROVEN,
+    FILE_OTHER_FILE,
+    FILE_THIRD_FILE,
+    FILE_FORGED,
     PHYSICAL_IDENTITY_AMBIGUITY,
     "static probe coverage gap incomplete",
     "static probes detached and exact pairs reattached",

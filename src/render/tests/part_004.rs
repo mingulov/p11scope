@@ -27,6 +27,25 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
             subject: "discovery subject".into(),
             reason: crate::discovery::identity::AMBIGUOUS_REASON.into(),
         },
+        Skipped {
+            subject: "/private/OVERLAY_SUBJECT_SENTINEL.so".into(),
+            reason: p11scope_providers::FileRefusal::NotProven.text().into(),
+        },
+        Skipped {
+            subject: "/private/OVERLAY_SUBJECT_SENTINEL.so".into(),
+            reason: p11scope_providers::FileRefusal::OtherFile.text().into(),
+        },
+        Skipped {
+            subject: "/private/OVERLAY_SUBJECT_SENTINEL.so".into(),
+            reason: p11scope_providers::FileRefusal::ThirdFile.text().into(),
+        },
+        Skipped {
+            subject: "discovery subject".into(),
+            reason: format!(
+                "/private/OVERLAY_SUBJECT_SENTINEL.so: {}",
+                p11scope_providers::FileRefusal::Forged.text()
+            ),
+        },
     ];
     let mut ev = evidence();
     ev.skipped = skips.iter().map(capture_skipped_out).collect();
@@ -51,6 +70,22 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
         (
             "discovery subject",
             "physical identity is ambiguous; the collision group was not attached",
+        ),
+        (
+            "discovery subject",
+            "the kernel could not say whether this is the file that is watched under the same number already; that one stays, and if they are two, calls through this one are missing until that is known",
+        ),
+        (
+            "discovery subject",
+            "another file is watched under the same number already; that one stays, and calls through this one are not counted",
+        ),
+        (
+            "discovery subject",
+            "a library and its changed copy are watched under the same number already; calls through a third file are not counted",
+        ),
+        (
+            "discovery subject",
+            "two different files with the same bytes have one number; which one a program uses is not known",
         ),
     ];
     for document in [profile, metrics] {

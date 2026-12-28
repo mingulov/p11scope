@@ -143,6 +143,20 @@ pub(in crate::render) fn is_loader_context_pair(subject: &str, reason: &str) -> 
     )
 }
 
+/// Why another file under a known number got no hooks, without the path of it.
+fn file_refusal(reason: &str) -> Option<&'static str> {
+    use p11scope_providers::FileRefusal;
+    [
+        FileRefusal::NotProven,
+        FileRefusal::OtherFile,
+        FileRefusal::ThirdFile,
+        FileRefusal::Forged,
+    ]
+    .map(FileRefusal::text)
+    .into_iter()
+    .find(|text| reason.contains(text))
+}
+
 /// Convert an untyped internal discovery loss into the finite public capture
 /// record. Detailed paths, process identities, and error chains remain in
 /// diagnostics; capture output keeps only the categorical loss needed to make
@@ -324,6 +338,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             == "static probes detached and final exact pairs reattached; the physical coverage interval remains in history"
     {
         STATIC_GAP_RECOVERED
+    } else if let Some(text) = file_refusal(&s.reason) {
+        text
     } else if s.reason.contains(crate::discovery::identity::NO_ANSWER) {
         SHARED_OVERLAY_UNCERTAINTY
     } else if s.reason.contains("physical identity is ambiguous") {

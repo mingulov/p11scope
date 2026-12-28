@@ -247,6 +247,24 @@ pub(crate) struct MetadataSummary {
     pub(crate) peak_retained_bytes: usize,
 }
 impl MetadataSummary {
+    /// Replaces the five per-status counts with those of `statuses`.
+    fn count_statuses(&mut self, statuses: impl Iterator<Item = MetadataStatus>) {
+        self.pending = 0;
+        self.sampled = 0;
+        self.unknown = 0;
+        self.stale = 0;
+        self.historical = 0;
+        for status in statuses {
+            match status {
+                MetadataStatus::Pending => self.pending += 1,
+                MetadataStatus::Sampled => self.sampled += 1,
+                MetadataStatus::Unknown => self.unknown += 1,
+                MetadataStatus::Stale => self.stale += 1,
+                MetadataStatus::Historical => self.historical += 1,
+            }
+        }
+    }
+
     pub(crate) fn json(self) -> serde_json::Value {
         serde_json::json!({
             "mode": if self.enabled { "cgroup" } else { "none" },
@@ -551,8 +569,8 @@ impl MetadataRuntime {
         started_ns: u64,
         ended_ns: u64,
     ) -> bool {
-        let owned = self.running == Some(ticket);
-        if owned {
+        let accepted = self.ticket_current(ticket, current);
+        if self.running == Some(ticket) {
             self.running = None;
         }
         let slot = self
@@ -560,16 +578,6 @@ impl MetadataRuntime {
             .get(&ticket.caller.id)
             .copied()
             .and_then(|index| self.slots[index].as_mut());
-        let accepted = owned
-            && !self.stopped
-            && ticket.epoch == self.epoch
-            && ticket.fence == self.fence
-            && ticket.fence != u64::MAX
-            && current == ticket.caller
-            && !current.retired
-            && slot
-                .as_ref()
-                .is_some_and(|slot| slot.caller == current && slot.sequence == ticket.sequence);
         if !accepted {
             self.summary.discarded = self.summary.discarded.saturating_add(1);
             return false;
@@ -645,20 +653,7 @@ impl MetadataRuntime {
             _storage: storage,
         });
         let mut summary = self.census();
-        summary.pending = 0;
-        summary.sampled = 0;
-        summary.unknown = 0;
-        summary.stale = 0;
-        summary.historical = 0;
-        for row in rows.rows.iter() {
-            match row.metadata.status {
-                MetadataStatus::Pending => summary.pending += 1,
-                MetadataStatus::Sampled => summary.sampled += 1,
-                MetadataStatus::Unknown => summary.unknown += 1,
-                MetadataStatus::Stale => summary.stale += 1,
-                MetadataStatus::Historical => summary.historical += 1,
-            }
-        }
+        summary.count_statuses(rows.rows.iter().map(|row| row.metadata.status));
         MetadataFrame {
             rows: Some(rows),
             refusal: None,
@@ -667,23 +662,8 @@ impl MetadataRuntime {
     }
 
     fn census(&self) -> MetadataSummary {
-        let mut summary = MetadataSummary {
-            pending: 0,
-            sampled: 0,
-            unknown: 0,
-            stale: 0,
-            historical: 0,
-            ..self.summary
-        };
-        for slot in self.slots.iter().flatten() {
-            match slot.metadata.status {
-                MetadataStatus::Pending => summary.pending += 1,
-                MetadataStatus::Sampled => summary.sampled += 1,
-                MetadataStatus::Unknown => summary.unknown += 1,
-                MetadataStatus::Stale => summary.stale += 1,
-                MetadataStatus::Historical => summary.historical += 1,
-            }
-        }
+        let mut summary = self.summary;
+        summary.count_statuses(self.slots.iter().flatten().map(|slot| slot.metadata.status));
         summary.budget_refusals = summary
             .budget_refusals
             .saturating_add(self.budget.refusals.load(Ordering::Acquire));

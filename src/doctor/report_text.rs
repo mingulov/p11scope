@@ -115,17 +115,9 @@ pub fn render_quiet(checks: &[Check]) -> String {
 /// `Status::NotApplicable`, never `Fail`, so "any `Fail` in a requested
 /// lane" reduces to "any `Fail` among these fixed row names".
 pub fn verdict(checks: &[Check]) -> i32 {
-    let gated = checks.iter().any(|c| {
-        (is_capture_row(&c.name)
-            || is_target_row(&c.name)
-            || is_scan_row(&c.name)
-            || is_cgroup_row(&c.name)
-            || is_run_capture_row(&c.name)
-            || is_pid_namespace_row(&c.name)
-            || is_userns_row(&c.name)
-            || is_process_access_row(&c.name))
-            && matches!(c.status, Status::Fail(_))
-    });
+    let gated = checks
+        .iter()
+        .any(|c| is_requested_lane(&c.name) && matches!(c.status, Status::Fail(_)));
     if gated { 1 } else { 0 }
 }
 

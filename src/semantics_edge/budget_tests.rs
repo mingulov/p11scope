@@ -364,8 +364,7 @@ fn native_semantic_resource_n_and_n_plus_one() {
 /// operations of the present run.
 #[test]
 fn native_semantic_resource_late_call_of_earlier_run_asks_nothing() {
-    let resources =
-        pool(REDUCER_BASE_CHARGE + sign_history_charge() + 8 * ACTIVE_MACHINE_CHARGE);
+    let resources = pool(REDUCER_BASE_CHARGE + sign_history_charge() + 8 * ACTIVE_MACHINE_CHARGE);
     let mut edge = EdgeSemantics::with_resources(&resources).unwrap();
     let at = |name: &str, session: u64, ts_ns: u64| SemanticCall {
         ts_ns,

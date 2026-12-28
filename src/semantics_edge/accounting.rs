@@ -196,9 +196,7 @@ impl EdgeSemantics {
         let descriptor =
             crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
         match work {
-            CallWork::Nothing
-            | CallWork::EndAll(_)
-            | CallWork::AtOnce(AtOnce::OperationGone) => 0,
+            CallWork::Nothing | CallWork::EndAll(_) | CallWork::AtOnce(AtOnce::OperationGone) => 0,
             CallWork::End(EdgeRetireScope::Session {
                 session,
                 post: SessionPost::Open { .. },

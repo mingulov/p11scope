@@ -307,7 +307,7 @@ def producer_reasons():
         len(entry) == 2
         and len(discovery) == 25
         and len(run_tree) == 3
-        and len(learned) == 23
+        and len(learned) == 24
         and len(metrics) == 1
         and len(coverage) == 6
         and len(pause) == 8

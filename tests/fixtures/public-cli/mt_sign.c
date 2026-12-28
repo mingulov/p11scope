@@ -34,6 +34,7 @@
 #define CKF_SERIAL_SESSION 4UL
 #define CKF_RW_SESSION 2UL
 #define CKR_OK 0UL
+#define CKR_GENERAL_ERROR 5UL
 #define CKU_USER 1UL
 #define CKO_PUBLIC_KEY 2UL
 #define CKO_PRIVATE_KEY 3UL
@@ -194,8 +195,15 @@ int main(int argc, char **argv)
         G_SLOT, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL, NULL, &setup);
     if (rv != CKR_OK)
         die("setup C_OpenSession", rv);
-    rv = F(G_FNS, 18, CK_RV (*)(CK_SESSION_HANDLE, CK_ULONG, unsigned char *, CK_ULONG))(
-        setup, CKU_USER, (unsigned char *)G_PIN, (CK_ULONG)strlen(G_PIN));
+    /* SoftHSM 2.6.1 fails about 1 in 70 logins with a general error when
+     * several programs log in to one token at the same moment. */
+    for (int login = 0; login < 20; login++) {
+        rv = F(G_FNS, 18, CK_RV (*)(CK_SESSION_HANDLE, CK_ULONG, unsigned char *, CK_ULONG))(
+            setup, CKU_USER, (unsigned char *)G_PIN, (CK_ULONG)strlen(G_PIN));
+        if (rv != CKR_GENERAL_ERROR)
+            break;
+        usleep(5000);
+    }
     if (rv != CKR_OK)
         die("setup C_Login", rv);
     {

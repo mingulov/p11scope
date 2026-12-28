@@ -1,19 +1,11 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! Walks over fetched ranges: export matching, defined-symbol
-//! lookup, the section/dynamic agreement, and the ranged
-//! `DT_NEEDED` read. The walks mirror `object`'s section-driven
+//! Walks over fetched ranges: export matching, the section/dynamic
+//! agreement, and the ranged `DT_NEEDED` read. The walks mirror `object`'s section-driven
 //! semantics exactly; the fetch lives in [`crate::ranged`], which
 //! re-exports these so callers keep their paths.
 
-// The defined-side walkers stay unit-tested until the defined-side
-// dispatch lands.
-
-#[cfg(test)]
-use crate::SymbolFact;
 use crate::elf_hash::HashReads;
-#[cfg(test)]
-use crate::ranged::RangedLoad;
 use crate::ranged::{RANGED_DYNAMIC_BYTES, RANGED_SYMBOL_SPAN_BYTES, RangedElf, RangedTable};
 use crate::{
     MAX_EXPORT_DUPLICATES_PER_NAME, SymbolViewSpans, SymbolViews, dynamic_symbol_views_agree,
@@ -55,30 +47,6 @@ pub(crate) fn parse_symbol(entry: &[u8], class64: bool) -> Option<RangedSymbol> 
             value: u32::from_le_bytes(entry[4..8].try_into().unwrap()) as u64,
         })
     }
-}
-
-/// `object`'s `is_definition`, over fetched bytes: not undefined and
-/// not reserved (except the extended-index marker); functions,
-/// objects and untyped symbols count, mapping symbols (`$`-prefixed
-/// local untyped) do not — with an unreadable name counting as a
-/// definition, exactly as the original (the caller faults the name
-/// separately).
-#[cfg(test)]
-pub(crate) fn ranged_is_definition(symbol: &RangedSymbol, strings: &[u8]) -> bool {
-    if symbol.shndx == elf::SHN_UNDEF
-        || (symbol.shndx >= elf::SHN_LORESERVE && symbol.shndx != elf::SHN_XINDEX)
-    {
-        return false;
-    }
-    let symbol_type = symbol.info & 0xf;
-    let bind = symbol.info >> 4;
-    if symbol_type == elf::STT_NOTYPE && bind == elf::STB_LOCAL {
-        let Ok(name) = ranged_name(symbol.name_off, strings) else {
-            return true;
-        };
-        return !name.starts_with('$');
-    }
-    symbol_type == elf::STT_FUNC || symbol_type == elf::STT_OBJECT || symbol_type == elf::STT_NOTYPE
 }
 
 /// Where a dynamic symbol falls in the fix4 export whitelist: a
@@ -138,19 +106,6 @@ fn ranged_name(name_off: u32, strings: &[u8]) -> Result<&str, ()> {
     }
     let end = strings[at..].iter().position(|byte| *byte == 0).ok_or(())?;
     std::str::from_utf8(&strings[at..at + end]).map_err(|_| ())
-}
-
-/// `load_memory_contains` over ranged loads: a PT_LOAD memory range
-/// covering the whole `[address, end)`.
-#[cfg(test)]
-fn ranged_load_memory_contains(loads: &[RangedLoad], address: u64, end: u64) -> bool {
-    loads.iter().any(|load| {
-        load.vaddr <= address
-            && load
-                .vaddr
-                .checked_add(load.memsz)
-                .is_some_and(|segment_end| end <= segment_end)
-    })
 }
 
 /// The exports walk over fetched bytes, mirroring
@@ -226,98 +181,6 @@ pub(crate) fn ranged_export_walk(
         duplicate_flood,
         uncovered,
     }
-}
-
-/// `defined_symbol` over fetched bytes: dynamic then static symbols
-/// in table order, first file-offset translation wins, differing
-/// duplicates refuse. A truncated static table walks what's there;
-/// the caller doubts the miss through `defined_complete`.
-#[cfg(test)]
-pub(crate) fn ranged_defined_symbol(
-    ranged: &RangedElf,
-    name: &str,
-) -> Result<Option<SymbolFact>, String> {
-    let stride = if ranged.class64 { 24 } else { 16 };
-    let loader = ranged.loader_view();
-    let mut found = None;
-    for (table, strings) in [
-        (&ranged.dynsym, &ranged.dynstr),
-        (&ranged.symtab, &ranged.symtab_strtab),
-    ] {
-        for entry in table.chunks_exact(stride) {
-            let Some(symbol) = parse_symbol(entry, ranged.class64) else {
-                continue;
-            };
-            if ranged_name(symbol.name_off, strings) != Ok(name)
-                || !ranged_is_definition(&symbol, strings)
-            {
-                continue;
-            }
-            let Some(file_offset) = loader.file_offset(symbol.value, 1) else {
-                continue;
-            };
-            let fact = SymbolFact {
-                virtual_address: symbol.value,
-                file_offset,
-            };
-            match found {
-                None => found = Some(fact),
-                Some(previous) if previous == fact => {}
-                Some(_) => {
-                    return Err(format!(
-                        "ELF contains duplicate definitions of symbol {name:?}"
-                    ));
-                }
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// `defined_symbol_virtual_address` over fetched bytes: like
-/// `ranged_defined_symbol` but the complete value must lie in
-/// `PT_LOAD` memory (zero-filled BSS accepted).
-#[cfg(test)]
-pub(crate) fn ranged_defined_symbol_virtual_address(
-    ranged: &RangedElf,
-    name: &str,
-    size: usize,
-) -> Result<Option<u64>, String> {
-    let size = u64::try_from(size).map_err(|_| "symbol size does not fit u64")?;
-    let stride = if ranged.class64 { 24 } else { 16 };
-    let mut found = None;
-    for (table, strings) in [
-        (&ranged.dynsym, &ranged.dynstr),
-        (&ranged.symtab, &ranged.symtab_strtab),
-    ] {
-        for entry in table.chunks_exact(stride) {
-            let Some(symbol) = parse_symbol(entry, ranged.class64) else {
-                continue;
-            };
-            if ranged_name(symbol.name_off, strings) != Ok(name)
-                || !ranged_is_definition(&symbol, strings)
-            {
-                continue;
-            }
-            let address = symbol.value;
-            let end = address
-                .checked_add(size)
-                .ok_or_else(|| format!("symbol {name:?} memory range overflows u64"))?;
-            if !ranged_load_memory_contains(&ranged.loads, address, end) {
-                continue;
-            }
-            match found {
-                None => found = Some(address),
-                Some(previous) if previous == address => {}
-                Some(_) => {
-                    return Err(format!(
-                        "ELF contains duplicate definitions of symbol {name:?}"
-                    ));
-                }
-            }
-        }
-    }
-    Ok(found)
 }
 
 /// The loader view and section spans the ranged agreement
@@ -406,24 +269,6 @@ pub(crate) fn ranged_found_exports_resolve(
         dynstr: &ranged.dynstr,
     };
     found_names_resolve(&views, names, src)
-}
-
-/// Whether defined-symbol answers over these ranges are complete:
-/// every present table fetched whole. Absent tables are complete
-/// (nothing to see); truncated ones are not.
-#[cfg(test)]
-pub(crate) fn ranged_defined_complete(ranged: &RangedElf) -> bool {
-    for table in [
-        ranged.dynsym_table,
-        ranged.dynstr_table,
-        ranged.symtab_table,
-        ranged.symtab_strtab_table,
-    ] {
-        if table == RangedTable::Truncated {
-            return false;
-        }
-    }
-    true
 }
 
 /// Whether an exports answer walked from these ranges is

@@ -147,30 +147,6 @@ pub struct RangedElf {
     pub(crate) dynstr_table: RangedTable,
     pub(crate) symtab: Vec<u8>,
     pub(crate) symtab_table: RangedTable,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "fetched and checked; only the tests' walkers read it"
-        )
-    )]
-    pub(crate) symtab_strtab: Vec<u8>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "fetched and checked; only the tests' walkers read it"
-        )
-    )]
-    pub(crate) symtab_strtab_table: RangedTable,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "fetched and checked; only the tests' walkers read it"
-        )
-    )]
-    pub(crate) interp: Vec<u8>,
     pub executable_ranges: Vec<(u64, u64)>,
     /// The section-name string table for the raw-scan GOT checks:
     /// absent when no name table is named (the checks match nothing,
@@ -317,7 +293,7 @@ fn fetch_span(
 }
 
 /// Fetch the ranged proof: the header, program headers, section
-/// table, dynamic array, symbol/string spans and interpreter, each
+/// table, dynamic array and symbol/string spans, each
 /// at its offset and each length-capped. A size/timestamp pin
 /// brackets the fetch: anything that moved under it refuses as torn
 /// instead of mixing generations. Short of a span with a matching
@@ -591,12 +567,16 @@ fn fetch_ranged_elf_inner(
             fetch_span(&mut read_at, Some((section.offset, section.size)))?
         }
     };
-    let (symtab_strtab, symtab_strtab_span, symtab_strtab_table) =
-        match symtab_section.and_then(strtab_span_of) {
-            None if symtab_section.is_none() => (Vec::new(), (0, 0), RangedTable::Absent),
-            None => return Err("symbol table links no string table".into()),
-            Some(span) => fetch_span(&mut read_at, Some(span))?,
-        };
+    // Nothing reads the static names, but a file that cannot supply the
+    // table it links is refused like any other torn or corrupt one.
+    let (symtab_strtab, symtab_strtab_span) = match symtab_section.and_then(strtab_span_of) {
+        None if symtab_section.is_none() => (Vec::new(), (0, 0)),
+        None => return Err("symbol table links no string table".into()),
+        Some(span) => {
+            let (bytes, span, _) = fetch_span(&mut read_at, Some(span))?;
+            (bytes, span)
+        }
+    };
     // The section-name table for the raw-scan GOT checks, resolved
     // like `object`'s section-strings index: none named (or none
     // resolvable) walks empty; an extended index reads section 0's
@@ -652,24 +632,21 @@ fn fetch_ranged_elf_inner(
     };
     let dynamic_short =
         dynamic_range.is_some() && dynamic_len <= RANGED_DYNAMIC_BYTES && !dynamic_complete;
-    let interp = match interp_range {
-        None => Vec::new(),
-        Some((off, len)) => {
-            if len == 0 || len > MAX_INTERPRETER_BYTES as u64 {
-                return Err(format!(
-                    "PT_INTERP length {len} is outside 1..={MAX_INTERPRETER_BYTES}"
-                ));
-            }
-            let (bytes, complete) = fetch_range(&mut read_at, off, len, len)?;
-            if !complete {
-                // The pin below tells a torn read from bytes claimed
-                // past EOF; either way this fetch cannot complete.
-                let _ = pin.check(file)?;
-                return Err("malformed PT_INTERP file range".into());
-            }
-            bytes
+    // The loader path is only checked: it must be bounded and in the file.
+    if let Some((off, len)) = interp_range {
+        if len == 0 || len > MAX_INTERPRETER_BYTES as u64 {
+            return Err(format!(
+                "PT_INTERP length {len} is outside 1..={MAX_INTERPRETER_BYTES}"
+            ));
         }
-    };
+        let (_, complete) = fetch_range(&mut read_at, off, len, len)?;
+        if !complete {
+            // The pin below tells a torn read from bytes claimed
+            // past EOF; either way this fetch cannot complete.
+            let _ = pin.check(file)?;
+            return Err("malformed PT_INTERP file range".into());
+        }
+    }
     let _ = pin.check(file)?;
     // Short of a span with a matching pin claimed bytes past EOF —
     // corruption, exactly as the contiguous parse refuses
@@ -704,9 +681,6 @@ fn fetch_ranged_elf_inner(
         dynstr_table,
         symtab,
         symtab_table,
-        symtab_strtab,
-        symtab_strtab_table,
-        interp,
         executable_ranges,
         shstrtab,
         shstrtab_table,

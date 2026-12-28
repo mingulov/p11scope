@@ -37,22 +37,18 @@ fn fetch_decodes_a_real_object() {
     assert!(!ranged.dynsym.is_empty());
     assert_eq!(ranged.dynstr_table, RangedTable::Complete);
     assert!(!ranged.executable_ranges.is_empty());
-    assert!(ranged_defined_complete(&ranged));
-    // The interpreter is the loader path, fetched whole.
-    assert!(!ranged.interp.is_empty());
 }
 
 #[test]
 fn ranged_walks_match_object_on_real_files() {
     // The mirror proof: every ranged walk agrees with the
-    // `object`-based original over real binaries, across defined
-    // and undefined dynamic symbols plus static ones.
+    // `object`-based original over the dynamic symbols of real
+    // binaries.
     for path in ["/bin/true", "/bin/sh"] {
         let bytes = std::fs::read(path).unwrap();
         let object = crate::classified_object(&bytes).unwrap().0;
         let names: Vec<String> = object
             .dynamic_symbols()
-            .chain(object.symbols())
             .filter_map(|symbol| symbol.name().ok().map(str::to_string))
             .take(200)
             .collect();
@@ -69,25 +65,6 @@ fn ranged_walks_match_object_on_real_files() {
         assert_eq!(
             seen.witness_fault, expected.witness_fault,
             "{path}: witness fault"
-        );
-        let snapshot = crate::ElfSnapshot::read(&file).unwrap();
-        for name in names.iter().take(50) {
-            assert_eq!(
-                ranged_defined_symbol(&ranged, name).unwrap(),
-                snapshot.defined_symbol(name).unwrap(),
-                "{path}: defined {name}"
-            );
-            assert_eq!(
-                ranged_defined_symbol_virtual_address(&ranged, name, 8).unwrap(),
-                snapshot.defined_symbol_virtual_address(name, 8).unwrap(),
-                "{path}: address {name}"
-            );
-        }
-        let missing = "no_such_symbol_xyz_ranged";
-        assert_eq!(
-            ranged_defined_symbol(&ranged, missing).unwrap(),
-            None,
-            "{path}: missing is None"
         );
         let object_ranges = crate::validated_segment_ranges(&object, bytes.len() as u64).unwrap();
         assert_eq!(ranged.executable_ranges, object_ranges, "{path}: ranges");
@@ -148,7 +125,6 @@ fn over_cap_spans_truncate_into_doubt() {
     let ranged = fetch_ranged_elf(&file, plain_reader).unwrap();
     assert_eq!(ranged.dynsym_table, RangedTable::Truncated);
     assert_eq!(ranged.dynsym.len() as u64, RANGED_SYMBOL_SPAN_BYTES);
-    assert!(!ranged_defined_complete(&ranged));
     let walk = ranged_export_walk(&ranged, &["main"], &[]);
     assert!(walk.witness_fault, "a truncated span faults");
     std::fs::remove_file(&path).unwrap();
@@ -162,35 +138,6 @@ fn over_cap_spans_truncate_into_doubt() {
     let file = std::fs::File::open(&path).unwrap();
     assert!(fetch_ranged_elf(&file, plain_reader).is_err());
     std::fs::remove_file(&path).unwrap();
-}
-
-#[test]
-fn ranged_agreement_matches_the_verifier_on_real_files() {
-    // The same agreement core answers identically over fetched
-    // ranges and over contiguous bytes.
-    for path in ["/bin/true", "/bin/sh"] {
-        let bytes = std::fs::read(path).unwrap();
-        let file = std::fs::File::open(path).unwrap();
-        let ranged = fetch_ranged_elf(&file, plain_reader).unwrap();
-        let read_at = |off: u64, len: usize| {
-            let at = usize::try_from(off).ok()?;
-            bytes.get(at..at.checked_add(len)?).map(<[u8]>::to_vec)
-        };
-        assert_eq!(
-            ranged_dynamic_agreement(
-                &ranged,
-                &mut crate::elf_hash::HashReads::probed(
-                    &read_at,
-                    &mut crate::elf_hash::ProofMeter::for_test()
-                )
-            ),
-            crate::exports_proof_within_prefix(
-                &bytes,
-                &mut crate::elf_hash::ProofMeter::for_test()
-            ),
-            "{path}: agreement parity"
-        );
-    }
 }
 
 #[test]
@@ -293,9 +240,6 @@ fn ranged_needed_libraries_mirror_the_contiguous_caps() {
             dynstr_table: RangedTable::Complete,
             symtab: Vec::new(),
             symtab_table: RangedTable::Absent,
-            symtab_strtab: Vec::new(),
-            symtab_strtab_table: RangedTable::Absent,
-            interp: Vec::new(),
             executable_ranges: Vec::new(),
             shstrtab: Vec::new(),
             shstrtab_table: RangedTable::Absent,
@@ -556,9 +500,6 @@ fn ranged_export_walk_floods_past_the_per_name_bound() {
             dynstr_table: RangedTable::Complete,
             symtab: Vec::new(),
             symtab_table: RangedTable::Absent,
-            symtab_strtab: Vec::new(),
-            symtab_strtab_table: RangedTable::Absent,
-            interp: Vec::new(),
             executable_ranges: Vec::new(),
             shstrtab: Vec::new(),
             shstrtab_table: RangedTable::Absent,
@@ -615,9 +556,6 @@ fn ranged_export_walk_separates_ifunc_from_definitions() {
         dynstr_table: RangedTable::Complete,
         symtab: Vec::new(),
         symtab_table: RangedTable::Absent,
-        symtab_strtab: Vec::new(),
-        symtab_strtab_table: RangedTable::Absent,
-        interp: Vec::new(),
         executable_ranges: Vec::new(),
         shstrtab: Vec::new(),
         shstrtab_table: RangedTable::Absent,

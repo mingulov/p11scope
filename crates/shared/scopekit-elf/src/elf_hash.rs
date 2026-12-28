@@ -104,22 +104,6 @@ impl ProofMeter {
         (result, tally)
     }
 
-    /// A fresh meter for unit tests inside this crate.
-    #[cfg(test)]
-    pub(crate) fn for_test() -> Self {
-        Self::fresh()
-    }
-
-    /// A nearly-spent meter for exhaustion tests.
-    #[cfg(test)]
-    pub(crate) fn with_steps(steps: u64) -> Self {
-        Self {
-            steps_left: steps,
-            bytes: 0,
-            exhausted: false,
-        }
-    }
-
     /// Spend one chain-walk step; false exhausts the proof into doubt.
     fn spend_step(&mut self) -> bool {
         if self.steps_left == 0 {
@@ -767,85 +751,6 @@ fn hash_reached_symbol_named(
         return false;
     }
     classify_dynsym(symbol.info, symbol.other, symbol.shndx, symbol.value) == WhitelistClass::Count
-}
-
-/// Single-call SysV extent count for unit tests: one parse plus
-/// the count walk on a fresh meter. Production parses once per
-/// proof and shares the open's meter; see [`parse_sysv_table`] and
-/// [`sysv_count_from_parsed`].
-#[cfg(test)]
-pub(crate) fn sysv_hash_symbol_count(
-    hash_off: u64,
-    hash_end: u64,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-) -> Option<u64> {
-    let mut meter = ProofMeter::for_test();
-    let mut src = HashReads::probed(read_at, &mut meter);
-    let parsed = parse_sysv_table(hash_off, hash_end, &mut src)?;
-    sysv_count_from_parsed(&parsed, &mut src)
-}
-
-/// Single-call GNU extent count for unit tests: one parse plus the
-/// count walk on a fresh meter. Production parses once per proof
-/// and shares the open's meter; see [`parse_gnu_table`] and
-/// [`gnu_count_from_parsed`].
-#[cfg(test)]
-pub(crate) fn gnu_hash_symbol_count(
-    hash_off: u64,
-    hash_end: u64,
-    class64: bool,
-    read_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-) -> Option<u64> {
-    let mut meter = ProofMeter::for_test();
-    let mut src = HashReads::probed(read_at, &mut meter);
-    let mut parsed = parse_gnu_table(hash_off, hash_end, class64, &mut src)?;
-    gnu_count_from_parsed(&mut parsed, &mut src)
-}
-
-/// Single-name SysV lookup for unit tests: one parse plus one walk
-/// on a fresh meter. Production parses once per proof, dedups the
-/// names and shares the open's meter; see [`parse_sysv_table`] and
-/// [`sysv_resolve_from_parsed`].
-#[cfg(test)]
-pub(crate) fn sysv_hash_resolves(
-    hash_off: u64,
-    hash_end: u64,
-    hash_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    dynsym: &[u8],
-    dynstr: &[u8],
-    class64: bool,
-    name: &str,
-) -> bool {
-    let mut meter = ProofMeter::for_test();
-    let mut src = HashReads::probed(hash_at, &mut meter);
-    let parsed = match parse_sysv_table(hash_off, hash_end, &mut src) {
-        Some(parsed) => parsed,
-        None => return false,
-    };
-    sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, &mut src)
-}
-
-/// Single-name GNU lookup for unit tests: one parse plus one walk on
-/// a fresh meter. Production parses once per proof, dedups the
-/// names and shares the open's meter; see [`parse_gnu_table`] and
-/// [`gnu_resolve_from_parsed`].
-#[cfg(test)]
-pub(crate) fn gnu_hash_resolves(
-    hash_off: u64,
-    hash_end: u64,
-    hash_at: &impl Fn(u64, usize) -> Option<Vec<u8>>,
-    dynsym: &[u8],
-    dynstr: &[u8],
-    class64: bool,
-    name: &str,
-) -> bool {
-    let mut meter = ProofMeter::for_test();
-    let mut src = HashReads::probed(hash_at, &mut meter);
-    let mut parsed = match parse_gnu_table(hash_off, hash_end, class64, &mut src) {
-        Some(parsed) => parsed,
-        None => return false,
-    };
-    gnu_resolve_from_parsed(&mut parsed, dynsym, dynstr, name, &mut src)
 }
 
 #[cfg(test)]

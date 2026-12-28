@@ -4,12 +4,15 @@
 //! Which swept processes earn a deep scan when not all fit.
 //!
 //! Processes that map the same set of provider files form one group, and one
-//! member stands for it. Groups with the rarest provider go first, so a
+//! member stands for it. Groups with a file the user named go first: any
+//! mapped library counts as a provider, and a system with many programs has
+//! more rare libraries than places. Then those with the rarest provider, so a
 //! provider only one process uses is always reached; processes without a
 //! provider mapping follow one by one. Callers differ only in whom they
 //! prefer within that order ([`ScanPreference`]).
 
 use super::*;
+use crate::discovery::named_files::Likely;
 use crate::discovery::scan_pass::MemberTiers;
 
 #[derive(Clone, Copy)]
@@ -32,10 +35,18 @@ pub(crate) enum ScanPreference<'a> {
     Tiers(&'a MemberTiers),
 }
 
+/// What is known about the files of a sweep, beside the maps themselves.
+#[derive(Debug, Default)]
+pub(crate) struct KnownFiles<'a> {
+    /// The files the user named.
+    pub(crate) named: &'a [PathBuf],
+}
+
 /// The at most `max_pids` swept processes to scan, in scan order. Shared by
 /// capture start, rotation, inventory passes and `inspect --system`.
 pub(crate) fn select_scan_candidates(
     sweep: &[(u32, Vec<MapEntry>)],
+    known: &KnownFiles<'_>,
     max_pids: usize,
     preference: ScanPreference<'_>,
 ) -> Vec<u32> {
@@ -62,8 +73,21 @@ pub(crate) fn select_scan_candidates(
         }
     };
     let first = |pid: &u32| !later.contains(pid);
+    if !known.named.is_empty() {
+        let named = Likely::look(known.named);
+        let has_named: BTreeSet<u32> = (sweep.iter())
+            .filter(|(_, entries)| named.is_mapped_in(entries))
+            .map(|(pid, _)| *pid)
+            .collect();
+        // Stable: rarity orders both halves. A process that was evicted does
+        // not come before those that had no turn yet.
+        groups.sort_by_key(|members| {
+            let evicted = matches!(preference, ScanPreference::NotStale(_));
+            !(members.iter()).any(|pid| has_named.contains(pid) && (first(pid) || !evicted))
+        });
+    }
     if matches!(preference, ScanPreference::Tiers(_)) {
-        // Stable: rarity orders both halves.
+        // Stable: the order above holds in both halves.
         groups.sort_by_key(|members| !members.iter().any(first));
     }
     // `partition` keeps the pid order within each half.

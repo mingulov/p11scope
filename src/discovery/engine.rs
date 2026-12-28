@@ -248,7 +248,7 @@ use self::attach_debt::{
 };
 use self::batch_work::*;
 pub(crate) use self::candidate::*;
-pub(crate) use self::candidate_order::{ScanPreference, select_scan_candidates};
+pub(crate) use self::candidate_order::{KnownFiles, ScanPreference, select_scan_candidates};
 use self::collected_graph::*;
 use self::decoded_occurrence::*;
 use self::deep_scan::*;

@@ -308,7 +308,7 @@ fn processes_that_cannot_be_read_do_not_displace_those_that_can() {
     let mut passes = Vec::new();
     for _ in 0..12 {
         let tiers = cursor.tiers_for_selection(|_| Some(1));
-        let selected = select_scan_candidates(&sweep, 3, ScanPreference::Tiers(&tiers));
+        let selected = select_scan_candidates(&sweep, &Default::default(), 3, ScanPreference::Tiers(&tiers));
         let outcomes: Vec<_> = (sweep.iter())
             .map(|(pid, _)| match (selected.contains(pid), *pid < 10) {
                 (true, true) => ((*pid, Some(1)), MemberOutcome::Decoded, 1),

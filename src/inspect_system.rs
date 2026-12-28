@@ -166,6 +166,7 @@ pub(crate) fn select_for_test(
 ) -> Vec<u32> {
     select_excluding_kernel_threads(
         sweep,
+        &[],
         unavailable,
         std::path::Path::new("/proc"),
         cap,

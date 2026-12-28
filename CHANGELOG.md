@@ -27,6 +27,9 @@ versioned separately and are opaque, exact dispatch keys.
   its mechanisms. Until now its calls were only counted.
 - A provider file that becomes shorter while p11scope searches it for function
   tables is named in the report.
+- When more programs run than one look reads, those that use a file named with
+  `--module` are read first. Before, one could be missing from the report on a
+  busy machine ("no scan saw it mapped").
 
 ## [0.8.3] - 2026-12-29
 

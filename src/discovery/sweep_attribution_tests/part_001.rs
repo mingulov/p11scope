@@ -269,7 +269,7 @@ fn cap_448_with_300_identical_callers_attributes_all_300() {
         .collect();
     sweep.extend((0..148).map(|index| (20_000 + index, idle(Some(90_000 + u64::from(index))))));
     assert_eq!(sweep.len(), 448);
-    let selected: BTreeSet<u32> = select_scan_candidates(&sweep, 256, ScanPreference::LowestPid)
+    let selected: BTreeSet<u32> = select_scan_candidates(&sweep, &Default::default(), 256, ScanPreference::LowestPid)
         .into_iter()
         .collect();
     // One representative per provider group: the 300 callers send one.
@@ -330,7 +330,7 @@ fn groups_past_the_cap_leave_unexamined_keys_and_no_match() {
         .map(|index| (10_000 + index, provider_caller()))
         .collect();
     sweep.extend((0..148).map(|index| (20_000 + index, idle(Some(90_000 + u64::from(index))))));
-    let selected: BTreeSet<u32> = select_scan_candidates(&sweep, 64, ScanPreference::LowestPid)
+    let selected: BTreeSet<u32> = select_scan_candidates(&sweep, &Default::default(), 64, ScanPreference::LowestPid)
         .into_iter()
         .collect();
     assert!(!selected.contains(&10_000));

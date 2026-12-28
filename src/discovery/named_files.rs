@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::discovery::elf_needed::read_elf_needed;
 use crate::render::escape_controls;
+use scopekit_procfs::maps::MapEntry;
 
 /// Where a container that shares the host's pid namespace finds the
 /// host's files.
@@ -177,6 +178,37 @@ pub(crate) fn names(input: &Path) -> Vec<OsString> {
     let mut names: Vec<OsString> = input.file_name().map(OsString::from).into_iter().collect();
     names.extend(led.filter(|name| !names.contains(name)));
     names
+}
+
+/// Which mapped files may be the inputs, by the name or the number that maps
+/// show: enough to put a process first, not to say that it has the file.
+#[derive(Debug, Default)]
+pub(crate) struct Likely {
+    names: Vec<OsString>,
+    inodes: Vec<u64>,
+}
+
+impl Likely {
+    pub(crate) fn look(inputs: &[PathBuf]) -> Self {
+        Self {
+            names: inputs.iter().flat_map(|input| names(input)).collect(),
+            inodes: (inputs.iter())
+                .filter_map(|input| Some(identity(input)?.1))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn is_mapped_in(&self, entries: &[MapEntry]) -> bool {
+        entries
+            .iter()
+            .filter(|entry| entry.inode != 0)
+            .any(|entry| {
+                let path = entry.raw_path.as_deref().unwrap_or_default();
+                let name = path.rsplit(|byte| *byte == b'/').next();
+                self.inodes.contains(&entry.inode)
+                    || (self.names.iter()).any(|named| Some(named.as_bytes()) == name)
+            })
+    }
 }
 
 /// The input's file, readable. The error is that of the open made here.

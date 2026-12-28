@@ -112,7 +112,7 @@ fn capped_selection_reserves_slots_for_unfinished_members() {
         CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
     let (key, cursor) = decode_cursor_for_test(1001, 70, 71, false, 0);
     assert!(budget.record_decode_cursor(key, cursor));
-    let mut selected = crate::discovery::engine::select_scan_candidates(&sweep, 1, crate::discovery::engine::ScanPreference::LowestPid);
+    let mut selected = crate::discovery::engine::select_scan_candidates(&sweep, &Default::default(), 1, crate::discovery::engine::ScanPreference::LowestPid);
     assert_eq!(
         selected,
         vec![1002],
@@ -149,6 +149,7 @@ fn capped_selection_excludes_proved_kernel_threads_and_reserves_unread_unfinishe
     let mut credits = 1usize;
     let selected = crate::inspect_system::inventory_cgroup::capped_member_selection(
         &sweep,
+        &[],
         &BTreeSet::new(),
         2,
         &mut budget,

@@ -156,6 +156,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             let select_start = crate::attach::monotonic_ns();
             let selected = select_excluding_kernel_threads(
                 &sweep,
+                discovered.inputs.module_hints(),
                 &sweep_unavailable,
                 Path::new("/proc"),
                 max_scan_pids,

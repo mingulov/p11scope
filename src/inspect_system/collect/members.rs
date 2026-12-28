@@ -175,6 +175,7 @@ pub(in crate::inspect_system) fn collect_members_identity(
         // selection input drops the threads with no user memory.
         let selected = select_excluding_kernel_threads(
             &swept,
+            hints,
             &unavailable,
             Path::new("/proc"),
             cap,

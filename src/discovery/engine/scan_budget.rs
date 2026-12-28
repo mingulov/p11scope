@@ -14,6 +14,7 @@ use super::*;
 /// exclusion predicate above stays separately pinned.
 pub(crate) fn select_excluding_kernel_threads(
     sweep: &SweepSnapshots,
+    named: &[PathBuf],
     unavailable: &BTreeSet<u32>,
     proc_root: &Path,
     cap: usize,
@@ -21,7 +22,7 @@ pub(crate) fn select_excluding_kernel_threads(
     tiers: &crate::discovery::scan_pass::MemberTiers,
 ) -> Vec<u32> {
     let excluded = kernel_thread_exclusions(sweep, unavailable, proc_root);
-    select_excluding_given(sweep, &excluded, cap, budget, tiers)
+    select_excluding_given(sweep, named, &excluded, cap, budget, tiers)
 }
 
 /// The selection half of [`select_excluding_kernel_threads`] over an
@@ -30,6 +31,7 @@ pub(crate) fn select_excluding_kernel_threads(
 /// the cursor recorded any member).
 pub(crate) fn select_excluding_given(
     sweep: &SweepSnapshots,
+    named: &[PathBuf],
     excluded: &BTreeSet<u32>,
     cap: usize,
     budget: &mut CaptureWorkBudget,
@@ -46,14 +48,15 @@ pub(crate) fn select_excluding_given(
         .filter(|(pid, _)| !excluded.contains(pid))
         .cloned()
         .collect();
+    let known = KnownFiles { named };
     if tiers.examined.is_empty()
         && tiers.retry.is_empty()
         && tiers.demoted.is_empty()
         && tiers.turned.is_empty()
     {
-        select_scan_candidates(&eligible, cap, ScanPreference::LowestPid)
+        select_scan_candidates(&eligible, &known, cap, ScanPreference::LowestPid)
     } else {
-        select_scan_candidates(&eligible, cap, ScanPreference::Tiers(tiers))
+        select_scan_candidates(&eligible, &known, cap, ScanPreference::Tiers(tiers))
     }
 }
 

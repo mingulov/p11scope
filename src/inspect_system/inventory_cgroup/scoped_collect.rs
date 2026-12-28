@@ -213,6 +213,7 @@ pub(crate) fn collect_with(
             (sweep.into_iter()).partition(|(pid, _)| too_large.contains(pid));
         selected = capped_member_selection(
             &others,
+            hints,
             &sweep_unavailable,
             cap,
             &mut budget,
@@ -520,8 +521,10 @@ pub(crate) fn charged_census_over_cap(
 /// selection itself), so a capped pass cannot starve resumed work
 /// behind selection order. `read_stat` reads one member's stat;
 /// `charge` takes one credit of the transaction's shared work.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn capped_member_selection(
     sweep: &crate::discovery::engine::SweepSnapshots,
+    named: &[PathBuf],
     unavailable: &BTreeSet<u32>,
     cap: usize,
     budget: &mut CaptureWorkBudget,
@@ -543,8 +546,9 @@ pub(crate) fn capped_member_selection(
             }
             read_stat(pid)
         });
-    let mut selected =
-        crate::discovery::engine::select_excluding_given(sweep, &excluded, cap, budget, tiers);
+    let mut selected = crate::discovery::engine::select_excluding_given(
+        sweep, named, &excluded, cap, budget, tiers,
+    );
     let eligible: BTreeSet<u32> = sweep
         .iter()
         .map(|(pid, _)| *pid)

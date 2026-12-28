@@ -306,9 +306,56 @@ fn candidate_selection_prefers_rare_providers_over_pid_order() {
         (8, vec![map_entry("/usr/lib/libp11-kit.so", 9)]),
         (9001, vec![map_entry("/tmp/uniq-p11.so", 10)]),
     ];
-    assert_eq!(select_scan_candidates(&sweep, 1, ScanPreference::LowestPid), vec![9001]);
-    assert_eq!(select_scan_candidates(&sweep, 2, ScanPreference::LowestPid), vec![9001, 7]);
-    assert_eq!(select_scan_candidates(&sweep, 3, ScanPreference::LowestPid), vec![7, 8, 9001]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 1, ScanPreference::LowestPid), vec![9001]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::LowestPid), vec![9001, 7]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 3, ScanPreference::LowestPid), vec![7, 8, 9001]);
+}
+
+/// Every mapped `.so` counts for the order, so a machine with many programs has
+/// more rare libraries than places. The files the user named come first, and
+/// still every program has its turn in repeated passes.
+#[test]
+fn a_named_library_is_read_before_rarer_ones_and_nobody_starves() {
+    let maps = |path: &str, inode: u64| {
+        vec![MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode,
+            raw_path: Some(path.as_bytes().to_vec()),
+        }]
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let linked = dir.path().join("linked.so");
+    std::fs::write(&linked, b"library").unwrap();
+    let number = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&linked).unwrap());
+    let named = [PathBuf::from("/opt/hsm/named.so"), linked];
+    let mut sweep: Vec<(u32, Vec<MapEntry>)> = (100..164u32)
+        .map(|pid| (pid, maps(&format!("/usr/lib/rare-{pid}.so"), u64::from(pid))))
+        .collect();
+    for pid in [900, 901] {
+        sweep.push((pid, maps("/opt/hsm/named.so", 9000)));
+        sweep.push((pid + 10, maps("/other/name.so", number)));
+    }
+    let known = KnownFiles { named: &named };
+    let first = select_scan_candidates(&sweep, &known, 4, ScanPreference::LowestPid);
+    assert_eq!(first, vec![900, 910, 100, 101]);
+    // One that was read and gave up its place waits like the others.
+    let stale = [900, 901].into();
+    let later = select_scan_candidates(&sweep, &known, 4, ScanPreference::NotStale(&stale));
+    assert_eq!(later, vec![910, 100, 101, 102]);
+    // Twice as many named libraries as places.
+    for pid in 200..208u32 {
+        sweep.push((pid, maps(&format!("/{pid}/named.so"), u64::from(pid))));
+    }
+    let mut tiers = crate::discovery::scan_pass::MemberTiers::default();
+    for _ in 0..(64 + 8 + 2usize).div_ceil(4) {
+        let pass = select_scan_candidates(&sweep, &known, 4, ScanPreference::Tiers(&tiers));
+        tiers.examined.extend(pass);
+    }
+    assert!((100..164).chain(200..208).all(|pid| tiers.examined.contains(&pid)));
 }
 
 /// Rarity contract for linker-startup transients: a sleeper whose maps still
@@ -368,7 +415,7 @@ fn selection_prefers_ld_so_cache_transient_before_settled_group() {
         (103, settled()),
         (104, transient()),
     ];
-    assert_eq!(select_scan_candidates(&sweep, 2, ScanPreference::LowestPid), vec![104, 100]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::LowestPid), vec![104, 100]);
     // Second-pid transient: `[second, lowest]`.
     let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
         (100, settled()),
@@ -377,7 +424,7 @@ fn selection_prefers_ld_so_cache_transient_before_settled_group() {
         (103, settled()),
         (104, settled()),
     ];
-    assert_eq!(select_scan_candidates(&sweep, 2, ScanPreference::LowestPid), vec![101, 100]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::LowestPid), vec![101, 100]);
     // Highest-pid pure subset: `[lowest, subset]`, not a pid prefix.
     let sweep: Vec<(u32, Vec<MapEntry>)> = vec![
         (100, settled()),
@@ -386,7 +433,7 @@ fn selection_prefers_ld_so_cache_transient_before_settled_group() {
         (103, settled()),
         (104, subset()),
     ];
-    assert_eq!(select_scan_candidates(&sweep, 2, ScanPreference::LowestPid), vec![100, 104]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::LowestPid), vec![100, 104]);
 }
 
 /// F2: the published over-cap diagnostic agrees with the actual selected
@@ -445,7 +492,7 @@ fn selection_edges_tie_break_empty_key_under_cap() {
         (40, vec![map_entry("/usr/lib/libb.so", 12)]),
         (41, vec![map_entry("/usr/lib/libb.so", 12)]),
     ];
-    assert_eq!(select_scan_candidates(&tied, 2, ScanPreference::LowestPid), vec![30, 40]);
+    assert_eq!(select_scan_candidates(&tied, &Default::default(), 2, ScanPreference::LowestPid), vec![30, 40]);
     // Empty key: pids with no provider mapping (no entries at all, or an
     // anonymous mapping) trail as individuals behind the representatives.
     let keyed: Vec<(u32, Vec<MapEntry>)> = vec![
@@ -453,8 +500,8 @@ fn selection_edges_tie_break_empty_key_under_cap() {
         (100, vec![]),
         (101, vec![map_entry("/usr/lib/liba.so", 0)]),
     ];
-    assert_eq!(select_scan_candidates(&keyed, 2, ScanPreference::LowestPid), vec![7, 100]);
-    assert_eq!(select_scan_candidates(&keyed, 3, ScanPreference::LowestPid), vec![7, 100, 101]);
+    assert_eq!(select_scan_candidates(&keyed, &Default::default(), 2, ScanPreference::LowestPid), vec![7, 100]);
+    assert_eq!(select_scan_candidates(&keyed, &Default::default(), 3, ScanPreference::LowestPid), vec![7, 100, 101]);
     // Under cap: the sweep length fits, so the selection is the identity —
     // all pids ascending however unsorted the input.
     let under: Vec<(u32, Vec<MapEntry>)> = vec![
@@ -462,7 +509,7 @@ fn selection_edges_tie_break_empty_key_under_cap() {
         (9, vec![]),
         (30, vec![map_entry("/tmp/uniq-p11.so", 10)]),
     ];
-    assert_eq!(select_scan_candidates(&under, 3, ScanPreference::LowestPid), vec![9, 30, 50]);
+    assert_eq!(select_scan_candidates(&under, &Default::default(), 3, ScanPreference::LowestPid), vec![9, 30, 50]);
 }
 
 /// Freshness-tiered selection with nothing scanned agrees exactly with
@@ -492,8 +539,8 @@ fn fresh_first_selection_with_empty_scanned_matches_rarity_selection() {
     let empty = crate::discovery::scan_pass::MemberTiers::default();
     for cap in 1..=sweep.len() {
         assert_eq!(
-            select_scan_candidates(&sweep, cap, ScanPreference::Tiers(&empty)),
-            select_scan_candidates(&sweep, cap, ScanPreference::LowestPid),
+            select_scan_candidates(&sweep, &Default::default(), cap, ScanPreference::Tiers(&empty)),
+            select_scan_candidates(&sweep, &Default::default(), cap, ScanPreference::LowestPid),
             "empty freshness agrees at cap {cap}"
         );
     }
@@ -531,11 +578,11 @@ fn fresh_first_selection_rescues_a_newcomer_group_below_the_cut() {
     // Pass 1: nothing scanned yet; the newcomer group loses the cut.
     let first = crate::discovery::scan_pass::MemberTiers::default();
     assert_eq!(
-        select_scan_candidates(&sweep, 2, ScanPreference::Tiers(&first)),
+        select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::Tiers(&first)),
         vec![10, 20]
     );
     // Pure rarity repeats pass 1 forever: the newcomer never scans.
-    assert_eq!(select_scan_candidates(&sweep, 2, ScanPreference::LowestPid), vec![10, 20]);
+    assert_eq!(select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::LowestPid), vec![10, 20]);
     // Pass 2: pass 1 scanned {10, 20}; the all-fresh newcomer group
     // jumps ahead of the all-scanned rare group.
     let scanned = crate::discovery::scan_pass::MemberTiers {
@@ -543,7 +590,7 @@ fn fresh_first_selection_rescues_a_newcomer_group_below_the_cut() {
         ..Default::default()
     };
     assert_eq!(
-        select_scan_candidates(&sweep, 2, ScanPreference::Tiers(&scanned)),
+        select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::Tiers(&scanned)),
         vec![21, 30]
     );
 }
@@ -577,7 +624,7 @@ fn never_scanned_selection_rep_survives_the_skip_set() {
         ..Default::default()
     };
     assert_eq!(
-        select_scan_candidates(&sweep, 1, ScanPreference::Tiers(&tiers)),
+        select_scan_candidates(&sweep, &Default::default(), 1, ScanPreference::Tiers(&tiers)),
         vec![264],
         "fresh-first diverts the group's rep to the never-scanned member"
     );
@@ -634,7 +681,7 @@ fn mixed_group_rep_prefers_a_decoded_member_over_never_scanned() {
         ..Default::default()
     };
     assert_eq!(
-        select_scan_candidates(&sweep, 2, ScanPreference::Tiers(&tiers)),
+        select_scan_candidates(&sweep, &Default::default(), 2, ScanPreference::Tiers(&tiers)),
         vec![20, 10],
         "the mixed group is represented by its decoded member; the stale group keeps lowest pid"
     );
@@ -683,14 +730,14 @@ fn kernel_threads_first_in_pid_order_do_not_consume_deep_scan_slots() {
     assert_eq!(excluded.len(), 260, "{excluded:?}");
     // The bug this pins: without the exclusion the 256 cap fills with
     // kernel threads and no user process is selected.
-    let unfiltered = select_scan_candidates(&sweep, 256, ScanPreference::LowestPid);
+    let unfiltered = select_scan_candidates(&sweep, &Default::default(), 256, ScanPreference::LowestPid);
     assert_eq!(unfiltered.len(), 256);
     assert!(unfiltered.iter().all(|pid| *pid < 10000), "{unfiltered:?}");
     let eligible: Vec<(u32, Vec<MapEntry>)> = sweep
         .into_iter()
         .filter(|(pid, _)| !excluded.contains(pid))
         .collect();
-    let selected = select_scan_candidates(&eligible, 256, ScanPreference::LowestPid);
+    let selected = select_scan_candidates(&eligible, &Default::default(), 256, ScanPreference::LowestPid);
     assert_eq!(selected.len(), 40, "{selected:?}");
     assert!(selected.iter().all(|pid| *pid >= 10000), "{selected:?}");
     let _ = std::fs::remove_dir_all(&proc_root);

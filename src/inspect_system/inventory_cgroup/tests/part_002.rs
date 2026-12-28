@@ -647,6 +647,7 @@ fn capped_selection_charges_each_stat_read_once() {
         let mut budget = CaptureWorkBudget::default();
         let _ = super::capped_member_selection(
             &sweep,
+            &[],
             &BTreeSet::new(),
             64,
             &mut budget,

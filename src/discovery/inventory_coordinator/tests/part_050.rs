@@ -6,13 +6,16 @@
 /// exhaustion verdict exactly once.
 #[test]
 fn walk_bound_terminal_history_has_no_stale_progress_and_single_verdicts() {
-    // The first pass must stop with work to resume and the two after it must
-    // stall. Here the third pass needs about 7900 units to publish.
-    const WALK_UNITS: usize = 7800;
+    // How much a pass needs differs a little between machines. This allowance
+    // is far below what publishing needs (about 7900 units), so the passes
+    // resume the scan until it is done and stall from then on.
+    const WALK_UNITS: usize = 5000;
+    const PASS_CAP: usize = 14;
     let (_dir, _child, mut coordinator) = cgroup_provider_scene();
     let mut state = CgroupWalkState::default();
     let mut unfinished_first = false;
-    for _ in 0..3 {
+    let mut stalled = 0;
+    for _ in 0..PASS_CAP {
         let taken = std::mem::take(&mut state);
         let limits = CgroupWalkLimits {
             work_units: WALK_UNITS,
@@ -36,7 +39,14 @@ fn walk_bound_terminal_history_has_no_stale_progress_and_single_verdicts() {
             unfinished_first = completion.progress.is_some();
         }
         state = completion.state;
+        if completion.progress.is_none() {
+            stalled += 1;
+            if stalled == 2 {
+                break;
+            }
+        }
     }
+    assert_eq!(stalled, 2, "two passes must stall within {PASS_CAP} (setup pin)");
     assert!(
         unfinished_first,
         "the first pass must stop with resumable progress (setup pin)"

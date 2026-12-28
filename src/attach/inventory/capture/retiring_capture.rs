@@ -219,16 +219,7 @@ impl RetiredCapture {
             Some(inner) => {
                 let state = inner.state_mut();
                 service_with(&mut self.book, window, |max, deadline, dispatch| {
-                    let mut high_water = state.discovery_fill_bytes();
-                    let result = service_inventory_discovery_with(
-                        max,
-                        deadline,
-                        || {
-                            high_water = high_water.max(state.discovery_fill_bytes());
-                            state.dequeue_discovery()
-                        },
-                        dispatch,
-                    );
+                    let (result, high_water) = state.service_discovery(max, deadline, dispatch);
                     (result, state.discovery_head_pending(), high_water)
                 })
             }

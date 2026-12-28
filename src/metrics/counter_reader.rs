@@ -494,52 +494,18 @@ impl CounterSource for BankedSource<'_> {
             cells,
             ReaderShapeCause::BankInnerShape,
         )?;
-        let rvs = || rvs.iter().copied();
-        let internal = self.native.internal_total(slot)?;
-        Ok(match mode {
+        let stats = match mode {
             CounterMode::Counts => {
-                let stats: PerCpuArray<_, CountStats> =
-                    PerCpuArray::try_from(map).map_err(|_| ReadStage::Stats)?;
-                let values = stats.get(&cell, 0).map_err(|_| ReadStage::Stats)?;
-                self.native.cpu_count(values.len(), ReadStage::Stats)?;
-                CounterRow::fold(
-                    slot,
-                    mode,
-                    values.iter().map(CounterCell::Counts),
-                    rvs(),
-                    limits,
-                    internal,
-                )
+                NativeStats::Counts(PerCpuArray::try_from(map).map_err(|_| ReadStage::Stats)?)
             }
             CounterMode::Timestamps => {
-                let stats: PerCpuArray<_, TimestampStats> =
-                    PerCpuArray::try_from(map).map_err(|_| ReadStage::Stats)?;
-                let values = stats.get(&cell, 0).map_err(|_| ReadStage::Stats)?;
-                self.native.cpu_count(values.len(), ReadStage::Stats)?;
-                CounterRow::fold(
-                    slot,
-                    mode,
-                    values.iter().map(CounterCell::Timestamps),
-                    rvs(),
-                    limits,
-                    internal,
-                )
+                NativeStats::Timestamps(PerCpuArray::try_from(map).map_err(|_| ReadStage::Stats)?)
             }
             CounterMode::Latency => {
-                let stats: PerCpuArray<_, SlotStats> =
-                    PerCpuArray::try_from(map).map_err(|_| ReadStage::Stats)?;
-                let values = stats.get(&cell, 0).map_err(|_| ReadStage::Stats)?;
-                self.native.cpu_count(values.len(), ReadStage::Stats)?;
-                CounterRow::fold(
-                    slot,
-                    mode,
-                    values.iter().map(CounterCell::Latency),
-                    rvs(),
-                    limits,
-                    internal,
-                )
+                NativeStats::Latency(PerCpuArray::try_from(map).map_err(|_| ReadStage::Stats)?)
             }
-        })
+        };
+        self.native.fold_cell(&stats, cell, slot, rvs, limits)
     }
     fn health(&self) -> Result<CounterHealth, ReadStage> {
         self.native.health()
@@ -749,6 +715,57 @@ impl<'a> NativeSource<'a> {
         })
     }
 
+    /// One slot's row from its cell of `stats`: the own map, or a bank's.
+    fn fold_cell(
+        &self,
+        stats: &NativeStats<'_>,
+        cell: u32,
+        slot: &Slot,
+        rvs: &[(RvKey, u64)],
+        limits: CounterLimits,
+    ) -> Result<Result<CounterRow, CounterIssue>, ReadStage> {
+        let rvs = || rvs.iter().copied();
+        let internal = self.internal_total(slot)?;
+        Ok(match stats {
+            NativeStats::Counts(stats) => {
+                let values = stats.get(&cell, 0).map_err(|_| ReadStage::Stats)?;
+                self.cpu_count(values.len(), ReadStage::Stats)?;
+                CounterRow::fold(
+                    slot,
+                    self.mode,
+                    values.iter().map(CounterCell::Counts),
+                    rvs(),
+                    limits,
+                    internal,
+                )
+            }
+            NativeStats::Timestamps(stats) => {
+                let values = stats.get(&cell, 0).map_err(|_| ReadStage::Stats)?;
+                self.cpu_count(values.len(), ReadStage::Stats)?;
+                CounterRow::fold(
+                    slot,
+                    self.mode,
+                    values.iter().map(CounterCell::Timestamps),
+                    rvs(),
+                    limits,
+                    internal,
+                )
+            }
+            NativeStats::Latency(stats) => {
+                let values = stats.get(&cell, 0).map_err(|_| ReadStage::Stats)?;
+                self.cpu_count(values.len(), ReadStage::Stats)?;
+                CounterRow::fold(
+                    slot,
+                    self.mode,
+                    values.iter().map(CounterCell::Latency),
+                    rvs(),
+                    limits,
+                    internal,
+                )
+            }
+        })
+    }
+
     fn cpu_count(&self, count: usize, stage: ReadStage) -> Result<(), ReadStage> {
         if count == self.cpus {
             Ok(())
@@ -793,46 +810,7 @@ impl CounterSource for NativeSource<'_> {
         rvs: &[(RvKey, u64)],
         limits: CounterLimits,
     ) -> Result<Result<CounterRow, CounterIssue>, ReadStage> {
-        let rvs = || rvs.iter().copied();
-        let internal = self.internal_total(slot)?;
-        Ok(match &self.stats {
-            NativeStats::Counts(stats) => {
-                let values = stats.get(&slot.index, 0).map_err(|_| ReadStage::Stats)?;
-                self.cpu_count(values.len(), ReadStage::Stats)?;
-                CounterRow::fold(
-                    slot,
-                    self.mode,
-                    values.iter().map(CounterCell::Counts),
-                    rvs(),
-                    limits,
-                    internal,
-                )
-            }
-            NativeStats::Timestamps(stats) => {
-                let values = stats.get(&slot.index, 0).map_err(|_| ReadStage::Stats)?;
-                self.cpu_count(values.len(), ReadStage::Stats)?;
-                CounterRow::fold(
-                    slot,
-                    self.mode,
-                    values.iter().map(CounterCell::Timestamps),
-                    rvs(),
-                    limits,
-                    internal,
-                )
-            }
-            NativeStats::Latency(stats) => {
-                let values = stats.get(&slot.index, 0).map_err(|_| ReadStage::Stats)?;
-                self.cpu_count(values.len(), ReadStage::Stats)?;
-                CounterRow::fold(
-                    slot,
-                    self.mode,
-                    values.iter().map(CounterCell::Latency),
-                    rvs(),
-                    limits,
-                    internal,
-                )
-            }
-        })
+        self.fold_cell(&self.stats, slot.index, slot, rvs, limits)
     }
     fn health(&self) -> Result<CounterHealth, ReadStage> {
         let read = |index| -> Result<bool, ReadStage> {

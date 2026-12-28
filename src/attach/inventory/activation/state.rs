@@ -384,10 +384,29 @@ impl InventoryState {
         self.links.len()
     }
 
-    pub(in crate::attach::inventory) fn dequeue_discovery(
+    /// One bounded discovery drain plus its high-water: the maximum fill
+    /// sampled before each dequeue, or `None` when no reader existed to
+    /// sample.
+    pub(in crate::attach::inventory) fn service_discovery(
         &mut self,
-    ) -> Result<Option<DiscoveryRecord>> {
-        self.discovery_dequeue()
+        max_records: usize,
+        deadline: Instant,
+        dispatch: impl FnMut(DiscoveryRecord) -> Result<()>,
+    ) -> (
+        std::result::Result<InventoryDiscoveryService, InventoryDispatchFailure>,
+        Option<u64>,
+    ) {
+        let mut high_water = self.discovery_fill_bytes();
+        let result = service_inventory_discovery_with(
+            max_records,
+            deadline,
+            || {
+                high_water = high_water.max(self.discovery_fill_bytes());
+                self.discovery_dequeue()
+            },
+            dispatch,
+        );
+        (result, high_water)
     }
 
     /// Keymeta Task 7 (spec §17.4): one INFO dequeue (`None` before

@@ -88,20 +88,7 @@ impl OwnedProducerDetach {
             crate::run::capture_diagnostics_on(),
         );
         *wall_ms = record_detach_wall_ms(*wall_ms, had_work, detach_wall_ms_since(started));
-        let complete =
-            matches!(&exit, cleanup_worker::CleanupExit::Completed(receipt) if receipt.completed);
-        let result = match cleanup_worker::settle_cleanup_exit(exit) {
-            Ok(joined_failures) => {
-                failures.extend(joined_failures);
-                if !complete && failures.is_empty() {
-                    failures
-                        .push("joined producer cleanup did not prove complete settlement".into());
-                }
-                Ok(())
-            }
-            Err(interrupted) => Err(interrupted.into()),
-        };
-        let result = finish_producer_detach(detached, failures, result);
+        let result = settle_joined_cleanup(exit, failures, detached);
         if result.is_ok() {
             *self = Self::Complete;
         }
@@ -167,21 +154,8 @@ impl OwnedProducerDetach {
             return Ok(ProducerDetachProgress::Pending);
         };
         *wall_ms = record_detach_wall_ms(*wall_ms, had_work, detach_wall_ms_since(started));
-        let complete = receipt.completed;
-        let result = match cleanup_worker::settle_cleanup_exit(
-            cleanup_worker::CleanupExit::Completed(receipt),
-        ) {
-            Ok(joined_failures) => {
-                failures.extend(joined_failures);
-                if !complete && failures.is_empty() {
-                    failures
-                        .push("joined producer cleanup did not prove complete settlement".into());
-                }
-                Ok(())
-            }
-            Err(interrupted) => Err(interrupted.into()),
-        };
-        let result = finish_producer_detach(detached, failures, result);
+        let exit = cleanup_worker::CleanupExit::Completed(receipt);
+        let result = settle_joined_cleanup(exit, failures, detached);
         if result.is_ok() {
             *self = Self::Complete;
         } else {
@@ -190,6 +164,28 @@ impl OwnedProducerDetach {
         result?;
         Ok(ProducerDetachProgress::Complete)
     }
+}
+
+/// What a joined cleanup worker settles, however it was waited for: its
+/// failures are kept, and an incomplete one that names none gets a name.
+fn settle_joined_cleanup(
+    exit: cleanup_worker::CleanupExit,
+    failures: &mut Vec<String>,
+    detached: &mut bool,
+) -> Result<()> {
+    let complete =
+        matches!(&exit, cleanup_worker::CleanupExit::Completed(receipt) if receipt.completed);
+    let result = match cleanup_worker::settle_cleanup_exit(exit) {
+        Ok(joined_failures) => {
+            failures.extend(joined_failures);
+            if !complete && failures.is_empty() {
+                failures.push("joined producer cleanup did not prove complete settlement".into());
+            }
+            Ok(())
+        }
+        Err(interrupted) => Err(interrupted.into()),
+    };
+    finish_producer_detach(detached, failures, result)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

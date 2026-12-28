@@ -80,7 +80,7 @@ use super::activation::{
     ActiveInventory, InventoryEndpoint, InventoryGroupRequest, InventoryHealthSnapshot,
     InventoryLinkIdentity, InventoryLinkIo, InventoryLinked, InventoryState, InventoryTargets,
     RetiredInventory, RetiringInventory, attach_published_entry_with, attach_published_return_with,
-    require_live_pid_custody, service_inventory_discovery_with, validate_entry,
+    require_live_pid_custody, validate_entry,
 };
 use super::callers::{CallerRowFault, CallerUseCursor, CallerUseIo};
 use super::{AttachBackend, PreparedInventory, Scope};

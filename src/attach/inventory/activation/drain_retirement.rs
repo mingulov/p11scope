@@ -112,8 +112,7 @@ impl RetiringInventory {
         }
     }
 
-    /// One retiring drain plus its high-water: the maximum fill sampled
-    /// before each dequeue, or `None` when no reader existed to sample.
+    /// [`InventoryState::service_discovery`] of the retiring state.
     pub(in crate::attach::inventory) fn service_discovery(
         &mut self,
         max_records: usize,
@@ -124,17 +123,7 @@ impl RetiringInventory {
         Option<u64>,
     ) {
         let state = self.state.as_mut().unwrap();
-        let mut high_water = state.discovery_fill_bytes();
-        let result = service_inventory_discovery_with(
-            max_records,
-            deadline,
-            || {
-                high_water = high_water.max(state.discovery_fill_bytes());
-                state.discovery_dequeue()
-            },
-            dispatch,
-        );
-        (result, high_water)
+        state.service_discovery(max_records, deadline, dispatch)
     }
 
     /// Keymeta Task 7 (spec §17.4): one retiring INFO dequeue

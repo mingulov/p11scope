@@ -382,6 +382,41 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
+    /// Names why a program that maps a watched file was not matched to it, if
+    /// the sweep has no row about that. A missing proof on an overlay is over
+    /// once a pass has looked at the program.
+    fn name_refused_match(
+        &mut self,
+        catalog: &crate::inspect_system::Catalog,
+        process: &crate::inspect_system::ProcessRecord,
+        caller: Option<CallerId>,
+    ) {
+        use crate::inspect_system::MemberStatus;
+        let MemberStatus::NotSelected { loss: Some(loss) } = &process.status else {
+            return;
+        };
+        let has_row = |gap: &crate::inspect_system::PidGap| {
+            gap.pid == Some(process.pid) && gap.subject == "maps attribution"
+        };
+        if catalog.skipped.iter().any(has_row) {
+            return;
+        }
+        let row = RegistryGap {
+            caller,
+            module: None,
+            pid: Some(process.pid),
+            subject: "maps attribution".into(),
+            reason: loss.clone(),
+            budget: None,
+            units: None,
+        };
+        if AttributionLoss::named_by(loss).is_some_and(|loss| !loss.fails_the_pass()) {
+            self.record_until_looked(row);
+        } else {
+            self.registry.record_gap(row);
+        }
+    }
+
     /// Project one catalog pass into the registry, per member: its
     /// mappings (deep-scanned or maps-matched) carrying the attach set's
     /// admission verdicts, its absences (authoritative only for a complete
@@ -397,6 +432,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         verdicts: &BTreeMap<AttachModuleKey, AttachVerdict>,
         now_ns: u64,
     ) {
+        use crate::discovery::overlay_witness::UnprovenFile;
         use crate::inspect_system::{MemberStatus, ObservationEvidence};
         self.pairs.begin_catalog_pass();
         self.pairs
@@ -427,10 +463,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let cut_short: BTreeSet<u32> = catalog
             .skipped
             .iter()
-            .filter(|gap| {
-                !crate::discovery::overlay_witness::witness_unavailable_refusal(&gap.reason)
-            })
+            .filter(|gap| UnprovenFile::told_by(&gap.reason).is_none())
             .filter_map(|gap| gap.pid)
+            .collect();
+        let unproven: BTreeSet<_> = (catalog.skipped.iter())
+            .filter(|gap| UnprovenFile::told_by(&gap.reason) == Some(UnprovenFile::NoAnswer))
+            .filter_map(|gap| Some((gap.pid?, gap.subject.as_str())))
             .collect();
         let read = |key: &ModuleKey| {
             (catalog.objects.iter()).any(|object| catalog_module_key(object).same_file(key))
@@ -444,21 +482,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // with no caller endpoint, mirroring the admitted
                 // demotion arm below; members the sweep already gapped
                 // keep exactly their sweep gap.
-                if let MemberStatus::NotSelected { loss: Some(loss) } = &process.status
-                    && !catalog.skipped.iter().any(|gap| {
-                        gap.pid == Some(process.pid) && gap.subject == "maps attribution"
-                    })
-                {
-                    self.registry.record_gap(RegistryGap {
-                        caller: None,
-                        module: None,
-                        pid: Some(process.pid),
-                        subject: "maps attribution".into(),
-                        reason: loss.clone(),
-                        budget: None,
-                        units: None,
-                    });
-                }
+                self.name_refused_match(catalog, process, None);
                 continue;
             };
             // Unchanged and unread, with nothing mapped before this pass to
@@ -504,21 +528,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // loss row — the sm1-254/run75 silence). The member's own
                 // loss names the refusal; members the sweep already
                 // gapped keep exactly their sweep gap.
-                if let MemberStatus::NotSelected { loss: Some(loss) } = &process.status
-                    && !catalog.skipped.iter().any(|gap| {
-                        gap.pid == Some(process.pid) && gap.subject == "maps attribution"
-                    })
-                {
-                    self.registry.record_gap(RegistryGap {
-                        caller: Some(caller),
-                        module: None,
-                        pid: Some(process.pid),
-                        subject: "maps attribution".into(),
-                        reason: loss.clone(),
-                        budget: None,
-                        units: None,
-                    });
-                }
+                self.name_refused_match(catalog, process, Some(caller));
                 self.registry.note_member_unscanned(caller);
                 self.semantic_tail.physically_uncertain(caller);
                 self.pairs.observe_unknown_mappings(caller);
@@ -563,12 +573,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let key = info.key.clone();
                 match observation.evidence {
                     ObservationEvidence::DeepScan => {
-                        self.registry.note_admitted(
-                            admitted,
-                            info,
-                            MappingEvidence::DeepScan,
-                            now_ns,
-                        );
+                        let is_unproven = unproven.contains(&(process.pid, &*observation.path));
+                        let evidence = if is_unproven {
+                            MappingEvidence::Unproven
+                        } else {
+                            MappingEvidence::DeepScan
+                        };
+                        (self.registry).note_admitted(admitted, info, evidence, now_ns);
                         deep_scanned = true;
                     }
                     ObservationEvidence::MapsMatch => {
@@ -746,8 +757,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 _ => None,
             })
             .collect();
-        let other_maps_loss = (catalog.skipped.iter())
-            .any(|gap| gap.subject == "maps attribution" && coverage_row(gap).is_none());
+        let other_maps_loss = (catalog.skipped.iter()).any(|gap| {
+            gap.subject == "maps attribution"
+                && matches!(coverage_row(gap), None | Some(CoverageRow::Unproven))
+        });
         // So is a claim about a member an earlier pass looked at.
         let vacuous: BTreeSet<u32> = (unexamined_pids.iter())
             .filter(|pid| retained.contains(pid) || self.looked_at(catalog, **pid))
@@ -774,7 +787,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             };
             match says {
                 // One pending-look row per pid: a later look retires it, so folded occurrences share it.
-                Some(CoverageRow::Unexamined(_)) => self.record_until_looked(row),
+                Some(CoverageRow::Unexamined(_) | CoverageRow::Unproven) => {
+                    self.record_until_looked(row);
+                }
                 // One pending-look scope marker per pass, retired the same way.
                 Some(CoverageRow::Capped) => {
                     staged_capped_loss = true;

@@ -543,19 +543,25 @@ fn stage_for_witness_unavailable(
     }
 }
 
-/// Whether a gap reason is the unavailable refusal: the canonical
-/// reason or any enriched one. Retries and degraded-mode arms match
-/// the family, never one spelling.
-pub(crate) fn witness_unavailable_refusal(reason: &str) -> bool {
-    reason.starts_with(GAP_WITNESS_UNAVAILABLE)
+/// What a gap says about a file on an overlay that is not proven. Such a scan
+/// ran to its end, nothing cut it short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnprovenFile {
+    /// The kernel gave no answer: nothing is known against the file.
+    NoAnswer,
+    /// The program maps another file.
+    Another,
 }
 
-/// Whether a gap reason says that the kernel gave no answer. Nothing is known
-/// against the file then, unlike after "another file".
-pub(crate) fn witness_gave_no_answer(reason: &str) -> bool {
-    witness_unavailable_refusal(reason)
-        || reason == GAP_ANCHOR_BINDING_FAILED
-        || reason == GAP_BUDGET_EXHAUSTED
+impl UnprovenFile {
+    /// The one place that knows these reasons.
+    pub(crate) fn told_by(reason: &str) -> Option<Self> {
+        if reason.starts_with(GAP_WITNESS_REFUSED) {
+            Some(Self::Another)
+        } else {
+            (reason.starts_with(ORIGINAL_FILE_UNPROVEN)).then_some(Self::NoAnswer)
+        }
+    }
 }
 
 /// The internal verdict line: the verdict token, the machine stage

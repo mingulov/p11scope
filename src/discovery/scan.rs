@@ -15,8 +15,8 @@ use crate::discovery::identity::{
 #[cfg(test)]
 use crate::discovery::overlay_witness::GAP_WITNESS_UNAVAILABLE;
 use crate::discovery::overlay_witness::{
-    OVERLAY_WITNESS_QUERIES_PER_SCAN, WitnessDiagnosis, WitnessFailure, WitnessOutcome,
-    WitnessStage, WitnessVerdict, prove_original_file_diagnosed, witness_gave_no_answer,
+    OVERLAY_WITNESS_QUERIES_PER_SCAN, UnprovenFile, WitnessDiagnosis, WitnessFailure,
+    WitnessOutcome, WitnessStage, WitnessVerdict, prove_original_file_diagnosed,
 };
 use crate::discovery::retained_member::RetainedGroupMember;
 use crate::discovery::scan_pass::{

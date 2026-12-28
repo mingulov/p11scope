@@ -146,12 +146,15 @@ pub(crate) enum MappingEvidence {
     /// C1b: the caller's confirmed maps show the pinned object by exact
     /// `(device, inode)`; the caller itself was not decoded.
     MapsMatch,
+    /// A deep scan too, but the kernel has not said yet that the caller maps
+    /// this file and not another one with its number.
+    Unproven,
 }
 
 impl MappingEvidence {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::DeepScan => "deep_scan",
+            Self::DeepScan | Self::Unproven => "deep_scan",
             Self::MapsMatch => "maps_match",
         }
     }
@@ -425,7 +428,8 @@ pub(crate) struct EdgeRecord {
     pub module: ModuleId,
     pub mapping: MappingState,
     pub mapping_reason: Option<String>,
-    /// How the latest mapping note was established (`mapping.evidence`).
+    /// How the latest mapping note was established (`mapping.evidence`), one
+    /// without a proof only while there was none before.
     pub mapping_evidence: MappingEvidence,
     pub mapping_first_seen_ns: u64,
     pub mapping_last_seen_ns: u64,

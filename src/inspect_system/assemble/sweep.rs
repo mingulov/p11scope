@@ -243,10 +243,32 @@ pub(in crate::inspect_system) fn unexamined_maps_gap(pid: u32, count: usize) -> 
 pub(crate) enum CoverageRow {
     /// This process maps shared objects no deep scan examined.
     Unexamined(u32),
+    /// The kernel has not proven yet which file on an overlay some have.
+    Unproven,
     /// The scan limit left something uncovered.
     Capped,
     /// The scan limit was reached and nothing was left uncovered.
     Complete,
+}
+
+const NOT_ATTRIBUTED: &str =
+    "processes mapping pinned provider objects were not attributed to them: ";
+const REASONS_ELSEWHERE: &str = " (per-process reasons in the process table)";
+
+/// The row that counts the losses of a pass.
+pub(super) fn not_attributed(losses: &str) -> String {
+    format!("{NOT_ATTRIBUTED}{losses}{REASONS_ELSEWHERE}")
+}
+
+/// Whether such a row counts nothing but missing proofs.
+fn counts_missing_proofs(reason: &str) -> bool {
+    let losses =
+        (reason.strip_prefix(NOT_ATTRIBUTED)).and_then(|rest| rest.strip_suffix(REASONS_ELSEWHERE));
+    losses.is_some_and(|losses| {
+        (losses.split(", ").filter_map(|loss| loss.split_once(' '))).all(|(_, label)| {
+            AttributionLoss::named_by(label).is_some_and(|loss| !loss.fails_the_pass())
+        })
+    })
 }
 
 /// The one place that knows these rows, for whoever files or drops them.
@@ -255,6 +277,9 @@ pub(crate) fn coverage_row(gap: &PidGap) -> Option<CoverageRow> {
         Some(pid) => (gap.subject == "maps attribution"
             && crate::inspect_system::is_unexamined_maps_reason(&gap.reason))
         .then_some(CoverageRow::Unexamined(pid)),
+        None if gap.subject == "maps attribution" => {
+            counts_missing_proofs(&gap.reason).then_some(CoverageRow::Unproven)
+        }
         None if gap.subject != "discovery capped" => None,
         None if gap.reason.starts_with("attribution complete") => Some(CoverageRow::Complete),
         None => Some(CoverageRow::Capped),

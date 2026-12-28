@@ -743,7 +743,7 @@ fn k1_production_guard_retry(
     key: ObjectKey,
     maps: &dyn Fn() -> Vec<MapEntry>,
 ) -> Result<(Result<(), String>, u64, u32), String> {
-    use crate::discovery::overlay_witness::witness_unavailable_refusal;
+    use crate::discovery::overlay_witness::UnprovenFile;
     let mut total = 0u64;
     for attempt in 1..=3u32 {
         let live = maps();
@@ -758,7 +758,7 @@ fn k1_production_guard_retry(
             ));
         }
         let retry =
-            matches!(&result, Err(reason) if witness_unavailable_refusal(reason)) && attempt < 3;
+            matches!(&result, Err(reason) if UnprovenFile::told_by(reason) == Some(UnprovenFile::NoAnswer)) && attempt < 3;
         if retry {
             eprintln!("K1_DEEP_SCAN {label} attempt {attempt}: transient unavailable, retrying");
             continue;

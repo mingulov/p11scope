@@ -860,7 +860,7 @@ fn empty_bound() -> Bound {
 /// read uncertain even as its transaction completes.
 fn member_gap_truncates_transaction(reason: &str) -> bool {
     scan_skip_truncates(reason)
-        && !reason.starts_with(crate::discovery::overlay_witness::ORIGINAL_FILE_UNPROVEN)
+        && crate::discovery::overlay_witness::UnprovenFile::told_by(reason).is_none()
         && reason != crate::discovery::scan::REPLACED_PROVIDER_REASON
 }
 

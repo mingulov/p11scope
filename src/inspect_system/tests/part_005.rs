@@ -558,6 +558,47 @@
         );
     }
 
+    /// A row that counts only missing proofs of files on an overlay goes once
+    /// all were looked at; one that counts another loss too stays.
+    #[test]
+    fn a_row_about_missing_proofs_is_known_as_one() {
+        use crate::discovery::sweep_attribution::AttributionLoss::{
+            self, AnotherFile, MapFilesUnavailable, OverlayKernelUnavailable,
+        };
+        let row = |losses: &[AttributionLoss]| {
+            let mut collection = over_cap(&[]);
+            let bound = bind_collection(&mut collection);
+            let attribution = crate::discovery::sweep_attribution::SweepAttribution {
+                losses: losses.iter().map(|loss| (*loss, 63)).collect(),
+                member_losses: BTreeMap::from([(254, (losses[0], "why".into()))]),
+                ..Default::default()
+            };
+            let attributed = Attributed {
+                attribution,
+                refused: Vec::new(),
+                changed: Vec::new(),
+            };
+            let policy = AdmissionPolicy::detailed();
+            let scope = crate::plan::AdmissionScope::Shared;
+            let catalog = assemble(collection, bound, Some(attributed), policy, scope);
+            let mut rows = (catalog.skipped.iter()).filter(|gap| gap.subject == "maps attribution");
+            coverage_row(rows.next().expect("the row is there"))
+        };
+        for losses in [
+            &[OverlayKernelUnavailable][..],
+            &[AnotherFile],
+            &[OverlayKernelUnavailable, AnotherFile],
+        ] {
+            assert_eq!(row(losses), Some(CoverageRow::Unproven), "{losses:?}");
+        }
+        for losses in [
+            &[MapFilesUnavailable][..],
+            &[OverlayKernelUnavailable, MapFilesUnavailable],
+        ] {
+            assert_eq!(row(losses), None, "{losses:?}");
+        }
+    }
+
     /// Scripted shard IO over the sweep snapshots: every pid's
     /// confirmation re-read shows the same mappings, and every
     /// map_files read answers the fixture identity.

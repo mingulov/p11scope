@@ -804,16 +804,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// Members whose own deep scan a truncating gap cut short: every gap
-    /// naming a pid except refusals without an answer (a member whose
-    /// witness never answered was never attempted, not cut short).
+    /// naming a pid but those about a file on an overlay that is not proven.
     pub(super) fn truncated_member_pids(catalog: &crate::inspect_system::Catalog) -> BTreeSet<u32> {
+        use crate::discovery::overlay_witness::UnprovenFile;
         catalog
             .skipped
             .iter()
-            .filter(|gap| {
-                gap.pid.is_some()
-                    && !crate::discovery::overlay_witness::witness_gave_no_answer(&gap.reason)
-            })
+            .filter(|gap| gap.pid.is_some() && UnprovenFile::told_by(&gap.reason).is_none())
             .filter_map(|gap| gap.pid)
             .collect()
     }

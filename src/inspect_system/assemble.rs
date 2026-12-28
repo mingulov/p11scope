@@ -801,11 +801,7 @@ pub(super) fn assemble(
                 .collect();
             gaps.push(PidGap::scope(Skipped {
                 subject: "maps attribution".into(),
-                reason: format!(
-                    "processes mapping pinned provider objects were not attributed to them: {} \
-                     (per-process reasons in the process table)",
-                    parts.join(", ")
-                ),
+                reason: sweep::not_attributed(&parts.join(", ")),
             }));
         }
     }

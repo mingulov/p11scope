@@ -155,7 +155,7 @@ fn privileged_k1_deep_scan_fresh_upper_joins() {
 
 /// One fresh-upper row over a fresh fixture.
 fn k1_fresh_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Result<(), String> {
-    use crate::discovery::overlay_witness::witness_unavailable_refusal;
+    use crate::discovery::overlay_witness::UnprovenFile;
     use scopekit_identity::file::guard::original_file_witness_required;
     eprintln!("K1_DEEP_SCAN start mode={mode:?} row=fresh-upper lane={lane:?}");
     let fixture = OverlayFixture::mount(work, mode)?;
@@ -237,7 +237,7 @@ fn k1_fresh_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Re
                 "k1 fresh: guard refused the fresh upper: {reason:?}"
             ));
         }
-        (false, Err(reason)) if witness_unavailable_refusal(&reason) => {}
+        (false, Err(reason)) if UnprovenFile::told_by(&reason) == Some(UnprovenFile::NoAnswer) => {}
         (false, other) => {
             return Err(format!(
                 "k1 fresh without the kernel proof must refuse unavailable: {other:?}"
@@ -374,7 +374,7 @@ fn privileged_k1_same_key_twice_proves() {
 /// steps over the same key, each with the fresh scan state a later
 /// pass would carry.
 fn k1_same_key_twice_row(work: &std::path::Path, mode: XinoMode) -> Result<(), String> {
-    use crate::discovery::overlay_witness::witness_unavailable_refusal;
+    use crate::discovery::overlay_witness::UnprovenFile;
     eprintln!("K1_DEEP_SCAN start mode={mode:?} row=same-key-twice");
     let fixture = OverlayFixture::mount(work, mode)?;
     std::fs::write(fixture.lower_path("lib.so"), vec![0xE2u8; 8192])
@@ -420,7 +420,7 @@ fn k1_same_key_twice_row(work: &std::path::Path, mode: XinoMode) -> Result<(), S
                     "k1 twice pass {pass}: guard refused the fresh upper: {reason:?}"
                 ));
             }
-            (false, Err(reason)) if witness_unavailable_refusal(&reason) => {}
+            (false, Err(reason)) if UnprovenFile::told_by(&reason) == Some(UnprovenFile::NoAnswer) => {}
             (false, other) => {
                 return Err(format!(
                     "k1 twice pass {pass} without the kernel proof must refuse unavailable: {other:?}"

@@ -567,7 +567,7 @@ fn refused_rematch_files_a_per_pid_gap_for_the_demoted_member() {
     // admitted-but-never-mapped pid is refused the same way: the
     // class is "loss without a per-pid record", not the demotion.
     let loss = "overlay_kernel_unavailable: the range 7f000000-7f001000 needs the kernel proof (overlayfs or an unproven filesystem) and no kernel proof covered it";
-    let mut second = capture_catalog(&pins, &[&a], pid, generation);
+    let mut second = capture_catalog(&pins, &[&a], pid, generation.clone());
     second.processes[0].status = crate::inspect_system::MemberStatus::NotSelected {
         loss: Some(loss.into()),
     };
@@ -626,6 +626,26 @@ fn refused_rematch_files_a_per_pid_gap_for_the_demoted_member() {
             "the gap binds the refused caller"
         );
     }
+    // Pass 3 proves the file of the first one: only the other row stays.
+    let mut third = capture_catalog(&pins, &[&a], pid, generation);
+    third.seen.covered.insert(pid);
+    for pid in [pid, pid_never_mapped] {
+        let files = crate::discovery::scan_pass::MappedFiles::Files(1);
+        third.seen.files.insert(pid, files);
+    }
+    let start = crate::process::process_start_time(pid).ok();
+    let outcome = ((pid, start), crate::discovery::scan_pass::MemberOutcome::Examined, 0);
+    coordinator.note_looked_members(&third, &[outcome], None);
+    coordinator.retire_looked_rows(&third, None);
+    coordinator.registry.publish();
+    let registry = &coordinator.registry;
+    let losses = (registry.gaps().iter().zip(registry.gap_classes()))
+        .filter(|(gap, class)| {
+            gap.subject == "maps attribution"
+                && **class == crate::discovery::caller_registry::GapClass::Loss
+        })
+        .map(|(gap, _)| gap.pid);
+    assert_eq!(losses.collect::<Vec<_>>(), [Some(pid_never_mapped)]);
     let _ = sleeper.kill();
     let _ = sleeper.wait();
 }

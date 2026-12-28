@@ -626,7 +626,9 @@ pub(super) fn scan_view_examined_mode(
                 budget,
             ) {
                 Err(reason) => {
-                    if !(budget.has_collection_work() && witness_gave_no_answer(&reason)) {
+                    if !(budget.has_collection_work()
+                        && (UnprovenFile::told_by(&reason) == Some(UnprovenFile::NoAnswer)))
+                    {
                         skipped.push(Skipped { subject, reason });
                         first_read_lost = true;
                         continue;

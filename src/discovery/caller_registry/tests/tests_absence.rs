@@ -62,6 +62,46 @@ pub(super) fn complete_absence_unloads_and_reload_recovers_with_history() {
     assert!(module.unloaded_observed);
 }
 
+/// A program on an overlay was shown with a file while the kernel had not
+/// answered yet. The answer is another file: the program never had this one.
+#[test]
+pub(super) fn a_file_that_was_never_proven_leaves_no_row() {
+    let absent_after = |evidence: &[MappingEvidence], calls: u64| {
+        let mut registry = registry();
+        let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+        for (at_ns, evidence) in (100..).zip(evidence) {
+            let admitted = Admitted::for_test(CallerId(0), 50);
+            registry.note_admitted(admitted, info.clone(), *evidence, at_ns);
+        }
+        if calls > 0 {
+            registry.note_counted_use(None, CallerId(0), &info.key, calls, 110, 110, 0);
+        }
+        registry.publish();
+        let id = registry.module_id_for(&info.key).unwrap();
+        registry.note_module_absent(CallerId(0), id, true, 200);
+        registry.publish();
+        assert!(registry.module_mapping_counts_match_rebuild_for_test());
+        registry.edge(CallerId(0), id).map(|edge| edge.mapping)
+    };
+    use MappingEvidence::{DeepScan, MapsMatch, Unproven};
+    assert_eq!(Unproven.label(), "deep_scan");
+    assert_eq!(absent_after(&[Unproven], 0), None);
+    let ended = Some(MappingState::Ended);
+    assert_eq!(
+        absent_after(&[Unproven], 2),
+        ended,
+        "it called into the file"
+    );
+    // The kernel said once that it has the file, and later gave no answer.
+    for looks in [
+        &[Unproven, DeepScan][..],
+        &[DeepScan, Unproven],
+        &[MapsMatch, Unproven],
+    ] {
+        assert_eq!(absent_after(looks, 0), ended, "{looks:?}");
+    }
+}
+
 #[test]
 pub(super) fn incomplete_absence_marks_edge_and_module_uncertain_never_ended() {
     let mut registry = registry();

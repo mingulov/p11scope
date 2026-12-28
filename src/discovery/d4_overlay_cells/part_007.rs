@@ -615,7 +615,7 @@ fn copyup_production_join_retry(
     key: ObjectKey,
     maps: &dyn Fn() -> Vec<MapEntry>,
 ) -> Result<(CopyUpProductionOutcome, u64, u32), String> {
-    use crate::discovery::overlay_witness::witness_unavailable_refusal;
+    use crate::discovery::overlay_witness::UnprovenFile;
     for attempt in 1..=3u32 {
         let live = maps();
         let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
@@ -628,7 +628,7 @@ fn copyup_production_join_retry(
                 io.witness_used()
             ));
         }
-        let retry = matches!(&outcome, CopyUpProductionOutcome::Refused(reason) if witness_unavailable_refusal(reason))
+        let retry = matches!(&outcome, CopyUpProductionOutcome::Refused(reason) if UnprovenFile::told_by(reason) == Some(UnprovenFile::NoAnswer))
             && attempt < 3;
         if retry {
             eprintln!("COPYUP_JOIN {label} attempt {attempt}: transient unavailable, retrying");
@@ -669,7 +669,7 @@ fn copyup_join_row(
     extra: &str,
     row: &str,
 ) -> Result<(), String> {
-    use crate::discovery::overlay_witness::witness_unavailable_refusal;
+    use crate::discovery::overlay_witness::UnprovenFile;
     use crate::discovery::scan::CopyUpJoin;
     eprintln!("COPYUP_JOIN start mode={mode:?} row={row} lane={lane:?}");
     let setup = copyup_old_file_setup_with(work, mode, lane, extra)?;
@@ -694,7 +694,7 @@ fn copyup_join_row(
                 );
                 return Ok(());
             }
-            CopyUpProductionOutcome::Refused(reason) if witness_unavailable_refusal(&reason) => {
+            CopyUpProductionOutcome::Refused(reason) if UnprovenFile::told_by(&reason) == Some(UnprovenFile::NoAnswer) => {
                 eprintln!(
                     "COPYUP_JOIN mode={mode:?} row={row} lane={lane:?} verdict=unavailable queries={queries}"
                 );

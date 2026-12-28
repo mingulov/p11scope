@@ -77,6 +77,12 @@ impl AttributionLoss {
         !matches!(self, Self::OverlayKernelUnavailable | Self::AnotherFile)
     }
 
+    /// The loss that a published reason begins with.
+    pub(crate) fn named_by(reason: &str) -> Option<Self> {
+        let label = reason.split([':', ' ']).next()?;
+        Self::ALL.into_iter().find(|loss| loss.label() == label)
+    }
+
     /// Stable category label (`scan.attribution_losses` keys).
     pub(crate) const fn label(self) -> &'static str {
         match self {

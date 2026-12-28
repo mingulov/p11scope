@@ -558,7 +558,11 @@ impl CallerRegistry {
                     edge.mapping = MappingState::Mapped;
                     edge.mapping_reason = None;
                 }
-                edge.mapping_evidence = evidence;
+                // The row is about one image of a program and one file: a look
+                // without an answer takes no earlier proof away.
+                if evidence != MappingEvidence::Unproven {
+                    edge.mapping_evidence = evidence;
+                }
                 edge.mapping_last_seen_ns = at_ns;
                 if was != MappingState::Mapped {
                     self.note_edge_mapping_transition(module, was, MappingState::Mapped);

@@ -217,7 +217,7 @@ impl CallerRegistry {
             }
         }
         match edge.mapping_evidence {
-            MappingEvidence::DeepScan => {
+            MappingEvidence::DeepScan | MappingEvidence::Unproven => {
                 departed.mapping_deep_scan = departed.mapping_deep_scan.saturating_add(1);
             }
             MappingEvidence::MapsMatch => {

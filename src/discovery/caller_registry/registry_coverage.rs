@@ -647,6 +647,17 @@ impl CallerRegistry {
         };
     }
 
+    /// Whether the edge stood only while the kernel had not answered, and
+    /// nothing else speaks for it: the caller had another file all the time.
+    fn was_never_mapped(&self, caller: CallerId, module: ModuleId) -> bool {
+        self.records.edge(caller, module).is_some_and(|edge| {
+            edge.mapping_evidence == MappingEvidence::Unproven
+                && edge.entry_count == 0
+                && edge.first_call_ns().is_none()
+                && edge.semantics.is_none()
+        }) && !(self.instances()).any(|row| row.caller == caller && row.module == module)
+    }
+
     pub(super) fn apply_absent(
         &mut self,
         caller: CallerId,
@@ -656,6 +667,13 @@ impl CallerRegistry {
         shared: Option<&mut crate::semantics_objects::journal::StagingLedger>,
     ) {
         let _ = at_ns;
+        if complete_scan && self.was_never_mapped(caller, module) {
+            if let Some(edge) = self.records.take_edge(caller, module) {
+                self.note_edge_mapping_remove(module, edge.mapping);
+            }
+            self.recompute_module(module);
+            return;
+        }
         let transition = {
             let Some(edge) = self.records.edge_mut(caller, module) else {
                 return;

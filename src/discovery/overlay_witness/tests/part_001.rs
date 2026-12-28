@@ -615,22 +615,25 @@ fn log_line_names_stage_and_note() {
 }
 
 #[test]
-fn unavailable_refusal_matches_the_whole_family() {
-    // RED: retries and degraded-mode arms match the canonical reason
-    // and every enriched one, nothing else.
-    assert!(witness_unavailable_refusal(GAP_WITNESS_UNAVAILABLE));
-    assert!(witness_unavailable_refusal(
+fn a_reason_tells_whether_the_kernel_answered() {
+    for reason in [
+        GAP_WITNESS_UNAVAILABLE,
         "original_file_unproven: kernel witness unavailable: \
-             this pass has asked its share; the next pass goes on"
-    ));
-    assert!(witness_gave_no_answer(GAP_WITNESS_UNAVAILABLE));
-    assert!(witness_gave_no_answer(GAP_ANCHOR_BINDING_FAILED));
-    assert!(!witness_gave_no_answer(GAP_WITNESS_REFUSED));
-    assert!(!witness_unavailable_refusal(GAP_WITNESS_REFUSED));
-    assert!(!witness_unavailable_refusal(GAP_BUDGET_EXHAUSTED));
-    assert!(!witness_unavailable_refusal(GAP_ANCHOR_BINDING_FAILED));
-    assert!(!witness_unavailable_refusal(""));
-    assert!(!witness_unavailable_refusal(ORIGINAL_FILE_UNPROVEN));
+             this pass has asked its share; the next pass goes on",
+        GAP_ANCHOR_BINDING_FAILED,
+        GAP_BUDGET_EXHAUSTED,
+    ] {
+        let told = UnprovenFile::told_by(reason);
+        assert_eq!(told, Some(UnprovenFile::NoAnswer), "{reason}");
+    }
+    let lower_skips = format!("{GAP_WITNESS_REFUSED}; a file below was skipped");
+    for reason in [GAP_WITNESS_REFUSED, &lower_skips] {
+        let told = UnprovenFile::told_by(reason);
+        assert_eq!(told, Some(UnprovenFile::Another), "{reason}");
+    }
+    for reason in ["", "the table is unreadable"] {
+        assert_eq!(UnprovenFile::told_by(reason), None, "{reason}");
+    }
 }
 
 #[test]

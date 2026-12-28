@@ -386,6 +386,74 @@ fn ready_wait_wakes_on_either_ring() {
     );
 }
 
+/// Calls that arrive while others gather do not wake the reader one by one:
+/// the wake-up is paid by the program that makes the calls.
+#[test]
+fn calls_gather_before_they_end_the_wait() {
+    use std::os::fd::AsFd as _;
+    let (events, events_writer) = readiness_pipe();
+    let (discovery, discovery_writer) = readiness_pipe();
+    write_byte(&events_writer);
+    let gather = Duration::from_millis(100);
+    let start = Instant::now();
+    gather_then_wait(
+        events.as_fd(),
+        &[discovery.as_fd()],
+        gather,
+        Duration::from_secs(30),
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed >= gather, "a call ended the gathering: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "a waiting call did not end the wait after the gathering: {elapsed:?}"
+    );
+
+    write_byte(&discovery_writer);
+    let start = Instant::now();
+    gather_then_wait(
+        events.as_fd(),
+        &[discovery.as_fd()],
+        Duration::from_secs(30),
+        Duration::from_secs(30),
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "a readable discovery ring did not end the gathering"
+    );
+}
+
+/// Calls gather only after a tick that took some, never while a program is
+/// held, never longer than the tick sleeps, and not in a small ring.
+#[test]
+fn calls_gather_only_where_nothing_waits_for_the_reader() {
+    let ring = p11scope_ebpf_common::RING_BYTES;
+    assert_eq!(
+        gather_duration(false, true, ring, READY_IDLE_POLL),
+        READY_GATHER
+    );
+    assert_eq!(
+        gather_duration(false, true, ring, Duration::from_micros(300)),
+        Duration::from_micros(300)
+    );
+    for (paused, took_calls, ring) in [
+        (true, true, ring),
+        (false, false, ring),
+        (false, true, READY_GATHER_MIN_RING / 2),
+    ] {
+        assert_eq!(
+            gather_duration(paused, took_calls, ring, READY_IDLE_POLL),
+            Duration::ZERO
+        );
+    }
+
+    let mut scheduling = SchedulingAccumulator::default();
+    scheduling.took_since_last_wait(Some(0));
+    assert!(!scheduling.took_since_last_wait(Some(0)));
+    assert!(scheduling.took_since_last_wait(Some(3)));
+    assert!(!scheduling.took_since_last_wait(Some(3)));
+}
+
 /// M-1: the loop-end discovery loss is the producer's fresh counter, not
 /// the Engine's copy from its last batch, which missed loss produced in
 /// the last frame; the copy is only the fallback.

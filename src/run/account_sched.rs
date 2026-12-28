@@ -23,6 +23,8 @@ pub(crate) struct SchedulingAccumulator {
     pub(super) drain_repolls: u64,
     pub(super) drain_budget_exhaustions: u64,
     pub(super) last_backlog: bool,
+    /// What the capture had taken off the EVENTS ring at the last wait.
+    pub(super) taken_at_wait: Option<u64>,
     /// This tick's discovery-backlog pass both progressed and left more
     /// retained work: the tick sleeps nothing, like a drain backlog. Reset
     /// at every gate decision; only the tick's own backlog pass sets it.
@@ -76,6 +78,7 @@ impl Default for SchedulingAccumulator {
             drain_repolls: 0,
             drain_budget_exhaustions: 0,
             last_backlog: false,
+            taken_at_wait: None,
             last_discovery_backlog: false,
             last_drain_end: None,
             loop_ended: false,
@@ -400,6 +403,12 @@ impl SchedulingAccumulator {
     pub(crate) fn note_terminal(&mut self, event_loss: u64, discovery_loss: u64) {
         self.detach_event_loss = event_loss.saturating_sub(self.capture_event_loss);
         self.detach_discovery_loss = discovery_loss.saturating_sub(self.capture_discovery_loss);
+    }
+
+    /// Whether the capture took anything off the EVENTS ring since the last
+    /// wait, by the session's running total.
+    pub(super) fn took_since_last_wait(&mut self, taken: Option<u64>) -> bool {
+        std::mem::replace(&mut self.taken_at_wait, taken) != taken
     }
 
     pub(crate) fn last_drain_had_backlog(&self) -> bool {

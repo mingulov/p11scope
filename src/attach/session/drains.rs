@@ -187,12 +187,13 @@ impl Session {
     /// Engine still holds leaves room. Stopping the poll while the Engine
     /// drains its backlog keeps the loop from spin-waking on a ring whose
     /// records cannot be staged yet.
-    pub(crate) fn readiness_fds_with_held(&self, engine_held: usize) -> Vec<BorrowedFd<'_>> {
-        let mut fds = vec![self.events_readiness_fd()];
-        if DiscoveryStage::poll_discovery(self.discovery.staged_len(), engine_held) {
-            fds.push(self.discovery_readiness_fd());
-        }
-        fds
+    pub(crate) fn readiness_fds_with_held(
+        &self,
+        engine_held: usize,
+    ) -> (BorrowedFd<'_>, Option<BorrowedFd<'_>>) {
+        let discovery = DiscoveryStage::poll_discovery(self.discovery.staged_len(), engine_held)
+            .then(|| self.discovery_readiness_fd());
+        (self.events_readiness_fd(), discovery)
     }
 
     /// Moves up to `quantum` DISCOVERY items off the kernel ring into the

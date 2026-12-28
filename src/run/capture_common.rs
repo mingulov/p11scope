@@ -331,24 +331,29 @@ pub(super) fn close_tick(
 /// the readiness poll share one allowance with what the Engine still holds
 /// (H5). The session enforces the shared allowance structurally from the same
 /// Engine-held count the quanta were sized from.
+///
+/// After a tick that took calls, new ones gather for a moment first
+/// ([`READY_GATHER`]); a record in the discovery ring ends the wait at once.
 pub(super) fn stage_ring_and_wait(
     engine: &Engine,
     session: &mut Session,
     paused: bool,
-    scheduling: &SchedulingAccumulator,
+    scheduling: &mut SchedulingAccumulator,
     drain: Duration,
     last_frame: Instant,
+    ring_bytes: u32,
 ) -> Result<(), ObserverFatal> {
     drain_discovery_rounds(session, engine.discovery_held_len())
         .map_err(|error| ObserverFatal::new(FatalSite::DrainRounds, error))?;
-    wait_until_ready(
-        &session.readiness_fds_with_held(engine.discovery_held_len()),
-        ready_sleep_duration(
-            paused,
-            scheduling.last_drain_had_backlog() || scheduling.last_discovery_backlog(),
-            drain.saturating_sub(crate::clock::elapsed(&last_frame)),
-        ),
+    let took_calls = scheduling.took_since_last_wait(session.ring_consumed().events);
+    let sleep = ready_sleep_duration(
+        paused,
+        scheduling.last_drain_had_backlog() || scheduling.last_discovery_backlog(),
+        drain.saturating_sub(crate::clock::elapsed(&last_frame)),
     );
+    let gather = gather_duration(paused, took_calls, ring_bytes, sleep);
+    let (events, others) = session.readiness_fds_with_held(engine.discovery_held_len());
+    gather_then_wait(events, others.as_slice(), gather, sleep);
     Ok(())
 }
 

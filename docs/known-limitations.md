@@ -100,7 +100,8 @@ signs all the time:
 
 - Beside short programs that end by themselves, one every 0.3 or 0.7 seconds, for
   four minutes: about 99 % of its signatures were under its key, in 14 to 48
-  rows. The short programs had almost none under theirs.
+  rows. The short programs had 23 to 31 % of theirs under a key, nearly all in
+  rows that do not name the program; in 0.8.2 they had none.
 - Beside jobs that are ended from outside in the middle of their work and whose
   cgroup is removed at once, as when containers are stopped, one every 0.7
   seconds, for 45 seconds: 67 to 180 of about 490 were under its key in four

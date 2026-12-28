@@ -356,7 +356,8 @@ pub(super) fn capture_trace(
                 &tracer_memory_lens(&tracer),
             )
         });
-        stage_ring_and_wait(engine, session, paused, &scheduling, drain, last_frame)?;
+        stage_ring_and_wait(engine, session, paused, &mut scheduling, drain, last_frame,
+            resolve_capture_ring_bytes(policy, false, ring_bytes))?;
     }
     })();
             let loop_result = look_before_the_end(

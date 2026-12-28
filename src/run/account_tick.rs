@@ -458,6 +458,44 @@ pub(super) fn ready_sleep_duration(
     }
 }
 
+/// How long calls gather after a tick that took some, before the wait for the
+/// next one. The kernel wakes the reader for a call that lands in a ring read
+/// empty, and the calling program pays for it: a reader that sleeps again after
+/// every call makes every call pay.
+pub(super) const READY_GATHER: Duration = Duration::from_millis(1);
+
+/// The smallest EVENTS ring calls gather in. A smaller one (`--ring-bytes`)
+/// could fill meanwhile and is read at once.
+pub(super) const READY_GATHER_MIN_RING: u32 = 4 << 20;
+
+/// The part of `sleep` in which a new call does not end the wait.
+pub(super) fn gather_duration(
+    paused: bool,
+    took_calls: bool,
+    ring_bytes: u32,
+    sleep: Duration,
+) -> Duration {
+    if paused || !took_calls || ring_bytes < READY_GATHER_MIN_RING {
+        Duration::ZERO
+    } else {
+        READY_GATHER.min(sleep)
+    }
+}
+
+/// Waits up to `sleep` for a ring: for `gather` only the `others` end the wait,
+/// then `events` does too.
+pub(super) fn gather_then_wait(
+    events: BorrowedFd<'_>,
+    others: &[BorrowedFd<'_>],
+    gather: Duration,
+    sleep: Duration,
+) {
+    if !wait_until_ready(others, gather) {
+        let all: Vec<_> = std::iter::once(events).chain(others.iter().copied()).collect();
+        wait_until_ready(&all, sleep.saturating_sub(gather));
+    }
+}
+
 /// Idle wait with ring readiness: block until the EVENTS ring is
 /// readable or `timeout` elapses, whichever comes first. A fixed sleep
 /// is a requested wait, not a scheduling bound — a burst landing
@@ -476,9 +514,11 @@ pub(super) fn poll_timeout_ms(timeout: Duration) -> i32 {
     timeout.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
 }
 
-pub(super) fn wait_until_ready(fds: &[BorrowedFd<'_>], timeout: Duration) {
+///
+/// Returns whether data or a signal ended the wait before its time.
+pub(super) fn wait_until_ready(fds: &[BorrowedFd<'_>], timeout: Duration) -> bool {
     if timeout.is_zero() {
-        return;
+        return false;
     }
     let mut pollfds: Vec<libc::pollfd> = fds
         .iter()
@@ -491,25 +531,26 @@ pub(super) fn wait_until_ready(fds: &[BorrowedFd<'_>], timeout: Duration) {
     let timeout_ms = poll_timeout_ms(timeout);
     // SAFETY: `pollfds` is an initialized array of exactly its length; the
     // fds are the capture's ring maps, open for the whole capture.
-    if unsafe {
+    let ready = unsafe {
         libc::poll(
             pollfds.as_mut_ptr(),
             pollfds.len() as libc::nfds_t,
             timeout_ms,
         )
-    } >= 0
-    {
-        return;
+    };
+    if ready >= 0 {
+        return ready > 0;
     }
     if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
         // A signal is pending; the next tick's checks observe it sooner
         // than the old full sleep would have allowed.
-        return;
+        return true;
     }
     // Unreachable in practice (the map fd cannot fail while the capture
     // owns it): preserve the old sleep exactly rather than spin or
     // abort the capture on an unexpected error.
     crate::clock::sleep(timeout);
+    false
 }
 
 /// The discovery ring loss at loop end, read fresh from the producer (M-1).

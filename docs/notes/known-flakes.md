@@ -177,7 +177,7 @@ before calling a rerun green.
   shared edge `first_seen` (joint split-discovery admission) while
   passes have two, and trips carry a refusal-free module admission
   (68 endpoints, no reasons) while passes disclose a later
-  "no proven companion" refusal. A scratch attach-set experiment
+  "no proven companion" refusal (its wording until 0.8.3). A scratch attach-set experiment
   (not committed) shows a mid-copy divergent digest would admit a
   companion and that same-digest pairs refuse in both plan orders,
   but the live premises (a torn mid-copy hash; the lower pin

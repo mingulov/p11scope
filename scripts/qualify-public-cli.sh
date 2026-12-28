@@ -701,7 +701,8 @@ one_file_cell() {
   one_file_scene() {
     one_file_program old 20 200000 || return 1; old=$STARTED
     for kind in profile inventory; do
-      "$P" "$kind" --cgroup "$CG" --attach-backend "$backend" --duration 50 -o "$(product_output "$cell.$kind.json")" > "$cell.$kind.stdout" 2> "$cell.$kind.stderr" & observers[$kind]=$!
+      # Single hooks need an open file for each function that inventory allows.
+      ( [ "$backend" = auto ] || ulimit -n 65536; exec "$P" "$kind" --cgroup "$CG" --attach-backend "$backend" --duration 50 -o "$(product_output "$cell.$kind.json")" ) > "$cell.$kind.stdout" 2> "$cell.$kind.stderr" & observers[$kind]=$!
       register "${observers[$kind]}" || true
     done
     for kind in profile inventory; do

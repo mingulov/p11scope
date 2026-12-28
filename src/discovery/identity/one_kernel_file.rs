@@ -896,7 +896,8 @@ fn all_rows(rows: Rows) -> Vec<Skipped> {
 
 /// Makes one object of the files that are one for the kernel. The object that
 /// is known longest stays, with its hooks. Returns how many were folded, and a
-/// row when the kernel could not be asked.
+/// row when the kernel could not be asked. The kernel is asked here, once for all
+/// files with the same bytes; what follows is the answer of `choose`.
 pub fn fold_same_kernel_files(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
     pinned.drop_unused_names();
     let rows = name_objects(pinned);
@@ -929,11 +930,18 @@ fn fold_by_names(pinned: &mut PinnedObjects) -> usize {
         if !entry.names.needed_the_kernel() {
             continue;
         }
-        match kept.iter().find(|(_, names)| names.is(&entry.names)) {
-            Some((first, _)) => {
-                folded.insert(*id, *first);
+        let known = kept.iter().find(|(_, names)| names.is(&entry.names));
+        let held = known.map(|(first, _)| FileHeld {
+            id: *first,
+            relation: Relation::between(&pinned.by_id[first], entry),
+            found_by: FoundBy::Bytes,
+            ended: false,
+        });
+        match choose(held.as_slice(), PassFacts::default()) {
+            FileChoice::Known(first) => {
+                folded.insert(*id, first);
             }
-            None => kept.push((*id, entry.names.clone())),
+            _ => kept.push((*id, entry.names.clone())),
         }
     }
     if folded.is_empty() {

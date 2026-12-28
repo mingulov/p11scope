@@ -182,7 +182,7 @@ pub(crate) fn retarget_to_pins(
             let summary = seen
                 .iter()
                 .copied()
-                .find(|scan| scan_pins.exactly_matches(*scan, own_pins, own))
+                .find(|scan| scan_pins.is_same_file(*scan, own_pins, own))
                 .and_then(|scan| scan_pins.summary(scan))
                 .or_else(|| own_pins.summary(own))?;
             Some((plan::provenance_of(m, object)?, summary.key))

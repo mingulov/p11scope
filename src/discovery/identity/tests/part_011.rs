@@ -314,40 +314,46 @@
             inode: 257,
         };
         let dir = tempfile::tempdir().unwrap();
-        let mut first = image_pins(&[(key, "aaaaaaaa", 1)]);
-        reback(&mut first, &backing_file(&dir, "first.so"));
-        let mut second = image_pins(&[(key, "aaaaaaaa", 1)]);
-        reback(&mut second, &backing_file(&dir, "second.so"));
-        first.by_id.values_mut().next().unwrap().fd_dev = 0x51;
-        second.by_id.values_mut().next().unwrap().fd_dev = 0x52;
+        // One of the two can have been touched since.
+        for second_time in [1, 2] {
+            let mut first = image_pins(&[(key, "aaaaaaaa", 1)]);
+            reback(&mut first, &backing_file(&dir, "first.so"));
+            let mut second = image_pins(&[(key, "aaaaaaaa", second_time)]);
+            reback(&mut second, &backing_file(&dir, "second.so"));
+            first.by_id.values_mut().next().unwrap().fd_dev = 0x51;
+            second.by_id.values_mut().next().unwrap().fd_dev = 0x52;
 
-        let first_id = first.pinned().next().unwrap().id;
-        let second_id = second.pinned().next().unwrap().id;
-        let mut merged = Vec::new();
-        if first.exactly_matches(first_id, &second, second_id) {
-            merged.push("exactly_matches");
+            let first_id = first.pinned().next().unwrap().id;
+            let second_id = second.pinned().next().unwrap().id;
+            let mut merged = Vec::new();
+            if first.exactly_matches(first_id, &second, second_id) {
+                merged.push("exactly_matches");
+            }
+            if first.is_same_file(first_id, &second, second_id) {
+                merged.push("is_same_file");
+            }
+            let retained = RetainedInventoryTarget::of(first.by_id.get(&first_id).unwrap().clone());
+            if retained.same_object_as(&second, second_id) {
+                merged.push("same_object_as");
+            }
+            if first.owned_timing_key(first_id) == second.owned_timing_key(second_id) {
+                merged.push("owned_timing_key");
+            }
+            let first_targets = BTreeSet::from([(first_id, 0u64)]);
+            let second_targets = BTreeSet::from([(second_id, 0u64)]);
+            if first.exactly_same_targets(&first_targets, &second, &second_targets) {
+                merged.push("exactly_same_targets");
+            }
+            let skipped = first.absorb(second);
+            if first.pinned().count() != 0 || skipped.len() != 1 {
+                merged.push("absorb");
+            }
+            assert!(
+                merged.is_empty(),
+                "snapshot twins merged at: {}",
+                merged.join(", ")
+            );
         }
-        let retained = RetainedInventoryTarget::of(first.by_id.get(&first_id).unwrap().clone());
-        if retained.same_object_as(&second, second_id) {
-            merged.push("same_object_as");
-        }
-        if first.owned_timing_key(first_id) == second.owned_timing_key(second_id) {
-            merged.push("owned_timing_key");
-        }
-        let first_targets = BTreeSet::from([(first_id, 0u64)]);
-        let second_targets = BTreeSet::from([(second_id, 0u64)]);
-        if first.exactly_same_targets(&first_targets, &second, &second_targets) {
-            merged.push("exactly_same_targets");
-        }
-        let skipped = first.absorb(second);
-        if first.pinned().count() != 0 || skipped.len() != 1 {
-            merged.push("absorb");
-        }
-        assert!(
-            merged.is_empty(),
-            "snapshot twins merged at: {}",
-            merged.join(", ")
-        );
     }
 
     #[test]

@@ -231,6 +231,8 @@ mod half_loaded_children;
 mod learned_allowance;
 #[path = "engine_tests/settled_members.rs"]
 mod settled_members;
+#[path = "engine_tests/touched_while_loading.rs"]
+mod touched_while_loading;
 #[path = "engine_tests/waiting_copies.rs"]
 mod waiting_copies;
 

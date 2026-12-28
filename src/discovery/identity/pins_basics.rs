@@ -194,6 +194,9 @@ impl PinnedObjects {
         }
         let mut skipped = Vec::new();
         let mut id_map = BTreeMap::new();
+        // The proof that a held file lies below a copy comes before the copy.
+        let mut raws: Vec<_> = raws.into_iter().collect();
+        raws.sort_by_key(|(id, _)| entries.get(id).is_some_and(|it| !it.pre_copy_up));
         for (old_id, mut instances) in raws {
             let Some(mut entry) = entries.remove(&old_id) else {
                 continue;
@@ -369,15 +372,11 @@ impl PinnedObjects {
         true
     }
 
-    /// Whether fresh pins positively disprove one observed module's
-    /// retained identity: its own file or a table-entry dependency. A
-    /// contradiction needs a fresh pin for the raw that names a
-    /// different physical file than the retained entry (the same merge
-    /// predicate absorption uses to file an observation).
-    /// Missing evidence — no fresh pin, or no retained identity for
-    /// the raw — is never a contradiction: an unobserved or unpinned
-    /// member keeps the conservative path, only an observed
-    /// disagreement refuses.
+    /// Whether fresh pins disprove what is held for one observed module: its
+    /// own file, or one that an entry of its tables leads to. The rule of
+    /// `p11scope_providers` says what two files are to each other, as when a
+    /// pin is filed: new times or a changed copy disprove nothing. Without a
+    /// fresh pin or a held one there is no disproof either.
     pub(crate) fn fresh_pins_contradict_module(
         &self,
         incoming: &PinnedObjects,
@@ -405,7 +404,7 @@ impl PinnedObjects {
             else {
                 continue;
             };
-            if !ordinary_identity_equal(kept, fresh) {
+            if Relation::between(kept, fresh).disproves_the_held() {
                 return true;
             }
         }

@@ -21,6 +21,9 @@ pub enum Relation {
     Changing,
     /// One is the copy that a container made of the other.
     Apart,
+    /// The same bytes on an overlay, and the kernel did not say whether one is
+    /// the copy of the other. A scan of the programs can still prove it.
+    PerhapsApart,
     /// The same bytes, and nobody can say whether they are one file.
     Untold,
     /// Other bytes, and not the held file.
@@ -44,7 +47,7 @@ impl Relation {
             // that its path does not show either can be that same one.
             let plain = if held.is_below_a_copy() { seen } else { held };
             let one = same_bytes && !plain.stands() && !held.kernel_tells_apart(seen);
-            return if one { Self::Untold } else { Self::Apart };
+            return if one { Self::PerhapsApart } else { Self::Apart };
         }
         if can_be_a_copy && held.kernel_tells_apart(seen) {
             return Self::Apart;
@@ -54,8 +57,8 @@ impl Relation {
         }
         match held.sameness(seen) {
             Sameness::Same => Self::Changing,
+            _ if same_bytes && can_be_a_copy => Self::PerhapsApart,
             Sameness::CannotTell if same_bytes => Self::Untold,
-            Sameness::Different if same_bytes && can_be_a_copy => Self::Untold,
             Sameness::Different if same_bytes => Self::Contradicts,
             Sameness::CannotTell | Sameness::Different => Self::Other,
         }
@@ -65,13 +68,47 @@ impl Relation {
     pub fn is_one_file(self) -> bool {
         matches!(self, Self::Same | Self::NewBytes | Self::Changing)
     }
+
+    /// Whether what was known about the held file is wrong for the seen one. A
+    /// copy, or a file without an answer, says nothing against the held one.
+    pub fn disproves_the_held(self) -> bool {
+        matches!(self, Self::NewBytes | Self::Other | Self::Contradicts)
+    }
 }
 
-/// A held file under the number of the one that is seen.
+/// How a held file came up for the number of the seen one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundBy {
+    /// It has the number.
+    Number,
+    /// It has another number, and was seen under this one before. The system
+    /// can have given this one to another file since.
+    OldNumber,
+    /// It has another number, and the same bytes.
+    Bytes,
+}
+
+/// A held file that the seen one can be, or be a copy of.
 #[derive(Debug, Clone, Copy)]
 pub struct Held<I> {
     pub id: I,
     pub relation: Relation,
+    pub found_by: FoundBy,
+    /// It was written over: its hooks count nothing new.
+    pub ended: bool,
+}
+
+impl<I> Held<I> {
+    /// Whether the file has a say about the number.
+    pub fn counts(&self) -> bool {
+        let is_perhaps_one = matches!(self.relation, Relation::Untold | Relation::PerhapsApart);
+        !self.ended
+            && match self.found_by {
+                FoundBy::Number => true,
+                FoundBy::OldNumber => self.relation.is_one_file() || is_perhaps_one,
+                FoundBy::Bytes => self.relation == Relation::Same,
+            }
+    }
 }
 
 /// What else is known about the number.
@@ -101,6 +138,8 @@ pub enum FileChoice<I> {
 pub enum LookFor {
     /// The programs that have a file with this number.
     Users,
+    /// The same, for the proof that these are two files.
+    Proof,
     /// The bytes, once they rest.
     Bytes,
 }
@@ -110,16 +149,19 @@ impl LookFor {
     pub fn meanwhile(self) -> FileRefusal {
         match self {
             Self::Users => FileRefusal::CopyWaits,
+            Self::Proof => FileRefusal::NotProven,
             Self::Bytes => FileRefusal::StillChanging,
         }
     }
 }
 
-/// The rule. `held` is everything that is held under the number.
+/// The rule. `held` is every file that is held under the number or has the bytes
+/// of the seen one.
 pub fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
     if facts.forged {
         return FileChoice::Refused(FileRefusal::Forged);
     }
+    let held: Vec<_> = held.iter().filter(|it| it.counts()).collect();
     let one = |relation| held.iter().find(|it| it.relation == relation);
     if let Some(known) = one(Relation::Same) {
         FileChoice::Known(known.id)
@@ -129,10 +171,12 @@ pub fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
         FileChoice::LookAgain(LookFor::Bytes)
     } else if one(Relation::Contradicts).is_some() {
         FileChoice::Refused(FileRefusal::Forged)
+    } else if one(Relation::PerhapsApart).is_some() {
+        FileChoice::LookAgain(LookFor::Proof)
     } else if one(Relation::Untold).is_some() {
         FileChoice::Refused(FileRefusal::NotProven)
     } else {
-        match held {
+        match held[..] {
             [] => FileChoice::New,
             [other] if other.relation == Relation::Other => {
                 FileChoice::Refused(FileRefusal::OtherFile)

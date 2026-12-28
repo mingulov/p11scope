@@ -478,28 +478,26 @@ impl RetainedInventoryTarget {
     }
 
     /// Whether `id` in a later, separately built pin store is this retained
-    /// object: equal non-empty digest, equal metadata, and either the same path
-    /// of one mount or the same kernel file behind both fds. Where only the
-    /// ctime differs, the same kernel file was read twice with one result.
-    /// Numeric IDs and raw keys are never compared.
+    /// object with the same bytes. An owner that saw them change knows only
+    /// what was read before that. Numeric IDs and raw keys are never compared.
     pub(crate) fn same_object_as(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
-        pins.by_id.get(&id).is_some_and(|current| {
-            self.entry.is_opened_like(current)
-                || !self.changed.get() && self.entry.is_known_as(current)
-        })
+        let before = |current| !self.changed.get() || self.entry.is_opened_like(current);
+        self.relation_to(pins, id) == Relation::Same && pins.by_id.get(&id).is_some_and(before)
     }
 
     /// What `id` in a later pin store is to this file.
     pub(crate) fn relation_to(&self, pins: &PinnedObjects, id: PinnedObjectId) -> Relation {
-        match pins.by_id.get(&id) {
-            None => Relation::Other,
-            Some(_) if self.same_object_as(pins, id) => Relation::Same,
-            Some(current) => match Relation::between(&self.entry, current) {
-                // This one ended when its change was seen.
-                Relation::Same => Relation::NewBytes,
-                relation => relation,
-            },
-        }
+        let current = pins.by_id.get(&id);
+        current.map_or(Relation::Other, |it| Relation::between(&self.entry, it))
+    }
+
+    /// Whether a scan proved that this file lies below a changed copy.
+    pub(crate) fn is_below_a_copy(&self) -> bool {
+        self.entry.pre_copy_up
+    }
+
+    pub(crate) fn note_below_a_copy(&mut self) {
+        self.entry.pre_copy_up = true;
     }
 
     /// Whether both hold one kernel file, whatever its bytes or its pin say. An

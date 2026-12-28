@@ -41,6 +41,10 @@ impl InventoryAttachSet {
             return outcome;
         }
 
+        // A prepared pass did it before the comparisons.
+        if prepared.is_none() {
+            self.note_files_below(pins, |_| true);
+        }
         // Every object an active slot attaches into, resolved once.
         let mut resolved: BTreeMap<PinnedObjectId, Resolution> = BTreeMap::new();
         for slot in plan.slots.iter().filter(|slot| plan.is_active(slot.index)) {

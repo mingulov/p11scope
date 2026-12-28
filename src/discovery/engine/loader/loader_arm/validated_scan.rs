@@ -606,7 +606,7 @@ impl Engine {
                         .publish
                         .pinned()
                         .fresh_pins_contradict_module(&fresh_pins, module)
-                        && scanned_module_objects_unchanged(self.publish.pinned(), module)
+                        && scanned_module_keeps_its_hooks(self.publish.pinned(), module)
                 });
             let mut candidate_pins = self.publish.pinned().clone();
             self.pin_new_modules(
@@ -632,7 +632,7 @@ impl Engine {
                     .into_iter()
                     .filter(|module| {
                         is_newly_observed_module(&dropped_found, module)
-                            && scanned_module_objects_unchanged(self.publish.pinned(), module)
+                            && scanned_module_keeps_its_hooks(self.publish.pinned(), module)
                     })
                     .collect();
                 for module in kept_found {

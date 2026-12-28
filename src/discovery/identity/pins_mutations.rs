@@ -294,6 +294,13 @@ impl PinnedObjects {
                     reason: LookFor::Users.meanwhile().text().into(),
                 });
             }
+            FileChoice::LookAgain(LookFor::Proof) => {
+                self.waiting_copies.insert(key);
+                skipped.push(Skipped {
+                    subject: entry.path.clone(),
+                    reason: LookFor::Proof.meanwhile().text().into(),
+                });
+            }
             // The hooks of the old bytes have to leave first; then the file is
             // read again.
             FileChoice::NewBytes(_) | FileChoice::LookAgain(LookFor::Bytes) => {
@@ -360,6 +367,10 @@ impl PinnedObjects {
             .map(|(id, known)| FileHeld {
                 id: *id,
                 relation: Relation::between(known, seen),
+                // Its key, or a name that still leads to it.
+                found_by: FoundBy::Number,
+                // One that was written over is not held any more.
+                ended: false,
             })
             .collect()
     }

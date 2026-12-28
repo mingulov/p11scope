@@ -9,6 +9,15 @@ const NOTHING: PassFacts = PassFacts {
     one_name: false,
 };
 
+fn held(id: u8, relation: Relation) -> Held<u8> {
+    Held {
+        id,
+        relation,
+        found_by: FoundBy::Number,
+        ended: false,
+    }
+}
+
 /// One file is held under the number, or a library and its copy.
 #[test]
 fn every_relation_has_one_answer() {
@@ -25,16 +34,18 @@ fn every_relation_has_one_answer() {
             LookAgain(LookFor::Bytes),
         ),
         (Relation::Apart, Beside(1), refused(ThirdFile)),
+        (
+            Relation::PerhapsApart,
+            LookAgain(LookFor::Proof),
+            LookAgain(LookFor::Proof),
+        ),
         (Relation::Untold, refused(NotProven), refused(NotProven)),
         (Relation::Other, refused(OtherFile), refused(ThirdFile)),
         (Relation::Contradicts, refused(Forged), refused(Forged)),
     ];
     for (relation, alone, beside_two) in cases {
-        let one = Held { id: 1u8, relation };
-        let copy = Held {
-            id: 2,
-            relation: Relation::Apart,
-        };
+        let one = held(1, relation);
+        let copy = held(2, Relation::Apart);
         assert_eq!(choose(&[one], NOTHING), alone, "{relation:?}");
         assert_eq!(choose(&[one, copy], NOTHING), beside_two, "{relation:?}");
         assert_eq!(choose(&[copy, one], NOTHING), beside_two, "{relation:?}");
@@ -50,10 +61,10 @@ fn a_copy_waits_for_a_name_of_its_own() {
         one_name: true,
         ..NOTHING
     };
-    let held = |relation| [Held { id: 1u8, relation }];
-    let copy = choose(&held(Relation::Apart), facts);
+    let copy = choose(&[held(1, Relation::Apart)], facts);
     assert_eq!(copy, FileChoice::LookAgain(LookFor::Users));
-    assert_eq!(choose(&held(Relation::Same), facts), FileChoice::Known(1));
+    let known = choose(&[held(1, Relation::Same)], facts);
+    assert_eq!(known, FileChoice::Known(1));
 }
 
 /// Nothing is hooked under a number that two files contradicted each other for.
@@ -63,13 +74,75 @@ fn a_forged_number_stays_refused() {
         forged: true,
         ..NOTHING
     };
-    let held = [Held {
-        id: 1u8,
-        relation: Relation::Same,
-    }];
+    let held = [held(1, Relation::Same)];
     for held in [&held[..], &[]] {
         let choice = choose(held, facts);
         assert_eq!(choice, FileChoice::Refused(FileRefusal::Forged));
+    }
+}
+
+const ALL: [Relation; 8] = [
+    Relation::Same,
+    Relation::NewBytes,
+    Relation::Changing,
+    Relation::Apart,
+    Relation::PerhapsApart,
+    Relation::Untold,
+    Relation::Other,
+    Relation::Contradicts,
+];
+
+/// A file that was written over is as good as not held.
+#[test]
+fn an_ended_file_has_no_say() {
+    for relation in ALL {
+        let ended = Held {
+            ended: true,
+            ..held(1, relation)
+        };
+        assert_eq!(choose(&[ended], NOTHING), FileChoice::New, "{relation:?}");
+        let now = held(2, Relation::Same);
+        assert_eq!(choose(&[ended, now], NOTHING), FileChoice::Known(2));
+    }
+}
+
+/// A file with another number is only asked whether it is the seen one. It comes
+/// before a file under the number that was written over.
+#[test]
+fn a_file_with_another_number_is_known_or_has_no_say() {
+    for relation in ALL {
+        let elsewhere = |found_by| {
+            let one = Held {
+                found_by,
+                ..held(1, relation)
+            };
+            choose(&[one], NOTHING)
+        };
+        let expected = match relation {
+            Relation::Same => FileChoice::Known(1),
+            _ => FileChoice::New,
+        };
+        assert_eq!(elsewhere(FoundBy::Bytes), expected, "{relation:?}");
+        let expected = match relation {
+            Relation::Apart | Relation::Other | Relation::Contradicts => FileChoice::New,
+            _ => choose(&[held(1, relation)], NOTHING),
+        };
+        assert_eq!(elsewhere(FoundBy::OldNumber), expected, "{relation:?}");
+    }
+    let known = Held {
+        found_by: FoundBy::Bytes,
+        ..held(2, Relation::Same)
+    };
+    let choice = choose(&[held(1, Relation::NewBytes), known], NOTHING);
+    assert_eq!(choice, FileChoice::Known(2));
+}
+
+#[test]
+fn only_another_file_or_other_bytes_disprove_what_is_held() {
+    let disproof = [Relation::NewBytes, Relation::Other, Relation::Contradicts];
+    for relation in ALL {
+        let expected = disproof.contains(&relation);
+        assert_eq!(relation.disproves_the_held(), expected, "{relation:?}");
     }
 }
 
@@ -158,9 +231,15 @@ fn two_files_have_one_relation() {
             "below, not told",
             untold(copy),
             below(FILE),
+            Relation::PerhapsApart,
+        ),
+        ("not told", untold(FILE), copy, Relation::PerhapsApart),
+        (
+            "not told, no overlay",
+            untold(plain(FILE)),
+            plain(copy),
             Relation::Untold,
         ),
-        ("not told", untold(FILE), copy, Relation::Untold),
         (
             "below, other bytes, not told",
             untold(Seen {
@@ -177,7 +256,7 @@ fn two_files_have_one_relation() {
                 ..FILE
             },
             copy,
-            Relation::Untold,
+            Relation::PerhapsApart,
         ),
         (
             "not told, other bytes",

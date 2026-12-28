@@ -12,7 +12,11 @@ versioned separately and are opaque, exact dispatch keys.
 
 - All commands now decide in one place whether a library file is one that is
   hooked already. When the kernel cannot tell, `profile`, `trace` and `run` keep
-  the hooks they have and name the other file. Before, both files lost theirs.
+  the hooks they have, name the other file, and read its programs again: this
+  can prove that it is a container's changed copy, and then the copy is hooked,
+  too. Before, both files lost their hooks.
+- The JSON report of `profile` says why such a file is not hooked. Before, it
+  said only `discovery unavailable`.
 
 ### Fixed
 
@@ -52,7 +56,9 @@ versioned separately and are opaque, exact dispatch keys.
   used the old file had ended before the change. Before, none was shown
   ("changed identity").
 - A program whose library was only renamed or touched keeps its hooks in
-  `profile`, `trace` and `run`. Before, its later calls could be missing.
+  `profile`, `trace` and `run`, also when the program loads another library
+  before the touched one was read again. Before, its later calls could be
+  missing.
 - When a great many programs start at once, a program that p11scope only wanted
   to look at again no longer loses its hooks for it.
 

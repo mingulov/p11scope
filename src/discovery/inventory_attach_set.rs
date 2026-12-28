@@ -27,7 +27,7 @@
 //!   Whether they changed is answered by the object's own proof
 //!   (`identity::file_proof`), never by its metadata alone. The new bytes of
 //!   the same kernel file are a new object with their own endpoints.
-//!   Under an alias key (a view proven through the content fallback) that
+//!   Under an alias key (another number the object was seen under) that
 //!   holds only while the retained fd is still the same kernel file: an
 //!   alias key recycled for another file is dropped, never a changed object.
 //! - Growth that would exceed the budget is refused whole and by name; a
@@ -53,7 +53,7 @@ use crate::discovery::identity::{
     PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
-use p11scope_providers::{FileChoice, Held, PassFacts, Relation, choose};
+use p11scope_providers::{FileChoice, FoundBy, Held, PassFacts, Relation, choose};
 use scopekit_elf::ElfAbi;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,7 +80,7 @@ pub(crate) struct InventoryAttachSet {
     /// for a library and its changed copy.
     by_raw: BTreeMap<ObjectKey, Vec<AttachObjectId>>,
     /// Raw keys recorded in `by_raw` beyond each object's own: views of a
-    /// retained object proven through the content fallback. Bounded by the
+    /// retained object found by its bytes. Bounded by the
     /// endpoint budget.
     aliases: usize,
     by_content: BTreeMap<PinnedContentKey, Vec<AttachObjectId>>,

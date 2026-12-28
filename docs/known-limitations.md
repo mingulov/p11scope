@@ -203,7 +203,7 @@ changed copy of the file. Programs that run already keep the old file.
   just before and after that can be missing, also those of programs with the
   file before the copy. The report names them.
 
-`trace` was not run.
+`trace` finds the copy as `profile` does.
 
 Since: 0.8.3 and earlier left out the calls of the changed copy in `profile`,
 and in `inventory` when the program with the old file had ended before the

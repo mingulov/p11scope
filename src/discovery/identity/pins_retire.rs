@@ -143,6 +143,15 @@ impl PinnedObjects {
             .map_err(|error| format!("{}: {error}", entry.path))
     }
 
+    /// Whether nobody saw other bytes in the object: hooks that are in it stay.
+    /// For new hooks [`Self::object_unchanged`] is the question.
+    pub(crate) fn keeps_its_hooks(&self, id: PinnedObjectId) -> bool {
+        self.by_id.get(&id).is_some_and(|entry| {
+            let answer = entry.ask_bytes(STEP_TIME);
+            matches!(answer, Ok(FileAnswer::Proven | FileAnswer::Reading))
+        })
+    }
+
     /// `Some(filesystem)` when the pinned object lives on a filesystem whose
     /// inode numbers are not unique per device (FUSE, network filesystems,
     /// tmpfs mounted `inode32` or whose mount cannot be resolved): there a

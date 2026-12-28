@@ -30,8 +30,8 @@ impl FileRefusal {
         match self {
             Self::NotProven => {
                 "the kernel could not say whether this is the file that is watched under the same \
-                 number already; that one stays, and calls through this one are not counted if \
-                 they are two"
+                 number already; that one stays, and if they are two, calls through this one are \
+                 missing until that is known"
             }
             Self::Forged => {
                 "two different files with the same bytes have one number; which one a program uses \

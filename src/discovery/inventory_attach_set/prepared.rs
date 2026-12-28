@@ -163,6 +163,9 @@ impl InventoryAttachSet {
             }
             facts.inputs.insert(summary.id, target);
         }
+        if !self.note_files_below(pins, &mut work) {
+            return Err("cgroup provider resolution interrupted".into());
+        }
         for (&input, prepared) in &facts.inputs {
             if !work(2) {
                 return Err("cgroup provider resolution interrupted".into());

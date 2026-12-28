@@ -225,7 +225,19 @@ impl PinnedObjects {
         Some(adopted)
     }
 
-    /// Exact ordinary-file equality between two already opened, hashed pin sets.
+    /// Whether two objects are one file with the same bytes, also when it was
+    /// touched between the two readings.
+    pub(crate) fn is_same_file(
+        &self,
+        id: PinnedObjectId,
+        other: &Self,
+        other_id: PinnedObjectId,
+    ) -> bool {
+        let both = self.by_id.get(&id).zip(other.by_id.get(&other_id));
+        both.is_some_and(|(one, other)| Relation::between(one, other) == Relation::Same)
+    }
+
+    /// Exact equality of two pins: one file, read under the same metadata.
     pub fn exactly_matches(
         &self,
         id: PinnedObjectId,
@@ -261,7 +273,7 @@ impl PinnedObjects {
             let files = by_digest.entry(&entry.sha256).or_default();
             let known = files
                 .iter()
-                .find(|(_, known)| known.sameness(entry) == Sameness::Same);
+                .find(|(_, known)| Relation::between(*known, entry) == Relation::Same);
             let first = known.map_or(*id, |(first, _)| *first);
             if first == *id {
                 files.push((*id, entry));

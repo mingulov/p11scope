@@ -10,8 +10,8 @@ use crate::discovery::identity::test_fixture::{
 use crate::discovery::identity::{
     PinnedObjects, ScriptedAnswer, let_files_be_on_an_overlay_for_test, let_kernel_say_for_test,
 };
-use crate::discovery::inventory_attach_set::InventoryAttachSet;
 use crate::discovery::inventory_attach_set::tests::{copyup_module_for, lower, offsets};
+use crate::discovery::inventory_attach_set::{AbsorbOutcome, InventoryAttachSet};
 use crate::plan::AdmissionPolicy;
 use p11scope_providers::FileRefusal;
 use scopekit_procfs::maps::{Device, ObjectKey};
@@ -31,15 +31,19 @@ struct Scene {
     dir: tempfile::TempDir,
     engine: PinnedObjects,
     inventory: InventoryAttachSet,
+    /// The same with `--cgroup`, which compares the files beforehand.
+    cgroup: InventoryAttachSet,
 }
 
 impl Scene {
     fn new(kernel: ScriptedAnswer) -> Self {
         let_kernel_say_for_test(kernel);
+        let inventory = || InventoryAttachSet::new(InventoryBudget::new(4096, 32768).unwrap());
         Self {
             dir: tempfile::tempdir().unwrap(),
             engine: PinnedObjects::empty(),
-            inventory: InventoryAttachSet::new(InventoryBudget::new(4096, 32768).unwrap()),
+            inventory: inventory(),
+            cgroup: inventory(),
         }
     }
 
@@ -50,31 +54,52 @@ impl Scene {
     /// A program with the file `name` is read. The path in the container and the
     /// number are always the same. Returns what each command says about it.
     fn program_with(&mut self, name: &str, bytes: &str, is_below: bool) -> [Vec<String>; 2] {
-        let path = self.dir.path().join(name);
-        if !path.exists() {
-            std::fs::write(&path, name).unwrap();
-        }
-        let mut pins = real_scan_pin(&path, Some(KEY), 1, bytes);
-        let_files_be_on_an_overlay_for_test(&mut pins);
-        self.read(&mut pins, is_below)
+        self.programs_with(&[(name, bytes, is_below)])
     }
 
-    fn read(&mut self, pins: &mut PinnedObjects, is_below: bool) -> [Vec<String>; 2] {
-        if is_below {
-            mark_pre_copy_up(pins);
-        }
+    /// The same for programs that are read in one pass.
+    fn programs_with(&mut self, programs: &[(&str, &str, bool)]) -> [Vec<String>; 2] {
+        let files = programs.iter().map(|(name, bytes, is_below)| {
+            let path = self.dir.path().join(name);
+            if !path.exists() {
+                std::fs::write(&path, name).unwrap();
+            }
+            let mut pins = real_scan_pin(&path, Some(KEY), 1, bytes);
+            let_files_be_on_an_overlay_for_test(&mut pins);
+            (pins, *is_below)
+        });
+        let files = files.collect();
+        self.read(files)
+    }
+
+    fn read(&mut self, files: Vec<(PinnedObjects, bool)>) -> [Vec<String>; 2] {
         let library = self.library();
-        repath_single_pin(pins, library.to_str().unwrap());
+        let mut pins = PinnedObjects::empty();
+        for (mut file, is_below) in files {
+            if is_below {
+                mark_pre_copy_up(&mut file);
+            }
+            repath_single_pin(&mut file, library.to_str().unwrap());
+            assert!(pins.absorb(file).is_empty());
+        }
         let rows = self.engine.absorb(pins.clone());
-        let id = pins.pinned().next().unwrap().id;
-        let below = is_below.then_some(0);
-        let module = copyup_module_for(pins, &library, id, &offsets(3), below);
+        let files = pins.pinned();
+        let modules: Vec<_> = files
+            .map(|it| {
+                let below = it.pre_copy_up.then_some(0);
+                copyup_module_for(&pins, &library, it.id, &offsets(3), below)
+            })
+            .collect();
         let policy = AdmissionPolicy::Inventory(self.inventory.budget());
-        let pass = self.inventory.absorb(&lower(&[module], pins, policy), pins);
-        [
-            rows.into_iter().map(|row| row.reason).collect(),
-            pass.gaps.into_iter().map(|gap| gap.reason).collect(),
-        ]
+        let plan = lower(&modules, &pins, policy);
+        let pass = self.inventory.absorb(&plan, &pins);
+        let prepared = self.cgroup.prepare_absorption(&pins, |_| true).unwrap();
+        let of_group = prepared.absorb(&plan, &pins, |_| true).unwrap();
+        let said = |pass: AbsorbOutcome| pass.gaps.into_iter().map(|gap| gap.reason);
+        let inventory: Vec<_> = said(pass).collect();
+        assert_eq!(said(of_group).collect::<Vec<_>>(), inventory);
+        assert_eq!(self.cgroup.len(), self.inventory.len());
+        [rows.into_iter().map(|row| row.reason).collect(), inventory]
     }
 
     fn files(&self) -> [usize; 2] {
@@ -144,6 +169,40 @@ fn both_keep_what_they_hold_when_the_kernel_cannot_tell() {
     assert_eq!(scene.program_with("before", "sha-a", false), NO_ROWS);
 }
 
+/// `chmod` and then `chown` in a container: the kernel cannot compare the two
+/// files any more. A pass that reads the program with the file from before
+/// proves that these are two, in any order; both get hooks.
+#[test]
+fn both_hook_a_copy_when_the_pass_proves_the_file_from_before() {
+    let before = ("before", "sha-a", true);
+    let copy = ("copy", "sha-a", false);
+    for programs in [[before, copy], [copy, before]] {
+        let mut scene = Scene::new(ScriptedAnswer::Unavailable("sha-a"));
+        scene.program_with("before", "sha-a", false);
+        assert_eq!(scene.programs_with(&programs), NO_ROWS);
+        assert_eq!(scene.files(), [2, 2]);
+        assert_eq!(scene.programs_with(&programs), NO_ROWS);
+        assert_eq!(scene.files(), [2, 2]);
+    }
+}
+
+/// A pass that reads only the program with the copy proves nothing. Then the
+/// programs with this number are read again.
+#[test]
+fn both_look_again_for_the_proof_of_a_copy() {
+    let mut scene = Scene::new(ScriptedAnswer::Unavailable("sha-a"));
+    scene.program_with("before", "sha-a", false);
+    all_say(
+        &scene.program_with("copy", "sha-a", false),
+        FileRefusal::NotProven,
+    );
+    assert_eq!(scene.engine.take_waiting_copies(), [KEY].into());
+    let both = [("before", "sha-a", true), ("copy", "sha-a", false)];
+    assert_eq!(scene.programs_with(&both), NO_ROWS);
+    assert_eq!(scene.files(), [2, 2]);
+    assert!(scene.engine.take_waiting_copies().is_empty());
+}
+
 /// A library that is written over is one file before and one after.
 #[test]
 fn both_hook_the_new_bytes_of_a_file() {
@@ -151,8 +210,7 @@ fn both_hook_the_new_bytes_of_a_file() {
     let path = scene.dir.path().join("written");
     let read = |scene: &mut Scene, bytes: &str| {
         std::fs::write(&path, bytes).unwrap();
-        let mut pins = real_scan_pin(&path, Some(KEY), 1, bytes);
-        scene.read(&mut pins, false)
+        scene.read(vec![(real_scan_pin(&path, Some(KEY), 1, bytes), false)])
     };
     assert_eq!(read(&mut scene, "sha-a"), NO_ROWS);
     let rows = read(&mut scene, "sha-b-longer");
@@ -164,4 +222,10 @@ fn both_hook_the_new_bytes_of_a_file() {
     let held: Vec<_> = scene.engine.pinned().map(|pin| pin.sha256).collect();
     assert_eq!(held, ["sha-b-longer"]);
     assert_eq!(scene.files(), [1, 2], "the old one keeps its counts");
+
+    // The first bytes come back. The file that had them has ended.
+    read(&mut scene, "sha-a");
+    scene.engine.admit_rewritten(KEY);
+    assert_eq!(read(&mut scene, "sha-a"), NO_ROWS);
+    assert_eq!(scene.files(), [1, 3]);
 }

@@ -32,7 +32,7 @@ pub(in crate::discovery::engine) fn scan_view<'a>(
                 return false;
             };
             let Some(own) = own else { return false };
-            scan_pins.exactly_matches(scan, manifest_pins, own)
+            scan_pins.is_same_file(scan, manifest_pins, own)
                 && scan_pins.summary(scan).map(|pin| pin.sha256) == sha
         })
         .collect();

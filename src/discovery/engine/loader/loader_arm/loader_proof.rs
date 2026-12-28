@@ -37,10 +37,10 @@ pub(in crate::discovery::engine) fn scan_gap_answered(
     files.contains(&true) && (one_is_enough || !files.contains(&false))
 }
 /// Whether every retained object `module` names — its own file and
-/// every table-entry target — still matches its pin. An object with
-/// no retained identity has nothing to disprove and passes: only an
-/// observed change refuses, never missing evidence.
-pub(in crate::discovery::engine) fn scanned_module_objects_unchanged(
+/// every table-entry target — may keep its hooks. One that was only
+/// touched may, also while it is read again; and one with no retained
+/// identity has nothing to disprove.
+pub(in crate::discovery::engine) fn scanned_module_keeps_its_hooks(
     pinned: &PinnedObjects,
     module: &ScannedModule,
 ) -> bool {
@@ -53,7 +53,7 @@ pub(in crate::discovery::engine) fn scanned_module_objects_unchanged(
     std::iter::once(own).chain(entries).all(|(key, path)| {
         pinned
             .id_for_scanned(module, key, path)
-            .is_none_or(|id| pinned.object_unchanged(id) == Ok(true))
+            .is_none_or(|id| pinned.keeps_its_hooks(id))
     })
 }
 

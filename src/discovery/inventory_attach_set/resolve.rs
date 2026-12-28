@@ -66,18 +66,18 @@ impl InventoryAttachSet {
                 recorded: false,
             };
         };
-        let held = self.held_under(summary.key, pins, id, prepared);
+        let held = self.held_for(summary.key, &content, pins, id, prepared);
         let choice = choose(&held, PassFacts::default());
         match choice {
-            FileChoice::Known(object) => return Resolution::Known(object),
+            FileChoice::Known(object) => {
+                self.record_view(summary.key, object);
+                return Resolution::Known(object);
+            }
             FileChoice::NewBytes(object) => {
                 self.end_old_bytes(object, gaps);
                 self.drop_raw_member(&summary.key, object);
             }
             _ => {}
-        }
-        if let Some(object) = self.known_by_content(summary.key, &content, pins, id, prepared) {
-            return Resolution::Known(object);
         }
         let (branch, refusal) = match choice {
             FileChoice::Known(_) | FileChoice::New => ("new", None),
@@ -86,7 +86,8 @@ impl InventoryAttachSet {
             FileChoice::LookAgain(looked_for) => ("waits", Some(looked_for.meanwhile())),
             FileChoice::Refused(refusal) => ("refused", Some(refusal)),
         };
-        let retained = held.first().map(|it| &self.objects[it.id.0 as usize]);
+        let retained = held.iter().find(|it| it.counts());
+        let retained = retained.map(|it| &self.objects[it.id.0 as usize]);
         notes.push(AttachDecisionNote {
             key: summary.key,
             path: summary.path.to_string(),
@@ -104,44 +105,69 @@ impl InventoryAttachSet {
         }
     }
 
-    /// The retained files under `key`, and what the pinned `id` is to each.
-    fn held_under(
+    /// The retained files that the pinned `id` can be, or be a copy of: those
+    /// under `key` and those with its bytes, and what `id` is to each.
+    fn held_for(
         &mut self,
         key: ObjectKey,
+        content: &PinnedContentKey,
         pins: &PinnedObjects,
         id: PinnedObjectId,
         prepared: Option<&PreparedProviderFacts>,
     ) -> Vec<Held<AttachObjectId>> {
-        // This pass can have proved which file lies below a copy that is here.
-        let below: Vec<_> = pins
-            .pinned()
-            .filter(|other| other.key == key && other.pre_copy_up && other.id != id)
-            .map(|other| other.id)
-            .collect();
-        let mut held = Vec::new();
+        let held = |set: &Self, object: AttachObjectId, found_by| Held {
+            id: object,
+            relation: set.relation(object, pins, id, prepared),
+            found_by,
+            ended: set.objects[object.0 as usize].changed.is_some(),
+        };
+        let mut all = Vec::new();
         for object in self.by_raw.get(&key).cloned().unwrap_or_default() {
-            let mut relation = self.relation(object, pins, id, prepared);
-            // The retained fd keeps the own key of the object from naming another
-            // file, but not one of another mount: the device of an overlay goes
-            // to the next container.
-            let own_key = self.objects[object.0 as usize].target.object_key() == key;
-            if !own_key && !relation.is_one_file() && relation != Relation::Untold {
+            let has_the_key = self.objects[object.0 as usize].target.object_key() == key;
+            let one = if has_the_key {
+                held(self, object, FoundBy::Number)
+            } else {
+                held(self, object, FoundBy::OldNumber)
+            };
+            // The device of an overlay goes to the next container.
+            if !has_the_key && !one.counts() {
                 self.drop_raw_member(&key, object);
-                self.aliases = self.aliases.saturating_sub(1);
-                continue;
             }
-            if relation != Relation::Same
-                && (below.iter())
-                    .any(|it| self.relation(object, pins, *it, prepared) == Relation::Same)
-            {
-                relation = Relation::Apart;
-            }
-            held.push(Held {
-                id: object,
-                relation,
-            });
+            all.push(one);
         }
-        held
+        // Each further comparison can be a question to the kernel.
+        let is_known = |it: &Held<_>| it.counts() && it.relation == Relation::Same;
+        for object in self.by_content.get(content).into_iter().flatten() {
+            if all.iter().any(is_known) {
+                break;
+            }
+            if all.iter().all(|it| it.id != *object) {
+                all.push(held(self, *object, FoundBy::Bytes));
+            }
+        }
+        all
+    }
+
+    /// A pass can prove which retained file lies below a copy. Every file of the
+    /// pass is compared with that knowledge. False when `work` ran out.
+    pub(super) fn note_files_below(
+        &mut self,
+        pins: &PinnedObjects,
+        mut work: impl FnMut(usize) -> bool,
+    ) -> bool {
+        for below in pins.pinned().filter(|it| it.pre_copy_up) {
+            for object in self.by_raw.get(&below.key).into_iter().flatten() {
+                if !work(10) {
+                    return false;
+                }
+                let target = &mut self.objects[object.0 as usize].target;
+                if !target.is_below_a_copy() && target.relation_to(pins, below.id) == Relation::Same
+                {
+                    target.note_below_a_copy();
+                }
+            }
+        }
+        true
     }
 
     /// The library file of `object` was written over. Its hooks stay with what
@@ -165,6 +191,9 @@ impl InventoryAttachSet {
     /// Drops one member from a raw key's routing list, removing the key
     /// once no member names it.
     fn drop_raw_member(&mut self, key: &ObjectKey, object: AttachObjectId) {
+        if self.objects[object.0 as usize].target.object_key() != *key {
+            self.aliases = self.aliases.saturating_sub(1);
+        }
         if let Some(objects) = self.by_raw.get_mut(key) {
             objects.retain(|member| *member != object);
             if objects.is_empty() {
@@ -187,29 +216,17 @@ impl InventoryAttachSet {
         )
     }
 
-    /// The retained object that is this file, found under another key or mount.
-    fn known_by_content(
-        &mut self,
-        key: ObjectKey,
-        content: &PinnedContentKey,
-        pins: &PinnedObjects,
-        id: PinnedObjectId,
-        prepared: Option<&PreparedProviderFacts>,
-    ) -> Option<AttachObjectId> {
-        let mut objects = self.by_content.get(content)?.iter().copied();
-        let object = objects.find(|object| {
-            self.objects[object.0 as usize].changed.is_none()
-                && self.relation(*object, pins, id, prepared) == Relation::Same
-        })?;
-        // Record the proven view, so a later in-place change seen only under
-        // this raw key reads as a changed object, never as a fresh one on the
-        // same inode. A key has at most two files, though: a third alias view
-        // is not recorded.
-        let members = self.by_raw.get(&key).map_or(0, Vec::len);
-        if members < 2 && self.aliases < self.limit() {
-            self.by_raw.entry(key).or_default().push(object);
-            self.aliases += 1;
+    /// Records that `object` was seen under `key`, so that a later change that
+    /// only this key shows is one of the retained file. A key has at most two
+    /// files: a third view is not recorded.
+    fn record_view(&mut self, key: ObjectKey, object: AttachObjectId) {
+        let members = self.by_raw.get(&key);
+        if members.is_some_and(|it| it.contains(&object) || it.len() >= 2)
+            || self.aliases >= self.limit()
+        {
+            return;
         }
-        Some(object)
+        self.by_raw.entry(key).or_default().push(object);
+        self.aliases += 1;
     }
 }

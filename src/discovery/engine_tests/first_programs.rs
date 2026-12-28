@@ -303,5 +303,8 @@ fn refused_counter_banks_end_the_start_in_both_ways() {
         );
         assert_eq!(session.staged_counter_calls, [1], "held {held}");
         assert_eq!(session.dynamic_loader_attach_calls, 0, "held {held}");
+        // The banks come before the arming: it reads the ring again, even
+        // when it can set no hook.
+        assert_eq!(session.stage_calls, 1, "held {held}");
     }
 }

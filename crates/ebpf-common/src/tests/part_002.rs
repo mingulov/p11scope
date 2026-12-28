@@ -147,7 +147,7 @@ fn member_stop_shapes_are_fixed() {
     assert_eq!(core::mem::size_of::<MemberStopConfig>(), 12);
     assert_eq!(core::mem::offset_of!(MemberStopConfig, exempt_tgid), 4);
     assert_eq!(core::mem::offset_of!(MemberStopConfig, ask_tid), 8);
-    assert_eq!(core::mem::size_of::<MemberFileAnswer>(), 24);
+    assert_eq!(core::mem::size_of::<MemberFileAnswer>(), 32);
     assert_eq!(core::mem::offset_of!(MemberFileAnswer, vm_start), 16);
 }
 

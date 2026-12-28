@@ -5,16 +5,9 @@
 #[test]
 fn member_stop_pending_rejection_refuses_the_hold() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -115,13 +108,7 @@ fn member_stop_shared_staging_key_refuses_both_holds() {
 #[test]
 fn member_stop_watchdog_loss_releases_every_member() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, library, key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -225,13 +212,7 @@ fn member_stop_release_after_watchdog_loss_resumes_an_unpinnable_member() {
 #[test]
 fn member_stop_departed_unattached_hold_keeps_the_provider_uncleared() {
     let (mut fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -256,13 +237,7 @@ fn member_stop_departed_unattached_hold_keeps_the_provider_uncleared() {
 #[test]
 fn member_stop_watchdog_loss_keeps_a_departed_holds_provider_uncleared() {
     let (mut fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -397,13 +372,7 @@ fn member_stop_member_stays_stopped_without_a_service_pass() {
 #[test]
 fn member_stop_holds_a_provider_mapper_until_its_staging_attaches() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     // A pause-owned batch defers the event-driven apply: the staging
     // stays unattached until the batch ends.
     engine.owned_run.pause_owned_batch = true;
@@ -571,13 +540,7 @@ fn member_stop_intake_takes_64_oldest_per_pass() {
 #[test]
 fn member_stop_keeps_holding_when_the_staging_apply_preflight_refuses() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::refusing_preflight();
     session.stamp_attached_slots = Some(5);
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -609,13 +572,7 @@ fn member_stop_keeps_holding_when_the_staging_apply_preflight_refuses() {
 #[test]
 fn member_stop_staging_stays_unapplied_after_an_accept_without_additions() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -651,13 +608,7 @@ fn member_stop_staging_stays_unapplied_after_an_accept_without_additions() {
 #[test]
 fn member_stop_counter_refusal_clears_the_latch_and_still_files_the_row() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, mut io, mut engine, .. } = stopped_mapper(&fixture);
     engine.owned_run.pause_owned_batch = true;
     let mut session = attaching_session();
     session.capture_policy = Some(CapturePolicy::Counter(CounterMode::Counts));
@@ -696,13 +647,7 @@ fn member_stop_counter_refusal_clears_the_latch_and_still_files_the_row() {
 #[test]
 fn member_stop_counts_a_provider_attached_only_from_real_attach_stamps() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);
@@ -731,13 +676,7 @@ fn member_stop_counts_a_provider_attached_only_from_real_attach_stamps() {
 #[test]
 fn member_stop_counts_a_provider_attached_only_with_a_live_link() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(
@@ -771,13 +710,7 @@ fn member_stop_counts_a_provider_attached_only_with_a_live_link() {
 #[test]
 fn member_stop_resumes_at_the_bound_and_files_the_first_use_row() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -862,13 +795,7 @@ fn member_stop_release_resumes_held_and_untaken_members() {
 #[test]
 fn member_stop_attaches_and_resumes_a_provider_mapper_in_one_pass() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.learned_staged_files_for_test(), 1);

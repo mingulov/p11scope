@@ -94,6 +94,38 @@ fn attaching_session() -> ScriptedSession {
 /// A member stopped at a file that is no PKCS#11 provider resumes in the
 /// same pass, and every executable file it maps (the stopping file and
 /// its neighbors) is cleared, so no later mapper stops on them.
+/// The seed provider's process, stopped as the kernel stops it at the provider's
+/// executable mapping, with that stop waiting for the engine's intake.
+struct StoppedMapper {
+    pid: u32,
+    library: std::path::PathBuf,
+    key: p11scope_ebpf_common::MemberFileKey,
+    io: ScriptedMemberStops,
+    engine: Engine,
+}
+
+fn stopped_mapper(fixture: &LoadedSeedProvider) -> StoppedMapper {
+    let pid = fixture.child.id();
+    let library = fixture._dir.path().join("seed-provider.so");
+    stop_member_for_test(pid);
+    let key = member_exec_key_for_test(pid, &library);
+    let mut io = ScriptedMemberStops::default();
+    io.rows.insert(pid, member_stop_row(pid, &library, key));
+    StoppedMapper {
+        pid,
+        library,
+        key,
+        io,
+        engine: member_stop_engine(),
+    }
+}
+
+/// The first intake pass, which must take the stopped mapper into its hold.
+fn hold_mapper(engine: &mut Engine, io: &mut ScriptedMemberStops, session: &mut ScriptedSession) {
+    engine.service_member_stops(io, session, Some(10));
+    assert!(engine.member_stops_held(), "intake holds the mapper");
+}
+
 #[test]
 fn member_stop_clears_non_provider_files_and_resumes_at_once() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
@@ -241,13 +273,7 @@ fn member_stop_leaves_a_process_outside_the_run_tree_untouched() {
 #[test]
 fn member_stop_bound_resumes_a_held_member_while_the_table_is_unreadable() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -681,13 +707,7 @@ fn member_stop_intake_is_bounded_per_pass() {
 #[test]
 fn member_stop_refused_provider_is_no_attached_resume() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, mut io, mut engine, .. } = stopped_mapper(&fixture);
     for index in 0..crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP as u64 {
         engine
             .learn.pending_learned
@@ -749,19 +769,12 @@ fn touch_for_test(path: &std::path::Path, secs: u64) {
 #[test]
 fn member_stop_rejected_staging_key_refuses_the_hold() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
+    let StoppedMapper { pid, library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     // Generation 1.
     touch_for_test(&library, 1_000_000);
     let pin1 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     // The drain stages generation 1 through the real path.
     engine.service_learned_files();
     assert_eq!(

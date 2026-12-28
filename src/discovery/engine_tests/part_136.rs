@@ -37,8 +37,7 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     let key = member_exec_key_for_test(pid, &library);
     let mut io = ScriptedMemberStops::default();
     io.rows.insert(pid, member_stop_row(pid, &library, key));
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     // Churn, then the conflicting observation.
     touch_for_test(&library, 2_000_000);
     let pin2 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
@@ -66,16 +65,9 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
 #[test]
 fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
     let (fixture, _view, module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -152,17 +144,10 @@ fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
 #[test]
 fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
     let (fixture, view, module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     // Stamps off: the staging applies (slots built) but the hold waits.
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -281,8 +266,7 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
     io.rows.insert(pid1, member_stop_row(pid1, &library1, key));
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -412,8 +396,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     engine.member_stops.pass_budget = Some(std::time::Duration::from_secs(30));
     engine.member_stops.member_budget = Some(std::time::Duration::from_secs(30));
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -532,16 +515,9 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
 #[test]
 fn member_stop_trial_entry_discards_first_build_pollution() {
     let (fixture, view, module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -630,16 +606,9 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
 #[test]
 fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
     let (fixture, view, module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -730,16 +699,9 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
 #[test]
 fn member_stop_trial_all_broken_keeps_the_baseline_pending() {
     let (fixture, view, module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -795,16 +757,9 @@ fn member_stop_trial_all_broken_keeps_the_baseline_pending() {
 #[test]
 fn member_stop_pending_rejection_beats_live_slots() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
-    engine.service_member_stops(&mut io, &mut session, Some(10));
-    assert!(engine.member_stops_held(), "intake holds the mapper");
+    hold_mapper(&mut engine, &mut io, &mut session);
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),

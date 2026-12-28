@@ -310,13 +310,7 @@ fn member_stop_loss_release_without_a_grace_period_settles_each_member() {
 #[test]
 fn member_stop_watchdog_loss_files_the_row_for_a_departed_unattached_hold() {
     let (mut fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -339,13 +333,7 @@ fn member_stop_watchdog_loss_files_the_row_for_a_departed_unattached_hold() {
 #[test]
 fn member_stop_watchdog_loss_files_the_row_for_an_applied_unstamped_staging() {
     let (mut fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert!(!engine.learn.learned_unapplied, "the staging applied");
@@ -371,13 +359,7 @@ fn member_stop_watchdog_loss_files_the_row_for_an_applied_unstamped_staging() {
 #[test]
 fn member_stop_watchdog_loss_after_a_departed_hold_files_the_row() {
     let (mut fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     engine.owned_run.pause_owned_batch = true;
     engine.service_member_stops(&mut io, &mut session, Some(10));
@@ -403,13 +385,7 @@ fn member_stop_watchdog_loss_after_a_departed_hold_files_the_row() {
 #[test]
 fn member_stop_watchdog_loss_after_an_attached_hold_files_no_row() {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = attaching_session();
     engine.service_member_stops(&mut io, &mut session, Some(10));
     assert_eq!(engine.member_stop_stats_for_test().attached_resumes, 1);
@@ -477,13 +453,7 @@ fn member_stop_selection_pass(
     bool,
 ) {
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
-    let pid = fixture.child.id();
-    let library = fixture._dir.path().join("seed-provider.so");
-    stop_member_for_test(pid);
-    let key = member_exec_key_for_test(pid, &library);
-    let mut io = ScriptedMemberStops::default();
-    io.rows.insert(pid, member_stop_row(pid, &library, key));
-    let mut engine = member_stop_engine();
+    let StoppedMapper { pid, library, key, mut io, mut engine, .. } = stopped_mapper(&fixture);
     engine.inputs.module_hints = hints(&library);
     engine.budget.set_excludes(excludes(&library));
     engine.owned_run.pause_owned_batch = true;

@@ -155,8 +155,9 @@ The two commands follow programs and libraries in different ways, so their
 reports can differ:
 
 - Programs that ended before p11scope could look at them: `profile` counts every
-  such program, also a forked child. `inventory` counts only programs started
-  with `exec` that two scans missed, and with `--cgroup` none.
+  such program, also a forked child, when the functions of its library are
+  hooked already. `inventory` counts only programs started with `exec` that two
+  scans missed, and with `--cgroup` none.
 - Sessions and operations: after unusual courses, such as a call whose mechanism
   cannot be read or a session closed twice, the two can count sessions and
   operations differently.
@@ -328,6 +329,12 @@ Haskoki 0.7.0.0 makes the tables of its interfaces while it runs. Its calls are
 counted through the older table in its file, but that table alone does not
 prove which function is which, so most of them are shown as `function #N
 (unnamed)`. Add `--manifest` to get the names.
+
+With Haskoki 0.5.0.0 it depends on the moment p11scope reads the program: in 9 of
+10 runs of a test suite under `run` all functions had their names, in one run 495
+of 505 calls were shown without. All calls were counted in every run. 0.8.2 showed
+them without names in two of seven runs. `--manifest` helps here too. A repair is
+planned for a later version.
 
 Before that, p11scope read such a table only from a running program. Some
 providers export only their getter functions (`C_GetFunctionList`,

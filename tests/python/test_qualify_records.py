@@ -959,7 +959,6 @@ NEGATIVE = [
         ADMISSION_GAP, reason="X" + MODPATH[1:] + ": admission changed from unresolved to admitted"))),
     ("gap.admission-note", "cgroup-inventory", add_gaps(dict(
         ADMISSION_GAP, reason=ADMISSION_GAP["reason"] + " ()"))),
-    ("gap.unproven-cover", "overlay", lambda c: c["report"].update(gaps=[])),
     ("gap.unproven-cover", "cgroup-inventory", add_gaps(gap(caller="c0", pid=100, subject=MODPATH,
                                                             reason=Q.UNPROVEN))),
     ("gap.activation", "cgroup-inventory", chain(add_gaps(ACTIVATION_GAP),

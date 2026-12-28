@@ -2301,10 +2301,18 @@ class CheckCoverageTests(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("outside ledger missing", out)
 
-    def test_overlay_without_unproven_rows_fails(self):
-        # On overlayfs the witness never runs, so the unproven cover is
-        # required even when no unproven row was published.
+    def test_overlay_proven_for_every_member_passes(self):
+        # The kernel proves a file on an overlay too, and then no member
+        # is named as unproven.
         report = deferred_recovered_report(modfs_witness=True)
+        rc, out = run_oracle(report, modfs="overlayfs")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("unproven=0", out)
+
+    def test_overlay_unproven_for_one_member_only_fails(self):
+        report = deferred_recovered_report()
+        report["gaps"] = [g for g in report["gaps"]
+                          if not (g in _unproven_rows(report) and g["caller"] == "c1")]
         rc, out = run_oracle(report, modfs="overlayfs")
         self.assertNotEqual(rc, 0, out)
         self.assertIn("overlay unproven caller cover", out)

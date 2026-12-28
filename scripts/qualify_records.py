@@ -977,7 +977,9 @@ def judge_cgroup_inventory(args):
         return r is not None and g["pid"] == r["pid"] and g["module"] == module
 
     kinds = [(classify(g), g) for g in report["gaps"]]
-    degraded = modfs == "overlayfs" or any(k == "unproven" for k, _ in kinds)
+    # The kernel proves a file on an overlay too. Where it could not, every
+    # member says so.
+    degraded = any(k == "unproven" for k, _ in kinds)
     for kind, g in kinds:
         if g["module"] == owned_id:
             unnamed = "inventory gaps about owned module: %r"

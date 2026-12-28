@@ -1686,6 +1686,24 @@ last 2 minutes. The broad inventory keeps running to the end of the
 window with exact call counts, and detailed-tracking probes stay
 attached until exit.
 
+### A library that counts its users shows one key in several rows
+
+The standard says that a second `C_Initialize` in one program is answered with
+`CKR_CRYPTOKI_ALREADY_INITIALIZED`. A library may instead answer `CKR_OK` each
+time and stop only after as many `C_Finalize`. p11scope then takes the second
+`C_Initialize` for a new start of the library whose `C_Finalize` it did not see:
+
+- With `--key-operations`, a key used on both sides of that call has more than
+  one row, and a signature under way is shown as cancelled. The report names
+  `unseen_finalize`.
+- In `profile`, a session opened before that call and closed after it counts as
+  an unmatched close.
+
+The numbers of calls and errors are right. No library that is in wide use and
+whose arguments p11scope reads is known to do this. The proxy of p11-kit counts
+its users too, but p11scope only counts the calls into it (next section).
+Workaround: none.
+
 <a id="calls-through-the-p11-kit-proxy-can-publish-no-mechanism-names"></a>
 ### Calls into p11-kit's proxy and pkcs11-spy show no mechanisms or sessions of that layer
 

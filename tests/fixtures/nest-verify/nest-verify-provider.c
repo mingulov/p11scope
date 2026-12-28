@@ -132,7 +132,7 @@ CK_RV C_GetTokenInfo(CK_SLOT_ID slot_id, void *info) {
         return CKR_SLOT_ID_INVALID;
     }
     if (info != NULL) {
-        memset(info, 0, 224); /* sizeof(CK_TOKEN_INFO) LP64 */
+        memset(info, 0, 208); /* sizeof(CK_TOKEN_INFO) LP64 */
     }
     return CKR_OK;
 }

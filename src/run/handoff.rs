@@ -695,38 +695,6 @@ pub(super) fn finish_handoff_error_with<C>(
     combine_quiesce_failure(error, finish, published, detach)
 }
 
-/// Drives one owned-handoff step with its report: the fault hook `handoff`
-/// runs first, and both outcomes publish — the healthy twin its full
-/// report, the failure twin a partial report naming the failed step —
-/// before the outcome returns. Production wires the failure arm to
-/// `finish_handoff_error_with`; the healthy arm proceeds to the capture
-/// loop, which seals the full report there. Test seam only.
-#[cfg(test)]
-pub(super) fn drive_owned_handoff_with<C>(
-    context: &mut C,
-    handoff: impl FnOnce(&mut C) -> Result<()>,
-    note_gap: impl FnOnce(&mut C),
-    settle: impl FnOnce(&mut C) -> Result<()>,
-    publish_full: impl FnOnce(&mut C) -> Result<()>,
-    publish_partial: impl FnOnce(&mut C) -> Result<()>,
-    detach: impl FnOnce(&mut C) -> Result<()>,
-) -> Result<()> {
-    match handoff(context) {
-        Ok(()) => {
-            publish_full(context)?;
-            Ok(())
-        }
-        Err(error) => Err(finish_handoff_error_with(
-            error,
-            context,
-            note_gap,
-            settle,
-            publish_partial,
-            detach,
-        )),
-    }
-}
-
 /// An opened capture stdout: the sink, whether fd 1 backs it (false
 /// when the run degraded to a closed null sink), and the deferred
 /// failure the terminal reports after publication so a degraded run

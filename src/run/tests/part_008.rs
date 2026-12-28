@@ -428,28 +428,6 @@ fn quiesce_error_behind_a_failed_loop_still_publishes() {
     );
 }
 
-/// Healthy handoff twin: the step succeeds, so its full report
-/// publishes and the outcome is success. Control for the failure
-/// twin below: the seam publishes on both arms.
-#[test]
-fn owned_handoff_healthy_twin_publishes() {
-    let full = std::cell::Cell::new(false);
-    let outcome = drive_owned_handoff_with(
-        &mut (),
-        |_| Ok(()),
-        |_| panic!("a healthy handoff files no gap"),
-        |_| panic!("a healthy handoff settles in the capture loop, not here"),
-        |_| {
-            full.set(true);
-            Ok(())
-        },
-        |_| panic!("a healthy handoff never seals a partial report"),
-        |_| panic!("a healthy handoff detaches after the loop, not here"),
-    );
-    outcome.expect("a healthy handoff succeeds");
-    assert!(full.get(), "the healthy twin must publish its report");
-}
-
 /// Failure handoff twin: the step fails after probes attached, so a
 /// partial report naming the failed step still seals from whatever
 /// was captured, and the original error returns the run nonzero.
@@ -460,16 +438,15 @@ fn owned_handoff_failure_twin_publishes_partial_and_returns_err() {
     let settled = std::cell::Cell::new(false);
     let published = std::cell::Cell::new(false);
     let detached = std::cell::Cell::new(false);
-    let outcome = drive_owned_handoff_with(
+    let error = finish_handoff_error_with(
+        anyhow::anyhow!("run: exec handoff cancelled"),
         &mut (),
-        |_| Err(anyhow::anyhow!("run: exec handoff cancelled")),
         |_| gap.set(true),
         |_| {
             assert!(gap.get(), "the handoff gap must be filed before settlement");
             settled.set(true);
             Ok(())
         },
-        |_| panic!("a failed handoff never publishes a full report"),
         |_| {
             assert!(settled.get(), "settlement gates the partial seal");
             published.set(true);
@@ -480,7 +457,6 @@ fn owned_handoff_failure_twin_publishes_partial_and_returns_err() {
             Ok(())
         },
     );
-    let error = outcome.expect_err("a failed handoff must still fail the run");
     assert!(gap.get(), "the failed step must file its named gap");
     assert!(settled.get(), "the child must still settle");
     assert!(
@@ -504,9 +480,9 @@ fn owned_handoff_settlement_failure_skips_publication() {
     let settled = std::cell::Cell::new(false);
     let published = std::cell::Cell::new(false);
     let detached = std::cell::Cell::new(false);
-    let outcome = drive_owned_handoff_with(
+    let error = finish_handoff_error_with(
+        anyhow::anyhow!("run: exec handoff cancelled"),
         &mut (),
-        |_| Err(anyhow::anyhow!("run: exec handoff cancelled")),
         |_| gap.set(true),
         |_| {
             settled.set(true);
@@ -514,7 +490,6 @@ fn owned_handoff_settlement_failure_skips_publication() {
                 "run: settling the original child: test-forced"
             ))
         },
-        |_| panic!("a failed handoff never publishes a full report"),
         |_| {
             published.set(true);
             Ok(())
@@ -524,7 +499,6 @@ fn owned_handoff_settlement_failure_skips_publication() {
             Ok(())
         },
     );
-    let error = outcome.expect_err("a failed handoff must still fail the run");
     assert!(gap.get(), "the failed step must file its named gap");
     assert!(settled.get(), "settlement must still run");
     assert!(

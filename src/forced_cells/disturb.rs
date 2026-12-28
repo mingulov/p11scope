@@ -296,8 +296,9 @@ fn a_readable_preempt_file_reports_its_modes() {
 #[derive(Debug)]
 pub(super) struct NotForced(pub(super) &'static str);
 
-/// How often a cell tries to force its fault.
-const TRIES: u32 = 3;
+/// How often a cell tries to force its fault. A try can miss it, and
+/// three misses in a row were seen on a hosted runner and in a guest.
+const TRIES: u32 = 8;
 
 /// Try until the fault happened. Only its absence is worth another try: any
 /// other failure panics in `attempt` and is red at once. A cell that never got

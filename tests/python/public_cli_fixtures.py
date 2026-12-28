@@ -45,9 +45,13 @@ VERDICT_COUNTERS = (
     "nest_suppressed")
 # v0.7.2 metrics disclosure: only selection state stays profile-only;
 # the gap, member-stop, rebuild and learned counts ride both lanes.
+# A capture that read every program it saw.
+NO_UNSEEN_PROGRAMS = {
+    "ended_unread": 0, "ended_unread_pids": [], "alive_at_end": 0,
+    "alive_at_end_pids": [], "not_tracked": 0}
 PROFILE_ONLY_FIELDS = ("interface_selection", "attach_mechanisms")
 PROFILE_FIELDS = PROFILE_ONLY_FIELDS + (
-    "pid_descendant_gaps", "multi_rebuild_gaps",
+    "unseen_programs", "pid_descendant_gaps", "multi_rebuild_gaps",
     "pid_descendant_gaps_admitted",
     "member_stop_attached", "member_stop_unattached",
     "learned_staged_files", "learned_event_loss",

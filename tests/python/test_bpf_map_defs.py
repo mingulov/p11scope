@@ -565,8 +565,9 @@ class MapDefsTests(unittest.TestCase):
             row, code = elf.sections[section]
             remove_calls.extend((row[4] + i, "H", 0xb7) for i in range(0, len(code), 8)
                                 if code[i:i+2] == b"\x85\x10")
-        # 6.14 Option B: sched_process_exec also calls p11_exe_identity.
-        self.assertEqual(len(remove_calls), 5)
+        # 6.14 Option B: sched_process_exec also calls p11_exe_identity, and
+        # sched_process_exit asks p11_exec_kernel_thread.
+        self.assertEqual(len(remove_calls), 6)
         seeded_calls = []
         seeded_row, seeded_code = elf.sections["tp_btf/task_newtask"]
         for key, symbol in bodies.items():

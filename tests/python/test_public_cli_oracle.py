@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from public_cli_fixtures import (  # noqa: E402
+    NO_UNSEEN_PROGRAMS,
     FOREIGN, LEARNED_ROW, LOSS_COUNTERS, MIDFLIGHT_ROW, NAMES, OWNED,
     PROFILE_FIELDS, PROFILE_ONLY_FIELDS, RETIRED_ROW, UNAVAILABLE_ROW,
     VERDICT_COUNTERS, assert_live_deferral_still_folds, disclose, mt_rv_key,
@@ -98,6 +99,7 @@ def inputs(*, metrics=False, system=False):
         attach_mechanisms=["per-offset"],
         attach_backend={"selection": "singles", "fallback": None,
                         "scope_filter": None if system else "perf-task+bpf"},
+        unseen_programs=NO_UNSEEN_PROGRAMS,
         pid_descendant_gaps=0, multi_rebuild_gaps=0,
         pid_descendant_gaps_admitted=0,
         member_stop_attached=0, member_stop_unattached=0,
@@ -182,6 +184,7 @@ def inputs_mt_system(*, calls=40):
                              "standard_exports": [], "inventory_surfaces": [], "tuples": []},
         attach_mechanisms=["per-offset"],
         attach_backend={"selection": "singles", "fallback": None, "scope_filter": None},
+        unseen_programs=NO_UNSEEN_PROGRAMS,
         pid_descendant_gaps=0, multi_rebuild_gaps=0,
         pid_descendant_gaps_admitted=0,
         member_stop_attached=0, member_stop_unattached=0,

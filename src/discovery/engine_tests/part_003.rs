@@ -464,48 +464,6 @@ fn terminal_drain_never_attaches_a_late_valid_export() {
 }
 
 #[test]
-fn bounded_terminal_drain_rejects_late_export_and_leaves_one_quantum_backlog() {
-    let (view, _maps, record) = self_export_fixture(ProcessViewId::for_test(0));
-    let mut engine = Engine::empty();
-    engine.view_table.ids.set_next(1);
-    engine.view_table.views.push(view);
-    engine.budget = CaptureWorkBudget::new(ScanLimits {
-        per_object_bytes: u64::MAX,
-        total_bytes: u64::MAX,
-    });
-    let mut session = ScriptedSession::default();
-    session
-        .dequeues
-        .push_back(Ok(Some(crate::events::DiscoveryItem::Record(record))));
-    session.dequeues.extend(
-        (0..LIVE_DISCOVERY_DRAIN_QUANTUM)
-            .map(|_| Ok(Some(crate::events::DiscoveryItem::Malformed))),
-    );
-    engine
-        .drain_discovery_terminal_bounded_from(&mut session)
-        .expect("a bounded terminal drain keeps its unread backlog");
-    assert!(session.attached_slots.is_empty());
-    assert!(session.dynamic_attach_calls.is_empty());
-    assert!(
-        engine
-            .publish.plan
-            .slots
-            .iter()
-            .all(|slot| !engine.publish.plan.is_active(slot.index)),
-        "detach-failure discovery must not admit active targets"
-    );
-    assert_eq!(
-        session.dequeues.len(),
-        1,
-        "only the record beyond the bounded quantum remains queued"
-    );
-    assert_eq!(
-        engine.malformed_discovery_for_test(),
-        (LIVE_DISCOVERY_DRAIN_QUANTUM - 1) as u64
-    );
-}
-
-#[test]
 fn terminal_drain_applies_a_consumed_prefix_before_reporting_dequeue_failure() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
     let mut session = ScriptedSession::default();
@@ -520,26 +478,6 @@ fn terminal_drain_applies_a_consumed_prefix_before_reporting_dequeue_failure() {
     assert_eq!(error.to_string(), "scripted terminal dequeue failed");
     assert_eq!(engine.malformed_discovery_for_test(), 2);
     assert_eq!(engine.capture_facts().discovery_truncated, 2);
-    assert!(session.dequeues.is_empty());
-}
-
-#[test]
-fn bounded_terminal_drain_applies_a_consumed_prefix_before_dequeue_failure() {
-    let (mut engine, _scope) = engine_over_cgroup_naming(&[]);
-    let mut session = ScriptedSession::default();
-    session.dequeues.extend([
-        Ok(Some(crate::events::DiscoveryItem::Malformed)),
-        Err(anyhow!("scripted bounded terminal dequeue failed")),
-    ]);
-    let error = engine
-        .drain_discovery_terminal_bounded_from(&mut session)
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "scripted bounded terminal dequeue failed"
-    );
-    assert_eq!(engine.malformed_discovery_for_test(), 1);
-    assert_eq!(engine.capture_facts().discovery_truncated, 1);
     assert!(session.dequeues.is_empty());
 }
 

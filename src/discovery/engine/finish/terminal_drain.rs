@@ -44,51 +44,6 @@ impl Engine {
         self.drain_discovery_terminal_from(session)
     }
 
-    /// Drains one discovery quantum after a failed producer detach. The exact
-    /// prefix is applied without admitting new static or dynamic producers;
-    /// any remaining records stay queued for bounded terminal evidence.
-    /// Test-only since quiesce-then-publish detached after publication: the
-    /// terminal drain takes the full or Q-bounded path instead.
-    #[cfg(test)]
-    pub(crate) fn drain_discovery_terminal_bounded_from(
-        &mut self,
-        session: &mut dyn EngineSession,
-    ) -> Result<bool> {
-        self.note_graph_inputs_mutated();
-        let nested_budget = Cell::new(self.shared_allowance_remaining(session, 0));
-        let (records, malformed, failure) = match Self::collect_discovery_records_budgeted(
-            session,
-            &nested_budget,
-            LIVE_DISCOVERY_DRAIN_QUANTUM,
-        ) {
-            Ok((records, malformed, _)) => (records, malformed, None),
-            Err(error) => {
-                let incomplete = error.downcast::<IncompleteTerminalDrain>()?;
-                self.account_unvalidated_discovery(incomplete.unvalidated_records);
-                (
-                    incomplete.records,
-                    incomplete.malformed,
-                    Some(anyhow::Error::msg(incomplete.cause)),
-                )
-            }
-        };
-        let mut collect =
-            |session: &mut dyn EngineSession| Self::nested_pull_capped(session, &nested_budget);
-        let outcome = self.apply_discovery_batch_with(
-            session,
-            records,
-            malformed,
-            false,
-            false,
-            &mut collect,
-            None,
-        )?;
-        if let Some(failure) = failure {
-            return Err(failure);
-        }
-        Ok(outcome.changed)
-    }
-
     /// Drains the discovery ring to the producer `stop` position read at
     /// Q, in bounded quanta, applying each exact prefix without admitting
     /// producers. Sets `post_q_record` when the producer moved past `stop` —

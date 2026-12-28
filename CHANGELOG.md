@@ -198,11 +198,22 @@ versioned separately and are opaque, exact dispatch keys.
   do for each short job, could take the keys from all programs until a later
   pass. Now it costs only itself, and the report counts such groups.
 - `inventory --cgroup --key-operations`: a program with a PKCS#11 library that
-  replaced itself (`exec`) while p11scope looked at it, as the workers of a
+  replaced itself (`exec`) at any moment of the capture, as the workers of a
   server do that start commands, could take the keys from all other programs.
   Now it costs only itself, and the report counts such programs. The same
-  holds for a program that p11scope met in the middle of its exit. One that was
-  still loading a library while it was read waits for the next pass.
+  holds for a program that p11scope met in the middle of its exit.
+- `inventory --cgroup --key-operations`: a program whose main thread has ended
+  while others work on, as some daemons do, took the keys from all other
+  programs in every pass and its calls were no longer counted. Now it costs
+  only itself. With one other thread its calls are counted; its keys end when
+  the main thread does. With several it is left out alone, and the report says
+  so.
+- `inventory --cgroup --key-operations`: a program that loads or unloads a
+  library while it is read waits for the next pass, and no longer takes the
+  keys from all others. When passes in a row meet it so, the report names the
+  program and the library.
+- `inventory --cgroup` says that the watched cgroup itself was removed, where
+  it said only that the membership was incomplete.
 - `inventory --cgroup --key-operations` began to track a program only some
   passes after its first call, and often showed no keys for a program that was
   already running. It now begins at the first call, as with `--system`.

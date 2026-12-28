@@ -2254,7 +2254,8 @@ for them is still planned.
 Short-lived processes missed at system scale are counted only as gaps
 (`pid_descendant_gaps`); their calls through attached providers still
 count. A process whose main thread had already exited when the capture
-first met it is not admitted, and its calls are not counted. The
+first met it is not admitted, and its calls are not counted; with `--cgroup`
+it is admitted when exactly one other thread goes on. The
 `short-lived processes never scanned` inventory gap counts only captures
 with the native EXEC lane; scan-only captures cannot count inter-pass
 deaths, and processes already gone at first contact are never admitted.
@@ -2920,7 +2921,8 @@ unattributed (see below); tracking them needs a later opt-in mode.
 Short-lived processes missed at system scale are counted only as gaps
 (`pid_descendant_gaps`); their calls through attached providers still
 count. A process whose main thread had already exited when the capture
-first met it is not admitted, and its calls are not counted.
+first met it is not admitted, and its calls are not counted; with `--cgroup`
+it is admitted when exactly one other thread goes on.
 
 If a process exits while loader inspection is still pending, the report may
 include a `discovery_truncated` gap. Unread metadata remains unavailable;
@@ -4488,18 +4490,43 @@ a silent drop.
   place inside the cgroup keeps its calls, but its keys may be missing from
   then on. A cgroup inside that is removed while a pass reads it costs only
   itself too: a program that was only there may be missing. So does a program
-  that replaces itself with another one (`exec`) during a pass; the next pass
-  looks at it anew. A program that is still loading a library while it is
-  read keeps what was known of it and waits for the next pass. A pass over a
+  that replaces itself with another one (`exec`); a pass that begins later
+  looks at it anew, and its calls until then may be missing or without a key.
+  A changed time of the program file (`touch`) costs that program the same,
+  under a name of its own. A program that loads or unloads a library while it
+  is read keeps what was known of it and waits for the next pass; one that
+  every pass meets so is named with the library. Seldom, when a library goes
+  between two passes and its tables were half read, the pass still fails for
+  all. A program that goes on with
+  several threads after its main thread has ended is not read, see below. When
+  the watched cgroup itself is removed, the report says so; another one with
+  the same name is not watched. A pass over a
   cgroup with some thousand groups inside has no room left to ask for all
   programs: it proves nothing, the keys end, and calls until a later pass
   show no key.
 - Kernels/conditions: all.
 - Disclosure: a gap names the size of the cgroup and how far the first round
   of passes is; `cgroup programs that went away` counts the programs that
-  ended, were moved or replaced themselves, and the cgroups that were removed,
-  while a pass looked at them; `cgroup scope transaction incomplete` names a
+  ended, were moved or replaced themselves, that go on without their main
+  thread or whose file was touched, and the cgroups that were removed, while a
+  pass looked at them; a gap with the process and the library names a program
+  that kept loading libraries; `cgroup scope transaction incomplete` names a
   pass that failed; and a gap counts the calls without a proven provider load.
+- Workaround: none.
+
+### `inventory --cgroup`: a program that goes on after its main thread has ended shows no keys, and with several threads it is not observed
+
+- What the user sees: a daemon can end its main thread (`pthread_exit` in
+  `main`) and work on in others. The kernel then shows its memory and its file
+  only through those. With one other thread p11scope reads the program through
+  it and counts its calls, but its keys end when the main thread does. With
+  several it does not choose, leaves the program out and goes on with all
+  others; calls it makes may be missing. The keys of the others can go on in a
+  new row, and the passes come less often while such a program runs.
+- Kernels/conditions: all.
+- Disclosure: `cgroup programs that went away` says how many such programs
+  could not be read; `calls without a proven provider load` names one whose
+  calls are counted without a key.
 - Workaround: none.
 
 ### `inventory --cgroup`: no keys while old and changed copies of one library run in a cgroup of more than 32 programs

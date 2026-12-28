@@ -91,10 +91,10 @@ New here? Work through the [Quickstart](docs/usage.md#quickstart): it sets up a
 throwaway SoftHSM token and runs your first observed workload in a few minutes.
 
 One-shot tools (a single `pkcs11-tool` call) under `--system` are
-caught from their second run inside one capture: the provider file is
+caught after their first few runs inside one capture: the provider file is
 learned from the kernel, listed with the program that first loaded it,
-and attached so later runs are counted. The first use itself stays a
-named miss. Calls through a function table that a provider makes while it
+and attached so later runs are counted. The first uses themselves stay
+named misses. Calls through a function table that a provider makes while it
 runs can be missing for such short tools
 ([KI-57](docs/known-limitations.md#ki-57)). Pass `--prearm-module PATH`
 for a known provider file when first-run coverage matters.

@@ -102,14 +102,15 @@ versioned separately and are opaque, exact dispatch keys.
   mostly missing and only the provider behind them was counted. See
   [KI-01](docs/known-limitations.md#ki-01) and
   [KI-02](docs/known-limitations.md#ki-02).
-- `profile --system` counts the calls of tools that live a fraction of a
-  second, from their second run on, also when the provider exports only its
-  getter functions. p11scope now reads the function tables that stand in the
-  provider file. With `--prearm-module` the first run is counted too. Before,
-  only the getter calls were shown. Calls through a table that the provider
-  makes while it runs can still be missing, and the report says so. Functions
-  known only from the file can be shown without a name; `--manifest` names
-  them. See [KI-57](docs/known-limitations.md#ki-57).
+- `profile --system` counts the calls of tools that live a fraction of a second
+  once it has read their library, also when the provider exports only its
+  getter functions. That takes the first few runs, and longer when the tools
+  follow each other without a pause. p11scope now reads the function tables
+  that stand in the provider file. With `--prearm-module` the first run is
+  counted too. Before, only the getter calls were shown. Calls through a table
+  that the provider makes while it runs can still be missing, and the report
+  says so. Functions known only from the file can be shown without a name;
+  `--manifest` names them. See [KI-57](docs/known-limitations.md#ki-57).
 - `run` sometimes lost all calls of a short program without a word, when the
   program loaded its library in the moment after p11scope had let it go on from
   an earlier stop. It is now stopped again for the library. 0.8.2 has this fault

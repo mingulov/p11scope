@@ -684,7 +684,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover"
+          # Artifacts do not keep the executable bit.
+          chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope" \
+            "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover"
           module=$(python3 -I scripts/release-matrix-contract.py --select-module)
           test -f "$module"
           mkdir -p "$GITHUB_WORKSPACE/bpf-load-gate1-journal/out"

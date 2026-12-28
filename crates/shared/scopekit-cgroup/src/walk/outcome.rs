@@ -30,6 +30,9 @@ pub enum CgroupIncomplete {
     /// Proven: the group is not there any more. A cgroup can only be removed
     /// when no program is in it, so its members have ended or were moved.
     RemovedDirectory,
+    /// The same of the watched cgroup itself. Nobody is in it, and none that
+    /// is made with its name later is this one.
+    WatchedRemoved,
     UnsupportedMembership,
     ChangedMembership,
     Continuation,

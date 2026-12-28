@@ -315,3 +315,30 @@ fn an_exiting_process_needs_two_matching_reads() {
         assert!(!leaves_for_good(&other, &sole), "{other:?}");
     }
 }
+
+/// Whether the main thread is dead and how many threads are left comes from
+/// one record. A dead one with others, and one that is just being released,
+/// are no end; the next record is not asked about them.
+#[test]
+fn a_dead_main_thread_is_an_end_only_as_the_last_thread_of_one_record() {
+    let stat = |state: char, flags: u32, threads: u32| {
+        let record =
+            format!("7 (a b) {state} 1 7 7 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 {threads} 0 50 0 0 0");
+        TaskStat::parse(record.as_bytes()).unwrap()
+    };
+    let exiting = scopekit_procfs::stat::PF_EXITING;
+    for (threads, ended) in [(1, true), (2, false), (0, false)] {
+        let dead = stat('Z', exiting, threads);
+        let again = || panic!("the first record says it");
+        assert_eq!(has_ended(&dead, Some(50), again), ended, "{threads}");
+        let another = || panic!("another process has the number");
+        assert!(has_ended(&dead, Some(49), another), "{threads}");
+    }
+    let leaves = stat('R', exiting, 1);
+    assert!(has_ended(&leaves, None, || Look::Held(stat(
+        'Z', exiting, 1
+    ))));
+    assert!(!has_ended(&leaves, None, || Look::Held(stat('R', 0, 1))));
+    assert!(!has_ended(&leaves, None, || Look::Unknown));
+    assert!(!has_ended(&stat('S', 0, 1), None, || panic!("it runs")));
+}

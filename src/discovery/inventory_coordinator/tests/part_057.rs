@@ -181,14 +181,15 @@ fn programs_that_went_away_are_counted_in_a_row_for_each_way() {
         assert_eq!(reasons(&scene).len(), rows);
     }
     for _ in 0..2 {
-        (scene.coordinator.cgroup_pass).count_left(LeftCounts { groups: 2, replaced: 3, ..Default::default() });
+        (scene.coordinator.cgroup_pass).count_left(LeftCounts { groups: 2, replaced: 3, touched: 1, ..Default::default() });
     }
     let told = reasons(&scene);
-    assert_eq!(told.len(), 4);
+    assert_eq!(told.len(), 5);
     assert!(told[0].starts_with("2 program(s) ended"), "{told:?}");
     assert!(told[1].starts_with("1 program(s) were moved"), "{told:?}");
     assert!(told[2].starts_with("6 program(s) replaced themselves"), "{told:?}");
-    assert!(told[3].starts_with("4 cgroup(s) were removed"), "{told:?}");
+    assert!(told[3].starts_with("2 program(s) run from a file whose time"), "{told:?}");
+    assert!(told[4].starts_with("4 cgroup(s) were removed"), "{told:?}");
     let failed = |gap: &RegistryGap| gap.subject == "cgroup scope transaction incomplete";
     assert!(!scene.coordinator.registry.gaps().iter().any(failed));
 }

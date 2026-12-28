@@ -68,6 +68,10 @@ impl ScopedCollectionOutcome {
             Self::Incomplete(ScopedCollectionGap::Membership(CgroupIncomplete::WorkLimit)) => {
                 "cgroup collection shared work allowance exhausted"
             }
+            Self::Incomplete(ScopedCollectionGap::Membership(CgroupIncomplete::WatchedRemoved)) => {
+                "the watched cgroup has been removed; another one that is made with its name is \
+                 not the one that is watched"
+            }
             Self::Incomplete(ScopedCollectionGap::Membership(_)) => {
                 "cgroup membership collection incomplete"
             }
@@ -84,8 +88,8 @@ impl ScopedCollectionOutcome {
                 "not every process of the cgroup has been looked at yet"
             }
             Self::Incomplete(ScopedCollectionGap::MembersLeft) => {
-                "programs ended, were moved or replaced themselves (exec), or a cgroup was removed, \
-                 while the pass looked at them"
+                "programs went away or changed (ended, moved, exec, main thread ended, program \
+                 file touched), or a cgroup was removed, while the pass looked at them"
             }
             Self::Incomplete(ScopedCollectionGap::PartOfScope) => {
                 "the cgroup has more members than the 128 one pass takes; the passes take turns"

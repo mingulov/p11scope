@@ -333,9 +333,39 @@ pub fn runs_no_more(number: u32) -> bool {
         Look::Held(stat) if !stat.dead() => stat,
         other => return other.gone(),
     };
-    sole_thread_leaving(&first)
-        && match look(number) {
-            Look::Held(second) => leaves_for_good(&first, &second),
+    leaves(&first, || look(number))
+}
+
+/// Whether the process that had this number, started at `start_time` if that
+/// is known, has ended or is in the middle of `do_exit`. A main thread that
+/// finished before its other threads is no end, so what it is and how many
+/// there are comes from one record: a second one can say that the last thread
+/// is left of a process that has just started another.
+pub fn number_has_ended(number: u32, start_time: Option<u64>) -> bool {
+    match look(number) {
+        Look::Free => true,
+        Look::Held(stat) => has_ended(&stat, start_time, || look(number)),
+        Look::Unknown => false,
+    }
+}
+
+pub(crate) fn has_ended(
+    stat: &TaskStat,
+    start_time: Option<u64>,
+    again: impl FnOnce() -> Look,
+) -> bool {
+    start_time.is_some_and(|start| start != stat.start_time)
+        || if stat.dead() {
+            stat.threads == Some(1)
+        } else {
+            leaves(stat, again)
+        }
+}
+
+fn leaves(first: &TaskStat, again: impl FnOnce() -> Look) -> bool {
+    sole_thread_leaving(first)
+        && match again() {
+            Look::Held(second) => leaves_for_good(first, &second),
             other => other.is_free(),
         }
 }

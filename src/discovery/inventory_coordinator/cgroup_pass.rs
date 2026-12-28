@@ -146,6 +146,7 @@ impl CgroupPass {
         self.left.ended = self.left.ended.saturating_add(pass.ended);
         self.left.moved = self.left.moved.saturating_add(pass.moved);
         self.left.replaced = self.left.replaced.saturating_add(pass.replaced);
+        self.left.touched = self.left.touched.saturating_add(pass.touched);
         self.left.groups = self.left.groups.saturating_add(pass.groups);
     }
 
@@ -583,6 +584,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 "program(s) replaced themselves with another one (exec) while a pass looked at \
                  them; the next pass looks at them anew, and their calls until then may be \
                  missing",
+            ),
+            (
+                left.touched,
+                "program(s) run from a file whose time was changed (touch) while a pass looked at \
+                 them; the next pass looks at them anew, and their calls until then may be \
+                 without a key",
             ),
             (
                 self.cgroup_pass.headless.len(),

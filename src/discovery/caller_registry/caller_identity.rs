@@ -59,6 +59,15 @@ impl ExeIdentity {
             && (!self.file_refused() || self.path == other.path)
     }
 
+    /// Whether both are one file that got another time in between, as from
+    /// `touch`. A new file can have the number of a deleted one, so this alone
+    /// does not prove that the program is the same.
+    pub(crate) fn only_time_differs(&self, other: &Self) -> bool {
+        (self.dev, self.ino) == (other.dev, other.ino)
+            && !self.file_refused()
+            && !self.same_image(other)
+    }
+
     /// The image of a program whose file the kernel refuses even to root, as
     /// on a user's own FUSE mount: every AppImage. Only the link text tells
     /// two of them apart. It is compared here and shown nowhere, see

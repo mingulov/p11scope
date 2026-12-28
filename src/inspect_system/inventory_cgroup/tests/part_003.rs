@@ -194,13 +194,13 @@ fn a_program_that_goes_on_without_its_main_thread_has_not_ended() {
     }
     let start = crate::process::process_start_time(pid).ok();
     let runs = [
-        left::number_has_ended(pid, None),
-        left::number_has_ended(pid, start),
+        crate::process::number_has_ended(pid, None),
+        crate::process::number_has_ended(pid, start),
     ];
     child.kill().unwrap();
     child.wait().unwrap();
     assert_eq!(runs, [false, false]);
-    assert!(left::number_has_ended(pid, start));
+    assert!(crate::process::number_has_ended(pid, start));
 }
 
 /// A group beside the program is removed at any moment of the walk.

@@ -5,7 +5,7 @@
 //! every other member has an answer of its own.
 
 use super::*;
-use crate::process::{Life, Look};
+use crate::process::{Life, Look, number_has_ended};
 use scopekit_procfs::stat::ProgramPlaces;
 
 /// Every step of a pass that cannot go on with a member asks here. Only a
@@ -18,6 +18,9 @@ pub(super) struct Left {
     moved: BTreeSet<u32>,
     /// They run on, but as another program than the one that was pinned.
     replaced: BTreeSet<u32>,
+    /// They run on as the same program, but its file got another time, as from
+    /// `touch`. What was read of them carries the old one.
+    touched: BTreeSet<u32>,
     /// Their main thread has ended and others go on, but nothing can be read
     /// through them.
     headless: BTreeSet<u32>,
@@ -32,6 +35,7 @@ pub(crate) struct LeftCounts {
     pub(crate) ended: usize,
     pub(crate) moved: usize,
     pub(crate) replaced: usize,
+    pub(crate) touched: usize,
     pub(crate) headless: usize,
     pub(crate) groups: usize,
 }
@@ -107,19 +111,25 @@ impl Left {
             return true;
         }
         let (exe, places) = (&member.generation.exe, member.places);
-        // The kernel may not have told yet. The file says it, or for one that starts itself again the places.
-        // What cannot be read says nothing.
-        let replaced = exe
-            .as_ref()
-            .zip(read_exe_identity(pid).as_ref())
-            .is_some_and(|(old, now)| old != now)
-            || (places.zip(program_places(pid))).is_some_and(|(old, now)| old != now);
+        // The kernel may not have told yet. The file says it, or for one that
+        // starts itself again the places. What cannot be read says nothing.
+        let now = read_exe_identity(pid);
+        let files = exe.as_ref().zip(now.as_ref());
+        let elsewhere = (places.zip(program_places(pid))).map(|(old, now)| old != now);
+        let other_file = files.is_some_and(|(old, now)| old != now);
         // Asked last: what was read above is of this process.
-        let replaced = replaced && member.original.still_the_same();
-        if replaced {
+        if !(other_file || elsewhere == Some(true)) || !member.original.still_the_same() {
+            return false;
+        }
+        // An exec gives the program other places, also from the same file.
+        let touched =
+            elsewhere == Some(false) && files.is_some_and(|(old, now)| old.only_time_differs(now));
+        if touched {
+            self.touched.insert(pid);
+        } else {
             self.replaced.insert(pid);
         }
-        replaced
+        true
     }
 
     /// The same for a member that could not be pinned.
@@ -159,9 +169,15 @@ impl Left {
     }
 
     pub(super) fn contains(&self, pid: u32) -> bool {
-        [&self.ended, &self.moved, &self.replaced, &self.headless]
-            .iter()
-            .any(|kind| kind.contains(&pid))
+        [
+            &self.ended,
+            &self.moved,
+            &self.replaced,
+            &self.touched,
+            &self.headless,
+        ]
+        .iter()
+        .any(|kind| kind.contains(&pid))
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -173,6 +189,7 @@ impl Left {
             ended: self.ended.len(),
             moved: self.moved.len(),
             replaced: self.replaced.len(),
+            touched: self.touched.len(),
             headless: self.headless.len(),
             groups: self.groups,
         }
@@ -186,24 +203,13 @@ impl Left {
 /// change the places of its arguments itself, so those say nothing.
 pub(super) fn program_places(pid: u32) -> Option<[u64; 3]> {
     let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")).ok()?;
-    match (scopekit_procfs::stat::parse_stat(stat.as_bytes()).ok()?).program_places? {
+    known_places((scopekit_procfs::stat::parse_stat(stat.as_bytes()).ok()?).program_places?)
+}
+
+pub(super) fn known_places(places: ProgramPlaces) -> Option<[u64; 3]> {
+    match places {
         ProgramPlaces::At([code, code_end, stack, ..]) => Some([code, code_end, stack]),
         ProgramPlaces::Empty => Some([0; 3]),
         ProgramPlaces::Hidden | ProgramPlaces::Gone => None,
-    }
-}
-
-/// Whether the process that had this number, started at `start` if that is
-/// known, has ended. A main thread that finished before its other threads is
-/// no end.
-pub(super) fn number_has_ended(pid: u32, start: Option<u64>) -> bool {
-    match crate::process::look(pid) {
-        Look::Free => true,
-        Look::Held(stat) => {
-            start.is_some_and(|start| start != stat.start_time())
-                || stat.threads().is_some_and(|threads| threads <= 1)
-                    && crate::process::runs_no_more(pid)
-        }
-        Look::Unknown => false,
     }
 }

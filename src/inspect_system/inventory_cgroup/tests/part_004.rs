@@ -202,3 +202,51 @@ fn a_program_that_loses_its_main_thread_costs_nobody_else() {
         }
     }
 }
+
+/// `touch` on the file of the second of two programs is no exec.
+#[test]
+fn a_touched_program_file_costs_only_that_program_and_is_no_exec() {
+    use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
+    let (stays, other) = (OwnedStoppedChild::new(), LosesItsMainThread::with(1));
+    let (stays_pid, pid) = (stays.id(), other.program.id());
+    let (fixture, root) = fixture(stays_pid);
+    std::fs::write(fixture.path().join("cgroup.procs"), format!("{stays_pid}\n{pid}\n")).unwrap();
+    let file = std::fs::File::open(other._dir.path().join("worker")).unwrap();
+    let request = request(root);
+    let mut collection =
+        collect_with(request, &[], &HookRegistry::default(), policy(), &mut |now| {
+            if now == CollectionStage::Prepared {
+                file.set_modified(std::time::UNIX_EPOCH).unwrap();
+            }
+        });
+    let mut prepared = collection.eligible.clone();
+    prepared.retain(|pid| collection.preparation(*pid).is_some_and(|it| it.check()));
+    for pid in collection.eligible.clone().difference(&prepared) {
+        collection.preparation_failed(*pid);
+    }
+    collection.sample_end(&prepared);
+    assert_eq!(collection.left(), LeftCounts { touched: 1, ..Default::default() });
+    assert!(collection.proves_its_share());
+    assert!(collection.permit(stays_pid).is_some());
+    assert!(collection.permit(pid).is_none());
+    // Other places as well: another program, whose file got the old number.
+    let member = collection.originals.get_mut(&pid).unwrap();
+    member.places = member.places.map(|[code, end, stack]| [code, end, stack + 16]);
+    let mut left = left::Left::default();
+    assert!(left.is_out(member));
+    assert_eq!(left.counts(), LeftCounts { replaced: 1, ..Default::default() });
+}
+
+/// Hidden places are the same for every program, so they prove no exec.
+#[test]
+fn hidden_places_say_nothing() {
+    use scopekit_procfs::stat::ProgramPlaces;
+    for (places, known) in [
+        (ProgramPlaces::At([1, 2, 3, 4, 5]), Some([1, 2, 3])),
+        (ProgramPlaces::Empty, Some([0; 3])),
+        (ProgramPlaces::Hidden, None),
+        (ProgramPlaces::Gone, None),
+    ] {
+        assert_eq!(left::known_places(places), known);
+    }
+}

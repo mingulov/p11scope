@@ -122,7 +122,7 @@ fn lost(
     };
     match issue {
         CgroupIncomplete::RemovedDirectory if member.is_some_and(|member| member.bytes() == 0) => {
-            reason.get_or_insert(CgroupIncomplete::UnreadableDirectory);
+            *reason = Some(CgroupIncomplete::WatchedRemoved);
         }
         CgroupIncomplete::RemovedDirectory => *removed += 1,
         CgroupIncomplete::ReplacedDirectory => {
@@ -433,7 +433,7 @@ mod tests {
         let gone = incomplete(CgroupIncomplete::RemovedDirectory);
         for (path, removed_groups, said) in [
             ("leaf", 1, None),
-            ("", 0, Some(CgroupIncomplete::UnreadableDirectory)),
+            ("", 0, Some(CgroupIncomplete::WatchedRemoved)),
         ] {
             let member = MemberLocator::from_parts(PathBuf::from(path), 1, 2);
             let (mut reason, mut removed) = (None, 0);

@@ -395,6 +395,32 @@ mod tests {
         }
     }
 
+    /// The list of a group could not be read: was the group removed?
+    #[test]
+    fn a_list_that_cannot_be_read_is_of_a_removed_group_only_when_that_is_proven() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = File::open(temp.path()).expect("open root");
+        let control = CollectionControl::new(None);
+        let mut budget = CgroupWalkBudget::new(CgroupWalkLimits::default());
+        let group = temp.path().join("group");
+        std::fs::create_dir(&group).expect("mkdir");
+        let member = locator(
+            &File::open(&group).unwrap(),
+            "group".into(),
+            &mut budget,
+            &control,
+        )
+        .expect("the group is there");
+        let issue = incomplete(CgroupIncomplete::UnreadableMembership);
+        let mut asked = || removed_or(issue, &root, &member, &mut budget, &control, 1);
+        assert_eq!(asked(), issue, "it is there");
+        std::fs::rename(&group, temp.path().join("kept")).expect("rename");
+        let removed = incomplete(CgroupIncomplete::RemovedDirectory);
+        assert_eq!(asked(), removed, "nothing has the name");
+        std::fs::create_dir(&group).expect("mkdir");
+        assert_eq!(asked(), removed, "another one has the name");
+    }
+
     #[test]
     fn open_relative_refuses_symlink_components() {
         // RESOLVE_NO_SYMLINKS is pinned directly: a symlink below the

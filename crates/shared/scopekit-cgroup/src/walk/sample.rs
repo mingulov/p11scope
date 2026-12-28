@@ -33,6 +33,17 @@ pub fn sample_members(
     samples
 }
 
+/// Whether a group that ends its reading so also takes back whom it has listed
+/// until then: when it is not there any more, nobody is in it.
+fn withdraws_answers(outcome: CollectionOutcome) -> bool {
+    matches!(
+        outcome,
+        CollectionOutcome::Incomplete(
+            CgroupIncomplete::ReplacedDirectory | CgroupIncomplete::RemovedDirectory
+        )
+    )
+}
+
 fn sample_inner(
     root: &File,
     requests: &BTreeMap<u32, MemberLocator>,
@@ -129,12 +140,7 @@ fn sample_inner(
         })();
         if let Err(outcome) = result {
             let group = &mut samples.groups[index];
-            group.invalidated = matches!(
-                outcome,
-                CollectionOutcome::Incomplete(
-                    CgroupIncomplete::ReplacedDirectory | CgroupIncomplete::RemovedDirectory
-                )
-            );
+            group.invalidated = withdraws_answers(outcome);
             group.fallback = Some(match outcome {
                 CollectionOutcome::Incomplete(reason) => MembershipOutcome::Unknown(reason),
                 CollectionOutcome::Cancelled(reason) => MembershipOutcome::Cancelled(reason),
@@ -157,4 +163,22 @@ fn sample_inner(
     }
     checkpoint(control)?;
     Ok(first_issue.map_or(CollectionOutcome::Complete, incomplete))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_group_that_is_gone_takes_back_whom_it_listed() {
+        for (issue, withdraws) in [
+            (CgroupIncomplete::RemovedDirectory, true),
+            (CgroupIncomplete::ReplacedDirectory, true),
+            (CgroupIncomplete::ChangedMembership, false),
+            (CgroupIncomplete::MalformedMembership, false),
+            (CgroupIncomplete::WorkLimit, false),
+        ] {
+            assert_eq!(withdraws_answers(incomplete(issue)), withdraws, "{issue:?}");
+        }
+    }
 }

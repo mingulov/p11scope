@@ -152,7 +152,7 @@ impl CgroupCollection {
                 }
                 MembershipOutcome::Unknown(reason) => {
                     let start = known.and_then(|generation| generation.start_time);
-                    if left::number_has_ended(pid, start) {
+                    if crate::process::number_has_ended(pid, start) {
                         self.turn.gone.insert(pid);
                     } else {
                         failed.get_or_insert(CollectionOutcome::Incomplete(reason));

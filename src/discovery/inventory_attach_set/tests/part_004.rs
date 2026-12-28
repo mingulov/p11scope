@@ -859,3 +859,19 @@ fn a_changed_copy_touched_again_is_counted_again() {
     counted_after(Between::TouchedCopy, false);
     counted_after(Between::TouchedCopy, true);
 }
+
+/// A file that got new hooks can be proven once more, by another name of it.
+/// The old hooks stay out all the same, or each call would count twice.
+#[test]
+fn every_owner_of_a_file_learns_that_new_hooks_replace_its_own() {
+    use crate::discovery::identity::FileAnswer;
+    let dir = tempfile::tempdir().unwrap();
+    let path = provider(&dir, "lib.so", "first");
+    let pins = pass_pins(&[(&path, "sha-first")]);
+    let kept = pins.retain_inventory_target(id_of(&pins, &path)).unwrap();
+    let of_capture = kept.share();
+    assert_eq!(of_capture.file_answer(), Ok(FileAnswer::Proven));
+    assert!(!kept.is_lost());
+    kept.end();
+    assert_eq!(of_capture.file_answer(), Ok(FileAnswer::Changed));
+}

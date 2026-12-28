@@ -139,7 +139,12 @@ fn a_file_with_another_number_is_known_or_has_no_say() {
 
 #[test]
 fn only_another_file_or_other_bytes_disprove_what_is_held() {
-    let disproof = [Relation::NewBytes, Relation::Other, Relation::Contradicts];
+    let disproof = [
+        Relation::NewBytes,
+        Relation::Changing,
+        Relation::Other,
+        Relation::Contradicts,
+    ];
     for relation in ALL {
         let expected = disproof.contains(&relation);
         assert_eq!(relation.disproves_the_held(), expected, "{relation:?}");

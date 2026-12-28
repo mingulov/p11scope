@@ -72,7 +72,10 @@ impl Relation {
     /// Whether what was known about the held file is wrong for the seen one. A
     /// copy, or a file without an answer, says nothing against the held one.
     pub fn disproves_the_held(self) -> bool {
-        matches!(self, Self::NewBytes | Self::Other | Self::Contradicts)
+        matches!(
+            self,
+            Self::NewBytes | Self::Changing | Self::Other | Self::Contradicts
+        )
     }
 }
 

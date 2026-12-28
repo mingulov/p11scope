@@ -6,7 +6,7 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
-## [Unreleased]
+## [0.8.3] - 2026-12-30
 
 ### Removed
 
@@ -34,32 +34,6 @@ versioned separately and are opaque, exact dispatch keys.
   the report reads `PARTIAL`; `--pause auto` (the default, unchanged, as is
   `always`) counts them. The short report says so where a child may have
   been missed.
-- Builds use Rust 1.101.0. The container helper stays on 1.99.1 until the
-  official Rust images for 1.101.0 are published.
-- A missing right now reads the same in every command, with advice that works
-  where p11scope runs (container, child user namespace, root started with
-  fewer rights), and a refused read of another process names the capability
-  instead of asking for root.
-- `trace` shows a return code without a name as its number instead of
-  `CKR_UNKNOWN`, so two vendor codes no longer look the same, and names every
-  known hash in PSS parameters. The `inventory` text and dashboard name return
-  codes like the JSON does, and say `unknown 0x…` or `vendor-defined 0x…` for
-  a mechanism without a name.
-- `inventory` and `trace` now say how many calls had a mechanism number that
-  is not shown (read through a table that only looks standard, and not in the
-  list of known mechanisms); it looked like a call without a mechanism.
-  `inventory --json` has it as a `notes[]` row of kind `mechanism_not_shown`.
-  The `inventory` dashboard shows the count under its header.
-- The `inventory` dashboard says `last=1.2s ago` as the report does, not a
-  raw clock number, and writes a gap with the same words and the same
-  `(N times)` count as the report.
-- `inventory diff` knows every label `inventory` writes (it called "per-edge
-  summary withheld" an unknown label), and says "No entries observed" instead
-  of "at least 0 entries observed".
-- Cut lines of the `inventory` report, the provider column of the function
-  table and module labels of `inventory diff` count terminal columns, so names
-  with wide letters no longer run over, and an unnamed program reads "Unknown
-  executable" everywhere.
 - Ctrl-C, SIGTERM and SIGHUP mean the same in `profile`, `trace`, `run` and
   `inventory`: the first asks for a clean stop, a second one cuts the rest
   short, and two within 100 ms are one. Until now a second SIGTERM was ignored
@@ -77,162 +51,42 @@ versioned separately and are opaque, exact dispatch keys.
   longer than the 10 s that `docker stop` waits before it kills p11scope.
 - The first stop of an `inventory` that is already ending by itself no longer
   cuts its report on stdout; only a second one does.
+- A missing right now reads the same in every command, with advice that works
+  where p11scope runs (container, child user namespace, root started with
+  fewer rights), and a refused read of another process names the capability
+  instead of asking for root.
+- `trace` shows a return code without a name as its number instead of
+  `CKR_UNKNOWN`, so two vendor codes no longer look the same, and names every
+  known hash in PSS parameters. The `inventory` text and dashboard name return
+  codes like the JSON does, and say `unknown 0x…` or `vendor-defined 0x…` for
+  a mechanism without a name.
+- `inventory` and `trace` now say how many calls had a mechanism number that
+  is not shown (read through a table that only looks standard, and not in the
+  list of known mechanisms); it looked like a call without a mechanism.
+  `inventory --json` has it as a `notes[]` row of kind `mechanism_not_shown`.
+  The `inventory` dashboard shows the count under its header.
+- Cut lines of the `inventory` report, the provider column of the function
+  table and module labels of `inventory diff` count terminal columns, so names
+  with wide letters no longer run over, and an unnamed program reads "Unknown
+  executable" everywhere.
+- The `inventory` dashboard says `last=1.2s ago` as the report does, not a
+  raw clock number, and writes a gap with the same words and the same
+  `(N times)` count as the report.
+- `inventory diff` knows every label `inventory` writes (it called "per-edge
+  summary withheld" an unknown label), and says "No entries observed" instead
+  of "at least 0 entries observed".
+- Builds use Rust 1.101.0. The container helper stays on 1.99.1 until the
+  official Rust images for 1.101.0 are published.
 
 ### Fixed
 
-- `inventory --cgroup --key-operations` shows the keys when the PKCS#11 library
-  lies on an overlay file system, as in every ordinary container. Before, the
-  calls were counted, but no signature got a key.
-- `inventory` counts the calls of all programs after a `chmod` or `chown` of a
-  library in a container. The change makes a copy with the same bytes; a program
-  that still used the old file cost all others their calls.
-- A helper table that stops at an unreadable function now names that function
-  (`C_GetSlotInfo unreadable after 5 complete function words`, not
-  `function word 5 unreadable ...`).
-- The reason given for a library whose exports stay unproven now starts with
-  the cause its gap is counted under.
-- `run` no longer ends when a step of its start fails, for example when the
-  discovery records cannot be read or the hook that finds libraries opened
-  later cannot be set. The program starts, calls through the hooks that are set
-  are counted, and the report names the gap, as with `--pid` and `--system`.
-  The same holds for the look right after the program started, when no pause
-  is used. The start still ends when the program is gone or its file was
-  replaced meanwhile, and with `--counter-mode` when the counters cannot be set
-  up.
-- When the hook that finds libraries opened later cannot be set in a program,
-  `run`, `profile` and `trace` now say so, in the text and in JSON: `the hook
-  that finds libraries opened later could not be set`. Until now the cause was
-  only `discovery unavailable`, and `run` also said that the program had not
-  revalidated after its start when only the hook was missing.
-- A library that is overwritten while p11scope reads it no longer gets a hook
-  at a wrong address. It is read again, and the report says so when the file
-  never holds still. The needed libraries of a very large file with an odd
-  dynamic segment are found too.
-- `--key-operations`: a program that calls `C_Finalize` and then `C_Initialize`
-  again keeps its key rows. Keys used after the restart have rows of their own,
-  also under an old handle number; before, their uses were lost or shown
-  without a key. The same holds when other threads are still inside a call
-  meanwhile: such a call no longer ends a signature or a session of the new
-  run, also in `profile`, `trace` and `run`, and the report no longer speaks of
-  an unseen `C_Finalize` (`unseen_finalize`) that it saw.
-- `--key-operations`: when a program closed its PKCS#11 library straight after
-  a call, the key details of all programs could wait up to six seconds. They
-  no longer do.
-- `--key-operations`: when a program ended just before a scan missed it, for
-  example a short job whose container was removed, key tracking could stop for
-  all programs until the end of the recording ("the physical cut failed"). It
-  goes on now.
-- `--key-operations`: a signature that was complete is no longer counted as
-  cancelled when a call that has to do with no key, such as `C_GetTokenInfo` or
-  `C_WaitForSlotEvent`, is told right after it that the library or the session
-  is gone.
-- An `inventory` gap that read `semantic input refused ... slot` now says in
-  words that a call was left out of the key details, and why.
-- `doctor` and `inspect` no longer say "process generation changed": they say
-  that the process ended, or that it could not be told whether it had.
-- `inspect --system` says how often a gap came, as `(N times)` in the text
-  and `repeats` in the JSON, instead of dropping the repeats.
-- A report sealed after `run` failed to start its command now names unread
-  kernel evidence in `skipped` in a profile too, as a trace already did.
-- `run` with the default `--pause auto` shows the mechanisms and sessions of
-  child processes (`run -- sh -c 'program'`, browsers, scripts) again; their
-  calls were counted, but the report said that no mechanism was recorded. The
-  same gap is closed for a library that `profile --system` and `trace` see for
-  the first time during the capture. When details of calls are lost, the
-  report now says that the mechanisms are not known, with the number.
-- `inventory --provider-info`: the counts of lost or unmatched provider
-  information stop at the largest number. A sum over the processors that did not
-  fit wrapped around to a small one.
-- When one kernel counter could not be read at the end, a `trace`, and a `run`
-  whose startup failed, reported no totals at all and every loss as unknown.
-  They now keep what was read, say "at least" when calls are among the unread,
-  name the unread counters in the coverage line and in `legacy_collection` of
-  the `EVIDENCE` record, and are `PARTIAL`. The coverage line of `profile`
-  names them too, instead of "legacy collection incomplete".
-- When one library of a provider was replaced while programs went on using it,
-  their later calls could be missing without a word. A gap now names them.
-- The rows of key operations could say that no call was missing when a kernel
-  counter could not be read or the kernel had stopped capturing. The number is
-  now unknown.
-- `run` no longer scans the same program again every 10 ms. That used up the
-  allowance for discovery work within seconds, and a library that appeared
-  later got no hooks, so its calls were missing.
-- A library that was first seen while the discovery allowance was used up is
-  tried again when the allowance renews, instead of being left unwatched until
-  the capture ends.
-- In a container, `run` lost the calls of a later program when the library file
-  had only got a new time, mode or owner since an earlier program used it. That
-  program is now stopped until the changed copy is hooked, and a program that is
-  just loading the library keeps its calls when the change comes at that moment.
-  On a machine that is too busy calls can still be missing
-  ([KI-59](docs/known-limitations.md#ki-59)). The copy has its own rows, with
-  `(changed copy)` after its path in the text and `"layer": "changed_copy"` in
-  the JSON. 0.8.2 has this fault too.
-- `run` sometimes lost all calls of a short program without a word, when the
-  program loaded its library in the moment after p11scope had let it go on from
-  an earlier stop. It is now stopped again for the library. 0.8.2 has this fault
-  too.
-- A provider or manifest on which another program holds a write lease (a file
-  served over SMB or NFS) is reported as unreadable at once, instead of holding
-  p11scope until the lease is broken.
-- A misspelled `--module` file is reported as matching nothing also when a
-  watched library on another file system has the same inode number.
-- An `--exclude-module` input that excluded only files of programs too short
-  for a scan is no longer reported as matching nothing.
-- When a stop with `--provider-info` or `--key-sizes` used up its time, the
-  last rows about libraries, tokens and key sizes could be missing from the
-  inventory without a word. They are now taken before the report ends.
-- Ctrl-C right after the first scan of an `inventory` could give an empty
-  report when results were still being put together, though the scan was
-  finished. The programs and libraries it found are now shown.
-- A program that carries its own PKCS#11 function table, has a fixed address
-  and was linked with `-z noseparate-code` showed no calls, because the table
-  lies beside the code and was not looked for there. 0.8.2 has this fault too.
-- `inventory --cgroup --key-operations` showed no keys at all for a group with
-  more than 32 programs: each pass can look at a part of such a group only, and
-  took the tracking away from all the others. They now keep it until their turn
-  comes. Libraries first seen after key tracking began are still not tracked.
-- `inventory --cgroup --key-operations` showed no keys for a group with more
-  than 128 programs. It now tracks them; until it begins, the report says how
-  many programs the group has and how many were listed so far.
-- `inventory --cgroup --key-operations`: a program that ended or was moved
-  while p11scope looked at the group, such as a health check, took the keys
-  from all other programs. Now it costs only itself, and the report counts such
-  programs. The report also no longer says that no complete walk of a large
-  group followed when one did.
-- `inventory --cgroup --key-operations`: a cgroup inside the watched one that
-  was removed while p11scope read the groups, as container runtimes and systemd
-  do for each short job, could take the keys from all programs until a later
-  pass. Now it costs only itself, and the report counts such groups.
-- `inventory --cgroup --key-operations`: a program with a PKCS#11 library that
-  replaced itself (`exec`) at any moment of the capture, as the workers of a
-  server do that start commands, could take the keys from all other programs.
-  Now it costs only itself, and the report counts such programs. The same
-  holds for a program that p11scope met in the middle of its exit.
-- `inventory --cgroup --key-operations`: a program whose main thread has ended
-  while others work on, as some daemons do, took the keys from all other
-  programs in every pass and its calls were no longer counted. Now it costs
-  only itself. With one other thread its calls are counted; its keys end when
-  the main thread does. With several it is left out alone, and the report says
-  so.
-- `inventory --cgroup --key-operations`: a program that loads or unloads a
-  library while it is read waits for the next pass, and no longer takes the
-  keys from all others. When passes in a row meet it so, the report names the
-  program and the library.
-- `inventory --cgroup` says that the watched cgroup itself was removed, where
-  it said only that the membership was incomplete.
-- `inventory --cgroup --key-operations` began to track a program only some
-  passes after its first call, and often showed no keys for a program that was
-  already running. It now begins at the first call, as with `--system`.
-- `inventory --key-operations` with `--cgroup` or `--system`: when many
-  programs began to sign together, only some of them got a key row, and each
-  with a part of its signatures. One step takes four programs, and the others
-  lost their turn. They now have it in the next step, before their calls are
-  counted. The report also no longer says "capacity" when no table was full: it
-  says that calls came before key tracking could start.
-- `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
-  and Rocky Linux; it refused there with "unsealed or forged release
-  environment".
+#### Missing calls
+
+- When the program that used a provider first ended while others still used it,
+  their calls in the next moments could be lost (93 of 273 in a test with
+  `profile --system`), with one ordinary library file too. The hooks now stay
+  while a program that p11scope has already seen uses the file. A new program
+  that was not looked at yet can still lose its first calls then.
 - `run` could miss every call of a program's own library when the library
   exports only its entry functions: Firefox with its own library showed no
   call at all, also in 0.8.2. The program is now held until the functions
@@ -243,64 +97,42 @@ versioned separately and are opaque, exact dispatch keys.
   library that a program could use before all its functions were hooked. Where
   no program was seen receiving the table of such a library, the report says
   that calls through another table may be missing.
-- With `profile --counter-mode` and `run --mode metrics --counter-mode`,
-  the report gave the time a library was hooked as the start of counting, but counting began some
-  milliseconds later, so a few calls right after the hook were missing without
-  a word. The report now gives the time counting began. 0.8.2 has this fault
+- `run` counts the calls that a short program makes into `p11-kit-proxy.so`
+  itself, and into a wrapper such as `pkcs11-spy.so`; before, these calls were
+  mostly missing and only the provider behind them was counted. See
+  [KI-01](docs/known-limitations.md#ki-01) and
+  [KI-02](docs/known-limitations.md#ki-02).
+- `profile --system` counts the calls of tools that live a fraction of a
+  second, from their second run on, also when the provider exports only its
+  getter functions. p11scope now reads the function tables that stand in the
+  provider file. With `--prearm-module` the first run is counted too. Before,
+  only the getter calls were shown. Calls through a table that the provider
+  makes while it runs can still be missing, and the report says so. Functions
+  known only from the file can be shown without a name; `--manifest` names
+  them. See [KI-57](docs/known-limitations.md#ki-57).
+- `run` sometimes lost all calls of a short program without a word, when the
+  program loaded its library in the moment after p11scope had let it go on from
+  an earlier stop. It is now stopped again for the library. 0.8.2 has this fault
   too.
-- When the stop could not be confirmed and a hook had begun a call record but
-  not finished it, `profile` and `trace` took the ring for empty: the calls
-  behind that record were missing and the report did not name it. It now says
-  that the final drain was cut short.
-- With a library that has more functions than p11scope has places for, the
-  newer calls (message encryption and signing, signature verification, key
-  encapsulation, session cancel, user login) were left out first. They now
-  rank like the older calls of the same kind.
-- Some report lines said more than p11scope knows. A call without key details
-  of a program that started during the capture is now `not_in_key_tracking`,
-  not `started_before_attach`. A `--module` library that no scan found mapped
-  says so, and the line goes once the library is seen. A refused live capture
-  is said once. A missing file no longer states that its process exited.
-- `inventory` could count calls twice when a very large number of counts
-  (32,768) waited at once: a gap named the calls of a count that could not
-  wait, and the next count brought them again. They are now told once, and the
-  row says that it is complete only through the reading before them. The same
-  could happen, without that many counts, when a program's record was read
-  several times before its first count was placed.
-- `inventory` lost calls without a word when a provider has its functions in
-  two library files: the kernel counts each file by itself, and the row of the
-  program got only the higher of the two first counts. It now has the sum.
-- The row of a program that ended before its first count was placed now says
-  through when it is complete.
-- Calls that waited for their provider when a program ended just after a
-  skipped mapping hook are now released at once, not only at a later limit.
-- When `/proc/sys/kernel/ftrace_enabled` could not be read, p11scope spoke of
-  ftrace as if it were off. It now says that the file could not be read, and why.
-- With `--prearm-module`, the wait for the first use of a library was still
-  called quiet when calls had been entered without the check for nested calls,
-  which may count a call twice. That wait now ends as a loss.
-- The program that looks up which file a process runs no longer opens a named
-  pipe or a device that stands at that path.
-- With different library files at one path, as in two containers, a report
-  could say "complete" although the function table of one of them was never
-  found and its program had ended. That gap now stays in the report.
-- `run` whose startup failed after the hooks were set, and whose last read of
-  the counters failed too, wrote a report with no function rows that did not
-  say the counts are unknown. The report now has `snapshot_failure`
-  and names it as a cause, in the JSON and in the coverage line.
-- The final `inventory` report kept rows saying that processes or libraries
-  were not looked at yet after a later pass had looked at them. Such a row now
-  goes; it stays for processes no pass looked at.
-- With more processes than one pass scans, `inventory` could leave a program
-  that shares its libraries unscanned for as long as programs with rarer
-  libraries kept starting. A program that has waited a full round now goes
-  first, with `--cgroup` and with `--system`.
-- `inventory --cgroup` counted nothing in a pass that saw more than 512
-  library files. That limit is gone, as it is without `--cgroup`.
-- `inventory --cgroup` over some tens of containers, each with its own copy
-  of a library, could count none and report that the work allowance was used
-  up. The allowance is now charged for the work that is done, and a pass that
-  still runs out takes fewer processes next time.
+- In a container, `run` lost the calls of a later program when the library file
+  had only got a new time, mode or owner since an earlier program used it. That
+  program is now stopped until the changed copy is hooked, and a program that is
+  just loading the library keeps its calls when the change comes at that moment.
+  On a machine that is too busy calls can still be missing
+  ([KI-59](docs/known-limitations.md#ki-59)). The copy has its own rows, with
+  `(changed copy)` after its path in the text and `"layer": "changed_copy"` in
+  the JSON. 0.8.2 has this fault too.
+- In a container, a new mode, owner or time of a library file (`chmod`,
+  `chown`, `touch`) no longer ends its counting: the change makes a copy
+  with the same bytes, the bytes are read again, and the hooks stay. The
+  programs that have the library loaded are counted on; in `inventory`,
+  a program that still used the old file no longer costs all others
+  their calls. A program that loads the changed copy later is counted
+  when another container has the library too. Else its calls can be
+  missing until the capture ends, and the report says so. In a cgroup
+  with more than 32 programs the calls of programs that load the changed
+  file later are not counted; 0.8.2 counted them without naming a
+  program ([KI-63](docs/known-limitations.md#ki-63)).
 - `inventory --cgroup` with more processes than `--max-scan-pids` read the
   same processes in every pass, so libraries of the others were never
   counted, while the report said `attribution complete`. Each pass now takes
@@ -309,60 +141,12 @@ versioned separately and are opaque, exact dispatch keys.
   is found. A process that alone needs more than the work allowance of a pass
   is named in the report and tried again later, less and less often; it does
   not stop the others.
-- A report whose every process was covered, though there were more than one
-  pass scans, listed `attribution complete` among the gaps. It is now a note of
-  the kind `attribution_complete`.
-- `inventory --system` with many processes that it may not read could leave
-  programs with a library unscanned. A process that could not be read no longer
-  goes before them.
-- `inventory --cgroup` could go on saying that no complete walk of the cgroup
-  followed one that was cut short, although later walks were complete.
-- `inventory --cgroup` counted no library in a pass in which one library's
-  file had changed, was deleted or could not be read. Only that file is now
-  left out and named in the report, as without `--cgroup`.
-- A running program could be taken for an ended one when p11scope could not
-  check it (no pidfd for it, and `/proc` not readable just then): later calls
-  could lose their row or hooks, and the report said that the program had
-  ended. Now what is held for it stays until a later pass can tell.
-- Before Linux 7.0 and with full preemption (`preempt=full`), one program start
-  at the wrong moment could end all mechanisms and keys for the rest of a
-  recording; the calls were still counted. The recording now goes on with its
-  details. 0.8.2 has this fault too. As before, a child that calls the library
-  while it still runs in its parent's memory (`vfork`) costs details of other
-  calls as well; the report counts them.
-- In rare cases `--key-operations` could count a use under the wrong key; 0.8.2
-  can do so too. It took a skipped hook at the start of a call that may free a
-  handle (`C_DestroyObject`, `C_CloseSession`, `C_CloseAllSessions`,
-  `C_Finalize`, `C_Logout`), the number of that handle given to another key,
-  and a pause of the key tracking before the next check. The key of the uses
-  after such a call is now unknown until the tracking has begun anew, and the
-  report names the call and its time. `C_Initialize`, `C_SetAttributeValue` and
-  a call that returns an invalid handle or session are treated the same way.
-- A call whose start was not seen could hold up the key tracking for 6 seconds
-  while a call of another process was not settled yet, and the calls beside it
-  lost their keys; 0.8.2 can do so too.
-- With `--key-operations`, a program that was started during the capture never
-  got its keys back once its key tracking had ended for good; the later uses
-  stood without a key. It now gets a new history like any other program. 0.8.2
-  has this fault too.
-- When a capture stopped with many calls still unread, only the first part of
-  them was reported in detail and the rest as one number, although the stop had
-  time left. They are now read in detail until that time is over; the limit of
-  5 seconds is unchanged.
-- `inventory --key-operations` could start without key sizes, or not at all
-  for a while, because one library's file changed or was deleted between the
-  scan and the setting of the hooks. A library with other bytes, or whose file
-  could not be checked in time, is now left out alone and named in the report;
-  the others are tracked in full. A deleted file with the same bytes is tracked
-  for the programs that still use it, except on an overlay file system (in a
-  container): there it cannot be checked again, so it is left out and named
-  as changed.
-- `profile` and `trace` could show no mechanism and no session although the
-  program signed with SoftHSM 2.7: they were lost as soon as the program
-  loaded another provider, for example through p11-kit on Fedora. The same
-  could happen to any provider first seen while a scan was cut short. The
-  report now names a provider whose calls are only counted, such as
-  p11-kit's proxy.
+- `inventory --cgroup` counted nothing in a pass that saw more than 512
+  library files, and over some tens of containers, each with its own
+  copy of a library, it could count none and report that the work
+  allowance was used up. The limit is gone, the allowance is charged for
+  the work that is done, and a pass that still runs out takes fewer
+  processes next time.
 - `inventory` counts the calls of a library named with `--manifest` from the
   start of the capture, no longer only from the end of the first scan of all
   processes. Libraries named with `--manifest` or `--prearm-module` get their
@@ -374,40 +158,22 @@ versioned separately and are opaque, exact dispatch keys.
   were watched. A manifest whose library no process uses yet is no longer
   called refused. A manifest that names its library as `/proc/PID/root/...`
   still counts from the first scan on.
-- `inventory` no longer shows a second line for a library that two containers
-  share: with `--cgroup`, or when a program's first call came before the next
-  scan.
-- With `--counter-mode`, a library whose file changed no longer stops the
-  counting of libraries that are loaded later, and a program that starts
-  itself again and loads the same library is counted on. The report still says
-  that the file changed.
-- A library whose file changes while the program runs is hooked again soon
-  after, also when no other library is loaded, also in `trace`, and also when
-  only functions of its table were hooked. The old hooks go as soon as other
-  bytes are seen. Calls before and after the change stay apart in the report.
-  With `--module-only`, which reads nothing a second time, the old hooks go and
-  the report says that the file gets no new ones.
-- In a container, a new mode, owner or time of a library file no longer ends
-  its counting: the bytes are read again, and the hooks stay when they are the
-  same. The program that has the library loaded is counted on. A program that
-  loads the changed copy later is counted when another container has the library
-  too. Else its calls can be missing until the capture ends, and the report says so.
-- Two containers of one image no longer count their calls twice when one of
-  them changed the times or the mode of its library before the other one loaded
-  the library.
-- A library that was first read half-written, without a function table, no
-  longer leaves the report partial when it is complete later.
-- Two library files that show the same numbers, such as files of two btrfs
-  snapshots below a container, are no longer taken for one file. p11scope asks
-  the kernel, and the report says so when there is no answer.
-- A function that would be hooked twice, under two entries for one file, leaves
-  out only the second hook. Before, nothing that was loaded with it was counted.
-- With `--module-only`, a function whose probe was refused is no longer also
-  reported as one the file does not export.
-- A library line of `inventory` with a total now says for how many of its
-  programs the use is unknown.
-- The `inventory` text no longer says "counted exactly for the last N" about
-  a row whose counting had ended before the report was written.
+- `run` no longer scans the same program again every 10 ms. That used up the
+  allowance for discovery work within seconds, and a library that appeared
+  later got no hooks, so its calls were missing.
+- A library that was first seen while the discovery allowance was used up is
+  tried again when the allowance renews, instead of being left unwatched until
+  the capture ends.
+- `inventory --cgroup` counted no library in a pass in which one library's
+  file had changed, was deleted or could not be read. Only that file is now
+  left out and named in the report, as without `--cgroup`.
+- With more processes than one pass scans, `inventory` could leave a program
+  that shares its libraries unscanned for as long as programs with rarer
+  libraries kept starting. A program that has waited a full round now goes
+  first, with `--cgroup` and with `--system`.
+- `inventory --system` with many processes that it may not read could leave
+  programs with a library unscanned. A process that could not be read no longer
+  goes before them.
 - `inventory` could leave calls out of a row without saying so. A program that
   had the library loaded before p11scope set its probes lost every call it
   made until then, and its row read "counted exactly". The row now says that
@@ -422,30 +188,6 @@ versioned separately and are opaque, exact dispatch keys.
   ended programs (all new). `profile` and `trace` name the
   libraries that were mapped before the watch started in one line.
   `inventory diff` does not compare the new fields.
-- A record that arrives after its process has ended is no longer read in a
-  new process that got the same pid: the call it reports is named as lost
-  instead. See [KI-20](docs/known-limitations.md#ki-20) for the two cases
-  that cannot be told apart.
-- On a machine that had been suspended since it started, a pause at the
-  wrong moment could make `inventory` take a program for a younger one and
-  report its first call as a gap instead of under its name.
-- `--module` with a file that no process uses, such as the old path of a
-  snap or an updated package, waited the whole capture and said so only at
-  the end, among the gaps. `inventory`, `profile` and `trace` now say it
-  after the first look, name a file of the same name that is in use, and
-  begin the summary with it. A path through a symbolic link that exists only
-  on the host, given in a container, now finds its file.
-- `profile --system` and `trace --system` now keep to `--module` and
-  `--exclude-module` for a provider that they notice only when a program opens
-  its file. Before, such a file was hooked and shown although it was excluded or
-  was not among the named ones, and it could make the report partial.
-- `--track-short-lived` on btrfs (the default of Fedora) showed
-  every program that ended early as `unknown`; it now says what the program
-  links to there as on other file systems. Kernels of openSUSE show other
-  device numbers and still read `unknown` (docs/known-limitations.md).
-- A library on FUSE, NFS, 9p or bcachefs that p11scope refused because it did
-  not know the file system is now accepted when the kernel shows exactly this
-  file in the memory map.
 - `inventory --system` stopped naming a program once anything about its
   provider library changed except the content: `touch`, `chmod`, `chown`, a
   hard link added or removed, a copy renamed over it. Its later calls stood in
@@ -456,76 +198,189 @@ versioned separately and are opaque, exact dispatch keys.
 - After a package update during `inventory`, a running program that goes on
   with the old library file lost its name at the next scan. It now keeps it,
   and programs started afterwards are counted with the new file.
-- A provider file inside a container could be reported as changed at the end of
-  a capture although nothing had changed, because its path was looked up on the
-  host. The same happened with `--prearm-module` under `--pid`.
+- `inventory` could leave out calls of a program that was already running when it
+  loaded its provider: on a small machine with `--prearm-module` 1 of 91 calls
+  was shown, the others only as a gap. It is now rare; see
+  [KI-58](docs/known-limitations.md#ki-58).
+- A running program could be taken for an ended one when p11scope could not
+  check it (no pidfd for it, and `/proc` not readable just then): later calls
+  could lose their row or hooks, and the report said that the program had
+  ended. Now what is held for it stays until a later pass can tell.
+- `inventory` lost calls without a word when a provider has its functions in
+  two library files: the kernel counts each file by itself, and the row of the
+  program got only the higher of the two first counts. It now has the sum.
+- A program that carries its own PKCS#11 function table, has a fixed address
+  and was linked with `-z noseparate-code` showed no calls, because the table
+  lies beside the code and was not looked for there. 0.8.2 has this fault too.
+- With `--counter-mode`, a library whose file changed no longer stops the
+  counting of libraries that are loaded later, and a program that starts
+  itself again and loads the same library is counted on. The report still says
+  that the file changed.
+- A library whose file changes while the program runs is hooked again soon
+  after, also when no other library is loaded, also in `trace`, and also when
+  only functions of its table were hooked. The old hooks go as soon as other
+  bytes are seen. Calls before and after the change stay apart in the report.
+  With `--module-only`, which reads nothing a second time, the old hooks go and
+  the report says that the file gets no new ones.
+- A function that would be hooked twice, under two entries for one file, leaves
+  out only the second hook. Before, nothing that was loaded with it was counted.
+- With a library that has more functions than p11scope has places for, the
+  newer calls (message encryption and signing, signature verification, key
+  encapsulation, session cancel, user login) were left out first. They now
+  rank like the older calls of the same kind.
+- With `profile --counter-mode` and `run --mode metrics --counter-mode`,
+  the report gave the time a library was hooked as the start of counting, but counting began some
+  milliseconds later, so a few calls right after the hook were missing without
+  a word. The report now gives the time counting began. 0.8.2 has this fault
+  too.
 - When the content of a provider library does change during `inventory`, the
   calls made before stay with the old file, the new content is counted as a
   new file, and the calls that belong to neither for certain are in one gap
   that names the program and says that the library file was changed.
+- When one library of a provider was replaced while programs went on using it,
+  their later calls could be missing without a word. A gap now names them.
+- With a provider in a container, the first calls of each new program were
+  counted but not tied to that program ("made before a scan identified the
+  program"). They now belong to the program that made them.
+
+#### Wrong data
+
+- In rare cases `--key-operations` could count a use under the wrong key; 0.8.2
+  can do so too. It took a skipped hook at the start of a call that may free a
+  handle (`C_DestroyObject`, `C_CloseSession`, `C_CloseAllSessions`,
+  `C_Finalize`, `C_Logout`), the number of that handle given to another key,
+  and a pause of the key tracking before the next check. The key of the uses
+  after such a call is now unknown until the tracking has begun anew, and the
+  report names the call and its time. `C_Initialize`, `C_SetAttributeValue` and
+  a call that returns an invalid handle or session are treated the same way.
+- Two containers of one image share one provider library, each under its
+  own path. When both paths were hooked, calls counted twice (4 reported
+  for 2 made), `inventory` listed each call at both files, and
+  `inventory --key-operations` lost most key details. p11scope now asks
+  the kernel whether files with the same bytes are one file, and hooks
+  one file once. Its calls are shown under the path that was seen first.
+  Where the kernel cannot say, the files are hooked one by one, the
+  report is partial and says that a call may be counted at more than one
+  of them. When both paths are named in advance and one of them later
+  leads to another file, the report names that path; the calls through
+  the other one go on being counted. This holds also when one of them
+  changed the times or the mode of its library before the other one
+  loaded it.
+- `--key-operations`: a program that calls `C_Finalize` and then `C_Initialize`
+  again keeps its key rows. Keys used after the restart have rows of their own,
+  also under an old handle number; before, their uses were lost or shown
+  without a key. The same holds when other threads are still inside a call
+  meanwhile: such a call no longer ends a signature or a session of the new
+  run, also in `profile`, `trace` and `run`, and the report no longer speaks of
+  an unseen `C_Finalize` (`unseen_finalize`) that it saw.
+- A record that arrives after its process has ended is no longer read in a
+  new process that got the same pid: the call it reports is named as lost
+  instead. See [KI-20](docs/known-limitations.md#ki-20) for the two cases
+  that cannot be told apart.
+- On a machine that had been suspended since it started, a pause at the
+  wrong moment could make `inventory` take a program for a younger one and
+  report its first call as a gap instead of under its name.
+- `inventory` could count calls twice when a very large number of counts
+  (32,768) waited at once: a gap named the calls of a count that could not
+  wait, and the next count brought them again. They are now told once, and the
+  row says that it is complete only through the reading before them. The same
+  could happen, without that many counts, when a program's record was read
+  several times before its first count was placed.
+- `--key-operations`: a signature that was complete is no longer counted as
+  cancelled when a call that has to do with no key, such as `C_GetTokenInfo` or
+  `C_WaitForSlotEvent`, is told right after it that the library or the session
+  is gone.
+- A provider file inside a container could be reported as changed at the end of
+  a capture although nothing had changed, because its path was looked up on the
+  host. The same happened with `--prearm-module` under `--pid`.
+- A file that changes at the moment it is hooked is no longer hooked by
+  mistake: the hook is taken back and the report says that the file changed.
+- A library that is overwritten while p11scope reads it no longer gets a hook
+  at a wrong address. It is read again, and the report says so when the file
+  never holds still. The needed libraries of a very large file with an odd
+  dynamic segment are found too.
+- Two library files that show the same numbers, such as files of two btrfs
+  snapshots below a container, are no longer taken for one file. p11scope asks
+  the kernel, and the report says so when there is no answer.
+- With different library files at one path, as in two containers, a report
+  could say "complete" although the function table of one of them was never
+  found and its program had ended. That gap now stays in the report.
+- `inventory --provider-info`: the counts of lost or unmatched provider
+  information stop at the largest number. A sum over the processors that did not
+  fit wrapped around to a small one.
+- When one kernel counter could not be read at the end, a `trace`, and a `run`
+  whose startup failed, reported no totals at all and every loss as unknown.
+  They now keep what was read, say "at least" when calls are among the unread,
+  name the unread counters in the coverage line and in `legacy_collection` of
+  the `EVIDENCE` record, and are `PARTIAL`. The coverage line of `profile`
+  names them too, instead of "legacy collection incomplete".
+- The rows of key operations could say that no call was missing when a kernel
+  counter could not be read or the kernel had stopped capturing. The number is
+  now unknown.
+- With `--prearm-module`, the wait for the first use of a library was still
+  called quiet when calls had been entered without the check for nested calls,
+  which may count a call twice. That wait now ends as a loss.
 - `inventory diff` listed programs as changed that had not changed, because
   another program of the same library had ended or could not be named. Only
   the program whose own record differs is listed now; the totals of a library
   stay in the JSON report but are no longer compared. See
   [KI-37](docs/known-limitations.md#ki-37).
-- `scripts/getter-manifest.py` took the first of several functions with the
-  same getter name without a word, so the calls of a second provider in the
-  program were not counted. It now refuses such a name.
-- `inventory -v` gave a number of caller images behind "unidentified use"
-  that counted records, not images. The number is gone; the next line lists
-  the processes.
-- Stopping `inventory --key-operations` when much work was still staged, for
-  example after many very short programs or on a busy machine, could take many
-  seconds and end with `joint finish settle bound reached` or no message at
-  all, and exit status 1. The last results are now worked through without a
-  pause, and work that can no longer succeed is given up at once. What could
-  not be settled is named in the report, and the exit status is 0.
-- With `inventory --key-operations`, a program that uses two PKCS#11
-  libraries keeps the key details of both: until now they ended when it began
-  with the second library later, or after a lost call.
-- With `inventory --key-operations`, some lost calls of a program were
-  reported as calls of other programs, and others only as a refusal without a
-  number. Both are now listed under the program that made them, with their
-  number and the reason; calls that reached no row at all have the new gap
-  `calls missing from the key operations`.
-- When a recording with `inventory` had to give up its last results at the
-  stop, calls that were not worked through by then were missing from the
-  mechanisms and the key operations without a word. The same happened, also
-  without `--key-operations`, when more calls were waiting at the stop than
-  are read in order. Version 0.8.2 has both faults too. Every call is now
-  counted when it is read, and those the report cannot tell are one row of the
-  same gap: `N calls were read but could not be told when the recording
-  ended`. The line `semantic calls:` ends with the calls that are no key
-  operation, such as `C_GetFunctionList`, in place of `calls not accepted`.
-- `inventory --event-log` with a bare file name such as `events.jsonl`, in a
-  directory where an earlier run had left rotated files, lost the event log
-  at the first rotation: the run numbered its rotations from 1 again, found
-  the name taken and wrote no more events. It now continues the numbers.
-- `profile --system` counts the calls of tools that live a fraction of a
-  second, from their second run on, also when the provider exports only its
-  getter functions. p11scope now reads the function tables that stand in the
-  provider file. With `--prearm-module` the first run is counted too. Before,
-  only the getter calls were shown. Calls through a table that the provider
-  makes while it runs can still be missing, and the report says so. Functions
-  known only from the file can be shown without a name; `--manifest` names
-  them. See [KI-57](docs/known-limitations.md#ki-57).
-- The reports of `profile`, `trace` and `run` now name each library whose calls may
-  be missing because its function table was not found or some of its functions
-  could not be hooked, such as NSS's `libsoftokn3.so` under `--module-only`.
-- Reports now say up to when they counted (`counted_until_ns` in JSON, and in
-  the text view when the counting ended at least a second before the report),
-  since the report's end time can be seconds after the last reading of the
-  counters.
-- `run` counts the calls that a short program makes into `p11-kit-proxy.so`
-  itself, and into a wrapper such as `pkcs11-spy.so`; before, these calls were
-  mostly missing and only the provider behind them was counted. See
-  [KI-01](docs/known-limitations.md#ki-01) and
-  [KI-02](docs/known-limitations.md#ki-02).
-- `inventory --key-operations` no longer splits the key rows of a program that
-  runs all the time when a short tool beside it ends before p11scope could
-  follow it. The lost calls of the tool are still reported, and they no longer
-  end the key tracking of other processes. When hooks that the kernel skipped
-  end all key histories, the rows are still split.
+
+#### Keys and mechanisms
+
+- `inventory --cgroup --key-operations` shows the keys when the PKCS#11 library
+  lies on an overlay file system, as in every ordinary container. Before, the
+  calls were counted, but no signature got a key.
+- `run` with the default `--pause auto` shows the mechanisms and sessions of
+  child processes (`run -- sh -c 'program'`, browsers, scripts) again; their
+  calls were counted, but the report said that no mechanism was recorded. The
+  same gap is closed for a library that `profile --system` and `trace` see for
+  the first time during the capture. When details of calls are lost, the
+  report now says that the mechanisms are not known, with the number.
+- `profile` and `trace` could show no mechanism and no session although the
+  program signed with SoftHSM 2.7: they were lost as soon as the program
+  loaded another provider, for example through p11-kit on Fedora. The same
+  could happen to any provider first seen while a scan was cut short. The
+  report now names a provider whose calls are only counted, such as
+  p11-kit's proxy.
+- `inventory --cgroup --key-operations` showed no keys at all for a
+  group with more than 32 programs: each pass can look at a part of such
+  a group only, and took the tracking away from all the others. Above
+  128 programs it did not track them either. They now keep the tracking
+  until their turn comes, and until it begins the report says how many
+  programs the group has and how many were listed so far. Libraries
+  first seen after key tracking began are still not tracked.
+- `inventory --cgroup --key-operations`: one program, or one removed
+  group, could take the keys from all other programs: for example a
+  health check that ended while p11scope looked at it, the cgroup of a
+  short job that a container runtime or systemd removed, a server worker
+  that replaced itself (`exec`), a daemon whose main thread had ended
+  while others worked on (its calls were then no longer counted either),
+  or a program that was loading or unloading a library. Now the pass
+  goes on for the others and they stay tracked; the report counts or
+  names the program or group. Their key rows can still start anew at
+  that moment ([KI-65](docs/known-limitations.md#ki-65)). A daemon with
+  one other thread is counted, its keys end when the main thread does;
+  with several it is left out alone, and the report says so. An `exec`
+  into the same program file has a fault of its own
+  ([KI-61](docs/known-limitations.md#ki-61)).
+- `inventory --cgroup --key-operations` began to track a program only some
+  passes after its first call, and often showed no keys for a program that was
+  already running. It now begins at the first call, as with `--system`.
+- `inventory --key-operations` with `--cgroup` or `--system`: when many
+  programs began to sign together, only some of them got a key row, and each
+  with a part of its signatures. One step takes four programs, and the others
+  lost their turn. They now have it in the next step, before their calls are
+  counted. The report also no longer says "capacity" when no table was full: it
+  says that calls came before key tracking could start.
+- `--key-operations`: when a program closed its PKCS#11 library straight after
+  a call, the key details of all programs could wait up to six seconds. They
+  no longer do.
+- `--key-operations`: when a program ended just before a scan missed it, for
+  example a short job whose container was removed, key tracking could stop for
+  all programs until the end of the capture. It goes on now. See
+  [KI-62](docs/known-limitations.md#ki-62) for what is still missing beside
+  such jobs.
 - With `--key-operations`, a program inside a slow call, such as its first
   `C_Initialize`, no longer stops the key tracking of all programs for
   6 seconds, and a busy program no longer loses its keys then. A call that
@@ -535,32 +390,211 @@ versioned separately and are opaque, exact dispatch keys.
   (`joint audit made no progress`) when they came right after all key histories
   had ended. A call that carries no process identity and does not end still
   causes such a stop (docs/known-limitations.md).
-- Two containers of one image share one provider library, each under its own
-  path. When both paths were hooked, calls counted twice (4 reported for 2
-  made), `inventory` listed each call at both files, and
-  `inventory --key-operations` lost most key details. p11scope now asks the
-  kernel whether files with the same bytes are one file, and hooks one file
-  once. Its calls are shown under the path that was seen first. Where the
-  kernel cannot say, the files are hooked one by one, the report is partial and
-  says that a call may be counted at more than one of them. When both paths are
-  named in advance and one of them later leads to another file, the report names
-  that path; the calls through the other one go on being counted.
-- With a provider in a container, the first calls of each new program were
-  counted but not tied to that program ("made before a scan identified the
-  program"). They now belong to the program that made them.
-- A file that changes at the moment it is hooked is no longer hooked by
-  mistake: the hook is taken back and the report says that the file changed.
-- `inventory` could leave out calls of a program that was already running when it
-  loaded its provider: on a small machine with `--prearm-module` 1 of 91 calls
-  was shown, the others only as a gap. It is now rare; see
-  [KI-58](docs/known-limitations.md#ki-58).
-- When the program that used a provider first ended while others still used it,
-  their calls in the next moments could be lost (93 of 273 in a test with
-  `profile --system`), with one ordinary library file too. The hooks now stay
-  while a program that p11scope has already seen uses the file. A new program
-  that was not looked at yet can still lose its first calls then.
+- A call whose start was not seen could hold up the key tracking for 6 seconds
+  while a call of another process was not settled yet, and the calls beside it
+  lost their keys; 0.8.2 can do so too.
+- With `--key-operations`, a program that was started during the capture never
+  got its keys back once its key tracking had ended for good; the later uses
+  stood without a key. It now gets a new history like any other program. 0.8.2
+  has this fault too.
+- `inventory --key-operations` no longer splits the key rows of a program that
+  runs all the time when a short tool beside it ends before p11scope could
+  follow it. The lost calls of the tool are still reported, and they no longer
+  end the key tracking of other processes. When hooks that the kernel skipped
+  end all key histories, the rows are still split.
+- Before Linux 7.0 and with full preemption (`preempt=full`), one program start
+  at the wrong moment could end all mechanisms and keys for the rest of a
+  recording; the calls were still counted. The recording now goes on with its
+  details. 0.8.2 has this fault too. As before, a child that calls the library
+  while it still runs in its parent's memory (`vfork`) costs details of other
+  calls as well; the report counts them.
+- With `inventory --key-operations`, a program that uses two PKCS#11
+  libraries keeps the key details of both: until now they ended when it began
+  with the second library later, or after a lost call.
+- With `inventory --key-operations`, some lost calls of a program were
+  reported as calls of other programs, and others only as a refusal without a
+  number. Both are now listed under the program that made them, with their
+  number and the reason; calls that reached no row at all have the new gap
+  `calls missing from the key operations`.
+- `inventory --key-operations` could start without key sizes, or not at all
+  for a while, because one library's file changed or was deleted between the
+  scan and the setting of the hooks. A library with other bytes, or whose file
+  could not be checked in time, is now left out alone and named in the report;
+  the others are tracked in full. A deleted file with the same bytes is tracked
+  for the programs that still use it, except on an overlay file system (in a
+  container): there it cannot be checked again, so it is left out and named
+  as changed.
+
+#### Crashes, stalls and stops
+
+- Stopping `inventory --key-operations` when much work was still staged, for
+  example after many very short programs or on a busy machine, could take many
+  seconds and end with `joint finish settle bound reached` or no message at
+  all, and exit status 1. The last results are now worked through without a
+  pause, and work that can no longer succeed is given up at once. What could
+  not be settled is named in the report, and the exit status is 0.
+- When a recording with `inventory` had to give up its last results at the
+  stop, calls that were not worked through by then were missing from the
+  mechanisms and the key operations without a word. The same happened, also
+  without `--key-operations`, when more calls were waiting at the stop than
+  are read in order. Version 0.8.2 has both faults too. Every call is now
+  counted when it is read, and those the report cannot tell are one row of the
+  same gap: `N calls were read but could not be told when the recording
+  ended`. The line `semantic calls:` ends with the calls that are no key
+  operation, such as `C_GetFunctionList`, in place of `calls not accepted`.
+- When a capture stopped with many calls still unread, only the first part of
+  them was reported in detail and the rest as one number, although the stop had
+  time left. They are now read in detail until that time is over; the limit of
+  5 seconds is unchanged.
+- Ctrl-C right after the first scan of an `inventory` could give an empty
+  report when results were still being put together, though the scan was
+  finished. The programs and libraries it found are now shown.
+- When a stop with `--provider-info` or `--key-sizes` used up its time, the
+  last rows about libraries, tokens and key sizes could be missing from the
+  inventory without a word. They are now taken before the report ends.
+- When the stop could not be confirmed and a hook had begun a call record but
+  not finished it, `profile` and `trace` took the ring for empty: the calls
+  behind that record were missing and the report did not name it. It now says
+  that the final drain was cut short.
+- `run` no longer ends when a step of its start fails, for example when the
+  discovery records cannot be read or the hook that finds libraries opened
+  later cannot be set. The program starts, calls through the hooks that are set
+  are counted, and the report names the gap, as with `--pid` and `--system`.
+  The same holds for the look right after the program started, when no pause
+  is used. The start still ends when the program is gone or its file was
+  replaced meanwhile, and with `--counter-mode` when the counters cannot be set
+  up.
+- A provider or manifest on which another program holds a write lease (a file
+  served over SMB or NFS) is reported as unreadable at once, instead of holding
+  p11scope until the lease is broken.
+- The program that looks up which file a process runs no longer opens a named
+  pipe or a device that stands at that path.
+- When p11scope could not wait for a hook that stops a program, and the
+  program could stay stopped without a word, it now names the process
+  and the command that resumes it (`kill -CONT PID`).
+- When p11scope had to take the hook off one function of a group while
+  the capture was ending, or after it could no longer follow the
+  process, it could remove the hooks of the others too, end the run with
+  an error although nothing had failed, or list a function that was
+  still watched as not watched. The others now keep their hooks, and the
+  report names each function that may still count or that has no hook
+  any more.
+- A `trace` whose stdout failed for good now still writes its closing
+  `EVIDENCE` record to the `-o` file.
+- With `--cgroup`, a pass that was still collecting when the run time limit
+  passed ended with no word about it, and a pass whose worker thread could
+  not be started dropped the system's reason. Both messages are now printed,
+  as they already were without `--cgroup`.
+
+#### Reports
+
+- The reports of `profile`, `trace` and `run` now name each library whose calls may
+  be missing because its function table was not found or some of its functions
+  could not be hooked, such as NSS's `libsoftokn3.so` under `--module-only`.
+- Reports now say up to when they counted (`counted_until_ns` in JSON, and in
+  the text view when the counting ended at least a second before the report),
+  since the report's end time can be seconds after the last reading of the
+  counters.
+- When the hook that finds libraries opened later cannot be set in a program,
+  `run`, `profile` and `trace` now say so, in the text and in JSON: `the hook
+  that finds libraries opened later could not be set`. Until now the cause was
+  only `discovery unavailable`, and `run` also said that the program had not
+  revalidated after its start when only the hook was missing.
+- `--module` with a file that no process uses, such as the old path of a
+  snap or an updated package, waited the whole capture and said so only at
+  the end, among the gaps. `inventory`, `profile` and `trace` now say it
+  after the first look, name a file of the same name that is in use, and
+  begin the summary with it. A path through a symbolic link that exists only
+  on the host, given in a container, now finds its file.
+- `profile --system` and `trace --system` now keep to `--module` and
+  `--exclude-module` for a provider that they notice only when a program opens
+  its file. Before, such a file was hooked and shown although it was excluded or
+  was not among the named ones, and it could make the report partial.
+- A report sealed after `run` failed to start its command now names unread
+  kernel evidence in `skipped` in a profile too, as a trace already did.
+- `run` whose startup failed after the hooks were set, and whose last read of
+  the counters failed too, wrote a report with no function rows that did not
+  say the counts are unknown. The report now has `snapshot_failure`
+  and names it as a cause, in the JSON and in the coverage line.
+- A helper table that stops at an unreadable function now names that function
+  (`C_GetSlotInfo unreadable after 5 complete function words`, not
+  `function word 5 unreadable ...`).
+- The reason given for a library whose exports stay unproven now starts with
+  the cause its gap is counted under.
+- An `inventory` gap that read `semantic input refused ... slot` now says in
+  words that a call was left out of the key details, and why.
+- `doctor` and `inspect` no longer say "process generation changed": they say
+  that the process ended, or that it could not be told whether it had.
+- `inspect --system` says how often a gap came, as `(N times)` in the text
+  and `repeats` in the JSON, instead of dropping the repeats.
+- `inventory` recorded a gap that came several times in one pass only once;
+  the row now says how often it came, as `inspect` already did.
+- Some report lines said more than p11scope knows. A call without key details
+  of a program that started during the capture is now `not_in_key_tracking`,
+  not `started_before_attach`. A `--module` library that no scan found mapped
+  says so, and the line goes once the library is seen. A refused live capture
+  is said once. A missing file no longer states that its process exited.
+- When `/proc/sys/kernel/ftrace_enabled` could not be read, p11scope spoke of
+  ftrace as if it were off. It now says that the file could not be read, and why.
+- The row of a program that ended before its first count was placed now says
+  through when it is complete.
+- Calls that waited for their provider when a program ended just after a
+  skipped mapping hook are now released at once, not only at a later limit.
+- A library line of `inventory` with a total now says for how many of its
+  programs the use is unknown.
+- The `inventory` text no longer says "counted exactly for the last N" about
+  a row whose counting had ended before the report was written.
+- `inventory` no longer shows a second line for a library that two containers
+  share: with `--cgroup`, or when a program's first call came before the next
+  scan.
+- The final `inventory` report kept rows saying that processes or
+  libraries were not looked at yet after a later pass had looked at
+  them, and `inventory --cgroup` could go on saying that no complete
+  walk of the cgroup followed one that was cut short. Such a row now
+  goes; it stays for processes no pass looked at.
+- A report whose every process was covered, though there were more than one
+  pass scans, listed `attribution complete` among the gaps. It is now a note of
+  the kind `attribution_complete`.
+- `inventory --cgroup` says that the watched cgroup itself was removed, where
+  it said only that the membership was incomplete.
+- A misspelled `--module` file is reported as matching nothing also when a
+  watched library on another file system has the same inode number.
+- An `--exclude-module` input that excluded only files of programs too short
+  for a scan is no longer reported as matching nothing.
+- A library that was first read half-written, without a function table, no
+  longer leaves the report partial when it is complete later.
+- With `--module-only`, a function whose probe was refused is no longer also
+  reported as one the file does not export.
+- `inventory -v` gave a number of caller images behind "unidentified use"
+  that counted records, not images. The number is gone; the next line lists
+  the processes.
 - `inspect --system` now says `partial` when a library table was only partly
   walked, as `inspect --pid` already did.
+- `inspect --system` no longer prints the JSON sentence about manifest
+  corroboration in its text view for partly accepted and refused libraries;
+  it uses the plain sentence the other lines use.
+- A `profile` report could list one function twice after its library had
+  gone and been loaded again.
+
+#### Commands, files and kernels
+
+- A library on FUSE, NFS, 9p or bcachefs that p11scope refused because it did
+  not know the file system is now accepted when the kernel shows exactly this
+  file in the memory map.
+- `--track-short-lived` on btrfs (the default of Fedora) showed
+  every program that ended early as `unknown`; it now says what the program
+  links to there as on other file systems. Kernels of openSUSE show other
+  device numbers and still read `unknown` (docs/known-limitations.md).
+- `inventory --event-log` keeps its log in more cases. With a bare file
+  name such as `events.jsonl`, in a directory where an earlier run had
+  left rotated files, the log was lost at the first rotation; the
+  numbering now goes on. A symlink, a directory or another file that
+  took the name of an old rotation is left where it is and the log goes
+  on. When another file has taken the name of the log itself, the stream
+  ends with an error and leaves that file alone. Rotations stay in the
+  directory that was opened, also when it is moved, and on SMB the run's
+  own old files are removed again. A refused bare output name now names
+  the current directory.
 - `profile`, `trace`, `run` and `inventory` no longer write a file named after
   a flag: an output path beginning with a dash is refused, `-` alone keeps its
   meaning, and `./--quiet` still works.
@@ -570,15 +604,54 @@ versioned separately and are opaque, exact dispatch keys.
   128 MiB (0.8.2: 2,000,000 and 64 MiB).
 - `inventory diff` counts the same rows as `inventory cbom` against the limit
   of 250,000 rows, so both accept or refuse the same file.
-- `inspect --system` no longer prints the JSON sentence about manifest
-  corroboration in its text view for partly accepted and refused libraries;
-  it uses the plain sentence the other lines use.
-- With `--cgroup`, a pass that was still collecting when the run time limit
-  passed ended with no word about it, and a pass whose worker thread could
-  not be started dropped the system's reason. Both messages are now printed,
-  as they already were without `--cgroup`.
-- `inventory` recorded a gap that came several times in one pass only once;
-  the row now says how often it came, as `inspect` already did.
+- `scripts/getter-manifest.py` took the first of several functions with the
+  same getter name without a word, so the calls of a second provider in the
+  program were not counted. It now refuses such a name.
+- `scripts/build-release.sh` works where `/bin/sh` is bash, such as on Fedora
+  and Rocky Linux; it refused there with "unsealed or forged release
+  environment".
+
+### Known limitations
+
+- Writing other content into a library file during a capture (as `cp
+  new.so library.so` does) can make programs that then load it return
+  wrong results without any error, or crash. A program damaged so stays
+  damaged after the capture and has to be started again. 0.8.2 does the
+  same. Replace the file instead of writing into it. See
+  [KI-60](docs/known-limitations.md#ki-60).
+- `inventory --cgroup` can show the library and the signatures of a
+  program at the program from before an `exec` into the same program
+  file. See [KI-61](docs/known-limitations.md#ki-61).
+- Beside short jobs that start and end all the time, `inventory
+  --key-operations` can stand still for some seconds, and signatures
+  made then have no key. 0.8.2 is hit too, and lost key tracking for
+  good. See [KI-62](docs/known-limitations.md#ki-62).
+- A gap about one program, for example a library that it closed, ends
+  the key history of all programs: the uses of one key can stand in
+  several rows and some have no key. See
+  [KI-65](docs/known-limitations.md#ki-65).
+- In a container, a library changed while programs use it can cost the
+  keys of later signatures, and calls of programs that load the changed
+  file later: with `profile`, and with `inventory --cgroup` above 32
+  programs, where 0.8.2 counted those calls without naming a program.
+  See [KI-63](docs/known-limitations.md#ki-63) and, for `run`,
+  [KI-59](docs/known-limitations.md#ki-59).
+- `profile` and `inventory` can give different numbers for the same
+  work. See [KI-64](docs/known-limitations.md#ki-64).
+- Other rare cases in `inventory --cgroup`:
+  [KI-66](docs/known-limitations.md#ki-66). `inventory` can leave out
+  the first calls of a program that is looked at while it loads its
+  library ([KI-58](docs/known-limitations.md#ki-58)).
+- The limits of
+  [0.8.2](docs/known-limitations.md#known-limitations-in-082) and older
+  releases that are not marked fixed still apply.
+
+### Qualification of this release
+
+The tag identity, hosted CI runs on the tagged commit, toolchain
+versions, artifact hashes and the container digest are recorded here
+after the tag is published; the release notes carry the draft
+[verification record](docs/releases/v0.8.3.md#verification-record).
 
 ## [0.8.2] - 2026-12-25
 

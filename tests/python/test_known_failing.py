@@ -2442,8 +2442,9 @@ class RegistryReadStateTests(unittest.TestCase):
                 return checker.load_issue_registry(root)[2]
         self.assertEqual(registry_problems("## Known limitations in 0.8.1"), [])
         self.assertEqual(registry_problems("## Known limitations in 0.8.2"), [])
-        self.assertEqual(registry_problems("## Known limitations in 0.8.3"), [
-            "known-issue registry: unknown release section ## Known limitations in 0.8.3",
+        self.assertEqual(registry_problems("## Known limitations in 0.8.3"), [])
+        self.assertEqual(registry_problems("## Known limitations in 0.8.4"), [
+            "known-issue registry: unknown release section ## Known limitations in 0.8.4",
             "known-issue registry entries without a KI section: KI-50"])
 
     def test_trailing_malformed_site_refuses_registry(self):

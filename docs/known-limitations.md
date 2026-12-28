@@ -2,17 +2,18 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov -->
 # Known limitations
 
-v0.8.2, a fix release over v0.8.1, fixes KI-44, KI-54 and most of
-KI-52, and lists its own known limits in the 0.8.2 section below. The
-0.8.1 and older sections still apply wherever an entry is not marked
-fixed. v0.8.1 fixed KI-21 and KI-23; v0.8.0 listed no new limitation.
+v0.8.3, a fix release over v0.8.2, fixes KI-28, KI-37, KI-56 and KI-57, and
+KI-01, KI-02 and KI-20 for the cases named there, and lists its own known
+limits in the 0.8.3 section below. The 0.8.2 and older sections still apply wherever an entry
+is not marked fixed. v0.8.2 fixed KI-44, KI-54 and most of KI-52; v0.8.1 fixed
+KI-21 and KI-23; v0.8.0 listed no new limitation.
 
 v0.7.3, a fix release over v0.7.2, started per-key tracking on `--system` without `--module`; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.
 
 New to p11scope? Start here:
 
 - [Quickstart](usage.md#quickstart) — a throwaway SoftHSM token and your first observed workload, in a few minutes.
-- [Current release limits](#known-limitations-in-082) — the limits in force for this release.
+- [Current release limits](#known-limitations-in-083) — the limits in force for this release.
 - [Troubleshooting](troubleshooting.md) — what a refusal or an empty capture means, and the fix.
 
 Live capture requires a Linux x86-64 host with usable `uprobe_multi` load and
@@ -32,11 +33,210 @@ scoped Singles stays correct, finite and disclosed in `observation.attach` and
 `evidence.attach_backend`; it does not establish Multi performance coverage.
 Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 
+## Known limitations in 0.8.3
+
+These limits are known in 0.8.3. The fixes in this release are listed
+under 0.8.3 in the [changelog](../CHANGELOG.md); the older sections
+below still apply wherever an entry is not marked fixed.
+
+<a id="ki-60"></a>
+### KI-60: Writing over a library file during a capture can break programs
+
+When other content is written into the same library file during a capture (as
+`cp new.so library.so` does), the probes are still at the places of the old
+functions and can be in the middle of the new code. A program that then loads
+the file can crash or, worse, get wrong results without any error. With
+`inventory` this lasts until the capture ends; `profile`, `trace`, `run` and
+`metrics` take the probes out at their next check of the file, normally within a
+second. A program that started in that time can stay damaged after the capture:
+start it again. Not affected are a new file put in place of the old one, as
+package managers and `mv` do, and a change of only the times or the mode. To be
+safe, replace the file instead of writing into it, or end the capture first.
+
+Measured on x86-64 with a small test library. With `inventory`, programs that
+loaded the new file while the capture ran crashed or got wrong results. With
+`profile`, a program that loaded it right after the write did, and programs that
+loaded it some seconds later were right. `trace`, `run` and `metrics` were not
+run; by the code they behave as `profile`.
+
+Since: 0.8.2 behaves the same. A repair is planned for a later version.
+
+<a id="ki-61"></a>
+### KI-61: `inventory --cgroup` can show what a program did after an `exec` at the program from before it
+
+A program that replaces itself with the same program file (as interpreters and
+daemons that restart themselves do) and then uses another library or another
+key: `inventory --cgroup` can show the new library, and for about a second the
+signatures made with the new key, at the program from before the `exec`. No line
+in the report says so. When that earlier program leaves the report, a key row
+without a program can stay. Call counts are not affected.
+
+Measured with `--key-operations`, with every program replacing itself once: most
+of the earlier programs showed the later library, and a few showed signatures of
+the later key. Not affected, by the code: an `exec` into another program file.
+`--system` and `--pid` were not tested.
+
+Since: 0.8.2 was not tested for this. Planned for a later version.
+
+<a id="ki-62"></a>
+### KI-62: `inventory --key-operations` can stand still beside short jobs
+
+When short programs that use PKCS#11 start and end all the time in what
+`inventory --key-operations --cgroup` watches, for example jobs in containers,
+key tracking can stand still for six seconds, for all programs, again and
+again. Calls are still counted, but signatures made meanwhile have no key: a
+program that signs all the time has only a part of its signatures under its
+key, in several rows, and short jobs can have none at all. The report says
+`joint audit made no progress` and gives the number of calls without key
+details. Tracking goes on by itself with new rows, but a program whose first
+calls came before its tracking began can stay without keys until the end.
+After several such interruptions, or rarely after one unlucky moment at the
+start, key tracking ends for the whole capture (`semantic lane stopped`).
+
+Measured beside one short job every 0.7 seconds, 45 seconds per run: a program
+that signed ten times a second had 67 to 180 of about 490 signatures under its
+key in four runs, and key tracking ended early in one of them.
+
+`--system` shares this code; it was not tested beside short jobs. `--pid` was
+not affected in the one run made.
+
+What helps: watch the program with `--pid`. If tracking has stopped, start the
+capture again.
+
+Since: 0.8.2 is hit harder. In the same test it showed 3 to 11 signatures under
+their key in five runs, and key tracking ended for good in all of them. A repair
+is planned for a later version.
+
+<a id="ki-63"></a>
+### KI-63: A library changed in a container while programs use it
+
+In a container, `chmod`, `chown`, `touch` or a write into a library makes a
+changed copy of the file. Programs that run already keep the old file.
+
+- `profile`: after a change during the capture, the calls of programs that load
+  the copy later are left out. The report says partial, with the reason. In one
+  test 40 of 70 calls were shown. Start p11scope again after the change; then
+  all are counted.
+- `run`: see [KI-59](#ki-59).
+- `inventory`: programs that run already and programs that load the copy are
+  counted (see the last point for the exception), but after a change during the
+  capture later signatures have no key.
+  A program with the old file has its calls and no keys. In one test, where the
+  program that used the file had ended before the change, none of 25 later
+  calls was shown (`changed identity`). Start again after the change to get the
+  keys of the changed copy.
+- `inventory --cgroup` when more programs run in the group than one pass reads
+  (32 by default) and the library is changed during the capture: the calls of
+  the programs that load the changed file later are not counted. The report says
+  `not attached` and is partial, and key tracking may not begin. What helps:
+  `--max-scan-pids` with a number above that of the programs in the group (at
+  most 128 is used), or a restart of the programs that have the old file.
+
+`trace` was not run.
+
+Since: in the case with more than 32 programs 0.8.2 counted the calls of the
+changed copy, without naming the programs and without keys. Up to 32 programs
+0.8.3 counts more than 0.8.2 did. Planned for a later version.
+
+<a id="ki-64"></a>
+### KI-64: `profile` and `inventory` can give different numbers for the same work
+
+The two commands follow programs and libraries in different ways, so their
+reports can differ:
+
+- Programs that ended before p11scope could look at them: `profile` counts every
+  such program, also a forked child. `inventory` counts only programs started
+  with `exec` that two scans missed, and with `--cgroup` none.
+- Sessions and operations: after unusual courses, such as a call whose mechanism
+  cannot be read or a session closed twice, the two can count sessions and
+  operations differently.
+- Long captures: `inventory` does not free the places of hooked functions when a
+  library is gone (32,768 by default with `--system`). With many containers over
+  a long time, new libraries can then be refused, and the report says so.
+  `profile` frees them.
+
+To compare two runs, use one command for both. For long captures, raise
+`--max-endpoints` or start a new capture from time to time.
+
+Found by reading the code; not all of these were measured.
+
+Since: the places in long captures are the same in 0.8.2; the other points were
+not compared. Planned for a later version.
+
+<a id="ki-65"></a>
+### KI-65: A gap about one program ends the key history of all programs
+
+With `inventory --cgroup --key-operations`, when p11scope cannot be sure about
+one program, for example because it closed its PKCS#11 library (`dlclose`), the
+key history of all programs ends and new histories begin after it. The uses of
+one key can then stand in several rows, and some signatures have no key. Calls
+are counted.
+
+A program that opens its library again can stay without keys for that load. The
+report says that its calls came before per-key tracking could start.
+
+Since: 0.8.2 was not compared for this. A repair is planned for a later version.
+
+<a id="ki-66"></a>
+### KI-66: Other rare cases of `inventory --cgroup` around `exec`, ending programs and cut files
+
+- A program that replaced itself with the same program file, when p11scope
+  learns of it late or not at all: for about one scan the report shows what was
+  read before the `exec`, and its calls are not counted.
+- The row for programs that "go on with several threads after their main thread
+  has ended" can count programs that were only just ending or replacing
+  themselves, and can count one program twice. The row stays for the whole
+  capture.
+- A program that loads a library at every scan can keep others from being
+  looked at. This needs some dozens of such programs.
+- A library file that was cut short (truncated) makes every scan of the cgroup
+  incomplete for as long as a program has it, and the report says so.
+
+Since: the last case is older than 0.8.3; the others were not compared with
+0.8.2. Planned for a later version.
+
+<a id="ki-59"></a>
+### KI-59: `run` can miss the first calls of a program that loads a changed copy of the library
+
+In a container, a library file gets a changed copy when only its time, mode or
+owner is changed. `run` stops a program that loads such a copy until the copy is
+hooked. After one second it lets the program go on without that. p11scope looks
+at this limit between two steps of its work, so on a very busy machine a program
+can be stopped for longer. With 100 programs that started at once on a changed
+copy, the longest start took 0.6 seconds.
+
+Calls of a program are missing when the machine is too slow for the limit, when
+p11scope has used up its allowance for looking at programs, or when the change
+comes in the moment in which the hooks are set. The last happens mainly on
+kernels before 6.8. The calls of a program that uses the file from before are
+missing too when p11scope cannot open the storage of the container, as from
+inside another container. The report says partial then, with the reason.
+
+Since: 0.8.2 misses all calls of every later program in this case.
+
+<a id="ki-58"></a>
+### KI-58: `inventory` can leave out the first calls of a program that is looked at while it loads its provider
+
+`inventory` counts a call for a program when it has proof that the program uses
+the provider. When it judges a new program before it has noted that the provider
+is mapped there, it takes back the calls counted so far and starts again later.
+Only calls after that are added.
+
+You see fewer calls for that program than it made, and a gap that says "the
+current physical owner is not proven for absolute count range" with the number
+of calls that are missing. No call is given to a wrong program.
+
+Seen in small virtual machines with kernels 6.6 and 7.4: 10 of 13 calls of one
+program missing in 5 of 18 runs, and 90 of 91 in 1 of 18 runs. Not seen in five
+runs on a Fedora machine with kernel 7.2. `profile` is not affected.
+
+What to do: use `profile` when you need the counts of such a program.
+Since: before v0.8.3. No fix is planned yet.
+
 ## Known limitations in 0.8.2
 
-These limits are known in 0.8.2. The fixes in this release are listed
-under 0.8.2 in the [changelog](../CHANGELOG.md); the older sections
-below still apply wherever an entry is not marked fixed.
+These limits were known in 0.8.2. They still apply wherever an entry
+is not marked fixed.
 
 `inventory` tells one program image from another by the
 executable's device, inode and modification time, not by its path, so a
@@ -87,44 +287,6 @@ probably reads as leading to another file although nothing replaced it. With
 changed.
 
 Since: v0.8.1 behaves the same. Fixed in: 0.8.3.
-
-<a id="ki-59"></a>
-### KI-59: `run` can miss the first calls of a program that loads a changed copy of the library
-
-In a container, a library file gets a changed copy when only its time, mode or
-owner is changed. `run` stops a program that loads such a copy until the copy is
-hooked. After one second it lets the program go on without that. p11scope looks
-at this limit between two steps of its work, so on a very busy machine a program
-can be stopped for longer. With 100 programs that started at once on a changed
-copy, the longest start took 0.6 seconds.
-
-Calls of a program are missing when the machine is too slow for the limit, when
-p11scope has used up its allowance for looking at programs, or when the change
-comes in the moment in which the hooks are set. The last happens mainly on
-kernels before 6.8. The calls of a program that uses the file from before are
-missing too when p11scope cannot open the storage of the container, as from
-inside another container. The report says partial then, with the reason.
-
-Since: 0.8.2 misses all calls of every later program in this case.
-
-<a id="ki-58"></a>
-### KI-58: `inventory` can leave out the first calls of a program that is looked at while it loads its provider
-
-`inventory` counts a call for a program when it has proof that the program uses
-the provider. When it judges a new program before it has noted that the provider
-is mapped there, it takes back the calls counted so far and starts again later.
-Only calls after that are added.
-
-You see fewer calls for that program than it made, and a gap that says "the
-current physical owner is not proven for absolute count range" with the number
-of calls that are missing. No call is given to a wrong program.
-
-Seen in small virtual machines with kernels 6.6 and 7.4: 10 of 13 calls of one
-program missing in 5 of 18 runs, and 90 of 91 in 1 of 18 runs. Not seen in five
-runs on a Fedora machine with kernel 7.2. `profile` is not affected.
-
-What to do: use `profile` when you need the counts of such a program.
-Since: before v0.8.3. No fix is planned for 0.8.3.
 
 <a id="ki-57"></a>
 ### KI-57: `profile --system` can show only the getter calls of very short tools (fixed in 0.8.3)
@@ -310,7 +472,7 @@ Since: v0.7.1 behaves the same. Fix: planned with the rework of discovery.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-56","test":false},{"id":"KI-57","test":false},{"id":"KI-58","test":false},{"id":"KI-59","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-56","test":false},{"id":"KI-57","test":false},{"id":"KI-58","test":false},{"id":"KI-59","test":false},{"id":"KI-60","test":false},{"id":"KI-61","test":false},{"id":"KI-62","test":false},{"id":"KI-63","test":false},{"id":"KI-64","test":false},{"id":"KI-65","test":false},{"id":"KI-66","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -953,8 +1115,11 @@ cannot tell whether the functions are still where they were. It checks every
 file once a second, in `trace` five times a second (or as often as
 `--drain-interval-ms` says), also when nothing happens. New
 times or a new mode alone change nothing: the bytes are read again, in steps,
-and the probes stay when they are the same. Other bytes take the probes out of
-the file at once, and then the new bytes are read and hooked as a new file.
+and the probes stay when they are the same. In `profile`, `trace`, `run` and
+`metrics`, other bytes take the probes out of the file at once, and then the
+new bytes are read and hooked as a new file. `inventory` leaves its probes in
+the file until the capture ends, which can break programs that load it
+([KI-60](#ki-60)).
 Calls between the change and the check can stand under the old file. The
 report shows the calls before and after the change apart, names the gap
 between them, and reads PARTIAL. A file that is rewritten again and again is
@@ -4504,7 +4669,8 @@ a silent drop.
   programs whether they are still in the cgroup.
   A program that ends or is moved while a pass looks at it, such as a health
   check, costs only itself: the calls of a program that was gone before a pass
-  had finished with it may be missing. A program that was moved to another
+  had finished with it may be missing. The key histories of all programs can
+  still start anew at that moment ([KI-65](#ki-65)). A program that was moved to another
   place inside the cgroup keeps its calls, but its keys may be missing from
   then on. A cgroup inside that is removed while a pass reads it costs only
   itself too: a program that was only there may be missing. So does a program
@@ -4545,21 +4711,6 @@ a silent drop.
 - Disclosure: `cgroup programs that went away` says how many such programs
   could not be read; `calls without a proven provider load` names one whose
   calls are counted without a key.
-- Workaround: none.
-
-### `inventory --cgroup`: no keys while old and changed copies of one library run in a cgroup of more than 32 programs
-
-- What the user sees: a library on an overlay file system is changed while a
-  program still runs the file from before. Above 32 programs a pass scans one
-  program for each library and takes both files for that one library, so it
-  sees now the one file and now the other. The calls are shown with the file
-  that was proven for each program, but key tracking does not begin. Up to 32
-  programs the keys of the changed copy are shown; those of the program with
-  the old file are not.
-- Kernels/conditions: all; the library on an overlay file system.
-- Disclosure: `cgroup member scan was incomplete`, and a gap that counts the
-  programs with `identity_mismatch`; for the old file `semantic calls unrouted
-  from other callers` counts its calls.
 - Workaround: none.
 
 ### No per-caller cgroup/container/pod attribution (DR-04)

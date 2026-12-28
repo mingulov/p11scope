@@ -64,7 +64,8 @@ pub(super) fn prove_within_pass(
     budget: &mut CaptureWorkBudget,
 ) -> WitnessOutcome {
     // Without the program that asks the kernel there is no question to spend.
-    if let Some(diagnosis) = session_refusal() {
+    // Its load takes long on a busy machine and is no part of a question.
+    if let Some(diagnosis) = preload_session() {
         return unavailable(diagnosis.stage);
     }
     let start_time = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))
@@ -92,12 +93,6 @@ pub(super) fn prove_within_pass(
     }
     let (outcome, took) = ask_kernel(pid, file, held, key, ranges, budget);
     budget.overlay_answers().note(&questions, outcome, took)
-}
-
-/// Why no question can be asked in this run, if the load has failed.
-fn session_refusal() -> Option<WitnessDiagnosis> {
-    let session = witness_session().lock().ok()?;
-    session.unavailable
 }
 
 /// What a pass does with a question.

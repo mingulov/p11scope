@@ -647,12 +647,11 @@ fn ensure_session_loaded_with(
 /// apply and fail-close the query unavailable. Owned runs call this
 /// before spawning the child; a failed load remembers unavailable
 /// exactly like the lazy path, so behavior only ever moves earlier.
-pub(crate) fn preload_session() {
-    let mut guard = match witness_session().lock() {
-        Ok(guard) => guard,
-        Err(_) => return,
-    };
+/// Returns why nothing can be asked in this run.
+pub(crate) fn preload_session() -> Option<WitnessDiagnosis> {
+    let mut guard = witness_session().lock().ok()?;
     ensure_session_loaded_with(&mut guard, load_witness_session_diagnosed);
+    guard.unavailable
 }
 
 /// Prove the trigger range of `pid` is the scan's held file: install a

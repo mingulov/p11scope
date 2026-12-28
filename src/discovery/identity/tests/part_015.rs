@@ -451,7 +451,7 @@
     #[test]
     fn a_file_touched_between_two_readings_is_one_file_under_both_keys() {
         use super::test_fixture::{
-            FakeSelfMappingProbe, PATH, SHA, backing_file, manifest_pin, overlay, reback,
+            FakeSelfMappingProbe, PATH, SHA, backing_file, manifest_pin, overlay, reback, repath_single_pin,
             split_prearm_pin, split_scan_pin,
         };
         let (fd_key, maps_key) = (overlay(41), overlay(21));
@@ -483,5 +483,23 @@
             let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
             pins.refile_split_manifest_alias(maps_key, PATH, &mut budget, &probe);
             assert_eq!(pins.pinned().map(|it| it.id).collect::<Vec<_>>(), [scan], "{time}");
+
+            // A learned file whose number names two objects.
+            let mut pins = split_prearm_pin(fd_key, maps_key, SHA, 1);
+            reback(&mut pins, &file);
+            let mut second = split_scan_pin(maps_key, fd_key, SHA, 1);
+            reback(&mut second, &file);
+            assert!(pins.absorb(second).is_empty());
+            let mut late = split_prearm_pin(fd_key, maps_key, SHA, time);
+            reback(&mut late, &file);
+            repath_single_pin(&mut late, "/lib/other-path.so");
+            for entry in late.by_id.values_mut() {
+                entry.probed_maps_key = None;
+            }
+            assert!(pins.absorb(late).is_empty());
+            let named = pins.pinned().find(|it| it.key == fd_key).unwrap().id;
+            assert_eq!(pins.live_note_owners(fd_key).len(), 2, "{time}");
+            assert_eq!(pins.note_owner_groups(fd_key).len(), 1, "{time}");
+            assert_eq!(pins.resolve_exact_note_target(fd_key, &[named]), Some(named), "{time}");
         }
     }

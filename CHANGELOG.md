@@ -61,6 +61,8 @@ versioned separately and are opaque, exact dispatch keys.
   missing.
 - When a great many programs start at once, a program that p11scope only wanted
   to look at again no longer loses its hooks for it.
+- A manifest and a learned library file still belong to their library when it was
+  touched while p11scope was reading it. Before, they could be left out.
 
 ## [0.8.3] - 2026-12-29
 

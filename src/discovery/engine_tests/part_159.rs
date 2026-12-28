@@ -167,7 +167,7 @@ fn an_unreadable_process_is_a_gap_only_while_it_is_unread() {
     for (then, stands) in [
         (went_on, true),
         (|unseen| unseen.finish(&[], |_| Some(None)), true),
-        (|unseen| _ = unseen.ended(41, 5, BTreeSet::new), false),
+        (|unseen| _ = unseen.ended(41, 5, true, BTreeSet::new), false),
         (|unseen| _ = unseen.found_gone(41, 5, None), false),
     ] {
         let mut engine = Engine::empty();

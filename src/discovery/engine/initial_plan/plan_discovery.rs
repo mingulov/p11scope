@@ -21,6 +21,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         a.metrics && a.counter_mode.is_none(),
     );
     discovered.inputs.set_command_line(scope, a);
+    discovered.open_unseen_book();
     discovered.budget.set_excludes(a.exclude_modules.clone());
     // Only the program objects that manifests name here are read as getter
     // objects: a getter that a hook sees later adds no file.

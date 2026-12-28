@@ -252,7 +252,7 @@ pub(super) fn drain_newcomer_exit(engine: &mut Engine, pid: u32, hook_ts: u64) {
 fn walk_scope(engine: &mut Engine, live: &[u32], start: u64) {
     engine.inputs.proc_root = test_empty_proc_root();
     let live: BTreeSet<u32> = live.iter().copied().collect();
-    engine.note_scope_walk(&live, Some(start), Some(start + 5));
+    engine.note_scope_walk(&live, Some(start), Some(start + 5), true);
 }
 
 /// Shared empty proc root for hermetic walks: never written, so

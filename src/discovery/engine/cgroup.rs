@@ -168,13 +168,10 @@ impl Engine {
         (self.unseen_programs().total()).saturating_add(self.pid_descendant_gaps_admitted())
     }
 
-    /// The programs that ran without being read. Empty in PID scope.
+    /// The programs that ran without being read. In PID scope only the named
+    /// process and what it execs.
     pub(crate) fn unseen_programs(&self) -> p11scope_unseen::Unseen {
-        if self.admits_generations() {
-            self.unseen.report().clone()
-        } else {
-            Default::default()
-        }
+        self.unseen.report().clone()
     }
 
     /// Fresh mid-run admissions inside [`Self::pid_descendant_gaps`]:
@@ -216,10 +213,17 @@ impl Engine {
         }
     }
 
-    /// The process of `view` was read when the view was taken. A held view
-    /// follows its process, so an exec in it is no unread program.
+    /// The process of `view` was read when the view was taken.
     pub(super) fn tell_view_read(&mut self, view: &ProcessView) {
         tell_read(&mut self.unseen, view);
+    }
+
+    /// A scan of a kept view that began at `began` read the program that its
+    /// process ran then.
+    pub(super) fn tell_view_scanned(&mut self, position: usize, began: Option<u64>) {
+        let view = &self.view_table.views()[position];
+        let born = process::born(view.start_time());
+        (self.unseen).read(view.pid(), began.unwrap_or(view.admitted_ns()), born);
     }
 
     pub(super) fn record_cgroup_view_admissions(
@@ -251,7 +255,9 @@ impl Engine {
                 .cgroup
                 .record(view, view_data)
                 .is_some_and(|old| old.pid == pid && old.admitted_ns == admitted_ns);
-            if !recorded_again {
+            // One that was stopped until its hooks were set lost nothing
+            // before it was read.
+            if !recorded_again && !self.unseen.is_held(pid) {
                 self.cgroup.read_late = self.cgroup.read_late.saturating_add(1);
             }
             // 6.14 Option B and A: an admitted PID's exits match its

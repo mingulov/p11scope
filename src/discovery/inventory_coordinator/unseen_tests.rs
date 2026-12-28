@@ -160,7 +160,7 @@ fn every_command_counts_the_same_programs() {
 
     let mut engine = Engine::empty();
     engine.inputs.scope = unlistable_cgroup();
-    engine.note_scope_walk(&BTreeSet::from([1]), Some(10), Some(20));
+    engine.note_scope_walk(&BTreeSet::from([1]), Some(10), Some(20), true);
     for pid in &forked {
         super::super::tests::drain_newcomer_exit(&mut engine, *pid, 100);
     }
@@ -169,7 +169,7 @@ fn every_command_counts_the_same_programs() {
         super::super::tests::drain_newcomer_exit(&mut engine, *pid, 110);
     }
     engine.mark_newcomer_arrival(me, Some(120));
-    engine.note_scope_walk(&BTreeSet::from([1, me]), Some(130), Some(140));
+    engine.note_scope_walk(&BTreeSet::from([1, me]), Some(130), Some(140), true);
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(engine.unseen_programs(), expected);
 }
@@ -349,7 +349,7 @@ fn a_program_that_started_after_the_last_walk_is_named() {
     if std::fs::read_to_string("/proc/2/comm").is_ok_and(|name| name == "kthreadd\n") {
         assert!(!before.contains(&2), "a kernel thread is no program");
     }
-    engine.note_scope_walk(&before.iter().copied().collect(), Some(10), Some(20));
+    engine.note_scope_walk(&before.iter().copied().collect(), Some(10), Some(20), true);
     let mut late = std::process::Command::new("sleep")
         .arg("60")
         .spawn()
@@ -402,7 +402,7 @@ fn the_helpers_of_p11scope_do_not_count() {
 
     let mut engine = Engine::empty();
     engine.inputs.scope = unlistable_cgroup();
-    engine.note_scope_walk(&BTreeSet::from([1]), Some(10), Some(20));
+    engine.note_scope_walk(&BTreeSet::from([1]), Some(10), Some(20), true);
     engine.mark_newcomer_arrival(helper, Some(at));
     super::super::tests::drain_newcomer_exit(&mut engine, helper, at);
     engine.settle_frame_deferrals_at_capture_end();
@@ -511,9 +511,107 @@ fn a_program_that_left_the_cgroup_did_not_end() {
     let mut engine = Engine::empty();
     engine.inputs.scope = unlistable_cgroup();
     let now = crate::attach::monotonic_ns().unwrap();
-    engine.note_scope_walk(&BTreeSet::from([1]), Some(now), Some(now + 1));
+    engine.note_scope_walk(&BTreeSet::from([1]), Some(now), Some(now + 1), true);
     engine.mark_newcomer_arrival(me, Some(now + 2));
-    engine.note_scope_walk(&BTreeSet::from([1]), Some(now + 3), Some(now + 4));
+    engine.note_scope_walk(&BTreeSet::from([1]), Some(now + 3), Some(now + 4), true);
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(engine.unseen_programs(), expected);
+}
+
+/// Runs `told` with a helper of p11scope that runs, and gives its number and
+/// the time of its end. It is collected by then.
+fn with_a_helper(told: impl FnOnce(u32)) -> (u32, u64) {
+    // SAFETY: the child only waits.
+    let pid = unsafe { crate::process::child::fork_helper() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        loop {
+            // SAFETY: waits for a signal.
+            unsafe { libc::pause() };
+        }
+    }
+    told(pid as u32);
+    crate::process::child::kill(pid, libc::SIGKILL);
+    let end = crate::attach::monotonic_ns().unwrap();
+    // SAFETY: no status is asked for.
+    unsafe { crate::process::child::waitpid(pid, std::ptr::null_mut(), 0) };
+    (pid as u32, end)
+}
+
+/// A pass over a cgroup with p11scope in it lists a helper that it did not
+/// take.
+#[test]
+fn a_helper_that_a_cgroup_pass_listed_does_not_count() {
+    let mut scene = Scene::cgroup();
+    scene.read((10, 20), &[1]);
+    let (helper, end) = with_a_helper(|helper| {
+        let left = MemberStatus::NotSelected { loss: None };
+        scene.pass(
+            (20, 30),
+            &[(1, MemberStatus::Scanned), (helper, left)],
+            &[1],
+        );
+    });
+    scene.0.note_program_end(helper, end);
+    assert_eq!(scene.stop(&[1]), Unseen::default());
+}
+
+/// The same for a pass that the stop threw away, told once the helper was
+/// collected.
+#[test]
+fn a_helper_in_a_pass_thrown_away_at_the_stop_does_not_count() {
+    let mut scene = Scene::system();
+    scene.read((10, 20), &[1]);
+    let (helper, end) = with_a_helper(|_| ());
+    let record = crate::inspect_system::ProcessRecord {
+        pid: helper,
+        status: MemberStatus::NotSelected { loss: None },
+        work_disposition: crate::inspect_system::MemberWorkDisposition::NoBudgetStop,
+        own_work: 0,
+        objects: Vec::new(),
+        generation: None,
+        complete_scan: None,
+        application: super::scan_freshness_tests::unexamined_application(),
+        hints_examined: true,
+    };
+    scene.0.note_unread_members([&record], Some(20 * SECOND));
+    scene.0.note_program_end(helper, end);
+    assert_eq!(scene.stop(&[1]), Unseen::default());
+}
+
+/// Where the kernel's clock cannot be compared, a record counts as made when
+/// it is told: by then the helper was collected.
+#[test]
+fn a_helper_whose_end_has_no_exact_time_does_not_count() {
+    let mut scene = Scene::system();
+    scene.0.leader_exit.exit_clocks_comparable = false;
+    scene.read((10, 20), &[1]);
+    let (helper, _) = with_a_helper(|_| ());
+    scene.0.note_program_end(helper, 7);
+    assert_eq!(scene.stop(&[1]), Unseen::default());
+}
+
+/// `inventory --pid` names what the process started in its place, and nobody
+/// else: no other process, and not the next one with its number.
+#[test]
+fn inventory_of_one_process_names_only_what_it_starts() {
+    for (starts, expected) in [
+        (false, Unseen::default()),
+        (true, Unseen::new(&[GONE], &[], 0)),
+    ] {
+        let mut scene = Scene::over(Scope::Pid(GONE));
+        scene.spawn(GONE, 1);
+        scene.read((10, 20), &[GONE]);
+        scene.exec(GONE + 1, 21);
+        scene.end(GONE + 1, 22);
+        if starts {
+            scene.exec(GONE, 25);
+        }
+        scene.end(GONE, 26);
+        scene.1.kill(GONE);
+        scene.spawn(GONE, 30);
+        scene.exec(GONE, 31);
+        scene.end(GONE, 32);
+        assert_eq!(scene.stop(&[]), expected);
+    }
 }

@@ -129,6 +129,7 @@ impl CgroupCollection {
             }
         }
         catalog.seen = seen;
+        catalog.seen.part_of_scope = !self.whole_scope;
         catalog.stage_timings = std::mem::take(&mut self.timings);
         catalog
     }

@@ -295,10 +295,10 @@ fn cgroup_pruned_unadmitted_newcomer_counts_a_descendant_gap() {
     engine.mark_newcomer_arrival(4242, Some(100));
     assert_eq!(engine.pid_descendant_gaps(), 0);
     // 4242 is gone from the live enumeration without ever being admitted.
-    engine.note_scope_walk(&BTreeSet::new(), None, None);
+    engine.note_scope_walk(&BTreeSet::new(), None, None, true);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     // A second sweep never double-counts the same birth.
-    engine.note_scope_walk(&BTreeSet::new(), None, None);
+    engine.note_scope_walk(&BTreeSet::new(), None, None, true);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 }
 
@@ -320,7 +320,7 @@ fn cgroup_pruned_newcomer_skips_an_exit_matched_birth() {
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    engine.note_scope_walk(&BTreeSet::new(), None, None);
+    engine.note_scope_walk(&BTreeSet::new(), None, None, true);
     assert_eq!(engine.pid_descendant_gaps(), 1);
 }
 
@@ -383,11 +383,13 @@ fn descendant_gap_admissions_split_from_never_observed() {
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // A pruned newcomer gaps the total alone: never observed.
     engine.mark_newcomer_arrival(4242, Some(100));
-    engine.note_scope_walk(&BTreeSet::new(), None, None);
+    engine.note_scope_walk(&BTreeSet::new(), None, None, true);
     assert_eq!(engine.pid_descendant_gaps(), 3);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
-    // PID scope admits nothing: both sides read zero.
+    // PID scope admits nobody else: both sides read zero.
     engine.inputs.scope = Scope::Pid(pid);
+    engine.open_unseen_book();
+    engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &short_lived, &mut pending);
     assert_eq!(engine.pid_descendant_gaps(), 0);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 0);
 }

@@ -321,6 +321,8 @@ pub(super) fn exec_hook_drain(domain: NativeDomainId, at: u64, hook_ts_ns: u64) 
 #[test]
 fn mid_capture_exec_newcomers_never_enumerated_are_counted_not_silenced() {
     let (mut native, caller) = NativeScene::new();
+    native.scene.coordinator.engine.inputs.scope = Scope::System;
+    native.scene.coordinator.engine.open_unseen_book();
     for pid in [9u32, 10] {
         let at = native.stamps.tick();
         native.stage(NativeBatch::Lifecycle(exec_hook_drain_for_pid(

@@ -127,6 +127,7 @@ impl Engine {
         let held_pid = self.view_table.views()[position].pid();
         self.budget
             .set_scan_view_held(self.member_stops.is_held(held_pid));
+        let began = crate::attach::monotonic_ns();
         let (scan_result, scan_counters) = match mode {
             LoaderScanMode::Memory => Self::scan_retained_view(
                 &self.view_table.views()[position],
@@ -311,6 +312,12 @@ impl Engine {
                 return Err(self.settle_scan_error(&error, scan_counters));
             }
         };
+        if mode == LoaderScanMode::Memory
+            && scan_counters.ending_suppressed_skips == 0
+            && !self.budget.waits_for_next_pass()
+        {
+            self.tell_view_scanned(position, began);
+        }
         let mut skipped = self.absorb_scan_counters(scan_counters);
         if !record_path && !found_complete {
             self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);

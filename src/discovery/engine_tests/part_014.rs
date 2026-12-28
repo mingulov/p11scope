@@ -304,13 +304,15 @@ fn exit_mappings_routed_record_is_gap_not_live_loss() {
 fn exit_mappings_overflow_sentinel_carries_no_split() {
     let mut engine = armed_cgroup_engine();
     for index in 0..p11scope_unseen::MAX_UNSEEN as u64 {
-        engine.unseen.ended(index as u32 + 1, index + 1, BTreeSet::new);
+        engine.unseen.ended(index as u32 + 1, index + 1, true, BTreeSet::new);
     }
     let mut session = ScriptedSession::default();
     session.instance_hooks_live.set(true);
     let mut pending = PendingViewRetirements::new();
-    let exec = observed_exec_record(7201, 5);
-    engine.dispatch_lifecycle_record(&mut session, &exec, &mut pending);
+    // The book never heard of this program: one that it knows needs no room to
+    // end.
+    engine.extensive.note_exec_record(&observed_exec_record(7201, 5));
+    engine.leader_exit.note_exec(7201, 5);
     let mut exit = exit_mappings_record(7201, p11scope_unseen::MAX_UNSEEN as u64 + 100);
     exit.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
@@ -353,7 +355,7 @@ fn exit_mappings_coalesced_exit_carries_no_split() {
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(!engine.unseen.has_unread_end(pid, Some(before_the_view)));
+    assert!(!engine.unseen.has_unread_end(pid, before_the_view));
     assert_eq!(
         engine
             .gap_exit_mappings()

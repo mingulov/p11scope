@@ -652,7 +652,7 @@ fn forked_child_is_a_session_leader_and_exec_waits_for_the_private_barrier() {
     );
     assert_ne!(child.generation().get(), 0);
     child.pin().probe_signal_authority().unwrap();
-    assert!(!crate::process::child::is_helper(child.pid(), None));
+    assert!(!p11scope_unseen::is_helper(child.pid()));
 
     child.release().unwrap();
     assert_eq!(

@@ -361,7 +361,7 @@ fn matched_exit_reused_state(victims: bool) -> (Engine, tempfile::TempDir, u32, 
     );
     assert!(
         !engine
-            .unseen.has_unread_end(pid, Some(exit_hook)),
+            .unseen.has_unread_end(pid, exit_hook),
         "fixture precondition: the matched exit stays out of the unmatched ledger"
     );
     // The view retires; the closed admission survives the removal.
@@ -604,7 +604,7 @@ fn matched_exit_lands_only_in_the_order_ledger() {
         "a matched exit lands in the order ledger"
     );
     assert!(
-        !engine.unseen.has_unread_end(pid, None),
+        !engine.unseen.has_unread_end(pid, 0),
         "a matched exit stays out of gap attribution"
     );
 }
@@ -630,7 +630,7 @@ fn unmatched_exit_lands_in_both_ledgers() {
         "an unmatched exit lands in the order ledger"
     );
     assert!(
-        engine.unseen.has_unread_end(pid, Some(6_000)),
+        engine.unseen.has_unread_end(pid, 6_000),
         "an unmatched exit lands in gap attribution"
     );
 }
@@ -658,7 +658,7 @@ fn covered_exit_lands_only_in_the_order_ledger() {
         "a covered exit lands in the order ledger"
     );
     assert!(
-        !engine.unseen.has_unread_end(pid, None),
+        !engine.unseen.has_unread_end(pid, 0),
         "a covered exit stays out of gap attribution"
     );
 }

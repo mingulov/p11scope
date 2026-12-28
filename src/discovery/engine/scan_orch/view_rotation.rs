@@ -64,6 +64,7 @@ impl Engine {
             let held_pid = self.view_table.views()[position].pid();
             self.budget
                 .set_scan_view_held(self.member_stops.is_held(held_pid));
+            let began = crate::attach::monotonic_ns();
             let (scan_result, counters) = Self::scan_retained_view(
                 &self.view_table.views()[position],
                 self.inputs.module_hints(),
@@ -159,6 +160,9 @@ impl Engine {
                         let pid = self.view_table.views()[position].pid();
                         self.request_table_rescan(*view_id, pid);
                         deferred_pids.insert(pid);
+                    }
+                    if !hollow_ending_scan && !cut {
+                        self.tell_view_scanned(position, began);
                     }
                     self.note_scan_observed(
                         *view_id,
@@ -284,7 +288,8 @@ impl Engine {
         {
             return false;
         }
-        if self.unseen.has_unread_end(pid, None) {
+        // An older end is that of another process, which had the number first.
+        if self.unseen.has_unread_end(pid, view.admitted_ns()) {
             return false;
         }
         true

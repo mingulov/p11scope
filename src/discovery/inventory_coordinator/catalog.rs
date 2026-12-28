@@ -941,6 +941,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         });
                     }
                     failed.push((*pid, reason.as_str(), *budget));
+                    self.engine.unseen.last_has_own_row(*pid);
                     continue;
                 }
             };

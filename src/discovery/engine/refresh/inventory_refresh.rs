@@ -119,7 +119,7 @@ impl Engine {
         // retry — prune beside the scheduler's own stale set, so the
         // map never outgrows the live scope.
         self.handles.prune_deferred(&live);
-        self.note_scope_walk(&live, enumerate_start, enumerate_end);
+        self.note_scope_walk(&live, enumerate_start, enumerate_end, walk_complete);
         // A pressure pass serves one process only.
         if !self.pressure.in_service() {
             self.tick.note_final_look();

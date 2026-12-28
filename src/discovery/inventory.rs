@@ -309,6 +309,7 @@ impl Engine {
         engine
             .inputs
             .set_inventory_selection(scope, hooks, module_hints);
+        engine.open_unseen_book();
         engine.inventory_state()?;
         Ok(engine)
     }

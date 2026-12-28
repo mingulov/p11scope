@@ -21,6 +21,12 @@ versioned separately and are opaque, exact dispatch keys.
   could read in one way: programs that ended before p11scope read them, also
   forked children, and programs that still ran unread at the end. Before,
   `inventory` left out forked children, and with `--cgroup` it counted none.
+  What a program starts in its place (`exec`) counts as another program, also
+  when p11scope follows the first one. With `--pid` only the named process
+  counts, and what it starts in its place.
+- `run` names only the programs that it could not stop until their functions
+  were hooked. Before, a script that starts a short tool again and again made
+  the report `PARTIAL`, although no call was missing.
 - `profile`, `trace` and `run` name these programs by process number, as
   `inventory` does: in the text and in the new object `unseen_programs` of the
   report. `pid_descendant_gaps` stays, as the sum.

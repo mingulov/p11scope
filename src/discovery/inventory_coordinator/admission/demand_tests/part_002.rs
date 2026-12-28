@@ -349,13 +349,14 @@ fn demand_t6b_an_admitted_start_is_no_longer_an_unscanned_newcomer() {
     let (lane, _) = lane_over_file(&provider, "demand-t6b-test");
     let pid = std::process::id();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");
+    let mut detected = || Some(now + 1);
     // What the hook intake does for a process no pass has admitted.
     for start in [pid, 4242] {
         coordinator.note_unread_start(start, now);
     }
     let raw =
         RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(pid, 11, 1, SLOT, now)]);
-    coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
+    coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected, &mut allowance(4));
     assert!(
         coordinator.adapter.live_id(pid).is_some(),
         "demand admitted the caller"

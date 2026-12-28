@@ -219,6 +219,7 @@ include!("engine_tests/part_171.rs");
 include!("engine_tests/part_170.rs");
 include!("engine_tests/part_172.rs");
 include!("engine_tests/part_177.rs");
+include!("engine_tests/part_179.rs");
 
 #[path = "engine_tests/changed_copy.rs"]
 mod changed_copy;
@@ -235,6 +236,9 @@ mod settled_members;
 mod touched_while_loading;
 #[path = "engine_tests/waiting_copies.rs"]
 mod waiting_copies;
+
+#[path = "engine_tests/unread_programs.rs"]
+mod unread_programs;
 
 #[path = "engine_tests/first_programs.rs"]
 mod first_programs;

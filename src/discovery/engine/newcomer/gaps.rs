@@ -6,15 +6,24 @@
 use super::*;
 
 impl Engine {
+    /// The scope is known: a capture of one process is about that one only.
+    pub(in crate::discovery) fn open_unseen_book(&mut self) {
+        self.unseen = UnseenPrograms::about(match self.inputs.scope() {
+            Scope::Pid(pid) => Some(*pid),
+            _ => None,
+        });
+    }
+
     /// One complete scope walk that started at `walk_start` and ended at
-    /// `walk_end`, listing exactly `live`.
+    /// `walk_end`, listing exactly `live`; a `whole` one could read them all.
     pub(in crate::discovery::engine) fn note_scope_walk(
         &mut self,
         live: &BTreeSet<u32>,
         walk_start: Option<u64>,
         walk_end: Option<u64>,
+        whole: bool,
     ) {
-        (self.unseen).listed(live, walk_start, walk_end, look_at);
+        (self.unseen).listed(live, walk_start, walk_end, whole, look_at);
         self.name_unseen_overflow();
     }
 
@@ -30,29 +39,23 @@ impl Engine {
     /// it. The next walk and a late exit record find it counted.
     pub(in crate::discovery::engine) fn newcomer_end_is_counted(&mut self, pid: u32) -> bool {
         let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
-        self.admits_generations() && self.unseen.found_gone(pid, now, None)
+        self.unseen.found_gone(pid, now, None)
     }
 
     /// The user programs that the scope holds now, and how many members could
     /// not be listed.
     pub(in crate::discovery::engine) fn user_programs_in_scope(&self) -> (Vec<u32>, usize) {
         let (mut live, lost) = scope_pids(self.inputs.scope());
-        live.retain(|pid| {
-            pid_is_user_process(self.inputs.proc_root(), *pid)
-                && !crate::process::child::is_helper(*pid, None)
-        });
+        live.retain(|pid| pid_is_user_process(self.inputs.proc_root(), *pid));
         (live, lost.len())
     }
 
     /// The end of the capture: lists the scope once more, for the programs that
     /// started after the last walk. Every newcomer that still waits is counted,
-    /// so a capture that ends with one reads PARTIAL. PID scope counts nobody
-    /// else.
+    /// so a capture that ends with one reads PARTIAL.
     pub(in crate::discovery::engine) fn count_unread_at_finish(&mut self) {
-        if self.admits_generations() {
-            let (live, _) = self.user_programs_in_scope();
-            self.unseen.finish(&live, look_at);
-        }
+        let (live, _) = self.user_programs_in_scope();
+        self.unseen.finish(&live, look_at);
     }
 }
 

@@ -216,13 +216,10 @@ The two commands follow programs and libraries in different ways, so their
 reports can differ:
 
 - Programs that nobody could read: both count them by one rule, also forked
-  children, but `inventory` reads the programs in passes and `profile` follows
-  each process from its first look at it. So one of them can name a program that
-  the other had read. With `--capture scan`, `inventory` is not told when a
+  children and what a program starts in its place (`exec`), but `inventory`
+  reads the programs in passes and `profile` each one soon after it started. So
+  one of them can name a program that the other had read. With `--capture scan`, `inventory` is not told when a
   program ends and names only those that still ran at the end.
-- A program that `profile` already follows and that starts another program in
-  its place (`exec`), which ends at once: `inventory` names it, `profile` does
-  not say that nobody read the new program.
 - Sessions and operations: after unusual courses, such as a call whose mechanism
   cannot be read or a session closed twice, the two can count sessions and
   operations differently.

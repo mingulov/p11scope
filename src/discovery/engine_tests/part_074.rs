@@ -396,6 +396,16 @@ fn exploratory_eviction_never_recycles_dirty_identities() {
         engine.exploratory_evictable(sleep_view),
         "the clean sleep is evictable"
     );
+    // The end of an earlier process with this number keeps no view, that of
+    // its own process does.
+    let book = engine.unseen.clone();
+    engine.unseen.ended(sleep_a, 5, true, BTreeSet::new);
+    assert!(engine.exploratory_evictable(sleep_view));
+    let now = crate::attach::monotonic_ns().unwrap();
+    engine.unseen.started(sleep_a, now, true);
+    engine.unseen.ended(sleep_a, now + 1, true, BTreeSet::new);
+    assert!(!engine.exploratory_evictable(sleep_view));
+    engine.unseen = book;
 
     // Simulate a view that once held runtime evidence and has since gone
     // empty: dirty history alone must block its rotation.

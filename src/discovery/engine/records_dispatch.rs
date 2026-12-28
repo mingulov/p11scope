@@ -40,6 +40,7 @@ impl Engine {
                 self.classify_pid_target_exec(record, view);
             }
             if record.kind == DISCOVERY_KIND_EXEC && self.acknowledge_owned_initial_exec(view) {
+                self.owned_run.is_own_command(pid, record.hook_ts_ns);
                 // The validated prearm now also serves ordinary live loader
                 // discovery. Keep the existing per-load-kind classification;
                 // no new link, hit, scan or timing proof is manufactured.
@@ -62,13 +63,14 @@ impl Engine {
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
             ) {
                 self.close_cgroup_admission(view, record.hook_ts_ns);
-                if self.cgroup.admission(view).is_none() {
+                if self.admits_generations() && self.cgroup.admission(view).is_none() {
                     self.record_unmatched_cgroup_leader_exit(
                         record,
                         session.instance_hooks_refused(),
                     );
                 } else {
-                    self.unseen.ended(pid, record.hook_ts_ns, BTreeSet::new);
+                    self.unseen
+                        .ended(pid, record.hook_ts_ns, true, BTreeSet::new);
                 }
             }
             let mut refreshed_serial = None;
@@ -106,6 +108,9 @@ impl Engine {
                 }
                 self.queue_retirement(view, cause, pending_views);
             }
+            if record.kind == DISCOVERY_KIND_EXEC {
+                self.tell_program_start(pid, record.hook_ts_ns);
+            }
             if record.kind == DISCOVERY_KIND_EXEC && cause == RetirementCause::ExecRefresh {
                 // A matched EXEC may have killed this view's PID-bound static
                 // links. The refresh rearms them even when the rescan
@@ -138,16 +143,12 @@ impl Engine {
         {
             // An exec replaces the image whose data broke the pass.
             self.newcomer.release_hold(pid);
-            // The program that nobody holds a view of can have been read
-            // before: this one was not.
-            if self.unseen.is_known(pid) {
-                self.unseen.started(pid, record.hook_ts_ns, true);
-            }
             self.request_refresh_consumed_for_record(
                 pid,
                 crate::attach::monotonic_ns(),
                 record.hook_ts_ns,
             );
+            self.tell_program_start(pid, record.hook_ts_ns);
             None
         } else {
             if matches!(
@@ -157,6 +158,14 @@ impl Engine {
                 self.record_unmatched_cgroup_leader_exit(record, session.instance_hooks_refused());
             }
             None
+        }
+    }
+
+    /// The process started another program, which has to be read again. The
+    /// command of `run` was read before its start.
+    fn tell_program_start(&mut self, pid: u32, hook_ts_ns: u64) {
+        if !self.owned_run.is_own_command(pid, hook_ts_ns) {
+            self.unseen.started(pid, hook_ts_ns, true);
         }
     }
 

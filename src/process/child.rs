@@ -6,21 +6,15 @@
 //! when the caller reads it.
 
 #![allow(clippy::disallowed_methods)] // The owner.
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::process::Command;
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 #[inline]
 pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)
 }
-
-/// The forked helpers of p11scope itself, a few in a run: when each was
-/// forked and, once reaped, when that was.
-static HELPERS: Mutex<BTreeMap<u32, (u64, Option<u64>)>> = Mutex::new(BTreeMap::new());
 
 /// # Safety
 ///
@@ -41,23 +35,9 @@ pub(crate) unsafe fn fork_helper() -> libc::pid_t {
     // SAFETY: the caller's contract.
     let pid = unsafe { fork() };
     if pid > 0 {
-        let mut helpers = HELPERS.lock().unwrap_or_else(PoisonError::into_inner);
-        helpers.insert(pid as u32, (forked, None));
+        p11scope_unseen::helper_forked(pid as u32, forked);
     }
     pid
-}
-
-/// Whether `pid` was a helper of p11scope at `at`, or is one now. Its number
-/// can go to another program once it was reaped.
-pub(crate) fn is_helper(pid: u32, at: Option<u64>) -> bool {
-    let helpers = HELPERS.lock().unwrap_or_else(PoisonError::into_inner);
-    helpers
-        .get(&pid)
-        .is_some_and(|(forked, reaped)| match (at, reaped) {
-            (Some(at), Some(reaped)) => (*forked..=*reaped).contains(&at),
-            (Some(at), None) => at >= *forked,
-            (None, reaped) => reaped.is_none(),
-        })
 }
 
 #[inline]
@@ -80,10 +60,7 @@ pub(crate) unsafe fn waitpid(
     let collected = reaped > 0
         || (reaped < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD));
     if collected {
-        let mut helpers = HELPERS.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, at @ None)) = helpers.get_mut(&(pid as u32)) {
-            *at = crate::attach::monotonic_ns();
-        }
+        p11scope_unseen::child_collected(pid as u32, crate::attach::monotonic_ns);
         if reaped < 0 {
             // SAFETY: writes this thread's `errno`, which the caller reads.
             unsafe { *libc::__errno_location() = libc::ECHILD };
@@ -138,23 +115,16 @@ mod tests {
 
     #[test]
     fn a_helper_is_one_until_it_is_reaped() {
-        let before = crate::attach::monotonic_ns();
         // SAFETY: the child only ends.
         let pid = unsafe { fork_helper() };
         assert!(pid >= 0);
         if pid == 0 {
             exit_child(0);
         }
-        let helper = pid as u32;
-        assert!(is_helper(helper, None));
-        assert!(!is_helper(helper, before.map(|before| before - 1)));
-        let running = crate::attach::monotonic_ns();
+        assert!(p11scope_unseen::is_helper(pid as u32));
         // SAFETY: no status is asked for.
         assert_eq!(unsafe { waitpid(pid, std::ptr::null_mut(), 0) }, pid);
-        assert!(is_helper(helper, running));
-        assert!(!is_helper(helper, None));
-        assert!(!is_helper(helper, crate::attach::monotonic_ns()));
-        assert!(!is_helper(std::process::id(), None));
+        assert!(!p11scope_unseen::is_helper(pid as u32));
     }
 
     #[test]
@@ -164,7 +134,7 @@ mod tests {
         if pid == 0 {
             exit_child(0);
         }
-        let marked = is_helper(pid as u32, None);
+        let marked = p11scope_unseen::is_helper(pid as u32);
         // SAFETY: no status is asked for.
         unsafe { waitpid(pid, std::ptr::null_mut(), 0) };
         assert!(!marked, "the command of `run` is forked here too");

@@ -89,9 +89,10 @@ fn order_ledger_retirement_waits_for_undelivered_ring_record() {
         R2Refusal {
             accepted: false,
             truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
+            // Known since its record came.
+            dropped: 1,
+            dropped_unknown: 0,
+            max_dropped_age_ms: Some(1),
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         },
         "the late record's refused refresh drops against its exit proof",
@@ -515,9 +516,10 @@ fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
         R2Refusal {
             accepted: false,
             truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
+            // Known since its record came.
+            dropped: 1,
+            dropped_unknown: 0,
+            max_dropped_age_ms: Some(1),
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         },
         "the fresh-pulled record is judged EndedGeneration",
@@ -610,9 +612,9 @@ fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
         R2Refusal {
             accepted: false,
             truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
+            dropped: 1,
+            dropped_unknown: 0,
+            max_dropped_age_ms: Some(1),
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         },
         "the pending-drained record is judged EndedGeneration",
@@ -696,7 +698,7 @@ fn counted_exits_before_the_last_walk_make_room() {
         for frame in 0..20u32 {
             let at = 1_000_000 + u64::from(frame) * 1_000;
             if walks {
-                engine.note_scope_walk(&BTreeSet::from([listed]), Some(at), Some(at + 1));
+                engine.note_scope_walk(&BTreeSet::from([listed]), Some(at), Some(at + 1), true);
             }
             // The last exit of a frame belongs to the listed process.
             session.dequeues = (0..256u32)
@@ -816,7 +818,7 @@ fn one_batch_of_counted_exits_may_exceed_the_ledger() {
         engine.inputs.scope = Scope::System;
         let walk = if walked_after { 2_000_000 } else { 1_000 };
         let listed = FAKE_PID_FLOOR - 1;
-        engine.note_scope_walk(&BTreeSet::from([listed]), Some(walk), Some(walk + 1));
+        engine.note_scope_walk(&BTreeSet::from([listed]), Some(walk), Some(walk + 1), true);
         for offset in 0..EXITS {
             engine.dispatch_lifecycle_record(
                 &mut ScriptedSession::default(),

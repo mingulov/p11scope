@@ -318,6 +318,12 @@ impl Engine {
         self.owned_run.members_not_held()
     }
 
+    /// Each new program of the run is stopped until its hooks are set, but not
+    /// the command itself.
+    pub(crate) fn note_members_held(&mut self, command: u32) {
+        self.unseen.new_programs_are_held(command);
+    }
+
     /// The run holds no child process, by the operator's choice.
     pub(crate) fn note_members_not_held(&mut self) {
         self.owned_run.set_members_not_held();

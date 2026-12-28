@@ -538,7 +538,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
                 })
                 .unwrap_or_else(|error| panic!("{what}: apply failed: {error:#}"));
             let settled = owned.iter().all(|pid| {
-                engine.unseen.has_unread_end(*pid, None)
+                engine.unseen.has_unread_end(*pid, 0)
             });
             if settled {
                 break;

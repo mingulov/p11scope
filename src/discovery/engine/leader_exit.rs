@@ -249,13 +249,7 @@ impl Engine {
         record: &DiscoveryRecord,
         hooks_refused: bool,
     ) {
-        if !self.admits_generations() {
-            return;
-        }
         let pid = (record.pid_tgid >> 32) as u32;
-        if crate::process::child::is_helper(pid, Some(record.hook_ts_ns)) {
-            return;
-        }
         let (parked, batch) = (self.intake.pending(), self.terminal.batch());
         // A record leaves the ring once: only one that was put back can come
         // again.
@@ -265,27 +259,30 @@ impl Engine {
                 .map(|queued| (queued.record.pid_tgid >> 32) as u32)
                 .collect()
         };
-        let ended = self.unseen.ended(pid, record.hook_ts_ns, in_hand);
+        let ended = self.unseen.ended(pid, record.hook_ts_ns, true, in_hand);
         self.name_unseen_overflow();
+        // The exit proves this generation ended: reclaim the dead entry's
+        // bounded slot (a successor's renewal keeps it). A reclaimed refresh
+        // drops its poll with it: no rescan is owed for a generation that
+        // ended.
+        if matches!(
+            ended,
+            Ended::Unread { waited: true } | Ended::Held { waited: true }
+        ) && self.refresh_queue.reclaim_on_exit(pid, record.hook_ts_ns)
+        {
+            self.turnover.settle_poll(pid);
+        }
         match ended {
-            // The program was read, or this record came before: no new gap.
-            // Without room its hint is lost. It is dead in every case, so its
+            Ended::NotAsked => return,
+            // The program was read or held until its hooks were set, or this
+            // record came before: no new gap. Without room its hint is lost. It is dead in every case, so its
             // pending exe identity and exec timing die with it; otherwise a
             // reused PID consumes the dead image with no loss and no PARTIAL.
-            Ended::Read | Ended::Repeated | Ended::NoRoom => {
+            Ended::Read | Ended::Held { .. } | Ended::Repeated | Ended::NoRoom => {
                 self.forget_dead_pid(pid);
                 return;
             }
-            // The exit proves this generation ended: reclaim the dead
-            // entry's bounded slot (a successor's renewal keeps it).
-            // A reclaimed refresh drops its poll with it: no rescan
-            // is owed for a generation that ended.
-            Ended::Unread { waited: true } => {
-                if self.refresh_queue.reclaim_on_exit(pid, record.hook_ts_ns) {
-                    self.turnover.settle_poll(pid);
-                }
-            }
-            Ended::Unread { waited: false } => {}
+            Ended::Unread { .. } => {}
         }
         // 6.14 Option B: exactly one static hint per novel unmatched
         // exit in extensive mode. The gap count above never depends
@@ -729,7 +726,7 @@ impl Engine {
 #[cfg(test)]
 impl Engine {
     pub(crate) fn unmatched_finish_exit_for_test(&self, pid: u32, at: u64) -> bool {
-        self.unseen.has_unread_end(pid, Some(at))
+        self.unseen.has_unread_end(pid, at)
     }
 }
 

@@ -603,14 +603,18 @@ pub(super) fn start_run_member_stops(
     tree: crate::attach::member_stop::RunTree,
     owned_tgid: u32,
 ) -> Option<crate::attach::member_stop::MemberStopHooks> {
-    start_run_member_stops_with(engine, policy, || {
+    let hooks = start_run_member_stops_with(engine, policy, || {
         crate::attach::member_stop::MemberStopHooks::start(
             dir,
             tree,
             owned_tgid,
             &crate::attach::member_stop::WatchdogLauncher::SelfExe,
         )
-    })
+    });
+    if hooks.is_some() {
+        engine.note_members_held(owned_tgid);
+    }
+    hooks
 }
 
 pub(super) fn start_run_member_stops_with(

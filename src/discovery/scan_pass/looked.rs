@@ -45,6 +45,8 @@ pub(crate) struct MapsSeen {
     /// Those of them that were read, but loaded or unloaded a library in the
     /// middle of it, each with that library.
     pub(crate) moving: BTreeMap<u32, String>,
+    /// The pass listed only a part of the cgroup.
+    pub(crate) part_of_scope: bool,
 }
 
 /// The processes some pass has looked at, each with what it mapped then.

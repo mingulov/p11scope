@@ -36,9 +36,6 @@ impl Engine {
         pid: u32,
         now_ns: Option<u64>,
     ) {
-        if crate::process::child::is_helper(pid, now_ns) {
-            return;
-        }
         let born = process::born(process::process_start_time(pid).ok());
         if !self.unseen.arrived(pid, now_ns, born) {
             self.newcomer.newcomer_ages.note_mark_dropped();

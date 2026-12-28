@@ -505,8 +505,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 (self.leader_exit.clocks_comparable()).then_some(hook_ts_ns),
             );
         }
+        self.note_unread_start(pid, hook_ts_ns);
         let Some(caller) = self.adapter.live_id(pid) else {
-            self.note_unread_start(pid, hook_ts_ns);
             return Vec::new();
         };
         if self.binder.holds_image(domain, caller) {
@@ -529,6 +529,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            self.note_start_has_own_row(pid, hook_ts_ns);
             return Vec::new();
         }
         let Some(incarnation) = self.adapter.record(caller) else {
@@ -561,6 +562,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     budget: None,
                     units: None,
                 });
+                self.note_start_has_own_row(pid, hook_ts_ns);
                 return Vec::new();
             }
             query
@@ -587,6 +589,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            self.note_start_has_own_row(pid, hook_ts_ns);
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
         // The live guard is liveness through the held pin: the cookie
@@ -632,6 +635,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            self.note_start_has_own_row(pid, hook_ts_ns);
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
         self.registry.record_gap(RegistryGap {
@@ -663,6 +667,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            self.note_start_has_own_row(pid, hook_ts_ns);
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
         if self
@@ -773,6 +778,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            self.engine.unseen.last_has_own_row(transition_pid);
             // A stale owner refuses the handoff: the image end is fact (the
             // old incarnation retires) but no successor is minted for it.
             return self.adapter.exec_transition_scoped(caller, now_ns);
@@ -792,6 +798,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 budget: None,
                 units: None,
             });
+            self.engine.unseen.last_has_own_row(transition_pid);
             return self.adapter.exec_transition_scoped(caller, now_ns);
         }
         if self.mint_pending_successor(transition, now_ns).is_none() {

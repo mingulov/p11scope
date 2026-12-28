@@ -620,7 +620,7 @@ fn outer_batch_coalesces_pre_admission_exit_into_the_admission_gap() {
         .expect("accepted admission and deferred exit remain processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(!engine.unseen.has_unread_end(pid, Some(before_the_view)));
+    assert!(!engine.unseen.has_unread_end(pid, before_the_view));
 }
 
 #[test]
@@ -641,7 +641,7 @@ fn outer_batch_counts_deferred_exit_once_when_no_view_is_admitted() {
         .expect("a vanished candidate leaves its deferred exit processable");
 
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    assert!(engine.unseen.has_unread_end(pid, Some(1)));
+    assert!(engine.unseen.has_unread_end(pid, 1));
 }
 
 /// The end of a program that was read needs no room in a full ledger.
@@ -651,7 +651,7 @@ fn an_admitted_exit_adds_no_gap_when_the_ledger_is_full() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[pid]);
     // Later than the tick's walk: a mark of the next one can claim them.
     for index in 0..p11scope_unseen::MAX_UNSEEN as u64 {
-        engine.unseen.ended(index as u32 + 1, u64::MAX - index, BTreeSet::new);
+        engine.unseen.ended(index as u32 + 1, u64::MAX - index, true, BTreeSet::new);
     }
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;

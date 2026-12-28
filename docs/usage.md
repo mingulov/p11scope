@@ -1164,13 +1164,15 @@ disclosed by count (`evidence.run_tree_handed_back` with a `run
 process tree` gap entry; `PARTIAL`). A retained nonempty cgroup names
 its leaf on stderr (the full path only under `-v`) so the operator can
 remove it after its members exit; a crash can leave an empty run cgroup
-behind until the session ends. Descendants that retire between admission
+behind until the session ends. A descendant that was held until its
+functions were hooked, or that uses only files that are hooked, misses
+nothing and is no gap. Others that retire between admission
 passes count `pid_descendant_gaps` like cgroup scope (same bounded
 ledger, same lossy-by-design rule, one gap per process generation), and
 an end-of-run sweep counts one more for each descendant still waiting
 for admission whose exit has not drained when the capture ends (each
-pending generation once), so a forking workload with prearmed
-or already-attached providers reports exact counts with `PARTIAL`
+pending generation once), so under `--pause never` a forking workload with
+prearmed or already-attached providers reports exact counts with `PARTIAL`
 observation; unprearmed cold grandchildren may show missing calls; see
 the [known limitations](known-limitations.md). With `--track-short-lived`,
 the direct child's own execs group by linkage (`target_exec_hints` beside

@@ -5,6 +5,7 @@
 //! the programs that nobody read ([`p11scope_unseen`]), which is the engine's.
 
 use super::*;
+use crate::discovery::caller_registry::CallerRecord;
 use crate::discovery::scan_pass::MemberOutcome;
 use crate::inspect_system::MemberStatus;
 use p11scope_unseen::{Born, UNSEEN_PROGRAMS_SUBJECT};
@@ -255,12 +256,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// A program without a caller started.
+    /// The process started another program, whether it has a caller or not.
     pub(super) fn note_unread_start(&mut self, pid: u32, hook_ts_ns: u64) {
         let at = self.record_time(hook_ts_ns);
-        if crate::process::child::is_helper(pid, at) {
-            return;
-        }
         let exact = self.leader_exit.clocks_comparable();
         (self.engine.unseen).started(pid, at.unwrap_or(u64::MAX), exact);
     }
@@ -271,25 +269,32 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.engine.unseen.note_end_without_time();
             return;
         };
-        if crate::process::child::is_helper(pid, Some(at)) {
-            return;
-        }
-        self.tell_caller(pid, at);
-        self.engine.unseen.ended(pid, at, BTreeSet::new);
+        self.tell_caller(pid, |record| record.first_seen_ns);
+        let exact = self.leader_exit.clocks_comparable();
+        (self.engine.unseen).ended(pid, at, exact, BTreeSet::new);
     }
 
-    /// The report shows the program of `pid` at `at` when it has a caller.
-    fn tell_caller(&mut self, pid: u32, at: u64) {
+    /// The report shows the program that the caller of `pid` ran when it was
+    /// taken in, and not one that the process started later.
+    fn tell_caller(&mut self, pid: u32, at: fn(&CallerRecord) -> u64) {
         let record = (self.adapter.live_id(pid)).and_then(|caller| self.adapter.record(caller));
         if let Some(record) = record {
             let born = crate::process::born(record.start_time);
+            let at = at(record);
             self.engine.unseen.has_own_row(pid, at, born);
         }
     }
 
-    /// A caller now stands for `pid`.
+    /// A call made `pid` a caller just now, and its program was looked at after
+    /// that. (No clock then: not before the pass began.)
     pub(super) fn shown_as_caller(&mut self, pid: u32) {
-        self.tell_caller(pid, crate::attach::monotonic_ns().unwrap_or(u64::MAX));
+        self.tell_caller(pid, |record| record.admitted_ns.max(record.first_seen_ns));
+    }
+
+    /// Another row names the program that `pid` started at `hook_ts_ns`.
+    pub(super) fn note_start_has_own_row(&mut self, pid: u32, hook_ts_ns: u64) {
+        let at = self.record_time(hook_ts_ns).unwrap_or(u64::MAX);
+        self.engine.unseen.has_own_row(pid, at, None);
     }
 
     /// Tells the book what the applied pass listed and read. A pass over a
@@ -318,7 +323,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
         }
         let source = self.adapter.source();
-        (self.engine.unseen).listed(&live, start, catalog.collection_end_ns, |pid| {
+        let whole = !catalog.seen.part_of_scope;
+        (self.engine.unseen).listed(&live, start, catalog.collection_end_ns, whole, |pid| {
             look_at(source, pid)
         });
         self.note_unread_members(unread, start);
@@ -360,7 +366,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.engine.unseen.has_own_row(pid, now, None);
         }
         for pid in &live {
-            self.tell_caller(*pid, now);
+            self.tell_caller(*pid, |record| record.first_seen_ns);
         }
         let source = self.adapter.source();
         (self.engine.unseen).finish(&live, |pid| look_at(source, pid));

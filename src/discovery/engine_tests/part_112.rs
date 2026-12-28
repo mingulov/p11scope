@@ -715,13 +715,14 @@ fn opusrv_gap_stash_orphaned_by_matched_exit_never_binds_a_reused_pid() {
         &gap_exe_exit_record(pid, admitted + 20),
         &mut pending,
     );
-    assert_eq!(engine.pid_descendant_gaps(), 0);
+    // Nobody read what the process started in its place, before its end.
+    assert_eq!(engine.pid_descendant_gaps(), 1);
     engine.dispatch_lifecycle_record(
         &mut session,
         &gap_exe_exit_record(pid, admitted + 30),
         &mut pending,
     );
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    assert_eq!(engine.pid_descendant_gaps(), 2);
     let hints = engine.gap_exe_hints().expect("armed split");
     assert_eq!(hints.links_provider, 0);
     assert_eq!(hints.unknown, 1);
@@ -747,10 +748,11 @@ fn matched_exit_drops_exec_timing_so_reused_pid_reads_late_watch() {
     engine.dispatch_lifecycle_record(&mut session, &exec, &mut pending);
     let exit = exit_mappings_record(pid, admitted + 20);
     engine.dispatch_lifecycle_record(&mut session, &exit, &mut pending);
-    assert_eq!(engine.pid_descendant_gaps(), 0);
+    // Nobody read what the process started in its place, before its end.
+    assert_eq!(engine.pid_descendant_gaps(), 1);
     let reused = exit_mappings_record(pid, admitted + 30);
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    assert_eq!(engine.pid_descendant_gaps(), 2);
     assert_eq!(
         engine
             .gap_exit_mappings()
@@ -804,7 +806,8 @@ fn covered_unmatched_exit_drops_stash_and_exec_timing_for_reused_pid() {
         &gap_exe_exit_record(pid, admitted + 20),
         &mut pending,
     );
-    assert_eq!(engine.pid_descendant_gaps(), 0);
+    // Nobody read what the process started in its place, before its end.
+    assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     // The first reused-PID exit is kind 7: it reads the stash entry
     // and exec timing the covered exit should have dropped, so a
@@ -812,11 +815,12 @@ fn covered_unmatched_exit_drops_stash_and_exec_timing_for_reused_pid() {
     // masked by an earlier novel-path drop.
     let reused = exit_mappings_record(pid, admitted + 30);
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    assert_eq!(engine.pid_descendant_gaps(), 2);
     let hints = engine.gap_exe_hints().expect("armed split");
-    assert_eq!(hints.links_provider, 0);
+    // The hint of the program that the member started.
+    assert_eq!(hints.links_provider, 1);
     assert_eq!(hints.unknown, 1);
-    assert_eq!(hints.total(), 1);
+    assert_eq!(hints.total(), 2);
     assert_eq!(
         engine
             .gap_exit_mappings()

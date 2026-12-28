@@ -147,6 +147,10 @@ owned_state! {
         /// Rows left in place for a retry (counted once as stopped), with
         /// the stop instant their bound runs from.
         retrying: BTreeMap<u32, u64>,
+        /// Files that stop nobody any more although hooks were missing.
+        unhooked: BTreeSet<FileId>,
+        /// One of a FUSE file system does so too. Nobody looks into it again.
+        file_of_fuse: bool,
         /// The watchdog was lost: no further stops are made, and every pass
         /// only resumes whatever rows remain.
         disabled: bool,
@@ -528,6 +532,7 @@ impl Engine {
             // Without the watchdog an observer death would leave members
             // stopped: stop stopping, and resume everyone now.
             self.member_stops.disabled = true;
+            self.note_unhooked_files([]);
             if crate::run::capture_diagnostics_on() {
                 eprintln!("p11scope: member-stop watchdog gone; run member stops disabled");
             }
@@ -541,6 +546,7 @@ impl Engine {
         let Some(now_ns) = now_ns.or_else(crate::attach::monotonic_ns) else {
             return;
         };
+        self.settle_unhooked_files(&*session);
         // Bounds first: a held member never waits on this pass's intake.
         self.resolve_member_holds(io, &*session, now_ns);
         // A failed table read skips only the intake: held members' bounds
@@ -730,6 +736,8 @@ impl Engine {
             for row in fuse_rows.iter().take(MEMBER_STOP_FILES_PER_MEMBER) {
                 self.clear_member_file(io, row.key);
             }
+            self.member_stops.file_of_fuse = true;
+            self.note_unhooked_files([]);
             self.member_stops.stats.fuse_resumes =
                 self.member_stops.stats.fuse_resumes.saturating_add(1);
             self.note_first_use_gap(tgid, "a mapped file is FUSE-backed");
@@ -786,6 +794,7 @@ impl Engine {
             for key in &files {
                 self.clear_member_file(io, *key);
             }
+            self.note_unhooked_files(identities.iter().map(OpenedAs::id));
             self.resume_or_force(io, &pin, since_ns, now_ns);
             self.note_unattached_resume(tgid);
             return true;
@@ -805,6 +814,42 @@ impl Engine {
         true
     }
 
+    /// The program goes on although not all it maps has its hooks.
+    fn note_went_on_unhooked(&mut self, tgid: u32) {
+        let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
+        self.unseen.went_on_unhooked(tgid, now);
+    }
+
+    /// These files stop nobody any more, and not all of them have their hooks.
+    fn note_unhooked_files(&mut self, files: impl IntoIterator<Item = FileId>) {
+        self.member_stops.unhooked.extend(files);
+        self.unseen
+            .hold_fails(crate::attach::monotonic_ns().unwrap_or(u64::MAX));
+    }
+
+    /// Looks whether the files that stop nobody have their hooks by now.
+    fn settle_unhooked_files(&mut self, session: &dyn EngineSession) {
+        let files = std::mem::take(&mut self.member_stops.unhooked);
+        if files.is_empty() {
+            return;
+        }
+        let missing: BTreeSet<FileId> = (files.into_iter())
+            .filter(|file| {
+                self.learn.is_queued(file)
+                    || self.table_of_file_is_awaited(file, true)
+                    || !self.provider_object_attached(file, session)
+            })
+            .collect();
+        if missing.is_empty()
+            && !self.member_stops.file_of_fuse
+            && !self.member_stops.disabled
+            && let Some(now) = crate::attach::monotonic_ns()
+        {
+            self.unseen.hold_works_again(now);
+        }
+        self.member_stops.unhooked = missing;
+    }
+
     /// A provider mapper resumed before its probes attached: counted, and
     /// the named first-use row is filed (its first calls may be missed).
     fn note_unattached_resume(&mut self, tgid: u32) {
@@ -816,6 +861,7 @@ impl Engine {
     /// probe of a file it may use was attached (one deduped row per
     /// capture; over-reporting is the safe direction).
     fn note_first_use_gap(&mut self, tgid: u32, why: &str) {
+        self.note_went_on_unhooked(tgid);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_FIRST_RUN_REASON,

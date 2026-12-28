@@ -71,18 +71,17 @@ fn redelivered_exit_drops_reseeded_stash_and_exec_timing() {
 fn overflow_sentinel_drops_stash_and_exec_timing() {
     let mut engine = armed_cgroup_engine();
     for index in 0..p11scope_unseen::MAX_UNSEEN as u64 {
-        engine.unseen.ended(index as u32 + 1, index + 1, BTreeSet::new);
+        engine.unseen.ended(index as u32 + 1, index + 1, true, BTreeSet::new);
     }
     let dir = tempfile::tempdir().unwrap();
     let (dev, ino) = gap_exe_hint_fixture(&mut engine, &dir, b"libgap.so.1", &[b"libgap.so.1"]);
     let mut pending = PendingViewRetirements::new();
     let mut session = ScriptedSession::default();
     session.instance_hooks_live.set(true);
-    engine.dispatch_lifecycle_record(
-        &mut session,
-        &gap_exe_exec_record(7201, 5, dev, ino, 7),
-        &mut pending,
-    );
+    // The book never heard of this program: one that it knows needs no room to
+    // end.
+    engine.extensive.note_exec_record(&gap_exe_exec_record(7201, 5, dev, ino, 7));
+    engine.leader_exit.note_exec(7201, 5);
     assert_eq!(engine.extensive.stash_len_for_test(), 1);
     assert!(engine.leader_exit.exit_map.execs.contains_key(&7201));
     let mut exit = exit_mappings_record(7201, p11scope_unseen::MAX_UNSEEN as u64 + 100);
@@ -139,7 +138,8 @@ fn admitted_member_removal_drops_stash_and_exec_timing_for_reused_pid() {
     // could mask a missing removal drop.
     let reused = exit_mappings_record(pid, closed + 100);
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    // One program that the member started and nobody read, and this one.
+    assert_eq!(engine.pid_descendant_gaps(), 2);
     let hints = engine.gap_exe_hints().expect("armed split");
     assert_eq!(hints.links_provider, 0);
     assert_eq!(hints.unknown, 1);
@@ -190,8 +190,9 @@ fn missing_removal_clock_also_drops_short_lived_state() {
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     let reused = exit_mappings_record(pid, admitted + 30);
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
-    // One gap for the removal loss plus one for the reused-PID exit.
-    assert_eq!(engine.pid_descendant_gaps(), 2);
+    // One gap for the removal loss, one for the program that the member
+    // started and nobody read, and one for the reused-PID exit.
+    assert_eq!(engine.pid_descendant_gaps(), 3);
     let hints = engine.gap_exe_hints().expect("armed split");
     assert_eq!(hints.links_provider, 0);
     assert_eq!(hints.unknown, 1);
@@ -242,7 +243,8 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
         &gap_exe_exit_record(pid, admitted + 20),
         &mut pending,
     );
-    assert_eq!(engine.pid_descendant_gaps(), 0);
+    // Nobody read what the process started in its place, before its end.
+    assert_eq!(engine.pid_descendant_gaps(), 1);
     assert_eq!(engine.extensive.stash_len_for_test(), 0);
     assert!(
         engine.cgroup.admitted_cgroup_views[&ProcessViewId::for_test(0)]
@@ -271,7 +273,7 @@ fn removal_after_matched_exit_keeps_reseeded_short_lived_state() {
     let mut reused = exit_mappings_record(pid, admitted + 40);
     reused.pointers[0] = 3;
     engine.dispatch_lifecycle_record(&mut session, &reused, &mut pending);
-    assert_eq!(engine.pid_descendant_gaps(), 1);
+    assert_eq!(engine.pid_descendant_gaps(), 2);
     let hints = engine.gap_exe_hints().expect("armed split");
     assert_eq!(hints.links_provider, 1);
     assert_eq!(hints.unknown, 0);

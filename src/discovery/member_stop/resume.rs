@@ -198,6 +198,7 @@ impl Engine {
         }
         self.member_stops.stats.forced_resumes =
             self.member_stops.stats.forced_resumes.saturating_add(1);
+        self.note_went_on_unhooked(tgid);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_FIRST_RUN_REASON,
@@ -278,7 +279,7 @@ impl Engine {
     /// before that, and a program can use the library without any of them.
     /// Where every function is exported, a search that is not done when the
     /// hold `ends` has cost nothing yet.
-    fn table_of_file_is_awaited(&self, identity: &FileId, ends: bool) -> bool {
+    pub(super) fn table_of_file_is_awaited(&self, identity: &FileId, ends: bool) -> bool {
         let key = self.member_stops.staged_keys.get(identity);
         key.is_some_and(|key| {
             (self.learn.is_searched(*key) && !(ends && self.exports_every_function(*key)))
@@ -613,6 +614,9 @@ impl Engine {
             for key in &held.files {
                 self.clear_member_file(io, *key);
             }
+            if !attached {
+                self.note_unhooked_files(held.providers.iter().map(OpenedAs::id));
+            }
             self.resume_or_retry(io, &held.pin, held.since_ns);
             self.owe_unread_tables(tgid, &held.providers);
             if !attached {
@@ -623,6 +627,7 @@ impl Engine {
             } else if refused {
                 // The refusal row names the provider; the first-use row
                 // says its calls (from this member on) may be missed.
+                self.note_went_on_unhooked(tgid);
                 self.member_stops.stats.refused_resumes =
                     self.member_stops.stats.refused_resumes.saturating_add(1);
                 self.mark_partial(

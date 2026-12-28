@@ -16,6 +16,8 @@ owned_state! {
         /// captures and short-lived descendants catch first use. Scopes
         /// the run does not own keep exploration.
         owned_run_pid: Option<u32>,
+        /// When that child started the command of `run`.
+        command_started: Option<u64>,
         /// The execs of that child after the first one of `run` itself.
         execs: u64,
         /// Set while a pause cycle applies its batch (the owned child stopped).
@@ -56,6 +58,12 @@ impl OwnedRunState {
 
     pub(in crate::discovery::engine) fn execs(&self) -> u64 {
         self.execs
+    }
+
+    /// Whether the exec of `pid` at `at` is the start of the command itself:
+    /// the first one of the child. The same record can come again.
+    pub(in crate::discovery::engine) fn is_own_command(&mut self, pid: u32, at: u64) -> bool {
+        self.owned_run_pid == Some(pid) && *self.command_started.get_or_insert(at) == at
     }
 
     /// A known process started another program.
@@ -147,6 +155,7 @@ impl OwnedRunState {
         Self {
             owned_initial_exec: None,
             owned_run_pid: None,
+            command_started: None,
             execs: 0,
             pause_owned_batch: false,
             run_tree_handed_back: 0,

@@ -34,11 +34,11 @@ fn only(pids: &[u32]) -> impl Fn(u32) -> Option<Option<Born>> + '_ {
 /// A list of `pids` made between `start` and the next moment; nobody else
 /// runs.
 fn list(book: &mut UnseenPrograms, pids: &[u32], start: u64) {
-    book.listed(&live(pids), Some(start), Some(start + 1), only(pids));
+    book.listed(&live(pids), Some(start), Some(start + 1), true, only(pids));
 }
 
 fn end(book: &mut UnseenPrograms, pid: u32, at: u64) -> Ended {
-    book.ended(pid, at, BTreeSet::new)
+    book.ended(pid, at, true, BTreeSet::new)
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn a_program_first_seen_after_the_list_stays_in_the_book() {
 fn a_process_off_the_list_that_still_runs_did_not_end() {
     let mut book = UnseenPrograms::default();
     book.arrived(PID, Some(10), None);
-    book.listed(&live(&[]), Some(20), Some(21), only(&[PID]));
+    book.listed(&live(&[]), Some(20), Some(21), true, only(&[PID]));
     assert_eq!(counts(&book), (0, 0, 0));
     assert!(!book.waits(PID));
     book.finish(&[], only(&[PID]));
@@ -270,7 +270,7 @@ fn ends_without_room_are_not_tracked_and_old_ones_make_room() {
     list(&mut book, &[7], 10);
     let in_hand = || live(&[8]);
     assert_eq!(
-        book.ended(many + 3, 12, in_hand),
+        book.ended(many + 3, 12, true, in_hand),
         Ended::Unread { waited: false }
     );
     assert_eq!(
@@ -361,7 +361,7 @@ fn room_is_looked_for_once_after_each_list() {
         list(&mut book, &[], start);
         let asked = std::cell::Cell::new(0);
         for pid in [9_998, 9_999] {
-            book.ended(pid, 50, || {
+            book.ended(pid, 50, true, || {
                 asked.set(asked.get() + 1);
                 BTreeSet::new()
             });
@@ -403,4 +403,218 @@ fn the_text_says_how_many_and_which_and_nothing_when_all_were_read() {
     assert_eq!(json["ended_unread"], 12);
     assert_eq!(json["alive_at_end_pids"], serde_json::json!([20, 21]));
     assert_eq!(json["not_tracked"], 3);
+}
+
+/// What is told of a program that p11scope read, late or for another number.
+#[test]
+fn a_late_reading_of_the_former_process_says_nothing_of_the_new_one() {
+    let mut book = UnseenPrograms::default();
+    book.read(PID, 557, born(480));
+    end(&mut book, PID, 707);
+    end(&mut book, PID, 738);
+    assert_eq!(counts(&book), (1, 0, 0));
+    book.read(PID, 701, born(480));
+    assert_eq!(counts(&book), (1, 0, 0));
+}
+
+#[test]
+fn a_process_that_left_and_came_back_is_read_again() {
+    let runs = |pids: &'static [u32]| move |pid: u32| pids.contains(&pid).then_some(born(50));
+    let mut book = UnseenPrograms::default();
+    book.listed(&live(&[PID]), Some(100), Some(101), true, runs(&[PID]));
+    book.read(PID, 100, born(50));
+    book.found_gone(PID, 200, born(50));
+    book.listed(&live(&[]), Some(210), Some(211), true, runs(&[PID]));
+    // It can have started another program outside.
+    let mut only_at_the_stop = book.clone();
+    only_at_the_stop.finish(&[PID], runs(&[PID]));
+    assert_eq!(counts(&only_at_the_stop), (0, 1, 0));
+    book.listed(&live(&[PID]), Some(300), Some(301), true, runs(&[PID]));
+    book.arrived(PID, Some(301), born(50));
+    assert!(book.waits(PID));
+    let mut runs_on = book.clone();
+    let mut read = book.clone();
+    end(&mut book, PID, 310);
+    book.finish(&[], runs(&[]));
+    assert_eq!(counts(&book), (1, 0, 0));
+    runs_on.finish(&[PID], runs(&[PID]));
+    assert_eq!(counts(&runs_on), (0, 1, 0));
+    read.read(PID, 305, born(50));
+    read.finish(&[PID], runs(&[PID]));
+    assert_eq!(counts(&read), (0, 0, 0));
+}
+
+#[test]
+fn a_part_of_the_list_does_not_say_who_left() {
+    let mut book = UnseenPrograms::default();
+    list(&mut book, &[PID], 10);
+    book.read(PID, 12, born(5));
+    let runs = |_: u32| Some(born(5));
+    book.listed(&live(&[]), Some(20), Some(21), false, runs);
+    book.arrived(PID, Some(30), born(5));
+    book.finish(&[PID], runs);
+    assert_eq!(counts(&book), (0, 0, 0));
+}
+
+#[test]
+fn a_program_that_a_followed_one_starts_has_to_be_read_again() {
+    let runs = |pid: u32| (pid == PID).then_some(born(50));
+    let mut book = UnseenPrograms::default();
+    book.listed(&live(&[PID]), Some(100), Some(101), true, runs);
+    book.read(PID, 100, born(50));
+    book.started(PID, 200, true);
+    // A reading that began before says nothing of the new program.
+    book.read(PID, 199, born(50));
+    let mut unread = book.clone();
+    end(&mut unread, PID, 300);
+    assert_eq!(counts(&unread), (1, 0, 0));
+    book.read(PID, 201, born(50));
+    end(&mut book, PID, 300);
+    book.finish(&[], only(&[]));
+    assert_eq!(counts(&book), (0, 0, 0));
+}
+
+#[test]
+fn a_program_with_its_own_row_is_not_named_again() {
+    let mut book = UnseenPrograms::default();
+    list(&mut book, &[PID], 10);
+    book.read(PID, 11, None);
+    book.started(PID, 20, true);
+    book.last_has_own_row(PID);
+    let mut next = book.clone();
+    end(&mut book, PID, 30);
+    assert_eq!(counts(&book), (0, 0, 0));
+    // The row says nothing of what it starts later.
+    next.started(PID, 25, true);
+    end(&mut next, PID, 30);
+    assert_eq!(counts(&next), (1, 0, 0));
+}
+
+/// The numbers of the helpers here are above every real one.
+const HELPER: u32 = 1 << 30;
+
+#[test]
+fn a_helper_is_left_out_whenever_it_is_told() {
+    let helper = HELPER;
+    helper_forked(helper, 100);
+    let mut early = UnseenPrograms::default();
+    list(&mut early, &[], 90);
+    early.arrived(helper, Some(110), None);
+    child_collected(helper, || Some(200));
+    assert!(!is_helper(helper));
+    // Listed while it ran, told only after it was collected.
+    let mut late = UnseenPrograms::default();
+    list(&mut late, &[], 90);
+    late.arrived(helper, Some(110), None);
+    late.started(helper, 150, true);
+    for book in [&mut early, &mut late] {
+        assert_eq!(end(book, helper, 199), Ended::NotAsked);
+        book.finish(&[], only(&[]));
+        assert_eq!(counts(book), (0, 0, 0));
+    }
+}
+
+#[test]
+fn a_program_that_had_the_number_before_or_after_a_helper_counts() {
+    let helper = HELPER + 1;
+    helper_forked(helper, 100);
+    child_collected(helper, || Some(200));
+    let mut book = UnseenPrograms::default();
+    assert_eq!(end(&mut book, helper, 50), Ended::Unread { waited: false });
+    list(&mut book, &[], 210);
+    assert_eq!(end(&mut book, helper, 250), Ended::Unread { waited: false });
+    assert_eq!(counts(&book), (2, 0, 0));
+}
+
+/// Without a clock in common the end is known only as "not later than now".
+#[test]
+fn the_end_of_a_helper_that_was_collected_before_its_record_came() {
+    let helper = HELPER + 2;
+    let mut book = UnseenPrograms::default();
+    list(&mut book, &[], 90);
+    helper_forked(helper, 100);
+    child_collected(helper, || Some(200));
+    let told = book.ended(helper, 260, false, BTreeSet::new);
+    assert_eq!(told, Ended::NotAsked);
+    assert_eq!(counts(&book), (0, 0, 0));
+}
+
+#[test]
+fn a_capture_of_one_process_counts_it_and_nobody_else() {
+    let mut book = UnseenPrograms::about(Some(PID));
+    book.read(PID, 100, born(50));
+    book.arrived(PID + 1, Some(110), None);
+    book.started(PID + 2, 110, true);
+    assert_eq!(end(&mut book, PID + 1, 120), Ended::NotAsked);
+    book.started(PID, 130, true);
+    assert_eq!(end(&mut book, PID, 140), Ended::Unread { waited: true });
+    // Another process gets the number.
+    assert_eq!(end(&mut book, PID, 500), Ended::NotAsked);
+    book.finish(&[PID, PID + 2], only(&[PID, PID + 2]));
+    assert_eq!(counts(&book), (1, 0, 0));
+}
+
+/// The book of `run` with the command `PID`.
+fn held() -> UnseenPrograms {
+    let mut book = UnseenPrograms::default();
+    book.new_programs_are_held(PID);
+    book.read(PID, 5, None);
+    list(&mut book, &[PID], 10);
+    book
+}
+
+#[test]
+fn nothing_is_missing_of_a_program_that_was_held() {
+    let mut book = held();
+    for pid in 1..=50 {
+        assert_eq!(end(&mut book, pid, 100), Ended::Held { waited: false });
+    }
+    book.arrived(60, Some(20), None);
+    assert!(book.is_held(60));
+    book.started(60, 30, true);
+    book.finish(&[PID, 60], only(&[PID, 60]));
+    assert_eq!(counts(&book), (0, 0, 0));
+}
+
+#[test]
+fn what_the_command_starts_in_its_place_is_not_held() {
+    let mut book = held();
+    book.started(PID, 30, true);
+    assert_eq!(end(&mut book, PID, 40), Ended::Unread { waited: true });
+    assert_eq!(counts(&book), (1, 0, 0));
+}
+
+#[test]
+fn a_program_that_went_on_without_its_hooks_counts_until_it_starts_another() {
+    let mut book = held();
+    book.arrived(7, Some(20), None);
+    book.went_on_unhooked(7, 25);
+    book.went_on_unhooked(8, 25);
+    assert!(!book.is_held(7));
+    assert_eq!(end(&mut book, 8, 50), Ended::Unread { waited: true });
+    let mut next = book.clone();
+    end(&mut book, 7, 50);
+    assert_eq!(counts(&book), (2, 0, 0));
+    next.started(7, 30, true);
+    assert_eq!(end(&mut next, 7, 50), Ended::Held { waited: true });
+    assert_eq!(counts(&next), (1, 0, 0));
+}
+
+#[test]
+fn only_programs_that_ran_while_files_stopped_nobody_count() {
+    let mut book = held();
+    book.arrived(7, Some(20), None);
+    end(&mut book, 7, 30);
+    book.arrived(8, Some(35), None);
+    book.hold_fails(40);
+    end(&mut book, 8, 45);
+    book.hold_works_again(60);
+    list(&mut book, &[PID], 70);
+    end(&mut book, 9, 80);
+    assert_eq!(counts(&book), (1, 0, 0));
+    assert_eq!(book.report().ended_unread.pids(), [8]);
+    book.finish(&[PID], only(&[PID]));
+    let said = book.report().clone();
+    book.hold_fails(90);
+    assert_eq!(book.report(), &said);
 }

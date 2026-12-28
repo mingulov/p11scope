@@ -739,7 +739,8 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
     apply_ordinary_batch(&mut engine, &mut session, overflow_batch).unwrap();
 
     assert_eq!(engine.intake.discovery_truncated, 1);
-    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
+    // The queue refused it before, so it is known since then.
+    assert_eq!(engine.newcomer.newcomer_ages.dropped, 1);
     assert!(
         engine
             .publish.counters
@@ -780,7 +781,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         engine.intake.discovery_truncated, 1,
         "the full-queue retry counts no further loss"
     );
-    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped, 1);
 
     // Free capacity after the earlier work settles. No fresh lifecycle event
     // rescues the owner: ordinary later batches must service its owed refresh.
@@ -806,7 +807,7 @@ fn overflowing_retained_exec_refresh_rearms_after_queue_capacity_returns() {
         engine.intake.discovery_truncated, 1,
         "retrying owed work loses no new record"
     );
-    assert_eq!(engine.newcomer.newcomer_ages.dropped_unknown, 1);
+    assert_eq!(engine.newcomer.newcomer_ages.dropped, 1);
 }
 
 /// H6 slice 1 fixture: a live child mapping a provider that publishes a real

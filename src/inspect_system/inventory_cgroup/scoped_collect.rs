@@ -125,7 +125,7 @@ pub(crate) fn collect_with(
                 }
             }
             Err(_) => {
-                if !left.ended_unpinned(pid) && outcome == ScopedCollectionOutcome::Complete {
+                if !left.is_out_unpinned(pid) && outcome == ScopedCollectionOutcome::Complete {
                     outcome = ScopedCollectionOutcome::Incomplete(
                         ScopedCollectionGap::ProcessUnavailable,
                     );
@@ -185,12 +185,17 @@ pub(crate) fn collect_with(
                 &mut budget,
                 1,
                 limits,
-                &|pid| File::open(format!("/proc/{pid}/maps")),
+                &crate::discovery::retained_member::open_maps,
                 &monotonic_ns,
             )
             .into_selection_with_unavailable();
-            sweep.append(&mut swept);
             sweep_unavailable.extend(unavailable);
+            // Every program maps something: this was read through a main
+            // thread that has ended.
+            if swept.iter().any(|(_, maps)| maps.is_empty()) {
+                sweep_unavailable.insert(pid);
+            }
+            sweep.append(&mut swept);
             if skip.is_some()
                 && outcome == ScopedCollectionOutcome::Complete
                 && !left.is_out(&pinned[&pid])

@@ -77,6 +77,25 @@ pub(crate) fn non_leader_tids(tgid: u32) -> Option<Vec<u32>> {
     Some(tids)
 }
 
+/// The one thread that goes on without the main one. `None` also when several
+/// do: who reads a process through a thread does not choose.
+pub(crate) fn lone_survivor(tgid: u32) -> Option<u32> {
+    match non_leader_tids(tgid)?.as_slice() {
+        [tid] => Some(*tid),
+        _ => None,
+    }
+}
+
+/// The memory maps of `pid`, through its other thread when the main one has
+/// ended: its own list is empty then, though the program runs on.
+pub(crate) fn open_maps(pid: u32) -> std::io::Result<std::fs::File> {
+    let through = (crate::process::look(pid).gone()).then(|| lone_survivor(pid));
+    std::fs::File::open(match through.flatten() {
+        Some(tid) => format!("/proc/{pid}/task/{tid}/maps"),
+        None => format!("/proc/{pid}/maps"),
+    })
+}
+
 /// One live mint per (tgid, tid) slot. The minter Arc stays authoritative
 /// while its member handle lives; any second mint for the slot refuses.
 /// Entries are removed only by `Drop`, which always runs for a member.

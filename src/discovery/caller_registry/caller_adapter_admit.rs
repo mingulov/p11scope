@@ -330,10 +330,8 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             start_time: self.source.start_time(pid),
             exe: self.source.exe_identity(pid),
         };
-        if self.source.gone(pid)
-            || !self.source.proven_running(&pin)
-            || generation != *preparation.generation()
-        {
+        // Its main thread may have ended before the others.
+        if !self.source.proven_running(&pin) || generation != *preparation.generation() {
             return Err(failed(
                 "cgroup caller source generation or image changed before final sampling",
             ));

@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::process::{Life, Look};
+use scopekit_procfs::stat::ProgramPlaces;
 
 /// Every step of a pass that cannot go on with a member asks here. Only a
 /// proof counts; a member of which nothing is known fails the pass instead.
@@ -17,6 +18,9 @@ pub(super) struct Left {
     moved: BTreeSet<u32>,
     /// They run on, but as another program than the one that was pinned.
     replaced: BTreeSet<u32>,
+    /// Their main thread has ended and others go on, but nothing can be read
+    /// through them.
+    headless: BTreeSet<u32>,
     /// Groups that were removed while the walk read them.
     groups: usize,
     execs: PassExecs,
@@ -28,6 +32,7 @@ pub(crate) struct LeftCounts {
     pub(crate) ended: usize,
     pub(crate) moved: usize,
     pub(crate) replaced: usize,
+    pub(crate) headless: usize,
     pub(crate) groups: usize,
 }
 
@@ -72,9 +77,27 @@ impl Left {
     }
 
     /// Whether nothing the pass read of the pinned member holds any more: it
-    /// has ended, or it runs another program since (exec).
+    /// has ended, it runs another program since (exec), or it goes on without
+    /// the thread that it was read by.
     pub(super) fn is_out(&mut self, member: &MemberTransaction) -> bool {
-        self.ended(member) || self.replaced(member)
+        self.ended(member)
+            || self.replaced(member)
+            || self.goes_on_headless(member.original.pid(), member.generation.start_time)
+                && member.original.still_the_same()
+    }
+
+    fn goes_on_headless(&mut self, pid: u32, start: Option<u64>) -> bool {
+        let headless = matches!(crate::process::look(pid), Look::Held(stat)
+            if (stat.dead() || stat.exiting())
+                && start.is_none_or(|start| start == stat.start_time()));
+        if headless {
+            self.headless.insert(pid);
+        }
+        headless
+    }
+
+    pub(super) fn headless(&self) -> &BTreeSet<u32> {
+        &self.headless
     }
 
     fn replaced(&mut self, member: &MemberTransaction) -> bool {
@@ -100,12 +123,11 @@ impl Left {
     }
 
     /// The same for a member that could not be pinned.
-    pub(super) fn ended_unpinned(&mut self, pid: u32) -> bool {
-        let ended = number_has_ended(pid, None);
-        if ended {
-            self.ended.insert(pid);
+    pub(super) fn is_out_unpinned(&mut self, pid: u32) -> bool {
+        if number_has_ended(pid, None) {
+            return self.ended.insert(pid);
         }
-        ended
+        self.goes_on_headless(pid, None)
     }
 
     /// Whether a fresh look found the member where it was listed. `Err`: this
@@ -137,7 +159,7 @@ impl Left {
     }
 
     pub(super) fn contains(&self, pid: u32) -> bool {
-        [&self.ended, &self.moved, &self.replaced]
+        [&self.ended, &self.moved, &self.replaced, &self.headless]
             .iter()
             .any(|kind| kind.contains(&pid))
     }
@@ -151,6 +173,7 @@ impl Left {
             ended: self.ended.len(),
             moved: self.moved.len(),
             replaced: self.replaced.len(),
+            headless: self.headless.len(),
             groups: self.groups,
         }
     }
@@ -159,14 +182,15 @@ impl Left {
 /// Where the program of a process is in memory: start and end of its code and
 /// start of its stack. All zero while an exec has not filled the new memory in
 /// yet, so one that was pinned at that moment shows a change after it. Not
-/// known when the kernel hides them, which it says with ones. A program can
+/// known when the kernel hides them or the main thread ends. A program can
 /// change the places of its arguments itself, so those say nothing.
 pub(super) fn program_places(pid: u32) -> Option<[u64; 3]> {
     let stat = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat")).ok()?;
-    let [code, code_end, stack, ..] = scopekit_procfs::stat::parse_stat(stat.as_bytes())
-        .ok()?
-        .program_places?;
-    ([code, code_end] != [1, 1]).then_some([code, code_end, stack])
+    match (scopekit_procfs::stat::parse_stat(stat.as_bytes()).ok()?).program_places? {
+        ProgramPlaces::At([code, code_end, stack, ..]) => Some([code, code_end, stack]),
+        ProgramPlaces::Empty => Some([0; 3]),
+        ProgramPlaces::Hidden | ProgramPlaces::Gone => None,
+    }
 }
 
 /// Whether the process that had this number, started at `start` if that is

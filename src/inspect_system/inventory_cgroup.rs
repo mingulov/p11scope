@@ -437,6 +437,11 @@ impl CgroupCollection {
     pub(crate) fn left(&self) -> LeftCounts {
         self.left.counts()
     }
+    /// Those that go on without their main thread and could not be read, with
+    /// the time they started.
+    pub(crate) fn headless(&self) -> impl Iterator<Item = (u32, Option<u64>)> + '_ {
+        (self.left.headless().iter()).map(|pid| (*pid, self.member_start_time(*pid).flatten()))
+    }
     /// The pass has nothing more to say about this member.
     fn is_out(&self, pid: u32) -> bool {
         self.left.contains(pid)

@@ -223,13 +223,23 @@ pub(crate) fn read_exe_maps_identity(pid: u32) -> Option<ExeIdentity> {
 /// The exe identity of `pid` (`/proc/<pid>/exe` metadata plus its link
 /// text), or `None` when unreadable. One reader for the caller adapter and
 /// the C1b confirmation read, so the two compare like for like.
+///
+/// A main thread that has ended has no program any more. When one other
+/// thread goes on, it is read there: the threads of a process share it.
 pub(crate) fn read_exe_identity(pid: u32) -> Option<ExeIdentity> {
-    let path = format!("/proc/{pid}/exe");
-    let metadata = match exe_metadata(&path) {
+    exe_identity_at(&format!("/proc/{pid}/exe")).or_else(|| {
+        let tid = (crate::process::look(pid).gone())
+            .then(|| crate::discovery::retained_member::lone_survivor(pid))??;
+        exe_identity_at(&format!("/proc/{pid}/task/{tid}/exe"))
+    })
+}
+
+fn exe_identity_at(path: &str) -> Option<ExeIdentity> {
+    let metadata = match exe_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) => return refused_exe(&path, &error),
+        Err(error) => return refused_exe(path, &error),
     };
-    let link = std::fs::read_link(&path)
+    let link = std::fs::read_link(path)
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
     exe_identity_from_followed_metadata(&metadata, link)

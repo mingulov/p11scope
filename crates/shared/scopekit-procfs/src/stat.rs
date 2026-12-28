@@ -206,11 +206,37 @@ pub struct StatFields<'a> {
     /// Thread count (field 20, `num_threads`).
     pub num_threads: Option<u64>,
     pub start_time: Option<u64>,
-    /// Where the program of the task is in memory: start and end of the
-    /// code (fields 26 and 27), start of the stack (28), start of the
-    /// arguments (48) and end of the environment (51). `None` unless all
-    /// five parse.
-    pub program_places: Option<[u64; 5]>,
+    /// `None` unless all five fields parse.
+    pub program_places: Option<ProgramPlaces>,
+}
+
+/// Where the program of a task is in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramPlaces {
+    /// Start and end of the code (fields 26 and 27), start of the stack (28),
+    /// start of the arguments (48) and end of the environment (51).
+    At([u64; 5]),
+    /// The kernel does not tell them to this reader: it writes ones.
+    Hidden,
+    /// Zeros, and the task goes on: an exec has not filled the new memory in
+    /// yet. A kernel thread always looks like this.
+    Empty,
+    /// Zeros because the task has ended or is about to. When it is a main
+    /// thread, the others can go on with the same program.
+    Gone,
+}
+
+impl ProgramPlaces {
+    fn read(places: [u64; 5], state: &[u8], flags: Option<u64>) -> Self {
+        let ends = matches!(state, b"Z" | b"X" | b"x")
+            || flags.is_some_and(|flags| flags & u64::from(PF_EXITING) != 0);
+        match places {
+            [1, 1, ..] => Self::Hidden,
+            places if !places.contains(&0) => Self::At(places),
+            _ if ends => Self::Gone,
+            _ => Self::Empty,
+        }
+    }
 }
 
 impl StatFields<'_> {
@@ -284,14 +310,17 @@ pub fn parse_stat(line: &[u8]) -> Result<StatFields<'_>, ParseError> {
     };
     // Field 3 of proc_pid_stat(5) is the state, the first one here.
     let place = |field: usize| number(field - 3).and_then(|token| token.parse::<u64>().ok());
+    let flags = number(6).and_then(|token| token.parse().ok());
     let program_places = match [26, 27, 28, 48, 51].map(place) {
-        [Some(a), Some(b), Some(c), Some(d), Some(e)] => Some([a, b, c, d, e]),
+        [Some(a), Some(b), Some(c), Some(d), Some(e)] => {
+            Some(ProgramPlaces::read([a, b, c, d, e], state, flags))
+        }
         _ => None,
     };
     Ok(StatFields {
         state,
         ppid: number(1).and_then(|token| token.parse().ok()),
-        flags: number(6).and_then(|token| token.parse().ok()),
+        flags,
         utime: number(11).and_then(|token| token.parse().ok()),
         stime: number(12).and_then(|token| token.parse().ok()),
         num_threads: number(17).and_then(|token| token.parse().ok()),
@@ -387,12 +416,30 @@ mod tests {
         let numbers: Vec<String> = (4..=52).map(|field| field.to_string()).collect();
         let line = format!("7 (a) b) S {}", numbers.join(" "));
         let places = |line: &str| parse_stat(line.as_bytes()).unwrap().program_places;
-        assert_eq!(places(&line), Some([26, 27, 28, 48, 51]));
+        let named = ProgramPlaces::At([26, 27, 28, 48, 51]);
+        assert_eq!(places(&line), Some(named));
         for field in [26, 27, 28, 48, 51] {
             let broken = line.replacen(&format!(" {field} "), " x ", 1);
             assert_eq!(places(&broken), None, "field {field}");
         }
         assert_eq!(places(STAT), None);
+    }
+
+    #[test]
+    fn program_places_that_are_not_there_say_why() {
+        let read = ProgramPlaces::read;
+        for state in [b"S", b"Z"] {
+            assert_eq!(read([1, 1, 0, 0, 0], state, None), ProgramPlaces::Hidden);
+        }
+        for missing in 0..5 {
+            let mut places = [10, 20, 30, 40, 50];
+            places[missing] = 0;
+            let exiting = Some(u64::from(PF_EXITING) | 0x40_0000);
+            assert_eq!(read(places, b"R", Some(0x40_0000)), ProgramPlaces::Empty);
+            assert_eq!(read(places, b"R", None), ProgramPlaces::Empty);
+            assert_eq!(read(places, b"R", exiting), ProgramPlaces::Gone);
+            assert_eq!(read(places, b"Z", None), ProgramPlaces::Gone);
+        }
     }
 
     #[test]

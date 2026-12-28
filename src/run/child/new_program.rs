@@ -20,6 +20,7 @@
 //! the old one, as p11scope that starts itself without address randomisation.
 
 use super::*;
+use scopekit_procfs::stat::ProgramPlaces;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 
@@ -77,9 +78,9 @@ impl ProgramLook {
             return Some(Self::Ended);
         }
         Some(match fields.program_places? {
-            [1, 1, ..] => Self::Hidden(None),
-            places if places.contains(&0) => Self::Empty,
-            places => Self::Shown(places),
+            ProgramPlaces::Hidden => Self::Hidden(None),
+            ProgramPlaces::Empty | ProgramPlaces::Gone => Self::Empty,
+            ProgramPlaces::At(places) => Self::Shown(places),
         })
     }
 

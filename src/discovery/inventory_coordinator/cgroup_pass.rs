@@ -31,6 +31,9 @@ owned_state! {
         round_was_cut: bool,
         /// What went away while the passes of this run looked at it.
         left: crate::inspect_system::inventory_cgroup::LeftCounts,
+        /// The programs that no pass could read because their main thread has
+        /// ended, by number and start. Every pass meets them again.
+        headless: BTreeSet<(u32, Option<u64>)>,
         /// The members the pass being published took, until its members are
         /// recorded. Set for the cgroup scope only.
         taken: Option<BTreeSet<u32>>,
@@ -62,6 +65,7 @@ impl CgroupPass {
             walk_incomplete_passes: 0,
             round_was_cut: false,
             left: Default::default(),
+            headless: BTreeSet::new(),
             taken: None,
             share: None,
             parts: Default::default(),
@@ -143,6 +147,10 @@ impl CgroupPass {
         self.left.moved = self.left.moved.saturating_add(pass.moved);
         self.left.replaced = self.left.replaced.saturating_add(pass.replaced);
         self.left.groups = self.left.groups.saturating_add(pass.groups);
+    }
+
+    pub(crate) fn note_headless(&mut self, pass: impl Iterator<Item = (u32, Option<u64>)>) {
+        self.headless.extend(pass);
     }
 
     pub(crate) fn file_facts(&self) -> &crate::discovery::scan::RetainedFileFacts {
@@ -554,8 +562,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         })
     }
 
-    /// The programs that went away while a pass looked at them, one row for
-    /// those that ended and one for those that were moved.
+    /// The programs that a pass had to leave out alone, one row for each way
+    /// they went.
     pub(crate) fn live_members_left_gaps(&self) -> Vec<crate::inventory_present::GapView> {
         let left = self.cgroup_pass.left;
         let rows = [
@@ -575,6 +583,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 "program(s) replaced themselves with another one (exec) while a pass looked at \
                  them; the next pass looks at them anew, and their calls until then may be \
                  missing",
+            ),
+            (
+                self.cgroup_pass.headless.len(),
+                "program(s) go on with several threads after their main thread has ended, and are \
+                 not read then; calls they make may be missing or without a key",
             ),
             (
                 left.groups,

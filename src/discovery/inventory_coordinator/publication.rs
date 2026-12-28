@@ -690,6 +690,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.revise_engine_tail_after_scoped_owners();
             let outcome = collection.outcome(); // final cancellation/deadline poll
             self.cgroup_pass.count_left(collection.left());
+            self.cgroup_pass.note_headless(collection.headless());
             // A shared-work stop with genuine resumable progress records no
             // terminal verdict below: the per-pass view already names the
             // continuation, and the live terminal gap does. Only stalls

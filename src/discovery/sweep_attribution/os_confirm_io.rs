@@ -5,7 +5,7 @@
 //! The operating system implementation of the confirmation I/O.
 
 use super::*;
-use crate::discovery::retained_member::{member_owner, mint_deadline, non_leader_tids};
+use crate::discovery::retained_member::{lone_survivor, member_owner, mint_deadline};
 use scopekit_procfs::maps_read::{read_maps_or_refuse, read_settled_maps, settled_or_refused};
 
 /// Production confirmation: `PidPin` (pidfd plus start time), the exe
@@ -50,10 +50,7 @@ impl Default for OsConfirmIo<'_> {
 /// stays exited for a zombie.
 pub(super) fn lone_survivor_tid(pid: u32, budget: &mut CaptureWorkBudget) -> Option<u32> {
     budget.spend(1).ok()?;
-    match non_leader_tids(pid)?.as_slice() {
-        [tid] => Some(*tid),
-        _ => None,
-    }
+    lone_survivor(pid)
 }
 
 #[cfg(test)]

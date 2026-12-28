@@ -1,174 +1,4 @@
 
-    /// A run of the library with random calls; with `restarted`, a second start
-    /// follows, whose sessions stand beside those of the first run.
-    fn seed_run(edge: &mut EdgeSemantics, seed: u64, restarted: bool) {
-        edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 50));
-        seed_edge(edge, seed);
-        if restarted {
-            edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 9_000));
-            for session in 1..=3 {
-                edge.observe(&call("C_OpenSession", session, CkRv::OK.0, 9_100));
-                edge.observe(&init("C_SignInit", session, RSA_PSS, 9_200));
-            }
-        }
-    }
-
-    /// Budgeted retire cursors match synchronous observe exactly:
-    /// same end maps, counters, evidence and effect order, one leaf
-    /// per visit/terminal/drop/unbind, over random seeds and every
-    /// retiring call shape (All, Session, Slot, Selected, Pending).
-    #[test]
-    fn budgeted_retire_matches_synchronous_observe() {
-        use crate::semantics_objects::journal::LeafBudget;
-        for (seed, late) in (0..30u64).flat_map(|seed| [(seed, false), (seed, true)]) {
-            for mut retiring in retiring_calls() {
-                if late {
-                    // It began before the second start.
-                    retiring.duration_ns = retiring.ts_ns - 8_000;
-                }
-                let origin = EffectOrigin {
-                    function: retiring.function.clone(),
-                    session: retiring.session,
-                    ts_ns: retiring.ts_ns,
-                };
-                let mut sync_edge = EdgeSemantics::default();
-                seed_run(&mut sync_edge, seed, late);
-                let mut sync_effects = Vec::new();
-                sync_edge.observe_with_effects(&retiring, &origin, &mut sync_effects);
-                let mut budgeted_edge = EdgeSemantics::default();
-                seed_run(&mut budgeted_edge, seed, late);
-                let mut budgeted_effects = Vec::new();
-                match budgeted_edge.would_retire_scope(&retiring) {
-                    RetirePeek::NoOp | RetirePeek::Bounded => {
-                        budgeted_edge.observe_with_effects(
-                            &retiring,
-                            &origin,
-                            &mut budgeted_effects,
-                        );
-                    }
-                    RetirePeek::Pending => {
-                        let mut cursor = budgeted_edge.start_pending_admission(retiring.clone());
-                        let mut polls = 0;
-                        loop {
-                            let mut gate = LeafBudget::new(3);
-                            if budgeted_edge.poll_pending_admission_step(
-                                &mut cursor,
-                                &mut budgeted_effects,
-                                &mut gate,
-                            ) {
-                                break;
-                            }
-                            assert!(
-                                gate.spent() <= 3,
-                                "seed {seed}: poll spent {} above 3",
-                                gate.spent()
-                            );
-                            polls += 1;
-                            assert!(polls < 100_000, "seed {seed}: admission must complete");
-                        }
-                    }
-                    RetirePeek::All {
-                        count_reconciliations,
-                    } => {
-                        budgeted_edge.note_end_of_run(&retiring);
-                        let mut cursor = budgeted_edge.start_budgeted_invalidation(
-                            false,
-                            Some(&origin),
-                            count_reconciliations,
-                        );
-                        let mut polls = 0;
-                        loop {
-                            let mut gate = LeafBudget::new(2);
-                            if budgeted_edge.poll_invalidation_step(
-                                &mut cursor,
-                                &mut budgeted_effects,
-                                &mut gate,
-                            ) {
-                                break;
-                            }
-                            assert!(
-                                gate.spent() <= 2,
-                                "seed {seed}: poll spent {} above 2",
-                                gate.spent()
-                            );
-                            polls += 1;
-                            assert!(polls < 100_000, "seed {seed}: retire must complete");
-                        }
-                    }
-                    RetirePeek::Subset(scope) => {
-                        budgeted_edge.note_end_of_run(&retiring);
-                        let mut cursor = budgeted_edge.start_budgeted_retire(scope, &origin);
-                        let mut polls = 0;
-                        loop {
-                            let mut gate = LeafBudget::new(7);
-                            if budgeted_edge.poll_retire_step(
-                                &mut cursor,
-                                &mut budgeted_effects,
-                                &mut gate,
-                            ) {
-                                break;
-                            }
-                            assert!(
-                                gate.spent() <= 7,
-                                "seed {seed}: poll spent {} above 7",
-                                gate.spent()
-                            );
-                            polls += 1;
-                            assert!(polls < 100_000, "seed {seed}: retire must complete");
-                        }
-                    }
-                }
-                assert_eq!(
-                    budgeted_effects, sync_effects,
-                    "seed {seed} {}: effects match",
-                    retiring.function
-                );
-                assert_eq!(
-                    (
-                        budgeted_edge.active.len(),
-                        budgeted_edge.pending.len(),
-                        budgeted_edge.detached.len(),
-                        budgeted_edge.open.len()
-                    ),
-                    (
-                        sync_edge.active.len(),
-                        sync_edge.pending.len(),
-                        sync_edge.detached.len(),
-                        sync_edge.open.len()
-                    ),
-                    "seed {seed} {}: end maps match",
-                    retiring.function
-                );
-                assert_eq!(
-                    (
-                        budgeted_edge.completed,
-                        budgeted_edge.cancelled,
-                        budgeted_edge.failed,
-                        budgeted_edge.unknown
-                    ),
-                    (
-                        sync_edge.completed,
-                        sync_edge.cancelled,
-                        sync_edge.failed,
-                        sync_edge.unknown
-                    ),
-                    "seed {seed} {}: counters match",
-                    retiring.function
-                );
-                assert_eq!(
-                    budgeted_edge.run, sync_edge.run,
-                    "seed {seed} {}: the same run of the library",
-                    retiring.function
-                );
-                assert_eq!(
-                    budgeted_edge.evidence, sync_edge.evidence,
-                    "seed {seed} {}: evidence matches",
-                    retiring.function
-                );
-            }
-        }
-    }
-
     /// Budgeted pending admission matches synchronous queueing
     /// exactly at the 256/257 boundary and on duplicate/unroutable
     /// inputs: same maps, counters, evidence and effect order, one
@@ -276,6 +106,32 @@
                 );
                 assert_eq!(stalls, 0, "{shape}: no atomic end stalls");
             }
+            // The machine of session 1 ends with its thrown-out call; the two
+            // refused calls end nothing.
+            let ends: Vec<_> = cursor_effects
+                .iter()
+                .map(|effect| match effect {
+                    OperationEffect::Ended { id, outcome, origin, .. } => {
+                        (id.0, *outcome, origin.session, origin.ts_ns)
+                    }
+                    _ => panic!("{shape}: only ends"),
+                })
+                .collect();
+            let (expected_ends, left) = match shape {
+                "evict" => (
+                    vec![(1, OperationOutcome::Unknown, 1, 101)],
+                    (0, 256, 0, 0, 0, 0, 1, 0, 1),
+                ),
+                "duplicate" => (vec![], (1, 256, 0, 0, 0, 0, 0, 1, 0)),
+                _ => (vec![], (1, 256, 0, 0, 0, 0, 0, 1, 0)),
+            };
+            assert_eq!(ends, expected_ends, "{shape}: what ended");
+            assert_eq!(snapshot(&cursor_edge), left, "{shape}: what is left");
+            assert_eq!(
+                cursor_edge.evidence.async_duplicates,
+                u64::from(shape == "duplicate"),
+                "{shape}"
+            );
             assert_eq!(cursor_effects, sync_effects, "{shape}: terminals match");
             assert_eq!(
                 snapshot(&cursor_edge),

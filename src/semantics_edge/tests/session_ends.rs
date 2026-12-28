@@ -1,0 +1,287 @@
+    // What each call that ends sessions or operations leaves behind, with fixed
+    // expected values, and that the size of the steps changes nothing.
+
+    const CKF_ENCRYPT: u64 = 0x0000_0100;
+    const CKF_SIGN: u64 = 0x0000_0800;
+    const CKF_UNKNOWN: u64 = 1 << 40;
+
+    /// Two slots, eight sessions, live operations, waiting calls and async
+    /// ids. With `restarted` the library is started again at 9,000, and three
+    /// numbers get sessions of the second run.
+    fn busy_edge(seed: u64, restarted: bool) -> EdgeSemantics {
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 50));
+        let mut state = seed.wrapping_add(0x1234_5678_9abc_def1);
+        let mut next = || {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33
+        };
+        let update = crate::kinds::function_id("C_SignUpdate").unwrap();
+        for index in 0..80 {
+            let session = 1 + next() % 8;
+            let ts = 100 + index * 10;
+            let seen = match next() % 12 {
+                0..=2 => SemanticCall {
+                    slot_id: session % 2,
+                    ..call("C_OpenSession", session, CkRv::OK.0, ts)
+                },
+                3 | 4 => init("C_SignInit", session, RSA_PSS, ts),
+                5 | 6 => init("C_EncryptInit", session, AES_GCM, ts),
+                7 => call("C_CloseSession", session, CkRv::OK.0, ts),
+                8 => call("C_EncryptUpdate", session, CkRv::PENDING.0, ts),
+                9 | 10 => call("C_SignUpdate", session, CkRv::PENDING.0, ts),
+                _ => SemanticCall {
+                    target_function: update,
+                    async_value: index,
+                    ..call("C_AsyncGetID", session, CkRv::OK.0, ts)
+                },
+            };
+            edge.observe(&seen);
+        }
+        if restarted {
+            edge.observe(&call("C_Initialize", SESSION_NONE, CkRv::OK.0, 9_000));
+            for session in 1..=3 {
+                edge.observe(&call("C_OpenSession", session, CkRv::OK.0, 9_100));
+                edge.observe(&init("C_SignInit", session, RSA_PSS, 9_200));
+            }
+        }
+        edge
+    }
+
+    /// `maps`: open sessions, operations, waiting calls, async ids, those of
+    /// them without a session. `counts`: completed, cancelled, failed, unknown,
+    /// orphans, dropped. `evidence`: as [`EdgeEvidence::counters`].
+    const LEFT: &str = "
+finalize: maps [0, 0, 0, 0, 0] counts [0, 428, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 142 order f2a8649ea21ceaa9
+finalize, late: maps [90, 116, 19, 13, 13] counts [0, 359, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 73 order caca145d2d52c145
+finalize refused: maps [176, 142, 114, 17, 10] counts [0, 286, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+finalize refused, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+not initialized: maps [0, 0, 0, 0, 0] counts [0, 428, 0, 318, 317, 0] evidence [536, 0, 0, 0, 0, 0, 143, 0, 102] effects 142 order 23272e1dba963a81
+not initialized, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+close: maps [154, 121, 97, 17, 11] counts [0, 307, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 110] effects 21 order 88af9d50a140da66
+close, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+close unseen: maps [176, 142, 114, 17, 10] counts [0, 286, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 132] effects 0 order 0000000000000000
+close unseen, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 132] effects 0 order 0000000000000000
+close all slot 0: maps [86, 40, 31, 17, 13] counts [0, 349, 0, 357, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 102 order 112593bdba956dcc
+close all slot 0, late: maps [135, 116, 16, 17, 15] counts [0, 333, 0, 387, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 73 order a750d562d650f5cb
+close all slot 1: maps [90, 63, 49, 17, 14] counts [0, 326, 0, 357, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 79 order 642f37e8424e9ae4
+close all slot 1, late: maps [158, 137, 39, 17, 15] counts [0, 312, 0, 387, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 52 order c67df90df209d9ae
+login: maps [176, 92, 75, 17, 13] counts [0, 336, 0, 318, 317, 0] evidence [506, 0, 0, 0, 23, 0, 143, 0, 102] effects 50 order 137c019a0a693992
+login, late: maps [203, 79, 44, 17, 15] counts [0, 396, 0, 361, 317, 0] evidence [582, 0, 0, 0, 24, 0, 143, 0, 102] effects 110 order 8bb57797978a7c43
+login locked: maps [176, 116, 88, 17, 14] counts [0, 312, 0, 318, 317, 0] evidence [506, 0, 0, 0, 19, 0, 143, 0, 102] effects 26 order edfa7f6b4355457d
+login locked, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+login context: maps [176, 142, 114, 17, 10] counts [0, 286, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+login context, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+logout: maps [176, 116, 88, 17, 14] counts [0, 312, 0, 318, 317, 0] evidence [506, 0, 0, 0, 19, 0, 143, 0, 102] effects 26 order edfa7f6b4355457d
+logout, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel sign: maps [176, 134, 104, 16, 10] counts [0, 294, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 8 order ba611331a32d8f36
+cancel sign, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel sign and unknown: maps [176, 134, 104, 16, 10] counts [0, 294, 0, 318, 317, 0] evidence [506, 0, 30, 0, 0, 0, 143, 0, 102] effects 8 order ba611331a32d8f36
+cancel sign and unknown, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel two failed: maps [176, 121, 97, 16, 10] counts [0, 307, 0, 318, 317, 0] evidence [506, 30, 0, 0, 0, 0, 143, 0, 102] effects 21 order 88af9d50a140da66
+cancel two failed, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel one failed: maps [176, 142, 114, 17, 10] counts [0, 286, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel one failed, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel unknown refused: maps [176, 142, 114, 17, 10] counts [0, 286, 0, 318, 317, 0] evidence [506, 0, 30, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+cancel unknown refused, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+set state: maps [176, 123, 114, 17, 10] counts [0, 305, 0, 318, 317, 0] evidence [506, 0, 0, 30, 0, 0, 143, 0, 102] effects 19 order 9a699fee6172def1
+set state, late: maps [203, 170, 74, 17, 13] counts [0, 305, 0, 361, 317, 0] evidence [582, 0, 0, 30, 0, 0, 143, 0, 102] effects 19 order 9a699fee6172def1
+session closed: maps [155, 120, 98, 17, 10] counts [0, 308, 0, 318, 317, 0] evidence [531, 0, 0, 0, 0, 0, 143, 0, 102] effects 22 order 9bcfe733f40daf3a
+session closed, late: maps [182, 167, 58, 17, 13] counts [0, 308, 0, 361, 317, 0] evidence [607, 0, 0, 0, 0, 0, 143, 0, 102] effects 22 order 9bcfe733f40daf3a
+handle invalid: maps [157, 133, 103, 17, 10] counts [0, 295, 0, 318, 317, 0] evidence [528, 0, 0, 0, 0, 0, 143, 0, 102] effects 9 order 1d82bc8e20400bcd
+handle invalid, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+open used number: maps [181, 123, 98, 17, 11] counts [0, 286, 0, 337, 317, 0] evidence [535, 0, 0, 0, 0, 0, 143, 0, 102] effects 19 order 1e2475c60184635e
+open used number, late: maps [208, 170, 58, 17, 14] counts [0, 286, 0, 380, 317, 0] evidence [611, 0, 0, 0, 0, 0, 143, 0, 102] effects 19 order 1e2475c60184635e
+open new number: maps [206, 142, 114, 17, 10] counts [0, 286, 0, 318, 317, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+open new number, late: maps [233, 189, 74, 17, 13] counts [0, 286, 0, 361, 317, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+pending: maps [176, 142, 138, 17, 10] counts [0, 286, 0, 318, 323, 0] evidence [506, 0, 0, 0, 0, 0, 149, 0, 102] effects 0 order 0000000000000000
+pending, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+pending open: maps [176, 142, 114, 17, 10] counts [0, 286, 0, 318, 347, 0] evidence [506, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+pending open, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+operation gone: maps [176, 138, 114, 17, 10] counts [0, 286, 0, 322, 317, 0] evidence [510, 0, 0, 0, 0, 0, 143, 0, 102] effects 4 order 0279d27c0c1531eb
+operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0] evidence [582, 0, 0, 0, 0, 0, 143, 0, 102] effects 0 order 0000000000000000
+";
+
+    fn ending_calls() -> Vec<(&'static str, SemanticCall)> {
+        let at = |function, session, rv: CkRv| call(function, session, rv.0, 10_000);
+        let cancel = |flags, rv| SemanticCall {
+            flags,
+            ..at("C_SessionCancel", 2, rv)
+        };
+        vec![
+            ("finalize", at("C_Finalize", SESSION_NONE, CkRv::OK)),
+            ("finalize refused", at("C_Finalize", SESSION_NONE, CkRv::FUNCTION_FAILED)),
+            ("not initialized", at("C_Sign", 3, CkRv::CRYPTOKI_NOT_INITIALIZED)),
+            ("close", at("C_CloseSession", 2, CkRv::OK)),
+            ("close unseen", at("C_CloseSession", 77, CkRv::OK)),
+            ("close all slot 0", at("C_CloseAllSessions", SESSION_NONE, CkRv::OK)),
+            (
+                "close all slot 1",
+                SemanticCall {
+                    slot_id: 1,
+                    ..at("C_CloseAllSessions", SESSION_NONE, CkRv::OK)
+                },
+            ),
+            ("login", at("C_Login", 4, CkRv::OK)),
+            ("login locked", at("C_Login", 3, CkRv::PIN_LOCKED)),
+            (
+                "login context",
+                SemanticCall {
+                    user_type: 2,
+                    ..at("C_Login", 4, CkRv::OK)
+                },
+            ),
+            ("logout", at("C_Logout", 3, CkRv::OK)),
+            ("cancel sign", cancel(CKF_SIGN, CkRv::OK)),
+            ("cancel sign and unknown", cancel(CKF_SIGN | CKF_UNKNOWN, CkRv::OK)),
+            (
+                "cancel two failed",
+                cancel(CKF_SIGN | CKF_ENCRYPT, CkRv::OPERATION_CANCEL_FAILED),
+            ),
+            ("cancel one failed", cancel(CKF_SIGN, CkRv::OPERATION_CANCEL_FAILED)),
+            ("cancel unknown refused", cancel(CKF_UNKNOWN, CkRv::FUNCTION_FAILED)),
+            ("set state", at("C_SetOperationState", 5, CkRv::OK)),
+            ("session closed", at("C_Sign", 6, CkRv::SESSION_CLOSED)),
+            ("handle invalid", at("C_Sign", 3, CkRv::SESSION_HANDLE_INVALID)),
+            ("open used number", at("C_OpenSession", 7, CkRv::OK)),
+            ("open new number", at("C_OpenSession", 99, CkRv::OK)),
+            ("pending", at("C_SignUpdate", 3, CkRv::PENDING)),
+            ("pending open", at("C_OpenSession", SESSION_NONE, CkRv::PENDING)),
+            ("operation gone", at("C_Sign", 3, CkRv::OPERATION_NOT_INITIALIZED)),
+        ]
+    }
+
+    /// Everything one call can change, summed over the seeds.
+    #[derive(Default)]
+    struct Left {
+        maps: [usize; 5],
+        counts: [u64; 6],
+        evidence: [u64; 9],
+        effects: usize,
+        order: u64,
+    }
+
+    impl Left {
+        fn add(&mut self, edge: &EdgeSemantics, effects: &[OperationEffect]) {
+            let floating = edge.detached.values().filter(|id| id.owner.is_none()).count();
+            for (sum, value) in self.maps.iter_mut().zip([
+                edge.open.len(),
+                edge.active.len(),
+                edge.pending.len(),
+                edge.detached.len(),
+                floating,
+            ]) {
+                *sum += value;
+            }
+            for (sum, value) in self.counts.iter_mut().zip([
+                edge.completed,
+                edge.cancelled,
+                edge.failed,
+                edge.unknown,
+                edge.orphans,
+                edge.dropped,
+            ]) {
+                *sum += value;
+            }
+            for (sum, (.., value)) in self.evidence.iter_mut().zip(edge.evidence.counters()) {
+                *sum += value;
+            }
+            self.effects += effects.len();
+            for effect in effects {
+                let OperationEffect::Ended { id, outcome, origin, .. } = effect else {
+                    panic!("an end tells only ends");
+                };
+                // Which operation, how and by what, in this order.
+                for part in [id.0, *outcome as u64, origin.session, origin.ts_ns] {
+                    self.order = (self.order ^ part).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+
+        fn row(&self, name: &str) -> String {
+            format!(
+                "{name}: maps {:?} counts {:?} evidence {:?} effects {} order {:016x}",
+                self.maps, self.counts, self.evidence, self.effects, self.order
+            )
+        }
+    }
+
+    /// The call in steps of at most `units`, as the disposal takes it.
+    fn end_in_steps(
+        edge: &mut EdgeSemantics,
+        call: &SemanticCall,
+        origin: &EffectOrigin,
+        units: usize,
+        effects: &mut Vec<OperationEffect>,
+    ) {
+        use crate::semantics_objects::journal::LeafBudget;
+        let mut drive = |step: &mut dyn FnMut(&mut LeafBudget, &mut Vec<OperationEffect>) -> bool| {
+            for _ in 0..100_000 {
+                let mut gate = LeafBudget::new(units);
+                let done = step(&mut gate, effects);
+                assert!(gate.spent() <= units);
+                if done {
+                    return;
+                }
+            }
+            panic!("{} must end", call.function);
+        };
+        match edge.would_retire_scope(call) {
+            RetirePeek::NoOp | RetirePeek::Bounded => {
+                edge.observe_with_effects(call, origin, effects);
+            }
+            RetirePeek::Pending => {
+                let mut cursor = edge.start_pending_admission(call.clone());
+                drive(&mut |gate, sink| edge.poll_pending_admission_step(&mut cursor, sink, gate));
+            }
+            RetirePeek::All {
+                count_reconciliations,
+            } => {
+                edge.note_end_of_run(call);
+                let mut cursor =
+                    edge.start_budgeted_invalidation(false, Some(origin), count_reconciliations);
+                drive(&mut |gate, sink| edge.poll_invalidation_step(&mut cursor, sink, gate));
+            }
+            RetirePeek::Subset(scope) => {
+                edge.note_end_of_run(call);
+                let mut cursor = edge.start_budgeted_retire(scope, origin);
+                drive(&mut |gate, sink| edge.poll_retire_step(&mut cursor, sink, gate));
+            }
+        }
+    }
+
+    #[test]
+    fn ending_calls_leave_the_expected_state_in_steps_of_any_size() {
+        for units in [None, Some(2), Some(3), Some(7), Some(64)] {
+            let mut rows = Vec::new();
+            for (name, call) in ending_calls() {
+                for late in [false, true] {
+                    let mut call = call.clone();
+                    if late {
+                        // It began before the second start.
+                        call.duration_ns = call.ts_ns - 8_000;
+                    }
+                    let origin = EffectOrigin::from(&call);
+                    let mut left = Left::default();
+                    for seed in 0..30 {
+                        let mut edge = busy_edge(seed, late);
+                        let mut effects = Vec::new();
+                        match units {
+                            None => {
+                                edge.observe_with_effects(&call, &origin, &mut effects);
+                            }
+                            Some(units) => {
+                                end_in_steps(&mut edge, &call, &origin, units, &mut effects);
+                            }
+                        }
+                        left.add(&edge, &effects);
+                    }
+                    rows.push(left.row(&format!("{name}{}", if late { ", late" } else { "" })));
+                }
+            }
+            let rows = rows.join("\n");
+            assert!(rows == LEFT.trim(), "steps of {units:?} leave:\n{rows}");
+        }
+    }

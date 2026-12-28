@@ -220,6 +220,9 @@ reports can differ:
   each process from its first look at it. So one of them can name a program that
   the other had read. With `--capture scan`, `inventory` is not told when a
   program ends and names only those that still ran at the end.
+- A program that `profile` already follows and that starts another program in
+  its place (`exec`), which ends at once: `inventory` names it, `profile` does
+  not say that nobody read the new program.
 - Sessions and operations: after unusual courses, such as a call whose mechanism
   cannot be read or a session closed twice, the two can count sessions and
   operations differently.

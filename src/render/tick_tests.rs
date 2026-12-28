@@ -159,7 +159,11 @@ fn a_missing_loader_hook_is_said_in_the_coverage_line() {
     ev.verdict();
     for verbosity in [TextVerbosity::Concise, TextVerbosity::Verbose] {
         let text = scope_summary_with_verbosity("pid", &[], &ev, verbosity);
-        let said = format!("calls may be missing ({LOADER_HOOK_UNSET_REASON})");
+        // The verbose line has the capture's state between the two.
+        let said = match verbosity {
+            TextVerbosity::Concise => format!("calls may be missing ({LOADER_HOOK_UNSET_REASON})"),
+            _ => format!("({LOADER_HOOK_UNSET_REASON} (skipped)"),
+        };
         assert!(text.contains(&said), "{text}");
         assert!(!text.contains("could not be set: 1"), "{text}");
         assert!(!text.contains("discovery step"), "{text}");

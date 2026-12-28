@@ -267,41 +267,11 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    engine.service_learned_files();
-    assert_eq!(
-        engine.learned_staged_files_for_test(),
-        1,
-        "the staging lands"
-    );
-    engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(
-        engine.member_stops_held(),
-        "no stamps: the hold waits for its attach"
-    );
-    let staged_key = engine
-        .inputs.prearm_input
-        .as_ref()
-        .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
-        .expect("staging records its key");
+    let (staged_key, file, (dev, ino)) =
+        stage_and_stamp(&mut engine, &mut io, &mut session, &library1);
     assert_eq!(
         module1.key, staged_key,
         "the fixture scan names the staged key"
-    );
-    let file = std::fs::File::open(&library1).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    let attached: Vec<u32> = session
-        .attached_requests
-        .iter()
-        .flat_map(|targets| targets.iter().map(|(slot, _, _)| *slot))
-        .collect();
-    assert!(!attached.is_empty(), "the apply attached slots");
-    for slot in attached {
-        session.scripted_stamps.insert(slot, 5);
-        session.scripted_links.insert(slot);
-    }
-    assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
-        "stamps landed: the attach side holds"
     );
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
@@ -397,38 +367,8 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     engine.member_stops.member_budget = Some(std::time::Duration::from_secs(30));
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    engine.service_learned_files();
-    assert_eq!(
-        engine.learned_staged_files_for_test(),
-        1,
-        "the staging lands"
-    );
-    engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(
-        engine.member_stops_held(),
-        "no stamps: the hold waits for its attach"
-    );
-    let staged_key = engine
-        .inputs.prearm_input
-        .as_ref()
-        .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
-        .expect("staging records its key");
-    let file = std::fs::File::open(&library1).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    let attached: Vec<u32> = session
-        .attached_requests
-        .iter()
-        .flat_map(|targets| targets.iter().map(|(slot, _, _)| *slot))
-        .collect();
-    assert!(!attached.is_empty(), "the apply attached slots");
-    for slot in attached {
-        session.scripted_stamps.insert(slot, 5);
-        session.scripted_links.insert(slot);
-    }
-    assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
-        "stamps landed: the attach side holds"
-    );
+    let (staged_key, file, (dev, ino)) =
+        stage_and_stamp(&mut engine, &mut io, &mut session, &library1);
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
         !engine.retire.pending_rejected_keys.contains(&staged_key),
@@ -518,38 +458,8 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
     let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    engine.service_learned_files();
-    assert_eq!(
-        engine.learned_staged_files_for_test(),
-        1,
-        "the staging lands"
-    );
-    engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(
-        engine.member_stops_held(),
-        "no stamps: the hold waits for its attach"
-    );
-    let staged_key = engine
-        .inputs.prearm_input
-        .as_ref()
-        .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
-        .expect("staging records its key");
-    let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    let attached: Vec<u32> = session
-        .attached_requests
-        .iter()
-        .flat_map(|targets| targets.iter().map(|(slot, _, _)| *slot))
-        .collect();
-    assert!(!attached.is_empty(), "the apply attached slots");
-    for slot in attached {
-        session.scripted_stamps.insert(slot, 5);
-        session.scripted_links.insert(slot);
-    }
-    assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
-        "stamps landed: the attach side holds"
-    );
+    let (staged_key, file, (dev, ino)) =
+        stage_and_stamp(&mut engine, &mut io, &mut session, &library);
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     // First-build pollution: the failed first build queued the key;
     // the pre-first-build set is empty.
@@ -609,38 +519,8 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
     let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    engine.service_learned_files();
-    assert_eq!(
-        engine.learned_staged_files_for_test(),
-        1,
-        "the staging lands"
-    );
-    engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(
-        engine.member_stops_held(),
-        "no stamps: the hold waits for its attach"
-    );
-    let staged_key = engine
-        .inputs.prearm_input
-        .as_ref()
-        .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
-        .expect("staging records its key");
-    let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    let attached: Vec<u32> = session
-        .attached_requests
-        .iter()
-        .flat_map(|targets| targets.iter().map(|(slot, _, _)| *slot))
-        .collect();
-    assert!(!attached.is_empty(), "the apply attached slots");
-    for slot in attached {
-        session.scripted_stamps.insert(slot, 5);
-        session.scripted_links.insert(slot);
-    }
-    assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
-        "stamps landed: the attach side holds"
-    );
+    let (staged_key, file, (dev, ino)) =
+        stage_and_stamp(&mut engine, &mut io, &mut session, &library);
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
         !engine.retire.pending_rejected_keys.contains(&staged_key),
@@ -760,38 +640,8 @@ fn member_stop_pending_rejection_beats_live_slots() {
     let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    engine.service_learned_files();
-    assert_eq!(
-        engine.learned_staged_files_for_test(),
-        1,
-        "the staging lands"
-    );
-    engine.service_member_stops(&mut io, &mut session, Some(20));
-    assert!(
-        engine.member_stops_held(),
-        "no stamps: the hold waits for its attach"
-    );
-    let staged_key = engine
-        .inputs.prearm_input
-        .as_ref()
-        .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
-        .expect("staging records its key");
-    let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
-    let attached: Vec<u32> = session
-        .attached_requests
-        .iter()
-        .flat_map(|targets| targets.iter().map(|(slot, _, _)| *slot))
-        .collect();
-    assert!(!attached.is_empty(), "the apply attached slots");
-    for slot in attached {
-        session.scripted_stamps.insert(slot, 5);
-        session.scripted_links.insert(slot);
-    }
-    assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
-        "stamps landed: the attach side holds"
-    );
+    let (staged_key, _, _) =
+        stage_and_stamp(&mut engine, &mut io, &mut session, &library);
     engine.retire.pending_rejected_keys.insert(staged_key);
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
     assert!(!engine.member_stops_held(), "the hold ends");

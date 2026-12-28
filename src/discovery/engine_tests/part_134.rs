@@ -126,6 +126,50 @@ fn hold_mapper(engine: &mut Engine, io: &mut ScriptedMemberStops, session: &mut 
     assert!(engine.member_stops_held(), "intake holds the mapper");
 }
 
+/// Stages the held library, then lets its probes report a first hit: the state
+/// in which the attach side holds and nothing is committed yet. Returns the
+/// staged key and the library as a file, with its identity.
+fn stage_and_stamp(
+    engine: &mut Engine,
+    io: &mut ScriptedMemberStops,
+    session: &mut ScriptedSession,
+    library: &std::path::Path,
+) -> (scopekit_procfs::maps::ObjectKey, std::fs::File, (u64, u64)) {
+    engine.service_learned_files();
+    assert_eq!(
+        engine.learned_staged_files_for_test(),
+        1,
+        "the staging lands"
+    );
+    engine.service_member_stops(io, session, Some(20));
+    assert!(
+        engine.member_stops_held(),
+        "no stamps: the hold waits for its attach"
+    );
+    let staged_key = engine
+        .inputs.prearm_input
+        .as_ref()
+        .and_then(|prearm| prearm.inputs.first().map(|input| input.key))
+        .expect("staging records its key");
+    let file = std::fs::File::open(library).unwrap();
+    let identity = crate::fanotify::file_identity(&file).unwrap();
+    let attached: Vec<u32> = session
+        .attached_requests
+        .iter()
+        .flat_map(|targets| targets.iter().map(|(slot, _, _)| *slot))
+        .collect();
+    assert!(!attached.is_empty(), "the apply attached slots");
+    for slot in attached {
+        session.scripted_stamps.insert(slot, 5);
+        session.scripted_links.insert(slot);
+    }
+    assert!(
+        engine.provider_attached_for_test(identity, session),
+        "stamps landed: the attach side holds"
+    );
+    (staged_key, file, identity)
+}
+
 #[test]
 fn member_stop_clears_non_provider_files_and_resumes_at_once() {
     let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));

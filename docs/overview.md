@@ -14,12 +14,13 @@ available function-table or export evidence, including stripped providers
 when their tables can be acquired; probes attach by file offset. Saved inventory
 snapshots support offline comparison; detailed profiles support investigation.
 
-> **Status: v0.8.2**, a fix release over v0.8.1. It repairs
-> missing and wrong counts, missing program names, stalls and misleading
-> gap notes. Calls that a provider makes to itself are no
-> longer counted as calls of the application.
-> v0.8.1 added `--module-only` to observe only the provider files you
-> list.
+> **Status: v0.8.3**, a fix release over v0.8.2. It repairs
+> missing calls and keys, mainly in containers, in cgroups and for
+> short-lived programs. Reports now have one form, the current one, and
+> `run --pause never` stops no process.
+> v0.8.2 stopped counting calls that a provider makes to itself as calls
+> of the application; v0.8.1 added `--module-only` to observe only the
+> provider files you list.
 > v0.7.3 starts per-key tracking on `--system` without `--module`,
 > inside the documented Docker command. Read the
 > [known limitations](../CHANGELOG.md#known-limitations) and

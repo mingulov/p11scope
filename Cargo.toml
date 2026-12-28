@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 [package]
 name = "p11scope"
-version = "0.8.2"
+version = "0.8.3"
 authors = ["Denis Mingulov <denis@mingulov.com>"]
 edition = "2024"
 rust-version = "1.101"
@@ -74,7 +74,7 @@ scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs", f
 scopekit-resultfile = { version = "0.0.0", path = "crates/shared/scopekit-resultfile", features = ["test-hook"] }
 jsonschema = { version = "0.60", default-features = false }
 object = { version = "0.39", default-features = false, features = ["read", "std"] }
-p11scope-discover = { version = "0.8.2", path = "crates/discover" }
+p11scope-discover = { version = "0.8.3", path = "crates/discover" }
 # Test-only parse facts for the v0.7.3 caller inventory (records lane):
 # real Rust parses replace the textual scans. No product dependency.
 # proc-macro2 names syn's spans (`span-locations` for line data).

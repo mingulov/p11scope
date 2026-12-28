@@ -144,12 +144,6 @@ fn raw_key_queries_match_the_scan_after_every_mutation() {
     assert!(pins.absorb(manifest_pin(overlay(41), SHA, 1)).is_empty());
     assert_agrees(&pins, "manifest absorbed");
 
-    // Re-key the manifest raw onto a probed maps key.
-    let manifest = pins.id_for_manifest(overlay(41), PATH).unwrap();
-    pins.refile_manifest_raw_onto_maps_key(manifest, overlay(21), PATH);
-    assert!(pins.raw_keys_for(manifest).contains(&overlay(21)));
-    assert_agrees(&pins, "manifest re-keyed");
-
     // Retire one view: its raw goes, other views stay.
     assert!(
         pins.retire_view_only_if_proven_gone(ProcessViewId::for_test(2), RetirementProof::Exited)

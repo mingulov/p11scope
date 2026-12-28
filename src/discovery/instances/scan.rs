@@ -47,14 +47,6 @@ impl fmt::Debug for EpochReading {
     }
 }
 
-/// What one scan needs: epochs (record through a pidfd, global and fault
-/// cells) and the watched file's ranges from `/proc/PID/maps`.
-#[cfg(test)]
-pub(crate) trait ScanReader {
-    fn epochs(&mut self) -> Result<EpochReading, String>;
-    fn ranges(&mut self) -> Result<Vec<MapRange>, String>;
-}
-
 /// A maps read bracketed by two equal epoch readings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StableObservation {
@@ -66,51 +58,4 @@ pub(crate) struct StableObservation {
     /// fence, so a scan cached across the reset observes as `StaleEra`
     /// even when its fault reading already matches the new era.
     pub(crate) fence: u64,
-}
-
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ScanRefusal {
-    /// Every attempt saw an epoch move during the maps read.
-    Unstable,
-    /// The process has no image cookie (no identified call yet).
-    NoCookie,
-    Read(String),
-}
-
-/// The scan-validation protocol: epochs, maps, epochs again; accept only
-/// equal brackets, retrying at most `tries` times.
-///
-/// `fence` is the router's current publication fence, read BEFORE the scan
-/// starts, and is stamped onto the observation unchanged. The capture loop
-/// audits only in its pump, so no reset can interleave a scan; a scan whose
-/// observation is cached past a later fault-era advance then observes as
-/// `StaleEra` (see [`InstanceRouter::observe`]). Stamping at observe time
-/// instead would revalidate stale scans and defeat the fence.
-#[cfg(test)]
-pub(crate) fn stable_scan(
-    reader: &mut impl ScanReader,
-    file_slot: u32,
-    tries: u32,
-    fence: u64,
-) -> Result<StableObservation, ScanRefusal> {
-    for _ in 0..tries {
-        let before = reader.epochs().map_err(ScanRefusal::Read)?;
-        if before.cookie == 0 {
-            return Err(ScanRefusal::NoCookie);
-        }
-        let mut ranges = reader.ranges().map_err(ScanRefusal::Read)?;
-        let after = reader.epochs().map_err(ScanRefusal::Read)?;
-        if before == after {
-            ranges.sort();
-            ranges.dedup();
-            return Ok(StableObservation {
-                file_slot,
-                reading: before,
-                ranges,
-                fence,
-            });
-        }
-    }
-    Err(ScanRefusal::Unstable)
 }

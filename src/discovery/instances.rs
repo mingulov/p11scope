@@ -11,8 +11,8 @@
 //!
 //! This module is the pure userspace half:
 //!
-//! - [`stable_scan`] brackets one `/proc/PID/maps` read with two epoch reads
-//!   and accepts it only when they agree (a *stable observation*).
+//! - [`StableObservation`] is one `/proc/PID/maps` read between two equal
+//!   epoch readings.
 //! - [`InstanceRouter`] mints capture-local [`InstanceId`]s per load partition
 //!   of a stable observation and joins a call to exactly one of them only when
 //!   both stamps equal that observation's epochs, the fault era is current,

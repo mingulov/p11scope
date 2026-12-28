@@ -593,10 +593,8 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
         assert!(churn_c["lifecycle_reason"].is_string());
     } else {
         // Died before admission: never a caller row, counted in the row
-        // about unread programs. The row shows its first ten pids only,
-        // so this is attribution by elimination (dead, not admitted, and
-        // the row is there), confounded by any other short-lived program
-        // on the host. (Scan-only capture
+        // about unread programs, which names it or, on a busy host, has
+        // more numbers than it shows. (Scan-only capture
         // has no exec hooks, so an unadmitted death there fails loudly
         // here instead of passing silently.)
         assert!(
@@ -606,9 +604,11 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
         let gaps = doc["gaps"].as_array().unwrap();
         let counted = gaps.iter().any(|gap| {
             gap["subject"] == UNREAD_PROGRAMS
-                && gap["reason"]
-                    .as_str()
-                    .is_some_and(|reason| reason.contains("ended before p11scope could read"))
+                && gap["reason"].as_str().is_some_and(|reason| {
+                    let ended = reason.split(" still ran unread").next().unwrap_or("");
+                    ended.contains("ended before p11scope could read")
+                        && (gap_reason_names_pid(ended, churn_c_pid) || ended.contains(" more)"))
+                })
         });
         assert!(
             counted,

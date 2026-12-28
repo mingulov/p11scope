@@ -215,6 +215,11 @@ change, or when more than 32 programs ran in the group.
 The two commands follow programs and libraries in different ways, so their
 reports can differ:
 
+- Programs that nobody could read: both count them by one rule, also forked
+  children, but `inventory` reads the programs in passes and `profile` follows
+  each process from its first look at it. So one of them can name a program that
+  the other had read. With `--capture scan`, `inventory` is not told when a
+  program ends and names only those that still ran at the end.
 - Sessions and operations: after unusual courses, such as a call whose mechanism
   cannot be read or a session closed twice, the two can count sessions and
   operations differently.

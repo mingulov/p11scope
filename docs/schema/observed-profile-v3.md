@@ -1017,8 +1017,9 @@ read, calls may be missing`. The object has five fields:
 - `ended_unread`: programs, forked children included, that ended before
   p11scope could read them. Kernel threads do not count.
 - `alive_at_end`: programs that still ran unread when the capture ended.
-- `not_tracked`: ends for which there was no room or no time. They may repeat
-  a program that is counted already.
+- `not_tracked`: programs that could not be followed, because there was no room
+  for them or the time of their end is not known. An upper limit: one of them
+  can be counted already, or be read later.
 - `ended_unread_pids`, `alive_at_end_pids`: the process numbers of the first
   two, in order, at most 1,024 of each.
 

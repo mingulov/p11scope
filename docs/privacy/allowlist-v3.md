@@ -882,7 +882,7 @@ name, path, command line or environment.
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
-| `evidence.unseen_programs` `{ended_unread, ended_unread_pids, alive_at_end, alive_at_end_pids, not_tracked}`; in `inventory` the gap row `programs not read, calls may be missing` | Process numbers from the exec and exit events that the capture already gets and from the lists of `/proc` or of the cgroup that it already makes, with one more such list at the end. No argument or memory read. | Counts; at most 1,024 numbers of each kind in the JSON of `profile`, `trace` and `run`, at most ten of each in every text and in the gap row. Nothing with exact PID scope, which counts nobody else. | An end without room or without a time counts in `not_tracked`. The coverage is then partial. |
+| `evidence.unseen_programs` `{ended_unread, ended_unread_pids, alive_at_end, alive_at_end_pids, not_tracked}`; in `inventory` the gap row `programs not read, calls may be missing` | Process numbers from the exec and exit events that the capture already gets and from the lists of `/proc` or of the cgroup that it already makes, with one more such list at the end. No argument or memory read. | Counts; at most 1,024 numbers of each kind in the JSON of `profile`, `trace` and `run`, at most ten of each in every text and in the gap row. Nothing with exact PID scope, which counts nobody else. | A program without room, or an end without a time, counts in `not_tracked`. The coverage is then partial. |
 
 ## Unidentified caller executables (owner ruling 2026-11-07)
 

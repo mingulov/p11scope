@@ -855,20 +855,16 @@ fn trusted_scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// True when a pending-coverage gap reason names `pid` in its bounded
-/// `(pids N, M, ...)` list. Exact token match, never substring: pid 12
-/// must not match 123, and a truncated `and N more` tail names nobody.
 const UNREAD_PROGRAMS: &str = "programs not read, calls may be missing";
 
+/// True when a gap reason names `pid` in one of its bounded
+/// `(pids N, M, ...)` lists. Exact token match, never substring: pid 12
+/// must not match 123, and a truncated `and N more` tail names nobody.
 fn gap_reason_names_pid(reason: &str, pid: u32) -> bool {
     let want = pid.to_string();
-    let Some(list) = reason.split("(pids ").nth(1) else {
-        return false;
-    };
-    let list = list.split(')').next().unwrap_or("");
-    list.split(", ").any(|token| {
-        let token = token.strip_prefix("and ").unwrap_or(token);
-        !token.contains(' ') && token == want
+    reason.split("(pids ").skip(1).any(|list| {
+        let list = list.split(')').next().unwrap_or("");
+        list.split(", ").any(|token| token == want)
     })
 }
 

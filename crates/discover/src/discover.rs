@@ -7,7 +7,7 @@
 use libloading::Library;
 use p11scope_manifest::identity::{self, ObjectIdentity};
 use p11scope_manifest::manifest::*;
-use p11scope_manifest::validate::selection_table_names;
+use p11scope_manifest::validate::{inventory_tables, selection_table_names};
 use pkcs11_module::{RawInterface, Surface, TableSet, function_list, interface_list, tables_for};
 use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 use scopekit_identity::file::probe::{

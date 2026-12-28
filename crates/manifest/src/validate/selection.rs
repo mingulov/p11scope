@@ -7,30 +7,7 @@ use super::*;
 /// The functions a selected table of `version` has, in table order; an
 /// unrecognized version keeps the common 2.40 ABI.
 pub fn selection_table_names(version: Version) -> Vec<&'static str> {
-    let cryptoki_version = cryptoki_sys::CK_VERSION {
-        major: version.major,
-        minor: version.minor,
-    };
-    let spans = match tables_for(Surface::StandardInterface {
-        version: cryptoki_version,
-    }) {
-        TableSet::Walk(spans) | TableSet::WalkKnownPrefix(spans) => spans,
-        TableSet::Refuse => {
-            let TableSet::Walk(spans) = tables_for(Surface::LegacyFunctionList {
-                version: cryptoki_sys::CK_VERSION {
-                    major: 2,
-                    minor: 40,
-                },
-            }) else {
-                unreachable!("fixed common ABI catalogue");
-            };
-            spans
-        }
-    };
-    spans
-        .iter()
-        .flat_map(|span| span.fields().iter().map(|field| field.name))
-        .collect()
+    table_names(Some(version))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

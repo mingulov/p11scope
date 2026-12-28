@@ -4,26 +4,6 @@
 
 use super::*;
 
-pub(super) fn inventory_tables(source: Surface) -> TableSet {
-    // The typed getter supplies all 68 bounded legacy positions independently
-    // of its label. An unrecognized interface label retains this common ABI.
-    let TableSet::Walk(spans) = tables_for(Surface::LegacyFunctionList {
-        version: cryptoki_sys::CK_VERSION {
-            major: 2,
-            minor: 40,
-        },
-    }) else {
-        unreachable!("the legacy ABI has a bounded field catalogue");
-    };
-    match (source, tables_for(source)) {
-        (Surface::LegacyFunctionList { .. }, TableSet::Walk(_)) => TableSet::Walk(spans),
-        (Surface::LegacyFunctionList { .. }, _) | (_, TableSet::Refuse) => {
-            TableSet::WalkKnownPrefix(spans)
-        }
-        (_, selected) => selected,
-    }
-}
-
 pub(super) fn inventory_snapshot(
     memory: &ProcessMemory,
     base: usize,

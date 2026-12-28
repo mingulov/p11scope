@@ -67,20 +67,12 @@ fn validate_identity(label: &str, identity: &ObjectIdentity, problems: &mut Vec<
     }
 }
 
-fn surface_spans(surface: &SurfaceRecord) -> &'static [pkcs11_module::TableSpan] {
-    if matches!(surface.source, SurfaceSource::Interface { .. })
-        && let Some(version) = surface.version
-    {
-        match tables_for(Surface::StandardInterface {
-            version: cryptoki_sys::CK_VERSION {
-                major: version.major,
-                minor: version.minor,
-            },
-        }) {
-            TableSet::Walk(spans) | TableSet::WalkKnownPrefix(spans) => return spans,
-            TableSet::Refuse => {}
-        }
-    }
+/// Which function fields a table of `source` is read and checked with, the
+/// same for the helper that writes a manifest and the reader of one. The
+/// typed getter supplies all 68 bounded legacy positions independently of its
+/// label, so a table of an unknown version keeps that common ABI as a known
+/// prefix. Never `Refuse`.
+pub fn inventory_tables(source: Surface) -> TableSet {
     // This selects the fixed common catalogue, never replacement metadata.
     let TableSet::Walk(spans) = tables_for(Surface::LegacyFunctionList {
         version: cryptoki_sys::CK_VERSION {
@@ -90,25 +82,55 @@ fn surface_spans(surface: &SurfaceRecord) -> &'static [pkcs11_module::TableSpan]
     }) else {
         unreachable!("the legacy ABI has a bounded field catalogue");
     };
-    spans
+    match (source, tables_for(source)) {
+        (Surface::LegacyFunctionList { .. }, TableSet::Walk(_)) => TableSet::Walk(spans),
+        (Surface::LegacyFunctionList { .. }, _) | (_, TableSet::Refuse) => {
+            TableSet::WalkKnownPrefix(spans)
+        }
+        (_, selected) => selected,
+    }
 }
 
-fn expected_surface(surface: &SurfaceRecord) -> Vec<&'static str> {
-    surface_spans(surface)
+/// The names of the fields of [`inventory_tables`]. A surface without an
+/// interface version has the legacy layout.
+fn table_names(interface: Option<Version>) -> Vec<&'static str> {
+    let source = match interface {
+        Some(version) => Surface::StandardInterface {
+            version: cryptoki_sys::CK_VERSION {
+                major: version.major,
+                minor: version.minor,
+            },
+        },
+        None => Surface::LegacyFunctionList {
+            version: cryptoki_sys::CK_VERSION {
+                major: 2,
+                minor: 40,
+            },
+        },
+    };
+    let (TableSet::Walk(spans) | TableSet::WalkKnownPrefix(spans)) = inventory_tables(source)
+    else {
+        unreachable!("an inventory table is never refused");
+    };
+    spans
         .iter()
         .flat_map(|span| span.fields().iter().map(|field| field.name))
         .collect()
+}
+
+fn expected_surface(surface: &SurfaceRecord) -> Vec<&'static str> {
+    table_names(
+        surface
+            .version
+            .filter(|_| matches!(surface.source, SurfaceSource::Interface { .. })),
+    )
 }
 
 /// Function-word completeness for a structurally validated surface. An
 /// unreadable metadata header is independent of the observed ordinal extent.
 pub fn surface_function_inventory_complete(surface: &SurfaceRecord) -> bool {
     matches!(surface.acquisition, Acquisition::Ok)
-        && surface.functions.len()
-            == surface_spans(surface)
-                .iter()
-                .map(|span| span.fields().len())
-                .sum::<usize>()
+        && surface.functions.len() == expected_surface(surface).len()
         && match surface.walk {
             WalkOutcome::Full | WalkOutcome::KnownPrefix => true,
             WalkOutcome::Unreadable { .. } => surface.version.is_none(),
@@ -119,11 +141,7 @@ pub fn surface_function_inventory_complete(surface: &SurfaceRecord) -> bool {
 /// Normalize obsolete `Full` claims without dropping their observed prefix.
 pub fn effective_surface_walk(surface: &SurfaceRecord) -> String {
     let normalized_prefix = matches!(surface.walk, WalkOutcome::Full)
-        && surface.functions.len()
-            < surface_spans(surface)
-                .iter()
-                .map(|span| span.fields().len())
-                .sum::<usize>();
+        && surface.functions.len() < expected_surface(surface).len();
     let mut label = match &surface.walk {
         WalkOutcome::Full if normalized_prefix => "known_prefix".into(),
         WalkOutcome::Unreadable { detail } => format!("unreadable: {detail}"),

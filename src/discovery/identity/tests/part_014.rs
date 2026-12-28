@@ -709,9 +709,10 @@
         );
     }
 
-    /// Bytes that agree do not make one file of two under one key.
+    /// Bytes that agree do not make one file of two under one key: the held one
+    /// stays, and the other one is named.
     #[test]
-    fn two_overlay_files_under_one_key_are_ambiguous() {
+    fn a_second_overlay_file_under_one_key_is_refused() {
         let key = overlay(102);
         let dir = tempfile::tempdir().unwrap();
         let mut first = pins(&[(key, SHA, 1)]);
@@ -722,8 +723,9 @@
 
         let skipped = first.absorb(second);
 
-        assert_eq!(first.pinned().count(), 0);
-        assert_eq!(ambiguity_count(&skipped), 1, "{skipped:?}");
+        assert_eq!(first.pinned().count(), 1);
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert_eq!(skipped[0].reason, FileRefusal::NotProven.text());
     }
 
     /// A manifest speaks for the file it names, by any of its names, and for no
@@ -753,7 +755,7 @@
     }
 
     #[test]
-    fn same_raw_key_overlay_exception_never_crosses_sources_in_either_absorb_order() {
+    fn a_manifest_never_speaks_for_another_file_under_the_same_key() {
         let key = overlay(102);
         // Two sources observing one key through different tables are two files;
         // one file would merge instead of exercising the cross-source reject.
@@ -778,51 +780,14 @@
                 (scan, manifest)
             };
 
+            let held = first.pinned().next().unwrap().id;
+            let sources = first.sources(held);
             let skipped = first.absorb(second);
 
-            assert_eq!(
-                first.pinned().count(),
-                0,
-                "cross-source overlay fallback must reject the same raw key ({manifest_first})"
-            );
-            assert_eq!(ambiguity_count(&skipped), 1, "{skipped:?}");
+            assert_eq!(first.pinned().count(), 1, "{manifest_first}");
+            assert_eq!(first.sources(held), sources, "{manifest_first}");
+            assert_eq!(skipped.len(), 1, "{skipped:?}");
+            assert_eq!(skipped[0].reason, FileRefusal::NotProven.text());
         }
     }
 
-    #[test]
-    fn overlay_merge_rejects_a_scan_peer_when_the_candidate_has_a_manifest_alias() {
-        let key = overlay(102);
-        // The peer from another mount table is another file; the same file
-        // would merge instead of exercising the mixed-group reject.
-        let dir = tempfile::tempdir().unwrap();
-        let candidate = backing_file(&dir, "candidate.so");
-        let mut pinned = pins(&[(key, SHA, 1)]);
-        reback(&mut pinned, &candidate);
-        // The scan and manifest halves are one file, so they share one
-        // backing file (and pin-time device), as in production.
-        let mut manifest = manifest_pins(key, SHA, 1);
-        reback(&mut manifest, &candidate);
-        assert!(pinned.absorb(manifest).is_empty());
-        own_all_raws(&mut pinned);
-        let id = pinned
-            .id_for_scanned(&module(key), key, PATH)
-            .expect("exact scan alias");
-        assert_eq!(pinned.sources(id), ["scan", "manifest"]);
-
-        let mut peer = pins(&[(key, SHA, 1)]);
-        reback(&mut peer, &backing_file(&dir, "peer.so"));
-        peer.by_id
-            .values_mut()
-            .next()
-            .expect("scan peer")
-            .mapping
-            .mount_id += 1;
-        let skipped = pinned.absorb(peer);
-
-        assert_eq!(
-            pinned.pinned().count(),
-            0,
-            "a mixed candidate group must not receive another scan peer through overlay equality"
-        );
-        assert_eq!(ambiguity_count(&skipped), 1, "{skipped:?}");
-    }

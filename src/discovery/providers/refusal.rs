@@ -1,0 +1,48 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
+//! Why a file gets no hooks. The text comes only from here.
+
+/// What is held stays in every case but [`Self::Forged`], where nobody can say
+/// any more which file a program has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileRefusal {
+    /// The kernel could not say whether it is a file that is held.
+    NotProven,
+    /// Two different files with the same bytes claim one number, and none of
+    /// them is a copy that a container made.
+    Forged,
+    /// It is written right now.
+    StillChanging,
+    /// A copy beside the file before it: that one has to be read again first.
+    CopyWaits,
+    /// Another file has the number, and nothing says how they belong together.
+    OtherFile,
+    /// The library and its copy are held already.
+    ThirdFile,
+}
+
+impl FileRefusal {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::NotProven => {
+                "the kernel could not say whether this is the file that is watched under the same \
+                 number already; that one stays, and calls through this one are not counted if \
+                 they are two"
+            }
+            Self::Forged => {
+                "two different files with the same bytes have one number; which one a program uses \
+                 is not known"
+            }
+            Self::StillChanging => "a library file is changing; it is hooked again once it is read",
+            Self::CopyWaits => crate::render::SECOND_COPY_REASON,
+            Self::OtherFile => {
+                "another file is watched under the same number already; that one stays, and calls \
+                 through this one are not counted"
+            }
+            Self::ThirdFile => {
+                "a library and its changed copy are watched under the same number already; calls \
+                 through a third file are not counted"
+            }
+        }
+    }
+}

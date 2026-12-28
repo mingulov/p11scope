@@ -131,15 +131,11 @@ fn e07_same_files_with_changed_pins_replaces_stale_identity() {
     );
 }
 
-/// Physical identity across a same-key rescan: a rename keeps the file
-/// bytes (same device+inode) but bumps `st_ctime`, so pins fail
-/// revalidation and the rescan replaces through the ordinary identity
-/// path. The same digest under a changed pin is indistinguishable from
-/// the btrfs/forgery shape, so the key fails closed like a rewrite:
-/// no stale module is retained, no target stays active.
+/// A rename changes the times of the file and not the file: the rescan keeps the
+/// module and its hooks, and takes the new times.
 #[test]
-fn e07_same_key_renamed_path_replaces_stale_module() {
-    const TEST: &str = "discovery::engine::tests::e07_same_key_renamed_path_replaces_stale_module";
+fn e07_a_renamed_file_keeps_its_module_and_hooks() {
+    const TEST: &str = "discovery::engine::tests::e07_a_renamed_file_keeps_its_module_and_hooks";
     if !crate::test_support::isolation::enter(TEST, "e07-renamed-path") {
         return;
     }
@@ -168,28 +164,12 @@ fn e07_same_key_renamed_path_replaces_stale_module() {
     );
 
     loader.rescan(&mut engine);
-    let view_modules: Vec<_> = engine
-        .publish.modules
-        .iter()
-        .filter(|module| module.scanned.view == view_id)
-        .collect();
-    assert!(
-        view_modules.is_empty(),
-        "the renamed scan retains no stale module"
-    );
-    let after = e07_active_targets(&engine);
-    assert!(
-        after.is_disjoint(&before),
-        "no stale target stays active: before={before:?} after={after:?}"
-    );
-    assert!(
-        engine.publish.pinned.rejects(key),
-        "the same-digest divergence fails closed through the collision path"
-    );
-    assert!(
-        engine.publish.pinned.check_unchanged().unwrap(),
-        "replaced pins validate; stale identity must retire, not be retained"
-    );
+    let modules = engine.publish.modules.iter();
+    let kept = modules.filter(|module| module.scanned.view == view_id);
+    assert_eq!(kept.map(|module| module.scanned.key).collect::<Vec<_>>(), [key]);
+    assert_eq!(e07_active_targets(&engine), before);
+    assert!(!engine.publish.pinned.rejects(key));
+    assert!(engine.publish.pinned.check_unchanged().unwrap());
 }
 
 /// A complete same-file rescan replaces the tables it disproves: every

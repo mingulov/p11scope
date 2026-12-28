@@ -495,9 +495,7 @@
         let skipped = merged.absorb(pins_b);
         assert_eq!(skipped.len(), 1, "{skipped:?}");
         assert!(
-            skipped[0]
-                .reason
-                .contains("divergent observation was not pinned"),
+            skipped[0].reason == FileRefusal::OtherFile.text(),
             "{skipped:?}"
         );
         assert_eq!(merged.pinned().count(), 1);

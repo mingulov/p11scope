@@ -50,6 +50,7 @@ impl Engine {
         self.retire
             .note_superseded(pinned.newly_superseded_keys(self.publish.pinned()));
         self.note_rewritten_files(&pinned, &raw_modules);
+        self.note_waiting_copies(&mut pinned, &raw_modules);
         let (_, overlay_skips) = fold_same_kernel_files(&mut pinned);
         skipped.extend(overlay_skips);
         self.note_object_skips(skipped);

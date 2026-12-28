@@ -300,7 +300,7 @@
         assert!(
             skipped[0]
                 .reason
-                .contains("already names a witness-proven copy-up pair"),
+                .contains(FileRefusal::ThirdFile.text()),
             "the newcomer keeps its own reason: {}",
             skipped[0].reason
         );
@@ -375,7 +375,7 @@
         assert!(
             skipped[0]
                 .reason
-                .contains("already names a witness-proven pre-copy-up file"),
+                .contains(FileRefusal::OtherFile.text()),
             "the newcomer keeps its own reason: {}",
             skipped[0].reason
         );
@@ -443,7 +443,9 @@
             );
             assert_eq!(skipped.len(), 1, "order {order:?}: {skipped:?}");
             assert!(
-                skipped[0].reason.contains("was not pinned"),
+                [FileRefusal::OtherFile, FileRefusal::ThirdFile]
+                    .iter()
+                    .any(|refusal| skipped[0].reason == refusal.text()),
                 "order {order:?}: the extra plain is refused, not silent: {}",
                 skipped[0].reason
             );
@@ -466,10 +468,12 @@
         // The same digest on both sides: chmod/touch semantics.
         let mut plain = image_pins(&[(key, "dddddddd", 1)]);
         reback(&mut plain, &upper);
+        test_fixture::pin_as_opened(&mut plain);
         let mut acc = PinnedObjects::empty();
         assert!(acc.absorb(plain).is_empty());
         let mut pre = image_pins(&[(key, "dddddddd", 2)]);
         reback(&mut pre, &lower);
+        test_fixture::pin_as_opened(&mut pre);
         mark_pre_copy_up(&mut pre);
         assert!(acc.absorb(pre).is_empty());
         let kept: Vec<_> = acc.pinned().collect();
@@ -633,8 +637,9 @@
         assert_eq!(acc.pinned().next().unwrap().sha256, "bbbbbbbb");
     }
 
-    /// It does not matter which state of the file comes in first. Two readings
-    /// of one state that differ prove no rewrite.
+    /// It does not matter which state of the file comes in first. Of two readings
+    /// of one state that differ, one met the file half written: it is read again
+    /// as well.
     #[test]
     fn a_rewrite_is_proved_in_both_orders() {
         let key = ObjectKey {
@@ -652,11 +657,11 @@
             }
             pins
         };
-        for (first, second, rewritten) in [(false, true, true), (true, false, true), (true, true, false)] {
+        for (first, second) in [(false, true), (true, false), (true, true)] {
             let mut pins = state("aaaaaaaa", first);
             pins.absorb(state("bbbbbbbb", second));
             assert!(pins.rejects(key));
-            assert_eq!(pins.rewritten().contains_key(&key), rewritten, "{first} {second}");
+            assert!(pins.rewritten().contains_key(&key), "{first} {second}");
         }
     }
 

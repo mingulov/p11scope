@@ -129,34 +129,6 @@
     }
 
     #[test]
-    fn absorbing_rotation_with_several_kept_identities_fails_closed() {
-        // In-place rotation needs a unique target: several kept
-        // identities under one key fail closed even when every side
-        // matches (unreachable through absorb — the pair arm only files
-        // pre-involved seconds — so this crafts the shape directly).
-        let key = ObjectKey {
-            device: Device { major: 8, minor: 1 },
-            inode: INODE,
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let twin = acc.by_id.values().next().unwrap().clone();
-        acc.by_id.insert(PinnedObjectId(424242), twin);
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
-        reback(&mut scan, &file);
-        let staged_mapping = acc.by_id.values().next().unwrap().mapping;
-        scan.by_id.values_mut().next().unwrap().mapping = staged_mapping;
-        let skipped = acc.absorb(scan);
-        assert!(acc.rejects(key), "several kept identities fail closed");
-        assert!(!acc.supersedes(key), "no rotation without a unique target");
-        assert!(!skipped.is_empty(), "the rejection is disclosed");
-    }
-
-    #[test]
     fn absorbing_same_generation_scan_merges_into_the_staged_pin() {
         // Control: without rotation (equal pins) the scan merges into
         // the staged pin instead of conflicting — the mount views agree,
@@ -238,18 +210,6 @@
             Some(&kept),
             "the scan alias keeps routing to the kept id"
         );
-        // Control: without the scan alias two point-in-time proofs still
-        // fail closed.
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut first = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut first, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(first).is_empty());
-        let mut second = plain_prearm_pin(key, "aaaaaaaa", 2);
-        reback(&mut second, &file);
-        assert!(!acc.absorb(second).is_empty());
-        assert!(acc.rejects(key), "proof versus proof fails closed");
     }
 
     /// Drives the divergent-spelling rotation shape: the pre-arm proof
@@ -334,41 +294,6 @@
             "/lib/softhsm/libsofthsm2.so",
             "/usr/lib/softhsm/libsofthsm2.so",
         );
-    }
-
-    #[test]
-    fn absorbing_rotation_under_an_unretained_spelling_still_rejects() {
-        // True rename in the alias context: the pre-arm proof files
-        // under `/usr/lib`, the same-generation scan merges under
-        // `/lib`, and generation 2 stages under a third spelling that
-        // matches no retained alias. The rotation fails closed through
-        // the collision path instead of superseding.
-        let key = ObjectKey {
-            device: Device { major: 8, minor: 1 },
-            inode: INODE,
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        repath_single_pin(&mut staged, "/usr/lib/softhsm/libsofthsm2.so");
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let staged_mapping = acc.by_id.values().next().unwrap().mapping;
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 1)]);
-        reback(&mut scan, &file);
-        scan.by_id.values_mut().next().unwrap().mapping = staged_mapping;
-        repath_single_pin(&mut scan, "/lib/softhsm/libsofthsm2.so");
-        assert!(acc.absorb(scan).is_empty(), "generation 1 merges");
-        let mut second = plain_prearm_pin(key, "aaaaaaaa", 2);
-        reback(&mut second, &file);
-        second.by_id.values_mut().next().unwrap().mapping = staged_mapping;
-        repath_single_pin(&mut second, "/opt/renamed/libsofthsm2.so");
-        let skipped = acc.absorb(second);
-        assert!(acc.rejects(key), "an unretained spelling fails closed");
-        assert!(!acc.supersedes(key), "no supersede across a rename");
-        assert_eq!(acc.pinned().count(), 0);
-        assert!(!skipped.is_empty(), "the rejection is disclosed");
     }
 
     #[test]

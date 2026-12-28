@@ -145,8 +145,7 @@ impl Engine {
             }
             match read_maps_of(view.retained_pin(), deadline) {
                 Some(maps) if maps.iter().any(|map| inodes.contains(&map.inode)) => {
-                    self.carried.users.found.insert(view.id());
-                    found.push(view.pid());
+                    found.push((view.id(), view.pid()));
                     continue;
                 }
                 // A process whose maps cannot be read may use the file.
@@ -157,8 +156,11 @@ impl Engine {
             self.carried.users.add(view);
         }
         let now = crate::attach::monotonic_ns();
-        for pid in found {
-            self.request_look(pid, now);
+        for (view, pid) in found {
+            // Without a free place it is looked at again with the next pass.
+            if self.request_look(pid, now) {
+                self.carried.users.found.insert(view);
+            }
         }
     }
 }

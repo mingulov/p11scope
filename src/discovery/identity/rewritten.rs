@@ -20,7 +20,7 @@ impl Entry {
     /// now. On an overlay a change makes another file of it. That nobody can say
     /// whether both are one file is no reason to refuse it: this only lets the
     /// file in again, and the scan after it proves what is hooked.
-    pub(super) fn was_rewritten_as(&self, newer: &Self) -> bool {
+    pub(in crate::discovery) fn was_rewritten_as(&self, newer: &Self) -> bool {
         let read = |entry: &Self| !entry.pre_copy_up && !entry.sha256.is_empty();
         let one_place = if self.overlay || newer.overlay {
             self.mapping == newer.mapping
@@ -74,6 +74,11 @@ impl PinnedObjects {
                 self.note_rewritten([*key]);
             }
         }
+    }
+
+    /// The keys under which a changed copy waits for a second look.
+    pub(crate) fn take_waiting_copies(&mut self) -> BTreeSet<ObjectKey> {
+        std::mem::take(&mut self.waiting_copies)
     }
 
     /// Nothing is read again: the keys stay refused.

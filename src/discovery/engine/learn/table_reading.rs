@@ -16,8 +16,6 @@ const OPENERS: usize = 1024;
 const LOOKS_BEFORE_MAPPED: u8 = 3;
 /// Processes whose maps are read in one tick, over all files.
 const LOOKS_PER_TICK: usize = 64;
-/// Requests of events have the other half of the refresh queue to themselves.
-const QUEUE_SHARE: usize = MAX_PENDING_REFRESH / 2;
 
 fn pause_after(times: u32) -> u64 {
     doubled_pause(times.saturating_sub(1))
@@ -342,7 +340,7 @@ impl Engine {
             }
             if scans == 0
                 || looks == 0
-                || self.refresh_queue.len() >= QUEUE_SHARE
+                || self.queue_is_busy()
                 || (looks < LOOKS_PER_TICK && crate::clock::now() >= deadline)
             {
                 break;

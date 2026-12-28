@@ -16,6 +16,7 @@ impl PinnedObjects {
             refused_keys: BTreeSet::new(),
             proven_collision_keys: BTreeSet::new(),
             rewritten: BTreeMap::new(),
+            waiting_copies: BTreeSet::new(),
             ambiguous_keys: BTreeSet::new(),
             ambiguity_published: BTreeSet::new(),
             ownership: BTreeMap::new(),
@@ -222,6 +223,7 @@ impl PinnedObjects {
         self.proven_collision_keys
             .extend(other.proven_collision_keys.iter().copied());
         self.superseded_keys.extend(other.superseded_keys);
+        self.waiting_copies.extend(other.waiting_copies);
         for (view, key) in &other.refused_keys {
             if self
                 .refused_keys

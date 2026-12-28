@@ -806,8 +806,7 @@ fn touch_for_test(path: &std::path::Path, secs: u64) {
 }
 
 /// A stop-staged provider whose key a later observation rejects (the file
-/// changed between the learned pin and the next absorb: same bytes, new
-/// ctime) can never attach: the hold ends refused in the next pass, before
+/// was written over between the learned pin and the next absorb) can never attach: the hold ends refused in the next pass, before
 /// its bound, with the first-use row filed. Without the refusal the hold
 /// burns to the bound waiting for an impossible attach (the churn shape).
 #[test]
@@ -830,8 +829,9 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
         .inputs.prearm_input
         .as_ref()
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key));
-    // Generation 2: metadata only (bytes identical, ctime stepped).
-    touch_for_test(&library, 2_000_000);
+    // Generation 2: other bytes.
+    let mut written = std::fs::OpenOptions::new().append(true).open(&library).unwrap();
+    std::io::Write::write_all(&mut written, b"new").unwrap();
     let pin2 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_ne!(pin1, pin2, "the churn step moves the pin");
     // A second observation (the scan's, live) absorbs and conflicts: the

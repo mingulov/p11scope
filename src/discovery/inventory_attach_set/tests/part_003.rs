@@ -134,7 +134,7 @@ fn joint_divergent_pair_still_admits_both() {
             .decisions
             .notes
             .iter()
-            .all(|note| !note.branch.starts_with("blocked-")),
+            .all(|note| note.branch != "refused"),
         "nothing refuses: {:?}",
         pass1.decisions.notes
     );
@@ -152,12 +152,10 @@ fn decision_log_caps_and_counts_overflow() {
         log.push(AttachDecisionNote {
             key,
             path: path.to_str().unwrap().to_string(),
-            branch: "fresh-by-content",
+            branch: "new",
             retained: None,
             incoming: "sha-a".to_string(),
             incoming_pre: false,
-            direction: None,
-            endpoints: None,
         });
     }
     assert_eq!(log.notes.len(), DecisionLog::CAP);
@@ -376,7 +374,7 @@ fn copyup_pair_key_refuses_a_rewritten_upper_third_member() {
         sha256: "sha-u2".to_string(),
     }) {
         Some(AttachVerdict::Refused { reason }) => assert!(
-            reason.contains("already names a witness-proven copy-up pair"),
+            reason.contains(crate::discovery::providers::FileRefusal::ThirdFile.text()),
             "the third member keeps the pair reason: {reason}"
         ),
         other => panic!("the rewritten upper must be refused: {other:?}"),

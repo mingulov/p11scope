@@ -47,11 +47,11 @@ use crate::attach::AttachBackend;
 use crate::attach::capture::MapperEstimate;
 use crate::capacity::InventoryBudget;
 use crate::discovery::identity::{
-    FileAnswer, PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
+    PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
+use crate::discovery::providers::{FileChoice, Held, PassFacts, Relation, choose};
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
 use scopekit_elf::ElfAbi;
-use scopekit_identity::file::Sameness;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,9 +74,7 @@ pub(crate) struct InventoryAttachSet {
     by_endpoint: BTreeMap<(AttachObjectId, u64), EndpointId>,
     objects: Vec<RetainedObject>,
     /// The retained objects filed under each raw maps key: one, or two
-    /// for a witness-proven copy-up pair (insertion order: the first
-    /// retained stays primary). Resolution routes by proof among the
-    /// members, never by key alone.
+    /// for a library and its changed copy.
     by_raw: BTreeMap<ObjectKey, Vec<AttachObjectId>>,
     /// Raw keys recorded in `by_raw` beyond each object's own: views of a
     /// retained object proven through the content fallback. Bounded by the
@@ -114,9 +112,6 @@ pub(crate) struct InventoryAttachSet {
     /// for a whole-system view whose counts estimate a link's cost, and
     /// `Some(false)` for a scope-limited one whose counts never do.
     mappers_system_view: Option<bool>,
-    /// Until when this absorb waits for files that are being read again, for
-    /// all of them together. `None` while no file made it wait.
-    second_readings_until: Option<std::time::Instant>,
     /// Keymeta Task 7 (spec §17.7): whether absorb recognizes info
     /// functions (`C_GetInfo`, `C_GetTokenInfo`,
     /// `C_GetMechanismInfo`) as info endpoints. Off unless the
@@ -148,7 +143,6 @@ impl InventoryAttachSet {
             module_record_refusals: 0,
             mappers: BTreeMap::new(),
             mappers_system_view: None,
-            second_readings_until: None,
             info_capture: false,
         }
     }

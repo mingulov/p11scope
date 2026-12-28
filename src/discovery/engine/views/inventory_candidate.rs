@@ -101,12 +101,13 @@ impl Engine {
     /// the commit reseeds it when a proved transaction warrants it.
     pub(in crate::discovery::engine) fn inventory_candidate_unchanged(
         &mut self,
-        candidate_pins: PinnedObjects,
+        mut candidate_pins: PinnedObjects,
         skipped: Vec<Skipped>,
     ) -> Result<LiveCandidate> {
         self.retire
             .note_rejected(candidate_pins.newly_rejected_keys(self.publish.pinned()));
         self.note_rewritten_files(&candidate_pins, &[]);
+        self.note_waiting_copies(&mut candidate_pins, &[]);
         self.publish.forget_loader_plan();
         self.note_object_skips(skipped);
         let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input(), &candidate_pins);

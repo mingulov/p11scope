@@ -817,3 +817,17 @@ impl PinnedObjects {
             .is_file_for_kernel(other)
     }
 }
+
+/// The kernel has other numbers for the files than `stat` shows, until the
+/// answer is dropped.
+pub(crate) fn files_named_by_their_own_numbers() -> impl Drop {
+    use std::os::unix::fs::MetadataExt as _;
+    super::kernel_key::let_kernel_name_files(|file| {
+        let meta = file.metadata().unwrap();
+        let key = p11scope_ebpf_common::MemberFileKey {
+            dev: meta.dev(),
+            ino: meta.ino(),
+        };
+        Some(super::kernel_key::KernelFile::new(key, 0xef53))
+    })
+}

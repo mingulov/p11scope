@@ -1,62 +1,43 @@
 
+    /// A file with new times and the bytes it had is the one that is held,
+    /// through whichever mount or path it is seen now.
     #[test]
-    fn absorbing_second_staging_of_a_touched_file_still_rejects() {
-        // Two point-in-time proofs disagreeing (the drain never produces
-        // this: settled identities skip re-staging): fail closed, like
-        // today. Only a live scan supersedes a stale proof.
-        // Engine-level twin: member_stop_rejected_staging_key_refuses_the_hold.
+    fn a_touched_file_stays_the_same_object_however_it_is_seen() {
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        let mut first = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut first, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(first).is_empty());
-        let mut second = plain_prearm_pin(key, "aaaaaaaa", 2);
-        reback(&mut second, &file);
-        let skipped = acc.absorb(second);
-        assert!(acc.rejects(key), "proofs disagreeing still fail closed");
-        assert!(!acc.supersedes(key), "no supersede without a live scan");
-        assert_eq!(acc.pinned().count(), 0);
-        assert!(
-            !skipped.is_empty(),
-            "the rejection is disclosed, not silent"
-        );
-    }
-
-    #[test]
-    fn absorbing_rotated_ctime_across_mount_views_still_rejects() {
-        // Same file, same bytes, stepped ctime — but observed through a
-        // different mount view (different mapping): the eviction would
-        // drop a mount view the supersede cannot re-prove, so the
-        // rotation fails closed. Named residual: multi-mount churn keeps
-        // today's reject (single-mount churn supersedes).
-        let key = ObjectKey {
-            device: Device { major: 8, minor: 1 },
-            inode: INODE,
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
-        reback(&mut scan, &file);
-        let mut view = acc.by_id.values().next().unwrap().mapping;
-        view.mount_id = view.mount_id.wrapping_add(1);
-        scan.by_id.values_mut().next().unwrap().mapping = view;
-        let skipped = acc.absorb(scan);
-        assert!(acc.rejects(key), "a cross-view rotation fails closed");
-        assert!(!acc.supersedes(key), "no supersede across mount views");
-        assert_eq!(acc.pinned().count(), 0);
-        assert!(
-            !skipped.is_empty(),
-            "the rejection is disclosed, not silent"
-        );
+        type Seen = fn(&mut PinnedObjects);
+        let cases: [(&str, Seen); 3] = [
+            ("the same way", |_| {}),
+            ("through another mount", |pins| {
+                pins.by_id.values_mut().next().unwrap().mapping.mount_id += 1;
+            }),
+            ("under a new path", |pins| {
+                repath_single_pin(pins, "/usr/lib/softhsm/libsofthsm2-moved.so");
+            }),
+        ];
+        for scanned in [false, true] {
+            for (case, change) in cases {
+                let mut acc = plain_prearm_pin(key, "aaaaaaaa", 1);
+                reback(&mut acc, &file);
+                let id = acc.pinned().next().unwrap().id;
+                let mut second = if scanned {
+                    image_pins(&[(key, "aaaaaaaa", 2)])
+                } else {
+                    plain_prearm_pin(key, "aaaaaaaa", 2)
+                };
+                reback(&mut second, &file);
+                change(&mut second);
+                let skipped = acc.absorb(second);
+                assert!(skipped.is_empty(), "{case}: {skipped:?}");
+                assert!(!acc.rejects(key) && acc.supersedes(key), "{case}");
+                assert_eq!(acc.pinned().map(|it| it.id).collect::<Vec<_>>(), [id], "{case}");
+                assert_eq!(acc.by_id[&id].pin.parts().2, (2, 7), "{case}: the new times count");
+            }
+        }
     }
 
     #[test]
@@ -90,58 +71,28 @@
         }
     }
 
+    /// The file that is held, now proven to lie below a changed copy, is still
+    /// that file; the proof stays, whichever of the two came first.
     #[test]
-    fn absorbing_rotation_against_a_proven_pre_rejects_and_spares_the_pre() {
-        // A witness-proven pre-copy-up observation never supersedes: the
-        // proof outranks the rotation, so the key fails closed. A kept
-        // pre survives the rejection; a newcomer pre is not filed.
+    fn a_file_that_is_proven_below_a_copy_stays_the_same_object() {
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
         let dir = tempfile::tempdir().unwrap();
         let file = backing_file(&dir, "provider.so");
-        // Newcomer pre against a kept plain: the key rejects and the
-        // plain is evicted, while the unfiled pre stands nowhere.
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
-        reback(&mut scan, &file);
-        let staged_mapping = acc.by_id.values().next().unwrap().mapping;
-        scan.by_id.values_mut().next().unwrap().mapping = staged_mapping;
-        mark_pre_copy_up(&mut scan);
-        let skipped = acc.absorb(scan);
-        assert!(acc.rejects(key), "a newcomer pre fails the key closed");
-        assert!(!acc.supersedes(key), "a pre never supersedes");
-        assert_eq!(acc.pinned().count(), 0);
-        assert!(!skipped.is_empty(), "the rejection is disclosed");
-        // Plain newcomer against a kept pre: the key rejects and the
-        // proven pre survives it.
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        mark_pre_copy_up(&mut staged);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
-        reback(&mut scan, &file);
-        let staged_mapping = acc.by_id.values().next().unwrap().mapping;
-        scan.by_id.values_mut().next().unwrap().mapping = staged_mapping;
-        let skipped = acc.absorb(scan);
-        assert!(acc.rejects(key), "a kept pre fails the key closed");
-        assert!(!acc.supersedes(key), "a pre never supersedes");
-        assert_eq!(acc.pinned().count(), 1, "the proven pre survives");
-        assert!(
-            acc.by_id.values().next().unwrap().pre_copy_up,
-            "the survivor is the pre"
-        );
-        // Nothing was evicted (the pre stands), so no skip files: the
-        // spare-pre silence is today's behavior, unchanged here.
-        assert!(
-            skipped.is_empty(),
-            "a spared pre discloses nothing: {skipped:?}"
-        );
+        for proof_first in [false, true] {
+            let mut acc = plain_prearm_pin(key, "aaaaaaaa", 1);
+            reback(&mut acc, &file);
+            let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
+            reback(&mut scan, &file);
+            mark_pre_copy_up(if proof_first { &mut acc } else { &mut scan });
+            let skipped = acc.absorb(scan);
+            assert!(skipped.is_empty(), "{skipped:?}");
+            assert!(!acc.rejects(key));
+            let below: Vec<_> = acc.by_id.values().map(|it| it.pre_copy_up).collect();
+            assert_eq!(below, [true], "proof first: {proof_first}");
+        }
     }
 
     #[test]
@@ -165,37 +116,6 @@
         let skipped = acc.absorb(scan);
         assert!(acc.rejects(key), "distinct files fail closed");
         assert!(!acc.supersedes(key), "no supersede across files");
-        assert_eq!(acc.pinned().count(), 0);
-        assert!(!skipped.is_empty(), "the rejection is disclosed");
-    }
-
-    #[test]
-    fn absorbing_rotated_pin_fd_dev_divergent_scan_still_rejects() {
-        // Same file, same digest, rotated pin — but the held-fd device
-        // disagrees (the snapshot-twin shape: one mount view over two
-        // subvolume devices; the divergence is forged here because one
-        // file always records one device). The merge already failed on
-        // the pin, and the rotation arm must not revive the device
-        // disagreement: fail closed.
-        let key = ObjectKey {
-            device: Device { major: 8, minor: 1 },
-            inode: INODE,
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
-        reback(&mut scan, &file);
-        let staged_mapping = acc.by_id.values().next().unwrap().mapping;
-        let entry = scan.by_id.values_mut().next().unwrap();
-        entry.mapping = staged_mapping;
-        entry.fd_dev = entry.fd_dev.wrapping_add(1);
-        let skipped = acc.absorb(scan);
-        assert!(acc.rejects(key), "a device disagreement fails closed");
-        assert!(!acc.supersedes(key), "no supersede across devices");
         assert_eq!(acc.pinned().count(), 0);
         assert!(!skipped.is_empty(), "the rejection is disclosed");
     }
@@ -295,35 +215,6 @@
             "kept proven targets survive"
         );
         assert_eq!(acc.pinned().count(), 1, "one file, one object");
-    }
-
-    #[test]
-    fn absorbing_same_file_rotation_under_a_moved_path_still_rejects() {
-        // Same file, same bytes, stepped ctime — but the observation
-        // moved path (a rename): the retained spelling dangles, so the
-        // rotation fails closed through the collision path instead of
-        // superseding.
-        // Engine-level twin: e07_same_key_renamed_path_replaces_stale_module.
-        let key = ObjectKey {
-            device: Device { major: 8, minor: 1 },
-            inode: INODE,
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut staged = plain_prearm_pin(key, "aaaaaaaa", 1);
-        reback(&mut staged, &file);
-        let mut acc = PinnedObjects::empty();
-        assert!(acc.absorb(staged).is_empty());
-        let mut scan = image_pins(&[(key, "aaaaaaaa", 2)]);
-        reback(&mut scan, &file);
-        let staged_mapping = acc.by_id.values().next().unwrap().mapping;
-        scan.by_id.values_mut().next().unwrap().mapping = staged_mapping;
-        repath_single_pin(&mut scan, "/usr/lib/softhsm/libsofthsm2-moved.so");
-        let skipped = acc.absorb(scan);
-        assert!(acc.rejects(key), "a moved path fails closed");
-        assert!(!acc.supersedes(key), "no supersede across a rename");
-        assert_eq!(acc.pinned().count(), 0);
-        assert!(!skipped.is_empty(), "the rejection is disclosed");
     }
 
     /// Two scan views in different mount namespaces rotated onto one
@@ -778,13 +669,10 @@
         (acc, scan)
     }
 
-    /// An overlayfs side never rotates: a data copy-up keeps the overlay
-    /// `(dev, ino)`, the bytes and the path while only ctime moves, so the
-    /// fd identity cannot tell the lower-backed kept fd from the upper
-    /// file. Either side being an overlay open falls through to the
-    /// disclosed fail-closed rejection, with no supersede and no merge.
+    /// The times of a file on an overlay can be those of a changed copy, so they
+    /// never replace the ones that were pinned.
     #[test]
-    fn absorbing_overlay_ctime_rotation_still_rejects() {
+    fn new_times_on_an_overlay_do_not_replace_the_pinned_ones() {
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
@@ -793,11 +681,10 @@
             let dir = tempfile::tempdir().unwrap();
             let (mut acc, scan) = rotation_pair(&dir, key, kept_overlay, incoming_overlay);
             let case = format!("kept_overlay={kept_overlay} incoming_overlay={incoming_overlay}");
-            let skipped = acc.absorb(scan);
-            assert!(acc.rejects(key), "{case}: the copy-up shape fails closed");
-            assert!(!acc.supersedes(key), "{case}: no rotation is recorded");
-            assert_eq!(acc.pinned().count(), 0, "{case}: no object routes");
-            assert!(!skipped.is_empty(), "{case}: the rejection is disclosed");
+            acc.absorb(scan);
+            assert!(!acc.rejects(key) && !acc.supersedes(key), "{case}");
+            let times: Vec<_> = acc.by_id.values().map(|it| it.pin.parts().2).collect();
+            assert_eq!(times, [(1, 7)], "{case}");
         }
         // Control: the same pair without overlay rotates.
         let dir = tempfile::tempdir().unwrap();

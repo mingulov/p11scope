@@ -1,49 +1,5 @@
 
     #[test]
-    fn overlay_merge_rejects_a_mixed_incoming_group() {
-        let key = overlay(102);
-        // The incoming group observes the key through another table: another
-        // file than the receiver's, so the join must reject.
-        let dir = tempfile::tempdir().unwrap();
-        let mut receiver = pins(&[(key, SHA, 1)]);
-        reback(&mut receiver, &backing_file(&dir, "receiver.so"));
-        let mut incoming = pins(&[(key, SHA, 1)]);
-        let incoming_file = backing_file(&dir, "incoming.so");
-        reback(&mut incoming, &incoming_file);
-        incoming
-            .by_id
-            .values_mut()
-            .next()
-            .expect("incoming scan pin")
-            .mapping
-            .mount_id += 1;
-        let mut incoming_manifest = manifest_pins(key, SHA, 1);
-        reback(&mut incoming_manifest, &incoming_file);
-        incoming_manifest
-            .by_id
-            .values_mut()
-            .next()
-            .expect("incoming manifest pin")
-            .mapping
-            .mount_id += 1;
-        assert!(incoming.absorb(incoming_manifest).is_empty());
-        own_all_raws(&mut incoming);
-        let id = incoming
-            .id_for_scanned(&module(key), key, PATH)
-            .expect("incoming scan alias");
-        assert_eq!(incoming.sources(id), ["scan", "manifest"]);
-
-        let skipped = receiver.absorb(incoming);
-
-        assert_eq!(
-            receiver.pinned().count(),
-            0,
-            "a mixed incoming group must not use overlay equality to join a scan-only peer"
-        );
-        assert_eq!(ambiguity_count(&skipped), 1, "{skipped:?}");
-    }
-
-    #[test]
     fn absorbing_reconciled_view_claims_remaps_their_capture_local_ids() {
         let real = |minor| ObjectKey {
             device: Device { major: 8, minor },
@@ -287,14 +243,15 @@
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(merged.sweep_match_keys().len(), 1);
 
-        // Two kernel files under one key on overlay: rejected.
+        // Two kernel files under one key on overlay: both are held, and the key
+        // names none of them.
         let_kernel_say_for_test(ScriptedAnswer::Apart);
         let mut left = view(3, 13, true);
         reback(&mut left, &backing_file(&dir, "left.so"));
         let mut right = view(4, 14, true);
         reback(&mut right, &backing_file(&dir, "right.so"));
         let (aliased, _) = PinnedObjects::aggregate_views([&left, &right]);
-        assert_eq!(aliased.pinned().count(), 0);
+        assert_eq!(aliased.pinned().count(), 2);
         assert!(aliased.sweep_match_keys().is_empty());
 
         // Two kernel files under one key off overlay: rejected.

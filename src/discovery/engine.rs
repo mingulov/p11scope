@@ -154,6 +154,7 @@ mod telemetry;
 mod tick;
 mod trace;
 mod views;
+mod waiting_copies;
 
 mod apply_outcome;
 mod batch_work;
@@ -235,6 +236,7 @@ use self::telemetry::*;
 use self::tick::*;
 use self::trace::*;
 use self::views::*;
+use self::waiting_copies::WaitingCopies;
 
 pub(crate) use self::attach_debt::SkipOrigin;
 use self::expected_exit::*;
@@ -324,6 +326,7 @@ pub struct Engine {
     leader_exit: LeaderExitState,
     retire: RetireState,
     rewritten_files: RewrittenFiles,
+    waiting_copies: WaitingCopies,
     loader: LoaderState,
     /// Shared teardown-deferral budget for the current window: at most
     /// 1 s of teardown waiting in total across every scan sharing it.

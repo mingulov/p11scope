@@ -6,10 +6,10 @@
 
 use super::*;
 
-const SECOND: u64 = 1_000_000_000;
+pub(super) const SECOND: u64 = 1_000_000_000;
 /// The longest pause before a file is read again. One that stays unchanged
 /// this long after its last reading starts over.
-const LONGEST_PAUSE: u64 = 60 * SECOND;
+pub(super) const LONGEST_PAUSE: u64 = 60 * SECOND;
 /// Readings without a pause: a rewrite seen first when hooks were due takes
 /// one to learn the new state and one more after the old pin was refused.
 const PROMPT_READINGS: u32 = 2;
@@ -22,7 +22,7 @@ pub(super) fn doubled_pause(doublings: u32) -> u64 {
     (SECOND << doublings.min(6)).min(LONGEST_PAUSE)
 }
 
-fn pause_after(readings: u32) -> u64 {
+pub(super) fn pause_after(readings: u32) -> u64 {
     match readings.checked_sub(PROMPT_READINGS) {
         None => 0,
         Some(late) => doubled_pause(late),
@@ -253,7 +253,7 @@ impl RewrittenFiles {
 }
 
 /// Whether the row is of this file or has a function in it.
-fn has_file(row: &ScannedModule, key: ObjectKey) -> bool {
+pub(super) fn has_file(row: &ScannedModule, key: ObjectKey) -> bool {
     let mut entries = row.tables.iter().flat_map(|table| &table.entries);
     row.key == key || entries.any(|entry| entry.object == key)
 }
@@ -421,12 +421,13 @@ impl Engine {
         answer
     }
 
-    /// Whether a rewritten file needs the next tick, also when nothing else
-    /// does. Its old hooks count calls in the new bytes as long as they are on.
+    /// Whether a rewritten file, or a copy that waits, needs the next tick, also
+    /// when nothing else does. Its old hooks count calls in the new bytes as long as they are on.
     pub(in crate::discovery::engine) fn a_rewritten_file_is_due(&self) -> bool {
         let mut files = self.rewritten_files.files.values();
         let now = crate::attach::monotonic_ns();
         files.any(|file| file.due.is_some() && file.due <= now)
+            || self.waiting_copies.are_due(now)
             || !self.files_with_other_bytes().is_empty()
     }
 

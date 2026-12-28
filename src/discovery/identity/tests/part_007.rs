@@ -330,10 +330,9 @@
         );
     }
 
-    /// Guard twin: same proved maps key and same file, but a different pin
-    /// (ctime) — the pin conjunct must refuse the join.
+    /// The same after the file was touched between the two readings.
     #[test]
-    fn absorbing_split_scan_pin_with_same_maps_key_but_different_pin_keeps_two_objects() {
+    fn a_touched_file_joins_under_the_key_that_maps_show() {
         use super::test_fixture::{
             PATH, SHA, backing_file, overlay, reback, split_prearm_pin, split_scan_pin,
         };
@@ -353,54 +352,9 @@
             skipped.is_empty(),
             "a clean split files no skip: {skipped:?}"
         );
-        assert_eq!(
-            kept.pinned().count(),
-            2,
-            "a pin mismatch never joins even under one proved maps key"
-        );
-        assert_eq!(
-            kept.summary(kept_id).map(|pin| pin.key),
-            Some(fd_key),
-            "the kept entry stays fd-keyed when the pin refuses"
-        );
-    }
-
-    /// Guard twin: same proved maps key and same file, but a different
-    /// held-fd device — the fd_dev conjunct must refuse the join.
-    #[test]
-    fn absorbing_split_scan_pin_with_same_maps_key_but_different_fd_dev_keeps_two_objects() {
-        use super::test_fixture::{
-            PATH, SHA, backing_file, overlay, reback, split_prearm_pin, split_scan_pin,
-        };
-        let fd_key = overlay(41);
-        let maps_key = overlay(21);
-        let dir = tempfile::tempdir().unwrap();
-        let file = backing_file(&dir, "provider.so");
-        let mut kept = split_prearm_pin(fd_key, maps_key, SHA, 1);
-        reback(&mut kept, &file);
-        let kept_id = kept
-            .id_for_prearm(fd_key, PATH)
-            .expect("pre-arm files under the fd key");
-        let mut scan = split_scan_pin(maps_key, fd_key, SHA, 1);
-        reback(&mut scan, &file);
-        for entry in scan.by_id.values_mut() {
-            entry.fd_dev = entry.fd_dev.wrapping_add(1);
-        }
-        let skipped = kept.absorb(scan);
-        assert!(
-            skipped.is_empty(),
-            "a clean split files no skip: {skipped:?}"
-        );
-        assert_eq!(
-            kept.pinned().count(),
-            2,
-            "an fd_dev mismatch never joins even under one proved maps key"
-        );
-        assert_eq!(
-            kept.summary(kept_id).map(|pin| pin.key),
-            Some(fd_key),
-            "the kept entry stays fd-keyed when fd_dev refuses"
-        );
+        assert_eq!(kept.pinned().count(), 1);
+        assert_eq!(kept.summary(kept_id).map(|pin| pin.key), Some(maps_key));
+        assert_eq!(kept.id_for_prearm(fd_key, PATH), Some(kept_id));
     }
 
     /// Ambiguity twin: two pre-arm entries proving the same maps key for

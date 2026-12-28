@@ -64,8 +64,8 @@
         let key = overlay(102);
         for (answer, objects) in [
             (ScriptedAnswer::OneFile, 1),
-            (ScriptedAnswer::Apart, 0),
-            (ScriptedAnswer::Unavailable(SHA), 0),
+            (ScriptedAnswer::Apart, 2),
+            (ScriptedAnswer::Unavailable(SHA), 1),
         ] {
             let_kernel_say_for_test(answer);
             let dir = tempfile::tempdir().unwrap();
@@ -81,7 +81,8 @@
             let mut pinned = opened("a.so", 1);
             let rows = pinned.absorb(opened("b.so", 2));
             assert_eq!(pinned.by_id.len(), objects, "{answer:?}: {rows:?}");
-            assert_eq!(rows.is_empty(), objects == 1, "{answer:?}: {rows:?}");
+            let told = !matches!(answer, ScriptedAnswer::Unavailable(_));
+            assert_eq!(rows.is_empty(), told, "{answer:?}: {rows:?}");
         }
     }
 
@@ -527,8 +528,8 @@
 
     /// A container touched its library, so its overlay shows a copy with the same
     /// number and bytes. Programs that loaded the library before still have the
-    /// old file. The copy gets hooks beside it when the kernel named both files,
-    /// and both keep their own.
+    /// old file. The kernel tells them apart, and the copy gets hooks beside it as
+    /// soon as each has a name of its own.
     #[test]
     fn a_copy_that_the_kernel_names_is_an_object_beside_the_file_before() {
         let_kernel_say_for_test(ScriptedAnswer::Apart);
@@ -552,32 +553,14 @@
 
         let path = super::test_fixture::PATH;
         let mut proven = copy;
-        // The text alone says nothing: a library can really be named like this.
         let shown = format!("{path} (changed copy)");
         super::test_fixture::repath_single_pin(&mut proven, &shown);
-        assert_eq!(pinned.absorb(proven.clone()), rows);
-        assert_eq!(pinned.pinned().count(), 1);
-
-        let _kernel = files_named_by_their_own_numbers();
         assert_eq!(pinned.absorb(proven), vec![]);
         assert_eq!(pinned.id_for_prearm(key, path), Some(before));
         let copy = pinned.id_for_prearm(key, &shown).unwrap();
         assert_ne!(copy, before);
         assert_eq!(pinned.pinned().count(), 2);
         assert!(!pinned.rejects(key));
-    }
-
-    /// The kernel has other numbers for the two files than `stat` shows.
-    fn files_named_by_their_own_numbers() -> impl Drop {
-        use std::os::unix::fs::MetadataExt as _;
-        kernel_key::let_kernel_name_files(|file| {
-            let meta = file.metadata().unwrap();
-            let key = p11scope_ebpf_common::MemberFileKey {
-                dev: meta.dev(),
-                ino: meta.ino(),
-            };
-            Some(kernel_key::KernelFile::new(key, 0xef53))
-        })
     }
 
     /// A scan that meets the copy gives it hooks as well.
@@ -596,12 +579,6 @@
         super::test_fixture::pin_as_opened(&mut scanned);
         own_all_raws(&mut scanned);
 
-        let mut unnamed = pinned.clone();
-        let reasons: Vec<_> = unnamed.absorb(scanned.clone());
-        assert_eq!(reasons[0].reason, crate::render::SECOND_COPY_REASON);
-        assert_eq!(unnamed.pinned().count(), 1);
-
-        let _kernel = files_named_by_their_own_numbers();
         assert_eq!(pinned.absorb(scanned), vec![]);
         assert_eq!(pinned.pinned().count(), 2);
     }

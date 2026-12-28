@@ -31,6 +31,7 @@ impl Engine {
             leader_exit: LeaderExitState::empty(),
             retire: RetireState::empty(),
             rewritten_files: RewrittenFiles::empty(),
+            waiting_copies: WaitingCopies::empty(),
             loader: LoaderState::empty(),
             teardown_deferral: TeardownDeferralBudget::new(),
             refresh_queue: RefreshQueue::new(),

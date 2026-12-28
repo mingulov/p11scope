@@ -419,8 +419,7 @@ pub(in crate::inventory) fn dashboard_stderr_line(account: &DisplayAccount) -> S
 pub(in crate::inventory) fn attach_note_text(
     note: &crate::discovery::inventory_attach_set::AttachDecisionNote,
 ) -> String {
-    use crate::discovery::inventory_attach_set::PairLinkDirection;
-    let mut text = format!(
+    format!(
         "attach {} {} key={}:{}:{} retained={} incoming={} pre={}",
         note.branch,
         crate::render::escape_controls(&note.path),
@@ -430,16 +429,7 @@ pub(in crate::inventory) fn attach_note_text(
         note.retained.as_deref().unwrap_or("none"),
         note.incoming,
         if note.incoming_pre { "y" } else { "n" },
-    );
-    match note.direction {
-        Some(PairLinkDirection::RetainedPre) => text.push_str(" dir=retained-pre"),
-        Some(PairLinkDirection::RetainedPlain) => text.push_str(" dir=retained-plain"),
-        None => {}
-    }
-    if let Some(endpoints) = note.endpoints {
-        text.push_str(&format!(" endpoints={endpoints}"));
-    }
-    text
+    )
 }
 
 /// True for the attach-decision tail of [`progress_lines`]: the

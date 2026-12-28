@@ -152,39 +152,17 @@ pub(crate) struct AbsorbOutcome {
     pub slot_matches: Vec<(EndpointId, Vec<usize>)>,
 }
 
-/// Which side of a copy-up pair proof carried the witness-proven
-/// pre-copy-up observation: the retained object or the incoming one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PairLinkDirection {
-    RetainedPre,
-    RetainedPlain,
-}
-
-/// One attach-set decision, for the verbose per-pass lines: which
-/// branch decided one plan object (or module) and on which digests.
-/// Fresh admissions always note (they happen once per object, so no
-/// admission is ever missed); the pair-full and no-companion
-/// refusals always note too (a proven pair or side is present by
-/// construction). Known matches note only when pair-relevant (a
-/// pre-copy-up observation shares the key in this pass's aggregate
-/// or among the retained members), so steady passes stay quiet.
-/// Verdict notes carry the module digest as `incoming` with its
-/// endpoint count; resolve notes carry no count.
+/// One decision about a file, for the verbose lines of a pass: which branch it
+/// took, and on which digests. A file that is known already notes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttachDecisionNote {
     pub key: ObjectKey,
     pub path: String,
     pub branch: &'static str,
-    /// The retained side's digest for pair-proof, identity and
-    /// refused-pairing matches; `None` for fresh-by-content (nothing
-    /// retained) and verdict notes.
+    /// The digest of the file that is held under the same key.
     pub retained: Option<String>,
     pub incoming: String,
     pub incoming_pre: bool,
-    /// The pair-proof direction; `None` for every other branch.
-    pub direction: Option<PairLinkDirection>,
-    /// The verdict's endpoint count; `None` for resolve notes.
-    pub endpoints: Option<usize>,
 }
 
 /// One pass's bounded attach-decision notes. Past the cap further
@@ -204,15 +182,6 @@ impl DecisionLog {
             self.notes.push(note);
         } else {
             self.dropped += 1;
-        }
-    }
-
-    /// Moves another pass's probe notes in, honoring the same cap
-    /// (a discarded routing probe must not overflow the log).
-    pub(crate) fn append(&mut self, mut other: DecisionLog) {
-        self.dropped += other.dropped;
-        for note in other.notes.drain(..) {
-            self.push(note);
         }
     }
 }

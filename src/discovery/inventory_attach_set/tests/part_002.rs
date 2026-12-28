@@ -175,7 +175,7 @@ fn copyup_module(
 /// A pair module for an explicitly addressed plan object: same-digest
 /// joint pairs hold two summaries under one digest, which
 /// [`id_of_sha`] cannot tell apart.
-fn copyup_module_for(
+pub(crate) fn copyup_module_for(
     pins: &PinnedObjects,
     merge: &Path,
     object: PinnedObjectId,
@@ -356,12 +356,7 @@ fn copyup_spanning_pass_admits_upper_via_aggregate_link() {
 }
 
 #[test]
-fn copyup_lone_pre_without_companion_blocks_without_marking() {
-    // A pre-copy-up observation whose companion is not in this pass
-    // (the fresh side went unscanned) is refused — but the retained
-    // object is not marked changed, so a later proven pass admits
-    // both sides. The deferral keeps its own reason, never the
-    // changed-identity gap.
+fn a_file_proven_below_a_copy_is_hooked_also_when_its_pass_misses_the_copy() {
     use crate::discovery::identity::test_fixture::{mark_pre_copy_up, real_scan_pin};
     let dir = tempfile::tempdir().unwrap();
     let upper_path = provider(&dir, "upper.so", "provider-upper");
@@ -420,31 +415,9 @@ fn copyup_lone_pre_without_companion_blocks_without_marking() {
         ),
         &pins2,
     );
-    match pass2.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-l".to_string(),
-    }) {
-        Some(AttachVerdict::Refused { reason }) => assert!(
-            reason.contains("no proven companion in this pass"),
-            "the deferral keeps its own reason: {reason}"
-        ),
-        other => panic!("the lone lower must be refused: {other:?}"),
-    }
-    assert_eq!(set.len(), 3, "nothing new attaches");
-    assert_eq!(
-        pass2.gaps.len(),
-        1,
-        "the refusal is disclosed: {:?}",
-        pass2.gaps
-    );
-    assert_eq!(pass2.gaps[0].subject, REFUSED_SUBJECT);
-    assert!(
-        !pass2.gaps.iter().any(|gap| gap.subject == CHANGED_SUBJECT),
-        "no changed gap: {:?}",
-        pass2.gaps
-    );
-    // Pass 3: the proven pair admits both — the retained upper was
-    // never poisoned.
+    assert_eq!(set.len(), 6, "both files are hooked");
+    assert!(pass2.gaps.is_empty(), "{:?}", pass2.gaps);
+    // Pass 3: both are known.
     let upper_module = copyup_module(&pair_pins, &upper_path, "sha-u", &offsets(3), None);
     let lower_module = copyup_module(&pair_pins, &upper_path, "sha-l", &offsets(3), Some(0));
     let pass3 = set.absorb(
@@ -460,7 +433,7 @@ fn copyup_lone_pre_without_companion_blocks_without_marking() {
                 }),
                 Some(AttachVerdict::Admitted { .. })
             ),
-            "pass 3 admits {sha} after the deferral"
+            "pass 3 knows {sha}"
         );
     }
     assert_eq!(set.len(), 6);
@@ -519,7 +492,7 @@ fn copyup_third_identity_under_pair_refuses_without_disturbing_it() {
         sha256: "sha-t".to_string(),
     }) {
         Some(AttachVerdict::Refused { reason }) => assert!(
-            reason.contains("already names a witness-proven copy-up pair"),
+            reason.contains("through a third file"),
             "the newcomer keeps its own reason: {reason}"
         ),
         other => panic!("the third identity must be refused: {other:?}"),
@@ -552,8 +525,7 @@ fn copyup_third_identity_under_pair_refuses_without_disturbing_it() {
 fn pair_proof_admission_notes_branch_and_both_digests() {
     // Pass 1 retains the plain upper; pass 2 re-resolves the full
     // pair aggregate, so the pre lower links as a companion. The
-    // note names the pair-proof branch with both digests and the
-    // proof direction.
+    // note names both digests.
     let dir = tempfile::tempdir().unwrap();
     let upper_path = provider(&dir, "upper.so", "provider-upper");
     let lower_path = provider(&dir, "lower.so", "provider-lower");
@@ -599,19 +571,17 @@ fn pair_proof_admission_notes_branch_and_both_digests() {
         .decisions
         .notes
         .iter()
-        .find(|note| note.branch == "copyup-pair-proof")
+        .find(|note| note.branch == "copy-beside")
         .expect("a pair-proof note");
     assert_eq!(proof.key, key);
     assert_eq!(proof.retained.as_deref(), Some("sha-u"));
     assert_eq!(proof.incoming, "sha-l");
     assert!(proof.incoming_pre);
-    assert_eq!(proof.direction, Some(PairLinkDirection::RetainedPlain));
-    assert_eq!(proof.endpoints, None);
 }
 
 #[test]
 fn fresh_non_pair_admission_notes_content_branch() {
-    // A first-seen object notes its fresh-by-content branch with
+    // A first-seen object notes its new branch with
     // its digest, even with no pair anywhere: every Fresh names
     // itself.
     let dir = tempfile::tempdir().unwrap();
@@ -630,13 +600,11 @@ fn fresh_non_pair_admission_notes_content_branch() {
         .decisions
         .notes
         .iter()
-        .find(|note| note.branch == "fresh-by-content")
-        .expect("a fresh-by-content note");
+        .find(|note| note.branch == "new")
+        .expect("a new note");
     assert_eq!(note.retained, None);
     assert_eq!(note.incoming, "sha-a");
     assert!(!note.incoming_pre);
-    assert_eq!(note.direction, None);
-    assert_eq!(note.endpoints, None);
 }
 
 #[test]
@@ -661,152 +629,6 @@ fn steady_non_pair_pass_notes_nothing() {
         pass2.decisions.notes
     );
     assert_eq!(pass2.decisions.dropped, 0);
-}
-
-#[test]
-fn pair_module_verdicts_note_endpoints() {
-    // Both pair modules admitted in one pass: each verdict notes
-    // its module digest with its endpoint count.
-    let dir = tempfile::tempdir().unwrap();
-    let upper_path = provider(&dir, "upper.so", "provider-upper");
-    let lower_path = provider(&dir, "lower.so", "provider-lower");
-    let mut set = InventoryAttachSet::new(budget(4096));
-    let policy = AdmissionPolicy::Inventory(set.budget());
-    let (pair_pins, key) = copyup_pair_pins(&upper_path, &lower_path);
-    let pass1 = set.absorb(
-        &lower(
-            &[
-                copyup_module(&pair_pins, &upper_path, "sha-u", &offsets(3), None),
-                copyup_module(&pair_pins, &upper_path, "sha-l", &offsets(3), Some(0)),
-            ],
-            &pair_pins,
-            policy,
-        ),
-        &pair_pins,
-    );
-    for sha in ["sha-u", "sha-l"] {
-        let verdict = pass1
-            .decisions
-            .notes
-            .iter()
-            .find(|note| note.branch == "verdict-admitted" && note.incoming == sha)
-            .unwrap_or_else(|| panic!("a verdict note for {sha}: {:?}", pass1.decisions.notes));
-        assert_eq!(verdict.key, key);
-        assert_eq!(verdict.retained, None);
-        assert_eq!(verdict.endpoints, Some(3));
-    }
-}
-
-#[test]
-fn lone_lower_refusal_notes_no_companion_branch() {
-    // Pass 1 retains the plain upper; pass 2 brings only the
-    // proven lower, which refuses for want of a companion. The
-    // note names the refused pairing with both digests.
-    use crate::discovery::identity::test_fixture::{
-        mark_pre_copy_up, real_scan_pin, repath_single_pin,
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let upper_path = provider(&dir, "upper.so", "provider-upper");
-    let lower_path = provider(&dir, "lower.so", "provider-lower");
-    let mut set = InventoryAttachSet::new(budget(4096));
-    let policy = AdmissionPolicy::Inventory(set.budget());
-    let (pair_pins, key) = copyup_pair_pins(&upper_path, &lower_path);
-    let pass1 = set.absorb(
-        &lower(
-            &[copyup_module(
-                &pair_pins,
-                &upper_path,
-                "sha-u",
-                &offsets(3),
-                None,
-            )],
-            &pair_pins,
-            policy,
-        ),
-        &pair_pins,
-    );
-    assert!(
-        pass1
-            .decisions
-            .notes
-            .iter()
-            .all(|note| note.branch != "blocked-no-companion"),
-        "no refusal before the lone lower arrives: {:?}",
-        pass1.decisions.notes
-    );
-    let mut pins2 = PinnedObjects::empty();
-    let mut lone = real_scan_pin(&lower_path, Some(key), 1, "sha-l");
-    mark_pre_copy_up(&mut lone);
-    repath_single_pin(&mut lone, upper_path.to_str().unwrap());
-    assert!(pins2.absorb(lone).is_empty());
-    let pass2 = set.absorb(
-        &lower(
-            &[copyup_module(
-                &pins2,
-                &upper_path,
-                "sha-l",
-                &offsets(3),
-                Some(0),
-            )],
-            &pins2,
-            policy,
-        ),
-        &pins2,
-    );
-    let note = pass2
-        .decisions
-        .notes
-        .iter()
-        .find(|note| note.branch == "blocked-no-companion")
-        .expect("a no-companion note");
-    assert_eq!(note.key, key);
-    assert_eq!(note.retained.as_deref(), Some("sha-u"));
-    assert_eq!(note.incoming, "sha-l");
-    assert!(note.incoming_pre);
-    assert_eq!(note.direction, None);
-    assert_eq!(note.endpoints, None);
-}
-
-#[test]
-fn pair_known_resolutions_note_identity_branch() {
-    // A retained pair re-resolving Known still notes under its
-    // pair-relevant key: the note shows the identity match with
-    // the agreed digest.
-    let dir = tempfile::tempdir().unwrap();
-    let upper_path = provider(&dir, "upper.so", "provider-upper");
-    let lower_path = provider(&dir, "lower.so", "provider-lower");
-    let mut set = InventoryAttachSet::new(budget(4096));
-    let policy = AdmissionPolicy::Inventory(set.budget());
-    let (pair_pins, key) = copyup_pair_pins(&upper_path, &lower_path);
-    let plan = lower(
-        &[
-            copyup_module(&pair_pins, &upper_path, "sha-u", &offsets(3), None),
-            copyup_module(&pair_pins, &upper_path, "sha-l", &offsets(3), Some(0)),
-        ],
-        &pair_pins,
-        policy,
-    );
-    let pass1 = set.absorb(&plan, &pair_pins);
-    assert!(
-        pass1
-            .decisions
-            .notes
-            .iter()
-            .all(|note| note.branch != "known-by-identity"),
-        "fresh admissions note no identity match: {:?}",
-        pass1.decisions.notes
-    );
-    let pass2 = set.absorb(&plan, &pair_pins);
-    for sha in ["sha-u", "sha-l"] {
-        let note = pass2
-            .decisions
-            .notes
-            .iter()
-            .find(|note| note.branch == "known-by-identity" && note.incoming == sha)
-            .unwrap_or_else(|| panic!("a known note for {sha}: {:?}", pass2.decisions.notes));
-        assert_eq!(note.key, key);
-        assert_eq!(note.retained.as_deref(), Some(sha));
-    }
 }
 
 #[test]
@@ -838,7 +660,7 @@ fn third_identity_refusal_notes_pair_full_branch() {
             .decisions
             .notes
             .iter()
-            .all(|note| note.branch != "blocked-pair-full"),
+            .all(|note| note.branch != "refused"),
         "no pair-full refusal while the pair admits: {:?}",
         pass1.decisions.notes
     );
@@ -870,10 +692,9 @@ fn third_identity_refusal_notes_pair_full_branch() {
         .decisions
         .notes
         .iter()
-        .find(|note| note.branch == "blocked-pair-full")
+        .find(|note| note.branch == "refused")
         .expect("a pair-full note");
     assert_eq!(note.key, key);
-    assert_eq!(note.retained, None);
     assert_eq!(note.incoming, "sha-t");
     assert!(!note.incoming_pre);
 }

@@ -80,13 +80,11 @@
     /// An overlay copy-up key the capture rejected, with the
     /// witness-proven lower file kept: the pre pins first under the
     /// lower path, an identical plain observation merges its raw
-    /// onto the pre's id, and a divergent same-key observation under
-    /// another path fails the key closed. The merged plain raw stays
+    /// onto the pre's id, and then the key is refused. The merged plain raw stays
     /// routable to the kept lower file. Returns the pins, the
     /// rejected key, the lower path and the lower digest.
     fn rejected_copyup_pins() -> (PinnedObjects, ObjectKey, &'static str, &'static str) {
         const LOWER_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        const OTHER_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         const LOWER_PATH: &str = "/usr/lib/softhsm/lower/libsofthsm2.so";
         let key = overlay(81);
         let mut pins = image_pins(&[(key, LOWER_SHA, 1)]);
@@ -100,16 +98,7 @@
             "the identical plain merges onto the kept pre: {skipped:?}"
         );
         assert_eq!(pins.pinned().count(), 1, "the merge mints no second object");
-        let divergent = image_pins(&[(key, OTHER_SHA, 1)]);
-        let skipped = pins.absorb(divergent);
-        assert!(
-            skipped.is_empty(),
-            "the divergent locus fails the key silently: {skipped:?}"
-        );
-        assert!(
-            pins.rejects(key),
-            "the divergent locus fails the key closed"
-        );
+        pins.reject_key(key);
         assert_eq!(
             pins.raw_to_id.len(),
             2,

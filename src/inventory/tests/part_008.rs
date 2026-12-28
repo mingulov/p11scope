@@ -384,7 +384,7 @@ fn progress_lines_escape_target_controlled_reasons() {
 fn progress_lines_render_attach_decision_notes() {
     use crate::discovery::engine::inventory_coordinator::PassReport;
     use crate::discovery::inventory_attach_set::{
-        AttachDecisionNote, DecisionLog, PairLinkDirection,
+        AttachDecisionNote, DecisionLog,
     };
     use scopekit_procfs::maps::{Device, ObjectKey};
     let mut staged = coordinator();
@@ -398,12 +398,10 @@ fn progress_lines_render_attach_decision_notes() {
             inode: 2299025,
         },
         path: "/usr/lib/softhsm/libsofthsm2.so".into(),
-        branch: "copyup-pair-proof",
+        branch: "copy-beside",
         retained: Some("sha-u".into()),
         incoming: "sha-l".into(),
         incoming_pre: true,
-        direction: Some(PairLinkDirection::RetainedPlain),
-        endpoints: None,
     });
     decisions.push(AttachDecisionNote {
         key: ObjectKey {
@@ -414,12 +412,10 @@ fn progress_lines_render_attach_decision_notes() {
             inode: 2299025,
         },
         path: "/tmp/evil\u{1b}[2J".into(),
-        branch: "verdict-admitted",
+        branch: "new",
         retained: None,
         incoming: "sha-l".into(),
         incoming_pre: true,
-        direction: None,
-        endpoints: Some(68),
     });
     decisions.dropped = 1;
     staged.stage_decisions_for_test(decisions);
@@ -437,15 +433,15 @@ fn progress_lines_render_attach_decision_notes() {
     let lines = progress_lines(&staged, &report);
     assert!(
             lines.iter().any(|line| line
-                == "p11scope: pass 3: attach copyup-pair-proof /usr/lib/softhsm/libsofthsm2.so key=0:81:2299025 retained=sha-u incoming=sha-l pre=y dir=retained-plain"),
+                == "p11scope: pass 3: attach copy-beside /usr/lib/softhsm/libsofthsm2.so key=0:81:2299025 retained=sha-u incoming=sha-l pre=y"),
             "{lines:?}"
         );
     let escaped = lines
         .iter()
-        .find(|line| line.contains("attach verdict-admitted"))
-        .expect("a verdict line");
+        .find(|line| line.contains("attach new"))
+        .expect("the escaped line");
     assert!(
-        escaped.ends_with("key=0:81:2299025 retained=none incoming=sha-l pre=y endpoints=68"),
+        escaped.ends_with("key=0:81:2299025 retained=none incoming=sha-l pre=y"),
         "{escaped}"
     );
     assert!(!escaped.chars().any(char::is_control), "{escaped}");
@@ -497,12 +493,10 @@ fn dashboard_progress_hides_attach_notes_unless_verbose() {
             inode: 42,
         },
         path: "/upper/libsofthsm2.so".into(),
-        branch: "blocked-no-companion",
+        branch: "refused",
         retained: Some("sha-s".into()),
         incoming: "sha-s".into(),
         incoming_pre: false,
-        direction: None,
-        endpoints: None,
     });
     decisions.push(AttachDecisionNote {
         key: ObjectKey {
@@ -513,12 +507,10 @@ fn dashboard_progress_hides_attach_notes_unless_verbose() {
             inode: 42,
         },
         path: "/upper/libsofthsm2.so".into(),
-        branch: "verdict-admitted",
+        branch: "new",
         retained: None,
         incoming: "sha-s".into(),
         incoming_pre: true,
-        direction: None,
-        endpoints: Some(68),
     });
     decisions.dropped = 1;
     staged.stage_decisions_for_test(decisions);
@@ -562,8 +554,8 @@ fn dashboard_attach_filter_matches_only_attach_shapes() {
     // target-controlled reason mentioning attach notes stays
     // visible and cannot forge a note-shaped line.
     for line in [
-        "p11scope: pass 6: attach blocked-no-companion /upper/libsofthsm2.so key=0:84:42 retained=sha-s incoming=sha-s pre=n",
-        "p11scope: pass 6: attach verdict-admitted /upper/libsofthsm2.so key=0:84:42 retained=none incoming=sha-s pre=y endpoints=68",
+        "p11scope: pass 6: attach refused /upper/libsofthsm2.so key=0:84:42 retained=sha-s incoming=sha-s pre=n",
+        "p11scope: pass 6: attach new /upper/libsofthsm2.so key=0:84:42 retained=none incoming=sha-s pre=y",
         "p11scope: pass 6: attach notes capped (3 dropped)",
     ] {
         assert!(is_attach_progress_line(line), "{line}");
@@ -572,10 +564,10 @@ fn dashboard_attach_filter_matches_only_attach_shapes() {
         "p11scope: pass 6: 128 scanned (0 maps-matched; 0 native, 128 scan-pinned)",
         "p11scope: pass 6: 2 gaps (1 budget refusal, 0 suppressed)",
         "p11scope: pass 6: stage timings: scan 1 ms",
-        "p11scope: pass 6: caller c1 exited: attach blocked-no-companion forged",
+        "p11scope: pass 6: caller c1 exited: attach refused forged",
         "p11scope: pass 6: 1 caller admissions failed; first: pid 9: attach notes capped (1 dropped)",
-        "p11scope: pass six: attach blocked-no-companion forged",
-        "attach blocked-no-companion /upper/libsofthsm2.so key=0:84:42 retained=sha-s incoming=sha-s pre=n",
+        "p11scope: pass six: attach refused forged",
+        "attach refused /upper/libsofthsm2.so key=0:84:42 retained=sha-s incoming=sha-s pre=n",
     ] {
         assert!(!is_attach_progress_line(line), "{line}");
     }

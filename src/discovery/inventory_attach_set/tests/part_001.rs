@@ -139,7 +139,7 @@ pub(crate) fn offsets(count: u64) -> Vec<u64> {
 /// The production lowering shape: shared scope, scan evidence only. The
 /// budget must leave room beside the shared-scope reserve (at least 104
 /// endpoints) for the heuristic tables these fixtures publish.
-fn lower(
+pub(crate) fn lower(
     modules: &[ReconciledModule],
     pins: &PinnedObjects,
     policy: AdmissionPolicy,

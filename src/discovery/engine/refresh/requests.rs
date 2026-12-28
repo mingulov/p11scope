@@ -54,13 +54,25 @@ impl Engine {
     }
 
     /// Asks for a scan of a process to which nothing happened. Its loader hooks
-    /// stay, unless an event asks for one too.
-    pub(in crate::discovery::engine) fn request_look(&mut self, pid: u32, now_ns: Option<u64>) {
+    /// stay, unless an event asks for one too. `false` when the queue is full:
+    /// then nothing is owed to the process, and it keeps its views.
+    pub(in crate::discovery::engine) fn request_look(
+        &mut self,
+        pid: u32,
+        now_ns: Option<u64>,
+    ) -> bool {
         let waits = self.refresh_queue.get(&pid);
         let asked_by = waits.map_or(AskedBy::Look, |request| request.asked_by);
-        if self.request_refresh(pid, now_ns) && asked_by != AskedBy::Event {
+        let accepted = self.request_refresh_with(pid, now_ns, false, None, None);
+        if accepted && asked_by != AskedBy::Event {
             self.refresh_queue.set_asked_by(pid, AskedBy::Look);
         }
+        accepted
+    }
+
+    /// Looks that can wait leave the other half of the queue to events.
+    pub(in crate::discovery::engine) fn queue_is_busy(&self) -> bool {
+        self.refresh_queue.len() >= MAX_PENDING_REFRESH / 2
     }
 
     /// Asks once more for a scan that was not finished. Why it was wanted stays.

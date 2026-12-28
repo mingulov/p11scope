@@ -4,12 +4,6 @@
 
 use super::*;
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct ProviderRelation {
-    pub(super) same_object: bool,
-    pub(super) same_kernel_file: bool,
-}
-
 /// A file the preparation could not keep: it changed, was deleted or cannot be
 /// read. It is left out alone, and the commit refuses what needed it with
 /// `reason`, as the pass without `--cgroup` does.
@@ -32,38 +26,25 @@ fn keys_of(input: &PreparedInput) -> (ObjectKey, Option<PinnedContentKey>) {
 
 pub(super) struct PreparedProviderFacts {
     inputs: BTreeMap<PinnedObjectId, PreparedInput>,
-    existing: BTreeMap<(AttachObjectId, PinnedObjectId), ProviderRelation>,
-    pub(super) incoming: BTreeMap<(PinnedObjectId, PinnedObjectId), ProviderRelation>,
+    existing: BTreeMap<(AttachObjectId, PinnedObjectId), Relation>,
+    pub(super) incoming: BTreeMap<(PinnedObjectId, PinnedObjectId), Relation>,
     pub(super) origins: BTreeMap<AttachObjectId, PinnedObjectId>,
     base_objects: usize,
 }
 
 impl PreparedProviderFacts {
-    pub(super) fn relation(
-        &self,
-        object: AttachObjectId,
-        input: PinnedObjectId,
-    ) -> ProviderRelation {
-        if (object.0 as usize) < self.base_objects {
-            return self
-                .existing
-                .get(&(object, input))
-                .copied()
-                .unwrap_or_default();
-        }
-        let Some(origin) = self.origins.get(&object) else {
-            return ProviderRelation::default();
+    /// Two files that share no key and no bytes were not compared.
+    pub(super) fn relation(&self, object: AttachObjectId, input: PinnedObjectId) -> Relation {
+        let known = if (object.0 as usize) < self.base_objects {
+            self.existing.get(&(object, input))
+        } else {
+            match self.origins.get(&object) {
+                Some(origin) if *origin == input => Some(&Relation::Same),
+                Some(origin) => self.incoming.get(&(*origin, input)),
+                None => None,
+            }
         };
-        if *origin == input {
-            return ProviderRelation {
-                same_object: true,
-                same_kernel_file: true,
-            };
-        }
-        self.incoming
-            .get(&(*origin, input))
-            .copied()
-            .unwrap_or_default()
+        known.copied().unwrap_or(Relation::Other)
     }
     /// The kept file of `input`, or why it was left out.
     pub(super) fn share_input(
@@ -205,24 +186,14 @@ impl InventoryAttachSet {
                 }
             }
             for object in candidates {
-                if !work(6) {
+                if !work(10) {
                     return Err("cgroup provider identity comparison interrupted".into());
                 }
                 let retained = &self.objects[object.0 as usize].target;
-                let same_object = retained.same_object_as(pins, input);
-                if !work(4) {
-                    return Err("cgroup provider identity comparison interrupted".into());
-                }
-                let same_kernel_file = retained.sameness_in(pins, input) == Sameness::Same;
+                let relation = retained.relation_to(pins, input);
                 #[cfg(test)]
                 provider_read_test::comparison_returned();
-                facts.existing.insert(
-                    (object, input),
-                    ProviderRelation {
-                        same_object,
-                        same_kernel_file,
-                    },
-                );
+                facts.existing.insert((object, input), relation);
             }
         }
         // Only inputs with a common key can be one file: they are looked up,
@@ -257,23 +228,13 @@ impl InventoryAttachSet {
                 }
             }
             for input in candidates {
-                if !work(6) {
+                if !work(10) {
                     return Err("cgroup provider input comparison interrupted".into());
                 }
-                let same_object = target.same_object_as(pins, input);
-                if !work(4) {
-                    return Err("cgroup provider input comparison interrupted".into());
-                }
-                let same_kernel_file = target.sameness_in(pins, input) == Sameness::Same;
+                let relation = target.relation_to(pins, input);
                 #[cfg(test)]
                 provider_read_test::comparison_returned();
-                facts.incoming.insert(
-                    (origin, input),
-                    ProviderRelation {
-                        same_object,
-                        same_kernel_file,
-                    },
-                );
+                facts.incoming.insert((origin, input), relation);
             }
         }
         if !work(1) {

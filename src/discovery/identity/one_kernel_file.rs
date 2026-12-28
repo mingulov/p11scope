@@ -274,7 +274,7 @@ impl Entry {
     }
 
     /// Whether the file that the object goes by is as it was.
-    pub(super) fn own_stands(&self) -> bool {
+    pub(in crate::discovery) fn own_stands(&self) -> bool {
         self.proof.stands(&self.file)
     }
 
@@ -340,7 +340,7 @@ impl Entry {
     /// Whether both hold one kernel file, whatever its bytes: the one answer for
     /// two entries. What needs no question comes first; the kernel is asked once
     /// for two open files.
-    pub(super) fn sameness(&self, other: &Entry) -> Sameness {
+    pub(in crate::discovery) fn sameness(&self, other: &Entry) -> Sameness {
         if self.is_told_apart_from(other) {
             return Sameness::Different;
         }
@@ -389,15 +389,48 @@ impl Entry {
         self.kernel.get(&self.file)
     }
 
-    /// Whether one of the two is a copy that a container made of the other.
-    pub(super) fn is_a_copy_beside(&self, other: &Entry) -> bool {
+    /// Whether the kernel said that the two are two files: by the names it has
+    /// for them, or by a hook in one of them. Numbers alone do not count.
+    pub(in crate::discovery) fn kernel_tells_apart(&self, other: &Entry) -> bool {
+        self.sameness(other) == Sameness::Different
+            && (self.is_told_apart_from(other) || {
+                let files = [self, other].map(|it| Candidate::of(it, None));
+                with_seen(|seen| seen.are_apart(files.iter().map(Candidate::file)))
+            })
+    }
+
+    /// Whether `other` is this file with the same bytes, or passes for it.
+    pub(in crate::discovery) fn is_known_as(&self, other: &Entry) -> bool {
+        self.has_the_bytes_of(other)
+            && (self.is_opened_like(other)
+                || self.passes_for(other)
+                || self.takes_second_reading(other)
+                || self.sameness(other) == Sameness::Same)
+    }
+
+    /// The same without a question to the kernel.
+    pub(super) fn is_opened_like(&self, other: &Entry) -> bool {
+        ordinary_identity_equal(self, other)
+            || self.has_the_bytes_of(other)
+                && !self.is_told_apart_from(other)
+                && Opening::from(self).is_one_path(&Opening::from(other))
+    }
+
+    pub(in crate::discovery) fn has_digest(&self) -> bool {
         !self.sha256.is_empty()
-            && self.sha256 == other.sha256
-            && (self.overlay || other.overlay)
-            && (self.is_told_apart_from(other)
-                || self.overlay != other.overlay
-                || self.own_stands() != other.own_stands())
-            && self.sameness(other) == Sameness::Different
+    }
+
+    pub(in crate::discovery) fn has_the_bytes_of(&self, other: &Entry) -> bool {
+        self.has_digest() && self.sha256 == other.sha256
+    }
+
+    pub(in crate::discovery) fn is_on_an_overlay(&self) -> bool {
+        self.overlay
+    }
+
+    /// Whether a witness proved this to be the file below a changed copy.
+    pub(in crate::discovery) fn is_below_a_copy(&self) -> bool {
+        self.pre_copy_up
     }
 
     /// Whether the kernel named two files for the two pins.

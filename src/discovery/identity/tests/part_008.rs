@@ -655,7 +655,7 @@
         assert!(
             skipped
                 .iter()
-                .any(|skip| skip.reason.contains("already names a hashed observation")),
+                .any(|skip| skip.reason == FileRefusal::OtherFile.text()),
             "the divergent observation is refused, not merged: {skipped:?}"
         );
     }

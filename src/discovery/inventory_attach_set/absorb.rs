@@ -17,7 +17,6 @@ impl InventoryAttachSet {
         pins: &PinnedObjects,
         mut prepared: Option<&mut PreparedProviderFacts>,
     ) -> AbsorbOutcome {
-        self.second_readings_until = None;
         let mut outcome = AbsorbOutcome::default();
         let refused: BTreeMap<PinnedObjectId, String> = plan
             .refused_modules()
@@ -42,15 +41,6 @@ impl InventoryAttachSet {
             return outcome;
         }
 
-        // Keys sharing this pass's aggregate with a witness-proven
-        // pre-copy-up observation: verdicts and Known matches note
-        // under these, so pair-module decisions read per pass while
-        // steady modules stay quiet.
-        let pair_keys: BTreeSet<ObjectKey> = pins
-            .pinned()
-            .filter(|summary| summary.pre_copy_up)
-            .map(|summary| summary.key)
-            .collect();
         // Every object an active slot attaches into, resolved once.
         let mut resolved: BTreeMap<PinnedObjectId, Resolution> = BTreeMap::new();
         for slot in plan.slots.iter().filter(|slot| plan.is_active(slot.index)) {
@@ -61,7 +51,6 @@ impl InventoryAttachSet {
                     &mut outcome.gaps,
                     prepared.as_deref(),
                     &mut outcome.decisions,
-                    &pair_keys,
                 ));
             }
         }
@@ -128,26 +117,6 @@ impl InventoryAttachSet {
                     reason: reason.clone(),
                 },
             };
-            if pair_keys.contains(&key.object)
-                && let Some(summary) = pins.summary(*object)
-            {
-                let (branch, endpoints) = match &verdict {
-                    AttachVerdict::Admitted { endpoints, .. } => {
-                        ("verdict-admitted", Some(*endpoints))
-                    }
-                    AttachVerdict::Refused { .. } => ("verdict-refused", None),
-                };
-                outcome.decisions.push(AttachDecisionNote {
-                    key: key.object,
-                    path: summary.path.to_string(),
-                    branch,
-                    retained: None,
-                    incoming: key.sha256.clone(),
-                    incoming_pre: summary.pre_copy_up,
-                    direction: None,
-                    endpoints,
-                });
-            }
             Self::insert_verdict(&mut outcome.verdicts, key, verdict);
         }
         // Admitted by the lowering: decided in plan order against the
@@ -179,7 +148,6 @@ impl InventoryAttachSet {
                 pins,
                 &mut outcome,
                 prepared.as_deref_mut(),
-                &pair_keys,
             );
             Self::insert_verdict(&mut outcome.verdicts, key, verdict);
         }
@@ -266,15 +234,6 @@ impl InventoryAttachSet {
         }
     }
 
-    /// Whether any of a module's demand carries the witness-proven
-    /// pre-copy-up mark: the verdict note's `pre` flag.
-    fn demand_pre(wanted: &BTreeSet<(PinnedObjectId, u64)>, pins: &PinnedObjects) -> bool {
-        wanted.iter().any(|(object, _)| {
-            pins.summary(*object)
-                .is_some_and(|summary| summary.pre_copy_up)
-        })
-    }
-
     /// Admits one module's demand whole, or refuses its growth whole.
     #[allow(clippy::too_many_arguments)] // Optional prepared provider custody adds one internal argument.
     pub(super) fn admit(
@@ -287,7 +246,6 @@ impl InventoryAttachSet {
         pins: &PinnedObjects,
         outcome: &mut AbsorbOutcome,
         prepared: Option<&mut PreparedProviderFacts>,
-        pair_keys: &BTreeSet<ObjectKey>,
     ) -> AttachVerdict {
         let mut kept = 0usize;
         let mut fresh: Vec<(PinnedObjectId, u64)> = Vec::new();
@@ -408,18 +366,6 @@ impl InventoryAttachSet {
             let members = self.members_of(key, wanted, resolved);
             self.record_module(key, endpoints, members);
             self.keep_named(key, path);
-            if pair_keys.contains(&key.object) {
-                outcome.decisions.push(AttachDecisionNote {
-                    key: key.object,
-                    path: path.to_string(),
-                    branch: "verdict-admitted",
-                    retained: None,
-                    incoming: key.sha256.clone(),
-                    incoming_pre: Self::demand_pre(wanted, pins),
-                    direction: None,
-                    endpoints: Some(endpoints),
-                });
-            }
             return AttachVerdict::Admitted {
                 endpoints,
                 reasons: Vec::new(),
@@ -450,22 +396,6 @@ impl InventoryAttachSet {
                 ),
             }
         };
-        if pair_keys.contains(&key.object) {
-            let (branch, endpoints) = match &verdict {
-                AttachVerdict::Admitted { endpoints, .. } => ("verdict-admitted", Some(*endpoints)),
-                AttachVerdict::Refused { .. } => ("verdict-refused", None),
-            };
-            outcome.decisions.push(AttachDecisionNote {
-                key: key.object,
-                path: path.to_string(),
-                branch,
-                retained: None,
-                incoming: key.sha256.clone(),
-                incoming_pre: Self::demand_pre(wanted, pins),
-                direction: None,
-                endpoints,
-            });
-        }
         if !recorded {
             let reason = match &verdict {
                 AttachVerdict::Refused { reason } => reason.clone(),

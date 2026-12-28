@@ -5,7 +5,7 @@
 use super::*;
 
 #[derive(Debug, Clone)]
-pub(super) struct Entry {
+pub(crate) struct Entry {
     pub(super) raw: RawObjectInstance,
     pub(super) mapping: MappingFileKey,
     /// The held fd's own `st_dev` at pin time. The mapping device is the
@@ -422,12 +422,6 @@ impl RetainedInventoryTarget {
         self.latched(self.entry.ask_until(deadline))
     }
 
-    /// Whether reading the held file again can answer. On overlayfs it cannot:
-    /// the open file may read the upper file while the hooked one is below.
-    pub(crate) fn readable_again(&self) -> bool {
-        self.entry.readable_again()
-    }
-
     /// The same with a short wait, enough for a file of usual size: for a hook
     /// that is to be placed now.
     pub(crate) fn file_answer_soon(&self) -> Result<FileAnswer, String> {
@@ -473,12 +467,6 @@ impl RetainedInventoryTarget {
         }]))
     }
 
-    /// Whether this retained object is the witness-proven pre-copy-up
-    /// side of its key (routing metadata, not identity).
-    pub(crate) fn pre_copy_up(&self) -> bool {
-        self.entry.pre_copy_up
-    }
-
     /// The retained pathname, for messages only.
     #[cfg(test)]
     pub(crate) fn path(&self) -> &str {
@@ -496,18 +484,22 @@ impl RetainedInventoryTarget {
     /// Numeric IDs and raw keys are never compared.
     pub(crate) fn same_object_as(&self, pins: &PinnedObjects, id: PinnedObjectId) -> bool {
         pins.by_id.get(&id).is_some_and(|current| {
-            if self.entry.sha256.is_empty() || self.entry.sha256 != current.sha256 {
-                return false;
-            }
-            if self.entry.shares_a_name(current) {
-                return true;
-            }
-            if self.entry.proof.same_reading(&current.proof) {
-                return Opening::from(&self.entry).is_one_path(&Opening::from(current))
-                    || self.entry.sameness(current) == Sameness::Same;
-            }
-            !self.changed.get() && self.entry.takes_second_reading(current)
+            self.entry.is_opened_like(current)
+                || !self.changed.get() && self.entry.is_known_as(current)
         })
+    }
+
+    /// What `id` in a later pin store is to this file.
+    pub(crate) fn relation_to(&self, pins: &PinnedObjects, id: PinnedObjectId) -> Relation {
+        match pins.by_id.get(&id) {
+            None => Relation::Other,
+            Some(_) if self.same_object_as(pins, id) => Relation::Same,
+            Some(current) => match Relation::between(&self.entry, current) {
+                // This one ended when its change was seen.
+                Relation::Same => Relation::NewBytes,
+                relation => relation,
+            },
+        }
     }
 
     /// Whether both hold one kernel file, whatever its bytes or its pin say. An

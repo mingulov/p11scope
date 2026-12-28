@@ -613,9 +613,9 @@ fn privileged_d4_btrfs_zombie_cold_admission_backend_parity() {
         events.is_empty(),
         "the cold record stays live with no tombstone: {events:?}"
     );
-    // Unproven for native binding: the live exe read serves nothing for
-    // a zombie leader, so the cold caller never revalidates — while a
-    // live control in the same adapter does.
+    // Proven for native binding too: with one other thread left, the program
+    // is read through it, so the calls of such a daemon are counted like
+    // those of the live control in the same adapter.
     let mut live = std::process::Command::new("sleep")
         .arg("30")
         .stdin(std::process::Stdio::null())
@@ -633,8 +633,8 @@ fn privileged_d4_btrfs_zombie_cold_admission_backend_parity() {
         "the live control revalidates"
     );
     assert!(
-        !revalidated.contains(&cold_id),
-        "the cold caller stays unproven for native binding"
+        revalidated.contains(&cold_id),
+        "the cold caller is proven through its other thread"
     );
     // The confirm receipt selects the leader birth too.
     let mut io = OsConfirmIo::default();

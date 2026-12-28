@@ -683,10 +683,13 @@ PY
 # library before still runs (stays) or has ended (ended). `profile` and
 # `inventory` watch the same scene, and both must have the calls of each.
 one_file_cell() {
-  local cell=one-file-$1 kind old='' new='' rc detail exits=''
+  local cell=one-file-$1 kind old='' new='' rc detail exits='' backend note=''
   local CG=/sys/fs/cgroup/p11scope-qual-one-file-$1-$$ module=$OUT/one-file-$1.d/merged/provider.so
   local -A observers=()
   rm -f -- "$cell".*.gate "$cell".*.wl "$cell.wl"
+  # With one hook for many functions an older kernel faults in this very scene.
+  backend=$(python3 -I "$ORACLE" one-file-backend) || backend=singles
+  [ "$backend" = auto ] || note='; run with --attach-backend singles: with the default this kernel faults when the hooks leave a changed file'
   provider_on_overlay "$OUT/$cell.d" || { result "$cell" 0 'overlay setup failed' failed; return 1; }
   mkdir "$CG" || { result "$cell" 0 "cgroup mkdir failed $CG" failed; return 1; }
   CGROUPS+=("$CG")
@@ -698,7 +701,7 @@ one_file_cell() {
   one_file_scene() {
     one_file_program old 20 200000 || return 1; old=$STARTED
     for kind in profile inventory; do
-      "$P" "$kind" --cgroup "$CG" --duration 50 -o "$(product_output "$cell.$kind.json")" > "$cell.$kind.stdout" 2> "$cell.$kind.stderr" & observers[$kind]=$!
+      "$P" "$kind" --cgroup "$CG" --attach-backend "$backend" --duration 50 -o "$(product_output "$cell.$kind.json")" > "$cell.$kind.stdout" 2> "$cell.$kind.stderr" & observers[$kind]=$!
       register "${observers[$kind]}" || true
     done
     for kind in profile inventory; do
@@ -729,7 +732,7 @@ one_file_cell() {
   done
   detail=$(python3 -I "$ORACLE" one-file "$1" "$cell.profile.json" "$cell.inventory.json" "$cell.old.wl" "$cell.new.wl" 2>&1) \
     || { result "$cell" 0 "$detail" failed; return 1; }
-  result "$cell" 1 "$detail"
+  result "$cell" 1 "$detail$note"
 }
 # P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr
 # names why a learned provider file was not examined.

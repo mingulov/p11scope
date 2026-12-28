@@ -5340,6 +5340,22 @@ class OneFileJudge(unittest.TestCase):
             with self.assertRaises(_ORACLE_MOD["EvidenceError"], msg=missing):
                 self.judge("stays", **missing)
 
+    def test_only_a_kernel_that_keeps_the_file_gets_the_default_hooks(self):
+        def kernel(*members):
+            names, at = b"\0", {}
+            for name in ("bpf_uprobe", *members):
+                at[name] = len(names)
+                names += name.encode() + b"\0"
+            types = struct.pack("=IIII", 0, 1 << 24, 8, 64)
+            types += struct.pack("=III", 0, 13 << 24 | 1, 0) + struct.pack("=II", 0, 1)
+            types += struct.pack("=III", at["bpf_uprobe"], 4 << 24 | len(members), 8)
+            types += b"".join(struct.pack("=III", at[name], 1, 0) for name in members)
+            return struct.pack("=HBBIIIII", 0xEB9F, 1, 0, 24, 0, len(types), len(types),
+                               len(names)) + types + names
+        keeps = _ORACLE_MOD["keeps_hooked_file"]
+        self.assertTrue(keeps(kernel("link", "offset", "uprobe")))
+        self.assertFalse(keeps(kernel("link", "offset", "uprobe_multi")))
+
     def test_calls_left_out_are_named_and_only_before_linux_6_8(self):
         self.judge("stays", old=0, left=120, release="6.6.157")
         for wrong in ({"left": 119, "release": "6.6.157"}, {"left": 120, "release": "6.8.0-142"}):

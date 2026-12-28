@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1901,6 +1902,33 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                                      "per-caller attribution is not established")
 
 
+def keeps_hooked_file(btf):
+    """Whether this kernel (its BTF) remembers the file of a multi-uprobe hook.
+    Up to Linux 6.11, and in RHEL 9, it looks the path up again when the hook
+    leaves. After a container's change that is another file, and the kernel
+    faults. False also when the BTF does not say."""
+    magic, _, _, header, type_off, type_len, str_off, str_len = struct.unpack_from("=HBBIIIII", btf)
+    require(magic == 0xEB9F, "not BTF of this machine")
+    strings = btf[header + str_off:header + str_off + str_len]
+
+    def name(at):
+        return strings[at:strings.index(b"\0", at)]
+    at, end = header + type_off, header + type_off + type_len
+    # Bytes after each kind's common part: fixed, and for each of its members.
+    fixed = {1: 4, 3: 12, 14: 4, 17: 4}
+    each = {4: 12, 5: 12, 6: 8, 13: 8, 15: 12, 19: 12}
+    while at < end:
+        own, info, _ = struct.unpack_from("=III", btf, at)
+        kind, count = info >> 24 & 0x1F, info & 0xFFFF
+        require(1 <= kind <= 19, f"BTF kind {kind}")
+        at += 12
+        if kind == 4 and name(own) == b"bpf_uprobe":
+            members = (struct.unpack_from("=I", btf, at + 12 * one)[0] for one in range(count))
+            return b"uprobe" in map(name, members)
+        at += fixed.get(kind, 0) + each.get(kind, 0) * count
+    return False
+
+
 def one_file_judge(scene, profile, inventory, old, new, release):
     """A container touched its library while both commands watched. Returns what
     they counted; every call of the loops must be in both reports. Before Linux
@@ -1937,6 +1965,14 @@ def one_file_judge(scene, profile, inventory, old, new, release):
 
 
 def main(argv=None):
+    if argv is None and sys.argv[1:] == ["one-file-backend"]:
+        try:
+            keeps = keeps_hooked_file(Path("/sys/kernel/btf/vmlinux").read_bytes())
+        except (EvidenceError, OSError, ValueError, struct.error) as error:
+            print(f"one-file-backend: {error}", file=sys.stderr)
+            keeps = False
+        print("auto" if keeps else "singles")
+        return 0
     if argv is None and sys.argv[1:2] == ["one-file"]:
         scene, profile, inventory, old, new = sys.argv[2:]
         try:

@@ -317,16 +317,10 @@ fn complete_initial_arming_files_no_window_gap_for_pid_scope() {
     );
 }
 
-/// Startup B4 twin (real clock): with no window seam set, a loader attach
-/// that takes real time makes the completion measure a nonzero window on
-/// the monotonic clock and name it — the production clock wiring, not the
-/// forced-milliseconds seam. Two views split the duties: the plain seed
-/// view arms during the completion, and its attach sleeps so the real
-/// clock measures the window; the readable-table view is armed and
-/// export-attached up front, and its scripted export return surfaces a
-/// counting slot mid-completion, which is what names the gap.
-#[test]
-fn complete_initial_arming_measures_the_window_on_the_real_clock() {
+/// The completion both real-clock tests run; `park_foreign` leaves a live
+/// provider at the head of the admission window, and `kept` says what the
+/// one counting slot proves then.
+fn real_clock_window_completion(park_foreign: bool, kept: &str) {
     let (fixture_a, view_a, mut module_a, pins_a) = loaded_seed_provider();
     let _fixture_a = fixture_a;
     let (fixture_b, view_b, mut module_b, mut pins_b) =
@@ -462,6 +456,18 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
         valid_discovery_record(&record),
         "real opaque transport carries an address, not fabricated prefix words"
     );
+    // Kept alive to the end of the test.
+    let _foreign = park_foreign.then(|| {
+        // A live foreign provider this completion never set up, parked at the
+        // head of the admission window: without the closed universe, the
+        // completion's tick admits it and its static slot doubles the count.
+        let foreign = loaded_seed_provider_with_seed_table(false, true);
+        let foreign_pid = foreign.0.child.id();
+        engine
+            .scheduler
+            .note_new_view_attempt(foreign_pid.saturating_sub(1));
+        foreign
+    });
     engine.loader.initial_arming_pending = true;
     assert!(
         engine.publish.plan.slots.is_empty(),
@@ -483,7 +489,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     assert_eq!(
         returned.count(),
         1,
-        "the mid-completion return surfaced one counting slot"
+        "{kept}"
     );
     assert!(slots.iter().all(|slot| known.contains(&slot.object)));
     let gap = engine
@@ -505,6 +511,19 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     );
 }
 
+/// Startup B4 twin (real clock): with no window seam set, a loader attach
+/// that takes real time makes the completion measure a nonzero window on
+/// the monotonic clock and name it — the production clock wiring, not the
+/// forced-milliseconds seam. Two views split the duties: the plain seed
+/// view arms during the completion, and its attach sleeps so the real
+/// clock measures the window; the readable-table view is armed and
+/// export-attached up front, and its scripted export return surfaces a
+/// counting slot mid-completion, which is what names the gap.
+#[test]
+fn complete_initial_arming_measures_the_window_on_the_real_clock() {
+    real_clock_window_completion(false, "the mid-completion return surfaced one counting slot");
+}
+
 /// Startup B4 twin (closed universe): a System-scope completion ticks
 /// against the live host /proc, and on a quiet host the admission window
 /// covers every pid — including a sibling test's live seed provider. The
@@ -518,192 +537,7 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
 /// at the return's own slot.
 #[test]
 fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
-    let (fixture_a, view_a, mut module_a, pins_a) = loaded_seed_provider();
-    let _fixture_a = fixture_a;
-    let (fixture_b, view_b, mut module_b, mut pins_b) =
-        loaded_seed_provider_with_seed_table(false, true);
-    let _fixture_b = fixture_b;
-    let _view_b = view_b;
-    for module in [&mut module_a, &mut module_b] {
-        module.exports = vec![
-            "C_GetFunctionList".into(),
-            "C_GetInterfaceList".into(),
-            "C_GetInterface".into(),
-        ];
-    }
-    // Distinct view ids: the second child re-opens under id 1, and its
-    // module rides that id so the candidate binds it to the right view.
-    module_b.view = ProcessViewId::for_test(1);
-    own_all_raws_under(&mut pins_b, ProcessViewId::for_test(1));
-    let mut engine = Engine::empty();
-    engine.inputs.scope = Scope::System;
-    // Closed universe: this completion measures the window and the
-    // return's own slot, so the service tick must not admit live host
-    // processes (a zero cap selects nothing new and retires nothing).
-    engine.turnover.max_scan_pids = 0;
-    engine.view_table.ids.set_next(2);
-    engine.view_table.views.push(view_a);
-    engine
-        .view_table.views
-        .push(ProcessView::open(ProcessViewId::for_test(1), _fixture_b.child.id()).unwrap());
-    let mut pins = pins_a;
-    let skipped = pins.absorb(pins_b);
-    let candidate = engine
-        .live_candidate(pins, vec![module_a, module_b], skipped)
-        .unwrap();
-    let mut session = ScriptedSession::default();
-    session.dynamic_attach_reports_added = true;
-    session.dynamic_loader_reports_added = true;
-    let mut additions_allowed = true;
-    let outcome = engine
-        .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
-        .unwrap();
-    assert!(outcome.accepted());
-    // Only the table view arms up front; the plain view's loader stays
-    // unarmed so the completion arms it and the attach sleeps.
-    engine
-        .arm_loader_or_partial(
-            1,
-            &mut session,
-            &mut additions_allowed,
-            &mut PendingViewRetirements::new(),
-        )
-        .unwrap();
-    // Its look would find the table by a scan; here the return finds it.
-    engine.loader.clear_scans();
-    assert!(additions_allowed);
-    // Only the table view's exports attach up front: the scripted return
-    // below must name a live binding. The plain view's exports attach
-    // during the completion like production.
-    let mut pending_views = PendingViewRetirements::new();
-    let mut closure = PauseClosure::new(true);
-    let mut export_incomplete = BTreeSet::new();
-    let outcome =
-        engine.attach_refreshed_exports(ProcessViewId::for_test(1), &mut session, &mut additions_allowed);
-    engine.note_export_attach_outcome(
-        ProcessViewId::for_test(1),
-        outcome,
-        &mut pending_views,
-        &mut closure,
-        &mut export_incomplete,
-    );
-    let binding = *engine.selection.selection_bindings.values().next().unwrap();
-    // The return below must travel the exhausted-authority path (like the
-    // selection twin it copies) so the fresh table word becomes a slot.
-    let tuple = LiveSelectionTuple {
-        module: binding.provider,
-        request: SelectionRequest {
-            name: SelectionNameClass::ExactStandard,
-            version: SelectionVersionClass::Null,
-            flags: 0,
-        },
-        rv: 0,
-        result: Some(SelectionRequest {
-            name: SelectionNameClass::Other,
-            version: SelectionVersionClass::Other,
-            flags: 0,
-        }),
-        inventory_matches: Vec::new(),
-        authority: SelectionAuthority::None,
-        count: 1,
-    };
-    for flags in 0..MAX_LIVE_SELECTION_TUPLES {
-        engine
-            .publish.capture_facts
-            .history
-            .selections
-            .push(LiveSelectionTuple {
-                request: SelectionRequest {
-                    flags: flags as u64,
-                    ..tuple.request
-                },
-                ..tuple.clone()
-            });
-    }
-    let provider = engine.publish.pinned.summary(binding.object).unwrap();
-    let file = engine.publish.pinned.file_for(binding.object).unwrap();
-    let offset = ElfSnapshot::read(&file)
-        .unwrap()
-        .defined_symbol("seed_selection_table")
-        .unwrap()
-        .unwrap()
-        .file_offset;
-    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", _fixture_b.child.id())).unwrap())
-        .unwrap();
-    let mapping = maps
-        .iter()
-        .find(|mapping| {
-            ObjectKey::of(mapping) == provider.key
-                && offset
-                    .checked_sub(mapping.file_offset)
-                    .is_some_and(|delta| delta < mapping.end - mapping.start)
-        })
-        .unwrap();
-    let address = mapping.start + offset - mapping.file_offset;
-    let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
-    record.kind = DISCOVERY_KIND_INTERFACE_RETURN;
-    record.pid_tgid = u64::from(_fixture_b.child.id()) << 32;
-    record.case_id = DISCOVERY_NAME_EXACT_STANDARD;
-    record.interface_index = DISCOVERY_VERSION_NULL;
-    record.name_class = DISCOVERY_NAME_OTHER;
-    record.selection_version_class = DISCOVERY_VERSION_OTHER;
-    record.table_ptr = address;
-    record.binding_id = binding.id;
-    assert!(
-        valid_discovery_record(&record),
-        "real opaque transport carries an address, not fabricated prefix words"
-    );
-    // A live foreign provider this completion never set up, parked at the
-    // head of the admission window: without the closed universe, the
-    // completion's tick admits it and its static slot doubles the count.
-    let (foreign, _foreign_view, _foreign_module, _foreign_pins) =
-        loaded_seed_provider_with_seed_table(false, true);
-    let foreign_pid = foreign.child.id();
-    let _foreign = foreign;
-    engine
-        .scheduler
-        .note_new_view_attempt(foreign_pid.saturating_sub(1));
-    engine.loader.initial_arming_pending = true;
-    assert!(
-        engine.publish.plan.slots.is_empty(),
-        "no counting coverage before the completion"
-    );
-    session.before_dynamic_loader_attach = Some(Box::new(|| {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }));
-    session
-        .dequeues
-        .push_back(Ok(Some(crate::events::DiscoveryItem::Record(record))));
-    let known: BTreeSet<_> = engine.publish.modules.iter().map(|m| m.object).collect();
-    engine
-        .complete_initial_arming(&mut session, &|| false)
-        .expect("healthy completion runs");
-    // The look after the plain view's arm may add that view's own slots.
-    let slots = &engine.publish.plan.slots;
-    let returned = slots.iter().filter(|slot| slot.object == binding.object);
-    assert_eq!(
-        returned.count(),
-        1,
-        "the closed universe keeps the count at the return's own slot"
-    );
-    assert!(slots.iter().all(|slot| known.contains(&slot.object)));
-    let gap = engine
-        .publish.counters
-        .object_skips
-        .iter()
-        .find(|skip| skip.subject == "initial loader arming")
-        .expect("the real-clock window names its gap");
-    assert!(
-        gap.reason.contains("ms after the capturing: line")
-            && gap.reason.contains("were not counted"),
-        "the gap names the measured window: {}",
-        gap.reason
-    );
-    assert!(
-        !gap.reason.contains("finished 0ms"),
-        "the measured window is nonzero: {}",
-        gap.reason
-    );
+    real_clock_window_completion(true, "the closed universe keeps the count at the return's own slot");
 }
 
 /// Startup B4 twin (negative): gated views arm nothing post-ready, so even

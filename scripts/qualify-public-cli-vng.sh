@@ -211,7 +211,7 @@ if [ "$ROCKY_DISK" -eq 0 ]; then
         *) echo "qualify-public-cli-vng: nested-call leg failed (nest_exit=$nest_exit)" >&2; exit 1;;
     esac
     shared_exit=$(sed -n 's/^shared_exit=//p' "$OUT/shared-image.log" 2>/dev/null | tail -n 1)
-    grep -E '^(PASS|FAIL) ' "$OUT/shared-image.log" 2>/dev/null
+    grep -E '^(PASS|FAIL|KI-58) ' "$OUT/shared-image.log" 2>/dev/null
     case "$shared_exit" in
         0) ;;
         *) echo "qualify-public-cli-vng: shared-image leg failed (shared_exit=$shared_exit)" >&2; exit 1;;

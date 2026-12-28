@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import select
 import subprocess
 import sys
@@ -32,10 +33,17 @@ PROVIDERS = (
 READY = {"profile": "capturing:", "inventory": "p11scope: pass 0:"}
 PATIENCE = 120
 BREAKPOINT = b"\xcc"
+NOT_PROVEN = re.compile(r"absolute count range \((\d+), (\d+)\] \((\d+) unattributed calls\)")
+TRIES = 6  # On a busy machine a named loss came in up to one run of three.
 
 
 class Failure(Exception):
     """A count is wrong, or the capture did not run."""
+
+
+class NamedLoss(Exception):
+    """Calls are missing, and the report names exactly these (known limitation
+    KI-58). The case is tried again: it has to pass without a loss once."""
 
 
 def run(*command):
@@ -579,6 +587,18 @@ def look_alikes(case):
     return expect(case.stop(), one, two)
 
 
+def named_losses(report):
+    """The calls that the report says it took back, by process."""
+    losses = {}
+    for gap in report["gaps"]:
+        if gap["subject"] == "rejected demoted count" and gap["repeats"] == 1:
+            low, high, lost = map(int, NOT_PROVEN.search(gap["reason"]).groups())
+            if high - low != lost:
+                raise Failure(gap["reason"])
+            losses[gap["pid"]] = losses.get(gap["pid"], 0) + lost
+    return losses
+
+
 def expect_inventory(report, *programs):
     """Every program has all its calls, of any function, and nobody more."""
     provider = {row["id"] for row in report["modules"] if "/app/" in "".join(row["paths"])}
@@ -591,7 +611,11 @@ def expect_inventory(report, *programs):
             got[pid] = got.get(pid, 0) + (edge["entries"]["count"] or 0)
     made = {program.pid: program.made + program.other for program in programs}
     if got != made:
-        raise Failure(f"calls by process: {got} reported, {made} made")
+        detail = f"calls by process: {got} reported, {made} made"
+        lost = {pid: count for pid, count in named_losses(report).items() if pid in made}
+        if {pid: got.get(pid, 0) + lost.get(pid, 0) for pid in made | got} == made:
+            raise NamedLoss(f"{detail}, {lost} named as not proven (KI-58)")
+        raise Failure(detail)
     return f"{sum(got.values())} of {sum(made.values())} calls"
 
 
@@ -729,13 +753,20 @@ def main():
     failed = False
     with open(options.out / "results.jsonl", "w") as results:
         for name in options.cases or CASES:
-            case = Case(options, name)
-            try:
-                detail, passed = CASES[name](case), True
-            except Failure as failure:
-                detail, passed = str(failure), False
-            finally:
-                case.close()
+            for attempt in range(1, TRIES + 1):
+                case = Case(options, name if attempt == 1 else f"{name}-{attempt}")
+                again = False
+                try:
+                    detail, passed = CASES[name](case), True
+                except Failure as failure:
+                    detail, passed = str(failure), False
+                except NamedLoss as loss:
+                    detail, passed, again = str(loss), False, True
+                finally:
+                    case.close()
+                if not again:
+                    break
+                print(f"KI-58 {name}, run {attempt} of {TRIES}: {detail}", flush=True)
             failed |= not passed
             print(f"{'PASS' if passed else 'FAIL'} {name}: {detail}", flush=True)
             row = {

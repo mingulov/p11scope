@@ -11,6 +11,7 @@ checker never claims system-wide per-caller attribution.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -1900,9 +1901,11 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                                      "per-caller attribution is not established")
 
 
-def one_file_judge(scene, profile, inventory, old, new):
+def one_file_judge(scene, profile, inventory, old, new, release):
     """A container touched its library while both commands watched. Returns what
-    they counted; every call of the loops must be in both reports."""
+    they counted; every call of the loops must be in both reports. Before Linux
+    6.8 inventory cannot read the file from before the change any more (KI-63):
+    there it must name every call of the old program that it leaves out."""
     ledgers = {}
     for name, text in (("old", old), ("new", new)):
         rows = [parse(line[7:]) for line in text.splitlines() if line.startswith("LEDGER ")]
@@ -1926,6 +1929,9 @@ def one_file_judge(scene, profile, inventory, old, new):
         count = seen.get(ledgers[name]["pid"], 0)
         # A program that starts while it is watched sets its session up as well.
         extra = 0 if name == "old" else 6
+        if name == "old" and tuple(map(int, re.findall(r"\d+", release)[:2])) < (6, 8):
+            count += sum(int(left) for gap in inventory["gaps"] for left in
+                         re.findall(r"; up to (\d+) calls made after that", gap["reason"]))
         require(loop <= count <= loop + extra, f"inventory, {name}: want {loop}, got {count}")
     return f"{want['C_Digest']} C_Digest calls in profile; inventory {sorted(seen.values())}"
 
@@ -1935,7 +1941,7 @@ def main(argv=None):
         scene, profile, inventory, old, new = sys.argv[2:]
         try:
             print(one_file_judge(scene, parse(read(Path(profile))), parse(read(Path(inventory))),
-                                 read(Path(old)), read(Path(new))))
+                                 read(Path(old)), read(Path(new)), os.uname().release))
         except (EvidenceError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
             print(f"{type(error).__name__}: {error}")
             return 1

@@ -5317,18 +5317,20 @@ class OneFileJudge(unittest.TestCase):
     """A library that a container touched: both commands have every call."""
 
     @staticmethod
-    def judge(scene, *, profile=50, old=120, new=186):
+    def judge(scene, *, profile=50, old=120, new=186, left=0, release="6.12.111"):
         def ledger(pid, calls):
             rows = [{"name": name, "attempts": calls} for name in NAMES]
             return "LEDGER " + json.dumps({"pid": pid, "complete": True, "functions": rows})
         report = {"functions": [{"names": [name], "calls": calls}
                                 for name in NAMES for calls in (20, profile - 20)]}
         inventory = {
+            "gaps": [{"reason": "the library file was changed while the program used it; up to "
+                                f"{left} calls made after that are not in the row of the old file"}],
             "callers": [{"id": "c0", "pid": 7}, {"id": "c1", "pid": 8}],
             "edges": [{"caller": "c0", "entries": {"count": old}},
                       {"caller": "c1", "entries": {"count": new}}]}
         return _ORACLE_MOD["one_file_judge"](
-            scene, report, inventory, ledger(7, 20), ledger(8, 30))
+            scene, report, inventory, ledger(7, 20), ledger(8, 30), release)
 
     def test_every_call_is_needed_in_both_reports(self):
         self.assertIn("50 C_Digest", self.judge("stays"))
@@ -5337,6 +5339,12 @@ class OneFileJudge(unittest.TestCase):
         for missing in ({"profile": 40}, {"old": 119}, {"new": 0}, {"new": 187}):
             with self.assertRaises(_ORACLE_MOD["EvidenceError"], msg=missing):
                 self.judge("stays", **missing)
+
+    def test_calls_left_out_are_named_and_only_before_linux_6_8(self):
+        self.judge("stays", old=0, left=120, release="6.6.157")
+        for wrong in ({"left": 119, "release": "6.6.157"}, {"left": 120, "release": "6.8.0-142"}):
+            with self.assertRaises(_ORACLE_MOD["EvidenceError"], msg=wrong):
+                self.judge("stays", old=0, **wrong)
 
 
 if __name__ == "__main__":

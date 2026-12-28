@@ -196,7 +196,9 @@ changed copy of the file. Programs that run already keep the old file.
 - `inventory`: programs that run already and programs that load the copy are
   counted, but after a change during the capture later signatures have no key.
   A program with the old file has its calls and no keys. Start again after the
-  change to get the keys of the changed copy.
+  change to get the keys of the changed copy. Before Linux 6.8 the calls that a
+  program with the old file makes after the change are left out; the report
+  says how many.
 - A copy that is written over while programs use it: under `inventory` calls
   just before and after that can be missing, also those of programs with the
   file before the copy. The report names them.

@@ -119,7 +119,13 @@ impl InventoryAttachSet {
             id: object,
             relation: set.relation(object, pins, id, prepared),
             found_by,
-            ended: set.objects[object.0 as usize].changed.is_some(),
+            hooks: match &set.objects[object.0 as usize] {
+                RetainedObject {
+                    changed: Some(_), ..
+                } => Hooks::Ended,
+                it if it.target.is_lost() => Hooks::Stopped,
+                _ => Hooks::Count,
+            },
         };
         let mut all = Vec::new();
         for object in self.by_raw.get(&key).cloned().unwrap_or_default() {
@@ -136,9 +142,8 @@ impl InventoryAttachSet {
             all.push(one);
         }
         // Each further comparison can be a question to the kernel.
-        let is_known = |it: &Held<_>| it.counts() && it.relation == Relation::Same;
         for object in self.by_content.get(content).into_iter().flatten() {
-            if all.iter().any(is_known) {
+            if all.iter().any(Held::serves) {
                 break;
             }
             if all.iter().all(|it| it.id != *object) {
@@ -170,7 +175,8 @@ impl InventoryAttachSet {
         true
     }
 
-    /// The library file of `object` was written over. Its hooks stay with what
+    /// The library file of `object` was written over, or was found changed before
+    /// it became the same again. Its hooks stay with what
     /// they counted, and the report says so once.
     fn end_old_bytes(&mut self, object: AttachObjectId, gaps: &mut Vec<AttachGap>) {
         let object = &mut self.objects[object.0 as usize];
@@ -180,6 +186,7 @@ impl InventoryAttachSet {
         let reason = "the library file was changed while it was watched; its calls until then \
                       stay with the old file, and its new content is a new file from then on";
         object.changed = Some(reason.into());
+        object.target.end();
         self.invalidate_count_memberships();
         gaps.push(AttachGap {
             subject: CHANGED_SUBJECT.into(),
@@ -191,14 +198,18 @@ impl InventoryAttachSet {
     /// Drops one member from a raw key's routing list, removing the key
     /// once no member names it.
     fn drop_raw_member(&mut self, key: &ObjectKey, object: AttachObjectId) {
+        let Some(objects) = self.by_raw.get_mut(key) else {
+            return;
+        };
+        let Some(at) = objects.iter().position(|member| *member == object) else {
+            return;
+        };
+        objects.remove(at);
+        if objects.is_empty() {
+            self.by_raw.remove(key);
+        }
         if self.objects[object.0 as usize].target.object_key() != *key {
             self.aliases = self.aliases.saturating_sub(1);
-        }
-        if let Some(objects) = self.by_raw.get_mut(key) {
-            objects.retain(|member| *member != object);
-            if objects.is_empty() {
-                self.by_raw.remove(key);
-            }
         }
     }
 

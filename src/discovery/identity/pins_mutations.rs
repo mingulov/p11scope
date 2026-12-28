@@ -370,7 +370,7 @@ impl PinnedObjects {
                 // Its key, or a name that still leads to it.
                 found_by: FoundBy::Number,
                 // One that was written over is not held any more.
-                ended: false,
+                hooks: Hooks::Count,
             })
             .collect()
     }

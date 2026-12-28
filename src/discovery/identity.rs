@@ -27,7 +27,7 @@ use p11scope_manifest::identity::{
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use p11scope_providers::Held as FileHeld;
 use p11scope_providers::{
-    FileChoice, FileRefusal, FoundBy, LookFor, PassFacts, Relation, SeenFile, choose,
+    FileChoice, FileRefusal, FoundBy, Hooks, LookFor, PassFacts, Relation, SeenFile, choose,
 };
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};

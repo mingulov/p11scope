@@ -776,3 +776,86 @@ fn a_cgroup_pass_hooks_more_files_than_any_preparation_ceiling() {
         assert!(used < count * 40, "{count} files took {used} units");
     }
 }
+
+/// What happens to a library between two passes, while the capture reads its
+/// counts once.
+#[derive(Clone, Copy)]
+enum Between {
+    /// Written over before the reading, and its first bytes are back after it.
+    Restored,
+    /// Touched in the upper layer of a container.
+    TouchedCopy,
+}
+
+/// One library through a pass, a change that a reading of the counts notices,
+/// and three more passes. In the end its present hooks have to count.
+fn counted_after(between: Between, is_cgroup: bool) {
+    use crate::discovery::identity::{
+        ScriptedAnswer, let_files_be_on_an_overlay_for_test, let_kernel_say_for_test,
+    };
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+    let dir = tempfile::tempdir().unwrap();
+    let path = provider(&dir, "lib.so", "first");
+    let mut set = InventoryAttachSet::new(budget(4096));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    let pass = |set: &mut InventoryAttachSet| {
+        let mut pins = real_scan_pin(&path, None, 1, "sha-first");
+        if matches!(between, Between::TouchedCopy) {
+            let_files_be_on_an_overlay_for_test(&mut pins);
+        }
+        let id = pins.pinned().next().unwrap().id;
+        let plan = lower(
+            &[copyup_module_for(&pins, &path, id, &offsets(3), None)],
+            &pins,
+            policy,
+        );
+        let outcome = if is_cgroup {
+            prepared_pass(set, &plan, &pins)
+        } else {
+            set.absorb(&plan, &pins)
+        };
+        let gaps = outcome.gaps.iter().map(|gap| gap.subject.clone());
+        gaps.collect::<Vec<_>>()
+    };
+    assert!(pass(&mut set).is_empty());
+    // The capture holds its own copy of the file for the hooks that it set.
+    let old = set.target(AttachObjectId(0)).unwrap().share();
+    assert_eq!(old.check_unchanged(), Ok(true));
+    // The next change gets another time.
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(40));
+    wait();
+    match between {
+        Between::Restored => std::fs::write(&path, "other, longer").unwrap(),
+        Between::TouchedCopy => {
+            let mode = std::fs::metadata(&path).unwrap().permissions();
+            std::fs::set_permissions(&path, mode).unwrap();
+        }
+    }
+    assert_eq!(old.check_unchanged(), Ok(false));
+    if matches!(between, Between::Restored) {
+        wait();
+        std::fs::write(&path, "first").unwrap();
+    }
+    let gaps = pass(&mut set);
+    assert_eq!(set.len(), 6, "the file is hooked anew: {gaps:?}");
+    assert_eq!(gaps, [CHANGED_SUBJECT], "the change is named");
+    let new = set.target(AttachObjectId(1)).unwrap().share();
+    assert_eq!(new.check_unchanged(), Ok(true), "its calls count");
+    assert_eq!(old.check_unchanged(), Ok(false), "and count once");
+    for _ in 0..2 {
+        assert!(pass(&mut set).is_empty());
+        assert_eq!(set.len(), 6, "a quiet pass adds nothing");
+    }
+}
+
+#[test]
+fn a_library_restored_after_its_change_was_noticed_is_counted_again() {
+    counted_after(Between::Restored, false);
+    counted_after(Between::Restored, true);
+}
+
+#[test]
+fn a_changed_copy_touched_again_is_counted_again() {
+    counted_after(Between::TouchedCopy, false);
+    counted_after(Between::TouchedCopy, true);
+}

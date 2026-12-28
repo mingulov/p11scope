@@ -53,7 +53,7 @@ use crate::discovery::identity::{
     PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
-use p11scope_providers::{FileChoice, FoundBy, Held, PassFacts, Relation, choose};
+use p11scope_providers::{FileChoice, FoundBy, Held, Hooks, PassFacts, Relation, choose};
 use scopekit_elf::ElfAbi;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};

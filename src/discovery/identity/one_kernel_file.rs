@@ -935,7 +935,7 @@ fn fold_by_names(pinned: &mut PinnedObjects) -> usize {
             id: *first,
             relation: Relation::between(&pinned.by_id[first], entry),
             found_by: FoundBy::Bytes,
-            ended: false,
+            hooks: Hooks::Count,
         });
         match choose(held.as_slice(), PassFacts::default()) {
             FileChoice::Known(first) => {

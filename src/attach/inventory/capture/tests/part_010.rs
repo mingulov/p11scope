@@ -389,3 +389,85 @@ fn the_files_of_a_reading_share_one_short_wait() {
     book.last_reading_until = Some(end);
     assert_eq!(read(&mut book).1, end);
 }
+
+/// The capture's own copies of the files that it hooked.
+type HeldTargets = BTreeMap<u32, RetainedInventoryTarget>;
+
+fn is_same_file(held: &HeldTargets, one: AttachObjectId, other: AttachObjectId) -> bool {
+    let sameness = held[&one.index()].sameness(&held[&other.index()]);
+    sameness == scopekit_identity::file::Sameness::Same
+}
+
+/// Hooks the files of `delta` as the capture does.
+fn hook(harness: &mut Harness, held: &mut HeldTargets, fixture: &SetFixture, delta: TargetDelta) {
+    for object in &delta.objects {
+        let target = fixture.set.target(*object).unwrap();
+        held.insert(object.index(), target.share());
+    }
+    let receipt = harness.extend(delta, &fixture.set);
+    let same_file = |one, other| is_same_file(held, one, other);
+    harness.book.note_replaced(&receipt, same_file);
+}
+
+/// One reading over all rows that asks the held files themselves: the calls
+/// counted, by file, and the calls left out.
+fn read_asking(
+    book: &mut CaptureBook,
+    rows: &mut FakeRows,
+    held: &HeldTargets,
+) -> (Vec<(u32, u64)>, Vec<u64>) {
+    let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
+    let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
+    let files = HeldFiles {
+        answers: &|objects, until| {
+            let answer = |one: &u32| (*one, held[one].file_answer_until(until).unwrap());
+            objects.iter().map(answer).collect()
+        },
+        same_file: &|one, other| is_same_file(held, one, other),
+    };
+    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, files);
+    let first = batch.rows.iter().map(|row| (row.object, row.entry_count));
+    let later = batch.counts.iter().map(|row| (row.object, row.count));
+    let counted = first.chain(later).map(|(object, count)| (object.index(), count));
+    let left_out = batch.files.after_change.iter().map(|one| one.count);
+    (counted.collect(), left_out.collect())
+}
+
+/// A library is written over, a reading of the counts notices it, and its first
+/// bytes are back before the next pass. The pass sets new hooks, and later calls
+/// are in the row of the new file alone.
+#[test]
+fn calls_count_again_after_a_noticed_change_was_undone() {
+    let mut fixture = SetFixture::new(16);
+    let mut harness = Harness::new(16, None);
+    let mut rows = FakeRows::default();
+    let mut held = HeldTargets::new();
+
+    let delta = fixture.pass("lib.so", 2);
+    hook(&mut harness, &mut held, &fixture, delta);
+    rows.insert(key(1, 0), Some(value(40, 0)));
+    let read = read_asking(&mut harness.book, &mut rows, &held);
+    assert_eq!(read, (vec![(0, 1)], vec![]));
+
+    std::thread::sleep(Duration::from_millis(40));
+    std::fs::write(&fixture.paths[0], "other bytes, and more of them").unwrap();
+    set_count(&mut rows, 1, 5);
+    let read = read_asking(&mut harness.book, &mut rows, &held);
+    assert_eq!(read, (vec![], vec![5]));
+
+    std::thread::sleep(Duration::from_millis(40));
+    fixture.paths.clear();
+    let delta = fixture.pass("lib.so", 2);
+    assert_eq!(delta.endpoints.len(), 2, "the file is hooked anew");
+    let endpoint = delta.endpoints[0].id.0;
+    hook(&mut harness, &mut held, &fixture, delta);
+    // From here on the old hooks see each call, too. They are heard once more,
+    // for the calls before the new hooks.
+    rows.insert(key(1, 1), Some(value(40, endpoint)));
+    set_count(&mut rows, 1, 6);
+    let read = read_asking(&mut harness.book, &mut rows, &held);
+    assert_eq!(read, (vec![(1, 1)], vec![6]));
+    set_count(&mut rows, 1, 7);
+    let read = read_asking(&mut harness.book, &mut rows, &held);
+    assert_eq!(read, (vec![], vec![]));
+}

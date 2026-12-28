@@ -11,6 +11,6 @@ mod seen;
 #[cfg(test)]
 mod tests;
 
-pub use self::choice::{FileChoice, FoundBy, Held, LookFor, PassFacts, Relation, choose};
+pub use self::choice::{FileChoice, FoundBy, Held, Hooks, LookFor, PassFacts, Relation, choose};
 pub use self::refusal::{FileRefusal, SECOND_COPY_REASON};
 pub use self::seen::SeenFile;

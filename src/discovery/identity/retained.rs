@@ -3,6 +3,7 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Clone)]
 pub(super) struct Entry {
@@ -259,6 +260,17 @@ pub(crate) struct RetainedInventoryTarget {
     pub(super) changed: std::cell::Cell<bool>,
     /// Where hooks were set for this owner, as long as it lives.
     hook: HookFile,
+    /// Shared by all owners of this target.
+    end: Arc<TargetEnd>,
+}
+
+/// What one owner of a target has to know of the others.
+#[derive(Debug, Default)]
+struct TargetEnd {
+    /// One of them was told that the file is not the proven one any more.
+    lost: AtomicBool,
+    /// New hooks take the place of those set through this target.
+    ended: AtomicBool,
 }
 
 /// A collection's finite snapshot of already-retained attach targets. Every
@@ -348,6 +360,7 @@ impl RetainedInventoryTarget {
             hook: HookFile::of(&entry),
             entry,
             changed: std::cell::Cell::new(false),
+            end: Arc::default(),
         }
     }
 
@@ -368,6 +381,7 @@ impl RetainedInventoryTarget {
             entry: self.entry.clone(),
             changed: std::cell::Cell::new(self.changed.get()),
             hook: self.hook.clone(),
+            end: self.end.clone(),
         }
     }
 
@@ -429,11 +443,27 @@ impl RetainedInventoryTarget {
     }
 
     fn latched(&self, answer: Result<FileAnswer, String>) -> Result<FileAnswer, String> {
-        if self.changed.get() {
+        if self.changed.get() || self.end.ended.load(Ordering::Relaxed) {
             return Ok(FileAnswer::Changed);
         }
         self.changed.set(answer == Ok(FileAnswer::Changed));
+        if !matches!(answer, Ok(FileAnswer::Proven | FileAnswer::Reading)) {
+            self.end.lost.store(true, Ordering::Relaxed);
+        }
         answer
+    }
+
+    /// Whether an owner was told that the file is not the proven one any more.
+    /// It leaves out all later calls, also when the file is as before again or
+    /// gets another name. This asks nothing.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.end.lost.load(Ordering::Relaxed)
+    }
+
+    /// The file gets new hooks. No owner is told again that it is proven, or
+    /// calls would be counted through the old hooks, too.
+    pub(crate) fn end(&self) {
+        self.end.ended.store(true, Ordering::Relaxed);
     }
 
     /// Whether the file is proven now: false also while it is read again.

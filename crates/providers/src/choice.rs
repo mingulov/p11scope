@@ -91,26 +91,41 @@ pub enum FoundBy {
     Bytes,
 }
 
+/// What the hooks of a held file are good for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hooks {
+    Count,
+    /// Somebody found the file changed, and what they see is left out since
+    /// then. That stays, also when the file has its first bytes again.
+    Stopped,
+    /// The file was given up for its new bytes ([`FileChoice::NewBytes`]).
+    Ended,
+}
+
 /// A held file that the seen one can be, or be a copy of.
 #[derive(Debug, Clone, Copy)]
 pub struct Held<I> {
     pub id: I,
     pub relation: Relation,
     pub found_by: FoundBy,
-    /// It was written over: its hooks count nothing new.
-    pub ended: bool,
+    pub hooks: Hooks,
 }
 
 impl<I> Held<I> {
     /// Whether the file has a say about the number.
     pub fn counts(&self) -> bool {
         let is_perhaps_one = matches!(self.relation, Relation::Untold | Relation::PerhapsApart);
-        !self.ended
+        self.hooks != Hooks::Ended
             && match self.found_by {
                 FoundBy::Number => true,
                 FoundBy::OldNumber => self.relation.is_one_file() || is_perhaps_one,
                 FoundBy::Bytes => self.relation == Relation::Same,
             }
+    }
+
+    /// Whether its hooks count the calls into the seen file.
+    pub fn serves(&self) -> bool {
+        self.counts() && self.relation == Relation::Same && self.hooks == Hooks::Count
     }
 }
 
@@ -130,7 +145,8 @@ pub enum FileChoice<I> {
     New,
     /// The copy of this one, or the file below it: both get hooks.
     Beside(I),
-    /// This one was written over: it ends, and the file is hooked anew.
+    /// This one was written over, or its hooks count nothing any more: it ends,
+    /// and the file is hooked anew.
     NewBytes(I),
     /// What is held stays, and an answer is missing.
     LookAgain(LookFor),
@@ -166,9 +182,9 @@ pub fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
     }
     let held: Vec<_> = held.iter().filter(|it| it.counts()).collect();
     let one = |relation| held.iter().find(|it| it.relation == relation);
-    if let Some(known) = one(Relation::Same) {
+    if let Some(known) = held.iter().find(|it| it.serves()) {
         FileChoice::Known(known.id)
-    } else if let Some(old) = one(Relation::NewBytes) {
+    } else if let Some(old) = one(Relation::Same).or_else(|| one(Relation::NewBytes)) {
         FileChoice::NewBytes(old.id)
     } else if one(Relation::Changing).is_some() {
         FileChoice::LookAgain(LookFor::Bytes)

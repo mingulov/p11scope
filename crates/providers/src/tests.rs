@@ -14,7 +14,7 @@ fn held(id: u8, relation: Relation) -> Held<u8> {
         id,
         relation,
         found_by: FoundBy::Number,
-        ended: false,
+        hooks: Hooks::Count,
     }
 }
 
@@ -97,12 +97,40 @@ const ALL: [Relation; 8] = [
 fn an_ended_file_has_no_say() {
     for relation in ALL {
         let ended = Held {
-            ended: true,
+            hooks: Hooks::Ended,
             ..held(1, relation)
         };
         assert_eq!(choose(&[ended], NOTHING), FileChoice::New, "{relation:?}");
         let now = held(2, Relation::Same);
         assert_eq!(choose(&[ended, now], NOTHING), FileChoice::Known(2));
+    }
+}
+
+/// The seen file is the held one, but its hooks count nothing any more: it needs
+/// new ones, unless another held file serves it. Else such a file has the same
+/// say as any other.
+#[test]
+fn a_file_whose_hooks_stopped_is_hooked_anew() {
+    for relation in ALL {
+        for found_by in [FoundBy::Number, FoundBy::OldNumber, FoundBy::Bytes] {
+            let counting = Held {
+                found_by,
+                ..held(1, relation)
+            };
+            let stopped = Held {
+                hooks: Hooks::Stopped,
+                ..counting
+            };
+            let expected = match relation {
+                Relation::Same => FileChoice::NewBytes(1),
+                _ => choose(&[counting], NOTHING),
+            };
+            assert_eq!(choose(&[stopped], NOTHING), expected, "{relation:?}");
+            let now = held(2, Relation::Same);
+            for both in [[stopped, now], [now, stopped]] {
+                assert_eq!(choose(&both, NOTHING), FileChoice::Known(2));
+            }
+        }
     }
 }
 

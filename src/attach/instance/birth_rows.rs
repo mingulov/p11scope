@@ -115,14 +115,6 @@ pub(crate) enum BirthObservationRefusal {
     /// negative's. An absence witness must not bridge a gap that
     /// invalidated its authority; the positive stays withheld.
     NegativeFenceMismatch,
-    /// The retained partition receipt no longer matches current
-    /// partition truth (its fence is stale, its epochs moved, or its
-    /// partitions changed). A seal reuses the same retained witness
-    /// on every retry, so this is a definitive negative about that
-    /// witness, not a contended attempt: delivery falls back
-    /// promptly instead of retrying through the watchdog delay.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
-    RetainedWitnessMismatch,
     /// The capture stopped (Finish detached the native probes): no
     /// later take can ever succeed, so this is final, never the
     /// contention retry. A seal pending at stop falls back at once

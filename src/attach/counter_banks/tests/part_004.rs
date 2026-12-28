@@ -674,6 +674,13 @@ fn provider_custody(first: Option<RetainedInventoryTarget>) -> NativeCustody {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommitAck {
+    Absent,
+    Present(BankCommit),
+    Unreadable,
+}
+
 #[derive(Default)]
 struct Native {
     trace: Vec<&'static str>,

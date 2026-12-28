@@ -446,12 +446,4 @@ impl Session {
             snapshot,
         })
     }
-
-    #[cfg(test)]
-    pub(crate) fn counter_budgets(&self, rv_used: usize) -> Result<CounterBudgets, BankRefusal> {
-        self.counter_banks
-            .as_ref()
-            .ok_or(BankRefusal::Shape(BankShapeCause::BanksMissingForView))?
-            .budgets(rv_used)
-    }
 }

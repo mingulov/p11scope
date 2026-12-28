@@ -308,17 +308,27 @@ fn counter_bank_mode_objects_load_lp64() {
         "counts-bank-growth-v2,timestamps-bank-growth-v2,latency-bank-growth-v2"
     );
     let directory = tempfile::tempdir().expect("counter load directory");
-    for (mode, token, counter_mode) in [
-        ("counts", "counts-bank-growth-v2", CounterMode::Counts),
+    for (mode, token, counter_mode, value_bytes) in [
+        (
+            "counts",
+            "counts-bank-growth-v2",
+            CounterMode::Counts,
+            24u32,
+        ),
         (
             "timestamps",
             "timestamps-bank-growth-v2",
             CounterMode::Timestamps,
+            40,
         ),
-        ("latency", "latency-bank-growth-v2", CounterMode::Latency),
+        (
+            "latency",
+            "latency-bank-growth-v2",
+            CounterMode::Latency,
+            296,
+        ),
     ] {
-        let artifact = bank_mode_artifact(token).unwrap();
-        let path = directory.path().join(artifact.object);
+        let path = directory.path().join(format!("p11scope-ebpf-{token}"));
         std::fs::write(&path, super::counter_object_for_mode(counter_mode))
             .expect("write embedded bank object");
         let check = std::process::Command::new("python3")
@@ -371,7 +381,7 @@ fn counter_bank_mode_objects_load_lp64() {
                 inner.max_entries(),
                 inner.map_flags()
             ),
-            (6, 4, artifact.value_bytes, 512, 0),
+            (6, 4, value_bytes, 512, 0),
             "{mode} actual inner template"
         );
         drop(parsed);
@@ -415,7 +425,7 @@ fn counter_bank_mode_objects_load_lp64() {
         let native_banks: Vec<_> = (0..16)
             .map(|bank| {
                 aya::maps::MapData::create(
-                    aya_obj::Map::new_from_params(6, 4, artifact.value_bytes, 512, 0),
+                    aya_obj::Map::new_from_params(6, 4, value_bytes, 512, 0),
                     &format!("{mode}_bank{bank}"),
                     None,
                 )
@@ -437,7 +447,7 @@ fn counter_bank_mode_objects_load_lp64() {
                     (
                         aya::maps::MapType::PerCpuArray,
                         4,
-                        artifact.value_bytes,
+                        value_bytes,
                         512,
                         0
                     ),

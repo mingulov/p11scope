@@ -196,7 +196,7 @@ fn counter_start_raises_nofile_from_soft_1024_lp64() {
             raised > 1024,
             "the Engine start raised the soft limit, got {raised}"
         );
-        assert_eq!(session.counter_budgets(0).unwrap().endpoints.published, 512);
+        assert_eq!(published_endpoints(&session, &engine), 512);
         drop(session);
         drop(engine);
     });
@@ -454,7 +454,7 @@ fn counter_cli_capture_cell_with_selection_inner(
         .start_session(policy, capture_args.ring_bytes, capture_args.attach_backend)
         .expect("counter session starts");
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         STAGED
     );
     parts.fixture.command("START");

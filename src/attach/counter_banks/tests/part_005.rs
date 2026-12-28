@@ -64,7 +64,7 @@ fn staging_precharges_before_native_mutation_and_links_return_first() {
         BankPublication::Refused(BankRefusal::Budget)
     );
     assert!(native.trace.is_empty());
-    assert_eq!(directory.legacy_published_mask().unwrap(), 0);
+    assert_eq!(directory.published_indices().collect::<Vec<_>>(), [] as [u32; 0]);
     drop(native);
 }
 
@@ -97,7 +97,7 @@ fn exact_commit_ack_publishes_once_and_preserves_old_routes() {
     assert_eq!(native.metadata[&1].transaction, new);
     assert_eq!(native.commits[&old].mask, 1);
     assert_eq!(native.commits[&new].mask, 2);
-    assert_eq!(directory.legacy_published_mask().unwrap(), 3);
+    assert_eq!(directory.published_indices().collect::<Vec<_>>(), [0, 1]);
     assert!(directory.validate_read_plan(&history).is_ok());
 
     let before = native.trace.len();
@@ -111,7 +111,7 @@ fn exact_commit_ack_publishes_once_and_preserves_old_routes() {
         before,
         "mismatch precedes native mutation"
     );
-    assert_eq!(directory.legacy_published_mask().unwrap(), 3);
+    assert_eq!(directory.published_indices().collect::<Vec<_>>(), [0, 1]);
 }
 
 #[test]
@@ -134,7 +134,7 @@ fn absent_commit_rolls_back_only_candidate_owned_keys() {
         assert!(native.inners.is_empty(), "{failure}");
         assert!(native.metadata.is_empty(), "{failure}");
         assert!(native.commits.is_empty(), "{failure}");
-        assert_eq!(directory.legacy_published_mask().unwrap(), 0);
+        assert_eq!(directory.published_indices().collect::<Vec<_>>(), [] as [u32; 0]);
         assert!(
             !native.held.is_empty(),
             "cleanup custody retains the charge"
@@ -281,7 +281,7 @@ fn native_limits_and_transaction_exhaustion_refuse_before_mutation() {
     assert_eq!(history.counter_consumed_end(), 1);
     assert_eq!(history.slots.len(), 1);
     assert!(directory.validate_read_plan(&history).is_ok());
-    assert_eq!(directory.legacy_published_mask().unwrap(), 1);
+    assert_eq!(directory.published_indices().collect::<Vec<_>>(), [0]);
 }
 
 #[test]
@@ -366,7 +366,7 @@ fn retained_provider_prefix_binds_independent_stores_before_staging_or_reading()
         directory.stage_with(&mut native, &mut selected, reservation(), &pool.reserver()),
         BankPublication::Refused(BankRefusal::Ownership)
     );
-    assert_eq!(directory.legacy_published_mask().unwrap(), 1);
+    assert_eq!(directory.published_indices().collect::<Vec<_>>(), [0]);
     assert_eq!(directory.allocated_high_water(), 1);
     assert_eq!(directory.next_transaction.unwrap().get(), 2);
     assert_eq!(native.metadata.len(), 1);
@@ -458,7 +458,7 @@ fn a_library_loaded_again_gets_new_counters_beside_its_retired_ones() {
         plan.extend_exact(again.clone()).unwrap();
     }
     assert!(!plan.is_active(0) && plan.is_active(1));
-    assert_eq!(directory.legacy_published_mask().unwrap(), 0b11);
+    assert_eq!(directory.published_indices().collect::<Vec<_>>(), [0, 1]);
 }
 
 fn reader_metadata(name: &str) -> Result<super::super::ExactMapMetadata, BankRefusal> {
@@ -473,7 +473,7 @@ fn reader_metadata(name: &str) -> Result<super::super::ExactMapMetadata, BankRef
         "START" => (MapType::Hash, 16, 288, 16384, 0),
         _ => {
             return Err(BankRefusal::Shape(
-                BankShapeCause::TestReaderMetadataUnknown,
+                BankShapeCause::UnknownMapShape,
             ));
         }
     };

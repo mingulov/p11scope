@@ -146,14 +146,6 @@ impl BankDirectory {
             })
     }
 
-    #[cfg(test)]
-    pub(super) fn legacy_published_mask(&self) -> Result<u64, BankRefusal> {
-        if !self.geometry.is_legacy() {
-            return Err(BankRefusal::Shape(BankShapeCause::TestNonLegacyMask));
-        }
-        legacy_indices_mask(self.published_indices())
-    }
-
     /// `validate_plan` with the failing `Topology` check named. The arms run
     /// in the original short-circuit order, so refusals are identical and
     /// only gain a name.

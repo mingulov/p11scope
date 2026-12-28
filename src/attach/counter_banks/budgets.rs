@@ -339,98 +339,6 @@ pub(crate) fn counter_terminal_reserve_bytes(
         .ok_or(BankRefusal::Budget)
 }
 
-/// Typed counter budgets view. No public output yet; A2.10 renders it.
-/// Endpoints come from the directory, RV/START limits from the geometry,
-/// RV used from the reader's bounded iteration, FD soft from the OS, memory
-/// from the fixed precharge plus allocated banks.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CounterEndpointBudgets {
-    pub published: usize,
-    pub holes: usize,
-    pub ceiling: usize,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CounterRvBudgets {
-    pub used: usize,
-    pub limit: usize,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CounterStartBudgets {
-    pub limit: u32,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CounterFdBudgets {
-    pub projected: usize,
-    pub soft: Option<u64>,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CounterMemoryBudgets {
-    pub charged: usize,
-    pub limit: usize,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CounterBudgets {
-    pub endpoints: CounterEndpointBudgets,
-    pub rv_keys: CounterRvBudgets,
-    pub start: CounterStartBudgets,
-    pub fd: CounterFdBudgets,
-    pub memory: CounterMemoryBudgets,
-}
-
-/// One private per-mode bank artifact of the default build. The load cell
-/// stages each mode's sixteen inner maps from this table; preparation
-/// selects the same embedded bytes by identity.
-#[derive(Clone, Copy, Debug)]
-#[cfg(test)]
-pub(super) struct BankModeArtifact {
-    pub(super) token: &'static str,
-    pub(super) object: &'static str,
-    pub(super) value_bytes: u32,
-    pub(super) configuration: u64,
-}
-
-#[cfg(test)]
-pub(super) const BANK_MODE_ARTIFACTS: [BankModeArtifact; 3] = [
-    BankModeArtifact {
-        token: "counts-bank-growth-v2",
-        object: "p11scope-ebpf-counts-bank-growth-v2",
-        value_bytes: 24,
-        configuration: COUNTS_GROWTH_V2_CONFIG,
-    },
-    BankModeArtifact {
-        token: "timestamps-bank-growth-v2",
-        object: "p11scope-ebpf-timestamps-bank-growth-v2",
-        value_bytes: 40,
-        configuration: TIMESTAMPS_GROWTH_V2_CONFIG,
-    },
-    BankModeArtifact {
-        token: "latency-bank-growth-v2",
-        object: "p11scope-ebpf-latency-bank-growth-v2",
-        value_bytes: 296,
-        configuration: LATENCY_GROWTH_V2_CONFIG,
-    },
-];
-
-#[cfg(test)]
-pub(super) fn bank_mode_artifact(token: &str) -> Result<BankModeArtifact, BankRefusal> {
-    BANK_MODE_ARTIFACTS
-        .iter()
-        .find(|artifact| artifact.token == token)
-        .copied()
-        .ok_or(BankRefusal::Shape(BankShapeCause::TestArtifactUnknown))
-}
-
 /// Finite site names for bare `Topology` staging refusals. The refusal VALUE
 /// stays a bare `BankRefusal` (every existing match keeps working); the name
 /// travels alongside through the `_detailed` staging twins into the Session's
@@ -474,14 +382,6 @@ pub(super) fn consume_check_name(error: crate::plan::CounterHistoryError) -> &'s
         crate::plan::CounterHistoryError::Frontier => COUNTER_CHECK_CONSUME_FRONTIER,
         crate::plan::CounterHistoryError::Topology => COUNTER_CHECK_CONSUME_TOPOLOGY,
     }
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CommitAck {
-    Absent,
-    Present(BankCommit),
-    Unreadable,
 }
 
 #[derive(Clone, Copy, Debug)]

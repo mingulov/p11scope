@@ -6,7 +6,6 @@ use super::*;
 use crate::discovery::identity::PinnedObjectId;
 use crate::plan::{AttachPlan, Slot};
 include!("tests/part_001.rs");
-mod shape_causes;
 
 #[path = "tests/envelope_tests.rs"]
 mod envelope_tests;

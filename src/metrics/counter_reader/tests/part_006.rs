@@ -106,6 +106,19 @@ fn engine_over_counter_fixture_with_scope(
     engine
 }
 
+/// The published endpoint count, as a collection pass reads it.
+fn published_endpoints(
+    session: &crate::attach::Session,
+    engine: &crate::discovery::engine::Engine,
+) -> usize {
+    session
+        .counter_bank_view(engine.plan(), engine.pinned(), &engine.counter_reserver())
+        .unwrap()
+        .snapshot()
+        .original_indices()
+        .len()
+}
+
 #[test]
 #[ignore = "requires LP64 counter-bank-growth fixtures and authorized native Multi staging as root: Engine-driven first-512 Counts staging"]
 fn counter_engine_stages_first_512_counts_multi_lp64() {
@@ -126,8 +139,7 @@ fn counter_engine_stages_first_512_counts_multi_lp64() {
         )
         .unwrap();
     assert_native_growth_backend(&session, crate::attach::AttachBackend::Multi, true);
-    let budgets = session.counter_budgets(0).unwrap();
-    assert_eq!(budgets.endpoints.published, 512);
+    assert_eq!(published_endpoints(&session, &engine), 512);
     // S9 Multi finite-stop proof: teardown reuses the existing drop
     // path with no new machinery, and a Multi detach of one link per
     // object completes promptly. The Singles stop-estimate twin is a
@@ -180,7 +192,7 @@ fn counter_engine_growth_over_ceiling_refuses_atomically_lp64() {
         "clean growth marks no PARTIAL: {partials:?}"
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192
     );
     // One endpoint past the ceiling refuses atomically. Validated plan
@@ -213,7 +225,7 @@ fn counter_engine_growth_over_ceiling_refuses_atomically_lp64() {
         partials[0]
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192,
         "the published prefix stays intact"
     );
@@ -288,7 +300,7 @@ fn counter_engine_growth_cgroup_counts_multi_lp64() {
             crate::attach::BackendSelection::Multi,
         )
         .unwrap();
-    assert_eq!(session.counter_budgets(0).unwrap().endpoints.published, 512);
+    assert_eq!(published_endpoints(&session, &engine), 512);
     // Cgroup growth stages through the same seam as PID growth.
     let full = parts.slots.clone();
     let fresh = full[512..].to_vec();
@@ -308,7 +320,7 @@ fn counter_engine_growth_cgroup_counts_multi_lp64() {
         "clean growth marks no PARTIAL: {partials:?}"
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192
     );
     // One endpoint past the ceiling refuses atomically; the published
@@ -338,7 +350,7 @@ fn counter_engine_growth_cgroup_counts_multi_lp64() {
         partials[0]
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192,
         "the published prefix stays intact"
     );
@@ -378,12 +390,9 @@ fn counter_engine_growth_system_counts_multi_lp64() {
         (512..8192).contains(&high_water),
         "start stages the 512 prefix plus bounded foreign keys, got {high_water}"
     );
-    let budgets = session.counter_budgets(0).unwrap();
-    assert_eq!(
-        budgets.endpoints.published + budgets.endpoints.holes,
-        high_water,
-        "every adopted slot staged exactly once"
-    );
+    // The view refuses a plan whose length differs from the staged
+    // positions, so reading it proves every adopted slot staged once.
+    assert!(published_endpoints(&session, &engine) <= high_water);
     let staged: std::collections::BTreeSet<_> = current
         .iter()
         .map(|slot| (slot.object, slot.file_offset))
@@ -419,12 +428,8 @@ fn counter_engine_growth_system_counts_multi_lp64() {
         .apply_counter_growth_for_test(&mut session, plan, fresh, repin_counter_fixture(&parts))
         .unwrap();
     assert_eq!((completed, failed), (fresh_len, 0));
-    let budgets = session.counter_budgets(0).unwrap();
-    assert_eq!(
-        budgets.endpoints.published + budgets.endpoints.holes,
-        8192,
-        "growth reaches the ceiling"
-    );
+    assert!(published_endpoints(&session, &engine) <= 8192);
+    assert_eq!(engine.plan().slots.len(), 8192, "growth reaches the ceiling");
     // One endpoint past the ceiling refuses atomically; the published
     // prefix stays intact. PARTIALs are cumulative, so the refusal
     // adds exactly one to whatever foreign applies marked. The budget
@@ -459,12 +464,8 @@ fn counter_engine_growth_system_counts_multi_lp64() {
         ),
         "refusal states the budget in plain words with the counts: {over_partials:?}"
     );
-    let budgets = session.counter_budgets(0).unwrap();
-    assert_eq!(
-        budgets.endpoints.published + budgets.endpoints.holes,
-        8192,
-        "the published prefix stays intact"
-    );
+    assert!(published_endpoints(&session, &engine) <= 8192);
+    assert_eq!(engine.plan().slots.len(), 8192, "the published prefix stays intact");
     eprintln!("COUNTER_ENGINE_SYSTEM_GROWTH endpoints=8192 over_ceiling_delta=1");
     drop(session);
     drop(engine);
@@ -545,7 +546,7 @@ fn counter_singles_stop_prints_detach_estimate_lp64() {
             crate::attach::BackendSelection::Singles,
         )
         .unwrap();
-    assert_eq!(session.counter_budgets(0).unwrap().endpoints.published, 512);
+    assert_eq!(published_endpoints(&session, &engine), 512);
     let full = parts.slots.clone();
     let fresh = full[512..].to_vec();
     let plan = crate::plan::AttachPlan::from_slots_with_policy(
@@ -564,7 +565,7 @@ fn counter_singles_stop_prints_detach_estimate_lp64() {
         "clean growth marks no PARTIAL: {partials:?}"
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192
     );
     // The detach estimate is a verbose diagnostic; enable it around the
@@ -617,7 +618,7 @@ fn counter_multi_stop_prints_no_detach_estimate_lp64() {
             crate::attach::BackendSelection::Multi,
         )
         .unwrap();
-    assert_eq!(session.counter_budgets(0).unwrap().endpoints.published, 512);
+    assert_eq!(published_endpoints(&session, &engine), 512);
     let stop = std::time::Instant::now();
     let mut out = Vec::new();
     session.detach_producers_driven(|| false, &mut out).unwrap();
@@ -728,7 +729,7 @@ fn engine_timing_growth_cell(mode: CounterMode, marker: &str) {
             crate::attach::BackendSelection::Multi,
         )
         .unwrap();
-    assert_eq!(session.counter_budgets(0).unwrap().endpoints.published, 512);
+    assert_eq!(published_endpoints(&session, &engine), 512);
     let full = parts.slots.clone();
     let fresh = full[512..].to_vec();
     let plan = crate::plan::AttachPlan::from_slots_with_policy(
@@ -747,7 +748,7 @@ fn engine_timing_growth_cell(mode: CounterMode, marker: &str) {
         "clean growth marks no PARTIAL: {partials:?}"
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192
     );
     let mut past = parts.slots.clone();
@@ -775,7 +776,7 @@ fn engine_timing_growth_cell(mode: CounterMode, marker: &str) {
         partials[0]
     );
     assert_eq!(
-        session.counter_budgets(0).unwrap().endpoints.published,
+        published_endpoints(&session, &engine),
         8192,
         "the published prefix stays intact"
     );

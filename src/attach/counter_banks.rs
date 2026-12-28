@@ -104,18 +104,6 @@ trait BankIo {
     fn retire_links(&mut self, slots: &[Slot]) -> Result<(), BankRefusal>;
 }
 
-#[cfg(test)]
-fn legacy_indices_mask(indices: impl IntoIterator<Item = u32>) -> Result<u64, BankRefusal> {
-    let mut mask = 0;
-    for index in indices {
-        if index >= BANKS as u32 || mask & (1 << index) != 0 {
-            return Err(BankRefusal::Shape(BankShapeCause::TestLegacyIndexInvalid));
-        }
-        mask |= 1 << index;
-    }
-    Ok(mask)
-}
-
 fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>, BankRefusal> {
     // Pin buffer sizes at this raw-syscall seam even if another crate-private
     // caller has replaced an Ebpf map since the original preparation.
@@ -137,71 +125,6 @@ fn outer_id(ebpf: &Ebpf, geometry: BankGeometry, key: u32) -> Result<Option<u32>
 impl CounterBanks {
     pub(super) fn geometry_mode(&self) -> CounterMode {
         self.geometry.mode()
-    }
-
-    #[cfg(test)]
-    fn budgets(&self, rv_used: usize) -> Result<CounterBudgets, BankRefusal> {
-        let directory = self
-            .directory
-            .lock()
-            .map_err(|_| BankRefusal::Quarantined)?;
-        if directory.geometry != self.geometry {
-            return Err(BankRefusal::Shape(BankShapeCause::SnapshotGeometryChanged));
-        }
-        self.geometry.validate()?;
-        let published = directory.published_indices().count();
-        let holes = directory
-            .positions
-            .iter()
-            .filter(|position| matches!(position.state, PositionState::NeverPublishedRetired))
-            .count();
-        let ceiling = self.geometry.limit() as usize;
-        let rv_limit = self.geometry.rv_keys();
-        if rv_used > rv_limit {
-            return Err(BankRefusal::Topology);
-        }
-        let allocated_banks = directory.bank_ids.iter().flatten().count();
-        // Parent §3 FD row: Singles projects 2*published + banks + 1, Multi
-        // projects 2*published + banks.
-        let extra = match self.backend {
-            crate::attach::AttachBackend::Singles => 1,
-            crate::attach::AttachBackend::Multi => 0,
-        };
-        let projected = published
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(allocated_banks))
-            .and_then(|n| n.checked_add(extra))
-            .ok_or(BankRefusal::Budget)?;
-        let soft = match read_fd_snapshot()?.soft_limit {
-            FdLimit::Finite(limit) => Some(limit),
-            FdLimit::Unlimited => None,
-        };
-        let fixed = counter_fixed_map_bytes(self.cpus)?;
-        let per_bank = self.geometry.bank_payload_bytes(self.cpus)?;
-        let charged = fixed
-            .checked_add(
-                allocated_banks
-                    .checked_mul(per_bank)
-                    .ok_or(BankRefusal::Budget)?,
-            )
-            .ok_or(BankRefusal::Budget)?;
-        Ok(CounterBudgets {
-            endpoints: CounterEndpointBudgets {
-                published,
-                holes,
-                ceiling,
-            },
-            rv_keys: CounterRvBudgets {
-                used: rv_used,
-                limit: rv_limit,
-            },
-            start: CounterStartBudgets { limit: 16384 },
-            fd: CounterFdBudgets { projected, soft },
-            memory: CounterMemoryBudgets {
-                charged,
-                limit: COUNTER_MAP_MEMORY_LIMIT,
-            },
-        })
     }
 
     pub(super) fn validate_backend(

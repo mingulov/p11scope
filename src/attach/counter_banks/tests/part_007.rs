@@ -705,51 +705,6 @@ fn format2_preparation_charges_custody_and_payload_together() {
     }
 }
 
-#[test]
-fn bank_mode_artifacts_select_exactly_three_growth_v2_modes() {
-    for (token, object, value_bytes, configuration) in [
-        (
-            "counts-bank-growth-v2",
-            "p11scope-ebpf-counts-bank-growth-v2",
-            24u32,
-            0x0200_0018_0010_0200u64,
-        ),
-        (
-            "timestamps-bank-growth-v2",
-            "p11scope-ebpf-timestamps-bank-growth-v2",
-            40u32,
-            0x0200_0028_0010_0200u64,
-        ),
-        (
-            "latency-bank-growth-v2",
-            "p11scope-ebpf-latency-bank-growth-v2",
-            296u32,
-            0x0200_0128_0010_0200u64,
-        ),
-    ] {
-        let artifact = bank_mode_artifact(token).unwrap();
-        assert_eq!(artifact.token, token);
-        assert_eq!(artifact.object, object);
-        assert_eq!(artifact.value_bytes, value_bytes);
-        assert_eq!(artifact.configuration, configuration);
-    }
-    for bad in [
-        "",
-        "counts-bank-proof",
-        "counts-bank-growth-v3",
-        "Counts-Bank-Growth-v2",
-        "counts-bank-growth-v2,timestamps-bank-growth-v2,latency-bank-growth-v2",
-    ] {
-        assert!(
-            matches!(
-                bank_mode_artifact(bad),
-                Err(BankRefusal::Shape(BankShapeCause::TestArtifactUnknown))
-            ),
-            "{bad:?}"
-        );
-    }
-}
-
 fn format2_object_maps(inner_value: u32) -> BTreeMap<&'static str, aya_obj::Map> {
     let mut maps = BTreeMap::new();
     for (name, expected) in FORMAT2_MAPS {

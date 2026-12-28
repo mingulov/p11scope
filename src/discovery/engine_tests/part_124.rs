@@ -100,27 +100,49 @@ fn cgroup_mark_naming_a_proven_kthread_never_gaps() {
     assert_eq!(engine.pid_descendant_gaps(), 0);
 }
 
+/// A scratch `/proc`, so that a test says what each pid is at each walk.
+struct FakeProc(tempfile::TempDir);
+
+impl FakeProc {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn root(&self) -> PathBuf {
+        self.0.path().to_path_buf()
+    }
+
+    fn write(&self, pid: u32, comm: &str, flags: u32, maps: &str) {
+        let dir = self.0.path().join(pid.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let stat = format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0");
+        std::fs::write(dir.join("stat"), stat).unwrap();
+        std::fs::write(dir.join("maps"), maps).unwrap();
+    }
+
+    /// The kernel flag and no mappings.
+    fn kthread(&self, pid: u32) {
+        self.write(pid, "k", scopekit_procfs::stat::PF_KTHREAD, "");
+    }
+
+    /// No kernel flag, one mapping.
+    fn user(&self, pid: u32) {
+        self.write(pid, "u", 0, "00400000-00401000 r-xp 00000000 08:01 7\n");
+    }
+
+    fn gone(&self, pid: u32) {
+        std::fs::remove_dir_all(self.0.path().join(pid.to_string())).unwrap();
+    }
+}
+
 /// Fix6: a stale kthread mark must not suppress a later unknown user
-/// generation reusing the pid. System scope: prove kthread 4242, two
+/// generation reusing the pid. In both scopes: prove kthread 4242, two
 /// absent walks confirm its death, then an unlisted user generation
 /// reusing 4242 exits. Fail-closed counts it.
-#[test]
-fn system_reused_pid_after_two_absent_walks_counts() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = system_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
+fn reused_pid_after_two_absent_walks_counts(mut engine: Engine) {
+    let proc = FakeProc::new();
+    proc.kthread(4242);
+    engine.inputs.proc_root = proc.root();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
@@ -133,66 +155,28 @@ fn system_reused_pid_after_two_absent_walks_counts() {
     );
 }
 
-/// Fix6 cgroup twin of the reused-pid suppression above.
+#[test]
+fn system_reused_pid_after_two_absent_walks_counts() {
+    reused_pid_after_two_absent_walks_counts(system_generation_engine());
+}
+
 #[test]
 fn cgroup_reused_pid_after_two_absent_walks_counts() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = cgroup_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
-    let live: BTreeSet<u32> = [4242].into_iter().collect();
-    engine.note_scope_walk(&live, Some(100), Some(105));
-    engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
-    engine.note_scope_walk(&BTreeSet::new(), Some(300), Some(305));
-    drain_newcomer_exit(&mut engine, 4242, 350);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        1,
-        "a reused-pid user exit after two absent walks must count"
-    );
+    reused_pid_after_two_absent_walks_counts(cgroup_generation_engine());
 }
 
 /// Fix6 inverse: a delayed exit record from the old proved kthread
 /// must still skip after the pid is relisted as a user, while the
-/// new user generation's own exit counts. System scope.
-#[test]
-fn system_delayed_kthread_exit_after_user_relisting_skips() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = system_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
+/// new user generation's own exit counts.
+fn delayed_kthread_exit_after_user_relisting_skips(mut engine: Engine) {
+    let proc = FakeProc::new();
+    proc.kthread(4242);
+    engine.inputs.proc_root = proc.root();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
     // The pid returns as a user generation.
-    std::fs::write(pid_dir.join("stat"), stat_line(4242, "u", 0)).unwrap();
-    std::fs::write(
-        pid_dir.join("maps"),
-        "00400000-00401000 r-xp 00000000 08:01 7\n",
-    )
-    .unwrap();
+    proc.user(4242);
     engine.note_scope_walk(&live, Some(300), Some(305));
     drain_newcomer_exit(&mut engine, 4242, 150);
     assert_eq!(
@@ -208,46 +192,14 @@ fn system_delayed_kthread_exit_after_user_relisting_skips() {
     );
 }
 
-/// Fix6 cgroup twin of the delayed-kthread inverse above.
+#[test]
+fn system_delayed_kthread_exit_after_user_relisting_skips() {
+    delayed_kthread_exit_after_user_relisting_skips(system_generation_engine());
+}
+
 #[test]
 fn cgroup_delayed_kthread_exit_after_user_relisting_skips() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = cgroup_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
-    let live: BTreeSet<u32> = [4242].into_iter().collect();
-    engine.note_scope_walk(&live, Some(100), Some(105));
-    engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
-    std::fs::write(pid_dir.join("stat"), stat_line(4242, "u", 0)).unwrap();
-    std::fs::write(
-        pid_dir.join("maps"),
-        "00400000-00401000 r-xp 00000000 08:01 7\n",
-    )
-    .unwrap();
-    engine.note_scope_walk(&live, Some(300), Some(305));
-    drain_newcomer_exit(&mut engine, 4242, 150);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        0,
-        "a delayed old-kthread exit must still skip after user relisting"
-    );
-    drain_newcomer_exit(&mut engine, 4242, 350);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        1,
-        "the new user generation's own exit must count"
-    );
+    delayed_kthread_exit_after_user_relisting_skips(cgroup_generation_engine());
 }
 
 /// Fix6: departed kthread marks must not permanently exhaust the
@@ -299,35 +251,17 @@ fn departed_kthreads_do_not_exhaust_future_exclusions() {
 /// window [relisted bound, old upper] counts even though the departed
 /// history covers it — it could be the new generation, so ambiguity
 /// counts (fail-closed). The 150 drain proves the history entry is
-/// live (guard silent, skip); the 202 drain fires the guard. System
-/// scope. Disabling the guard must fail this twin (spark noguard).
-#[test]
-fn system_relist_window_exit_counts_despite_history_overlap() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = system_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
+/// live (guard silent, skip); the 202 drain fires the guard. Both
+/// scopes. Disabling the guard must fail this twin (spark noguard).
+fn relist_window_exit_counts_despite_history_overlap(mut engine: Engine) {
+    let proc = FakeProc::new();
+    proc.kthread(4242);
+    engine.inputs.proc_root = proc.root();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
     // The pid returns as a user generation.
-    std::fs::write(pid_dir.join("stat"), stat_line(4242, "u", 0)).unwrap();
-    std::fs::write(
-        pid_dir.join("maps"),
-        "00400000-00401000 r-xp 00000000 08:01 7\n",
-    )
-    .unwrap();
+    proc.user(4242);
     engine.note_scope_walk(&live, Some(300), Some(305));
     drain_newcomer_exit(&mut engine, 4242, 150);
     assert_eq!(
@@ -343,46 +277,14 @@ fn system_relist_window_exit_counts_despite_history_overlap() {
     );
 }
 
-/// Fix7 cgroup twin of the relist-window pin above.
+#[test]
+fn system_relist_window_exit_counts_despite_history_overlap() {
+    relist_window_exit_counts_despite_history_overlap(system_generation_engine());
+}
+
 #[test]
 fn cgroup_relist_window_exit_counts_despite_history_overlap() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = cgroup_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
-    let live: BTreeSet<u32> = [4242].into_iter().collect();
-    engine.note_scope_walk(&live, Some(100), Some(105));
-    engine.note_scope_walk(&BTreeSet::new(), Some(200), Some(205));
-    std::fs::write(pid_dir.join("stat"), stat_line(4242, "u", 0)).unwrap();
-    std::fs::write(
-        pid_dir.join("maps"),
-        "00400000-00401000 r-xp 00000000 08:01 7\n",
-    )
-    .unwrap();
-    engine.note_scope_walk(&live, Some(300), Some(305));
-    drain_newcomer_exit(&mut engine, 4242, 150);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        0,
-        "a delayed old-kthread exit still skips: the history entry is live"
-    );
-    drain_newcomer_exit(&mut engine, 4242, 202);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        1,
-        "an in-window exit counts: the relist guard rejects the ambiguity"
-    );
+    relist_window_exit_counts_despite_history_overlap(cgroup_generation_engine());
 }
 
 /// Fix7 pin (spark fix6 F1, history eviction): past the
@@ -441,30 +343,17 @@ fn evicted_departed_kthread_exit_counts_fail_closed() {
 
 /// Fix8 (codex fix6 F1, departure direction): a departure walk whose
 /// end clock failed must not store an indefinitely valid exemption.
-/// System scope: prove kthread 4242, depart it on a walk with
+/// In both scopes: prove kthread 4242, depart it on a walk with
 /// `walk_end=None`, confirm the absence on a complete walk, then an
 /// unknown reused-pid user exit past every known bound counts.
-#[test]
-fn review_system_unknown_departure_clock_counts() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = system_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
+fn unknown_departure_clock_counts(mut engine: Engine) {
+    let proc = FakeProc::new();
+    proc.kthread(4242);
+    engine.inputs.proc_root = proc.root();
     let live: BTreeSet<u32> = [4242].into_iter().collect();
     engine.note_scope_walk(&live, Some(100), Some(105));
     // The pid is gone from proc; the departure walk's end clock failed.
-    std::fs::remove_dir_all(&pid_dir).unwrap();
+    proc.gone(4242);
     engine.note_scope_walk(&BTreeSet::new(), Some(200), None);
     engine.note_scope_walk(&BTreeSet::new(), Some(300), Some(305));
     drain_newcomer_exit(&mut engine, 4242, 350);
@@ -475,60 +364,25 @@ fn review_system_unknown_departure_clock_counts() {
     );
 }
 
-/// Fix8 cgroup twin of the failed-departure-clock pin above.
+#[test]
+fn review_system_unknown_departure_clock_counts() {
+    unknown_departure_clock_counts(system_generation_engine());
+}
+
 #[test]
 fn review_cgroup_unknown_departure_clock_counts() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = cgroup_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
-    let live: BTreeSet<u32> = [4242].into_iter().collect();
-    engine.note_scope_walk(&live, Some(100), Some(105));
-    // The pid is gone from proc; the departure walk's end clock failed.
-    std::fs::remove_dir_all(&pid_dir).unwrap();
-    engine.note_scope_walk(&BTreeSet::new(), Some(200), None);
-    engine.note_scope_walk(&BTreeSet::new(), Some(300), Some(305));
-    drain_newcomer_exit(&mut engine, 4242, 350);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        1,
-        "an unknown exit past a failed departure clock must count"
-    );
+    unknown_departure_clock_counts(cgroup_generation_engine());
 }
 
 /// Fix8 (codex fix6 F1, lower-bound direction): a failed previous
 /// walk-start sample must not become capture-origin proof for a later
-/// kthread's live exemption. System scope: two empty walks, the second
+/// kthread's live exemption. In both scopes: two empty walks, the second
 /// with `walk_start=None`, then a new kthread proves; an earlier
 /// unproved user exit predates every known proof, so it counts.
-#[test]
-fn review_system_unknown_lower_bound_counts() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = system_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
+fn unknown_lower_bound_counts(mut engine: Engine) {
+    let proc = FakeProc::new();
+    proc.kthread(4242);
+    engine.inputs.proc_root = proc.root();
     engine.note_scope_walk(&BTreeSet::new(), Some(100), Some(105));
     engine.note_scope_walk(&BTreeSet::new(), None, Some(205));
     let live: BTreeSet<u32> = [4242].into_iter().collect();
@@ -541,34 +395,14 @@ fn review_system_unknown_lower_bound_counts() {
     );
 }
 
-/// Fix8 cgroup twin of the failed-lower-bound pin above.
+#[test]
+fn review_system_unknown_lower_bound_counts() {
+    unknown_lower_bound_counts(system_generation_engine());
+}
+
 #[test]
 fn review_cgroup_unknown_lower_bound_counts() {
-    fn stat_line(pid: u32, comm: &str, flags: u32) -> String {
-        format!("{pid} ({comm}) S 0 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 0 0")
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let proc_root = dir.path();
-    let pid_dir = proc_root.join("4242");
-    std::fs::create_dir_all(&pid_dir).unwrap();
-    std::fs::write(
-        pid_dir.join("stat"),
-        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
-    )
-    .unwrap();
-    std::fs::write(pid_dir.join("maps"), "").unwrap();
-    let mut engine = cgroup_generation_engine();
-    engine.inputs.proc_root = proc_root.to_path_buf();
-    engine.note_scope_walk(&BTreeSet::new(), Some(100), Some(105));
-    engine.note_scope_walk(&BTreeSet::new(), None, Some(205));
-    let live: BTreeSet<u32> = [4242].into_iter().collect();
-    engine.note_scope_walk(&live, Some(300), Some(305));
-    drain_newcomer_exit(&mut engine, 4242, 150);
-    assert_eq!(
-        engine.pid_descendant_gaps(),
-        1,
-        "an exit predating a failed start sample must count"
-    );
+    unknown_lower_bound_counts(cgroup_generation_engine());
 }
 
 // Handle-table Task 2 twins: live tails + refresh-rescan through acquire().

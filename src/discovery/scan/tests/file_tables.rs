@@ -129,22 +129,91 @@ fn every_kind_of_library_is_read() {
 /// one is known too.
 #[test]
 fn a_table_with_a_function_of_another_library_keeps_the_others() {
-    let files = HalfLoadable::with_a_foreign_function();
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
     let module = read(&files.provider).unwrap();
     assert_eq!(module.tables.len(), 1);
     let table = &module.tables[0];
     assert_eq!((table.entries.len(), table.version), (67, (2, 40)));
     let elsewhere: Vec<_> = table.unpinned.iter().map(|it| &*it.subject).collect();
-    assert_eq!(elsewhere, ["C_GetFunctionList"]);
+    assert_eq!(elsewhere, ["C_Sign"]);
     let whole = read(&HalfLoadable::new(Symbols::None).provider).unwrap();
     let names =
         |table: &ScannedTable| -> Vec<_> { table.entries.iter().map(|entry| entry.name).collect() };
     let mut expected = names(&whole.tables[0]);
-    expected.retain(|name| *name != "C_GetFunctionList");
+    expected.retain(|name| *name != "C_Sign");
     assert_eq!(names(table), expected);
     // A list of nothing but another library's functions has no place to hook.
     let files = HalfLoadable::with_a_foreign_list();
     assert_eq!(read(&files.provider).unwrap().tables.len(), 1);
+}
+
+/// Which function a getter of another library is only a process shows, and the
+/// proof of the whole table can depend on it.
+#[test]
+fn a_table_with_a_getter_of_another_library_is_left_to_a_process() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_GETTER"]);
+    let (mut search, file) = search(&files.provider).unwrap();
+    while !search.step(&file, STEP) {}
+    assert_eq!(search.finish(), (None, None));
+}
+
+/// What an interface names is a table of the provider, whatever else looks
+/// like one.
+#[test]
+fn a_named_table_is_kept_among_too_many() {
+    for (more, kept) in [
+        (&["-DMANY_LISTS=6"][..], 0),
+        (&["-DMANY_LISTS=6", "-DINTERFACE"], 1),
+    ] {
+        let files = HalfLoadable::linked_with_another(more);
+        let (mut search, file) = search(&files.provider).unwrap();
+        while !search.step(&file, STEP) {}
+        let (module, end) = search.finish();
+        assert_eq!(end, Some(EarlyEnd::MoreThanAProvider));
+        let module = module.filter(|module| !module.tables.is_empty());
+        assert_eq!(module.as_ref().map_or(0, |it| it.tables.len()), kept);
+        if let Some(module) = module {
+            assert_eq!(module.interfaces.len(), 1);
+            assert_eq!(module.interfaces[0].table, Some(0));
+        }
+    }
+}
+
+/// The search began in a whole file. What it did not reach is unknown then,
+/// whether the file is read on or read again after a rest.
+#[test]
+fn a_file_that_becomes_shorter_is_named() {
+    for again in [false, true] {
+        let files = HalfLoadable::new(Symbols::None);
+        let (mut search, file) = search(&files.provider).unwrap();
+        let writer = std::fs::File::options().write(true).open(&files.provider);
+        writer.unwrap().set_len(100).unwrap();
+        if again {
+            search.data = None;
+        }
+        assert!(search.pass(
+            &file,
+            crate::clock::now() + std::time::Duration::from_secs(60)
+        ));
+        assert_eq!(search.finish(), (None, Some(EarlyEnd::CutShort)));
+    }
+}
+
+/// Pointers to the data of another library, as Haskoki has them by the hundred,
+/// make no table of the numbers before them.
+#[test]
+fn data_of_another_library_makes_no_table() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_DATA"]);
+    let (mut search, file) = search(&files.provider).unwrap();
+    while !search.step(&file, STEP) {}
+    let (module, end) = search.finish();
+    assert_eq!(end, None);
+    let tables = module.unwrap().tables;
+    let found: Vec<_> = tables
+        .iter()
+        .map(|it| (it.version, it.entries.len()))
+        .collect();
+    assert_eq!(found, [((2, 40), 68)]);
 }
 
 /// A file with more tables than any provider has is not used, and the search

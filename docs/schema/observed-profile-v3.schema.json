@@ -693,6 +693,7 @@
                   "no program was seen receiving the function table of a learned provider file; calls through another table than the ones in the file may be missing",
                   "the search for function tables in a learned provider file used up its allowance before the end of the file; calls through a table it did not reach may be missing",
                   "a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing",
+                  "a learned provider file became shorter or unreadable while p11scope searched it for function tables; calls through a table it did not reach may be missing",
                   "file learning was unavailable; short-lived first loads of new provider files were not learned",
                   "a provider file was replaced or deleted before staging; it was not learned",
                   "the kernel did not say which file a learned provider in a container is; it got no hooks, so its calls are missing",

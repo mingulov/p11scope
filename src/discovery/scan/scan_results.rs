@@ -113,6 +113,11 @@ impl ScannedTable {
     pub(crate) fn decoded_slot_count(&self) -> usize {
         self.entries.len() + self.null_entries.len() + self.unpinned.len()
     }
+
+    /// The file named functions of other libraries, without their places.
+    pub(crate) fn has_functions_elsewhere(&self) -> bool {
+        (self.unpinned.iter()).any(|missing| missing.reason == IN_ANOTHER_LIBRARY_REASON)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,6 +277,27 @@ impl ScannedModule {
 
     pub(crate) fn is_read_from_file(&self) -> bool {
         self.mount_namespace == Self::READ_FROM_FILE
+    }
+
+    /// Drops the other tables, and the interfaces that name them.
+    pub(crate) fn keep_tables(&mut self, mut keep: impl FnMut(usize, &ScannedTable) -> bool) {
+        let mut kept = 0;
+        let numbers: Vec<_> = (self.tables.iter().enumerate())
+            .map(|(index, table)| {
+                keep(index, table).then(|| {
+                    kept += 1;
+                    kept - 1
+                })
+            })
+            .collect();
+        let mut keeps = numbers.iter();
+        self.tables
+            .retain(|_| keeps.next().is_some_and(Option::is_some));
+        self.interfaces.retain_mut(|interface| {
+            let named = interface.table;
+            interface.table = named.and_then(|table| numbers[table]);
+            named.is_none() || interface.table.is_some()
+        });
     }
 }
 

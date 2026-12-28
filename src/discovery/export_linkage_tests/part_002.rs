@@ -258,6 +258,26 @@ fn an_ifunc_getter_presence_bit_survives_pin_and_bind() {
     );
 }
 
+/// An interface getter can hand out a wider table than the old one beside it,
+/// so the exports alone do not prove the old one then. NSS's names for such a
+/// getter count as the standard ones do.
+#[test]
+fn an_interface_getter_asks_for_more_proof_of_an_old_table() {
+    assert_sole_authorized(&Loaded::build(Variant::With("NSC_GetFunctionList")).plan());
+    for name in [
+        "C_GetInterface",
+        "C_GetInterfaceList",
+        "NSC_GetInterface",
+        "NSC_GetInterfaceList",
+        "FC_GetInterface",
+        "FC_GetInterfaceList",
+    ] {
+        let plan = Loaded::build(Variant::With(name)).plan();
+        assert_eq!(plan.modules[0].tables[0].linkage, "exports", "{name}");
+        assert_count_only(&plan);
+    }
+}
+
 #[test]
 fn the_fixture_source_is_the_2_40_layout() {
     // Guard the fixture itself: 68 functions, the version bytes first.

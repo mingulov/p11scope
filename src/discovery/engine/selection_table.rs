@@ -14,6 +14,9 @@ pub(super) struct CaptureHistory {
     pub(super) surfaces: BTreeMap<SurfaceOccurrence, plan::SurfaceSummary>,
     pub(super) tables: BTreeMap<TableOccurrence, plan::TableSummary>,
     pub(super) skips: BTreeMap<DecodedOccurrence, Skipped>,
+    /// Which of these rows are there only until a process shows the rest of a
+    /// table.
+    pub(super) open_in_files: OpenInFiles,
     pub(super) losses: BTreeMap<(String, String), Skipped>,
     pub(super) refusals: BTreeMap<plan::ModuleId, (Skipped, plan::RefusalKind)>,
     /// At-capacity semantic lowerings, one high-water entry per module

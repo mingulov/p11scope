@@ -5,7 +5,8 @@
 //! at their link-time addresses, before any process has them. The tables of a
 //! tool that ends before its memory can be read are known this way too. A
 //! function of another library has a name in the file but no place; the table
-//! keeps its others. It is never the last word: a provider can hand out a table
+//! keeps its others, unless that takes the proof from it that a process would
+//! give. It is never the last word: a provider can hand out a table
 //! that it makes while it runs, and only a living process shows that.
 //!
 //! What counts as a table is decided in `p11scope-file-functions`. Anybody can
@@ -93,6 +94,8 @@ pub(crate) enum EarlyEnd {
     AllowanceSpent,
     /// The file has more relocations or tables than are read of a provider.
     MoreThanAProvider,
+    /// The file became shorter, or cannot be read any more.
+    CutShort,
 }
 
 /// A search through one file's data that can stop between two steps.
@@ -112,6 +115,8 @@ pub(crate) struct FileTableSearch {
     next: (usize, usize),
     /// How many more bytes are searched.
     left: u64,
+    /// The file could be read before, and now it cannot.
+    cut_short: bool,
 }
 
 /// The writable data of `parts`, with the words that the loader fills in.
@@ -140,6 +145,8 @@ struct FileTables<'a> {
     base: u64,
     filled: &'a LoaderFilledSpan,
     budget: CaptureWorkBudget,
+    /// The addresses of tables that are left to a process.
+    left_to_a_process: BTreeSet<u64>,
 }
 
 impl FileTables<'_> {
@@ -206,8 +213,22 @@ impl TableSource for FileTables<'_> {
     fn field(&mut self, table: u64, number: usize, value: u64) -> Field<FilePlace> {
         let at = table + ((number + 1) * self.layout.word_bytes()) as u64;
         match self.filled_by(at) {
-            Some(FilledBy::AnotherFile) => Field::InAnotherLibrary,
-            Some(FilledBy::TheLoaderAlone) => Field::NotKnown,
+            Some(FilledBy::AnotherFile) => {
+                // A process shows which function the getter is, and that can
+                // prove the table. A function that is hooked before only to
+                // be counted would never show its mechanisms.
+                let name = p11scope_file_functions::function_names()[number];
+                if p11scope_file_functions::getter_kind(name).is_some() {
+                    self.left_to_a_process.insert(table);
+                }
+                Field::InAnotherLibrary
+            }
+            Some(FilledBy::DataOfAnotherFile) => Field::NotCode,
+            // Without this word the table would be the shorter one, or none.
+            Some(FilledBy::TheLoaderAlone) => {
+                self.left_to_a_process.insert(table);
+                Field::NotKnown
+            }
             None if value == 0 => Field::Empty,
             // A number that the loader leaves alone is no address.
             None => Field::NotCode,
@@ -324,6 +345,7 @@ impl FileTableSearch {
             for_interfaces: false,
             next: (0, 0),
             left: SEARCHED_OF_ANY_FILE.saturating_add(held.saturating_mul(SEARCHED_FOR_A_BYTE)),
+            cut_short: false,
         })
     }
 
@@ -371,7 +393,7 @@ impl FileTableSearch {
             self.data = filled_data(file, &self.parts).ok();
         }
         let Some(data) = &self.data else {
-            // It could be read before, so it is no longer what it was.
+            self.cut_short = true;
             return true;
         };
         let Some((part, span)) = data.get(self.next.0) else {
@@ -414,7 +436,7 @@ impl FileTableSearch {
         let base = part.start + from as u64;
         let mut bytes = vec![0; to - from];
         if (file.read_exact_at(&mut bytes, part.offset + from as u64)).is_err() {
-            // It was longer before.
+            self.cut_short = true;
             return true;
         }
         complete_words(&span, &mut bytes, layout);
@@ -424,6 +446,7 @@ impl FileTableSearch {
             base,
             filled: &span,
             budget: step_budget(),
+            left_to_a_process: BTreeSet::new(),
         };
         if self.for_interfaces {
             let mut found = Vec::new();
@@ -445,8 +468,12 @@ impl FileTableSearch {
             }
         } else {
             let (tables, _) = sweep_tables(layout, &bytes, base, 0, &mut source);
+            let left_to_a_process = source.left_to_a_process;
             let last = part.start + (to - overlap) as u64;
             for table in tables {
+                if left_to_a_process.contains(&table.address) {
+                    continue;
+                }
                 let inside = |known: &ScannedTable| {
                     let slots = known.decoded_slot_count() as u64 + 1;
                     table.address - known.address < slots * width as u64
@@ -471,15 +498,23 @@ impl FileTableSearch {
         let named: BTreeSet<_> = interfaces.iter().filter_map(|it| it.table).collect();
         // A proxy keeps its templates in its data too, many more than a
         // provider has tables. Its calls are seen at the provider behind it.
-        let templates = tables.len() - named.len();
-        let too_many = templates > crate::plan::MAX_TABLES_PER_OBJECT
-            || tables.len().max(interfaces.len()) > MAX_MERGED_TABLES_PER_MODULE;
-        let end = if self.left == 0 {
+        // What an interface names is no template.
+        let templates = tables.len() - named.len() > crate::plan::MAX_TABLES_PER_OBJECT;
+        let endless = tables.len().max(interfaces.len()) > MAX_MERGED_TABLES_PER_MODULE;
+        let end = if self.cut_short {
+            Some(EarlyEnd::CutShort)
+        } else if self.left == 0 {
             Some(EarlyEnd::AllowanceSpent)
         } else {
-            too_many.then_some(EarlyEnd::MoreThanAProvider)
+            (templates || endless).then_some(EarlyEnd::MoreThanAProvider)
         };
-        if tables.is_empty() || too_many {
+        if endless {
+            return (None, end);
+        }
+        if templates {
+            self.module.keep_tables(|index, _| named.contains(&index));
+        }
+        if self.module.tables.is_empty() {
             return (None, end);
         }
         for table in &mut self.module.tables {

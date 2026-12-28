@@ -403,5 +403,6 @@ pub(super) fn loader_name_for_proving_view(
 mod small_helpers;
 #[cfg(test)]
 mod test_support;
+pub(super) use self::file_tables::prefer_tables_of_processes;
 pub(super) use self::small_helpers::exact_owned_string;
 pub(super) use self::small_helpers::skipped_out;

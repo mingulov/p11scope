@@ -33,6 +33,8 @@ enum Variant {
     /// no definition in the witness, but the presence bit must survive
     /// the pin → bind chain.
     IfuncGetter,
+    /// Like `Agreeing`, plus a function of this name that is in no table.
+    With(&'static str),
     /// The Fedora/Chromium shape: the table is stamped 3.2 (with a
     /// deterministic non-pointer tail refuting wider layouts), and the
     /// loader preloads a second provider exporting `C_GetFunctionList`,
@@ -178,6 +180,9 @@ fn source(variant: Variant) -> String {
              static void *get_interface_resolver(void) { return (void *)get_interface_impl; }\n\
              unsigned long C_GetInterface(void) __attribute__((ifunc(\"get_interface_resolver\")));\n",
         );
+    }
+    if let Variant::With(name) = variant {
+        c.push_str(&format!("unsigned long {name}(void) {{ return 0; }}\n"));
     }
     c
 }

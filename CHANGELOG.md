@@ -18,8 +18,13 @@ versioned separately and are opaque, exact dispatch keys.
   `FC_GetInterface` were missing.
 - A function table with a function of another library in it is now read from the
   library's file. Its other functions are watched from the first call on, and
-  the report says that one is missing. Until now the whole table was left out until
-  a running program showed it.
+  the report says that one is missing until a running program shows it. Until
+  now the whole table was left out until then. A table whose own getter is a
+  function of another library is still read from a running program only.
+- In a provider file with many data tables that look like function tables, the
+  tables that an interface names are used. Until now none was.
+- A provider file that becomes shorter while p11scope searches it for function
+  tables is named in the report.
 
 ## [0.8.3] - 2026-12-29
 

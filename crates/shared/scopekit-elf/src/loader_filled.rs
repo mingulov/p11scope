@@ -98,8 +98,10 @@ enum Fill {
     Symbol(u64, Option<u64>),
     /// Nothing when the symbol is absent: a weak reference may stay zero.
     Optional,
-    /// The address of a symbol that another file has to define.
-    Elsewhere,
+    /// The address of a function that another file has to define.
+    FunctionElsewhere,
+    /// The address of something that is no function in another file.
+    DataElsewhere,
 }
 
 /// Who knows the value that the loader writes into a word.
@@ -107,8 +109,10 @@ enum Fill {
 pub enum FilledBy {
     /// It follows from this file and its load address.
     TheFile,
-    /// It is the address of something in another file, which this one names.
+    /// It is the address of a function in another file, which this one names.
     AnotherFile,
+    /// It is an address in the data of another file.
+    DataOfAnotherFile,
     /// Nobody before the loader has run.
     TheLoaderAlone,
 }
@@ -185,7 +189,10 @@ impl LoaderFilledSpan {
                 memory.get(word.index) == Some(&word.raw)
                     && match word.fill {
                         Fill::Relative(_) => self.loaded(word) != Some(word.raw),
-                        Fill::Resolved(_) | Fill::Symbol(..) | Fill::Elsewhere => true,
+                        Fill::Resolved(_)
+                        | Fill::Symbol(..)
+                        | Fill::FunctionElsewhere
+                        | Fill::DataElsewhere => true,
                         Fill::Optional => word.raw != 0,
                     }
             })
@@ -220,7 +227,8 @@ impl LoaderFilledSpan {
         let word = &self.filled[at.ok()?];
         match word.fill {
             Fill::Optional => None,
-            Fill::Elsewhere => Some(FilledBy::AnotherFile),
+            Fill::FunctionElsewhere => Some(FilledBy::AnotherFile),
+            Fill::DataElsewhere => Some(FilledBy::DataOfAnotherFile),
             _ if self.loaded(word).is_some() => Some(FilledBy::TheFile),
             _ => Some(FilledBy::TheLoaderAlone),
         }
@@ -802,9 +810,18 @@ impl Reader<'_> {
                     filled.fill = Fill::Optional;
                 } else if let Fill::Symbol(_, addend) = filled.fill
                     && own
-                    && addend.unwrap_or(filled.raw) == 0
                 {
-                    filled.fill = Fill::Elsewhere;
+                    // The linker copies the type from the other library. When
+                    // it did not have that library, there is none.
+                    let function = matches!(
+                        entry[info_at] & 15,
+                        elf::STT_NOTYPE | elf::STT_FUNC | elf::STT_GNU_IFUNC
+                    );
+                    if !function {
+                        filled.fill = Fill::DataElsewhere;
+                    } else if addend.unwrap_or(filled.raw) == 0 {
+                        filled.fill = Fill::FunctionElsewhere;
+                    }
                 }
             } else if let Fill::Symbol(_, addend) = filled.fill
                 && own

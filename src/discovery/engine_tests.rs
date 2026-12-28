@@ -238,6 +238,8 @@ mod first_programs;
 #[path = "engine_tests/returned_tables.rs"]
 mod returned_tables;
 
+#[path = "engine_tests/foreign_functions.rs"]
+mod foreign_functions;
 #[path = "engine_tests/nss_getters.rs"]
 mod nss_getters;
 

@@ -1688,6 +1688,10 @@ LEARNED_TABLE_TOO_MANY_REASON = (
     "a learned provider file has more relocations or function tables than p11scope "
     "reads from a file; calls of very short tools through its tables may be missing"
 )
+LEARNED_TABLE_CUT_SHORT_REASON = (
+    "a learned provider file became shorter or unreadable while p11scope searched "
+    "it for function tables; calls through a table it did not reach may be missing"
+)
 LEARNED_UNAVAILABLE_REASON = (
     "file learning was unavailable; short-lived first loads "
     "of new provider files were not learned"
@@ -1757,6 +1761,7 @@ LEARNED_SKIP_REASONS = {
     LEARNED_TABLE_FILE_ONLY_REASON,
     LEARNED_TABLE_SEARCH_ENDED_REASON,
     LEARNED_TABLE_TOO_MANY_REASON,
+    LEARNED_TABLE_CUT_SHORT_REASON,
     LEARNED_UNAVAILABLE_REASON,
     LEARNED_REPLACED_DELETED_REASON,
     LEARNED_UNNAMED_FILE_REASON,
@@ -1999,8 +2004,6 @@ PROXY_PREFIX_TABLES_92 = 16
 PROXY_PREFIX_SLOTS = PROXY_PREFIX_TABLES * (PROXY_TABLE_ENTRIES - 2) + 2
 PROXY_SPILL = PROXY_TABLES - PROXY_PREFIX_TABLES
 PROXY_DECODED_ENTRIES = PROXY_SPILL * PROXY_TABLE_ENTRIES + PROXY_PREFIX_TABLES * 68
-# `LEGACY_PREFIX_SLOTS` (src/discovery/scan.rs): a short accept decodes the
-# known 68-entry prefix, never the declared layout.
 SHORT_PREFIX_SLOTS = 68
 # The prefix never takes the reserve (`shared_scope_reserve(2112)`): with
 # the 68-slot backend admitted first, the prefix fills at most this many.

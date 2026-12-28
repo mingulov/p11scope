@@ -37,6 +37,10 @@ impl Image {
 
     /// The second symbol lies in `section` (0: in none) at `value`.
     fn file_with_symbol(&self, section: u16, value: u64) -> std::fs::File {
+        self.file_with_symbol_of(elf::STT_FUNC, section, value)
+    }
+
+    fn file_with_symbol_of(&self, kind: u8, section: u16, value: u64) -> std::fs::File {
         let (dynamic_at, table_at, symbols_at) = (0x200u64, 0x600u64, 0x300u64);
         let mut out = vec![0u8; 0x3000];
         let len = out.len() as u64;
@@ -77,7 +81,7 @@ impl Image {
             self.put(&mut out, table_at, table);
         }
         // The second symbol's info byte: 24 + 4 there, 16 + 12 with 32 bits.
-        out[0x300 + 28] = if self.weak { 0x22 } else { 0x12 };
+        out[0x300 + 28] = if self.weak { 0x20 } else { 0x10 } | kind;
         let (section_at, value_at) = if wide {
             (24 + 6, 24 + 8)
         } else {
@@ -491,6 +495,38 @@ fn a_symbol_of_another_file_is_told_as_such() {
         let spans = read_loader_filled(&file, &loaded(LOADED), &[at], &mut |_| Ok(()));
         let in_a_process = expected.map(|_| FilledBy::TheLoaderAlone);
         assert_eq!(spans.unwrap()[0].filled_by(2), in_a_process);
+    }
+}
+
+/// Only what can be a function is told as one. A pointer into the data of
+/// another library can also lead behind its start.
+#[test]
+fn data_of_another_file_is_no_function() {
+    let info = 1 << 32 | u64::from(elf::R_X86_64_64);
+    let (function, data) = (FilledBy::AnotherFile, FilledBy::DataOfAnotherFile);
+    for (kind, start, behind) in [
+        (elf::STT_FUNC, function, FilledBy::TheLoaderAlone),
+        (elf::STT_GNU_IFUNC, function, FilledBy::TheLoaderAlone),
+        (elf::STT_NOTYPE, function, FilledBy::TheLoaderAlone),
+        (elf::STT_OBJECT, data, data),
+        (elf::STT_COMMON, data, data),
+        (elf::STT_TLS, data, data),
+    ] {
+        let image = Image {
+            width: 8,
+            machine: elf::EM_X86_64,
+            words: vec![0; 4],
+            table: Some((7, 8, vec![DATA + 8, info, 0, DATA + 16, info, 2])),
+            weak: false,
+        };
+        let file = image.file_with_symbol_of(kind, 0, 0);
+        let at = (LOADED + (DATA - LINKED), 32);
+        let told = read_file_filled(&file, &loaded(LOADED), &[at]).unwrap();
+        assert_eq!(told[0].filled_by(1), Some(start), "type {kind}");
+        assert_eq!(told[0].filled_by(2), Some(behind), "type {kind}");
+        assert!(told[0].unfinished(1..2, &image.words));
+        let mut memory = image.words.clone();
+        assert_eq!(told[0].complete(&mut memory), 0);
     }
 }
 

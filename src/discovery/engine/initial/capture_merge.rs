@@ -89,6 +89,7 @@ impl CaptureFacts {
         // order, same first failure as the interleaved checks below.
         self.resolve_merge_inputs(plan, pinned, modules, manifests, manifest_ordinals)?;
         let mut history = self.visible_history().clone();
+        history.forget_open_tables();
         let live_views: BTreeSet<_> = modules.iter().map(|module| module.scanned.view).collect();
         prune_selection_inventory(&mut history, &live_views);
         let (current, pin_gaps) = discovery_evidence(plan, pinned, counters, prearm, learned);
@@ -218,6 +219,9 @@ impl CaptureFacts {
             let mut surfaces = BTreeMap::new();
             let mut tables = BTreeMap::new();
             for (table_index, table) in module.scanned.tables.iter().enumerate() {
+                if history.was_shown(owner, table) {
+                    continue;
+                }
                 let functions =
                     table.entries.len() + table.null_entries.len() + table.unpinned.len();
                 // The same witness `plan::lower_scanned` scores by, so the
@@ -297,14 +301,16 @@ impl CaptureFacts {
                 );
                 let linkage = table_linkage(&table_score);
                 let exports_agreeing = export_agreement(table, &exports).agreeing;
+                let table_key = TableOccurrence::Scan {
+                    module: owner,
+                    version: table_fact.0,
+                    entries: table_fact.1,
+                    occurrence: *table_occurrence,
+                };
+                history.note_open_table(table_key.clone(), table);
                 history
                     .tables
-                    .entry(TableOccurrence::Scan {
-                        module: owner,
-                        version: table_fact.0,
-                        entries: table_fact.1,
-                        occurrence: *table_occurrence,
-                    })
+                    .entry(table_key)
                     .and_modify(|known| {
                         // Publication proof is monotonic: a live return
                         // upgrades the initial heuristic linkage, but a later
@@ -363,6 +369,7 @@ impl CaptureFacts {
                         reason: fact.1,
                         occurrence: *occurrence,
                     };
+                    history.note_missing(&key, &skipped);
                     history.decoded.insert(key.clone());
                     history.skips.entry(key).or_insert(skipped);
                     *occurrence += 1;

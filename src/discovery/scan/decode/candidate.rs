@@ -10,7 +10,7 @@ use super::*;
 use p11scope_file_functions::{Field, FoundBy, Stopped, Table, TableSource, Work, table_at};
 
 /// Why a table that was read from a file lacks a function.
-const IN_ANOTHER_LIBRARY_REASON: &str = "a function of another library; the file does not tell \
+pub(crate) const IN_ANOTHER_LIBRARY_REASON: &str = "a function of another library; the file does not tell \
                                          where it is";
 /// Why an observed table lacks a function.
 const NOT_USABLE_REASON: &str =

@@ -21,7 +21,22 @@ struct list { unsigned long version; void *slots[68]; };
 #define KIND
 #endif
 extern KIND struct list table;
-#ifdef COPY
+#ifdef THEIR_SIGN
+extern unsigned long C_Sign(void);
+#define f45 C_Sign
+#endif
+#ifdef INTERFACE
+extern KIND struct list table;
+struct interface { const char *name; const void *list; unsigned long flags; };
+struct interface interfaces[1] __attribute__((visibility("hidden"))) = { { "PKCS 11", &table, 0 } };
+unsigned long C_GetInterfaceList(struct interface *out, unsigned long *count) {
+  if (out) *out = interfaces[0];
+  *count = 1; return 0;
+}
+#endif
+#ifdef THEIR_GETTER
+extern unsigned long C_GetFunctionList(struct list **out);
+#elif defined COPY
 static unsigned long fast(void) { return 77; }
 extern void *malloc(unsigned long);
 unsigned long C_GetFunctionList(struct list **out) {
@@ -45,9 +60,11 @@ extern unsigned long foreign(void);
 #define X(n) (void *)foreign,
 struct list elsewhere = { 0x2802, { TEN(X, 1) TEN(X, 2) TEN(X, 3) TEN(X, 4) TEN(X, 5) TEN(X, 6) X(1) X(2) X(3) X(4) X(5) X(6) X(7) X(8) } };
 #endif
-#ifdef FOREIGN_ENTRY
-extern unsigned long foreign(void);
-#define C_GetFunctionList foreign
+#ifdef THEIR_DATA
+extern unsigned long their_data[2];
+#define D(n) their_data,
+#define LOOK { 3, { (void *)f10, (void *)f11, TEN(D, 1) TEN(D, 2) TEN(D, 3) TEN(D, 4) TEN(D, 5) TEN(D, 6) } }
+struct list look_alikes[5] = { LOOK, LOOK, LOOK, LOOK, LOOK };
 #endif
 #ifdef NUMBERS
 unsigned long numbers[69] = { 0x2802, [1 ... 68] = NUMBERS };
@@ -56,13 +73,20 @@ unsigned long numbers[69] = { 0x2802, [1 ... 68] = NUMBERS };
 void *pointers[40000] = { [0 ... 39999] = (void *)f10 };
 #endif
 #ifdef MANY_LISTS
-struct list many[100] = { [0 ... 99] = LIST((void *)C_GetFunctionList) };
+struct list many[MANY_LISTS] = { [0 ... MANY_LISTS - 1] = LIST((void *)C_GetFunctionList) };
 #endif
 KIND struct list table __attribute__((visibility("hidden"))) = LIST((void *)C_GetFunctionList);
 #ifdef MANY_MORE
 #define HUNDRED TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4)
 void *more[] __attribute__((section(".data1"), visibility("hidden"))) = { HUNDRED HUNDRED HUNDRED HUNDRED HUNDRED };
 #endif
+"#;
+
+/// Another library that the provider is linked with.
+const THEIRS: &str = r#"
+unsigned long their_data[2] = { 1, 2 };
+unsigned long C_Sign(void) { return 6; }
+unsigned long C_GetFunctionList(void **out) { *out = their_data; return 0; }
 "#;
 
 /// Maps argv[1] unfilled and argv[2]'s code at its link-time numbers; each
@@ -159,6 +183,7 @@ pub(crate) enum Symbols {
 /// The provider file, the other code's file and the program that maps them.
 pub(crate) struct HalfLoadable {
     _dir: tempfile::TempDir,
+    _theirs: Option<tempfile::TempDir>,
     pub(crate) provider: PathBuf,
     other: PathBuf,
     loader: PathBuf,
@@ -241,9 +266,18 @@ impl HalfLoadable {
         Self::built(Symbols::None, &["-DFOREIGN"])
     }
 
-    /// The list holds one function of another library.
-    pub(crate) fn with_a_foreign_function() -> Self {
-        Self::built(Symbols::None, &["-DFOREIGN_ENTRY"])
+    /// The provider is linked with another library, which any loader finds, and
+    /// `more` says what it takes from there.
+    pub(crate) fn linked_with_another(more: &[&str]) -> Self {
+        let theirs = tempfile::tempdir().unwrap();
+        let library = compile(theirs.path(), "libtheirs.so", THEIRS, &["-shared", "-fPIC"]);
+        let search = format!("-Wl,-rpath,{}", theirs.path().display());
+        let mut flags = vec!["-Wl,--no-as-needed", library.to_str().unwrap(), &search];
+        flags.extend(more);
+        Self {
+            _theirs: Some(theirs),
+            ..Self::built(Symbols::None, &flags)
+        }
     }
 
     /// A link-time address in the library's code: its text starts there.
@@ -263,7 +297,7 @@ impl HalfLoadable {
 
     /// Many more lists than any provider has.
     pub(crate) fn with_many_lists() -> Self {
-        Self::built(Symbols::None, &["-DMANY_LISTS"])
+        Self::built(Symbols::None, &["-DMANY_LISTS=100"])
     }
 
     /// A library for 32-bit programs. No process of these tests can load it.
@@ -301,6 +335,7 @@ impl HalfLoadable {
         let loader = compile(dir.path(), "loader", LOADER, &[]);
         Self {
             _dir: dir,
+            _theirs: None,
             provider,
             other,
             loader,

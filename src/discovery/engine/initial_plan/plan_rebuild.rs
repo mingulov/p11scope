@@ -388,6 +388,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let (_, overlay_skips) = fold_same_kernel_files(&mut pinned);
     attribution::note_all(&overlay_skips);
     counters.object_skips.extend(overlay_skips);
+    prefer_tables_of_processes(&mut scan_modules, &pinned);
 
     discovered.stage_timings.span(
         crate::timing::StageKind::Merge,
@@ -579,15 +580,12 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         let Some(keys) = declared.get_mut(&module.object) else {
             continue;
         };
-        let entries = module
-            .scanned
-            .tables
-            .iter()
-            .flat_map(|table| &table.entries);
-        let objects = module.entry_objects.iter().flatten();
-        for (entry, object) in entries.zip(objects) {
+        // Also those of a table that a process showed: the plan has them from
+        // there.
+        let tables = (discovered.learn).tables_read_from_file(module.scanned.key);
+        for entry in tables.flat_map(|table| &table.entries) {
             let key = plan::AttachKey {
-                object: *object,
+                object: module.object,
                 file_offset: entry.file_offset,
             };
             if plan

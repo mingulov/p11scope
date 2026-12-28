@@ -521,6 +521,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
                 LEARNED_TABLE_FILE_ONLY_REASON,
                 LEARNED_TABLE_SEARCH_ENDED_REASON,
                 LEARNED_TABLE_TOO_MANY_REASON,
+                LEARNED_TABLE_CUT_SHORT_REASON,
                 LEARNED_UNAVAILABLE_REASON,
                 LEARNED_REPLACED_DELETED_REASON,
                 LEARNED_UNNAMED_FILE_REASON,

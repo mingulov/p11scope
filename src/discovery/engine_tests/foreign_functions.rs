@@ -1,0 +1,126 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov
+//! Providers whose table has a function of another library. The file names it
+//! without its place; a process shows all of the table.
+use super::file_read_tables::{hooks, learned, rows, scan, system_engine};
+use super::*;
+use crate::discovery::scan::IN_ANOTHER_LIBRARY_REASON;
+use crate::test_support::half_loaded::HalfLoadable;
+
+/// What the plan and the lasting report say of the provider: the functions of
+/// each table, and how many functions are said to be missing.
+#[derive(Debug, PartialEq)]
+struct Told {
+    planned: Vec<usize>,
+    reported: Vec<usize>,
+    missing: [usize; 2],
+}
+
+fn told(engine: &Engine, files: &HalfLoadable) -> Told {
+    let path = files.provider.to_string_lossy();
+    let modules = engine.publish.plan.modules.iter();
+    let planned = modules.filter(|module| module.path == path);
+    let tables = planned.clone().flat_map(|module| &module.tables);
+    let history = engine.publish.capture_facts().visible_history();
+    let open = |it: &&Skipped| it.reason == IN_ANOTHER_LIBRARY_REASON;
+    let gaps = planned.flat_map(|module| &module.skipped).filter(open);
+    Told {
+        planned: tables.map(|table| table.entries).collect(),
+        reported: history.tables.values().map(|table| table.entries).collect(),
+        missing: [gaps.count(), history.skips.values().filter(open).count()],
+    }
+}
+
+/// How many hooks of the provider read arguments.
+fn reading(engine: &Engine, files: &HalfLoadable) -> usize {
+    let path = files.provider.to_string_lossy();
+    let plan = &engine.publish.plan;
+    let slots = plan.slots.iter();
+    slots
+        .filter(|slot| plan.is_active(slot.index) && slot.object_path == path)
+        .filter(|slot| slot.descriptor_index != 0)
+        .count()
+}
+
+/// The names of the hooked functions of the other library.
+fn hooked_elsewhere(engine: &Engine) -> usize {
+    let plan = &engine.publish.plan;
+    let slots = plan.slots.iter();
+    slots
+        .filter(|slot| plan.is_active(slot.index) && slot.object_path.ends_with("libtheirs.so"))
+        .count()
+}
+
+/// Shows a process with the provider to the engine.
+fn show(engine: &mut Engine, session: &mut ScriptedSession, files: &HalfLoadable) -> LazyLoader {
+    let dir = tempfile::tempdir().unwrap();
+    let mut process = LazyLoader::spawn(dir.path(), &files.provider);
+    process.send(b'L');
+    process.wait_for(b"P11SCOPE_LAZY loaded\n");
+    scan(engine, session, process.pid(), files);
+    process
+}
+
+/// The functions of the file are hooked at once. The one of the other library is
+/// a gap until a process shows it, and none after that, also when the process
+/// is gone.
+#[test]
+fn a_learned_table_with_a_foreign_function_has_its_others() {
+    for more in [&["-DTHEIR_SIGN"][..], &["-DTHEIR_SIGN", "-DINTERFACE"]] {
+        let files = HalfLoadable::linked_with_another(more);
+        let (mut engine, mut session) = learned(&files);
+        let from_file = hooks(&engine, &files);
+        assert_eq!(from_file.len(), 67 + more.len() - 1);
+        assert_eq!(hooked_elsewhere(&engine), 0);
+        let open = Told {
+            planned: vec![67],
+            reported: vec![67],
+            missing: [1; 2],
+        };
+        assert_eq!(told(&engine, &files), open);
+        assert_eq!(engine.learn.table_scans_asked(), [0]);
+
+        let process = show(&mut engine, &mut session, &files);
+        let whole = Told {
+            planned: vec![68],
+            reported: vec![68],
+            missing: [0; 2],
+        };
+        assert_eq!(told(&engine, &files), whole);
+        assert_eq!(hooked_elsewhere(&engine), 1);
+        assert_eq!(hooks(&engine, &files), from_file);
+
+        drop(process);
+        let (nobody, _dir) = engine_over_cgroup_naming(&[]);
+        engine.inputs.scope = nobody.inputs.scope.clone();
+        for _ in 0..12 {
+            refresh_inventory_with(&mut engine, &mut session);
+            apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
+        }
+        assert!(engine.view_table.views().is_empty(), "the process is gone");
+        let after = told(&engine, &files);
+        assert_eq!((after.reported, after.missing[1]), (vec![68], 0));
+        assert_eq!(hooks(&engine, &files), from_file);
+        engine.shutdown_file_learning();
+        assert!(!rows(&engine)[2]);
+    }
+}
+
+/// With a getter of another library in the table only a process can prove the
+/// table. Its functions must not be hooked for counting before: such a hook
+/// never starts to read arguments.
+#[test]
+fn a_table_with_a_foreign_getter_keeps_its_mechanisms() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_GETTER", "-DINTERFACE"]);
+    let mut living = system_engine();
+    let mut session = ScriptedSession::default();
+    let _process = show(&mut living, &mut session, &files);
+    let expected = reading(&living, &files);
+    assert!(expected > 50, "{expected}");
+
+    let (mut engine, mut session) = learned(&files);
+    assert_eq!(hooks(&engine, &files).len(), 1, "its exported getter");
+    let _process = show(&mut engine, &mut session, &files);
+    assert_eq!(reading(&engine, &files), expected);
+    assert_eq!(told(&engine, &files), told(&living, &files));
+}

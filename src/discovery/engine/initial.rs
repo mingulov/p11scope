@@ -6,6 +6,7 @@ use super::*;
 
 pub(super) use self::arming::*;
 pub(super) use self::capture_facts::*;
+pub(super) use self::open_in_files::OpenInFiles;
 pub(super) use self::start_helpers::*;
 pub(super) use self::timings::*;
 
@@ -21,6 +22,7 @@ mod start_shortage;
 mod timings;
 
 mod formatting;
+mod open_in_files;
 #[cfg(test)]
 mod test_seeds;
 pub(super) use self::formatting::{

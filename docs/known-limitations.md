@@ -389,16 +389,18 @@ says so.
 What stays: a file does not tell every table. One that the provider makes or
 changes while it runs is still read from a running program, and so are the
 functions of another library in a table: the file names them, but not where
-they are. When only very short tools use the provider, such calls can be
+they are. A table whose getter (`C_GetFunctionList`, `C_GetInterfaceList`,
+`C_GetInterface`) is a function of another library is read from a running
+program only. When only very short tools use the provider, such calls can be
 missing. If a provider hands out another table than
 the one in its file, calls of short tools that reach the functions of the file
 are shown under the names of the file's table, which can be wrong for them.
 
 The report says partial and names the reason: no program was seen receiving the
-table, the search used up its allowance before the end of the file, or the file
-has more than p11scope reads from a file (1,048,576 filled-in words, 4,194,304
-relocations, four tables that no interface names, 64 tables). In the last two
-cases calls of very short tools can be missing as in 0.8.2.
+table, the search used up its allowance before the end of the file, the file
+became shorter during the search, or it has more than p11scope reads from a file (1,048,576 filled-in words, 4,194,304
+relocations, four tables that no interface names, 64 tables). With too many
+unnamed tables the named ones are still used. In the last three cases calls of very short tools can be missing as in 0.8.2.
 
 Haskoki 0.7.0.0 makes the tables of its interfaces while it runs. Its calls are
 counted through the older table in its file, but that table alone does not

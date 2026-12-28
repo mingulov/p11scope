@@ -75,6 +75,56 @@ impl LearnState {
     }
 }
 
+/// A file does not tell where a function of another library is, and a process
+/// does. Its reading of such a table takes the place of the file's, once it
+/// has all that the file says of it.
+pub(in crate::discovery::engine) fn prefer_tables_of_processes(
+    rows: &mut [ScannedModule],
+    pins: &PinnedObjects,
+) {
+    for index in 0..rows.len() {
+        let row = &rows[index];
+        if !row.is_read_from_file() || !row.tables.iter().any(|it| it.has_functions_elsewhere()) {
+            continue;
+        }
+        let object = pins.id_for_scanned(row, row.key, &row.path);
+        let shown: Vec<bool> = (0..row.tables.len())
+            .map(|table| {
+                let mut others = rows.iter().filter(|it| !it.is_read_from_file());
+                row.tables[table].has_functions_elsewhere()
+                    && object.is_some()
+                    && others.any(|other| {
+                        pins.id_for_scanned(other, other.key, &other.path) == object
+                            && says_all_of(other, row, table)
+                    })
+            })
+            .collect();
+        rows[index].keep_tables(|table, _| !shown[table]);
+    }
+}
+
+/// Whether the row of a process has all that the file says of its table.
+fn says_all_of(process: &ScannedModule, file: &ScannedModule, table: usize) -> bool {
+    let told = &file.tables[table];
+    let mut tables = process.tables.iter().enumerate();
+    tables.any(|(index, shown)| {
+        let same_function = |a: &ScannedEntry, b: &ScannedEntry| {
+            (a.name, a.file_offset, a.object) == (b.name, b.file_offset, process.key)
+        };
+        let named = |by: &ScannedModule, at: usize| -> Vec<_> {
+            let names = by.interfaces.iter().filter(|it| it.table == Some(at));
+            names.map(|it| (it.name_class, it.flags)).collect()
+        };
+        let names = named(process, index);
+        shown.file_offset.is_some()
+            && (shown.file_offset, shown.version) == (told.file_offset, told.version)
+            && shown.decoded_slot_count() >= told.decoded_slot_count()
+            && (told.entries.iter())
+                .all(|entry| (shown.entries.iter()).any(|it| same_function(it, entry)))
+            && named(file, table).iter().all(|name| names.contains(name))
+    })
+}
+
 impl Engine {
     /// The staged file, by the pin that stands behind it.
     fn staged_file(
@@ -238,6 +288,7 @@ impl Engine {
             None => return,
             Some(EarlyEnd::AllowanceSpent) => crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON,
             Some(EarlyEnd::MoreThanAProvider) => crate::render::LEARNED_TABLE_TOO_MANY_REASON,
+            Some(EarlyEnd::CutShort) => crate::render::LEARNED_TABLE_CUT_SHORT_REASON,
         };
         self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, reason);
     }

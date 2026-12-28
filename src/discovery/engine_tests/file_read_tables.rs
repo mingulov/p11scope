@@ -6,7 +6,7 @@ use super::*;
 use crate::test_support::half_loaded::{HalfLoadable, Symbols};
 
 /// The hooked places of the provider with their names.
-fn hooks(engine: &Engine, files: &HalfLoadable) -> BTreeMap<u64, Vec<String>> {
+pub(super) fn hooks(engine: &Engine, files: &HalfLoadable) -> BTreeMap<u64, Vec<String>> {
     let path = files.provider.to_string_lossy();
     let plan = &engine.publish.plan;
     let slots = plan.slots.iter();
@@ -16,7 +16,7 @@ fn hooks(engine: &Engine, files: &HalfLoadable) -> BTreeMap<u64, Vec<String>> {
         .collect()
 }
 
-fn system_engine() -> Engine {
+pub(super) fn system_engine() -> Engine {
     let mut engine = Engine::empty();
     engine.inputs.scope = Scope::System;
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
@@ -25,7 +25,7 @@ fn system_engine() -> Engine {
 }
 
 /// An engine that learned the file from a process that is gone.
-fn learned(files: &HalfLoadable) -> (Engine, ScriptedSession) {
+pub(super) fn learned(files: &HalfLoadable) -> (Engine, ScriptedSession) {
     let mut engine = system_engine();
     report(&mut engine, &[files]);
     for _ in 0..2 {
@@ -106,7 +106,7 @@ fn a_learned_file_gets_the_hooks_that_a_living_process_gives() {
 
 /// Which gaps are named: the first run, the file as the only witness, a table
 /// that was read late or never.
-fn rows(engine: &Engine) -> [bool; 3] {
+pub(super) fn rows(engine: &Engine) -> [bool; 3] {
     [
         crate::render::LEARNED_FIRST_RUN_REASON,
         crate::render::LEARNED_TABLE_FILE_ONLY_REASON,
@@ -127,7 +127,12 @@ fn a_table_known_from_the_file_only_is_named() {
 }
 
 /// Scans a process that has the file until its module is known.
-fn scan(engine: &mut Engine, session: &mut ScriptedSession, pid: u32, files: &HalfLoadable) {
+pub(super) fn scan(
+    engine: &mut Engine,
+    session: &mut ScriptedSession,
+    pid: u32,
+    files: &HalfLoadable,
+) {
     let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     engine.view_table.views.push(view);
     engine.request_look(pid, Some(1));
@@ -276,22 +281,6 @@ fn waits_at_most(holes: HalfLoadable, most: usize) {
     engine.apply_learned_staging(&mut session);
     assert_eq!(hooks(&engine, &holes).len(), 68);
     assert!(has_row(&engine, ended));
-}
-
-/// The 67 functions of the file are hooked, and its exported getter. The one of
-/// the other library is a gap that the report has.
-#[test]
-fn a_learned_table_with_a_foreign_function_has_its_others() {
-    let files = HalfLoadable::with_a_foreign_function();
-    let (mut engine, _) = learned(&files);
-    assert_eq!(hooks(&engine, &files).len(), 67 + 1);
-    let missing = engine.publish.plan.modules.iter();
-    let missing = missing.flat_map(|module| &module.skipped);
-    let elsewhere = missing.filter(|it| it.reason.starts_with("a function of another library"));
-    assert_eq!(elsewhere.count(), 1);
-    assert_eq!(engine.learn.table_scans_asked(), [0]);
-    engine.shutdown_file_learning();
-    assert_eq!(rows(&engine), [true, true, false]);
 }
 
 /// A file named in advance has all its hooks before the capture starts. No

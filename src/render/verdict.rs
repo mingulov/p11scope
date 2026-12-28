@@ -276,7 +276,7 @@ pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a fail
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
 pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
     "the run first-map stop was unavailable; descendants ran without first-map protection";
-/// Learned-file gaps file under this subject with twenty-three finite reasons
+/// Learned-file gaps file under this subject with twenty-four finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
 /// `evidence.learned_event_loss`, the cap excess in
@@ -302,6 +302,7 @@ pub(crate) const LEARNED_TABLE_FILE_ONLY_REASON: &str = "no program was seen rec
 /// repeated readings use it up, and some file systems name no bytes at all.
 pub(crate) const LEARNED_TABLE_SEARCH_ENDED_REASON: &str = "the search for function tables in a learned provider file used up its allowance before the end of the file; calls through a table it did not reach may be missing";
 pub(crate) const LEARNED_TABLE_TOO_MANY_REASON: &str = "a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing";
+pub(crate) const LEARNED_TABLE_CUT_SHORT_REASON: &str = "a learned provider file became shorter or unreadable while p11scope searched it for function tables; calls through a table it did not reach may be missing";
 pub(crate) const LEARNED_UNAVAILABLE_REASON: &str =
     "file learning was unavailable; short-lived first loads of new provider files were not learned";
 pub(crate) const LEARNED_REPLACED_DELETED_REASON: &str =

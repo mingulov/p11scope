@@ -94,6 +94,7 @@ impl Engine {
                 .flat_map(|table| &table.entries)
                 .any(|entry| pinned.rejects(entry.object))
         });
+        prefer_tables_of_processes(&mut raw_modules, &pinned);
         if crate::run::capture_diagnostics_on() && raw_with_learned > raw_before_learned {
             eprintln!(
                 "p11scope: candidate scan inputs: {} frame + {} run-learned, {} survive rejects",

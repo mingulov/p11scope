@@ -76,7 +76,9 @@ of the earlier programs showed the later library, and a few showed signatures of
 the later key. Not affected, by the code: an `exec` into another program file.
 `--system` and `--pid` were not tested.
 
-Since: 0.8.2 was not tested for this. Planned for a later version.
+Since: 0.8.2 shows the later library at the earlier program too. In two runs of
+the same test it showed no signatures of the later key there; in 0.8.3 one of six
+programs had 21 of them in each run. Planned for a later version.
 
 <a id="ki-62"></a>
 ### KI-62: `inventory --key-operations` can stand still beside short jobs
@@ -93,9 +95,16 @@ calls came before its tracking began can stay without keys until the end.
 After several such interruptions, or rarely after one unlucky moment at the
 start, key tracking ends for the whole capture (`semantic lane stopped`).
 
-Measured beside one short job every 0.7 seconds, 45 seconds per run: a program
-that signed ten times a second had 67 to 180 of about 490 signatures under its
-key in four runs, and key tracking ended early in one of them.
+How much is missing depends on how the jobs end. Measured with a program that
+signs all the time:
+
+- Beside short programs that end by themselves, one every 0.3 or 0.7 seconds, for
+  four minutes: about 99 % of its signatures were under its key, in 14 to 48
+  rows. The short programs had almost none under theirs.
+- Beside jobs that are ended from outside in the middle of their work and whose
+  cgroup is removed at once, as when containers are stopped, one every 0.7
+  seconds, for 45 seconds: 67 to 180 of about 490 were under its key in four
+  runs, and key tracking ended early in one of them.
 
 `--system` shares this code; it was not tested beside short jobs. `--pid` was
 not affected in the one run made.
@@ -103,9 +112,9 @@ not affected in the one run made.
 What helps: watch the program with `--pid`. If tracking has stopped, start the
 capture again.
 
-Since: 0.8.2 is hit harder. In the same test it showed 3 to 11 signatures under
-their key in five runs, and key tracking ended for good in all of them. A repair
-is planned for a later version.
+Since: 0.8.2 is hit more. In the first test it had 72 to 86 % under the key, in 7
+to 18 rows; in the second one 3 to 11 signatures in five runs, and key tracking
+ended for good in all of them. A repair is planned for a later version.
 
 <a id="ki-63"></a>
 ### KI-63: A library changed in a container while programs use it
@@ -167,7 +176,7 @@ not compared. Planned for a later version.
 ### KI-65: A gap about one program ends the key history of all programs
 
 With `inventory --cgroup --key-operations`, when p11scope cannot be sure about
-one program, for example because it closed its PKCS#11 library (`dlclose`), the
+one program, for example one that closed its PKCS#11 library and goes on, the
 key history of all programs ends and new histories begin after it. The uses of
 one key can then stand in several rows, and some signatures have no key. Calls
 are counted.
@@ -175,7 +184,11 @@ are counted.
 A program that opens its library again can stay without keys for that load. The
 report says that its calls came before per-key tracking could start.
 
-Since: 0.8.2 was not compared for this. A repair is planned for a later version.
+Not every closed library does this: beside a program that closed and opened its
+library 20 times in 40 seconds, another one kept all its signatures in one row.
+
+Since: in that test 0.8.2 had 398 and 728 of about 790 signatures under the key,
+and key tracking ended for good once. A repair is planned for a later version.
 
 <a id="ki-66"></a>
 ### KI-66: Other rare cases of `inventory --cgroup` around `exec`, ending programs and cut files

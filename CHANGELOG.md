@@ -6,7 +6,7 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
-## [0.8.3] - 2026-12-30
+## [0.8.3] - 2026-12-28
 
 ### Removed
 
@@ -624,11 +624,11 @@ versioned separately and are opaque, exact dispatch keys.
   file. See [KI-61](docs/known-limitations.md#ki-61).
 - Beside short jobs that start and end all the time, `inventory
   --key-operations` can stand still for some seconds, and signatures
-  made then have no key. 0.8.2 is hit too, and lost key tracking for
-  good. See [KI-62](docs/known-limitations.md#ki-62).
-- A gap about one program, for example a library that it closed, ends
-  the key history of all programs: the uses of one key can stand in
-  several rows and some have no key. See
+  made then have no key; most are missing beside containers that are
+  stopped all the time. 0.8.2 is hit more. See
+  [KI-62](docs/known-limitations.md#ki-62).
+- A gap about one program can end the key history of all programs: the
+  uses of one key can stand in several rows and some have no key. See
   [KI-65](docs/known-limitations.md#ki-65).
 - In a container, a library changed while programs use it can cost the
   keys of later signatures, and calls of programs that load the changed

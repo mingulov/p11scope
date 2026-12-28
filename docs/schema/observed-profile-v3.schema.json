@@ -680,7 +680,7 @@
                   "scan budget exhausted",
                   "no unique attached loader context",
                   "a program changed its mappings each time p11scope read it, so a library was not looked at in that program; its calls may be missing",
-                  "calls may be missing: the hook that finds libraries opened later could not be set",
+                  "the hook that finds libraries opened later could not be set",
                   "process-tree members were still present when the command exited; their calls after the run end are out of scope",
                   "only the started command is observed",
                   "handed-back descendants are unknown",

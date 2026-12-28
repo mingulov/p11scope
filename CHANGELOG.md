@@ -92,11 +92,10 @@ versioned separately and are opaque, exact dispatch keys.
   replaced meanwhile, and with `--counter-mode` when the counters cannot be set
   up.
 - When the hook that finds libraries opened later cannot be set in a program,
-  `run`, `profile` and `trace` now say so, in the text and in JSON: `calls may
-  be missing: the hook that finds libraries opened later could not be set`.
-  Until now the report showed only `discovery unavailable`, and `run` also said
-  that the program had not revalidated after its start when only the hook was
-  missing.
+  `run`, `profile` and `trace` now say so, in the text and in JSON: `the hook
+  that finds libraries opened later could not be set`. Until now the cause was
+  only `discovery unavailable`, and `run` also said that the program had not
+  revalidated after its start when only the hook was missing.
 - A library that is overwritten while p11scope reads it no longer gets a hook
   at a wrong address. It is read again, and the report says so when the file
   never holds still. The needed libraries of a very large file with an odd

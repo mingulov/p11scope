@@ -1533,8 +1533,7 @@ MAPPINGS_KEPT_CHANGING_REASON = (
 )
 # The hook in the dynamic loader of a program was not set.
 LOADER_HOOK_UNSET_REASON = (
-    "calls may be missing: the hook that finds libraries opened later "
-    "could not be set"
+    "the hook that finds libraries opened later could not be set"
 )
 # Run-tree (v0.7.0): a run that follows the command's child processes
 # files its scope gaps under its own subject with finite reasons

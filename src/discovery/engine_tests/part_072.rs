@@ -408,22 +408,9 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
     if !crate::test_support::isolation::enter(TEST, "e07-fewer-loads") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (provider, mut engine, view_id, mut loader) = e07_planted();
 
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     let loads = |engine: &Engine| {
         engine
             .publish.modules
@@ -436,13 +423,7 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
     assert_eq!(loads(&engine), 1, "a single load scans as one");
 
     let second = provider.open_second_load();
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     assert_eq!(
         loads(&engine),
         2,
@@ -450,13 +431,7 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
     );
 
     unsafe { libc::dlclose(second) };
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     let module = engine
         .publish.modules
         .iter()
@@ -482,22 +457,9 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     if !crate::test_support::isolation::enter(TEST, "e07-late-provider-slots") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (provider, mut engine, view_id, mut loader) = e07_planted();
 
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
     let objects: Vec<PinnedObjectId> = engine
@@ -522,13 +484,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     feed_slot_calls(&mut calls, pid, indices[0], 2);
 
     for round in 0..5 {
-        let outcome = e07_rescan(
-            &mut engine,
-            &mut session,
-            context,
-            &mut additions,
-            &mut pending,
-        );
+        let outcome = loader.rescan(&mut engine);
         assert!(!outcome.changed(), "stable rescan {round} changes nothing");
         assert_eq!(
             engine.loader.loader_memory_scan_attempts,
@@ -558,22 +514,22 @@ fn late_provider_loader_rescans_keep_stable_slots() {
         feed_slot_calls(&mut calls, pid, indices[0], 1);
     }
     assert_eq!(
-        session.attached_slots.iter().sum::<usize>(),
+        loader.session.attached_slots.iter().sum::<usize>(),
         1,
         "the coverage attaches once"
     );
     assert_eq!(
-        session.attached_slots,
+        loader.session.attached_slots,
         vec![1, 0, 0, 0, 0, 0],
         "one attach call per rescan, slots only on the first"
     );
     assert_eq!(
-        e07_request_targets(&session.attached_requests[0]),
+        e07_request_targets(&loader.session.attached_requests[0]),
         attached,
         "the first attach submits exactly the planned targets"
     );
     assert_eq!(
-        session.attached_requests[0]
+        loader.session.attached_requests[0]
             .iter()
             .map(|(index, _, _)| *index)
             .collect::<Vec<_>>(),
@@ -581,49 +537,43 @@ fn late_provider_loader_rescans_keep_stable_slots() {
         "the first attach submits exactly the planned slots"
     );
     assert_eq!(
-        e07_request_slots(&session.attached_requests[0]),
+        e07_request_slots(&loader.session.attached_requests[0]),
         planned_slots,
         "the first attach submits exactly the planned slot tuples"
     );
     assert!(
-        session.attached_requests[1..]
+        loader.session.attached_requests[1..]
             .iter()
             .all(|request| request.is_empty()),
         "stable rescans submit no attach targets: {:?}",
-        session.attached_requests
+        loader.session.attached_requests
     );
     assert_eq!(
-        session.detached_slots.iter().sum::<usize>(),
+        loader.session.detached_slots.iter().sum::<usize>(),
         0,
         "no detaches while the provider is stable"
     );
     assert!(
-        session
+        loader.session
             .detached_slot_indices
             .iter()
             .flatten()
             .next()
             .is_none(),
         "no detach submissions while the provider is stable: {:?}",
-        session.detached_slot_indices
+        loader.session.detached_slot_indices
     );
 
     provider.zero_version();
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(outcome.changed(), "changed bytes detach stale targets");
     assert!(
         e07_active_targets(&engine).is_empty(),
         "changed bytes retire stale targets"
     );
-    let detached: usize = session.detached_slots.iter().sum();
+    let detached: usize = loader.session.detached_slots.iter().sum();
     assert!(detached > 0, "the retirement detaches its slots");
-    let retired: Vec<u32> = session
+    let retired: Vec<u32> = loader.session
         .detached_slot_indices
         .iter()
         .flatten()
@@ -641,13 +591,7 @@ fn late_provider_loader_rescans_keep_stable_slots() {
     // replacement behavior, left unpinned here. What must hold is that
     // nothing else moves: no targets, no repeat detaches, no new slots.
     for round in 0..2 {
-        e07_rescan(
-            &mut engine,
-            &mut session,
-            context,
-            &mut additions,
-            &mut pending,
-        );
+        loader.rescan(&mut engine);
         assert!(
             e07_active_targets(&engine).is_empty(),
             "retired targets stay retired"
@@ -670,11 +614,11 @@ fn late_provider_loader_rescans_keep_stable_slots() {
         calls.sync_plan(&engine.publish.plan);
     }
     assert_eq!(
-        session.detached_slots.iter().sum::<usize>(),
+        loader.session.detached_slots.iter().sum::<usize>(),
         detached,
         "no repeat detaches after the retirement"
     );
-    let retired: Vec<u32> = session
+    let retired: Vec<u32> = loader.session
         .detached_slot_indices
         .iter()
         .flatten()

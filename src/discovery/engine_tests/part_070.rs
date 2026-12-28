@@ -387,6 +387,43 @@ fn e07_loader_context(engine: &mut Engine, view: ProcessViewId) -> LoaderContext
     context
 }
 
+/// The loader side of a planted scene: the context that announces a rescan
+/// and what a rescan takes besides the engine.
+struct E07Loader {
+    context: LoaderContextId,
+    session: ScriptedSession,
+    additions: bool,
+    pending: PendingViewRetirements,
+}
+
+impl E07Loader {
+    fn rescan(&mut self, engine: &mut Engine) -> DiscoveryRecordOutcome {
+        e07_rescan(
+            engine,
+            &mut self.session,
+            self.context,
+            &mut self.additions,
+            &mut self.pending,
+        )
+    }
+}
+
+/// A loaded fixture provider, hinted to an engine over this process that has
+/// an attached loader context; nothing is scanned yet.
+fn e07_planted() -> (E07Provider, Engine, ProcessViewId, E07Loader) {
+    let provider = E07Provider::dlopen();
+    let mut engine = e07_engine();
+    engine.inputs.module_hints = vec![provider.path.clone()];
+    let view_id = engine.view_table.views[0].id();
+    let loader = E07Loader {
+        context: e07_loader_context(&mut engine, view_id),
+        session: ScriptedSession::default(),
+        additions: true,
+        pending: PendingViewRetirements::new(),
+    };
+    (provider, engine, view_id, loader)
+}
+
 fn e07_rescan(
     engine: &mut Engine,
     session: &mut ScriptedSession,
@@ -536,26 +573,13 @@ fn e07_unchanged_complete_loader_rescan_retires_nothing() {
     if !crate::test_support::isolation::enter(TEST, "e07-unchanged-complete") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (_provider, mut engine, _, mut loader) = e07_planted();
 
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(outcome.changed(), "the first scan attaches its tables");
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
-    assert_eq!(session.attached_slots.len(), 1);
+    assert_eq!(loader.session.attached_slots.len(), 1);
 
     // A direct scan of the unchanged view is complete: verified absence.
     let (scan_result, _) = Engine::scan_retained_view(
@@ -576,22 +600,16 @@ fn e07_unchanged_complete_loader_rescan_retires_nothing() {
     assert!(!found[0].tables.is_empty());
 
     // And the loader rescan through the engine is a no-op.
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(!outcome.changed(), "an unchanged rescan changes nothing");
     assert_eq!(e07_active_targets(&engine), attached);
     assert_eq!(
-        session.detached_slots.iter().sum::<usize>(),
+        loader.session.detached_slots.iter().sum::<usize>(),
         0,
         "an unchanged rescan detaches nothing"
     );
     assert_eq!(
-        session.attached_slots.iter().sum::<usize>(),
+        loader.session.attached_slots.iter().sum::<usize>(),
         1,
         "nothing re-attaches"
     );
@@ -607,22 +625,9 @@ fn e07_saturated_table_cap_unchanged_rescan_retires_nothing() {
     if !crate::test_support::isolation::enter(TEST, "e07-saturated-table-cap") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (_provider, mut engine, _, mut loader) = e07_planted();
 
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
 
@@ -663,20 +668,14 @@ fn e07_saturated_table_cap_unchanged_rescan_retires_nothing() {
         "the ceiling is saturated"
     );
 
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(
         !outcome.changed(),
         "an unchanged rescan under a saturated cap changes nothing"
     );
     assert_eq!(e07_active_targets(&engine), attached);
     assert_eq!(
-        session.detached_slots.iter().sum::<usize>(),
+        loader.session.detached_slots.iter().sum::<usize>(),
         0,
         "no spurious retirement under a saturated cap"
     );
@@ -701,33 +700,14 @@ fn e07_incomplete_loader_rescan_retains_validated_endpoints() {
     if !crate::test_support::isolation::enter(TEST, "e07-incomplete-retains") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (_provider, mut engine, _, mut loader) = e07_planted();
 
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     let attached = e07_active_targets(&engine);
     assert!(!attached.is_empty(), "the planted table is covered");
 
     assert!(!engine.budget.charge(u64::MAX), "the budget stops");
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(
         outcome.changed(),
         "the stop is published as new plan evidence"
@@ -738,12 +718,12 @@ fn e07_incomplete_loader_rescan_retains_validated_endpoints() {
         "budget-limited absence must not retire validated endpoints"
     );
     assert_eq!(
-        session.detached_slots.iter().sum::<usize>(),
+        loader.session.detached_slots.iter().sum::<usize>(),
         0,
         "retention detaches nothing"
     );
     assert_eq!(
-        session.attached_slots.iter().sum::<usize>(),
+        loader.session.attached_slots.iter().sum::<usize>(),
         1,
         "retention attaches nothing new"
     );
@@ -764,42 +744,23 @@ fn e07_genuine_unmap_retires_on_a_complete_rescan() {
     if !crate::test_support::isolation::enter(TEST, "e07-genuine-unmap") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (provider, mut engine, _, mut loader) = e07_planted();
 
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     assert!(!e07_active_targets(&engine).is_empty());
 
     drop(provider);
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(outcome.changed(), "the unmap detaches its targets");
     assert!(
         e07_active_targets(&engine).is_empty(),
         "a genuine unmap retires"
     );
     assert_eq!(
-        session.detached_slots.iter().sum::<usize>(),
+        loader.session.detached_slots.iter().sum::<usize>(),
         1,
         "the unmap detaches exactly its slot: {:?}",
-        session.detached_slots
+        loader.session.detached_slots
     );
 }
 
@@ -811,32 +772,13 @@ fn e07_changed_table_bytes_retire_stale_targets() {
     if !crate::test_support::isolation::enter(TEST, "e07-changed-table-bytes") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
+    let (provider, mut engine, _, mut loader) = e07_planted();
 
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    loader.rescan(&mut engine);
     assert!(!e07_active_targets(&engine).is_empty());
 
     provider.zero_version();
-    let outcome = e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let outcome = loader.rescan(&mut engine);
     assert!(outcome.changed(), "changed bytes detach stale targets");
     assert!(
         e07_active_targets(&engine).is_empty(),

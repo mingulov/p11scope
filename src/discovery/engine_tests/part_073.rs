@@ -9,21 +9,8 @@ fn merge_preflight_agrees_with_merge_on_failure_modes() {
     if !crate::test_support::isolation::enter(TEST, "e07-merge-preflight-failures") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let (provider, mut engine, _, mut loader) = e07_planted();
+    loader.rescan(&mut engine);
     assert!(!engine.publish.modules.is_empty());
     let reconciled = engine.publish.modules[0].clone();
     let object = reconciled.object;
@@ -178,21 +165,8 @@ fn merge_preflight_success_implies_identical_merge_results() {
     if !crate::test_support::isolation::enter(TEST, "e07-merge-preflight-success") {
         return;
     }
-    let provider = E07Provider::dlopen();
-    let mut engine = e07_engine();
-    engine.inputs.module_hints = vec![provider.path.clone()];
-    let view_id = engine.view_table.views[0].id();
-    let context = e07_loader_context(&mut engine, view_id);
-    let mut session = ScriptedSession::default();
-    let mut additions = true;
-    let mut pending = PendingViewRetirements::new();
-    e07_rescan(
-        &mut engine,
-        &mut session,
-        context,
-        &mut additions,
-        &mut pending,
-    );
+    let (_provider, mut engine, _, mut loader) = e07_planted();
+    loader.rescan(&mut engine);
 
     let inputs = (
         engine.publish.plan.clone(),

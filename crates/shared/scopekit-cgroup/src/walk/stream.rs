@@ -306,12 +306,14 @@ fn being_removed(error: &std::io::Error, on_cgroup2: bool) -> bool {
     on_cgroup2 && matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENODEV))
 }
 
+// `f_type` is signed on glibc and unsigned on musl.
+#[allow(clippy::unnecessary_cast)]
 fn on_cgroup2(file: &File) -> bool {
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: fstatfs fills the structure on success; the descriptor is owned.
     unsafe {
         libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) == 0
-            && stat.assume_init().f_type == libc::CGROUP2_SUPER_MAGIC
+            && stat.assume_init().f_type as u64 == libc::CGROUP2_SUPER_MAGIC as u64
     }
 }
 

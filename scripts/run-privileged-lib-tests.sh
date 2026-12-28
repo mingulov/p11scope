@@ -1239,8 +1239,8 @@ SKIP_REASONS=(
 "unprivileged system-population graph sizing (4096 pin files plus 16384 native links; memory, drain and release asserts gate, the stop time is measured, not gated); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture on a host whose hard RLIMIT_NOFILE fits the population"
 "unprivileged search over random courses of several threads (minutes); not a campaign cell: run by hand with --exact <path> --ignored"
 "unprivileged search over all 420,420 orders of two ends and two starts (minutes); not a campaign cell: run by hand with --exact <path> --ignored"
-"needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); scripts/ci/lib-cells-vng.sh runs it in the guest v6.12.111+preempt=full in every CI run"
-"needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); scripts/ci/lib-cells-vng.sh runs it in the guest v6.12.111+preempt=full in every CI run"
+"needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); the CI group of the privileged library tests runs it in a guest with v6.12.111+preempt=full"
+"needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); the CI group of the privileged library tests runs it in a guest with v6.12.111+preempt=full"
 )
 
 # Btrfs campaign cells: run only with --include-btrfs. Each needs

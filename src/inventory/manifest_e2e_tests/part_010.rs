@@ -79,7 +79,7 @@ fn short_tools_run(
     let mut child = Command::new(observer)
         .args(["inventory", "--system", "--key-operations", "--event-log"])
         .arg(&event_log)
-        .args(["--duration", "90", "--json", "-o"])
+        .args(["--duration", "240", "--json", "-o"])
         .arg(&out)
         .stdin(Stdio::null())
         .stdout(observer_log.try_clone()?)
@@ -87,7 +87,8 @@ fn short_tools_run(
         .die_with_parent()
         .spawn()
         .context("spawning the observer")?;
-    let ready_deadline = Instant::now() + Duration::from_secs(60);
+    // Eight stable scans and the wait for late providers take 45 s and more.
+    let ready_deadline = Instant::now() + Duration::from_secs(110);
     while !std::fs::read_to_string(&observer_out)?.contains("(key operations: recorded)") {
         ensure!(
             child.try_wait()?.is_none() && Instant::now() < ready_deadline,
@@ -120,7 +121,17 @@ fn short_tools_run(
         child.try_wait()?.is_none(),
         "the observer ended before the signer was done"
     );
-    let status = child.wait()?;
+    std::thread::sleep(Duration::from_secs(3));
+    // SAFETY: SIGTERM to the owned, unreaped observer child: a clean stop.
+    ensure!(unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == 0);
+    let stop_deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break status,
+            None => ensure!(Instant::now() < stop_deadline, "the observer did not stop"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     ensure!(status.success(), "the observer exited with {status}");
     let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out)?)?;
     let observations = &report["object_observations"];

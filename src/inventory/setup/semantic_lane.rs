@@ -28,10 +28,6 @@ impl WarnSink<'_> {
     }
 }
 
-/// Lifetime counts for one honest stop disclosure, read from the
-/// lane (plus the coordinator's binding count) before any handoff
-/// that would clear them. Counts only; no identities, paths or
-/// payloads.
 /// Resolve the terminal decoder total for the verbose tails: the
 /// seated lane's live drain while it reads, else the total retained
 /// at lane release (the healthy wound-down path hands the live
@@ -45,6 +41,74 @@ pub(in crate::inventory) fn resolve_joint_decoder_malformed(
         .or_else(|| coordinator.joint_decoder_diagnosis())
 }
 
+/// The verbose end-of-run counts of the joint machinery, one line each, to
+/// the caller's sink (the classic tail writes to stderr, the dashboard
+/// shows a notice). Counts only, never in reports: which break side
+/// dominates, how many endings refused below the fence, and per-key
+/// gauges. Zeros when no semantic lane started.
+pub(in crate::inventory) fn emit_joint_diagnosis(
+    lane: Option<&crate::inventory_semantics::AttestedSemanticLane>,
+    coordinator: &InventoryCoordinator<OsProcessSource>,
+    emit: &mut dyn FnMut(&str),
+) {
+    let voids = coordinator.joint_void_diagnosis();
+    let skip_eras = lane.map_or(0, |lane| lane.semantic_skip_eras());
+    emit(&crate::inventory_semantics::joint_voids_line(
+        voids.break_dispose,
+        voids.break_ingest,
+        voids.void_audit,
+        voids.void_resync,
+        voids.seal_below_fence,
+        voids.keys_total,
+        voids.keys_refused,
+        voids.keys_tainted,
+        voids.keys_pending,
+        voids.audit_fault_changed_chain,
+        voids.audit_fault_changed_reread,
+        voids.audit_h3_loss,
+        voids.audit_discarded,
+        voids.audit_malformed,
+        voids.audit_counter_unprovable,
+        voids.audit_fault_unreadable,
+        voids.audit_resource_unavailable,
+        voids.audit_fault_absorbed_chain,
+        voids.audit_fault_absorbed_reread,
+        skip_eras,
+        voids.voids_ended_joint_feed,
+    ));
+    let decoder = resolve_joint_decoder_malformed(lane, coordinator);
+    emit(&crate::inventory_semantics::joint_decoder_line(decoder));
+    let reentry = coordinator.joint_reentry_diagnosis();
+    emit(&crate::inventory_semantics::joint_reentry_line(
+        reentry.sibling_binds,
+        reentry.incarnations,
+        reentry.taint_lifts,
+        reentry.quarantine_ends,
+        reentry.uses_quorums,
+    ));
+    let subjects = coordinator.joint_audit_subject_diagnosis();
+    emit(&crate::inventory_semantics::joint_audit_subjects_line(
+        subjects.marks,
+        subjects.audits,
+        subjects.refusals_before_first_rearm,
+        subjects.refusals_after_first_rearm,
+    ));
+    let bootstraps = coordinator.joint_seal_bootstrap_diagnosis();
+    let drift_tolerated = lane.map_or(0, |lane| lane.take_drift_tolerated());
+    let refresh_counts = lane.map_or_else(Default::default, |lane| lane.take_refresh_counts());
+    emit(&crate::inventory_semantics::joint_bootstraps_line(
+        &bootstraps,
+        drift_tolerated,
+        refresh_counts,
+    ));
+    let stages = coordinator.joint_seal_stage_diagnosis();
+    emit(&crate::inventory_semantics::joint_seal_stages_line(&stages));
+}
+
+/// Lifetime counts for one honest stop disclosure, read from the
+/// lane (plus the coordinator's binding count) before any handoff
+/// that would clear them. Counts only; no identities, paths or
+/// payloads.
 pub(in crate::inventory) struct SemanticStopCounts {
     /// Whose calls the report is asked for when the line is written.
     pub(in crate::inventory) domain: crate::attach::capture::NativeDomainId,

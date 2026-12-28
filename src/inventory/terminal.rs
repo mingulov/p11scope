@@ -623,71 +623,12 @@ pub(super) fn run_with_terminal_budget(
     {
         inventory_diagnostic(&line);
     }
-    // Diagnostic-only Joint-void summary (Task 0): verbose text only,
-    // never in reports. Counts which break side dominates and how many
-    // endings refused below the fence, with per-key gauges. Emitted here
-    // (not in the semantic stop disclosure) so -v always shows it, even
-    // when no semantic lane started (zeros then). The dashboard tail
-    // emits its own copy (it returns before this tail).
+    // Diagnostic-only, verbose text only. The tail emits these itself so
+    // that -v always shows them, even when no semantic lane started.
     if crate::cli::text_is_verbose() {
-        let voids = coordinator.joint_void_diagnosis();
-        let skip_eras = semantic_lane
-            .as_ref()
-            .map_or(0, |lane| lane.semantic_skip_eras());
-        inventory_diagnostic(&crate::inventory_semantics::joint_voids_line(
-            voids.break_dispose,
-            voids.break_ingest,
-            voids.void_audit,
-            voids.void_resync,
-            voids.seal_below_fence,
-            voids.keys_total,
-            voids.keys_refused,
-            voids.keys_tainted,
-            voids.keys_pending,
-            voids.audit_fault_changed_chain,
-            voids.audit_fault_changed_reread,
-            voids.audit_h3_loss,
-            voids.audit_discarded,
-            voids.audit_malformed,
-            voids.audit_counter_unprovable,
-            voids.audit_fault_unreadable,
-            voids.audit_resource_unavailable,
-            voids.audit_fault_absorbed_chain,
-            voids.audit_fault_absorbed_reread,
-            skip_eras,
-            voids.voids_ended_joint_feed,
-        ));
-        let decoder = resolve_joint_decoder_malformed(semantic_lane.as_ref(), &coordinator);
-        inventory_diagnostic(&crate::inventory_semantics::joint_decoder_line(decoder));
-        let reentry = coordinator.joint_reentry_diagnosis();
-        inventory_diagnostic(&crate::inventory_semantics::joint_reentry_line(
-            reentry.sibling_binds,
-            reentry.incarnations,
-            reentry.taint_lifts,
-            reentry.quarantine_ends,
-            reentry.uses_quorums,
-        ));
-        let subjects = coordinator.joint_audit_subject_diagnosis();
-        inventory_diagnostic(&crate::inventory_semantics::joint_audit_subjects_line(
-            subjects.marks,
-            subjects.audits,
-            subjects.refusals_before_first_rearm,
-            subjects.refusals_after_first_rearm,
-        ));
-        let bootstraps = coordinator.joint_seal_bootstrap_diagnosis();
-        let drift_tolerated = semantic_lane
-            .as_ref()
-            .map_or(0, |lane| lane.take_drift_tolerated());
-        let refresh_counts = semantic_lane
-            .as_ref()
-            .map_or_else(Default::default, |lane| lane.take_refresh_counts());
-        inventory_diagnostic(&crate::inventory_semantics::joint_bootstraps_line(
-            &bootstraps,
-            drift_tolerated,
-            refresh_counts,
-        ));
-        let stages = coordinator.joint_seal_stage_diagnosis();
-        inventory_diagnostic(&crate::inventory_semantics::joint_seal_stages_line(&stages));
+        emit_joint_diagnosis(semantic_lane.as_ref(), &coordinator, &mut |line| {
+            inventory_diagnostic(line)
+        });
     }
     // Output attempts first; only then may an unsettled retirement's drop
     // block (invariant 5), and a further signal then exits at once

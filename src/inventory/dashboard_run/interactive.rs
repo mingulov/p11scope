@@ -253,68 +253,12 @@ pub(in crate::inventory) fn run_dashboard(
     if let Some(line) = final_gap_line(&presentation) {
         display.notice(&line);
     }
-    // Diagnostic-only Joint-void summary (Task 0), as on the classic
-    // tail: verbose text only, never in reports. The dashboard returns
-    // before the classic tail, so it emits its own copy here.
+    // Diagnostic-only, verbose text only, as on the classic tail; the
+    // dashboard returns before that tail, so it emits its own copy here.
     if crate::cli::text_is_verbose() {
-        let voids = coordinator.joint_void_diagnosis();
-        let skip_eras = semantic_lane
-            .as_ref()
-            .map_or(0, |lane| lane.semantic_skip_eras());
-        display.notice(&crate::inventory_semantics::joint_voids_line(
-            voids.break_dispose,
-            voids.break_ingest,
-            voids.void_audit,
-            voids.void_resync,
-            voids.seal_below_fence,
-            voids.keys_total,
-            voids.keys_refused,
-            voids.keys_tainted,
-            voids.keys_pending,
-            voids.audit_fault_changed_chain,
-            voids.audit_fault_changed_reread,
-            voids.audit_h3_loss,
-            voids.audit_discarded,
-            voids.audit_malformed,
-            voids.audit_counter_unprovable,
-            voids.audit_fault_unreadable,
-            voids.audit_resource_unavailable,
-            voids.audit_fault_absorbed_chain,
-            voids.audit_fault_absorbed_reread,
-            skip_eras,
-            voids.voids_ended_joint_feed,
-        ));
-        let decoder = resolve_joint_decoder_malformed(semantic_lane.as_ref(), &coordinator);
-        display.notice(&crate::inventory_semantics::joint_decoder_line(decoder));
-        let reentry = coordinator.joint_reentry_diagnosis();
-        display.notice(&crate::inventory_semantics::joint_reentry_line(
-            reentry.sibling_binds,
-            reentry.incarnations,
-            reentry.taint_lifts,
-            reentry.quarantine_ends,
-            reentry.uses_quorums,
-        ));
-        let subjects = coordinator.joint_audit_subject_diagnosis();
-        display.notice(&crate::inventory_semantics::joint_audit_subjects_line(
-            subjects.marks,
-            subjects.audits,
-            subjects.refusals_before_first_rearm,
-            subjects.refusals_after_first_rearm,
-        ));
-        let bootstraps = coordinator.joint_seal_bootstrap_diagnosis();
-        let drift_tolerated = semantic_lane
-            .as_ref()
-            .map_or(0, |lane| lane.take_drift_tolerated());
-        let refresh_counts = semantic_lane
-            .as_ref()
-            .map_or_else(Default::default, |lane| lane.take_refresh_counts());
-        display.notice(&crate::inventory_semantics::joint_bootstraps_line(
-            &bootstraps,
-            drift_tolerated,
-            refresh_counts,
-        ));
-        let stages = coordinator.joint_seal_stage_diagnosis();
-        display.notice(&crate::inventory_semantics::joint_seal_stages_line(&stages));
+        emit_joint_diagnosis(semantic_lane.as_ref(), &coordinator, &mut |line| {
+            display.notice(line)
+        });
     }
     // Output attempts first (R-C51-4), silent text: the live view showed it.
     let previously_reported = stream.first_error().map(str::to_string);

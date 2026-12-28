@@ -289,7 +289,7 @@ fn template_pair_continuation_cannot_split_across_a_flip() {
 }
 
 use p11scope_ebpf_common::object_wire::{
-    OBJECT_ACTION_ACCESS, OBJECT_ACTION_COPY, ObjectDescriptorWire, none_object_wire,
+    none_object_wire,
     publish_object_descriptors,
 };
 use std::collections::BTreeMap;

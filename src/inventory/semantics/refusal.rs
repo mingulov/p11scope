@@ -48,12 +48,6 @@ pub(crate) enum AttachmentSite {
     SealAbi,
     /// A retained attach path disagrees with the subset pins.
     SealPath,
-    /// An object table froze against a foreign domain.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
-    FreezeDomain,
-    /// An eligibility query fell outside the frozen binding.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests build it"))]
-    FrozenSlot,
     /// The attested start refused its journal preparation.
     SessionJournalPrepare,
     /// The attested start refused inside the session factory (probe/load/attach).
@@ -94,8 +88,6 @@ impl AttachmentSite {
             Self::SealReturnSide => "seal_return_side",
             Self::SealAbi => "seal_abi",
             Self::SealPath => "seal_path",
-            Self::FreezeDomain => "freeze_domain",
-            Self::FrozenSlot => "frozen_slot",
             Self::SessionJournalPrepare => "session_journal_prepare",
             Self::SessionFactory => "session_factory",
             Self::SessionObjectDecode => "session_object_decode",

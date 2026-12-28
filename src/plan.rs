@@ -40,10 +40,6 @@ use crate::discovery::scan::{
     export_agreement, order_tables_by_evidence, published_walk, standard_ordinal,
     table_evidence_score, table_linkage, table_name_authorized, table_observation_authorized,
 };
-#[cfg(test)]
-use crate::inventory_semantics::SemanticRefusal;
-#[cfg(test)]
-use crate::kinds::AliasAgreement;
 use crate::kinds::{Family, Importance, importance};
 use crate::metrics::ArgumentReads;
 use crate::semantics_edge::resources::{

@@ -31,69 +31,6 @@ impl AttachPlan {
         ours == theirs
     }
 
-    /// Object authority for one slot of the sealed plan: the slot must be
-    /// current, single-owned, authorized, unambiguous and S1-consistent,
-    /// its names must freshly agree, and its frozen cookie must name a
-    /// canonical non-NONE object protocol whose function remains among the
-    /// slot's names. The frozen cookie is preserved, never reselected.
-    #[cfg(test)]
-    pub(crate) fn object_slot_eligibility(&self, slot: u32) -> ObjectSlotEligibility {
-        let Some(entry) = self.slots.get(slot as usize) else {
-            let (_, agreement) = crate::kinds::descriptor_index_with_object_agreement(&[]);
-            return ObjectSlotEligibility::Refused {
-                reason: SemanticRefusal::IncompleteProvider,
-                agreement,
-            };
-        };
-        let (_, agreement) = crate::kinds::descriptor_index_with_object_agreement(&entry.names);
-        let refused = |reason| ObjectSlotEligibility::Refused { reason, agreement };
-        if entry.index != slot {
-            return refused(SemanticRefusal::IncompleteProvider);
-        }
-        if entry.module_ids.is_empty() {
-            return refused(SemanticRefusal::IncompleteProvider);
-        }
-        if entry.module_ids.len() >= 2 {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        if !entry.semantic_authorized {
-            return refused(SemanticRefusal::Unattested);
-        }
-        if entry.semantic_ambiguous {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        if entry.descriptor_index == 0
-            || entry.descriptor_index >= p11scope_ebpf_common::MAX_DESCRIPTORS
-        {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        if entry.semantics != crate::kinds::DESCRIPTORS[entry.descriptor_index as usize] {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        if agreement != AliasAgreement::Agree {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        // The frozen cookie is preserved, never reselected: its function
-        // must remain among the slot's names with a canonical non-NONE
-        // object protocol. Extensions can only narrow, never upgrade.
-        let function = entry.descriptor_index - 1;
-        if !entry
-            .names
-            .iter()
-            .any(|name| crate::kinds::function_id(name) == Some(function))
-        {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        if p11scope_ebpf_common::object_wire::canonical_object_wire(function)
-            == p11scope_ebpf_common::object_wire::none_object_wire()
-        {
-            return refused(SemanticRefusal::Descriptor);
-        }
-        ObjectSlotEligibility::Eligible {
-            descriptor_index: entry.descriptor_index,
-        }
-    }
-
     /// Initial subset only: retain descriptor decisions made with every rival
     /// claim still present, then allocate a fresh dense slot space.
     pub(crate) fn attested_subset(

@@ -7,58 +7,6 @@ use crate::attach::bpf_sys::BPF_F_RDONLY_PROG;
 use crate::bpf_maps::map_key;
 use crate::bpf_maps::{Shape, Variant};
 
-/// An object table frozen against one attested receipt: the published rows,
-/// the consumed receipt and per-required-slot eligibility plus retained ABI.
-/// Inactive in slice A: no production path builds this yet.
-#[cfg(test)]
-pub(crate) struct FrozenObjectTable<S> {
-    pub(in crate::attach) descriptors: FrozenObjectDescriptors<S>,
-    pub(in crate::attach) attached: AttachedSemanticSet,
-    pub(in crate::attach) slots: BTreeMap<u32, (ObjectSlotEligibility, ElfAbi)>,
-}
-
-#[cfg(test)]
-impl<S> FrozenObjectTable<S> {
-    /// Revalidate the receipt against fresh facts, then serve the stored
-    /// eligibility: the frozen cookie plus retained ABI, or the recorded
-    /// refusal. Slots outside the frozen binding refuse.
-    #[cfg(test)]
-    pub(in crate::attach) fn eligible_slot_with(
-        &self,
-        slot: u32,
-        readback: SemanticAttachmentReadback<'_>,
-        watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
-    ) -> ObjectResult<(u32, ElfAbi)> {
-        use crate::inventory_semantics::AttachmentSite as Site;
-        use crate::inventory_semantics::SemanticRefusal;
-        // Freeze time (slice B/C): no production path builds this
-        // yet; when one revalidates a live session it must thread the
-        // session's switched set instead of this empty seal-time set.
-        self.attached.validate_with(
-            readback.domain,
-            readback.policy,
-            readback.descriptors,
-            readback.retained,
-            readback.owned_sides,
-            watched,
-            &BTreeSet::new(),
-        )?;
-        match self.slots.get(&slot) {
-            Some((ObjectSlotEligibility::Eligible { descriptor_index }, abi)) => {
-                Ok((*descriptor_index, *abi))
-            }
-            Some((ObjectSlotEligibility::Refused { reason, .. }, _)) => Err(*reason),
-            None => Err(SemanticRefusal::Attachment(Site::FrozenSlot)),
-        }
-    }
-
-    /// The attested receipt this table is frozen against.
-    #[cfg(test)]
-    pub(crate) fn semantic_set(&self) -> &AttachedSemanticSet {
-        &self.attached
-    }
-}
-
 pub(in crate::attach) fn standard_async_catalog() -> Result<BTreeMap<FunctionNameKey, u32>> {
     let fields = pkcs11_module::FUNCTION_LIST_FIELDS
         .iter()
@@ -168,10 +116,6 @@ pub(in crate::attach) fn publish_descriptors<S>(
 
 pub(in crate::attach) type ObjectRows = [ObjectDescriptorWire; MAX_DESCRIPTORS as usize];
 
-#[cfg(test)]
-pub(in crate::attach) type ObjectResult<T> =
-    std::result::Result<T, crate::inventory_semantics::SemanticRefusal>;
-
 /// Verified frozen object descriptor rows. Ordinary consumers may validate the
 /// producer's full record before discarding its tail; only start_attested places
 /// a table in Session::object_decode for the semantic admission lane.
@@ -220,60 +164,6 @@ pub(in crate::attach) fn freeze_object_decode_table(ebpf: &Ebpf) -> Result<Objec
     }
     Ok(ObjectDecodeTable {
         rows: Arc::new(expected),
-    })
-}
-
-/// Exact inputs for one attested-receipt validation, bundled so the object
-/// freeze and later eligibility checks revalidate against the same facts.
-/// Inactive in slice A.
-#[cfg(test)]
-pub(in crate::attach) struct SemanticAttachmentReadback<'a> {
-    pub(in crate::attach) domain: capture::NativeDomainId,
-    pub(in crate::attach) policy: CapturePolicy,
-    pub(in crate::attach) descriptors: Result<Vec<SlotSemantics>>,
-    pub(in crate::attach) retained: &'a BTreeMap<u32, RetainedStaticTarget>,
-    pub(in crate::attach) owned_sides: &'a BTreeSet<StaticEndpoint>,
-}
-
-/// Object rows published, read back and frozen on one state for one domain.
-/// Inactive in slice A: no production map exists yet.
-#[cfg(test)]
-pub(in crate::attach) struct FrozenObjectDescriptors<S> {
-    pub(in crate::attach) state: S,
-    pub(in crate::attach) domain: capture::NativeDomainId,
-    pub(in crate::attach) rows: ObjectRows,
-}
-
-/// Publish the canonical 105 rows in order, require an exact readback,
-/// freeze the same resource, then require an exact post-freeze readback.
-/// Any I/O failure or inexact table refuses; only a proven table freezes.
-#[cfg(test)]
-pub(in crate::attach) fn publish_and_freeze_object_descriptors_with<S>(
-    state: S,
-    domain: capture::NativeDomainId,
-    mut set: impl FnMut(&mut S, u32, ObjectDescriptorWire) -> Result<()>,
-    mut readback: impl FnMut(&mut S) -> Result<Vec<ObjectDescriptorWire>>,
-    freeze: impl FnOnce(&mut S) -> Result<()>,
-) -> ObjectResult<FrozenObjectDescriptors<S>> {
-    use crate::inventory_semantics::SemanticRefusal;
-    let expected = publish_object_descriptors();
-    let mut state = state;
-    for (index, row) in expected.iter().copied().enumerate() {
-        set(&mut state, index as u32, row).map_err(|_| SemanticRefusal::Descriptor)?;
-    }
-    let actual = readback(&mut state).map_err(|_| SemanticRefusal::Descriptor)?;
-    if actual.as_slice() != expected.as_slice() {
-        return Err(SemanticRefusal::Descriptor);
-    }
-    freeze(&mut state).map_err(|_| SemanticRefusal::Descriptor)?;
-    let recheck = readback(&mut state).map_err(|_| SemanticRefusal::Descriptor)?;
-    if recheck.as_slice() != expected.as_slice() {
-        return Err(SemanticRefusal::Descriptor);
-    }
-    Ok(FrozenObjectDescriptors {
-        state,
-        domain,
-        rows: expected,
     })
 }
 

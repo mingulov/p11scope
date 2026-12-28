@@ -9,8 +9,6 @@ use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
 use crate::discovery::loader::LoaderContextId;
 use crate::discovery::pause::PauseCell;
 use crate::events;
-#[cfg(test)]
-use crate::plan::ObjectSlotEligibility;
 use crate::plan::{AttachPlan, Slot};
 use crate::run::OwnedChild;
 use anyhow::{Context as _, Result, anyhow, bail};

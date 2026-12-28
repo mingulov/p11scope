@@ -331,8 +331,6 @@ fn attachment_site_labels_are_finite_and_stable() {
         (SealReturnSide, "seal_return_side"),
         (SealAbi, "seal_abi"),
         (SealPath, "seal_path"),
-        (FreezeDomain, "freeze_domain"),
-        (FrozenSlot, "frozen_slot"),
         (SessionJournalPrepare, "session_journal_prepare"),
         (SessionFactory, "session_factory"),
         (SessionObjectDecode, "session_object_decode"),
@@ -346,7 +344,7 @@ fn attachment_site_labels_are_finite_and_stable() {
         (SelectedRetaining, "selected_retaining"),
         (SelectedScripted, "selected_scripted"),
     ];
-    assert_eq!(table.len(), 24, "the vocabulary holds still");
+    assert_eq!(table.len(), 22, "the vocabulary holds still");
     for (site, label) in table {
         assert_eq!(site.label(), label);
         assert_eq!(
@@ -643,43 +641,6 @@ fn attachment_site_seal_path_mismatch_names_the_site() {
         ),
         Err(SemanticRefusal::Attachment(AttachmentSite::SealPath)),
         "a forged retained path names its site"
-    );
-}
-
-/// Freezing an object table against a foreign domain names its site.
-#[test]
-fn attachment_site_freeze_domain_mismatch_names_the_site() {
-    let fixture = ProviderFixture::new();
-    let sealed = seal_fixture(&fixture);
-    let foreign = crate::attach::capture::NativeDomainId::mint();
-    let frozen = publish_frozen_for(foreign);
-    let readback = attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides);
-    assert_eq!(
-        sealed
-            .receipt
-            .freeze_object_table_with(frozen, readback, |id| fixture.watched(id))
-            .err(),
-        Some(SemanticRefusal::Attachment(AttachmentSite::FreezeDomain)),
-        "a foreign freeze domain names its site"
-    );
-}
-
-/// An eligibility query outside the frozen binding names its site.
-#[test]
-fn attachment_site_frozen_slot_unknown_names_the_site() {
-    let fixture = ProviderFixture::new();
-    let sealed = seal_fixture(&fixture);
-    let frozen = publish_frozen_for(sealed.domain);
-    let readback = attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides);
-    let table = sealed
-        .receipt
-        .freeze_object_table_with(frozen, readback, |id| fixture.watched(id))
-        .expect("the fixture freezes");
-    let readback = attachment_readback_for(sealed.domain, &sealed.retained, &sealed.sides);
-    assert_eq!(
-        table.eligible_slot_with(u32::MAX, readback, |id| fixture.watched(id)),
-        Err(SemanticRefusal::Attachment(AttachmentSite::FrozenSlot)),
-        "a slot outside the frozen binding names its site"
     );
 }
 

@@ -35,21 +35,6 @@ pub struct Slot {
     pub module_ids: Vec<ModuleId>,
 }
 
-/// Per-slot object authority computed from the sealed plan: either the
-/// frozen cookie stays eligible, or the claim is refused with its reason
-/// and fresh alias verdict. Inactive in slice A.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ObjectSlotEligibility {
-    Eligible {
-        descriptor_index: u32,
-    },
-    Refused {
-        reason: SemanticRefusal,
-        agreement: AliasAgreement,
-    },
-}
-
 /// The presented name for a slot no authorized source named: an unlinked
 /// heuristic table's ordinal labels are positional guesses, never attributions.
 /// Transparent in a slot's claim set — an authorized name always wins over it —

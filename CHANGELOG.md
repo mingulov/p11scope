@@ -57,12 +57,15 @@ versioned separately and are opaque, exact dispatch keys.
   ("changed identity").
 - A program whose library was only renamed or touched keeps its hooks in
   `profile`, `trace` and `run`, also when the program loads another library
-  before the touched one was read again. Before, its later calls could be
-  missing.
+  before the touched one was read again, if p11scope can then read the memory
+  of the program to the end. Before, its later calls could be missing.
 - When a great many programs start at once, a program that p11scope only wanted
   to look at again no longer loses its hooks for it.
 - A manifest and a learned library file still belong to their library when it was
   touched while p11scope was reading it. Before, they could be left out.
+- `inventory` goes on counting the calls of a library that is a container's own
+  copy after a `chmod` or `touch` of it. Before, they could be left out until
+  the capture ended.
 
 ## [0.8.3] - 2026-12-29
 

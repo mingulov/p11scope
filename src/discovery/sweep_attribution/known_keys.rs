@@ -48,10 +48,13 @@ pub(crate) enum AttributionLoss {
     /// filesystem) and its kernel run was unavailable: no userspace
     /// `(dev, ino)` fallback, never an edge.
     OverlayKernelUnavailable,
+    /// The kernel said that the mapping is another file than the one with this
+    /// key that was read, as after a change on an overlay.
+    AnotherFile,
 }
 
 impl AttributionLoss {
-    pub(crate) const ALL: [AttributionLoss; 12] = [
+    pub(crate) const ALL: [AttributionLoss; 13] = [
         Self::GenerationChanged,
         Self::ExecChanged,
         Self::ConfirmUnreadable,
@@ -64,13 +67,14 @@ impl AttributionLoss {
         Self::MapFilesUnavailable,
         Self::MappingChanged,
         Self::OverlayKernelUnavailable,
+        Self::AnotherFile,
     ];
 
     /// Whether the pass over a cgroup fails for all when one program has this
     /// loss. A missing proof on an overlay is a gap of that program alone, as
     /// in its own scan: it waits for its answer, or it maps another file.
     pub(crate) fn fails_the_pass(self) -> bool {
-        self != Self::OverlayKernelUnavailable
+        !matches!(self, Self::OverlayKernelUnavailable | Self::AnotherFile)
     }
 
     /// Stable category label (`scan.attribution_losses` keys).
@@ -88,6 +92,7 @@ impl AttributionLoss {
             Self::MapFilesUnavailable => "map_files_unavailable",
             Self::MappingChanged => "mapping_changed",
             Self::OverlayKernelUnavailable => "overlay_kernel_unavailable",
+            Self::AnotherFile => "another_file",
         }
     }
 }
@@ -126,6 +131,11 @@ pub(crate) trait ObjectChecks {
     /// stands for it, unless the key is that identity on an allowlisted
     /// filesystem ([`MappedFile::key_is_identity`]).
     fn mapped_identity(&self, object: PinnedObjectId) -> Result<MappedFile, String>;
+    /// The file of which `object` is a copy, if programs still map it under
+    /// the same key.
+    fn file_below(&self, _object: PinnedObjectId) -> Option<PinnedObjectId> {
+        None
+    }
 }
 
 impl ObjectChecks for crate::discovery::identity::PinnedObjects {
@@ -139,6 +149,10 @@ impl ObjectChecks for crate::discovery::identity::PinnedObjects {
 
     fn mapped_identity(&self, object: PinnedObjectId) -> Result<MappedFile, String> {
         self.object_mapped_identity(object)
+    }
+
+    fn file_below(&self, object: PinnedObjectId) -> Option<PinnedObjectId> {
+        self.file_below(object)
     }
 }
 
@@ -173,6 +187,8 @@ impl ObjectChecks for WatchedChecks<'_> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownKeyIndex {
     pub(super) by_key: BTreeMap<ObjectKey, (PinnedObjectId, StatFileId)>,
+    /// The second file of a key whose object is a copy of it.
+    pub(super) below: BTreeMap<ObjectKey, PinnedObjectId>,
     pub(super) ineligible: BTreeMap<ObjectKey, AttributionLoss>,
     /// Examined keys with every `vm_file` identity a deep scan examined
     /// under them (a key may name several files).
@@ -212,14 +228,18 @@ impl KnownKeyIndex {
         let mut index = Self::default();
         let mut refused = Vec::new();
         for (key, objects) in &bound {
-            let single = match_keys
-                .get(key)
-                .copied()
-                .filter(|object| objects.len() == 1 && objects.first() == Some(&Some(*object)));
-            let Some(object) = single else {
+            let mut below = None;
+            let known = match_keys.get(key).copied().filter(|object| {
+                below = checks.file_below(*object);
+                (objects.iter()).all(|it| it.is_some() && (*it == Some(*object) || *it == below))
+            });
+            let Some(object) = known else {
                 index.ineligible.insert(*key, AttributionLoss::KeyRejected);
                 continue;
             };
+            if let Some(below) = below {
+                index.below.insert(*key, below);
+            }
             match checks.nonunique_inodes(object) {
                 Ok(None) => {}
                 Ok(Some(filesystem)) => {
@@ -394,6 +414,21 @@ impl KnownKeyIndex {
     /// sweep witness (which borrows the held file, never a path reopen).
     pub(crate) fn match_pin(&self, key: ObjectKey) -> Option<(PinnedObjectId, StatFileId)> {
         self.by_key.get(&key).copied()
+    }
+
+    /// The object that `proofs` of a key's ranges are about.
+    pub(super) fn proven_object(
+        &self,
+        key: ObjectKey,
+        object: PinnedObjectId,
+        proofs: &MappedIdentities,
+        group: &[&MapEntry],
+    ) -> PinnedObjectId {
+        let is_below = (group.iter()).any(|entry| {
+            proofs.get(&(entry.start, entry.end)) == Some(&RangeProof::WitnessedBelow)
+        });
+        let below = self.below.get(&key).filter(|_| is_below);
+        below.copied().unwrap_or(object)
     }
 
     pub(super) fn examined_identities(&self, key: ObjectKey) -> Option<&BTreeSet<StatFileId>> {

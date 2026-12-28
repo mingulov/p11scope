@@ -4,7 +4,9 @@
 //! Which swept processes earn a deep scan when not all fit.
 //!
 //! Processes that map the same set of provider files form one group, and one
-//! member stands for it. Groups with a file the user named go first: any
+//! member stands for it. After a change on an overlay two files have one number
+//! in the maps: what the kernel said about them in earlier passes keeps their
+//! processes apart. Groups with a file the user named go first: any
 //! mapped library counts as a provider, and a system with many programs has
 //! more rare libraries than places. Then those with the rarest provider, so a
 //! provider only one process uses is always reached; processes without a
@@ -13,6 +15,7 @@
 
 use super::*;
 use crate::discovery::named_files::Likely;
+use crate::discovery::overlay_witness::FileSeen;
 use crate::discovery::scan_pass::MemberTiers;
 
 #[derive(Clone, Copy)]
@@ -40,6 +43,8 @@ pub(crate) enum ScanPreference<'a> {
 pub(crate) struct KnownFiles<'a> {
     /// The files the user named.
     pub(crate) named: &'a [PathBuf],
+    /// What the kernel said about files on an overlay.
+    pub(crate) seen: BTreeMap<(u32, ObjectKey), FileSeen>,
 }
 
 /// The at most `max_pids` swept processes to scan, in scan order. Shared by
@@ -58,7 +63,7 @@ pub(crate) fn select_scan_candidates(
         pids.sort_unstable();
         return pids;
     }
-    let (mut groups, unmapped) = groups_by_rarity(sweep);
+    let (mut groups, unmapped) = groups_by_rarity(sweep, &known.seen);
     let none = BTreeSet::new();
     let (scanned, standing);
     let (later, decoded) = match preference {
@@ -134,14 +139,18 @@ pub(crate) fn select_scan_candidates(
 
 /// The provider groups, rarest first, and the processes that map none; pids
 /// ascend within each.
-fn groups_by_rarity(sweep: &[(u32, Vec<MapEntry>)]) -> (Vec<Vec<u32>>, Vec<u32>) {
-    let mut groups: BTreeMap<BTreeSet<ObjectKey>, Vec<u32>> = BTreeMap::new();
+fn groups_by_rarity(
+    sweep: &[(u32, Vec<MapEntry>)],
+    seen: &BTreeMap<(u32, ObjectKey), FileSeen>,
+) -> (Vec<Vec<u32>>, Vec<u32>) {
+    let mut groups: BTreeMap<BTreeMap<ObjectKey, Option<FileSeen>>, Vec<u32>> = BTreeMap::new();
     let mut unmapped: Vec<u32> = Vec::new();
     for (pid, entries) in sweep {
-        let key: BTreeSet<ObjectKey> = entries
+        let key: BTreeMap<_, _> = entries
             .iter()
             .filter(|entry| is_provider_mapping(entry))
             .map(ObjectKey::of)
+            .map(|file| (file, seen.get(&(*pid, file)).copied()))
             .collect();
         if key.is_empty() {
             unmapped.push(*pid);
@@ -155,13 +164,13 @@ fn groups_by_rarity(sweep: &[(u32, Vec<MapEntry>)]) -> (Vec<Vec<u32>>, Vec<u32>)
     let mut census: BTreeMap<ObjectKey, usize> = BTreeMap::new();
     for (key, members) in &mut groups {
         members.sort_unstable();
-        for file in key {
+        for file in key.keys() {
             *census.entry(*file).or_default() += members.len();
         }
     }
-    let mut ordered: Vec<(BTreeSet<ObjectKey>, Vec<u32>)> = groups.into_iter().collect();
+    let mut ordered: Vec<_> = groups.into_iter().collect();
     ordered.sort_by_key(|(key, members)| {
-        let rarest = key.iter().map(|file| census[file]).min();
+        let rarest = key.keys().map(|file| census[file]).min();
         (rarest, members.len(), members[0])
     });
     let groups = ordered.into_iter().map(|(_, members)| members).collect();

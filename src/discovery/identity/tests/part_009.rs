@@ -223,7 +223,13 @@
             reback(&mut upper, &upper_file);
             let mut lower = image_pins(&[(key, "bbbbbbbb", 2)]);
             reback(&mut lower, &lower_file);
+            test_fixture::pin_as_opened(&mut lower);
             mark_pre_copy_up(&mut lower);
+            // The file system below names its files, unlike the overlay.
+            lower.by_id.values_mut().next().unwrap().mapped = Some(MappedFile {
+                identity: StatFileId::from_word(37, 9),
+                fs_magic: Some(0xef53),
+            });
             let (mut receiver, donor) = if upper_first {
                 (upper, lower)
             } else {
@@ -259,6 +265,11 @@
                 .id_for_scanned(&upper_module, key, &upper_module.path.clone())
                 .expect("the plain module resolves");
             assert_ne!(lower_id, upper_id, "upper_first={upper_first}");
+            // In a sweep the key names the copy, and that one its file below.
+            assert_eq!(receiver.sweep_match_keys().get(&key), Some(&upper_id));
+            assert_eq!(receiver.file_below(upper_id), Some(lower_id));
+            assert_eq!(receiver.file_below(lower_id), None);
+            assert!(receiver.overlay_file(lower_id).is_some());
             assert_eq!(receiver.summary(lower_id).unwrap().sha256, "bbbbbbbb");
             assert_eq!(receiver.summary(upper_id).unwrap().sha256, "aaaaaaaa");
         }

@@ -48,7 +48,10 @@ pub(crate) fn select_excluding_given(
         .filter(|(pid, _)| !excluded.contains(pid))
         .cloned()
         .collect();
-    let known = KnownFiles { named };
+    let known = KnownFiles {
+        named,
+        seen: budget.overlay_answers().files_seen(),
+    };
     if tiers.examined.is_empty()
         && tiers.retry.is_empty()
         && tiers.demoted.is_empty()

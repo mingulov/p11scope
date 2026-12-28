@@ -82,7 +82,9 @@ impl PinnedObjects {
     /// matching: a key qualifies only when it is not rejected, every scan
     /// alias filed under it resolves to one capture-local ID, that ID carries
     /// a digest and files no alias under a key that is not a proven name of
-    /// its file. Manifest aliases are ignored (they never come from maps).
+    /// its file. A library on an overlay and its copy after a change share the
+    /// key: it then names the copy, and [`Self::file_below`] the other one.
+    /// Manifest aliases are ignored (they never come from maps).
     pub(crate) fn sweep_match_keys(&self) -> BTreeMap<ObjectKey, PinnedObjectId> {
         let mut ids_by_key: BTreeMap<ObjectKey, BTreeSet<PinnedObjectId>> = BTreeMap::new();
         let mut keys_by_id: BTreeMap<PinnedObjectId, BTreeSet<ObjectKey>> = BTreeMap::new();
@@ -96,9 +98,13 @@ impl PinnedObjects {
         ids_by_key
             .into_iter()
             .filter_map(|(key, ids)| {
-                let mut ids = ids.into_iter();
-                let id = ids.next()?;
-                if ids.next().is_some() || self.rejected_keys.contains(&key) {
+                let (below, ids): (Vec<_>, Vec<_>) = (ids.into_iter())
+                    .partition(|id| self.by_id.get(id).is_some_and(|entry| entry.pre_copy_up));
+                let id = match (&*ids, &*below) {
+                    ([id], [] | [_]) | ([], [id]) => *id,
+                    _ => return None,
+                };
+                if self.rejected_keys.contains(&key) {
                     return None;
                 }
                 let entry = self.by_id.get(&id)?;
@@ -108,6 +114,18 @@ impl PinnedObjects {
                 (named && !entry.sha256.is_empty()).then_some((key, id))
             })
             .collect()
+    }
+
+    /// The file of which `id` is a copy, made when the library was changed on
+    /// its overlay. Programs that loaded it before still map this one, and the
+    /// memory maps show both under one key.
+    pub(crate) fn file_below(&self, id: PinnedObjectId) -> Option<PinnedObjectId> {
+        let copy = self.by_id.get(&id).filter(|entry| !entry.pre_copy_up)?;
+        let mut below = (self.by_id.iter()).filter(|(_, entry)| {
+            entry.pre_copy_up && entry.raw.key == copy.raw.key && !entry.sha256.is_empty()
+        });
+        let (id, _) = below.next()?;
+        below.next().is_none().then_some(*id)
     }
 
     /// Per-object `(ino, size, ctime)` recheck for C1b's confirmation step:
@@ -240,16 +258,22 @@ impl PinnedObjects {
         self.by_id.get(&id)?.reusable_mapped_file()
     }
 
-    /// The file of an object on an overlay, and its identity as a program shows
-    /// it. That identity proves nothing on an overlay: a program that kept the
-    /// old file after a change shows it too. Only the kernel's proof about the
-    /// file counts.
+    /// The file of an object that maps show with a key of an overlay, and its
+    /// identity as a program shows it. That identity proves nothing on an
+    /// overlay: a program that kept the old file after a change shows it too.
+    /// Only the kernel's proof about the file counts.
     pub(crate) fn overlay_file(
         &self,
         id: PinnedObjectId,
     ) -> Option<(Arc<std::fs::File>, MappedFile)> {
-        let entry = self.by_id.get(&id).filter(|entry| entry.overlay)?;
+        let entry = self.by_id.get(&id)?;
         let name = entry.standing();
+        if entry.pre_copy_up {
+            return Some((name.file.arc().clone(), entry.reusable_mapped_file()?));
+        }
+        if !entry.overlay {
+            return None;
+        }
         let held = MappedFile {
             identity: StatFileId::from_word(name.fd_dev, name.proof.accepted().parts().0),
             fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),

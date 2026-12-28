@@ -109,6 +109,13 @@ enum Next {
     Wait,
 }
 
+/// Which file a program has at a key, as far as the last answer tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FileSeen {
+    Another,
+    This(Stamp),
+}
+
 /// The answers so far, and what the current pass may still ask.
 #[derive(Debug)]
 pub(crate) struct Answers {
@@ -168,6 +175,23 @@ impl Answers {
             self.kept.retain(|_, it| it.used >= oldest);
         }
         self.give_turns();
+    }
+
+    /// The file that each program has at a key, by the answer used last.
+    pub(crate) fn files_seen(&self) -> BTreeMap<(u32, ObjectKey), FileSeen> {
+        let mut last = BTreeMap::new();
+        for (question, answer) in &self.kept {
+            let seen = match answer.outcome.verdict {
+                WitnessVerdict::SameFile => FileSeen::This(question.file),
+                WitnessVerdict::OtherFile => FileSeen::Another,
+                WitnessVerdict::Failed(_) => continue,
+            };
+            let at = (last.entry((question.pid, question.mapped))).or_insert((answer.used, seen));
+            *at = (*at).max((answer.used, seen));
+        }
+        (last.into_iter())
+            .map(|(place, (_, seen))| (place, seen))
+            .collect()
     }
 
     /// Whose turn it is to be asked again. Others get theirs when all of these

@@ -1047,8 +1047,10 @@ and never proves an app identity. See the app identity rows of
   `map_files` entry was read, an unmap or remap during the read —,
   `overlay_kernel_unavailable` — the key needs the kernel proof
   (overlayfs or an unproven filesystem) and no kernel proof covered
-  it, so no userspace fallback) and name a matched caller that also
-  maps shared objects no deep scan examined. A shared object counts as
+  it, so no userspace fallback —, `another_file` — the kernel says that
+  the mapping is another file than the one with this number that was
+  read, as after a change of a library on an overlay) and name a matched
+  caller that also maps shared objects no deep scan examined. A shared object counts as
   examined only where a complete deep scan's own maps read opened it
   and found no provider, and the other process's executable ranges are
   proven,

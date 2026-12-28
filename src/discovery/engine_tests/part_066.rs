@@ -339,7 +339,7 @@ fn a_named_library_is_read_before_rarer_ones_and_nobody_starves() {
         sweep.push((pid, maps("/opt/hsm/named.so", 9000)));
         sweep.push((pid + 10, maps("/other/name.so", number)));
     }
-    let known = KnownFiles { named: &named };
+    let known = KnownFiles { named: &named, ..Default::default() };
     let first = select_scan_candidates(&sweep, &known, 4, ScanPreference::LowestPid);
     assert_eq!(first, vec![900, 910, 100, 101]);
     // One that was read and gave up its place waits like the others.
@@ -932,4 +932,29 @@ fn cached_pid_filter_reclassifies_same_jiffy_reuse_kthread_to_user() {
         "same start time with a new mtime is reuse, not the same generation"
     );
     let _ = std::fs::remove_dir_all(&proc_root);
+}
+
+/// Two files with one number in the maps, as after a change on an overlay: one
+/// program of each is read in every pass.
+#[test]
+fn a_program_with_the_other_file_of_a_number_is_read_too() {
+    use crate::discovery::overlay_witness::FileSeen;
+    let library = MapEntry {
+        start: 0x1000,
+        end: 0x2000,
+        file_offset: 0,
+        permissions: *b"r-xp",
+        device: Device { major: 0, minor: 42 },
+        inode: 7,
+        raw_path: Some(b"/opt/hsm/library.so".to_vec()),
+    };
+    let file = ObjectKey::of(&library);
+    let sweep: Vec<_> = (1..=40).map(|pid| (pid, vec![library.clone()])).collect();
+    let mut known = KnownFiles::default();
+    let read = |known: &KnownFiles<'_>| {
+        select_scan_candidates(&sweep, known, 32, ScanPreference::LowestPid)
+    };
+    assert_eq!(read(&known), [1]);
+    known.seen.insert((30, file), FileSeen::Another);
+    assert_eq!(read(&known), [30, 1]);
 }

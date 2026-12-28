@@ -327,14 +327,18 @@ pub(crate) fn collect_with(
         // The pass's share of questions to the kernel is in its budget.
         let mut witness = KernelSweepWitness::with_budget(u32::MAX);
         let keys = bound.aggregate.sweep_match_keys();
-        let file_of = |key| bound.aggregate.overlay_file(*keys.get(&key)?);
+        let files_of = |key| {
+            let object = keys.get(&key).copied();
+            let below = object.and_then(|object| bound.aggregate.file_below(object));
+            [object, below].map(|object| bound.aggregate.overlay_file(object?))
+        };
         attribute_sweep(
             &mut collection,
             &bound,
             &mut WitnessedProbe {
                 inner: &mut OsMemberProbe { pool: None },
                 witness: &mut witness,
-                file_of: &file_of,
+                files_of: &files_of,
             },
             &ControlledObjectChecks {
                 checks: &bound.aggregate,

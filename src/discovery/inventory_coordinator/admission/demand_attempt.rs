@@ -215,14 +215,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut attribution = SweepAttribution::default();
         let overlay = pins.overlay_file(entry.object);
         let mut witness = crate::discovery::overlay_witness::KernelSweepWitness::new();
-        let file_of = |_| overlay.clone();
+        let files_of = |_| [overlay.clone(), None];
         let mut witnessed;
         let probe: &mut dyn MemberProbe = match &overlay {
             Some(_) => {
                 witnessed = WitnessedProbe {
                     inner: probe,
                     witness: &mut witness,
-                    file_of: &file_of,
+                    files_of: &files_of,
                 };
                 &mut witnessed
             }
@@ -301,8 +301,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if let Some((loss, detail)) = attribution.member_losses.get(&entry.pid) {
                 match loss {
                     AttributionLoss::Budget => return EdgeOutcome::Requeue,
-                    // The kernel gave no proof: the pass asks again.
-                    AttributionLoss::OverlayKernelUnavailable => {
+                    // The pass asks again, and about its other file.
+                    loss if !loss.fails_the_pass() => {
                         return EdgeOutcome::Outcome(DemandOutcome::FallbackToPass {
                             pid: entry.pid,
                             slot: entry.slot,

@@ -406,7 +406,7 @@ fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
     };
     for (verdict, proof) in [
         (WitnessVerdict::SameFile, RangeProof::Witnessed),
-        (WitnessVerdict::OtherFile, RangeProof::OverlayRefused),
+        (WitnessVerdict::OtherFile, RangeProof::AnotherFile),
         (
             WitnessVerdict::Failed(WitnessFailure::Unavailable),
             RangeProof::OverlayRefused,
@@ -417,7 +417,7 @@ fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
         let mut probe = WitnessedProbe {
             inner: &mut inner,
             witness: &mut witness,
-            file_of: &|_| Some((file.clone(), held)),
+            files_of: &|_| [Some((file.clone(), held)), None],
         };
         let read = probe.confirm(
             42,
@@ -432,6 +432,88 @@ fn a_new_program_on_an_overlay_is_attributed_when_the_kernel_says_so() {
         }
         assert_eq!(inner.calls, [42, 42], "asked again after the answer");
     }
+}
+
+/// After a change on an overlay a library and its copy have one number in the
+/// maps. Each program is attributed to the one that it has.
+#[test]
+fn both_files_of_a_key_are_asked_about() {
+    use crate::discovery::overlay_witness::{SweepWitness, WitnessFailure, WitnessVerdict};
+    const BELOW: PinnedObjectId = PinnedObjectId(8);
+    /// The program 42 has the copy, 43 the file below, and nobody knows of 44.
+    struct Kernel;
+    impl SweepWitness for Kernel {
+        fn prove(
+            &mut self,
+            pid: u32,
+            _: &std::fs::File,
+            held: &MappedFile,
+            _: ObjectKey,
+            _: &[(u64, u64)],
+            _: &mut CaptureWorkBudget,
+        ) -> WitnessVerdict {
+            match (pid, held.identity == vm_file(PROVIDER)) {
+                (42, true) | (43, false) => WitnessVerdict::SameFile,
+                (44, false) => WitnessVerdict::Failed(WitnessFailure::Unavailable),
+                // 45 has neither of them.
+                _ => WitnessVerdict::OtherFile,
+            }
+        }
+    }
+    struct Pair(Checks);
+    impl ObjectChecks for Pair {
+        fn nonunique_inodes(&self, _: PinnedObjectId) -> Result<Option<&'static str>, String> {
+            Ok(None)
+        }
+        fn unchanged(&self, object: PinnedObjectId) -> Result<bool, String> {
+            self.0.unchanged(object)
+        }
+        fn mapped_identity(&self, object: PinnedObjectId) -> Result<MappedFile, String> {
+            self.0.mapped_identity(object)
+        }
+        fn file_below(&self, object: PinnedObjectId) -> Option<PinnedObjectId> {
+            (object == OBJECT).then_some(BELOW)
+        }
+    }
+    let index = |bound: &[PinnedObjectId]| {
+        KnownKeyIndex::build(
+            bound.iter().map(|object| (key(PROVIDER), Some(*object))),
+            &BTreeMap::from([(key(PROVIDER), OBJECT)]),
+            [],
+            &Pair(Checks::default()),
+        )
+        .0
+    };
+    let sweep = [42, 43, 44, 45].map(|pid| (pid, provider_caller()));
+    let file = Arc::new(std::fs::File::open("/dev/null").unwrap());
+    let held = |inode| MappedFile {
+        identity: vm_file(inode),
+        fs_magic: Some(0x794c_7630),
+    };
+    let mut inner = Probe::over(&sweep);
+    let mut probe = WitnessedProbe {
+        inner: &mut inner,
+        witness: &mut Kernel,
+        files_of: &|_| [PROVIDER, 9_999].map(|inode| Some((file.clone(), held(inode)))),
+    };
+    let out = attribute_unselected(
+        &sweep,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &index(&[OBJECT, BELOW]),
+        &mut probe,
+        &mut CaptureWorkBudget::default(),
+    );
+    let found = (out.members.iter()).map(|member| (member.pid, member.objects[0].object));
+    assert_eq!(found.collect::<Vec<_>>(), [(42, OBJECT), (43, BELOW)]);
+    let losses = [AttributionLoss::OverlayKernelUnavailable, AttributionLoss::AnotherFile];
+    let missing = [44, 45].into_iter().zip(losses);
+    let named = (out.member_losses.iter()).map(|(pid, (loss, _))| (*pid, *loss));
+    assert_eq!(named.collect::<Vec<_>>(), missing.collect::<Vec<_>>());
+    assert!(losses.iter().all(|loss| !loss.fails_the_pass()));
+    // A third file with this key belongs to no pair.
+    let third = index(&[OBJECT, BELOW, PinnedObjectId(9)]);
+    assert!(matches!(third.classify(key(PROVIDER)), KeyClass::Ineligible(_)));
 }
 
 /// A program maps two watched files. The kernel gives no proof for the one on

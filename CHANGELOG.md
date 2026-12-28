@@ -33,6 +33,9 @@ versioned separately and are opaque, exact dispatch keys.
 - On a slow machine `inventory --cgroup` also asks the kernel again about the
   last programs of a large cgroup. Before, one that had loaded its library anew
   could stay at the old file, with its keys missing.
+- `inventory --cgroup` with more than 32 programs counts the calls of a library
+  that was changed in the container while one of them still used the file from
+  before. Before, those of the changed copy were missing ("not attached").
 
 ## [0.8.3] - 2026-12-29
 

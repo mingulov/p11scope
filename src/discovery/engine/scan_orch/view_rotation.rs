@@ -800,6 +800,7 @@ impl Engine {
         let stale: BTreeSet<u32> = self.scheduler.stale_pids().into_iter().collect();
         let known = KnownFiles {
             named: self.inputs.module_hints(),
+            ..Default::default()
         };
         select_scan_candidates(&pool, &known, free_slots, ScanPreference::NotStale(&stale))
     }

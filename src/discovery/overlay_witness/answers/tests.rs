@@ -264,6 +264,27 @@ fn every_answer_is_asked_again_in_a_limited_number_of_passes() {
     }
 }
 
+/// The programs of two files with one number are told apart by the answers.
+#[test]
+fn the_last_answer_tells_which_file_a_program_has() {
+    let mut answers = Answers::default();
+    answers.begin_pass(later(1));
+    let (copy, below) = (question(1, 100), question(1, 50));
+    answers.note(&[copy], SAME, QUICK);
+    answers.note(&[question(2, 100)], OTHER, QUICK);
+    let failed = unavailable(WitnessStage::TargetOverdue);
+    answers.note(&[question(3, 100)], failed, QUICK);
+    let seen = |answers: &Answers, pid| answers.files_seen().get(&(pid, row(7))).copied();
+    assert_eq!(seen(&answers, 1), Some(FileSeen::This(copy.file)));
+    assert_eq!(seen(&answers, 2), Some(FileSeen::Another));
+    assert_eq!(seen(&answers, 3), None);
+    // Both files were asked about: it has the one below.
+    answers.begin_pass(later(2));
+    answers.note(&[copy], OTHER, QUICK);
+    answers.note(&[below], SAME, QUICK);
+    assert_eq!(seen(&answers, 1), Some(FileSeen::This(below.file)));
+}
+
 /// Programs that ended while it was their turn do not hold up the others.
 #[test]
 fn a_program_that_ended_gives_its_turn_back() {

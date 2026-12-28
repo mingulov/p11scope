@@ -476,7 +476,10 @@ fn a_member_whose_proof_waits_is_scanned_and_fails_nobody() {
 fn a_missing_proof_on_an_overlay_fails_nobody_else() {
     use crate::discovery::sweep_attribution::AttributionLoss;
     for loss in AttributionLoss::ALL {
-        let alone = loss == AttributionLoss::OverlayKernelUnavailable;
+        let alone = matches!(
+            loss,
+            AttributionLoss::OverlayKernelUnavailable | AttributionLoss::AnotherFile
+        );
         assert_eq!(loss.fails_the_pass(), !alone, "{loss:?}");
     }
 }

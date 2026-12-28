@@ -125,16 +125,17 @@ impl MemberProbe for OsMemberProbe<'_> {
     }
 }
 
-/// A file on an overlay that is held open, by the key that maps show.
-pub(crate) type OverlayFileOf<'a> =
-    dyn Fn(ObjectKey) -> Option<(std::sync::Arc<std::fs::File>, MappedFile)> + 'a;
+/// The files on an overlay that are held open, by the key that maps show: the
+/// one that the key names, then the one of which it is a copy.
+pub(crate) type OverlayFilesOf<'a> =
+    dyn Fn(ObjectKey) -> [Option<(std::sync::Arc<std::fs::File>, MappedFile)>; 2] + 'a;
 
 /// Another probe with the kernel's proof for files on an overlay, as the scan
 /// pass has it: every range that such a file may be in is asked about.
 pub(crate) struct WitnessedProbe<'a> {
     pub inner: &'a mut dyn MemberProbe,
     pub witness: &'a mut dyn crate::discovery::overlay_witness::SweepWitness,
-    pub file_of: &'a OverlayFileOf<'a>,
+    pub files_of: &'a OverlayFilesOf<'a>,
 }
 
 impl MemberProbe for WitnessedProbe<'_> {
@@ -151,9 +152,10 @@ impl MemberProbe for WitnessedProbe<'_> {
         };
         let mut asked = false;
         for key in prove {
-            let Some((file, held)) = (self.file_of)(*key) else {
+            let files = (self.files_of)(*key);
+            if files.iter().all(Option::is_none) {
                 continue;
-            };
+            }
             let ranges = proof_ranges(&read.entries, &BTreeSet::from([*key]));
             if ranges.is_empty()
                 || ranges
@@ -162,12 +164,23 @@ impl MemberProbe for WitnessedProbe<'_> {
             {
                 continue;
             }
-            let verdict = self.witness.prove(pid, &file, &held, *key, &ranges, budget);
             asked = true;
-            let proof = match verdict {
-                WitnessVerdict::SameFile => RangeProof::Witnessed,
-                _ => RangeProof::OverlayRefused,
-            };
+            let mut proof = RangeProof::OverlayRefused;
+            let proofs = [RangeProof::Witnessed, RangeProof::WitnessedBelow];
+            for (file, proven) in files.iter().zip(proofs) {
+                let Some((file, held)) = file else { continue };
+                match (self.witness).prove(pid, file, held, *key, &ranges, budget) {
+                    WitnessVerdict::SameFile => {
+                        proof = proven;
+                        break;
+                    }
+                    WitnessVerdict::OtherFile => proof = RangeProof::AnotherFile,
+                    WitnessVerdict::Failed(_) => {
+                        proof = RangeProof::OverlayRefused;
+                        break;
+                    }
+                }
+            }
             read.mapped
                 .extend(ranges.into_iter().map(|range| (range, proof.clone())));
         }

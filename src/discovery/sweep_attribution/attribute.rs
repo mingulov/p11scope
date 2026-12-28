@@ -168,9 +168,17 @@ pub(super) fn prove_match(
                         .to_string(),
                 ));
             }
+            Some(RangeProof::AnotherFile) => {
+                unproven.get_or_insert((
+                    AttributionLoss::AnotherFile,
+                    "the kernel says that a mapping is another file than the one with this \
+                     number that was read"
+                        .to_string(),
+                ));
+            }
             // The private witness session proved this range is the held
             // file in the kernel: joins like a sweep kernel proof.
-            Some(RangeProof::Witnessed) => {}
+            Some(RangeProof::Witnessed | RangeProof::WitnessedBelow) => {}
             None => {
                 return Err((
                     AttributionLoss::MapFilesUnavailable,
@@ -500,7 +508,7 @@ pub(crate) fn attribute_one(
         match usable_path(group) {
             Ok(path) => objects.push(MatchedObject {
                 key: *key,
-                object: *object,
+                object: index.proven_object(*key, *object, &read.mapped, group),
                 path,
                 double_loaded: duplicate_exec_coverage(group),
             }),

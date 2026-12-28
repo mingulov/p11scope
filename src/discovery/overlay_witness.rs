@@ -34,7 +34,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 mod answers;
-pub(crate) use answers::Answers;
+pub(crate) use answers::{Answers, FileSeen};
 
 /// Witness queries per deep scan. A provider group normally carries one
 /// or two caller ranges; eight covers double loads plus margin while

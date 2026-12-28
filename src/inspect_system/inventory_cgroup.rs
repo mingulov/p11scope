@@ -826,6 +826,9 @@ impl ObjectChecks for ControlledObjectChecks<'_> {
         }
         self.checks.mapped_identity(object)
     }
+    fn file_below(&self, object: PinnedObjectId) -> Option<PinnedObjectId> {
+        self.checks.file_below(object)
+    }
 }
 
 fn empty_bound() -> Bound {

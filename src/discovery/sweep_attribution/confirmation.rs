@@ -31,6 +31,10 @@ pub(crate) enum RangeProof {
     /// sweep kernel proof. Only the sweep witness mints this, under its
     /// per-pass budget; budget exhaustion keeps [`RangeProof::OverlayRefused`].
     Witnessed,
+    /// The kernel said that the range is another file than those held.
+    AnotherFile,
+    /// The same as witnessed for the file of which the held one is a copy.
+    WitnessedBelow,
 }
 
 impl From<Result<StatFileId, String>> for RangeProof {

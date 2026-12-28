@@ -3,7 +3,6 @@
 //! One scene through both stores: the one of `profile`, `trace` and `run`, and
 //! the one of `inventory`. Both must end with the same files.
 
-use super::*;
 use crate::capacity::InventoryBudget;
 use crate::discovery::identity::test_fixture::{
     files_named_by_their_own_numbers, mark_pre_copy_up, real_scan_pin, repath_single_pin,
@@ -14,6 +13,7 @@ use crate::discovery::identity::{
 use crate::discovery::inventory_attach_set::InventoryAttachSet;
 use crate::discovery::inventory_attach_set::tests::{copyup_module_for, lower, offsets};
 use crate::plan::AdmissionPolicy;
+use p11scope_providers::FileRefusal;
 use scopekit_procfs::maps::{Device, ObjectKey};
 use std::path::PathBuf;
 

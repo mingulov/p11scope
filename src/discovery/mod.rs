@@ -32,7 +32,6 @@ pub mod noise;
 pub(crate) mod overlay_witness;
 pub(crate) mod pause;
 pub(crate) mod proof_stats;
-pub(crate) mod providers;
 pub mod refresh_queue;
 // Z2 retained-member custody substrate; the Task 3 N1 confirm-path routing
 // is its first consumer (remove once it consumes the whole surface).
@@ -45,6 +44,8 @@ pub(crate) mod sweep_attribution;
 pub(crate) mod sweep_shards;
 pub(crate) mod unbound_exe;
 
+#[cfg(test)]
+mod both_file_stores_tests;
 #[cfg(test)]
 mod scheduler_tick_tests;
 #[cfg(test)]

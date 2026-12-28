@@ -598,6 +598,7 @@ dependencies = [
  "p11scope-file-functions",
  "p11scope-manifest",
  "p11scope-model",
+ "p11scope-providers",
  "pkcs11-module",
  "pkcs11-types",
  "proc-macro2",
@@ -677,6 +678,13 @@ name = "p11scope-model"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+]
+
+[[package]]
+name = "p11scope-providers"
+version = "0.0.0"
+dependencies = [
+ "scopekit-identity",
 ]
 
 [[package]]

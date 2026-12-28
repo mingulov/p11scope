@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+[package]
+name = "p11scope-providers"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-3.0-or-later"
+description = "Which library files p11scope hooks: one rule for all commands, no I/O"
+publish = false
+
+[lib]
+name = "p11scope_providers"
+path = "src/lib.rs"
+
+[dependencies]
+scopekit-identity = { version = "0.0.0", path = "../shared/scopekit-identity" }

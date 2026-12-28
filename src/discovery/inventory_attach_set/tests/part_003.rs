@@ -374,7 +374,7 @@ fn copyup_pair_key_refuses_a_rewritten_upper_third_member() {
         sha256: "sha-u2".to_string(),
     }) {
         Some(AttachVerdict::Refused { reason }) => assert!(
-            reason.contains(crate::discovery::providers::FileRefusal::ThirdFile.text()),
+            reason.contains(p11scope_providers::FileRefusal::ThirdFile.text()),
             "the third member keeps the pair reason: {reason}"
         ),
         other => panic!("the rewritten upper must be refused: {other:?}"),

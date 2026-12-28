@@ -49,8 +49,8 @@ use crate::capacity::InventoryBudget;
 use crate::discovery::identity::{
     PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
-use crate::discovery::providers::{FileChoice, Held, PassFacts, Relation, choose};
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
+use p11scope_providers::{FileChoice, Held, PassFacts, Relation, choose};
 use scopekit_elf::ElfAbi;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};

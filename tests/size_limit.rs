@@ -22,6 +22,7 @@ const SCOPE_DIRS: [&str; 10] = [
     "crates/file-functions",
     "crates/manifest",
     "crates/model",
+    "crates/providers",
     "crates/bpf-multi",
     "crates/shared",
 ];

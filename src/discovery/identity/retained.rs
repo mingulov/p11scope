@@ -5,7 +5,7 @@
 use super::*;
 
 #[derive(Debug, Clone)]
-pub(crate) struct Entry {
+pub(super) struct Entry {
     pub(super) raw: RawObjectInstance,
     pub(super) mapping: MappingFileKey,
     /// The held fd's own `st_dev` at pin time. The mapping device is the

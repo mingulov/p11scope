@@ -963,6 +963,4 @@ pub(crate) const REWRITTEN_FILE_REASON: &str = "a provider file was rewritten du
 pub(crate) const REWRITTEN_FILE_PAUSE_REASON: &str = "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted";
 pub(crate) const REWRITTEN_FILE_LEFT_REASON: &str = "a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted";
 pub(crate) const UNREAD_FILE_REASON: &str = "a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes";
-/// A container changed the times or the mode of its library, and a program
-/// loaded that copy while another one still uses the file from before.
-pub(crate) const SECOND_COPY_REASON: &str = "a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them were not counted";
+pub(crate) use p11scope_providers::SECOND_COPY_REASON;

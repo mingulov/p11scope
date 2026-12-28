@@ -7,12 +7,12 @@
 //! `touch` are enough) makes a copy that shows the number of the file below it,
 //! while programs that loaded the library before still use that one.
 
-use super::FileRefusal;
-use crate::discovery::identity::{Entry, Sameness};
+use crate::{FileRefusal, SeenFile};
+use scopekit_identity::file::Sameness;
 
 /// What a file that is seen now is to one that is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Relation {
+pub enum Relation {
     /// The same file with the same bytes.
     Same,
     /// The held file, written over.
@@ -30,7 +30,7 @@ pub(crate) enum Relation {
 }
 
 impl Relation {
-    pub(in crate::discovery) fn between(held: &Entry, seen: &Entry) -> Self {
+    pub fn between<F: SeenFile>(held: &F, seen: &F) -> Self {
         if held.is_known_as(seen) {
             return Self::Same;
         }
@@ -43,7 +43,7 @@ impl Relation {
             // The path does not lead to the file below any more. A plain file
             // that its path does not show either can be that same one.
             let plain = if held.is_below_a_copy() { seen } else { held };
-            let one = same_bytes && !plain.own_stands() && !held.kernel_tells_apart(seen);
+            let one = same_bytes && !plain.stands() && !held.kernel_tells_apart(seen);
             return if one { Self::Untold } else { Self::Apart };
         }
         if can_be_a_copy && held.kernel_tells_apart(seen) {
@@ -62,29 +62,29 @@ impl Relation {
     }
 
     /// Whether both are one file, whatever its bytes.
-    pub(crate) fn is_one_file(self) -> bool {
+    pub fn is_one_file(self) -> bool {
         matches!(self, Self::Same | Self::NewBytes | Self::Changing)
     }
 }
 
 /// A held file under the number of the one that is seen.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Held<I> {
-    pub(crate) id: I,
-    pub(crate) relation: Relation,
+pub struct Held<I> {
+    pub id: I,
+    pub relation: Relation,
 }
 
 /// What else is known about the number.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct PassFacts {
+pub struct PassFacts {
     /// It was refused before: two files contradicted each other under it.
-    pub(crate) forged: bool,
+    pub forged: bool,
     /// The held file would have no name left if the seen one took its own.
-    pub(crate) one_name: bool,
+    pub one_name: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileChoice<I> {
+pub enum FileChoice<I> {
     /// Its hooks serve this program, too.
     Known(I),
     New,
@@ -98,7 +98,7 @@ pub(crate) enum FileChoice<I> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LookFor {
+pub enum LookFor {
     /// The programs that have a file with this number.
     Users,
     /// The bytes, once they rest.
@@ -107,7 +107,7 @@ pub(crate) enum LookFor {
 
 impl LookFor {
     /// What is said about the file until then.
-    pub(crate) fn meanwhile(self) -> FileRefusal {
+    pub fn meanwhile(self) -> FileRefusal {
         match self {
             Self::Users => FileRefusal::CopyWaits,
             Self::Bytes => FileRefusal::StillChanging,
@@ -116,7 +116,7 @@ impl LookFor {
 }
 
 /// The rule. `held` is everything that is held under the number.
-pub(crate) fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
+pub fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
     if facts.forged {
         return FileChoice::Refused(FileRefusal::Forged);
     }

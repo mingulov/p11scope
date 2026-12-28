@@ -2,10 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Why a file gets no hooks. The text comes only from here.
 
+/// A container changed the times or the mode of its library, and a program loaded
+/// that copy while another one still uses the file from before.
+pub const SECOND_COPY_REASON: &str = "a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them were not counted";
+
 /// What is held stays in every case but [`Self::Forged`], where nobody can say
 /// any more which file a program has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileRefusal {
+pub enum FileRefusal {
     /// The kernel could not say whether it is a file that is held.
     NotProven,
     /// Two different files with the same bytes claim one number, and none of
@@ -22,7 +26,7 @@ pub(crate) enum FileRefusal {
 }
 
 impl FileRefusal {
-    pub(crate) fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
             Self::NotProven => {
                 "the kernel could not say whether this is the file that is watched under the same \
@@ -34,7 +38,7 @@ impl FileRefusal {
                  is not known"
             }
             Self::StillChanging => "a library file is changing; it is hooked again once it is read",
-            Self::CopyWaits => crate::render::SECOND_COPY_REASON,
+            Self::CopyWaits => SECOND_COPY_REASON,
             Self::OtherFile => {
                 "another file is watched under the same number already; that one stays, and calls \
                  through this one are not counted"

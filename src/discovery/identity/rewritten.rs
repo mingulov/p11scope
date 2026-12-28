@@ -14,36 +14,6 @@ pub(super) fn rewritten_file_skip() -> Skipped {
     }
 }
 
-impl Entry {
-    /// Whether `newer` pins this very file after a rewrite. The file held open
-    /// here cannot give its inode away, and both handles must show one state
-    /// now. On an overlay a change makes another file of it. That nobody can say
-    /// whether both are one file is no reason to refuse it: this only lets the
-    /// file in again, and the scan after it proves what is hooked.
-    pub(in crate::discovery) fn was_rewritten_as(&self, newer: &Self) -> bool {
-        let read = |entry: &Self| !entry.pre_copy_up && !entry.sha256.is_empty();
-        let one_place = if self.overlay || newer.overlay {
-            self.mapping == newer.mapping
-        } else {
-            self.sameness(newer) != Sameness::Different
-        };
-        read(self)
-            && read(newer)
-            && self.fd_dev == newer.fd_dev
-            && self.sha256 != newer.sha256
-            && one_place
-            // The file may be written right now: read both a few times.
-            && (0..3).any(|_| {
-                matches!(
-                    (pin_of(&self.file), pin_of(&newer.file)),
-                    // One of the two bytes is not there any more.
-                    (Ok(held), Ok(read)) if held == read
-                        && (held != self.pin || held != newer.pin)
-                )
-            })
-    }
-}
-
 impl PinnedObjects {
     /// The refused keys that are one file with new bytes, each with the
     /// objects its old bytes were pinned as.

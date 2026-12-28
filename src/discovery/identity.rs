@@ -25,10 +25,12 @@ use p11scope_manifest::identity::{
     is_missing_mount_id_error, mapping_file_key_in_mountinfo,
 };
 use p11scope_manifest::manifest::{Manifest, Resolution};
+use p11scope_providers::Held as FileHeld;
+use p11scope_providers::{FileChoice, FileRefusal, LookFor, PassFacts, Relation, SeenFile, choose};
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
 use scopekit_identity::file::OpenedFile;
-pub(crate) use scopekit_identity::file::Sameness;
+use scopekit_identity::file::Sameness;
 use scopekit_identity::file::allowlist::{OVERLAYFS_SUPER_MAGIC, TMPFS_SUPER_MAGIC};
 use scopekit_identity::file::change::{
     CHANGED_AT_EVERY_READ, Pin, pin_from_metadata, pin_of, read_steady,
@@ -48,8 +50,6 @@ use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use super::handle_table::{
     AcquireOutcome, DeferredReason, Filing, HandleTable, Held, RowFiler, TableHandle,
 };
-use super::providers::Held as FileHeld;
-use super::providers::{FileChoice, FileRefusal, LookFor, PassFacts, Relation, choose};
 use super::refresh_queue::RetirementProof;
 pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by, answers_unless};
 use file_proof::{FileProof, STEP_TIME};
@@ -79,6 +79,7 @@ mod retained;
 mod rewritten;
 mod scanned_bind;
 mod scanned_bind_modules;
+mod seen_file;
 
 pub(crate) use self::file_proofs_identity::*;
 pub(crate) use self::file_proofs_keys::*;

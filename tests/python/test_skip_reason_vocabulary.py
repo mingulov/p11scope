@@ -120,7 +120,6 @@ PRODUCER_CONSTANTS = (
     "REWRITTEN_FILE_PAUSE_REASON",
     "REWRITTEN_FILE_LEFT_REASON",
     "UNREAD_FILE_REASON",
-    "SECOND_COPY_REASON",
     "PAUSE_ARM_FAILED_REASON",
     "PAUSE_RELEASE_UNPROVEN_REASON",
     "PAUSE_STOP_DOUBT_SEEN_REASON",
@@ -208,6 +207,9 @@ def producer_reasons():
     this test.
     """
     const = {name: producer_constant(name) for name in PRODUCER_CONSTANTS}
+    const["SECOND_COPY_REASON"] = producer_constant_from(
+        ROOT / "crates" / "providers" / "src" / "refusal.rs", "SECOND_COPY_REASON"
+    )
     verdict_const = {
         name: producer_constant_from(
             ROOT / "src" / "render" / "verdict_matchers.rs", name

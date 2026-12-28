@@ -217,39 +217,20 @@ operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0
         effects: &mut Vec<OperationEffect>,
     ) {
         use crate::semantics_objects::journal::LeafBudget;
-        let mut drive = |step: &mut dyn FnMut(&mut LeafBudget, &mut Vec<OperationEffect>) -> bool| {
-            for _ in 0..100_000 {
-                let mut gate = LeafBudget::new(units);
-                let done = step(&mut gate, effects);
-                assert!(gate.spent() <= units);
-                if done {
-                    return;
-                }
-            }
-            panic!("{} must end", call.function);
+        let work = edge.work_of(call, &mut LeafBudget::new(units)).unwrap();
+        let Some(mut cursor) = edge.start_in_steps(call, origin, work) else {
+            edge.observe_with_effects(call, origin, effects);
+            return;
         };
-        match edge.would_retire_scope(call) {
-            RetirePeek::NoOp | RetirePeek::Bounded => {
-                edge.observe_with_effects(call, origin, effects);
-            }
-            RetirePeek::Pending => {
-                let mut cursor = edge.start_pending_admission(call.clone());
-                drive(&mut |gate, sink| edge.poll_pending_admission_step(&mut cursor, sink, gate));
-            }
-            RetirePeek::All {
-                count_reconciliations,
-            } => {
-                edge.note_end_of_run(call);
-                let mut cursor =
-                    edge.start_budgeted_invalidation(false, Some(origin), count_reconciliations);
-                drive(&mut |gate, sink| edge.poll_invalidation_step(&mut cursor, sink, gate));
-            }
-            RetirePeek::Subset(scope) => {
-                edge.note_end_of_run(call);
-                let mut cursor = edge.start_budgeted_retire(scope, origin);
-                drive(&mut |gate, sink| edge.poll_retire_step(&mut cursor, sink, gate));
+        for _ in 0..100_000 {
+            let mut gate = LeafBudget::new(units);
+            let done = edge.poll_work(&mut cursor, effects, &mut gate);
+            assert!(gate.spent() <= units);
+            if done {
+                return;
             }
         }
+        panic!("{} must end", call.function);
     }
 
     #[test]
@@ -267,6 +248,7 @@ operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0
                     let mut left = Left::default();
                     for seed in 0..30 {
                         let mut edge = busy_edge(seed, late);
+                        let calls = edge.calls;
                         let mut effects = Vec::new();
                         match units {
                             None => {
@@ -276,6 +258,7 @@ operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0
                                 end_in_steps(&mut edge, &call, &origin, units, &mut effects);
                             }
                         }
+                        assert_eq!(edge.calls, calls + 1, "{name}: counted once");
                         left.add(&edge, &effects);
                     }
                     rows.push(left.row(&format!("{name}{}", if late { ", late" } else { "" })));
@@ -284,4 +267,103 @@ operation gone, late: maps [203, 189, 74, 17, 13] counts [0, 286, 0, 361, 347, 0
             let rows = rows.join("\n");
             assert!(rows == LEFT.trim(), "steps of {units:?} leave:\n{rows}");
         }
+    }
+
+    /// An answer that the session or the library is gone holds for every call,
+    /// also for one that asks about a waiting call: the session ends, and an
+    /// async id of it can still be joined by another.
+    #[test]
+    fn a_refused_async_call_ends_what_the_library_says_is_gone() {
+        let update = crate::kinds::function_id("C_SignUpdate").unwrap();
+        for function in ["C_AsyncComplete", "C_AsyncGetID", "C_AsyncJoin"] {
+            for rv in [
+                CkRv::SESSION_CLOSED,
+                CkRv::SESSION_HANDLE_INVALID,
+                CkRv::CRYPTOKI_NOT_INITIALIZED,
+            ] {
+                let library = rv == CkRv::CRYPTOKI_NOT_INITIALIZED;
+                let asked = |function, value, rv: CkRv, ts| SemanticCall {
+                    target_function: update,
+                    async_value: value,
+                    ..call(function, 7, rv.0, ts)
+                };
+                for units in [None, Some(2)] {
+                    let mut edge = EdgeSemantics::default();
+                    for session in [7, 8] {
+                        edge.observe(&call("C_OpenSession", session, CkRv::OK.0, 90));
+                        edge.observe(&init("C_SignInit", session, RSA_PSS, 100));
+                    }
+                    edge.observe(&call("C_SignUpdate", 7, CkRv::PENDING.0, 110));
+                    edge.observe(&asked("C_AsyncGetID", 42, CkRv::OK, 120));
+                    let refused = asked(function, 42, rv, 200);
+                    let origin = EffectOrigin::from(&refused);
+                    let mut effects = Vec::new();
+                    match units {
+                        None => {
+                            edge.observe_with_effects(&refused, &origin, &mut effects);
+                        }
+                        Some(units) => {
+                            end_in_steps(&mut edge, &refused, &origin, units, &mut effects);
+                        }
+                    }
+                    let what = format!("{function} {rv} in steps of {units:?}");
+                    let ended = if library { 2 } else { 1 };
+                    assert_eq!(edge.open.len(), 2 - ended, "{what}: sessions");
+                    assert_eq!(edge.active.len(), 2 - ended, "{what}: operations");
+                    assert_eq!(
+                        (edge.cancelled, edge.orphans, effects.len()),
+                        (ended as u64, 0, ended),
+                        "{what}"
+                    );
+                    assert_eq!(edge.evidence.state_reconciliations, 1, "{what}");
+                    let owners: Vec<_> = edge.detached.values().map(|id| id.owner).collect();
+                    let left = if library { vec![] } else { vec![None] };
+                    assert_eq!(owners, left, "{what}: the async id floats");
+                }
+            }
+        }
+    }
+
+    /// A login is judged by the row of its session: that read is paid for.
+    #[test]
+    fn a_login_is_not_judged_without_credit() {
+        use crate::semantics_objects::journal::LeafBudget;
+        let edge = busy_edge(1, false);
+        edge.reset_test_edge_reads_for_test();
+        let login = call("C_Login", 4, CkRv::OK.0, 10_000);
+        assert!(edge.work_of(&login, &mut LeafBudget::new(0)).is_none());
+        assert_eq!(edge.test_edge_reads_for_test(), 0);
+        let mut gate = LeafBudget::new(1);
+        assert!(edge.work_of(&login, &mut gate).is_some());
+        assert_eq!((gate.spent(), edge.test_edge_reads_for_test()), (1, 1));
+    }
+
+    /// Work in steps is all that its call does, so no such call may also
+    /// start, continue or complete an operation.
+    #[test]
+    fn a_call_that_ends_sessions_has_no_operation_of_its_own() {
+        use crate::semantics_objects::journal::LeafBudget;
+        let mut edge = EdgeSemantics::default();
+        edge.observe(&call("C_OpenSession", 7, CkRv::OK.0, 90));
+        let mut ending = 0;
+        for field in pkcs11_module::FUNCTION_LIST_FIELDS
+            .iter()
+            .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
+            .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
+        {
+            let answered = call(field.name, 7, CkRv::OK.0, 100);
+            let work = edge.work_of(&answered, &mut LeafBudget::new(1)).unwrap();
+            if matches!(work, CallWork::Nothing | CallWork::AtOnce(_)) {
+                continue;
+            }
+            ending += 1;
+            let descriptor = crate::kinds::descriptor(field.name).unwrap();
+            assert_eq!(
+                (descriptor.operations, descriptor.direct, descriptor.transition),
+                (0, direct::NONE, transition::NONE),
+                "{}",
+                field.name
+            );
+        }
+        assert_eq!(ending, 9, "open, close, close all, finalize, logins, cancel, state");
     }

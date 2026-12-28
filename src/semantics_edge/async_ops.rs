@@ -101,6 +101,7 @@ impl EdgeSemantics {
                     self.orphans = self.orphans.saturating_add(1);
                     return;
                 };
+                // It moves from one map to the other: their common bound holds.
                 self.sequence = self.sequence.wrapping_add(1);
                 let sequence = self.sequence;
                 self.detached.insert(
@@ -113,7 +114,6 @@ impl EdgeSemantics {
                         resource: pending.resource,
                     },
                 );
-                self.evict_async_if_needed(sink);
             }
             lifecycle::ASYNC_JOIN if call.rv == CkRv::OK.0 => {
                 let Some(slot) = self.open.get(&call.session).map(|open| open.slot) else {
@@ -135,63 +135,6 @@ impl EdgeSemantics {
             }
             _ => {}
         }
-    }
-
-    /// Queue a `PENDING` call for its completion, mirroring
-    /// `queue_pending`. Unroutable pendings (unknown function, or an
-    /// `OPEN_SESSION` that never named its session) count as orphans.
-    pub(super) fn queue_pending<S: OperationSink>(&mut self, call: &SemanticCall, sink: &mut S) {
-        // 6.07b duplicate queue (§3.5): a live (session, target)
-        // refuses the second PENDING — first wins, counted ambiguity,
-        // never an overwrite. No charge is taken for a refused queue.
-        // Routing is shared with preflight, which reserves only Fresh.
-        let route = self.route_pending(call);
-        let PendingRoute::Fresh {
-            function,
-            descriptor,
-            charge,
-        } = route
-        else {
-            if route == PendingRoute::Duplicate {
-                self.evidence.async_duplicates = self.evidence.async_duplicates.saturating_add(1);
-            }
-            self.orphans = self.orphans.saturating_add(1);
-            return;
-        };
-        self.sequence = self.sequence.wrapping_add(1);
-        let sequence = self.sequence;
-        let resource = self.take_resource_charge(charge);
-        let origin = self.capture_origin(call.session, &descriptor);
-        self.pending.insert(
-            (call.session, function),
-            PendingCall {
-                call: call.clone(),
-                origin,
-                sequence,
-                resource,
-            },
-        );
-        self.evict_async_if_needed(sink);
-    }
-
-    /// Snapshot the live-machine generations a pending call binds to
-    /// (F2): one entry per affected operation bit, `None` where no
-    /// machine is live.
-    pub(super) fn capture_origin(&self, session: u64, descriptor: &SlotSemantics) -> CallOrigin {
-        // No test bump here: the budgeted admission cursor charges and
-        // counts each capture lookup at its own read site; the
-        // synchronous path stays unbumped.
-        let bits = crate::semantics::operation_bits(descriptor.operations)
-            .map(|(bit, _)| {
-                (
-                    bit,
-                    self.active
-                        .get(&(session, bit))
-                        .map(|machine| machine.generation),
-                )
-            })
-            .collect();
-        CallOrigin { bits }
     }
 
     /// Whether the completing session still holds every originating
@@ -251,120 +194,6 @@ impl EdgeSemantics {
         completed.ts_ns = completion.ts_ns;
         let descriptor =
             crate::kinds::descriptor(&completed.function).unwrap_or(SlotSemantics::COUNT_ONLY);
-        // Async replay carries no receipts: H8's frozen endpoint
-        // table leaves async completions negative-only, so the
-        // original call never completes in the model, its inputs
-        // never join, and no receipt can exist for the machine
-        // starting here. Such rows are unknown-key with explicit
-        // evidence (carry: modeling async completions in H8 is an
-        // owner decision).
-        self.apply_completed(
-            &completed,
-            &descriptor,
-            effect_origin,
-            &[],
-            &CompletionEvidence::NONE,
-            // Async replay carries no seal evidence either: the
-            // original call never completes in the model, so no
-            // marker can exist and internal stays false.
-            false,
-            sink,
-        );
-    }
-
-    /// Oldest-first async eviction past the bound, mirroring
-    /// `evict_pending_if_needed` (the one place retained async facts
-    /// drop, and every drop is counted) — plus the affected
-    /// operation's end (F3/C2): when the evicted record's originating
-    /// machine is still live (same generation), it ends unknown with
-    /// explicit accounting, since its outstanding call history is now
-    /// lost. A newer machine on the same key is a different lifetime
-    /// and is left alone.
-    pub(super) fn evict_async_if_needed<S: OperationSink>(&mut self, sink: &mut S) {
-        if self.pending.len() + self.detached.len() <= MAX_EDGE_PENDING {
-            return;
-        }
-        let pending = self
-            .pending
-            .iter()
-            .min_by_key(|(_, value)| {
-                #[cfg(test)]
-                self.bump_edge_read_for_test();
-                value.sequence
-            })
-            .map(|(key, _)| *key);
-        let detached = self
-            .detached
-            .iter()
-            .min_by_key(|(_, value)| {
-                #[cfg(test)]
-                self.bump_edge_read_for_test();
-                value.sequence
-            })
-            .map(|(key, value)| (*key, value.sequence));
-        let evicted: Option<(u64, SemanticCall, CallOrigin, Option<ResourceLease>)> =
-            match (pending, detached) {
-                (Some(key), Some((detached_key, detached_sequence))) => {
-                    #[cfg(test)]
-                    self.bump_edge_read_for_test();
-                    if self.pending[&key].sequence <= detached_sequence {
-                        self.pending
-                            .remove(&key)
-                            .map(|record| (key.0, record.call, record.origin, record.resource))
-                    } else {
-                        self.detached
-                            .remove(&detached_key)
-                            .map(|id| (id.call.session, id.call, id.origin, id.resource))
-                    }
-                }
-                (Some(key), None) => self
-                    .pending
-                    .remove(&key)
-                    .map(|record| (key.0, record.call, record.origin, record.resource)),
-                (None, Some((key, _))) => self
-                    .detached
-                    .remove(&key)
-                    .map(|id| (id.call.session, id.call, id.origin, id.resource)),
-                (None, None) => return,
-            };
-        let Some((session, call, origin, resource)) = evicted else {
-            return;
-        };
-        // The evicted machine ends unknown through the one end site;
-        // its terminal names the evicted call whose history was lost.
-        // Built only when consumed: plain observation stays free.
-        let owned;
-        let effect_origin: &EffectOrigin = if S::WANTS_EFFECTS {
-            owned = EffectOrigin::from(&call);
-            &owned
-        } else {
-            owned = EffectOrigin::placeholder();
-            &owned
-        };
-        drop(call);
-        for (bit, generation) in &origin.bits {
-            #[cfg(test)]
-            self.bump_edge_read_for_test();
-            let live_matches = generation.is_some()
-                && self
-                    .active
-                    .get(&(session, *bit))
-                    .map(|machine| machine.generation)
-                    == *generation;
-            if live_matches {
-                self.end_machine(
-                    session,
-                    *bit,
-                    Self::category_name(*bit),
-                    EndState::Unknown,
-                    effect_origin,
-                    &CompletionEvidence::NONE,
-                    sink,
-                );
-            }
-        }
-        self.evidence.async_evictions = self.evidence.async_evictions.saturating_add(1);
-        drop(origin);
-        drop(resource);
+        self.observe_answered(&completed, &descriptor, effect_origin, sink);
     }
 }

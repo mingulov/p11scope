@@ -5,39 +5,13 @@
 use super::*;
 
 impl EdgeSemantics {
-    /// Start the resumable budgeted admission for one staged PENDING
-    /// head's facts. The caller drives
-    /// [`Self::poll_pending_admission_step`] with the shared
-    /// [`LeafBudget`] until it completes, then pops the head WITHOUT a
-    /// second observe (the cursor already queued it; a second observe
-    /// would double-queue).
-    pub(crate) fn start_pending_admission(&self, call: SemanticCall) -> PendingAdmissionCursor {
-        let _ = self.last_seen_ns;
-        PendingAdmissionCursor {
-            call,
-            phase: PendingAdmissionPhase::Route,
-            route: None,
-            bits: Vec::new(),
-            capture: Vec::new(),
-            scan_pending_upto: None,
-            scan_pending_left: 0,
-            scan_detached_upto: None,
-            scan_detached_left: 0,
-            best: None,
-            evicted: None,
-            evict_done: 0,
-            evict_end_pending: None,
-        }
-    }
-
     /// Drive one budgeted pending-admission step through the shared
     /// pre-debit gate. Returns whether the admission completed. On
     /// exhaustion yields WITHOUT advancing past the refused leaf (no
     /// read past the credit). Eviction terminals emit through `sink`
     /// (the disposal tees them into its preserved key-use, queuing
-    /// association releases for the same budget). Matches synchronous
-    /// queueing + oldest eviction exactly.
-    pub(crate) fn poll_pending_admission_step<S: OperationSink>(
+    /// association releases for the same budget).
+    pub(super) fn poll_pending_admission_step<S: OperationSink>(
         &mut self,
         cursor: &mut PendingAdmissionCursor,
         sink: &mut S,
@@ -65,26 +39,29 @@ impl EdgeSemantics {
                             self.orphans = self.orphans.saturating_add(1);
                             cursor.phase = PendingAdmissionPhase::Done;
                         }
-                        PendingRoute::Fresh { descriptor, .. } => {
-                            cursor.bits = crate::semantics::operation_bits(descriptor.operations)
-                                .map(|(bit, _)| bit)
-                                .collect();
+                        PendingRoute::Fresh { .. } => {
                             cursor.phase = PendingAdmissionPhase::Capture;
                         }
                     }
                     continue;
                 }
                 PendingAdmissionPhase::Capture => {
-                    if cursor.capture.len() >= cursor.bits.len() {
+                    let PendingRoute::Fresh { descriptor, .. } =
+                        cursor.route.expect("route retained")
+                    else {
+                        unreachable!("only a fresh call is bound");
+                    };
+                    let Some((bit, _)) = crate::semantics::operation_bits(descriptor.operations)
+                        .nth(cursor.capture.len())
+                    else {
                         cursor.phase = PendingAdmissionPhase::Insert;
                         continue;
-                    }
+                    };
                     if !budget.try_charge() {
                         return false;
                     }
                     #[cfg(test)]
                     self.bump_edge_read_for_test();
-                    let bit = cursor.bits[cursor.capture.len()];
                     let session = cursor.call.session;
                     let generation = self
                         .active
@@ -100,8 +77,7 @@ impl EdgeSemantics {
                         function, charge, ..
                     } = cursor.route.expect("fresh admission inserts")
                     else {
-                        debug_assert!(false, "only fresh admissions insert");
-                        return false;
+                        unreachable!("only a fresh call is inserted");
                     };
                     if !budget.try_charge() {
                         return false;
@@ -117,7 +93,7 @@ impl EdgeSemantics {
                     self.pending.insert(
                         (cursor.call.session, function),
                         PendingCall {
-                            call: cursor.call.clone(),
+                            call: std::mem::take(&mut cursor.call),
                             origin,
                             sequence,
                             resource,
@@ -164,8 +140,7 @@ impl EdgeSemantics {
                             .expect("admission scan retained its record");
                         cursor.scan_detached_upto = Some(key);
                         cursor.scan_detached_left -= 1;
-                        // Strictly less keeps pending-wins-ties (matches
-                        // the synchronous comparison).
+                        // Strictly less: pending wins ties.
                         let better = cursor.best.is_none_or(|best| sequence < best.sequence());
                         if better {
                             cursor.best = Some(PendingAdmissionBest::Detached { key, sequence });
@@ -277,30 +252,6 @@ impl EdgeSemantics {
                         continue;
                     }
                     cursor.evict_end_pending = Some((session, bit));
-                    if !budget.try_charge_n(2) {
-                        return false;
-                    }
-                    #[cfg(test)]
-                    {
-                        self.bump_edge_read_for_test();
-                        self.bump_edge_read_for_test();
-                    }
-                    let evicted = cursor.evicted.as_ref().expect("evicted retained");
-                    let end_origin = evicted.effect_origin.clone();
-                    self.end_machine(
-                        session,
-                        bit,
-                        Self::category_name(bit),
-                        EndState::Unknown,
-                        &end_origin,
-                        &CompletionEvidence::NONE,
-                        sink,
-                    );
-                    cursor.evict_end_pending = None;
-                    cursor.evict_done += 1;
-                    if budget.remaining() == 0 {
-                        return false;
-                    }
                 }
                 PendingAdmissionPhase::Done => {
                     return true;

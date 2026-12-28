@@ -126,9 +126,8 @@ impl EdgeSemantics {
         if descriptor.lifecycle == lifecycle::OPEN_SESSION && call.session == SESSION_NONE {
             return PendingRoute::Unroutable;
         }
-        // No test bump here: the budgeted admission cursor charges and
-        // counts this lookup at its own read site; the synchronous
-        // path stays unbumped.
+        // No test bump here: the admission cursor charges and counts this
+        // lookup at its own read site.
         if self.pending.contains_key(&(call.session, function)) {
             return PendingRoute::Duplicate;
         }
@@ -172,14 +171,9 @@ impl EdgeSemantics {
     // Inspect the incoming descriptor and touched keys only. No allocation,
     // accumulated provenance scan, deletion credit or cloned reducer.
     pub(super) fn preflight_growth(&self, call: &SemanticCall) -> usize {
-        if !call.attributable || !call.authorized || !call.unambiguous || call.count_only {
+        let Ok(descriptor) = Self::usable(call) else {
             return 0;
-        }
-        let descriptor =
-            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
-        if descriptor == SlotSemantics::COUNT_ONLY {
-            return 0;
-        }
+        };
         if descriptor.lifecycle == lifecycle::ASYNC_COMPLETE {
             if call.rv == CkRv::PENDING.0
                 || call.target_function == FUNCTION_NONE

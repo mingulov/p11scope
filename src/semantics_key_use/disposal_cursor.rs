@@ -33,30 +33,6 @@ pub(super) struct PeekedHead {
     pub(super) origin: EffectOrigin,
 }
 
-/// Charge-then-classify one staged head: grants the classify lookup
-/// before the peek reads it (login/logout slot resolution reads the
-/// open map once; every other shape classifies pure). Returns `None`
-/// WITHOUT classifying when the grant refuses (caller yields with
-/// the head retained; nothing read).
-pub(super) fn classify_head_charged(
-    throwaway: &EdgeSemantics,
-    facts: &SemanticCall,
-    gate: &mut crate::semantics_objects::journal::LeafBudget,
-) -> Option<crate::semantics_edge::RetirePeek> {
-    let descriptor = crate::kinds::descriptor(&facts.function)
-        .unwrap_or(p11scope_ebpf_common::SlotSemantics::COUNT_ONLY);
-    if matches!(
-        descriptor.lifecycle,
-        x if x == p11scope_ebpf_common::lifecycle::LOGIN
-            || x == p11scope_ebpf_common::lifecycle::LOGOUT
-    ) && crate::semantics_edge::EdgeSemantics::auth_retires_slot(facts)
-        && !gate.try_charge()
-    {
-        return None;
-    }
-    Some(throwaway.would_retire_scope(facts))
-}
-
 /// Resumable cursor for the final preserved-summary absorb: merges
 /// a fully-closed preservation reducer's fixed unknown summaries
 /// into the shared reducer one row per leaf through the shared gate
@@ -198,31 +174,19 @@ pub(crate) struct FeedDisposalCursor {
         usize,
         Option<crate::semantics_edge::resources::ResourceLease>,
     )>,
-    pub(super) invalidate: Option<crate::semantics_edge::EdgeInvalidationCursor>,
-    /// All-scope retire cursor for one staged head (C_Finalize OK,
-    /// CRYPTOKI_NOT_INITIALIZED, Cancelled terminals): held across
-    /// credits until the head's retire drains, then the head pops
-    /// WITHOUT a second observe (the cursor already applied the
-    /// retire; a second observe would double-retire).
-    pub(super) head_retire_all: Option<crate::semantics_edge::EdgeInvalidationCursor>,
-    /// Subset-scope retire cursor for one staged head (Session /
-    /// SessionMachines / Slot / Selected): same hold-and-pop discipline.
-    pub(super) head_retire: Option<crate::semantics_edge::EdgeRetireCursor>,
-    /// Budgeted pending-admission cursor for one staged PENDING head
-    /// (route + origin capture + insert + oldest-first eviction, one
-    /// leaf per visit): held across credits until the admission
-    /// commits, then the head pops WITHOUT a second observe (a second
-    /// observe would double-queue).
-    pub(super) head_pending: Option<crate::semantics_edge::PendingAdmissionCursor>,
+    /// Started work that goes in steps, one leaf per visit, held across
+    /// credits: that of the pending head, which pops afterwards WITHOUT being
+    /// observed (this work is all it does), or, with no head left, the end of
+    /// what the throwaway still holds.
+    pub(super) work: Option<crate::semantics_edge::WorkCursor>,
     /// Captured head effects awaiting the FIFO drain, in emission
     /// order: the drain empties this before the next head is selected
     /// or the feed finalizes, so preservation completes per head.
     pub(super) pending_effects: VecDeque<OperationEffect>,
     /// Captured `Started` effect awaiting its budgeted mint commit.
     pub(super) pending_start: Option<PendingStartDrain>,
-    /// Set once the head's retire cursor completes (All or subset):
-    /// the pending head pops without observe on re-entry.
-    pub(super) head_retired: bool,
+    /// Set once the pending head's work in steps is complete.
+    pub(super) head_done: bool,
     pub(super) assoc_queue: VecDeque<u64>,
     pub(super) assoc_release: Option<crate::semantics_objects::journal::LedgerReleaseCursor>,
     pub(super) finalize_started: bool,
@@ -245,13 +209,10 @@ impl FeedDisposalCursor {
             pending_head: None,
             pending_peek: None,
             pending_lease: None,
-            invalidate: None,
-            head_retire_all: None,
-            head_retire: None,
-            head_pending: None,
+            work: None,
             pending_effects: VecDeque::new(),
             pending_start: None,
-            head_retired: false,
+            head_done: false,
             assoc_queue: VecDeque::with_capacity(crate::semantics_edge::MAX_EDGE_ACTIVE_OPS),
             assoc_release: None,
             finalize_started: false,
@@ -347,25 +308,20 @@ impl FeedDisposalCursor {
                 }
                 continue;
             }
-            if self.invalidate.is_some() {
-                if !self.is_joint {
-                    self.invalidate = None;
-                    continue;
-                }
+            if let Some(work) = self.work.as_mut() {
                 let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
                 let preserved = self.preserved.as_mut().expect("joint keeps reducers");
-                let invalidate = self.invalidate.as_mut().expect("invalidation retained");
                 let mut tee = DisposalTee::new(
                     preserved,
                     self.instance,
                     &mut self.assoc_queue,
                     &mut self.pending_effects,
                 );
-                let done = throwaway.poll_invalidation_step(invalidate, &mut tee, gate);
-                if !done {
+                if !throwaway.poll_work(work, &mut tee, gate) {
                     return false;
                 }
-                self.invalidate = None;
+                self.work = None;
+                self.head_done = self.pending_head.is_some();
                 continue;
             }
             if self.preserved_absorb.is_some() {
@@ -380,80 +336,14 @@ impl FeedDisposalCursor {
                 self.preserved_absorb = None;
                 continue;
             }
-            if self.head_retire_all.is_some() {
-                if !self.is_joint {
-                    self.head_retire_all = None;
-                    continue;
-                }
-                let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
-                let preserved = self.preserved.as_mut().expect("joint keeps reducers");
-                let retire = self.head_retire_all.as_mut().expect("head retire retained");
-                let mut tee = DisposalTee::new(
-                    preserved,
-                    self.instance,
-                    &mut self.assoc_queue,
-                    &mut self.pending_effects,
-                );
-                let done = throwaway.poll_invalidation_step(retire, &mut tee, gate);
-                if !done {
-                    return false;
-                }
-                self.head_retire_all = None;
-                self.head_retired = true;
-                continue;
-            }
-            if self.head_retire.is_some() {
-                if !self.is_joint {
-                    self.head_retire = None;
-                    continue;
-                }
-                let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
-                let preserved = self.preserved.as_mut().expect("joint keeps reducers");
-                let retire = self.head_retire.as_mut().expect("head retire retained");
-                let mut tee = DisposalTee::new(
-                    preserved,
-                    self.instance,
-                    &mut self.assoc_queue,
-                    &mut self.pending_effects,
-                );
-                let done = throwaway.poll_retire_step(retire, &mut tee, gate);
-                if !done {
-                    return false;
-                }
-                self.head_retire = None;
-                self.head_retired = true;
-                continue;
-            }
-            if self.head_pending.is_some() {
-                if !self.is_joint {
-                    self.head_pending = None;
-                    continue;
-                }
-                let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
-                let preserved = self.preserved.as_mut().expect("joint keeps reducers");
-                let pending = self.head_pending.as_mut().expect("head admission retained");
-                let mut tee = DisposalTee::new(
-                    preserved,
-                    self.instance,
-                    &mut self.assoc_queue,
-                    &mut self.pending_effects,
-                );
-                let done = throwaway.poll_pending_admission_step(pending, &mut tee, gate);
-                if !done {
-                    return false;
-                }
-                self.head_pending = None;
-                self.head_retired = true;
-                continue;
-            }
             if self.pending_head.is_some() {
-                if self.head_retired {
+                if self.head_done {
                     let expected = self.pending_head.as_ref().expect("head retained").position;
                     let Some(popped) = feed.pop_head_charged(expected, gate) else {
                         return false;
                     };
                     self.pending_head = None;
-                    self.head_retired = false;
+                    self.head_done = false;
                     drop(popped);
                     if self.pending_start.is_none() && self.pending_effects.is_empty() {
                         drop(self.pending_lease.take());
@@ -542,13 +432,12 @@ impl FeedDisposalCursor {
                                 debug_assert!(false, "joint finalizes once with live reducers");
                                 return false;
                             }
-                            let throwaway = self.throwaway.as_ref().expect("joint keeps reducers");
-                            self.invalidate =
-                                Some(throwaway.start_budgeted_invalidation(true, None, false));
+                            let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
+                            self.work = Some(throwaway.start_loss::<DisposalTee>());
                             self.finalize_started = true;
                             continue;
                         }
-                        debug_assert!(self.invalidate.is_none());
+                        debug_assert!(self.work.is_none());
                         debug_assert!(self.assoc_queue.is_empty());
                         debug_assert!(self.assoc_release.is_none());
                         debug_assert!(self.pending_head.is_none());
@@ -589,53 +478,22 @@ impl FeedDisposalCursor {
                 debug_assert!(false, "a retained lease always pairs with its head");
                 return false;
             }
-            // Classify once (charged) and start retiring and admission
-            // cursors now; their arms run after the unlink drains (loop
-            // order), so the unlink-then-work order stands. NoOp/Bounded
-            // retain their marker for the pop arm. Pure feeds pop
-            // directly. A refused classify grant yields with the peek
-            // retained (no re-peek, no re-read).
-            let (position, native, bounded) = if !self.is_joint {
-                let peeked = self.pending_peek.take().expect("peek retained");
-                (peeked.position, peeked.native, false)
-            } else {
-                let retained = self.pending_peek.as_ref().expect("peek retained");
-                let throwaway = self.throwaway.as_ref().expect("joint keeps reducers");
-                let Some(peek) = classify_head_charged(throwaway, &retained.facts, gate) else {
+            // Decide once (charged) what the head does and start what goes in
+            // steps; its arm runs after the unlink drains (loop order), so the
+            // unlink-then-work order stands. Pure feeds pop directly. A refused
+            // grant yields with the peek retained (no re-peek, no re-read).
+            let mut bounded = false;
+            if self.is_joint {
+                let peeked = self.pending_peek.as_ref().expect("peek retained");
+                let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
+                let Some(work) = throwaway.work_of(&peeked.facts, gate) else {
                     return false;
                 };
-                let peeked = self.pending_peek.take().expect("peek retained");
-                let (position, native) = (peeked.position, peeked.native);
-                let bounded = match peek {
-                    crate::semantics_edge::RetirePeek::All {
-                        count_reconciliations,
-                    } => {
-                        let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
-                        throwaway.note_end_of_run(&peeked.facts);
-                        self.head_retire_all = Some(throwaway.start_budgeted_invalidation(
-                            false,
-                            Some(&peeked.origin),
-                            count_reconciliations,
-                        ));
-                        false
-                    }
-                    crate::semantics_edge::RetirePeek::Subset(scope) => {
-                        let throwaway = self.throwaway.as_mut().expect("joint keeps reducers");
-                        throwaway.note_end_of_run(&peeked.facts);
-                        self.head_retire =
-                            Some(throwaway.start_budgeted_retire(scope, &peeked.origin));
-                        false
-                    }
-                    crate::semantics_edge::RetirePeek::Pending => {
-                        let throwaway = self.throwaway.as_ref().expect("joint keeps reducers");
-                        self.head_pending = Some(throwaway.start_pending_admission(peeked.facts));
-                        false
-                    }
-                    crate::semantics_edge::RetirePeek::NoOp => false,
-                    crate::semantics_edge::RetirePeek::Bounded => true,
-                };
-                (position, native, bounded)
-            };
+                bounded = matches!(work, crate::semantics_edge::CallWork::AtOnce(_));
+                self.work = throwaway.start_in_steps(&peeked.facts, &peeked.origin, work);
+            }
+            let peeked = self.pending_peek.take().expect("peek retained");
+            let (position, native) = (peeked.position, peeked.native);
             let cursor = match native {
                 Some(native) => ledger.release_cursor_collected(native, position),
                 None => ledger.release_cursor(position),

@@ -67,7 +67,9 @@ mod machines;
 mod observe;
 mod pending_admission;
 mod retire;
+mod work;
 pub(crate) use cursors::*;
+pub(crate) use work::*;
 
 struct PreparedResourceTransition {
     reservation: ResourceLease,

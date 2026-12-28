@@ -6,6 +6,15 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [Unreleased]
+
+### Fixed
+
+- `inventory`: when a library answers `C_AsyncComplete`, `C_AsyncGetID` or
+  `C_AsyncJoin` with "session closed", "session handle invalid" or "not
+  initialized", the sessions and operations that are gone now end in the
+  report, as they do for every other call. Until now they could stay open.
+
 ## [0.8.3] - 2026-12-29
 
 ### Removed

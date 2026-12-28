@@ -1,11 +1,10 @@
 
-    /// Budgeted pending admission matches synchronous queueing
-    /// exactly at the 256/257 boundary and on duplicate/unroutable
-    /// inputs: same maps, counters, evidence and effect order, one
-    /// leaf per visit, with the Unknown end's visit + terminal kept
+    /// A waiting call taken in steps leaves what one taken at once leaves,
+    /// at the 256/257 boundary and on duplicate/unroutable inputs: same
+    /// maps, counters, evidence and effect order, one leaf per visit, with the Unknown end's visit + terminal kept
     /// atomic across yields.
     #[test]
-    fn budgeted_pending_admission_matches_synchronous_queue() {
+    fn pending_admission_in_steps_leaves_the_expected_state() {
         use crate::semantics_objects::journal::LeafBudget;
         fn pending(session: u64, ts: u64) -> SemanticCall {
             SemanticCall {
@@ -30,10 +29,10 @@
             )
         }
         for shape in ["evict", "duplicate", "unroutable"] {
-            let mut sync_edge = EdgeSemantics::default();
-            sync_edge.observe(&init("C_SignInit", 1, RSA_PSS, 100));
+            let mut direct_edge = EdgeSemantics::default();
+            direct_edge.observe(&init("C_SignInit", 1, RSA_PSS, 100));
             for session in 1..=256u64 {
-                sync_edge.observe(&pending(session, 100 + session));
+                direct_edge.observe(&pending(session, 100 + session));
             }
             let head = match shape {
                 "evict" => pending(257, 400),
@@ -48,14 +47,14 @@
                 session: head.session,
                 ts_ns: head.ts_ns,
             };
-            let mut sync_effects = Vec::new();
-            sync_edge.observe_with_effects(&head, &origin, &mut sync_effects);
+            let mut direct_effects = Vec::new();
+            direct_edge.observe_with_effects(&head, &origin, &mut direct_effects);
             let mut cursor_edge = EdgeSemantics::default();
             cursor_edge.observe(&init("C_SignInit", 1, RSA_PSS, 100));
             for session in 1..=256u64 {
                 cursor_edge.observe(&pending(session, 100 + session));
             }
-            let mut cursor = cursor_edge.start_pending_admission(head);
+            let mut cursor = PendingAdmissionCursor::new(head);
             let mut cursor_effects = Vec::new();
             cursor_edge.reset_test_edge_reads_for_test();
             let (mut total_spent, mut total_reads, mut stalls, mut polls) = (0, 0, 0, 0);
@@ -132,14 +131,14 @@
                 u64::from(shape == "duplicate"),
                 "{shape}"
             );
-            assert_eq!(cursor_effects, sync_effects, "{shape}: terminals match");
+            assert_eq!(cursor_effects, direct_effects, "{shape}: terminals match");
             assert_eq!(
                 snapshot(&cursor_edge),
-                snapshot(&sync_edge),
+                snapshot(&direct_edge),
                 "{shape}: maps match"
             );
             assert_eq!(
-                cursor_edge.evidence, sync_edge.evidence,
+                cursor_edge.evidence, direct_edge.evidence,
                 "{shape}: evidence matches"
             );
         }
@@ -161,13 +160,13 @@
             session: 7,
             ts_ns: 120,
         };
-        let mut cursor = edge.start_budgeted_retire(
+        let mut cursor = EdgeRetireCursor::new(
             EdgeRetireScope::Session {
                 session: 7,
                 end_unknown: false,
                 post: SessionPost::Close,
             },
-            &origin,
+            origin,
         );
         let mut effects = Vec::new();
         edge.reset_test_edge_reads_for_test();
@@ -220,13 +219,13 @@
             session: 9,
             ts_ns: 120,
         };
-        let mut cursor = edge.start_budgeted_retire(
+        let mut cursor = EdgeRetireCursor::new(
             EdgeRetireScope::Session {
                 session: 9,
                 end_unknown: false,
                 post: SessionPost::Close,
             },
-            &origin,
+            origin,
         );
         let mut effects = Vec::new();
         edge.reset_test_edge_reads_for_test();
@@ -280,13 +279,13 @@
             session: 7,
             ts_ns: 130,
         };
-        let mut cursor = edge.start_budgeted_retire(
+        let mut cursor = EdgeRetireCursor::new(
             EdgeRetireScope::Slot {
                 slot,
                 close_all: true,
                 reach: u64::MAX,
             },
-            &origin,
+            origin,
         );
         let mut effects = Vec::new();
         edge.reset_test_edge_reads_for_test();
@@ -342,13 +341,13 @@
             session: 2,
             ts_ns: 120,
         };
-        let mut cursor = edge.start_budgeted_retire(
+        let mut cursor = EdgeRetireCursor::new(
             EdgeRetireScope::Selected {
                 session: 2,
                 flags: CKF_SIGN,
                 ambiguous: false,
             },
-            &origin,
+            origin,
         );
         let mut effects = Vec::new();
         edge.reset_test_edge_reads_for_test();

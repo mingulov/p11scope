@@ -86,22 +86,13 @@ const _: () = {
 };
 
 // One serialized scratch reservation covers all overlapping transition
-// temporaries. Source: set.rs FromIterator collects and stable-sorts a Vec;
-// map.rs/append.rs bulk_push builds/fixes the tree's right border; raw_vec
-// grows capacity by max(2*old,required); slice/sort/stable/mod.rs chooses
-// max(n-n/2,min(n,8_000_000/size(T)),48) scratch, bounded here by4096 u64s.
-// These sources are pinned to the same1.101.0 source directory as node.rs.
-// <=2048 active+256 total async owners can be unproven. Count all below
-// together, even when phases cannot overlap, and include old+new Vec
-// requests during realloc. A <=2304-key B-tree's minimum occupancy5
-// limits height to4; eight largest-node requests cover split/right-border
-// chains. No temporary carries an unbounded copied name or origin vector.
-pub(super) const SCRATCH_PROVEN_BYTES: usize = 2304 * 256                         // owner BTreeSet nodes incl32B padding
-    + (2048 + 4096) * 8 + 2 * 32     // collected owner Vec old+new
-    + 4096 * 8 + 32                  // stable-sort scratch
-    + (512 + 1024) * 8 + 2 * 32      // proven-session Vec old+new
-    + (1024 + 2048) * 16 + 2 * 32    // nested doomed machine Vec old+new
-    + 8 * 4096                       // largest node split/right-border chain
+// temporaries. Work that touches many sessions or operations keeps only its
+// place in the maps, so what is left is bounded by one call: a B-tree split,
+// the sets of its operation bits and the copied name of the call. A <=8192-key
+// B-tree's minimum occupancy 5 limits height to 5; eight largest-node requests
+// cover split/right-border chains. Count all below together, even when phases
+// cannot overlap.
+pub(super) const SCRATCH_PROVEN_BYTES: usize = 8 * 4096 // largest node split/right-border chain
     + 16 * 256                       // bounded touched-mechanism temporary set
     + 16 * 24 + 32                   // maximum operation-bit origin temporary
     // Cgroup's bounded four-slot owner preparation Vec can coexist with

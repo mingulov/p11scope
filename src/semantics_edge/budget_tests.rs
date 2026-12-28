@@ -682,8 +682,7 @@ fn native_semantic_resource_close_all_sessions_scratch_peak() {
         ),
         (MAX_EDGE_SESSIONS, MAX_EDGE_ACTIVE_OPS, MAX_EDGE_PENDING)
     );
-    // Distinct, disjoint raw sessions force all potential owners into
-    // the actual production collect/sort/bulk-build path.
+    // Distinct, disjoint raw sessions: every row is its own owner.
     assert_eq!(
         edge.active
             .keys()

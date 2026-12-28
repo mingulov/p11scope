@@ -11,9 +11,19 @@ use super::*;
 pub(crate) struct EdgeInvalidationCursor {
     pub(super) phase: EdgeInvalidationPhase,
     pub(super) origin: EffectOrigin,
-    pub(super) end: EndState,
-    pub(super) count_reconciliations: bool,
+    pub(super) why: EndOfAll,
     pub(super) changed: bool,
+}
+
+impl EdgeInvalidationCursor {
+    pub(super) fn new(why: EndOfAll, origin: EffectOrigin) -> Self {
+        Self {
+            phase: EdgeInvalidationPhase::Active,
+            origin,
+            why,
+            changed: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,16 +35,8 @@ pub(super) enum EdgeInvalidationPhase {
     Done,
 }
 
-/// Budgeted retire scope for one staged lifecycle call during
-/// disposal (All retires use [`EdgeInvalidationCursor`] with
-/// `end_unknown=false`; these cover the subset scopes). Mirrors the
-/// synchronous `retire_session` / `end_session_machines` /
-/// `clear_selected` / CLOSE_ALL / LOGIN conditions; the peek
-/// [`EdgeSemantics::would_retire_scope`] shares the pure condition
-/// helpers so the two cannot drift.
-/// Post-retire action for one session scope (mirrors the
-/// synchronous arms' evidence counts and open inserts; counts are
-/// O(1) integer increments, free; the OPEN insert charges 1 leaf).
+/// What follows the end of one session: a count (free) or the row of the new
+/// session (1 leaf).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SessionPost {
     /// CLOSE_SESSION OK: count unmatched_closes when no open existed.
@@ -47,6 +49,8 @@ pub(crate) enum SessionPost {
     Open { opened: OpenSession },
 }
 
+/// The sessions and operations that one call ends, when it does not end all
+/// ([`EndOfAll`]).
 #[derive(Debug, Clone)]
 pub(crate) enum EdgeRetireScope {
     /// One session: forget its open, end its machines as `end_unknown`
@@ -74,7 +78,10 @@ pub(crate) enum EdgeRetireScope {
         reach: u64,
     },
     /// Sessions on every slot that were opened before `reach`, with their
-    /// machines, pendings and async ids: a late end of the run before.
+    /// machines, pendings and async ids: the end of the run before returns
+    /// only now, after the next start. Of a session whose `C_OpenSession` was
+    /// not seen nobody knows which run it belongs to, so it stays. The async
+    /// ids go: a later run may give out the same ones.
     EarlierRun { reach: u64 },
     /// Selected machines/pendings/async on one session by cancel
     /// flags (SESSION_CANCEL OK / OPERATION_CANCEL_FAILED ambiguity
@@ -120,7 +127,7 @@ pub(crate) struct EdgeRetireCursor {
     pub(super) detached_done_upto: Option<(u64, u32, crate::semantics_objects::AsyncValue)>,
     pub(super) open_done_upto: Option<u64>,
     /// Slot CLOSE_ALL second Active pass (unproven Unknown after owned
-    /// Cancelled, matching synchronous grouped order): false during
+    /// Cancelled): false during
     /// the owned pass, true during the unproven pass.
     pub(super) slot_unproven_pass: bool,
     /// Whether any state retired (open/machine/pending/async): drives
@@ -132,8 +139,6 @@ pub(crate) struct EdgeRetireCursor {
     /// Pending OPEN insert after the forget (Session
     /// Open post): set after forget completes, cleared after insert.
     pub(super) open_insert_pending: Option<(u64, OpenSession)>,
-    /// Whether Selected unknown-flags counting ran (first poll).
-    pub(super) selected_counted: bool,
     /// Retained active visit (charged next lookup + decision): held
     /// across yields so a refused terminal charge never re-reads.
     pub(super) pending_active: Option<ActiveVisit>,
@@ -147,6 +152,28 @@ pub(crate) struct EdgeRetireCursor {
     /// yields so a refused removal charge never re-reads or skips
     /// the unbind.
     pub(super) pending_open: Option<(u64, OpenSession)>,
+}
+
+impl EdgeRetireCursor {
+    pub(super) fn new(scope: EdgeRetireScope, origin: EffectOrigin) -> Self {
+        Self {
+            scope,
+            origin,
+            phase: EdgeRetirePhase::Active,
+            active_done_upto: None,
+            pending_done_upto: None,
+            detached_done_upto: None,
+            open_done_upto: None,
+            slot_unproven_pass: false,
+            changed: false,
+            session_had_open: None,
+            open_insert_pending: None,
+            pending_active: None,
+            pending_pending: None,
+            pending_detached: None,
+            pending_open: None,
+        }
+    }
 }
 
 /// One scanned active machine with its end/skip decision (`None`
@@ -189,24 +216,18 @@ pub(super) enum EdgeRetirePhase {
     Done,
 }
 
-/// Resumable budgeted pending admission for one staged PENDING head:
+/// Resumable budgeted pending admission for one PENDING call:
 /// routes, captures the origin, inserts, then evicts oldest-first past
 /// [`MAX_EDGE_PENDING`] — every map lookup charged before it reads
 /// through the shared gate, one leaf per visit, with the charged
-/// visit and the eviction best retained across yields. Matches
-/// synchronous queueing + oldest eviction exactly (same inserts, same
-/// evicted record, same Unknown terminals, same counts and evidence).
+/// visit and the eviction best retained across yields.
 pub(crate) struct PendingAdmissionCursor {
-    /// Retained head facts (the head stays staged until the admission
-    /// commits, so the cursor clones what it needs up front).
-    /// Eviction terminals name the evicted call (like sync), never
-    /// this head, so no head origin is retained.
+    /// The call, until it is inserted. Eviction terminals name the evicted
+    /// call, never this one, so its origin is not kept.
     pub(super) call: SemanticCall,
     pub(super) phase: PendingAdmissionPhase,
     /// Retained routing (charged lookup).
     pub(super) route: Option<PendingRoute>,
-    /// Operation bits to capture, in `operation_bits` order.
-    pub(super) bits: Vec<u16>,
     /// Retained origin bits captured so far.
     pub(super) capture: Vec<(u16, Option<u64>)>,
     /// Pending-scan position (BTree key order) and remaining count
@@ -217,8 +238,7 @@ pub(crate) struct PendingAdmissionCursor {
     /// Detached-scan position and remaining count.
     pub(super) scan_detached_upto: Option<(u64, u32, crate::semantics_objects::AsyncValue)>,
     pub(super) scan_detached_left: usize,
-    /// Best (oldest) record so far. Pending wins ties (matches the
-    /// synchronous comparison).
+    /// Best (oldest) record so far. Pending wins ties.
     pub(super) best: Option<PendingAdmissionBest>,
     /// Retained evicted record for the Unknown-end walk.
     pub(super) evicted: Option<EvictedRecord>,
@@ -229,6 +249,25 @@ pub(crate) struct PendingAdmissionCursor {
     /// liveness read succeeds but the terminal charge refuses, so the
     /// resume never re-reads the charged visit.
     pub(super) evict_end_pending: Option<(u64, u16)>,
+}
+
+impl PendingAdmissionCursor {
+    pub(super) fn new(call: SemanticCall) -> Self {
+        Self {
+            call,
+            phase: PendingAdmissionPhase::Route,
+            route: None,
+            capture: Vec::new(),
+            scan_pending_upto: None,
+            scan_pending_left: 0,
+            scan_detached_upto: None,
+            scan_detached_left: 0,
+            best: None,
+            evicted: None,
+            evict_done: 0,
+            evict_end_pending: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,33 +305,6 @@ pub(super) struct EvictedRecord {
     pub(super) origin: CallOrigin,
     pub(super) effect_origin: EffectOrigin,
     pub(super) resource: Option<ResourceLease>,
-}
-
-/// Pure peek result for one staged head (see
-/// [`EdgeSemantics::would_retire_scope`]).
-#[derive(Debug, Clone)]
-pub(crate) enum RetirePeek {
-    /// Zero-leaf observe (downgrade-gate failure, unsealed/COUNT_ONLY):
-    /// caller pops for 1 unit and runs observe synchronously with no
-    /// pre-charge (0 reads). Lifecycle guard misses are Bounded
-    /// (their synchronous observe may read); PENDING queues are
-    /// Pending (their admission + eviction scan is budgeted).
-    NoOp,
-    /// Budgeted pending admission + oldest-first eviction (caller uses
-    /// [`Self::start_pending_admission`] and pops without a second
-    /// observe once the cursor completes).
-    Pending,
-    /// Bounded observe (Init/Update/Direct/Async, 2-machine
-    /// OPERATION_NOT_INITIALIZED, lifecycle guard miss):
-    /// caller reserve-checks HEAD_WORST and runs atomically.
-    Bounded,
-    /// Whole-scope retire (caller uses budgeted invalidation):
-    /// `count_reconciliations` mirrors sync (true for
-    /// CRYPTOKI_NOT_INITIALIZED reconcile, false for FINALIZE and
-    /// loss finalization).
-    All { count_reconciliations: bool },
-    /// Subset retire (caller uses budgeted retire cursor).
-    Subset(EdgeRetireScope),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

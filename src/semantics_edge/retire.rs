@@ -5,190 +5,6 @@
 use super::*;
 
 impl EdgeSemantics {
-    /// Pure retire-scope peek for one staged head during disposal:
-    /// returns how the head would retire WITHOUT mutating (no counter
-    /// increments, no map changes). `NoOp` means zero-leaf observe
-    /// (caller pops for 1, no pre-charge); `Pending` means budgeted
-    /// admission + eviction (caller uses
-    /// [`Self::start_pending_admission`]); `Bounded` means bounded
-    /// observe (caller reserve-checks HEAD_WORST and runs atomically);
-    /// `All` means whole-scope retire (caller uses
-    /// [`Self::start_budgeted_invalidation`] with Cancelled);
-    /// `Subset(scope)` means subset retire (caller uses
-    /// [`Self::start_budgeted_retire`]). Shares the pure
-    /// gate/descriptor/lifecycle condition helpers with
-    /// [`Self::observe_inner`] so the two cannot drift (only the
-    /// downgrade-cause counting differs, which the peek correctly
-    /// omits). LOGIN/LOGOUT share the synchronous auth scope predicate
-    /// ([`Self::auth_retires_slot`]) and resolve their slot from the
-    /// live open map (like sync); the caller pre-charges that one
-    /// lookup before calling (see the feed's charge-then-classify
-    /// helper). Exempt and slot-less logins observe Bounded.
-    pub(crate) fn would_retire_scope(&self, call: &SemanticCall) -> RetirePeek {
-        if !call.attributable || !call.authorized || !call.unambiguous || call.count_only {
-            return RetirePeek::NoOp;
-        }
-        let descriptor =
-            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
-        if descriptor == SlotSemantics::COUNT_ONLY {
-            return RetirePeek::NoOp;
-        }
-        if self.belongs_to_earlier_run(call, &descriptor) {
-            if descriptor.lifecycle == lifecycle::FINALIZE && call.rv == CkRv::OK.0 {
-                return RetirePeek::Subset(EdgeRetireScope::EarlierRun {
-                    reach: self.run.reach_of_late_end(),
-                });
-            }
-            return RetirePeek::Bounded;
-        }
-        if call.rv == CkRv::OPERATION_NOT_INITIALIZED.0 {
-            return RetirePeek::Bounded;
-        }
-        if call.rv == CkRv::SESSION_CLOSED.0 || call.rv == CkRv::SESSION_HANDLE_INVALID.0 {
-            return RetirePeek::Subset(EdgeRetireScope::Session {
-                session: call.session,
-                end_unknown: false,
-                post: SessionPost::Reconcile,
-            });
-        }
-        if call.rv == CkRv::CRYPTOKI_NOT_INITIALIZED.0 {
-            return RetirePeek::All {
-                count_reconciliations: true,
-            };
-        }
-        if matches!(
-            descriptor.lifecycle,
-            x if x == lifecycle::ASYNC_COMPLETE
-                || x == lifecycle::ASYNC_GET_ID
-                || x == lifecycle::ASYNC_JOIN
-        ) {
-            return RetirePeek::Bounded;
-        }
-        if call.rv == CkRv::PENDING.0 {
-            return RetirePeek::Pending;
-        }
-        match descriptor.lifecycle {
-            x if x == lifecycle::OPEN_SESSION => {
-                if call.rv == CkRv::OK.0 && call.session != SESSION_NONE {
-                    RetirePeek::Subset(EdgeRetireScope::Session {
-                        session: call.session,
-                        end_unknown: true,
-                        post: SessionPost::Open {
-                            opened: call.opened_session(),
-                        },
-                    })
-                } else {
-                    RetirePeek::Bounded
-                }
-            }
-            x if x == lifecycle::CLOSE_SESSION => {
-                if call.rv == CkRv::OK.0 {
-                    RetirePeek::Subset(EdgeRetireScope::Session {
-                        session: call.session,
-                        end_unknown: false,
-                        post: SessionPost::Close,
-                    })
-                } else {
-                    RetirePeek::Bounded
-                }
-            }
-            x if x == lifecycle::CLOSE_ALL_SESSIONS => {
-                if call.rv == CkRv::OK.0 {
-                    RetirePeek::Subset(EdgeRetireScope::Slot {
-                        slot: call.slot_id,
-                        close_all: true,
-                        reach: self.run.reach(call.began_ns()),
-                    })
-                } else {
-                    RetirePeek::Bounded
-                }
-            }
-            x if x == lifecycle::FINALIZE => {
-                if call.rv == CkRv::OK.0 {
-                    RetirePeek::All {
-                        count_reconciliations: false,
-                    }
-                } else {
-                    RetirePeek::Bounded
-                }
-            }
-            x if x == lifecycle::LOGIN || x == lifecycle::LOGOUT => {
-                if !Self::auth_retires_slot(call) {
-                    return RetirePeek::Bounded;
-                }
-                #[cfg(test)]
-                self.bump_edge_read_for_test();
-                match self.open.get(&call.session).map(|open| open.slot) {
-                    Some(slot) => RetirePeek::Subset(EdgeRetireScope::Slot {
-                        slot,
-                        close_all: false,
-                        reach: u64::MAX,
-                    }),
-                    None => RetirePeek::Bounded,
-                }
-            }
-            x if x == lifecycle::SESSION_CANCEL => {
-                let selected = (call.flags & crate::semantics::KNOWN_CANCEL_FLAGS).count_ones();
-                if call.rv == CkRv::OK.0
-                    || (call.rv == CkRv::OPERATION_CANCEL_FAILED.0 && selected > 1)
-                {
-                    RetirePeek::Subset(EdgeRetireScope::Selected {
-                        session: call.session,
-                        flags: call.flags,
-                        ambiguous: call.rv == CkRv::OPERATION_CANCEL_FAILED.0 && selected > 1,
-                    })
-                } else {
-                    RetirePeek::Bounded
-                }
-            }
-            x if x == lifecycle::SET_OPERATION_STATE => {
-                if call.rv == CkRv::OK.0 {
-                    RetirePeek::Subset(EdgeRetireScope::SessionMachines {
-                        session: call.session,
-                        end_unknown: false,
-                    })
-                } else {
-                    RetirePeek::Bounded
-                }
-            }
-            _ => RetirePeek::Bounded,
-        }
-    }
-
-    /// Start a resumable budgeted subset retire for one staged head's
-    /// scope (see [`Self::would_retire_scope`]). The caller drives
-    /// [`Self::poll_retire_step`] with the shared [`LeafBudget`]
-    /// until it completes, then finishes the head (pop/count, no
-    /// second retire: the synchronous observe's retire arms must NOT
-    /// run for this head since the cursor already applied them; the
-    /// caller skips observe for retiring heads and only preserves via
-    /// the cursor's emitted terminals).
-    pub(crate) fn start_budgeted_retire(
-        &self,
-        scope: EdgeRetireScope,
-        origin: &EffectOrigin,
-    ) -> EdgeRetireCursor {
-        let _ = self.last_seen_ns;
-        EdgeRetireCursor {
-            scope,
-            origin: origin.clone(),
-            phase: EdgeRetirePhase::Active,
-            active_done_upto: None,
-            pending_done_upto: None,
-            detached_done_upto: None,
-            open_done_upto: None,
-            slot_unproven_pass: false,
-            changed: false,
-            session_had_open: None,
-            open_insert_pending: None,
-            selected_counted: false,
-            pending_active: None,
-            pending_pending: None,
-            pending_detached: None,
-            pending_open: None,
-        }
-    }
-
     /// Drive one budgeted subset-retire step through the shared
     /// pre-debit gate. Returns whether the retire completed. On
     /// exhaustion yields WITHOUT advancing past the refused leaf (no
@@ -196,21 +12,12 @@ impl EdgeSemantics {
     /// `sink` (the disposal tees them into its preserved key-use,
     /// queuing association releases for the same budget). Preserves
     /// terminal reasons and effect order (map order per phase).
-    pub(crate) fn poll_retire_step<S: OperationSink>(
+    pub(super) fn poll_retire_step<S: OperationSink>(
         &mut self,
         cursor: &mut EdgeRetireCursor,
         sink: &mut S,
         budget: &mut LeafBudget,
     ) -> bool {
-        if let EdgeRetireScope::Selected { flags, .. } = &cursor.scope
-            && !cursor.selected_counted
-        {
-            cursor.selected_counted = true;
-            if flags & !crate::semantics::KNOWN_CANCEL_FLAGS != 0 {
-                self.evidence.session_cancel_unknown_flags =
-                    self.evidence.session_cancel_unknown_flags.saturating_add(1);
-            }
-        }
         loop {
             match cursor.phase {
                 EdgeRetirePhase::Active => {
@@ -495,44 +302,11 @@ impl EdgeSemantics {
                             }
                             #[cfg(test)]
                             self.bump_edge_read_for_test();
-                            // One entry lookup (charged above) covers
-                            // the occupancy check and the insert; the
-                            // length pre-read is free metadata. Each arm
-                            // retains exactly like
-                            // `retain_resource_charge` (split + absorb
-                            // through disjoint field borrows, since the
-                            // entry holds the map).
-                            let full = self.open.len() >= MAX_EDGE_SESSIONS;
-                            use std::collections::btree_map::Entry;
-                            match self.open.entry(ins_session) {
-                                Entry::Occupied(mut row) => {
-                                    if let Some(prepared) = self.resource_transition.as_mut() {
-                                        let lease = prepared
-                                            .reservation
-                                            .split(resources::OPEN_BINDING_CHARGE);
-                                        self.resource_owner
-                                            .as_mut()
-                                            .expect("admitted owner")
-                                            .absorb(lease);
-                                    }
-                                    row.insert(opened);
-                                }
-                                Entry::Vacant(row) => {
-                                    if full {
-                                        self.dropped = self.dropped.saturating_add(1);
-                                    } else {
-                                        if let Some(prepared) = self.resource_transition.as_mut() {
-                                            let lease = prepared
-                                                .reservation
-                                                .split(resources::OPEN_BINDING_CHARGE);
-                                            self.resource_owner
-                                                .as_mut()
-                                                .expect("admitted owner")
-                                                .absorb(lease);
-                                        }
-                                        row.insert(opened);
-                                    }
-                                }
+                            if self.open.len() >= MAX_EDGE_SESSIONS {
+                                self.dropped = self.dropped.saturating_add(1);
+                            } else {
+                                self.retain_resource_charge(resources::OPEN_BINDING_CHARGE);
+                                self.open.insert(ins_session, opened);
                             }
                             cursor.open_insert_pending = None;
                         }
@@ -793,8 +567,7 @@ impl EdgeSemantics {
 
     /// Preliminary detached action from a retained value read (no
     /// map access): `Done` resolves immediately; `NeedOpen` needs the
-    /// owner's open row (Slot scope with an owned id only). Mirrors
-    /// the synchronous float/drop/keep exactly.
+    /// owner's open row (Slot scope with an owned id only).
     pub(super) fn detached_preliminary_action(
         scope: &EdgeRetireScope,
         owner: Option<u64>,
@@ -835,7 +608,7 @@ impl EdgeSemantics {
 
     /// Detached action from a retained open read, for scopes that are found
     /// by the open sessions: float owned (or close-all orphaned) ids, drop
-    /// those of an ended run, keep the rest. Mirrors the synchronous arms.
+    /// those of an ended run, keep the rest.
     pub(super) fn detached_slot_action(
         scope: &EdgeRetireScope,
         open: Option<OpenSession>,

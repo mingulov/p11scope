@@ -24,6 +24,13 @@ impl EdgeSemantics {
     /// machine. Loss carries no source call, so terminals name the
     /// loss origin explicitly.
     pub(crate) fn invalidate_with_effects<S: OperationSink>(&mut self, sink: &mut S) {
+        let cursor = self.start_loss::<S>();
+        self.run_to_end(cursor, sink);
+    }
+
+    /// Start the same for a caller that goes in steps
+    /// ([`Self::poll_work`]).
+    pub(crate) fn start_loss<S: OperationSink>(&mut self) -> WorkCursor {
         let origin = if S::WANTS_EFFECTS {
             EffectOrigin {
                 function: "loss".into(),
@@ -33,52 +40,8 @@ impl EdgeSemantics {
         } else {
             EffectOrigin::placeholder()
         };
-        self.end_session_machines_all(EndState::Unknown, &origin, sink);
-        self.clear_async_payloads();
-        let open_charge = self.open.len() * resources::OPEN_BINDING_CHARGE;
-        self.open.clear();
-        self.release_resource_charge(open_charge);
         self.run.lose_track();
-    }
-
-    /// Start a resumable budgeted invalidation (disposal finalization
-    /// and staged All-scope retiring calls): drains active machines
-    /// two leaves per machine (visit + terminal), then
-    /// pending/detached drops and open unbinds, with the same terminal
-    /// reasons, effect order (active-map order), counters and resource
-    /// releases as the synchronous arms. `end_unknown` names the
-    /// terminal (true=Unknown for loss/invalidate, false=Cancelled for
-    /// finalize/retire); `origin` names the terminals (`None` for the
-    /// loss origin of finalization, `Some` for a retiring head's call
-    /// origin like sync `retire_all`); `count_reconciliations` mirrors
-    /// sync (true only for CRYPTOKI_NOT_INITIALIZED reconcile). The
-    /// caller drives [`Self::poll_invalidation_step`] with the shared
-    /// [`LeafBudget`] until it completes.
-    pub(crate) fn start_budgeted_invalidation(
-        &self,
-        end_unknown: bool,
-        origin: Option<&EffectOrigin>,
-        count_reconciliations: bool,
-    ) -> EdgeInvalidationCursor {
-        let end = if end_unknown {
-            EndState::Unknown
-        } else {
-            EndState::Cancelled
-        };
-        EdgeInvalidationCursor {
-            phase: EdgeInvalidationPhase::Active,
-            origin: match origin {
-                Some(origin) => origin.clone(),
-                None => EffectOrigin {
-                    function: "loss".into(),
-                    session: SESSION_NONE,
-                    ts_ns: self.last_seen_ns,
-                },
-            },
-            end,
-            count_reconciliations,
-            changed: false,
-        }
+        WorkCursor::EndAll(EdgeInvalidationCursor::new(EndOfAll::Lost, origin))
     }
 
     /// Drive one budgeted invalidation step through the shared
@@ -90,12 +53,16 @@ impl EdgeSemantics {
     /// feed `sink` (the disposal tees them into its preserved
     /// key-use, queuing association releases for the same budget).
     /// Preserves terminal reasons and effect order.
-    pub(crate) fn poll_invalidation_step<S: OperationSink>(
+    pub(super) fn poll_invalidation_step<S: OperationSink>(
         &mut self,
         cursor: &mut EdgeInvalidationCursor,
         sink: &mut S,
         budget: &mut LeafBudget,
     ) -> bool {
+        let end = match cursor.why {
+            EndOfAll::Lost => EndState::Unknown,
+            EndOfAll::Finalized | EndOfAll::NotInitialized => EndState::Cancelled,
+        };
         loop {
             match cursor.phase {
                 EdgeInvalidationPhase::Active => {
@@ -117,7 +84,7 @@ impl EdgeSemantics {
                     }
                     cursor.changed = true;
                     let category = Self::category_name(bit);
-                    self.report_ended(machine, category, cursor.end, &cursor.origin, None, sink);
+                    self.report_ended(machine, category, end, &cursor.origin, None, sink);
                     if budget.remaining() == 0 {
                         return false;
                     }
@@ -156,7 +123,7 @@ impl EdgeSemantics {
                 }
                 EdgeInvalidationPhase::Open => {
                     if self.open.is_empty() {
-                        if cursor.count_reconciliations && cursor.changed {
+                        if cursor.why == EndOfAll::NotInitialized && cursor.changed {
                             self.evidence.state_reconciliations =
                                 self.evidence.state_reconciliations.saturating_add(1);
                         }

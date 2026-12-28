@@ -39,10 +39,7 @@ impl EdgeSemantics {
         if crate::library_run::Refusal::of(call.rv).is_none() {
             return false;
         }
-        if self.gate(call).is_some() {
-            self.calls = self.calls.saturating_add(1);
-            self.last_seen_ns = self.last_seen_ns.max(call.ts_ns);
-        }
+        self.count(call);
         true
     }
 
@@ -88,25 +85,10 @@ impl EdgeSemantics {
         sink: &mut S,
     ) -> u64 {
         let dropped_before = self.dropped;
-        let Some(descriptor) = self.gate(call) else {
+        let Some(descriptor) = self.count(call) else {
             return 0;
         };
-        self.calls = self.calls.saturating_add(1);
-        self.last_seen_ns = self.last_seen_ns.max(call.ts_ns);
-        if self.belongs_to_earlier_run(call, &descriptor) {
-            self.observe_earlier_run(call, &descriptor, origin, keys, completion, internal, sink);
-        } else if matches!(
-            descriptor.lifecycle,
-            lifecycle::ASYNC_COMPLETE | lifecycle::ASYNC_GET_ID | lifecycle::ASYNC_JOIN
-        ) {
-            // Async paths derive effect origins from the stored
-            // ORIGINAL calls, never from the completing call.
-            self.observe_async(call, sink);
-        } else if call.rv == CkRv::PENDING.0 {
-            self.queue_pending(call, sink);
-        } else {
-            self.apply_completed(call, &descriptor, origin, keys, completion, internal, sink);
-        }
+        self.observe_counted(call, &descriptor, origin, keys, completion, internal, sink);
         self.dropped.saturating_sub(dropped_before)
     }
 
@@ -143,51 +125,37 @@ impl EdgeSemantics {
         self.test_edge_reads.set(0);
     }
 
-    /// The downgrade gates (B3): only fully-authorized calls with
-    /// effective semantic content reach the machines. Everything else
-    /// is counted by cause (the unknown-reason memory) and ignored —
-    /// a downgraded call establishes no claim.
-    pub(super) fn gate(&mut self, call: &SemanticCall) -> Option<SlotSemantics> {
-        // Instance unattributability dominates the call-level causes:
-        // on a double-loaded edge no call can name its instance,
-        // whatever its own authority.
-        if !call.attributable {
-            self.unattributable_calls = self.unattributable_calls.saturating_add(1);
-            return None;
+    /// Count the call. The downgrade gates (B3): only fully-authorized calls
+    /// with effective semantic content count as such and have a descriptor;
+    /// every other is counted by its cause (the unknown-reason memory) and
+    /// establishes no claim.
+    pub(super) fn count(&mut self, call: &SemanticCall) -> Option<SlotSemantics> {
+        match Self::usable(call) {
+            Ok(descriptor) => {
+                self.seen_claim_capable = true;
+                self.calls = self.calls.saturating_add(1);
+                self.last_seen_ns = self.last_seen_ns.max(call.ts_ns);
+                Some(descriptor)
+            }
+            Err(cause) => {
+                let counter = match cause {
+                    Unusable::Unattributable => &mut self.unattributable_calls,
+                    Unusable::Unauthorized => &mut self.unauthorized_calls,
+                    Unusable::Ambiguous => &mut self.ambiguous_calls,
+                    Unusable::CountOnly => &mut self.count_only_calls,
+                };
+                *counter = counter.saturating_add(1);
+                None
+            }
         }
-        if !call.authorized {
-            self.unauthorized_calls = self.unauthorized_calls.saturating_add(1);
-            return None;
-        }
-        if !call.unambiguous {
-            self.ambiguous_calls = self.ambiguous_calls.saturating_add(1);
-            return None;
-        }
-        if call.count_only {
-            self.count_only_calls = self.count_only_calls.saturating_add(1);
-            return None;
-        }
-        let descriptor =
-            crate::kinds::descriptor(&call.function).unwrap_or(SlotSemantics::COUNT_ONLY);
-        if descriptor == SlotSemantics::COUNT_ONLY {
-            // Unknown function names land here too: `kinds` treats
-            // them as OTHER, and so does this reducer.
-            self.count_only_calls = self.count_only_calls.saturating_add(1);
-            return None;
-        }
-        self.seen_claim_capable = true;
-        Some(descriptor)
     }
 
-    /// The completed-call pipeline, in the capture-wide reducer's
-    /// order: mechanism record → reconciliation → lifecycle →
-    /// init/operations/direct. (`calls`/`last_seen` are already
-    /// counted by the caller — [`Self::observe`] or the async
-    /// completion path — so completions never double-count.)
-    /// `origin` is the source-call identity effects from this call
-    /// carry (the consumed call, or the original for async replay).
-    /// `keys` are this call's positional key receipts for the
-    /// machines and direct operations it starts (Joint only).
+    /// A call that ends no session: mechanism record, then what it starts,
+    /// continues or completes. (It is counted already, so completions never
+    /// count twice.) `origin` is the source-call identity effects from this
+    /// call carry (the consumed call, or the original for async replay).
+    /// `keys` are this call's positional key receipts for the machines and
+    /// direct operations it starts (Joint only).
     #[allow(clippy::too_many_arguments)] // Completed-call context: call/descriptor/origin/keys/completion/internal plus sink.
     pub(super) fn apply_completed<S: OperationSink>(
         &mut self,
@@ -202,10 +170,13 @@ impl EdgeSemantics {
         if descriptor.transition == transition::INITIALIZE || descriptor.direct != direct::NONE {
             self.record_init_mechanism(call, descriptor);
         }
-        if self.reconcile_conclusive(call, descriptor, origin, sink) {
-            return;
+        match descriptor.lifecycle {
+            lifecycle::CRYPTOKI_INITIALIZE if call.rv == CkRv::OK.0 => {
+                self.run.started(call.began_ns(), call.ts_ns);
+            }
+            lifecycle::SESSION_CANCEL => self.count_unknown_cancel_flags(call.flags),
+            _ => {}
         }
-        self.apply_lifecycle(call, descriptor, origin, sink);
         if descriptor.transition == transition::INITIALIZE {
             self.apply_init(call, descriptor, origin, keys, internal, sink);
         } else if descriptor.direct == direct::NONE && descriptor.operations != 0 {
@@ -303,54 +274,30 @@ impl EdgeSemantics {
         }
     }
 
-    /// Conclusive module evidence that contradicts tracked state,
-    /// mirroring `reconcile_conclusive` (including its early return:
-    /// a reconciling call drives no lifecycle/init/operation effects
-    /// of its own). Scope ends (dead session, dead Cryptoki) cancel
-    /// like an observed close/finalize; a contradicted single
-    /// operation ends unknown — its true end is unprovable.
-    pub(super) fn reconcile_conclusive<S: OperationSink>(
+    /// The library knows no such operation: the tracked one ended without a
+    /// call that shows how.
+    pub(super) fn end_unknown_to_library<S: OperationSink>(
         &mut self,
         call: &SemanticCall,
         descriptor: &SlotSemantics,
         origin: &EffectOrigin,
         sink: &mut S,
-    ) -> bool {
-        if call.rv == CkRv::OPERATION_NOT_INITIALIZED.0 {
-            let mut changed = false;
-            for (bit, name) in crate::semantics::operation_bits(descriptor.operations) {
-                changed |= self.end_machine(
-                    call.session,
-                    bit,
-                    name,
-                    EndState::Unknown,
-                    origin,
-                    &CompletionEvidence::NONE,
-                    sink,
-                );
-            }
-            if changed {
-                self.evidence.state_reconciliations =
-                    self.evidence.state_reconciliations.saturating_add(1);
-            }
-            return true;
+    ) {
+        let mut changed = false;
+        for (bit, name) in crate::semantics::operation_bits(descriptor.operations) {
+            changed |= self.end_machine(
+                call.session,
+                bit,
+                name,
+                EndState::Unknown,
+                origin,
+                &CompletionEvidence::NONE,
+                sink,
+            );
         }
-        if call.rv == CkRv::SESSION_CLOSED.0 || call.rv == CkRv::SESSION_HANDLE_INVALID.0 {
-            let changed = self.retire_session(call.session, EndState::Cancelled, origin, sink);
-            if changed {
-                self.evidence.state_reconciliations =
-                    self.evidence.state_reconciliations.saturating_add(1);
-            }
-            return true;
+        if changed {
+            self.evidence.state_reconciliations =
+                self.evidence.state_reconciliations.saturating_add(1);
         }
-        if call.rv == CkRv::CRYPTOKI_NOT_INITIALIZED.0 {
-            let changed = self.retire_all(EndState::Cancelled, origin, sink);
-            if changed {
-                self.evidence.state_reconciliations =
-                    self.evidence.state_reconciliations.saturating_add(1);
-            }
-            return true;
-        }
-        false
     }
 }

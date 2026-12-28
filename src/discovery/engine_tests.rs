@@ -4,6 +4,10 @@ use super::session_fixture::ScriptedSession;
 use super::*;
 use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
 use std::os::unix::ffi::OsStrExt as _;
+#[path = "engine_tests/scenes.rs"]
+mod scenes;
+use crate::cli::ScopeArg;
+use scenes::*;
 include!("engine_tests/part_001.rs");
 #[path = "async_global_tests.rs"]
 mod async_global;

@@ -383,33 +383,11 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
         armed: bool,
     ) -> (LiveExits, Vec<crate::discovery::scan::Skipped>) {
         let cgroup = OwnedCgroup::create(tag, what);
-        let args = crate::cli::CaptureArgs {
+        let args = CaptureArgs {
             track_short_lived: armed,
-            verbose: false,
-            quiet: false,
-            kind: crate::cli::Kind::Profile,
             modules: vec![fixtures.provider.clone()],
-            exclude_modules: vec![],
             manifests: vec![fixtures.manifest.clone()],
-            prearm_modules: vec![],
-            module_only: vec![],
-            hooks: crate::discovery::hooks::HookRegistry::builtin(),
-            scope: crate::cli::ScopeArg::Cgroup(cgroup.path.clone()),
-            metrics: false,
-            counter_mode: None,
-            select_endpoint: None,
-            duration: None,
-            out: None,
-            output_owner: None,
-            out_is_stdout: false,
-            max_events: None,
-            max_scan_pids: None,
-            ring_bytes: None,
-            drain_interval: None,
-            unsafe_requested: false,
-            allow_confined_uretprobe: false,
-            attach_backend: crate::attach::BackendSelection::default(),
-            count_internal_calls: false,
+            ..capture_args(ScopeArg::Cgroup(cgroup.path.clone()))
         };
         let scope = crate::scope::capture_cgroup(&cgroup.path)
             .unwrap_or_else(|error| panic!("{what}: cgroup scope failed: {error:#}"));

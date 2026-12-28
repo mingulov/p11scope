@@ -5,66 +5,10 @@
 /// the reconcile quantum bounds maps reads, not deep scans.
 #[test]
 fn reconcile_quantum_zero_defers_the_whole_slice() {
-    struct ChildrenGuard(Vec<std::process::Child>);
-    impl Drop for ChildrenGuard {
-        fn drop(&mut self) {
-            for child in &mut self.0 {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-
-    let mut children = ChildrenGuard(
-        (0..3)
-            .map(|_| {
-                std::process::Command::new("sleep")
-                    .arg("600")
-                    .die_with_parent()
-                    .spawn()
-                    .unwrap()
-            })
-            .collect(),
-    );
-    let pids: Vec<_> = children.0.iter().map(|child| child.id()).collect();
-    let dir = tempfile::tempdir().expect("a scope directory");
-    let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
-    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: Some(1),
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
-    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-
-    for child in &children.0 {
-        wait_sleep_child_parked(child.id());
-    }
-
-    let mut engine = Engine::discover(&args, &scope, None).expect("a capped cgroup still captures");
+    let children = parked_sleeps(3);
+    let pids: Vec<_> = children.iter().map(ParkedSleep::pid).collect();
+    let dir = members_dir(&pids);
+    let mut engine = discover_cgroup(dir.path(), Some(1));
     engine.scheduler.set_quantum_ns_for_test(0);
     // Pin the wall tick quantum: the counts below measure reconcile/polling
     // arithmetic, not scheduler wall time under parallel load.
@@ -125,10 +69,6 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
         "the deferred slice is explicit: {:?}",
         engine.publish.counters.object_skips
     );
-    for child in &mut children.0 {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
 }
 
 /// A zombie (exited but unreaped) newcomer refresh is silent like a reaped
@@ -137,70 +77,16 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
 /// zombies on the refresh path too.
 #[test]
 fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
-    struct ChildrenGuard(Vec<std::process::Child>);
-    impl Drop for ChildrenGuard {
-        fn drop(&mut self) {
-            for child in &mut self.0 {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-
-    let mut children = ChildrenGuard(
-        (0..3)
-            .map(|_| {
-                std::process::Command::new("sleep")
-                    .arg("600")
-                    .die_with_parent()
-                    .spawn()
-                    .unwrap()
-            })
-            .collect(),
-    );
-    let pids: Vec<_> = children.0.iter().map(|child| child.id()).collect();
-    for pid in &pids {
-        wait_sleep_child_parked(*pid);
-    }
-    let dir = tempfile::tempdir().expect("a scope directory");
-    let listing: String = pids[..2].iter().map(|pid| format!("{pid}\n")).collect();
-    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
-    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-    let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
+    let mut children = parked_sleeps(3);
+    let pids: Vec<_> = children.iter().map(ParkedSleep::pid).collect();
+    let dir = members_dir(&pids[..2]);
+    let mut engine = discover_cgroup(dir.path(), None);
     // Pin the wall tick quantum: the pins below measure newcomer tick
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert_eq!(engine.view_table.views.len(), 2, "two members are retained");
     // The third member arrives already dead but unreaped: a zombie newcomer.
-    children.0[2].kill().unwrap();
+    children[2].inner_mut().kill().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !process::main_thread_finished(pids[2]) {
         assert!(
@@ -232,67 +118,11 @@ fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
 /// publishes the standard capacity skip instead of dropping the work.
 #[test]
 fn refresh_requests_survive_allocation_exhaustion() {
-    struct ChildrenGuard(Vec<std::process::Child>);
-    impl Drop for ChildrenGuard {
-        fn drop(&mut self) {
-            for child in &mut self.0 {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-
-    let mut children = ChildrenGuard(
-        (0..5)
-            .map(|_| {
-                std::process::Command::new("sleep")
-                    .arg("600")
-                    .die_with_parent()
-                    .spawn()
-                    .unwrap()
-            })
-            .collect(),
-    );
-    let mut pids: Vec<_> = children.0.iter().map(|child| child.id()).collect();
+    let children = parked_sleeps(5);
+    let mut pids: Vec<_> = children.iter().map(ParkedSleep::pid).collect();
     pids.sort_unstable();
-    let dir = tempfile::tempdir().expect("a scope directory");
-    let listing: String = pids[..3].iter().map(|pid| format!("{pid}\n")).collect();
-    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
-    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-
-    for child in &children.0 {
-        wait_sleep_child_parked(child.id());
-    }
-
-    let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
+    let dir = members_dir(&pids[..3]);
+    let mut engine = discover_cgroup(dir.path(), None);
     // Pin the wall tick quantum: the counts below measure allocation/cap
     // arithmetic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
@@ -320,10 +150,6 @@ fn refresh_requests_survive_allocation_exhaustion() {
         "exhaustion publishes the standard skip: {:?}",
         engine.publish.counters.object_skips
     );
-    for child in &mut children.0 {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
 }
 
 /// Task 3 (cgroup-256 A2): with an exhausted view-ID space, allocation
@@ -342,36 +168,10 @@ fn id_exhaustion_publishes_skip_instead_of_failing() {
         .map(|_| ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600")))
         .collect();
     let mut pids: Vec<_> = children.iter().map(|child| child.pid()).collect();
-    let dir = tempfile::tempdir().expect("a scope directory");
-    let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
-    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
+    let dir = members_dir(&pids);
     let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
         max_scan_pids: Some(2),
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
+        ..capture_args(ScopeArg::Cgroup(dir.path().to_path_buf()))
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 

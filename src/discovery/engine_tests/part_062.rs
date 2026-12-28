@@ -47,33 +47,9 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         blockers
             .push(std::fs::File::open("/dev/null").expect("a blocker must open below the target"));
     }
-    let args = crate::cli::CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
+    let args = CaptureArgs {
         modules: vec![provider.path.clone()],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: crate::discovery::hooks::HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Pid(live_pid),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        max_scan_pids: None,
-        ring_bytes: None,
-        drain_interval: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: crate::attach::BackendSelection::default(),
-        count_internal_calls: false,
+        ..capture_args(ScopeArg::Pid(live_pid))
     };
     let scope = Scope::Pid(live_pid);
     let mut engine =
@@ -227,33 +203,9 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
         blockers
             .push(std::fs::File::open("/dev/null").expect("a blocker must open below the target"));
     }
-    let args = crate::cli::CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
+    let args = CaptureArgs {
         modules: vec![provider.path.clone()],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: crate::discovery::hooks::HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Pid(live_pid),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        max_scan_pids: None,
-        ring_bytes: None,
-        drain_interval: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: crate::attach::BackendSelection::default(),
-        count_internal_calls: false,
+        ..capture_args(ScopeArg::Pid(live_pid))
     };
     let scope = Scope::Pid(live_pid);
     let mut engine =

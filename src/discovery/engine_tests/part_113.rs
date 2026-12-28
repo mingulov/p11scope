@@ -709,34 +709,7 @@ fn named_pid_race_reports_partial_instead_of_aborting() {
     // empty-discovery/slots causes at the evidence seam.
     // RED: currently Err, dropping the report.
     let pid = u32::MAX;
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Pid(pid),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
+    let args = capture_args(ScopeArg::Pid(pid));
     let scope = Scope::Pid(pid);
     let engine = Engine::discover(&args, &scope, None).expect("exited pid gaps, not aborts");
     assert!(engine.publish.plan.modules.is_empty());
@@ -779,34 +752,7 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
     let pid = child.pid();
     let view = ProcessView::open(ProcessViewId::for_test(42), pid).unwrap();
     child.close();
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Pid(pid),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
+    let args = capture_args(ScopeArg::Pid(pid));
     let scope = Scope::Pid(pid);
     let engine =
         Engine::discover(&args, &scope, Some(view)).expect("exited pid gaps at scan, not aborts");
@@ -841,34 +787,7 @@ fn named_pid_with_live_view_still_discovers() {
     wait_sleep_child_settled(child.pid());
     let pid = child.pid();
     let view = ProcessView::open(ProcessViewId::for_test(41), pid).unwrap();
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Pid(pid),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
+    let args = capture_args(ScopeArg::Pid(pid));
     let scope = Scope::Pid(pid);
     let engine = Engine::discover(&args, &scope, Some(view)).expect("live pid discovers");
     assert!(engine.publish.counters.object_skips.is_empty());

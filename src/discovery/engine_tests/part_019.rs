@@ -592,9 +592,7 @@ fn terminal_settle_does_not_resurrect_a_retired_scan_gap() {
 /// sees. `scope_pids` only reads the file, so a plain directory holding one
 /// is the whole scope.
 fn engine_over_cgroup_naming(pids: &[u32]) -> (Engine, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("a scope directory");
-    let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
-    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
+    let dir = members_dir(pids);
     let mut engine = Engine::empty();
     engine.inputs.scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     // A busy machine can use the wall-time slice of a tick up before its first

@@ -781,40 +781,8 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
             pid
         })
         .collect();
-    let dir = tempfile::tempdir().expect("a scope directory");
-    let listing: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
-    std::fs::write(dir.path().join("cgroup.procs"), listing).expect("a cgroup.procs");
-    let args = CaptureArgs {
-        track_short_lived: false,
-        verbose: false,
-        quiet: false,
-        kind: crate::cli::Kind::Profile,
-        modules: vec![],
-        exclude_modules: vec![],
-        manifests: vec![],
-        prearm_modules: vec![],
-        module_only: vec![],
-        hooks: HookRegistry::builtin(),
-        scope: crate::cli::ScopeArg::Cgroup(dir.path().to_path_buf()),
-        metrics: false,
-        counter_mode: None,
-        select_endpoint: None,
-        duration: None,
-        out: None,
-        output_owner: None,
-        out_is_stdout: false,
-        max_events: None,
-        ring_bytes: None,
-        drain_interval: None,
-        max_scan_pids: None,
-        unsafe_requested: false,
-        allow_confined_uretprobe: false,
-        attach_backend: BackendSelection::default(),
-        count_internal_calls: false,
-    };
-    let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
-
-    let mut engine = Engine::discover(&args, &scope, None).expect("an empty cgroup still captures");
+    let dir = members_dir(&pids);
+    let mut engine = discover_cgroup(dir.path(), None);
 
     assert!(
         engine.view_table.views.is_empty(),

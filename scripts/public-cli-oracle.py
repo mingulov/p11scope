@@ -154,6 +154,11 @@ LEARNED_TABLE_LATE_SKIP = {"name": "learned provider file",
                            "reason": "the function table of a learned provider file was read "
                                      "late or not at all; calls through it to functions that "
                                      "are not exported may be missing before that"}
+# A provider file of the machine that p11scope could not examine, as one that
+# is written or removed at that moment (hosted runner, 2026-12-28).
+LEARNED_REFUSED_SKIP = {"name": "learned provider file",
+                        "reason": "a provider file refused examination, so its exports could "
+                                  "not be established; it was not learned"}
 # Learned unavailable fixed row (F1): file learning was unavailable
 # for the capture (the Rocky 5.14 vendor kernel lacks
 # FAN_REPORT_PIDFD), so short-lived first loads of new provider
@@ -1572,6 +1577,20 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and evidence.get("learned_cap_skipped", 0) == 0
         and type(evidence.get("learned_proof_gaps", 0)) is int
         and evidence.get("learned_proof_gaps", 0) == 0)
+    # One other file of the machine could not be examined. The provider under
+    # test was mapped and hooked before the capture, and its owned counts are
+    # still compared exactly below; more than one such file, a staged file or
+    # any learning loss fails.
+    ok_learned_refused = (
+        (cell == "system" or cell in MT_SYSTEM_CELLS)
+        and observation.get("status") == "lossy"
+        and observation.get("causes") in (["skipped"], ["skipped", "pid_descendant_gaps"])
+        and skip_entries == [LEARNED_REFUSED_SKIP]
+        and evidence.get("modules_skipped") == []
+        and type(evidence.get("learned_proof_gaps")) is int
+        and evidence["learned_proof_gaps"] == 1
+        and all(type(evidence.get(key, 0)) is int and evidence.get(key, 0) == 0
+                for key in ("learned_staged_files", "learned_event_loss", "learned_cap_skipped")))
     # No R1 arm (v0.7.2 retire-window lane, audits F1/H1): a
     # proof-backed exit that leaves zero mappers files no coverage
     # retirement, so mt-system reads exact again. A capture that still
@@ -1646,7 +1665,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             # (relaxed mode never parses the census), and ok_skip_family
             # above already subsumes its shape.
             require(ok_exact or ok_noise or ok_skip_family or ok_ambient or ok_quiet
-                    or ok_loader_quiet or ok_learned_first_use,
+                    or ok_loader_quiet or ok_learned_first_use or ok_learned_refused,
                     "lossy or unknown observation gap class")
         elif gap66:
             ok_gap = (observation.get("status") == "lossy" and
@@ -1665,7 +1684,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                 require(ok_cgroup_fork, gap_detail)
             else:
                 require(ok_exact or ok_ambient or ok_quiet or ok_lone_gap
-                        or ok_loader_quiet or ok_learned_first_use or ok_multi_skip
+                        or ok_loader_quiet or ok_learned_first_use or ok_learned_refused
+                        or ok_multi_skip
                         or ok_partial_exact or ok_ki47_burst or ok_ki33_fork,
                         gap_detail)
         else:
@@ -1697,7 +1717,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     terminal(evidence, profile=mode == "profile")
     # Past the gap gate above, an accepted ambient shape is exactly
     # ok_ambient, ok_quiet, ok_lone_gap, ok_loader_quiet,
-    # ok_learned_first_use or ok_multi_skip, an accepted
+    # ok_learned_first_use, ok_learned_refused or ok_multi_skip, an accepted
     # partial-exact shape is exactly ok_partial_exact (never
     # ambient), and an accepted cgroup-fork shape is exactly
     # ok_cgroup_fork on metrics-cgroup: any other cause set failed
@@ -1705,7 +1725,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # qualification. Both lanes carry the gap keys (v0.7.2 metrics
     # disclosure); profile-cgroup/run cells must read 0.
     ambient = (not relaxed and (ok_ambient or ok_quiet or ok_lone_gap or ok_loader_quiet
-                               or ok_learned_first_use or ok_multi_skip))
+                               or ok_learned_first_use or ok_learned_refused or ok_multi_skip))
     partial_exact = (not relaxed and ok_partial_exact)
     cgroup_fork_partial = (cell == "metrics-cgroup" and ok_cgroup_fork)
     ki47_burst = (not relaxed and ok_ki47_burst)
@@ -1820,6 +1840,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                        if skip == LEARNED_FIRST_USE_SKIP)
             staged = evidence.get("learned_staged_files", 0)
             noise += f"; learned_first_use={rows}; learned_staged_files={staged}"
+        if ok_learned_refused:
+            noise += "; learned_refused=1"
         if gaps > 0 or skips > 0:
             return "owned-provider-counts-with-runner-noise", (
                 "owned physical-provider counts match independent successful ledger; "
@@ -1864,6 +1886,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             staged = evidence.get("learned_staged_files", 0)
             first_use = (f"learned_first_use={rows}; "
                          f"learned_staged_files={staged}; ")
+        if ok_learned_refused:
+            first_use = "learned_refused=1; "
         multi = ""
         if ok_multi_skip:
             multi = (f"multi_skip_bound extra={multi_skip_extra} "

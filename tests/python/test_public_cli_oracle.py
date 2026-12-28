@@ -2633,6 +2633,38 @@ class RunnerNoiseTests(unittest.TestCase):
                 self.assertIn("learned_first_use=1", result["detail"])
                 self.assertIn("learned_staged_files=1", result["detail"])
 
+    def refused_file(self, gaps, *names, **changes):
+        def mutate(d, l, r):
+            self.learned_rows(names or ("LEARNED_PROOF_REFUSED_REASON",), staged=0)(d, l, r)
+            d["evidence"]["pid_descendant_gaps"] = gaps
+            if not gaps:
+                d["evidence"]["gap_classes"]["observation"]["causes"] = ["skipped"]
+            d["evidence"]["learned_proof_gaps"] = 1
+            d["evidence"].update(changes)
+        return mutate
+
+    def test_one_other_file_that_could_not_be_examined_passes(self):
+        # Hosted runner, 2026-12-28 (run 52291853258): all 64,065 calls of the
+        # provider under test were counted, another file refused examination.
+        for run in (self.run_case_mt_system, lambda m, **k: self.run_case(m, cell="system", **k)):
+            for gaps in (0, 1):
+                for allowed in (False, True):
+                    with self.subTest(gaps=gaps, allowed=allowed):
+                        result = run(self.refused_file(gaps), allow_pid_descendant_gaps=allowed)
+                        self.assertIn("learned_refused=1", result["detail"])
+
+    def test_two_refused_files_or_a_learning_loss_beside_one_fail(self):
+        refused, first = "LEARNED_PROOF_REFUSED_REASON", "LEARNED_FIRST_RUN_REASON"
+        for case in (self.refused_file(1, refused, refused, learned_proof_gaps=2),
+                     self.refused_file(1, refused, first),
+                     self.refused_file(1, learned_proof_gaps=2),
+                     self.refused_file(1, learned_staged_files=1),
+                     self.refused_file(1, learned_event_loss=1),
+                     self.refused_file(1, learned_cap_skipped=1)):
+            result = self.run_case_mt_system(case, want=1)
+            self.assertEqual((result["pass"], result["detail"]),
+                             (False, "lossy or unknown observation gap class"), result)
+
     def test_learned_table_read_late_alone_doubled_or_with_two_files_fails(self):
         first, late = "LEARNED_FIRST_RUN_REASON", "LEARNED_TABLE_LATE_REASON"
         for names, staged in (([late], 1), ([first, late, late], 1), ([first, late], 2)):

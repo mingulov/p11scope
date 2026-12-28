@@ -56,17 +56,21 @@ fn a_waiting_copy_leaves_a_busy_queue_to_events() {
     let (programs, mut engine) = engine_with(1);
     let pid = programs[0].pid();
     let mut number = 1_000_000_000;
-    while engine.refresh_queue.len() < MAX_PENDING_REFRESH {
-        number += 1;
-        assert!(engine.request_refresh(number, Some(1)));
-    }
-    engine.refresh_queue.set_relief_allowance_for_test(0);
-    assert!(!engine.request_look(pid, Some(1)));
-    assert!(engine.retire.intents().is_empty());
+    let mut events = |engine: &mut Engine, places| {
+        while engine.refresh_queue.len() < places {
+            number += 1;
+            assert!(engine.request_refresh(number, Some(1)));
+        }
+    };
+    events(&mut engine, MAX_PENDING_REFRESH / 2);
     let view = ProcessViewId::for_test(0);
     engine.waiting_copies.note(COPY, [view].into_iter(), 0);
     engine.read_waiting_copies(Some(0));
     assert!(!engine.refresh_queue.contains_key(&pid));
+    events(&mut engine, MAX_PENDING_REFRESH);
+    engine.refresh_queue.set_relief_allowance_for_test(0);
+    assert!(!engine.request_look(pid, Some(1)));
+    assert!(engine.retire.intents().is_empty());
     // It is still wanted.
     engine.refresh_queue.clear_for_test();
     engine.read_waiting_copies(Some(SECOND));

@@ -408,6 +408,50 @@ fn native_semantic_resource_late_call_of_earlier_run_asks_nothing() {
     assert_eq!(resources.snapshot().refused, 0);
 }
 
+/// The memory estimate of each of the next two scenes must cover what the call
+/// then adds: an estimate that is too low panics ("preflight covers growth").
+#[test]
+fn native_semantic_resource_late_call_records_new_mechanism() {
+    let resources = SemanticResourcePool::default();
+    let mut edge = EdgeSemantics::with_resources(&resources).unwrap();
+    let at = |name: &str, mechanism: u64, ts_ns: u64, duration_ns: u64| SemanticCall {
+        ts_ns,
+        duration_ns,
+        mechanism,
+        ..facts(name, 1)
+    };
+    for (name, ts_ns) in [
+        ("C_Initialize", 100),
+        ("C_Finalize", 200),
+        ("C_Initialize", 300),
+    ] {
+        edge.observe_with_resources(&at(name, 0, ts_ns, 10))
+            .unwrap();
+    }
+    // Both began before the restart and return only now.
+    edge.observe_with_resources(&at("C_GenerateKey", 0x1040, 500, 350))
+        .unwrap();
+    edge.observe_with_resources(&at("C_SignInit", 0x1087, 510, 360))
+        .unwrap();
+    for mechanism in [0x1040, 0x1087] {
+        assert_eq!(edge.mechanisms()[&mechanism].calls, 1);
+    }
+}
+
+#[test]
+fn native_semantic_resource_reused_session_number_at_full_limit() {
+    let resources = SemanticResourcePool::default();
+    let mut edge = EdgeSemantics::with_resources(&resources).unwrap();
+    for session in 1..=MAX_EDGE_SESSIONS as u64 {
+        edge.observe_with_resources(&facts("C_OpenSession", session))
+            .unwrap();
+    }
+    // The number is in use: the old session leaves and makes the room.
+    edge.observe_with_resources(&facts("C_OpenSession", 1))
+        .unwrap();
+    assert_eq!(edge.resource_usage().open_bindings, MAX_EDGE_SESSIONS);
+}
+
 #[test]
 fn native_semantic_resource_release_preserves_history() {
     let first = sign_history_charge();

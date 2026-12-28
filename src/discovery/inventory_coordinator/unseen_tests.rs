@@ -80,7 +80,6 @@ impl Scene {
                 .publishing(taken.iter().copied().collect());
         }
         self.0.note_applied_scan_tasks(&catalog);
-        self.0.read_programs.pass_completed();
     }
 
     fn read(&mut self, time: (u64, u64), pids: &[u32]) {

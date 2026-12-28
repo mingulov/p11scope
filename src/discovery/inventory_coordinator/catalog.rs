@@ -348,7 +348,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // resident. The handoff never waits (D3): a busy worker keeps
         // it in custody for the next pass.
         self.scan_pass.reclaim().hand_off(catalog);
-        self.read_programs.pass_completed();
         PassReport {
             pass,
             scanned,

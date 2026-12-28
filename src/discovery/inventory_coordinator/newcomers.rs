@@ -54,10 +54,6 @@ impl ReadPrograms {
         )
     }
 
-    pub(crate) fn pass_completed(&mut self) {
-        self.completed_pass = true;
-    }
-
     /// Whether the process `pid` that started at `start_time` was read. A
     /// start time that is not known speaks for no other process.
     fn knows(&self, pid: u32, start_time: Option<u64>) -> bool {
@@ -422,6 +418,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .collect();
         live.extend(missing);
         self.read_programs.listed(&live);
+        self.read_programs.completed_pass = true;
         self.engine.unseen.listed(&live, start, end);
         self.engine.unseen.forget_old_ends(&BTreeSet::new());
         for pid in unread {

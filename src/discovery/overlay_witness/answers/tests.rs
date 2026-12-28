@@ -223,6 +223,119 @@ fn one_mapping_of_another_file_decides_for_all() {
     assert_eq!(answers.next(&[two, one]), Next::Known(OTHER));
 }
 
+/// After how many passes it is noticed that one of `programs` maps another file
+/// at the same place, at worst over all of them. One question takes `took`, and
+/// `new` programs that nobody has seen come first in each pass.
+fn worst_wait(programs: u32, new: u32, took: Duration) -> Option<u32> {
+    let mut worst = 0;
+    for changed in 0..programs {
+        let mut answers = Answers::default();
+        pass(&mut answers, 1, 0..programs, SAME);
+        let noticed = (1..=4 * programs).find(|number| {
+            answers.begin_pass(later(1 + u64::from(*number)));
+            let starts = 1000 * number;
+            (starts..starts + new).chain(0..programs).any(|pid| {
+                let one = [question(pid, 100)];
+                if answers.next(&one) != Next::Ask {
+                    return false;
+                }
+                let now = if pid == changed { OTHER } else { SAME };
+                answers.note(&one, now, took) == OTHER
+            })
+        })?;
+        worst = worst.max(noticed);
+    }
+    Some(worst)
+}
+
+/// An answer that has become wrong is noticed after a limited number of passes,
+/// however slow the machine is and however many programs start.
+#[test]
+fn every_answer_is_asked_again_in_a_limited_number_of_passes() {
+    // One question uses up the time of a pass.
+    for programs in [2, 16, 30] {
+        let worst = worst_wait(programs, 0, TIME_PER_PASS).expect("noticed");
+        assert!(worst <= 2 * programs, "{programs} programs: {worst} passes");
+    }
+    // New programs use up the questions, and the time.
+    for took in [QUICK, TIME_PER_PASS] {
+        let worst = worst_wait(10, QUESTIONS_PER_PASS, took).expect("noticed");
+        assert!(worst <= 20, "{took:?} for each: {worst} passes");
+    }
+}
+
+/// Programs that ended while it was their turn do not hold up the others.
+#[test]
+fn a_program_that_ended_gives_its_turn_back() {
+    let mut answers = Answers::default();
+    let gone = ASKED_AGAIN_PER_PASS as u32;
+    pass(&mut answers, 1, 0..2 * gone, SAME);
+    answers.begin_pass(later(2));
+    let (asked, _) = pass(&mut answers, 3, gone..2 * gone, SAME);
+    assert_eq!(asked, (gone..2 * gone).collect::<Vec<_>>());
+}
+
+/// One mapping of a program was asked about and has its turn, another is new,
+/// and new programs have used up the questions of the pass.
+#[test]
+fn a_new_mapping_does_not_hold_up_a_turn() {
+    let mut answers = Answers::default();
+    let old = |pid| [question(pid, 100)];
+    let more = |pid| [question(pid, 100), question(pid, 200)];
+    pass(&mut answers, 1, 0..30, SAME);
+    let mut asked = std::collections::BTreeSet::new();
+    for number in 2..=20 {
+        answers.begin_pass(later(number));
+        answers.all.asked = QUESTIONS_PER_PASS;
+        if answers.next(&more(0)) == Next::Ask {
+            // The answer did not come: the new mapping stays without one.
+            answers.note(&more(0), unavailable(WitnessStage::TargetOverdue), QUICK);
+            answers.kept.remove(&question(0, 200));
+            asked.insert(0);
+        }
+        for pid in 1..30 {
+            if answers.next(&old(pid)) == Next::Ask {
+                answers.note(&old(pid), SAME, QUICK);
+                asked.insert(pid);
+            }
+        }
+    }
+    assert_eq!(asked.len(), 30, "{asked:?}");
+}
+
+/// Whatever keeps one question from being asked, its turn ends.
+#[test]
+fn a_turn_that_nobody_takes_ends() {
+    let mut answers = Answers::default();
+    pass(&mut answers, 1, 0..30, SAME);
+    let mut asked = std::collections::BTreeSet::new();
+    for number in 2..=4 * ASKED_AGAIN_PER_PASS as u64 {
+        answers.begin_pass(later(number));
+        // It is looked at in each pass and never asked.
+        answers.known(&[question(0, 100)]);
+        for pid in 1..30 {
+            if answers.next(&[question(pid, 100)]) == Next::Ask {
+                answers.note(&[question(pid, 100)], SAME, QUICK);
+                asked.insert(pid);
+            }
+        }
+    }
+    assert_eq!(asked.len(), 29, "{asked:?}");
+}
+
+/// The clock was set back: the answer is not kept, and neither is its turn.
+#[test]
+fn an_answer_that_cannot_be_kept_has_no_turn() {
+    let mut answers = Answers::default();
+    let one = [question(1, 100)];
+    answers.begin_pass(later(1));
+    answers.note(&one, SAME, QUICK);
+    answers.begin_pass(SystemTime::UNIX_EPOCH + Duration::from_secs(50));
+    assert_eq!(answers.next(&one), Next::Ask);
+    assert_eq!(answers.note(&one, OTHER, QUICK), OTHER);
+    assert!(answers.kept.is_empty());
+}
+
 #[test]
 fn only_the_answers_used_last_are_kept() {
     let mut answers = Answers::default();

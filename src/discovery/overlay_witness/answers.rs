@@ -19,7 +19,8 @@ use std::time::SystemTime;
 
 /// New questions in one pass.
 pub(crate) const QUESTIONS_PER_PASS: u32 = 64;
-/// Old questions that may be asked again in one pass, the longest unasked first.
+/// Old questions whose turn it is to be asked again at a time, the longest
+/// unasked first. The next ones get their turn when all of these were asked.
 const ASKED_AGAIN_PER_PASS: usize = 16;
 /// How many of them are kept for the answers "the same file", so that many
 /// others cannot keep these from their turn.
@@ -27,6 +28,10 @@ const SAME_AGAIN_PER_PASS: usize = 4;
 /// No question starts after this much time of a pass went into them. One alone
 /// can take half a second on a busy machine.
 const TIME_PER_PASS: Duration = Duration::from_millis(500);
+/// What the turns have for themselves in each pass, so that new programs and
+/// slow answers cannot keep them from being asked: at least one always is.
+const TURNS_PER_PASS: u32 = 8;
+const TIME_FOR_TURNS: Duration = Duration::from_millis(100);
 /// Answers kept from pass to pass, those used last.
 const ANSWERS_KEPT: usize = 8192;
 /// An answer that so many passes did not need is about a program that is gone.
@@ -46,7 +51,7 @@ struct Question {
 #[derive(Debug, Clone, Copy)]
 struct Answer {
     outcome: WitnessOutcome,
-    /// The pass in which it was asked, or had its turn to be asked again.
+    /// The pass in which it was asked, or lost its turn.
     asked: u64,
     used: u64,
     is_due: bool,
@@ -110,8 +115,28 @@ pub(crate) struct Answers {
     kept: BTreeMap<Question, Answer>,
     pass: u64,
     began: SystemTime,
+    all: Spent,
+    turns: Spent,
+    /// The pass in which the turns of now were given.
+    turns_given: u64,
+}
+
+/// What went into the questions of this pass.
+#[derive(Debug, Clone, Copy, Default)]
+struct Spent {
     asked: u32,
-    spent: Duration,
+    time: Duration,
+}
+
+impl Spent {
+    fn is_below(self, questions: u32, time: Duration) -> bool {
+        self.asked < questions && self.time < time
+    }
+
+    fn add(&mut self, took: Duration) {
+        self.asked += 1;
+        self.time += took;
+    }
 }
 
 impl Default for Answers {
@@ -120,8 +145,9 @@ impl Default for Answers {
             kept: BTreeMap::new(),
             pass: 0,
             began: crate::clock::system_now(),
-            asked: 0,
-            spent: Duration::ZERO,
+            all: Spent::default(),
+            turns: Spent::default(),
+            turns_given: 0,
         }
     }
 }
@@ -131,8 +157,8 @@ impl Answers {
     pub(crate) fn begin_pass(&mut self, now: SystemTime) {
         self.pass += 1;
         self.began = now;
-        self.asked = 0;
-        self.spent = Duration::ZERO;
+        self.all = Spent::default();
+        self.turns = Spent::default();
         let recent = self.pass.saturating_sub(KEPT_UNUSED_PASSES);
         self.kept.retain(|_, it| it.used >= recent);
         if self.kept.len() > ANSWERS_KEPT {
@@ -144,13 +170,27 @@ impl Answers {
         self.give_turns();
     }
 
-    /// Whose turn it is to be asked again in this pass.
+    /// Whose turn it is to be asked again. Others get theirs when all of these
+    /// were asked: a pass asks in the order of the programs, and the last ones
+    /// would never be reached. A turn ends without a question when the program
+    /// is gone, and when so many passes went by that each could be asked.
     fn give_turns(&mut self) {
+        let is_over = self.pass >= self.turns_given + ASKED_AGAIN_PER_PASS as u64;
+        for answer in self.kept.values_mut().filter(|it| it.is_due) {
+            let was_looked_at = answer.used + 1 >= self.pass;
+            if is_over || !was_looked_at {
+                answer.is_due = false;
+                answer.asked = self.pass;
+            }
+        }
+        if self.kept.values().any(|it| it.is_due) {
+            return;
+        }
+        self.turns_given = self.pass;
         let is_same = |it: &&mut Answer| it.outcome.verdict == WitnessVerdict::SameFile;
         let (mut same, mut others): (Vec<_>, Vec<_>) = self.kept.values_mut().partition(is_same);
         for answers in [&mut same, &mut others] {
             answers.sort_by_key(|it| it.asked);
-            answers.iter_mut().for_each(|it| it.is_due = false);
         }
         let for_same = same.len().min(SAME_AGAIN_PER_PASS);
         let turns = (others.into_iter())
@@ -158,34 +198,37 @@ impl Answers {
             .chain(same);
         for answer in turns.take(ASKED_AGAIN_PER_PASS) {
             answer.is_due = true;
-            // A program that has ended does not come back for its turn.
-            answer.asked = self.pass;
         }
     }
 
     /// What to do about all `questions` of one program and file together.
     fn next(&mut self, questions: &[Question]) -> Next {
-        let may_ask = self.asked < QUESTIONS_PER_PASS && self.spent < TIME_PER_PASS;
-        match self.known(questions) {
-            Some((_, true)) | None if may_ask => Next::Ask,
-            Some((outcome, _)) => Next::Known(outcome),
+        let may_ask = self.all.is_below(QUESTIONS_PER_PASS, TIME_PER_PASS);
+        let may_ask_again = self.turns.is_below(TURNS_PER_PASS, TIME_FOR_TURNS);
+        let (known, is_due) = self.known(questions);
+        match known {
+            Some(outcome) if !is_due => Next::Known(outcome),
+            _ if may_ask || (is_due && may_ask_again) => Next::Ask,
+            Some(outcome) => Next::Known(outcome),
             None => Next::Wait,
         }
     }
 
     /// The answer to all `questions` together if each has one, and whether it
     /// is the turn of one of them.
-    fn known(&mut self, questions: &[Question]) -> Option<(WitnessOutcome, bool)> {
-        let mut known: Option<(WitnessOutcome, bool)> = None;
+    fn known(&mut self, questions: &[Question]) -> (Option<WitnessOutcome>, bool) {
+        let mut answers = Vec::new();
         for question in questions {
-            let answer = self.kept.get_mut(question)?;
-            answer.used = self.pass;
-            let (outcome, is_due) = known.unwrap_or((answer.outcome, false));
-            let decides = rank(outcome.verdict) < rank(answer.outcome.verdict);
-            let outcome = if decides { answer.outcome } else { outcome };
-            known = Some((outcome, is_due || answer.is_due));
+            if let Some(answer) = self.kept.get_mut(question) {
+                answer.used = self.pass;
+                answers.push(*answer);
+            }
         }
-        known
+        let is_due = answers.iter().any(|it| it.is_due);
+        let is_complete = answers.len() == questions.len();
+        let outcomes = answers.into_iter().map(|it| it.outcome);
+        let decides = outcomes.max_by_key(|it| rank(it.verdict));
+        (decides.filter(|_| is_complete), is_due)
     }
 
     /// The kernel was asked and it took so long. Returns what counts now: when
@@ -196,15 +239,19 @@ impl Answers {
         outcome: WitnessOutcome,
         took: Duration,
     ) -> WitnessOutcome {
-        self.asked += 1;
-        self.spent += took;
+        let (known, is_due) = self.known(questions);
+        self.all.add(took);
+        if is_due {
+            self.turns.add(took);
+        }
         if matches!(outcome.verdict, WitnessVerdict::Failed(_))
-            && let Some((earlier, _)) = self.known(questions)
+            && let Some(earlier) = known
             && !matches!(earlier.verdict, WitnessVerdict::Failed(_))
         {
             for question in questions {
                 if let Some(answer) = self.kept.get_mut(question) {
                     answer.is_due = false;
+                    answer.asked = self.pass;
                 }
             }
             return earlier;
@@ -212,15 +259,17 @@ impl Answers {
         for question in questions {
             // The file may have been copied between its opening and the reading
             // of its stamp. Not if its last change was before the pass began.
-            if question.file.is_settled(self.began) {
-                let answer = Answer {
-                    outcome,
-                    asked: self.pass,
-                    used: self.pass,
-                    is_due: false,
-                };
-                self.kept.insert(*question, answer);
+            if !question.file.is_settled(self.began) {
+                self.kept.remove(question);
+                continue;
             }
+            let answer = Answer {
+                outcome,
+                asked: self.pass,
+                used: self.pass,
+                is_due: false,
+            };
+            self.kept.insert(*question, answer);
         }
         outcome
     }
@@ -239,7 +288,8 @@ fn rank(verdict: WitnessVerdict) -> u8 {
 #[cfg(test)]
 impl Answers {
     pub(super) fn spend_share_for_test(&mut self) {
-        self.asked = QUESTIONS_PER_PASS;
+        self.all.asked = QUESTIONS_PER_PASS;
+        self.turns.asked = TURNS_PER_PASS;
     }
 }
 

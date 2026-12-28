@@ -30,6 +30,9 @@ versioned separately and are opaque, exact dispatch keys.
 - When more programs run than one look reads, those that use a file named with
   `--module` are read first. Before, one could be missing from the report on a
   busy machine ("no scan saw it mapped").
+- On a slow machine `inventory --cgroup` also asks the kernel again about the
+  last programs of a large cgroup. Before, one that had loaded its library anew
+  could stay at the old file, with its keys missing.
 
 ## [0.8.3] - 2026-12-29
 

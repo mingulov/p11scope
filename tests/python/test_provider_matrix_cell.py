@@ -958,7 +958,7 @@ class DiscoverTests(unittest.TestCase):
             ],
         }
         ok, qual, detail = _COMPARE.judge_discover(
-            "haskoki", "0.5.0.0", 0, manifest, "")
+            "haskoki", "0.9.0.0", 0, manifest, "")
         self.assertTrue(ok, detail)
         self.assertEqual("qualified", qual)
 

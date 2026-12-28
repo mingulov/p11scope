@@ -18,7 +18,7 @@ user with `sudo -n` for the observer only.
 | `softhsm2-2.7.env` | SoftHSM2 2.7, system library | probed system paths |
 | `softhsm2-2.6.env` | SoftHSM2 2.6.1, pinned rpm | `fetch-provider.sh softhsm26` |
 | `kryoptic.env` | Kryoptic 1.5.2, pinned rpm | `fetch-provider.sh kryoptic` |
-| `haskoki.env` | Haskoki 0.5.0.0, pinned tarball | `fetch-provider.sh haskoki` |
+| `haskoki.env` | Haskoki 0.9.0.0, pinned tarball | `fetch-provider.sh haskoki` |
 | `bouncyhsm.env` | BouncyHsm 2.3.2 client + .NET server | `--extra-deliver bouncyhsm/` |
 | `freehsm.env` | FreeHSM `libfreehsm.so` | `--extra-deliver freehsm/` |
 | `opensc.env` | OpenSC, reader-less (no suite legs) | probed system paths |

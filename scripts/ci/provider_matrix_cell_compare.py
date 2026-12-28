@@ -65,7 +65,7 @@ EXPECTED_SURFACES = {
          ("interface", 3, 0, 92, "full"),
          ("interface", 2, 40, 68, "full")),
     ),
-    ("haskoki", "0.5.0.0"): (
+    ("haskoki", "0.9.0.0"): (
         "ok",
         (("legacy_function_list", 2, 40, 68, "full"),
          ("interface", 3, 2, 104, "full"),

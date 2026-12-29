@@ -23,7 +23,7 @@ impl Drop for Set {
 
 fn asks() -> Asks {
     Asks {
-        has_other_bytes: Box::new(|file| {
+        has_other_bytes: Box::new(|file, _| {
             let mut bytes = [0; 4];
             let length = std::os::unix::fs::FileExt::read_at(file, &mut bytes, 0);
             bytes[..length.unwrap()] != *b"old"
@@ -33,7 +33,7 @@ fn asks() -> Asks {
 }
 
 struct Library {
-    _dir: tempfile::TempDir,
+    _dir: Arc<tempfile::TempDir>,
     path: PathBuf,
     hooked: Arc<HookedFile>,
     set: Arc<AtomicUsize>,
@@ -46,6 +46,23 @@ impl Library {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lib.so");
         std::fs::write(&path, "old").unwrap();
+        Self::at(dir, path)
+    }
+
+    fn at(dir: tempfile::TempDir, path: PathBuf) -> Self {
+        Self::opened(Arc::new(dir), path, asks().has_other_bytes)
+    }
+
+    /// As the next reading of the programs opens it.
+    fn opened_again(&self) -> Self {
+        self.opened_again_as(asks().has_other_bytes)
+    }
+
+    fn opened_again_as(&self, has_other_bytes: HasOtherBytes) -> Self {
+        Self::opened(self._dir.clone(), self.path.clone(), has_other_bytes)
+    }
+
+    fn opened(dir: Arc<tempfile::TempDir>, path: PathBuf, has_other_bytes: HasOtherBytes) -> Self {
         let file = Arc::new(File::open(&path).unwrap());
         let told = Arc::new(AtomicUsize::new(0));
         let tell = told.clone();
@@ -56,7 +73,7 @@ impl Library {
                 was_in_time.store(in_time, Ordering::SeqCst);
                 tell.fetch_add(1, Ordering::SeqCst);
             }),
-            ..asks()
+            has_other_bytes,
         };
         let hooked = hooked_file(&file, asks);
         Self {
@@ -109,13 +126,144 @@ fn hooks_are_gone_before_a_writer_goes_on() {
 
     let mut writer = OpenOptions::new().write(true).open(&library.path).unwrap();
     assert_eq!(library.set(), 0, "a hook is still set");
+    assert_eq!(library.told(), 1, "it is told before he writes");
     writer.write_all(b"new").unwrap();
-    until(|| library.told() == 1);
     assert!(library.in_time.load(Ordering::SeqCst));
     assert!(library.hook(slow).is_err());
     assert_eq!((library.set(), other.set(), other.told()), (0, 1, 0));
     drop((hooks, kept));
     assert_eq!(other.set(), 0);
+}
+
+/// p11scope drops a hook itself, as at its end, and the kernel takes long: a
+/// writer that comes meanwhile waits for that, too.
+#[test]
+fn a_writer_waits_for_a_hook_that_is_being_dropped() {
+    let library = Library::new();
+    let hook = library.hook(Duration::from_millis(300)).unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(move || drop(hook));
+        // The slot is empty, or the link is still going.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(library.set(), 1, "it went too fast for this test");
+        drop(OpenOptions::new().write(true).open(&library.path).unwrap());
+        assert_eq!(library.set(), 0, "a hook is still set");
+    });
+}
+
+/// Hooks left for a writer. As long as he has the file open, a new opening of it
+/// gets none, from nobody.
+#[test]
+fn no_hook_comes_back_before_the_writer_has_closed_the_file() {
+    let library = Library::new();
+    let first = library.hook(Duration::ZERO).unwrap();
+    let writer = OpenOptions::new().write(true).open(&library.path).unwrap();
+    until(|| library.told() == 1);
+
+    let next = library.opened_again();
+    assert!(is_being_written(&next.hooked.file));
+    assert!(next.hook(Duration::ZERO).is_err());
+    assert_eq!((next.set(), next.told()), (0, 1), "it has to be read again");
+    drop((writer, first, next));
+
+    let after = library.opened_again();
+    assert!(!is_being_written(&after.hooked.file));
+    let _hook = after.hook(Duration::ZERO).unwrap();
+    assert!(after.has_lease() && after.set() == 1);
+    // The bytes were read before there was a lease, so they are read once more.
+    until(|| {
+        let lease = lock(&after.hooked.lease);
+        !lease.had_a_gap && !lease.has_worker
+    });
+    assert_eq!((after.set(), after.told()), (1, 0));
+}
+
+/// A writer that never ends must not keep the calls out of the report for good.
+#[test]
+fn a_file_that_stays_open_for_writing_is_hooked_after_the_limit() {
+    let library = Library::new();
+    drop(library.hook(Duration::ZERO).unwrap());
+    let _writer = OpenOptions::new().write(true).open(&library.path).unwrap();
+    until(|| library.told() == 1);
+    assert!(is_being_written(&library.opened_again().hooked.file));
+    let guard = GUARD.get().unwrap();
+    let own = FileId::of(&library.hooked.file).unwrap();
+    for left in lock(&guard.left).iter_mut().filter(|it| it.file == own) {
+        left.refused_since = Instant::now().checked_sub(LONGEST_WRITE);
+    }
+    let next = library.opened_again();
+    assert!(!is_being_written(&next.hooked.file));
+    let _hook = next.hook(Duration::ZERO).unwrap();
+    assert_eq!((next.set(), next.has_lease(), next.told()), (1, false, 0));
+    let named = lock(&guard.named).clone();
+    assert!(named.contains(&Some(libc::EAGAIN)), "nobody is told");
+}
+
+/// The writer has the file mapped from before the first hook. A write through a
+/// mapping can leave no new time, so the bytes are read when the lease comes.
+#[test]
+fn bytes_written_before_a_late_lease_are_not_missed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lib.so");
+    std::fs::write(&path, "old").unwrap();
+    let mut writer = OpenOptions::new().write(true).open(&path).unwrap();
+    let library = Library::at(dir, path);
+    let _hook = library.hook(Duration::ZERO).unwrap();
+    assert!(!library.has_lease());
+    writer.write_all(b"new").unwrap();
+    drop(writer);
+    until(|| library.told() == 1);
+    assert_eq!(
+        (library.set(), library.in_time.load(Ordering::SeqCst)),
+        (0, false)
+    );
+}
+
+/// A file is being read again after a gap: a writer does not wait for all of it.
+#[test]
+fn a_writer_does_not_wait_for_a_reading() {
+    let library = Library::new();
+    let reading = Arc::new(AtomicBool::new(false));
+    let is_reading = reading.clone();
+    let has_other_bytes = move |_: &File, is_enough: &dyn Fn() -> bool| {
+        is_reading.store(true, Ordering::SeqCst);
+        until(is_enough);
+        true
+    };
+    let library = library.opened_again_as(Box::new(has_other_bytes));
+    let _hook = library.hook(Duration::ZERO).unwrap();
+    lock(&library.hooked.lease).had_a_gap = true;
+    library.hooked.look(GUARD.get().unwrap(), LONG);
+    until(|| reading.load(Ordering::SeqCst));
+    let began = Instant::now();
+    drop(OpenOptions::new().write(true).open(&library.path).unwrap());
+    assert!(began.elapsed() < Duration::from_secs(2) && library.set() == 0);
+    until(|| library.told() == 1);
+    assert!(!library.in_time.load(Ordering::SeqCst), "nobody knows");
+}
+
+/// A link that panics while it goes does not leave the others in the file.
+#[test]
+fn a_panic_in_the_worker_does_not_end_the_work() {
+    struct Panics(Arc<AtomicUsize>);
+    impl Drop for Panics {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+            panic!("this test wants it");
+        }
+    }
+    let library = Library::new();
+    let before = library.hook(Duration::ZERO).unwrap();
+    let bad = library.hooked.hook(|| {
+        library.set.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, io::Error>(Panics(library.set.clone()))
+    });
+    let after = library.hook(Duration::ZERO).unwrap();
+    let began = Instant::now();
+    drop(OpenOptions::new().write(true).open(&library.path).unwrap());
+    assert_eq!(library.set(), 0);
+    assert!(began.elapsed() < Duration::from_secs(4));
+    drop((before, bad, after));
 }
 
 /// None of these can write into the file, and nobody waits for them.
@@ -301,20 +449,32 @@ fn a_write_while_the_lease_is_taken_again_is_not_missed() {
     }
 }
 
+/// Two openings of one file have hooks, as with two p11scope at once. The writer
+/// waits for one after the other, and for a moment for nobody.
 #[test]
-fn a_waiting_writer_is_read_from_the_list_of_locks() {
-    let own = "lock:\t1: LEASE  BREAKING  UNLCK 4321 00:23:1234 0 EOF";
-    assert_eq!(leased_file(own), Some("00:23:1234"));
-    assert_eq!(
-        leased_file("lock:\t1: POSIX  ADVISORY  WRITE 1 00:23:1234 0 EOF"),
-        None
-    );
-    let locks = "1: POSIX  ADVISORY  WRITE 7 00:23:1234 0 EOF\n\
-                 1: -> POSIX  ADVISORY  WRITE 8 00:23:1234 0 EOF\n\
-                 2: LEASE  BREAKING  UNLCK 4321 00:23:1234 0 EOF\n\
-                 3: LEASE  BREAKING  UNLCK 4321 00:23:99 0 EOF\n\
-                 3: -> LEASE  BREAKER   WRITE 4400 <none>:0 0 EOF\n\
-                 3:  -> LEASE  BREAKER   WRITE 4401 <none>:0 0 EOF\n";
-    assert!(is_awaited(locks, "00:23:99"));
-    assert!(!is_awaited(locks, "00:23:1234"));
+fn a_writer_waits_for_all_openings_of_the_file() {
+    for _ in 0..20 {
+        let first = Library::new();
+        let all = [first.opened_again(), first.opened_again(), first];
+        let hooks: Vec<_> = (all.iter().zip([0, 5, 20]))
+            .map(|(it, slow)| it.hook(Duration::from_millis(slow)).unwrap())
+            .collect();
+        drop(OpenOptions::new().write(true).open(&all[0].path).unwrap());
+        assert_eq!(
+            all.each_ref().map(Library::set),
+            [0; 3],
+            "a hook is still set"
+        );
+        drop(hooks);
+    }
+}
+
+#[test]
+fn a_lease_is_read_from_the_own_file() {
+    assert!(is_a_lease(
+        "lock:\t1: LEASE  BREAKING  UNLCK 4321 00:23:1234 0 EOF"
+    ));
+    assert!(!is_a_lease(
+        "lock:\t1: POSIX  ADVISORY  WRITE 1 00:23:1234 0 EOF"
+    ));
 }

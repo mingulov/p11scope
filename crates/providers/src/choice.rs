@@ -136,6 +136,9 @@ pub struct PassFacts {
     pub forged: bool,
     /// The held file would have no name left if the seen one took its own.
     pub one_name: bool,
+    /// Hooks left the seen file for a writer who still has it open: see
+    /// [`crate::guard::is_being_written`].
+    pub being_written: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +180,17 @@ impl LookFor {
 /// The rule. `held` is every file that is held under the number or has the bytes
 /// of the seen one.
 pub fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
+    match choose_by_what_is_held(held, facts) {
+        FileChoice::New | FileChoice::Beside(_) | FileChoice::NewBytes(_)
+            if facts.being_written =>
+        {
+            FileChoice::LookAgain(LookFor::Bytes)
+        }
+        choice => choice,
+    }
+}
+
+fn choose_by_what_is_held<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
     if facts.forged {
         return FileChoice::Refused(FileRefusal::Forged);
     }

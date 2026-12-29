@@ -137,6 +137,43 @@ fn rows_of(rows: &[WitnessRow], pid: u32) -> Vec<&WitnessRow> {
     rows.iter().filter(|row| row.host_tgid == pid).collect()
 }
 
+/// Whether the code of `file` at `offset` is not in the memory of the process as
+/// it is in the file.
+fn has_a_hook(pid: u32, file: &std::path::Path, offset: u64) -> Result<bool> {
+    use std::os::unix::fs::{FileExt as _, MetadataExt as _};
+    let maps = std::fs::read(format!("/proc/{pid}/maps"))?;
+    let inode = std::fs::metadata(file)?.ino();
+    let maps = scopekit_procfs::maps::parse_maps(&maps).map_err(anyhow::Error::msg)?;
+    let map = maps.iter().find(|map| {
+        let bytes = map.file_offset..map.file_offset + (map.end - map.start);
+        map.inode == inode && map.permissions[2] == b'x' && bytes.contains(&offset)
+    });
+    let map = map.context("the program has not mapped the code")?;
+    let (mut in_file, mut in_memory) = ([0; 4], [0; 4]);
+    std::fs::File::open(file)?.read_exact_at(&mut in_file, offset)?;
+    let at = map.start + (offset - map.file_offset);
+    std::fs::File::open(format!("/proc/{pid}/mem"))?.read_exact_at(&mut in_memory, at)?;
+    Ok(in_file != in_memory)
+}
+
+/// The thread that answers writers keeps the two rights that it needs.
+fn ensure_guard_has_few_rights() -> Result<()> {
+    use scopekit_hostenv::caps::{CAP_DAC_READ_SEARCH_BIT, CAP_LEASE_BIT};
+    let needed = (1u64 << CAP_DAC_READ_SEARCH_BIT) | (1 << CAP_LEASE_BIT);
+    for task in std::fs::read_dir("/proc/self/task")? {
+        let task = task?.path();
+        if std::fs::read_to_string(task.join("comm"))?.trim() != "p11scope-lease" {
+            continue;
+        }
+        let status = std::fs::read_to_string(task.join("status"))?;
+        let rights = status.lines().find_map(|line| line.strip_prefix("CapEff:"));
+        let rights = u64::from_str_radix(rights.context("no CapEff")?.trim(), 16)?;
+        ensure!(rights == needed, "the guard has the rights {rights:x}");
+        return Ok(());
+    }
+    bail!("no thread guards the files")
+}
+
 #[test]
 #[ignore = "root-owned live BPF lane; a provider extended after activation is witnessed only after extend"]
 fn privileged_inventory_capture_extend_late_provider_lp64() -> Result<()> {
@@ -230,16 +267,19 @@ fn privileged_inventory_capture_extend_late_provider_lp64() -> Result<()> {
         b2.object.index()
     );
     caller_a.finish()?;
-    caller_b.finish()?;
     // M8: B's provider modified in place after it was attached: the next
-    // read's bounded pin recheck reports its object, once.
+    // read's bounded pin recheck reports its object, once. Its hooks leave
+    // before the writer gets the file.
     {
         use std::io::Write as _;
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&b.path)?
-            .write_all(b"modified in place")?;
+        let has_hook = || has_a_hook(caller_b.child.id(), &b.path, b2.file_offset);
+        ensure!(has_hook()?, "no hook in the running program");
+        ensure_guard_has_few_rights()?;
+        let mut writer = std::fs::OpenOptions::new().append(true).open(&b.path)?;
+        ensure!(!has_hook()?, "the writer goes on while a hook is set");
+        writer.write_all(b"modified in place")?;
     }
+    caller_b.finish()?;
     let changed = capture.read_witnesses(read_window());
     ensure!(
         changed.changed_objects == [b2.object],

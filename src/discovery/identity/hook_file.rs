@@ -2,9 +2,17 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The opened file that a hook is set through.
 
-use super::*;
+use super::file_proof::FileProof;
+use super::one_kernel_file::Names;
+use super::retained::Entry;
+use crate::discovery::handle_table::TableHandle;
+use p11scope_providers::FileAnswer;
 use p11scope_providers::guard::{Asks, Hook, hooked_file};
 use scopekit_heldfile::hash::RunningDigest;
+use std::os::fd::AsRawFd as _;
+use std::os::unix::fs::FileExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Chosen once, so that the path that is hooked, the file that is kept and the
@@ -51,7 +59,9 @@ impl HookFile {
         let (names, proof, held) = (self.names.clone(), self.proof.clone(), self.file().clone());
         let digest = self.digest.clone();
         let asks = Asks {
-            has_other_bytes: Box::new(move |file| has_other_bytes(file, &digest)),
+            has_other_bytes: Box::new(move |file, is_enough| {
+                has_other_bytes(file, &digest, is_enough)
+            }),
             on_leave: Box::new(move |in_time| {
                 // New times mean that somebody may have written before.
                 names.hooks_have_left(&proof, in_time && proof.stands(&held))
@@ -80,12 +90,16 @@ impl HookFile {
     }
 }
 
-/// Reads the file from its beginning. Bytes that nobody can tell are others.
-fn has_other_bytes(file: &std::fs::File, digest: &str) -> bool {
+/// Reads the file from its beginning. Bytes that nobody can tell are others, also
+/// when it was `is_enough` before the end.
+fn has_other_bytes(file: &std::fs::File, digest: &str, is_enough: &dyn Fn() -> bool) -> bool {
     let mut read = RunningDigest::default();
     let mut buffer = vec![0; 256 * 1024];
     let mut at = 0;
     loop {
+        if is_enough() {
+            return true;
+        }
         match file.read_at(&mut buffer, at) {
             Ok(0) => return digest.is_empty() || read.finish() != digest,
             Ok(length) => {

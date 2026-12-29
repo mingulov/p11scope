@@ -276,6 +276,7 @@ impl PinnedObjects {
         let facts = PassFacts {
             forged,
             one_name: !self.can_give_up(&entry.raw),
+            being_written: p11scope_providers::guard::is_being_written(entry.file.arc()),
         };
         match choose(&held, facts) {
             FileChoice::Known(id) => {

@@ -12,8 +12,12 @@
 //! all files. It only asks, gives back and notes, and never waits for a hook that
 //! is being set or taken out: that is done by a thread for the one file. After
 //! [`LONGEST_WAIT`] the lease is given back in any case. If p11scope is killed,
-//! the kernel does both; if it is stopped, the kernel lets the writer go on after
-//! its own limit (`/proc/sys/fs/lease-break-time`, 45 s).
+//! the kernel does both, but not always the hooks first; if it is stopped, the
+//! kernel lets the writer go on after its own limit
+//! (`/proc/sys/fs/lease-break-time`, 45 s).
+//!
+//! Hooks that left for a writer do not come back while he has the file open: see
+//! [`is_being_written`].
 //!
 //! There is not always a lease: it needs `CAP_LEASE`, a file system that has
 //! leases, and a file that nobody has open for writing. Then the change is seen
@@ -24,6 +28,8 @@ use std::any::Any;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd as _, RawFd};
+use std::os::unix::fs::MetadataExt as _;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -35,6 +41,10 @@ const ROUND: Duration = Duration::from_secs(1);
 /// So many tries go by before a file without a lease is named: a file that was
 /// just written can still be open.
 const TRIES: u32 = 5;
+/// So long a file whose hooks left for a writer stays without them while it is
+/// open for writing. A program can keep it open for good, and the calls are to be
+/// counted then all the same.
+const LONGEST_WRITE: Duration = Duration::from_secs(30);
 
 /// What keeps a hook set. It is only held; dropping it takes the hook out.
 type Link = Box<dyn Any + Send>;
@@ -64,6 +74,14 @@ impl Hook {
     }
 }
 
+/// The one who takes the hook out for a writer waits here until the kernel is done
+/// with a hook that p11scope drops itself.
+impl Drop for Hook {
+    fn drop(&mut self) {
+        drop(lock(&self.slot).take());
+    }
+}
+
 /// A descriptor that keeps a hook set.
 impl From<File> for Hook {
     fn from(link: File) -> Self {
@@ -87,14 +105,17 @@ pub struct HookedFile {
     asks: Asks,
 }
 
+/// Reads the file: whether its bytes are not those that were hooked. When the
+/// second one says so, a writer waits: then it stops, and the answer is yes.
+pub type HasOtherBytes = Box<dyn Fn(&File, &dyn Fn() -> bool) -> bool + Send + Sync>;
+
 /// What whoever has read the file knows and has to know about it.
 pub struct Asks {
-    /// Reads the file: whether its bytes are not those that were hooked.
-    pub has_other_bytes: Box<dyn Fn(&File) -> bool + Send + Sync>,
-    /// The hooks were taken out because somebody writes into the file, so that
-    /// it is read and hooked again, also if its bytes stay as they were. Told
-    /// before the writer goes on where possible, and then with `true`: every call
-    /// they saw is one of the old bytes.
+    pub has_other_bytes: HasOtherBytes,
+    /// The hooks were taken out, or got none, because somebody writes into the
+    /// file, so that it is read and hooked again, also if its bytes stay as they
+    /// were. Told before the writer goes on where possible, and then with `true`:
+    /// every call they saw is one of the old bytes.
     pub on_leave: Box<dyn Fn(bool) + Send + Sync>,
 }
 
@@ -114,6 +135,25 @@ struct Lease {
     had_a_gap: bool,
     /// A thread reads the file or takes the hooks out.
     has_worker: bool,
+    /// Hooks left this file for a writer, and it is still open for writing.
+    has_to_wait: bool,
+}
+
+/// A file as the kernel numbers it: each opening of it has the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId(u64, u64);
+
+impl FileId {
+    fn of(file: &File) -> Option<Self> {
+        file.metadata().ok().map(|it| Self(it.dev(), it.ino()))
+    }
+}
+
+/// A file that hooks left for a writer. Known until there is a lease again.
+struct Left {
+    file: FileId,
+    /// Since when a lease is refused because the file is open for writing.
+    refused_since: Option<Instant>,
 }
 
 /// Before the first hook: whether writers may be held up at all, and what is
@@ -135,6 +175,7 @@ struct Guard {
     files: Mutex<Vec<Known>>,
     thread: libc::pid_t,
     named: Mutex<Vec<Option<i32>>>,
+    left: Mutex<Vec<Left>>,
 }
 static GUARD: OnceLock<Guard> = OnceLock::new();
 
@@ -195,16 +236,54 @@ pub fn hooked_file(file: &Arc<File>, asks: Asks) -> Arc<HookedFile> {
     made
 }
 
+/// Whether hooks left this file for a writer who still has it open, for at most
+/// [`LONGEST_WRITE`]. Until then it gets no hooks, and what is read is not whole.
+/// [`HookedFile::hook`] refuses them, too; this is for whoever has to choose
+/// before that.
+pub fn is_being_written(file: &Arc<File>) -> bool {
+    let Some(guard) = GUARD.get() else {
+        return false;
+    };
+    if !guard.hooks_left(file) {
+        return false;
+    }
+    // While this is locked nobody else begins or ends with the lease of `file`.
+    let files = lock(&guard.files);
+    let known = files.iter().find(|it| it.is_of(file));
+    if let Some(known) = known.and_then(|it| it.record.upgrade()) {
+        // Its end takes this lock.
+        drop(files);
+        return lock(&known.lease).has_to_wait;
+    }
+    match guard.lease(file) {
+        Ok(()) => {
+            give_back(file.as_raw_fd());
+            false
+        }
+        Err(why) => guard.has_to_wait(file, &why),
+    }
+}
+
 impl HookedFile {
     /// Sets a hook. `attach` runs while nobody can take the hooks out, so none is
-    /// set after they left; then it is refused.
+    /// set after they left; then it is refused. So it is while the file has to
+    /// wait for a writer.
     pub fn hook<L: Send + 'static, E: From<io::Error>>(
         self: &Arc<Self>,
         attach: impl FnOnce() -> Result<L, E>,
     ) -> Result<Hook, E> {
         let mut hooks = lock(&self.hooks);
+        let (is_broken, has_to_wait) = {
+            let lease = lock(&self.lease);
+            (lease.broken.is_some(), lease.has_to_wait)
+        };
         // A writer that waits is not held up by more hooks.
-        if hooks.have_left || lock(&self.lease).broken.is_some() {
+        if hooks.have_left || is_broken || has_to_wait {
+            let saw_nothing = hooks.all.is_empty();
+            drop(hooks);
+            if has_to_wait {
+                (self.asks.on_leave)(saw_nothing);
+            }
             return Err(io::Error::other("the file is being written over").into());
         }
         let slot = Arc::new(Slot::new(Some(Box::new(attach()?))));
@@ -219,18 +298,22 @@ impl HookedFile {
         if lease.is_held || lease.broken.is_some() {
             return;
         }
-        match take_lease(self.file.as_raw_fd(), guard.thread) {
-            Ok(()) => lease.is_held = true,
-            Err(error) => {
-                // One that a record before this one left is broken: its writer is
-                // why there is no new one, and waits for it.
-                give_back(self.file.as_raw_fd());
+        match guard.lease(&self.file) {
+            Ok(()) => {
+                lease.is_held = true;
+                lease.has_to_wait = false;
+                // The bytes were read while somebody could write.
+                lease.had_a_gap = lease.refused > 0 || guard.hooks_left(&self.file);
+                guard.forget(&self.file);
+            }
+            Err(why) => {
                 lease.refused = lease.refused.saturating_add(1);
-                let may_be_a_moment = error.raw_os_error() == Some(libc::EAGAIN);
-                let is_named = lease.refused >= TRIES || !may_be_a_moment;
-                drop(lease);
-                if is_named {
-                    guard.name(&error);
+                lease.has_to_wait = guard.has_to_wait(&self.file, &why);
+                let may_be_a_moment = why.raw_os_error() == Some(libc::EAGAIN);
+                let is_long = lease.refused >= TRIES || guard.hooks_left(&self.file);
+                if !may_be_a_moment || (is_long && !lease.has_to_wait) {
+                    drop(lease);
+                    guard.name(&why);
                 }
             }
         }
@@ -243,7 +326,6 @@ impl HookedFile {
         let mut lease = lock(&self.lease);
         let mut again = ROUND;
         if lease.is_held && !is_whole(fd) {
-            // The question waited for the kernel to put a writer on the list.
             if let Some(since) = lease.broken {
                 again = longest_wait.saturating_sub(since.elapsed());
                 if again.is_zero() {
@@ -251,10 +333,16 @@ impl HookedFile {
                     lease.is_held = false;
                     again = ROUND;
                 }
-            } else if somebody_may_write(fd) {
+            } else if take_lease(fd, guard.thread).is_err() {
+                // Refused, and the broken one is still there: the file is open for
+                // writing. A writer counts as one before he waits. Another
+                // p11scope that has not answered yet is a reason as well, and
+                // cannot be told apart.
                 lease.broken = Some(Instant::now());
                 again = longest_wait;
             } else {
+                // `touch` and others that open without waiting break the lease,
+                // too, but cannot write: their open failed.
                 give_back(fd);
                 lease.is_held = take_lease(fd, guard.thread).is_ok();
                 if lease.is_held {
@@ -269,9 +357,19 @@ impl HookedFile {
             let file = self.clone();
             let thread = std::thread::Builder::new().name("p11scope-unhook".into());
             // Else in the next round.
-            lease.has_worker = thread.spawn(move || file.work()).is_ok();
+            lease.has_worker = thread.spawn(move || file.work_on()).is_ok();
         }
         again.min(ROUND)
+    }
+
+    /// After a panic nobody knows how far the work came: the hooks leave, by the
+    /// next worker.
+    fn work_on(&self) {
+        if catch_unwind(AssertUnwindSafe(|| self.work())).is_err() {
+            let mut lease = lock(&self.lease);
+            lease.broken.get_or_insert_with(Instant::now);
+            lease.has_worker = false;
+        }
     }
 
     /// Reads the file after a gap, and takes the hooks out where they have to
@@ -281,6 +379,8 @@ impl HookedFile {
         loop {
             let mut lease = lock(&self.lease);
             if lease.broken.is_some() {
+                // Nobody read the file after the gap.
+                is_other |= lease.had_a_gap;
                 break;
             }
             if !std::mem::take(&mut lease.had_a_gap) {
@@ -288,14 +388,18 @@ impl HookedFile {
                 return;
             }
             drop(lease);
-            if (self.asks.has_other_bytes)(&self.file) {
+            let is_enough = || lock(&self.lease).broken.is_some();
+            if (self.asks.has_other_bytes)(&self.file, &is_enough) {
                 is_other = true;
                 lock(&self.lease).broken.get_or_insert_with(Instant::now);
             }
         }
         let mut hooks = lock(&self.hooks);
         hooks.have_left = true;
-        for slot in std::mem::take(&mut hooks.all) {
+        if let Some(guard) = GUARD.get() {
+            guard.note_left(&self.file);
+        }
+        while let Some(slot) = hooks.all.pop() {
             if let Some(slot) = slot.upgrade() {
                 drop(lock(&slot).take());
             }
@@ -303,7 +407,7 @@ impl HookedFile {
         drop(hooks);
         let fd = self.file.as_raw_fd();
         // A lease that is still there kept everybody from writing until now.
-        let in_time = !is_other && lock(&self.lease).is_held && file_of_lease(fd).is_ok();
+        let in_time = !is_other && lock(&self.lease).is_held && is_there(fd);
         (self.asks.on_leave)(in_time);
         if std::mem::take(&mut lock(&self.lease).is_held) {
             give_back(fd);
@@ -328,6 +432,52 @@ impl Drop for HookedFile {
 }
 
 impl Guard {
+    fn lease(&self, file: &File) -> io::Result<()> {
+        let fd = file.as_raw_fd();
+        // One that a record before this one left is broken: its writer is why there
+        // is no new one, and waits for it.
+        take_lease(fd, self.thread).inspect_err(|_| give_back(fd))
+    }
+
+    fn hooks_left(&self, file: &File) -> bool {
+        let left = lock(&self.left);
+        // Nearly always there is none, and the file is not asked.
+        !left.is_empty() && FileId::of(file).is_some_and(|id| left.iter().any(|it| it.file == id))
+    }
+
+    fn note_left(&self, file: &File) {
+        self.forget(file);
+        let refused_since = None;
+        let left = FileId::of(file).map(|file| Left {
+            file,
+            refused_since,
+        });
+        lock(&self.left).extend(left);
+    }
+
+    fn forget(&self, file: &File) {
+        let mut left = lock(&self.left);
+        if !left.is_empty() {
+            let id = FileId::of(file);
+            left.retain(|it| Some(it.file) != id);
+        }
+    }
+
+    /// Whether a file without a lease gets no hooks yet. The first hooks of a file
+    /// do not wait: it is most likely whole already, and calls would be missing.
+    fn has_to_wait(&self, file: &File, why: &io::Error) -> bool {
+        if why.raw_os_error() != Some(libc::EAGAIN) {
+            return false;
+        }
+        let id = FileId::of(file);
+        let mut left = lock(&self.left);
+        let left = left.iter_mut().find(|it| Some(it.file) == id);
+        left.is_some_and(|it| {
+            let since = it.refused_since.get_or_insert_with(Instant::now);
+            since.elapsed() < LONGEST_WRITE
+        })
+    }
+
     fn name(&self, why: &io::Error) {
         let mut named = lock(&self.named);
         if !named.contains(&why.raw_os_error()) {
@@ -372,6 +522,7 @@ fn guard() -> io::Result<&'static Guard> {
         files: Mutex::default(),
         thread,
         named: Mutex::default(),
+        left: Mutex::default(),
     }))
 }
 
@@ -455,47 +606,15 @@ fn give_back(fd: RawFd) {
     unsafe { libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) };
 }
 
-/// Whether somebody waits to write into the file of a broken lease. `touch` and
-/// others that open without waiting break it, too, but cannot write: their open
-/// failed. Yes also when that cannot be seen.
-fn somebody_may_write(fd: RawFd) -> bool {
-    let is_waiting = || -> io::Result<bool> {
-        // Elsewhere the list leaves out programs outside the container.
-        let own = std::fs::read_link("/proc/self/ns/pid")?;
-        let is_host = own.as_os_str() == "pid:[4026531836]";
-        let file = file_of_lease(fd)?;
-        Ok(!is_host || is_awaited(&std::fs::read_to_string("/proc/locks")?, &file))
-    };
-    is_waiting().unwrap_or(true)
+/// Whether the kernel still has the lease. It takes a broken one away after its own
+/// limit, and the writer goes on.
+fn is_there(fd: RawFd) -> bool {
+    let own = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}"));
+    own.is_ok_and(|own| own.lines().any(is_a_lease))
 }
 
-/// The file as the list of locks names it. An error when there is no lease on it
-/// any more: the kernel took it away, and the writer went on.
-fn file_of_lease(fd: RawFd) -> io::Result<String> {
-    let own = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}"))?;
-    let file = own.lines().find_map(leased_file);
-    file.map(str::to_owned)
-        .ok_or_else(|| io::ErrorKind::NotFound.into())
-}
-
-/// Whether somebody waits for a lease on `file`. Those who wait stand below the
-/// line of the lease, with an arrow and without the file.
-fn is_awaited(locks: &str, file: &str) -> bool {
-    let mut is_below = false;
-    locks.lines().any(|line| {
-        let waits = line.contains("->");
-        if !waits {
-            is_below = leased_file(line) == Some(file);
-        }
-        waits && is_below
-    })
-}
-
-/// The `major:minor:inode` in the line of a lease.
-fn leased_file(line: &str) -> Option<&str> {
-    let mut words = line.split_whitespace();
-    words.find(|word| *word == "LEASE")?;
-    words.find(|word| word.split(':').count() == 3)
+fn is_a_lease(line: &str) -> bool {
+    line.starts_with("lock:") && line.split_whitespace().any(|word| word == "LEASE")
 }
 
 #[cfg(test)]

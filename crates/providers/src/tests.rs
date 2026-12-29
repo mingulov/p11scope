@@ -7,6 +7,7 @@ use scopekit_identity::file::Sameness;
 const NOTHING: PassFacts = PassFacts {
     forged: false,
     one_name: false,
+    being_written: false,
 };
 
 fn held(id: u8, relation: Relation) -> Held<u8> {
@@ -63,6 +64,26 @@ fn a_copy_waits_for_a_name_of_its_own() {
     };
     let copy = choose(&[held(1, Relation::Apart)], facts);
     assert_eq!(copy, FileChoice::LookAgain(LookFor::Users));
+    let known = choose(&[held(1, Relation::Same)], facts);
+    assert_eq!(known, FileChoice::Known(1));
+}
+
+/// A file whose writer is not done gets no new hooks. A program that has it with
+/// the hooks that count goes on.
+#[test]
+fn a_file_that_is_being_written_waits() {
+    let facts = PassFacts {
+        being_written: true,
+        ..NOTHING
+    };
+    for held in [
+        &[][..],
+        &[held(1, Relation::NewBytes)],
+        &[held(1, Relation::Apart)],
+    ] {
+        let choice = choose(held, facts);
+        assert_eq!(choice, FileChoice::LookAgain(LookFor::Bytes));
+    }
     let known = choose(&[held(1, Relation::Same)], facts);
     assert_eq!(known, FileChoice::Known(1));
 }

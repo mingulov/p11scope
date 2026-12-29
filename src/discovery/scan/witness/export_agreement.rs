@@ -5,7 +5,7 @@
 //! Export tables, agreement and evidence ordering.
 
 use super::*;
-use p11scope_file_functions::OLD_FIELDS;
+use p11scope_file_functions::{INTERFACE_GETTER_NAMES, OLD_FIELDS};
 use std::collections::HashMap;
 
 /// The catalog ordinal of a standard function name, `None` for anything
@@ -183,6 +183,14 @@ pub(in crate::discovery::scan) fn proven_complete_legacy_prefix(
         return false;
     }
     if exports.getter_present || exports.witness_fault {
+        return false;
+    }
+    // Also a getter among the definitions that are in hand.
+    if exports
+        .symbols
+        .iter()
+        .any(|(name, _)| INTERFACE_GETTER_NAMES.contains(&name.as_str()))
+    {
         return false;
     }
     let agreement = export_agreement(table, exports);

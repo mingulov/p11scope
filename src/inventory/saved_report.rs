@@ -32,6 +32,8 @@ mod inventory;
 mod object;
 #[path = "saved_report/profile.rs"]
 mod profile;
+#[path = "saved_report/required.rs"]
+mod required;
 #[path = "saved_report/sections.rs"]
 mod sections;
 #[path = "saved_report/types.rs"]
@@ -109,7 +111,15 @@ fn inventory_from(value: &Value, limits: InputLimits) -> Result<SavedInventory> 
         },
     );
     bounded::count_rows(value, limits)?;
-    inventory::convert(value)
+    whole_inventory(value)
+}
+
+/// The typed reading first, so that its refusals say more; then the parts that
+/// it takes nothing from.
+fn whole_inventory(value: &Value) -> Result<SavedInventory> {
+    let content = inventory::convert(value)?;
+    required::parts(value, required::Document::Inventory)?;
+    Ok(content)
 }
 
 fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport> {
@@ -120,11 +130,13 @@ fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport> {
     match schema {
         SCHEMA_INVENTORY_V1 => {
             bounded::count_rows(value, limits)?;
-            Ok(SavedReport::Inventory(Box::new(inventory::convert(value)?)))
+            Ok(SavedReport::Inventory(Box::new(whole_inventory(value)?)))
         }
         SCHEMA_PROFILE_V3 => {
             bounded::count_rows(value, limits)?;
-            Ok(SavedReport::Profile(profile::convert(value)?))
+            let content = profile::convert(value)?;
+            required::parts(value, required::Document::Profile)?;
+            Ok(SavedReport::Profile(content))
         }
         SCHEMA_PROFILE_V3_METRICS => bail!(
             "unsupported CBOM input schema: {SCHEMA_PROFILE_V3_METRICS}: metrics output has no mechanism rows; capture without `--mode metrics`"
@@ -158,3 +170,7 @@ pub(crate) fn parse_report_with_limits(bytes: &[u8], limits: InputLimits) -> Res
 }
 #[cfg(test)]
 pub(crate) use bounded::read_bounded;
+
+#[cfg(test)]
+#[path = "saved_report/tests.rs"]
+mod tests;

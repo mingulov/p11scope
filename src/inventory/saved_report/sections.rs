@@ -4,8 +4,9 @@
 //! strictly as the rest, so that `diff` and `cbom` accept the same files. Only
 //! `provider_observations` may be absent: it is written when it has content.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use super::inventory::{Ids, mechanisms};
 use super::object::Object;
@@ -92,27 +93,37 @@ fn provider_rows(section: &Object<'_>, ids: &Ids<'_>) -> Result<ProviderRows> {
 
 fn objects(section: &Object<'_>) -> Result<ObjectSection> {
     section.version("object_observations", OBSERVATIONS_VERSION)?;
+    let mut ids = BTreeSet::new();
+    let rows = section.rows("objects", |row| {
+        let object = row.uint("object")?;
+        ensure!(ids.insert(object), "{}: duplicate object id", row.path);
+        let block = row.object("established")?;
+        Ok(KeyObjectRow {
+            object,
+            label: row.text_null("label")?,
+            creation: row.text_null("creation")?,
+            successful_key_references: row.uint("successful_key_references")?,
+            class: slot(&block, "class", Object::uint)?,
+            key_type: slot(&block, "key_type", Object::uint)?,
+            modulus_bits: slot(&block, "modulus_bits", Object::uint)?,
+            value_len: slot(&block, "value_len", Object::uint)?,
+            ec_params: slot(&block, "ec_params", Object::text)?,
+            token: slot(&block, "token", Object::uint)?,
+        })
+    })?;
     Ok(ObjectSection {
         status: section.text("status")?,
         reason: section.text_null("reason")?,
         key_operations: section.rows("key_operations", |row| {
-            Ok((row.uint("object")?, row.text("instance")?))
+            let object = row.uint("object")?;
+            ensure!(
+                ids.contains(&object),
+                "{}: dangling reference",
+                row.field("object")
+            );
+            Ok((object, row.text("instance")?))
         })?,
-        objects: section.rows("objects", |row| {
-            let block = row.object("established")?;
-            Ok(KeyObjectRow {
-                object: row.uint("object")?,
-                label: row.text_null("label")?,
-                creation: row.text_null("creation")?,
-                successful_key_references: row.uint("successful_key_references")?,
-                class: slot(&block, "class", Object::uint)?,
-                key_type: slot(&block, "key_type", Object::uint)?,
-                modulus_bits: slot(&block, "modulus_bits", Object::uint)?,
-                value_len: slot(&block, "value_len", Object::uint)?,
-                ec_params: slot(&block, "ec_params", Object::text)?,
-                token: slot(&block, "token", Object::uint)?,
-            })
-        })?,
+        objects: rows,
     })
 }
 
@@ -124,9 +135,7 @@ fn slot<'a, T>(
     name: &str,
     read: impl FnOnce(&Object<'a>, &str) -> Result<T>,
 ) -> Result<Option<Established<T>>> {
-    let Some(field) = block.optional_object(name)? else {
-        return Ok(None);
-    };
+    let field = block.object(name)?;
     if field.text("status")? != "value" {
         return Ok(None);
     }

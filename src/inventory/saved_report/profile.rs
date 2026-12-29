@@ -1,7 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! The profile document, as far as the CBOM takes it. A part may be absent;
-//! one that is there has the right type, or the file is refused.
+//! The profile document, as far as the CBOM takes it. A part that the schema
+//! requires is there, and every part that is read has the right type, or the
+//! file is refused.
 
 use anyhow::{Context as _, Result};
 use serde_json::Value;
@@ -11,47 +12,35 @@ use super::types::{ProfileMechanism, ProfileModule, SavedProfile};
 
 pub(super) fn convert(value: &Value) -> Result<SavedProfile> {
     let root = Object::new(value, "root")?;
-    let capture = root.optional_object("capture")?;
-    let mut out = SavedProfile {
-        scope: None,
-        start: None,
-        end: None,
-        modules: Vec::new(),
-        completeness: None,
-        mechanisms: Vec::new(),
-    };
-    if let Some(capture) = &capture {
+    let capture = root.object("capture")?;
+    Ok(SavedProfile {
         // Only the declared values are provenance; anything else is unknown
         // and never copied through.
-        out.scope = capture
-            .fields
-            .get("scope")
-            .and_then(Value::as_str)
+        scope: capture
+            .value("scope")?
+            .as_str()
             .filter(|scope| matches!(*scope, "pid" | "cgroup" | "system"))
-            .map(str::to_owned);
-        out.start = capture.optional("start", Object::text)?;
-        out.end = capture.optional("end", Object::text)?;
-        out.modules = capture.optional_rows("modules", |module| module_row(&module))?;
-    }
-    if let Some(evidence) = root.optional_object("evidence")? {
-        out.completeness = evidence.optional("completeness", Object::text)?;
-    }
-    out.mechanisms = root.optional_rows("mechanisms", |row| {
-        Ok(ProfileMechanism {
-            mechanism: row.uint("mechanism")?,
-            name: row.optional("name", Object::text_null)?.flatten(),
-            calls: row.uint("calls")?,
-            errors: row.uint("errors")?,
-            ops: row.optional("ops", Object::strings)?.unwrap_or_default(),
-            by_module: row.optional_rows("by_module", |share| {
-                Ok((
-                    share.fields.get("module").map(Value::to_string),
-                    share.uint("calls")?,
-                ))
-            })?,
-        })
-    })?;
-    Ok(out)
+            .map(str::to_owned),
+        start: capture.optional("start", Object::text)?,
+        end: capture.optional("end", Object::text)?,
+        modules: capture.rows("modules", |module| module_row(&module))?,
+        completeness: Some(root.object("evidence")?.text("completeness")?),
+        mechanisms: root.rows("mechanisms", |row| {
+            Ok(ProfileMechanism {
+                mechanism: row.uint("mechanism")?,
+                name: row.optional("name", Object::text_null)?.flatten(),
+                calls: row.uint("calls")?,
+                errors: row.uint("errors")?,
+                ops: row.optional("ops", Object::strings)?.unwrap_or_default(),
+                by_module: row.optional_rows("by_module", |share| {
+                    Ok((
+                        share.fields.get("module").map(Value::to_string),
+                        share.uint("calls")?,
+                    ))
+                })?,
+            })
+        })?,
+    })
 }
 
 fn module_row(module: &Object<'_>) -> Result<ProfileModule> {

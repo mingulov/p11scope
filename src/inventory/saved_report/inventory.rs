@@ -13,10 +13,10 @@ use super::types::{
     ActiveOperation, Admission, AdmissionChange, Attach, Budget, Budgets, Caller, Clock, Counters,
     Coverage, CryptoFacts, DepartedEntries, DepartedIdentity, DepartedInstances, DepartedMapping,
     DepartedMech, DepartedOperations, DepartedSettled, DepartedSources, DepartedUse, Edge, Entries,
-    Exe, Gap, Image, Lifecycle, Mapping, Mechanism, MechanismEvidence, Module, NativeWitnesses,
-    Observation, OperationEvidence, Operations, PidNamespace, Placement, Preadmission, Refusal,
-    RetainedHistory, Return, SavedInventory, SemanticBudget, Snapshot, UnboundExe, UnboundPid,
-    UnboundUse,
+    Exe, Gap, Image, Instance, Lifecycle, Mapping, Mechanism, MechanismEvidence, Module,
+    NativeWitnesses, Observation, OperationEvidence, Operations, PidNamespace, Placement,
+    Preadmission, Refusal, RetainedHistory, Return, SavedInventory, SemanticBudget, Snapshot,
+    UnboundExe, UnboundPid, UnboundUse,
 };
 use crate::discovery::caller_registry::EntryObservation;
 use crate::semantics_edge::EDGE_SEMANTIC_LABELS;
@@ -123,6 +123,7 @@ pub(super) fn convert(value: &Value) -> Result<SavedInventory> {
         modules: &module_ids,
     };
     let sections = sections::read(&root, &ids)?;
+    unique_instances(&sections.instances, &departed)?;
     let snapshot = Snapshot {
         scope: root.text("scope")?,
         clock,
@@ -149,6 +150,28 @@ pub(super) fn convert(value: &Value) -> Result<SavedInventory> {
             provider_rows: sections.provider_rows,
         },
     })
+}
+
+/// An instance id names one instance, whether it still has its own row or was
+/// folded into its module: keys are joined to their application through it.
+fn unique_instances(live: &[Instance], departed: &[Option<DepartedSources>]) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    for (i, instance) in live.iter().enumerate() {
+        ensure!(
+            ids.insert(instance.id.as_str()),
+            "root.instances[{i}].id: duplicate instance id"
+        );
+    }
+    for (m, sources) in departed.iter().enumerate() {
+        let Some(sources) = sources else { continue };
+        for (i, (id, _)) in sources.folded_instances.iter().enumerate() {
+            ensure!(
+                ids.insert(id.as_str()),
+                "root.modules[{m}].departed_use.folded_instances[{i}].id: duplicate instance id"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The ids back in row order.
@@ -420,15 +443,11 @@ fn parse_departed_use(o: &Object<'_>) -> Result<Option<(DepartedUse, DepartedSou
         .collect::<Result<Vec<_>>>()?;
     let sources = DepartedSources {
         mechanisms: full,
-        folded_instances: d.optional_rows("folded_instances", |row| {
+        folded_instances: d.rows("folded_instances", |row| {
             Ok((row.text("id")?, row.text("caller")?))
         })?,
-        folded_saturated: d
-            .optional("folded_instances_saturated", Object::boolean)?
-            .unwrap_or(false),
-        folded_dropped: d
-            .optional("folded_instances_dropped", Object::uint)?
-            .unwrap_or(0),
+        folded_saturated: d.boolean("folded_instances_saturated")?,
+        folded_dropped: d.uint("folded_instances_dropped")?,
     };
     let departed = DepartedUse {
         callers: d.uint("callers")?,

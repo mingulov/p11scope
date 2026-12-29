@@ -55,9 +55,8 @@ def tables_may_be_missing(scene, command):
     """inventory reads a process's key and mechanism tables some time after
     the calls, so the rows of a process image that ends while the program
     goes on (the first image of exec, a forked or shell child) are there or
-    not as the timing falls (R3). In such a cell each of the two tables may
-    be missing those rows as a whole, or be missing altogether; rows that
-    are there must be equal."""
+    not as the timing falls (R3). In such a cell each row of that image may
+    be missing, one by one; what is there must be exactly right."""
     if not command.startswith("inventory"):
         return False
     return scene == "exec" or (scene in ("fork", "shell")

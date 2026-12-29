@@ -262,28 +262,51 @@ run 7 7 end fork
         self.assertTrue(row["pass"], row)
         self.assertNotIn("R3", row["detail"])
 
-    def test_rows_missing_as_a_whole_pass_with_the_name(self):
-        for started, uses, what in ((0, 0, "all rows"),
-                                    (1, 1, "the rows of the ended image")):
-            with self.subTest(what=what):
+    def test_a_row_of_the_ended_image_may_be_missing_one_by_one(self):
+        for started, uses, names in (
+                (1, 1, "key sign rsa, mechanism 0x40"),
+                (1, 2, "key sign rsa"), (2, 1, "mechanism 0x40")):
+            with self.subTest(names=names):
                 shutil.rmtree(self.out / "cells", ignore_errors=True)
                 row, found = self.forked(started, uses)
                 self.assertTrue(row["pass"], row)
-                self.assertIn(f"R3: key table without {what}", row["detail"])
-                self.assertIn(f"R3: mechanism table without {what}",
-                              row["detail"])
+                self.assertTrue(row["detail"].endswith(f"R3: missing {names}"),
+                                row)
 
-    def test_another_number_in_those_rows_is_red(self):
-        for started, uses, name in ((3, 2, "key sign rsa"),
-                                    (2, 3, "mechanism 0x40 calls")):
-            with self.subTest(name=name):
+    def test_a_row_of_the_ended_image_alone_may_be_missing_altogether(self):
+        report = inventory(entries=5)
+        report["edges"].append({"module": "m0", "caller": "c1",
+                                "entries": {"count": 1}})
+        truth = self.FORKED.replace("8 8 key sign RSA 2048",
+                                    "8 8 key sign EC 256")
+        self.cell(report, self.FORK, truth=truth)
+        report["semantic_edges"][0]["mechanisms"][0]["calls"] = 2
+        row, _ = self.judge(cell=self.FORK)
+        self.assertIn("key sign ec", row["detail"])
+
+    def test_any_other_number_in_those_rows_is_red(self):
+        for started, uses, name, printed in (
+                (3, 2, "key sign rsa", 3),
+                (2, 3, "mechanism 0x40 calls", 3),
+                (0, 2, "key sign rsa", 0),
+                (2, 0, "mechanism tables", "unavailable")):
+            with self.subTest(name=name, printed=printed):
                 shutil.rmtree(self.out / "cells", ignore_errors=True)
                 row, found = self.forked(started, uses)
                 self.assertFalse(row["pass"], row)
-                self.assertEqual(found, {name: 3})
+                self.assertEqual(found[name], printed)
+
+    def test_a_row_too_many_is_red(self):
+        report = inventory(entries=5)
+        report["object_observations"]["key_operations"].append(
+            {"category": "verify", "started": 1,
+             "inferred_family": {"value": None}})
+        self.cell(report, self.FORK, truth=self.FORKED)
+        self.assertEqual(self.judge(cell=self.FORK)[1]["key verify unknown"],
+                         1)
 
     def test_rows_of_a_live_image_may_not_be_missing(self):
-        row, found = self.forked(0, 0, ("softhsm", "plain", "inventory-pid"))
+        row, found = self.forked(1, 1, ("softhsm", "plain", "inventory-pid"))
         self.assertFalse(row["pass"], row)
 
     def test_missing_tables_are_counted_and_an_unseen_entry_is_printed(self):

@@ -338,39 +338,40 @@ def read_report(folder, meta, state):
     return profile_numbers(report, meta, state)
 
 
-def missing_tables(folder, meta, want, got):
-    """Take the rows of the R3 tables that are not there out of want, and
-    say which table lacked what."""
-    lines = (folder / "work" / "truth.txt").read_text(
-        encoding="utf-8").splitlines()
-    survivor = truth(folder / "work" / "truth.txt", meta["command"],
-                     surviving_image(lines))
-    notes = {}
+def table_rows(numbers, table):
+    """{row: {number name: value}} of one table: a mechanism's calls and
+    errors are one row."""
+    rows = collections.defaultdict(dict)
+    for name, value in numbers.items():
+        if name.startswith(table + " ") and name != "mechanism tables":
+            rows[name.removesuffix(" calls").removesuffix(" errors")][name] = value
+    return rows
+
+
+def missing_rows(folder, meta, want, got):
+    """Take out of want what the report lacks because a row of the program
+    that ended was not read, and name those rows. A row is let off only when
+    what is there is exactly what the surviving program did."""
+    path = folder / "work" / "truth.txt"
+    survivor = truth(path, meta["command"], surviving_image(
+        path.read_text(encoding="utf-8").splitlines()))
+    missing = []
     for table in ("key", "mechanism"):
-        def rows(numbers):
-            return {name: value for name, value in numbers.items()
-                    if name.startswith(table + " ")
-                    and name != "mechanism tables"}
-        have, full, alive = rows(got), rows(want), rows(survivor)
-        if have == full:
-            continue
-        if not have:
-            notes[table] = "all rows"
-        elif have == alive:
-            notes[table] = "the rows of the ended image"
-        else:
-            continue  # in part, or another number: compared as usual
-        for name in full:
-            del want[name]
-        want.update(have)
-        if table == "mechanism" and not have:
-            got.pop("mechanism tables", None)
-    return notes
+        have, full, alive = (table_rows(numbers, table)
+                             for numbers in (got, want, survivor))
+        for row, numbers in sorted(full.items()):
+            there = have.get(row, {})
+            if there != numbers and there == alive.get(row, {}):
+                missing.append(row)
+                for name in numbers:
+                    del want[name]
+                want.update(there)
+    return missing
 
 
-def differences(folder, state, notes=None):
+def differences(folder, state, missing=None):
     """{number: value the command printed} where it is not the driver's.
-    notes, a dict, takes the tables that R3 let be missing."""
+    missing, a list, takes the rows that R3 let be missing."""
     meta = json.loads((folder / "cell.json").read_text(encoding="utf-8"))
     if meta["error"]:
         raise Damaged(meta["error"])
@@ -380,9 +381,9 @@ def differences(folder, state, notes=None):
     want = truth(folder / "work" / "truth.txt", meta["command"])
     got, kinds = read_report(folder, meta, state)
     if tables_may_be_missing(meta["scene"], meta["command"]):
-        missed = missing_tables(folder, meta, want, got)
-        if notes is not None:
-            notes.update(missed)
+        rows = missing_rows(folder, meta, want, got)
+        if missing is not None:
+            missing.extend(rows)
     # A number that the command cannot print at all is one difference of
     # its own, not one per row.
     absent = {"key and session tables": ("key", "sessions"),
@@ -448,7 +449,7 @@ def judge(found, listed):
 
 def compare(out, known, matrix, missed=None):
     """(results rows, {cell: differences}) for the cells of the matrix.
-    missed, a dict, takes {cell: {table: what R3 let be missing}}."""
+    missed, a dict, takes {cell: rows that R3 let be missing}."""
     state = out.resolve() / "state"
     rows, found = [], {}
     extra = sorted(set(known) - set(MATRIX))
@@ -456,15 +457,15 @@ def compare(out, known, matrix, missed=None):
         name = "same-numbers-" + "-".join(cell)
         folder = out / "cells" / ".".join(cell)
         try:
-            notes = {}
-            found[cell] = differences(folder, state, notes)
+            missing = []
+            found[cell] = differences(folder, state, missing)
             problems = judge(found[cell], known.get(cell, {}))
             detail = (f"{len(found[cell])} listed differences"
                       if not problems else "; ".join(problems[:6]))
-            detail += "".join(f"; R3: {table} table without {what}"
-                              for table, what in notes.items())
-            if missed is not None and notes:
-                missed[cell] = notes
+            if missing:
+                detail += "; R3: missing " + ", ".join(missing)
+                if missed is not None:
+                    missed[cell] = missing
         except (Damaged, OSError, ValueError, KeyError, TypeError) as error:
             problems = [f"{type(error).__name__}: {error}"]
             detail = problems[0]
@@ -506,7 +507,7 @@ def main(argv):
     if may:
         counts = ", ".join(
             f"{table} rows missing in "
-            f"{sum(table in notes for notes in missed.values())}"
+            f"{sum(any(r.startswith(table) for r in rows) for rows in missed.values())}"
             for table in ("key", "mechanism"))
         print(f"R3: of {len(may)} cells where they may be: {counts}")
     if args.require == "full":

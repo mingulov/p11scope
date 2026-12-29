@@ -8060,7 +8060,8 @@ def capacity_refusal_judgment(directory, manifest, providers, owners, calls, all
     module_keys = {module["id"]: key for key, module in {**admitted, **refused}.items()}
     caller_keys = {caller["id"]: (caller.get("pid"), caller.get("start_time")) for caller in doc.get("callers", [])}
     caller_authorities = {caller["id"]: caller.get("image", {}).get("authority") for caller in doc.get("callers", [])}
-    authority_disclosed = any(gap.get("subject") == AUTHORITY_DISCLOSURE_SUBJECT for gap in doc.get("gaps", []))
+    authority_disclosed = any(row.get("subject") == AUTHORITY_DISCLOSURE_SUBJECT
+                              for row in doc.get("gaps", []) + doc.get("notes", []))
     edges = {}
     for edge in doc.get("edges", []):
         key = (caller_keys.get(edge.get("caller")), module_keys.get(edge.get("module")))
@@ -8304,7 +8305,8 @@ def capacity_oracle(directory):
                           admission.get("endpoints") == len(offsets), f"owned provider refused or incorrect endpoint count:{admission}")
         caller_keys = {caller["id"]: (caller.get("pid"), caller.get("start_time")) for caller in doc.get("callers", [])}
         caller_authorities = {caller["id"]: caller.get("image", {}).get("authority") for caller in doc.get("callers", [])}
-        authority_disclosed = any(gap.get("subject") == AUTHORITY_DISCLOSURE_SUBJECT for gap in doc.get("gaps", []))
+        authority_disclosed = any(row.get("subject") == AUTHORITY_DISCLOSURE_SUBJECT
+                                  for row in doc.get("gaps", []) + doc.get("notes", []))
         edges = {}
         for edge in doc.get("edges", []):
             key = (caller_keys.get(edge.get("caller")), module_keys.get(edge.get("module")))

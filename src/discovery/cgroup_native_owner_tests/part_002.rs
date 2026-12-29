@@ -381,20 +381,14 @@ fn cgroup_native_owner_reused_generation_never_inherits_native_image() {
         "the dead caller's owner is suspended on the next complete pass"
     );
     assert!(
-        scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner suspended"
-                && gap.caller == Some(scene.caller)
-                && gap.pid == Some(dead_pid)
-                && gap.reason == "the caller retired; its native owner was released"
-        }),
-        "the suspend reports by name: {:?}",
         scene
             .coordinator
             .registry()
             .gaps()
             .iter()
-            .map(|gap| (gap.subject.clone(), gap.reason.clone()))
-            .collect::<Vec<_>>()
+            .all(|gap| gap.subject != "native owner suspended"),
+        "a caller that ended has nothing left to be read: {:?}",
+        scene.coordinator.registry().gaps()
     );
     assert_eq!(
         scene.coordinator.registry().witness_census().bound,

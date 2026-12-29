@@ -160,6 +160,7 @@ impl<L> NativeLane<L> {
         let mut delta = std::mem::take(&mut self.backlog);
         delta.append(host.take_target_delta());
         host.order_drain_targets(&mut delta.endpoints, self.capture.backend().backend());
+        let owed = !delta.endpoints.is_empty() || !delta.info_revoked.is_empty();
         let receipt = self.capture.extend(
             delta,
             host.capture_targets(),
@@ -172,20 +173,34 @@ impl<L> NativeLane<L> {
         host.note_extend_receipt(&receipt, ReceiptKind::Pass);
         self.attached += receipt.attached.len();
         self.failed += receipt.failed.len();
-        if let Some(reason) = &receipt.refused
-            && !self.refusal_reported
-        {
-            self.refusal_reported = true;
-            host.note_scope_gap(
-                "native capture refused an extend".into(),
-                format!(
-                    "{reason}; providers admitted from now on are not attached and their usage \
-                     is not covered"
-                ),
-            );
-        }
+        self.note_refused_extend(host, &receipt, owed);
         self.backlog = receipt.deferred;
         self.cache_backlog_targets(host);
+    }
+
+    /// A refused extend means providers that are not attached. After the
+    /// clean end of a PID target with nothing left to attach there is none:
+    /// that process makes no more calls, and no other is watched.
+    fn note_refused_extend<Pin, H>(&mut self, host: &mut H, receipt: &ExtendReceipt, owed: bool)
+    where
+        L: CaptureLane<Pin>,
+        H: LaneHost<Pin> + ?Sized,
+    {
+        let Some(reason) = &receipt.refused else {
+            return;
+        };
+        let ended = matches!(receipt.custody, Some(ScopeCustody::PidExited { .. }));
+        if self.refusal_reported || (ended && !owed) {
+            return;
+        }
+        self.refusal_reported = true;
+        host.note_scope_gap(
+            "native capture refused an extend".into(),
+            format!(
+                "{reason}; providers admitted from now on are not attached and their usage \
+                 is not covered"
+            ),
+        );
     }
 
     /// Clones shared pins for backlog objects the cache lacks, so
@@ -243,18 +258,7 @@ impl<L> NativeLane<L> {
         host.note_extend_receipt(&receipt, ReceiptKind::Pass);
         self.attached += receipt.attached.len();
         self.failed += receipt.failed.len();
-        if let Some(reason) = &receipt.refused
-            && !self.refusal_reported
-        {
-            self.refusal_reported = true;
-            host.note_scope_gap(
-                "native capture refused an extend".into(),
-                format!(
-                    "{reason}; providers admitted from now on are not attached and their usage \
-                     is not covered"
-                ),
-            );
-        }
+        self.note_refused_extend(host, &receipt, !self.backlog.endpoints.is_empty());
     }
 
     /// Notes the lane backlog still deferred when the stop lands, for

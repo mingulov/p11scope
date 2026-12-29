@@ -456,7 +456,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // counted columns are lower bounds from here on. A validated
         // clean exit proof names the exit as the sole cause (no
         // records dropped); anything else is a generic loss.
-        if capture.original_pid_exit.is_some() {
+        let capture_exit_is_clean = capture.original_pid_exit.is_some();
+        if capture_exit_is_clean {
             self.registry.note_counted_pid_exit();
         } else {
             self.registry.note_counted_loss();
@@ -468,6 +469,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             ),
             until,
         );
+        // A program that simply ended lost nothing by it: the kernel keeps
+        // its counts, the reads at the stop take them, and a count that no
+        // row takes is named there with its own row.
+        if capture_exit_is_clean {
+            return;
+        }
         self.registry.record_gap(RegistryGap {
             caller: None,
             module: None,
@@ -500,6 +507,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // while running; after stop nothing stages (frozen facts).
             if had_exit && !capture.stopped {
                 self.registry.note_counted_loss();
+                // The clean exit filed no row, so this loss needs its own.
+                self.registry.record_gap(RegistryGap {
+                    caller: None,
+                    module: None,
+                    pid: None,
+                    subject: "native capture lifecycle evidence lost".into(),
+                    reason: loss.reason.clone(),
+                    budget: None,
+                    units: None,
+                });
             }
             return;
         }

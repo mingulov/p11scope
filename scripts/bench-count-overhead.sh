@@ -246,8 +246,11 @@ custody = [g for g in gaps
            if g.get("subject") == "native capture scope custody unproven"
            and "PID custody lost: the PID target exited" in g.get("reason", "")
            and g.get("caller") in (None, sample_caller)]
-if not leader and not custody:
-    sys.exit("demoted tail lacks exit-time evidence (no leader-exit or PID-custody gap)")
+# A program that simply ended files no custody row: its edge says it ended.
+ended = (coverage.get("detail") == "the PID target exited"
+         or edges[0].get("mapping", {}).get("state") == "ended")
+if not leader and not custody and not ended:
+    sys.exit("demoted tail lacks exit-time evidence (no leader exit, custody gap or ended edge)")
 for gap in gaps:
     rides = ((gap.get("caller") is None or gap.get("caller") == sample_caller)
              and (gap.get("module") is None or gap.get("module") == sample_module))

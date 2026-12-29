@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+use crate::discovery::caller_registry::NoteKind;
 #[path = "prearm_identity.rs"]
 mod prearm_identity;
 
@@ -877,7 +878,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         }
         if scan_pinned > 0 && self.coverage.say_scan_only_identity() {
-            self.registry.record_gap(RegistryGap {
+            let row = RegistryGap {
                 caller: None,
                 module: None,
                 pid: None,
@@ -886,7 +887,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .into(),
                 budget: None,
                 units: None,
-            });
+            };
+            // Where the kernel counts, only the way a program is told apart
+            // is weaker: less certain, not missing. A run that only scans
+            // has no calls to show, and the row stays a loss.
+            if self.coverage.capture().is_some() {
+                self.registry.record_note(row, NoteKind::ScanIdentity);
+            } else {
+                self.registry.record_gap(row);
+            }
         }
     }
 

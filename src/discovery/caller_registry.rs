@@ -183,6 +183,9 @@ pub(crate) enum NoteKind {
     /// Calls whose mechanism number is withheld because it is not in the
     /// list and the table only looks standard. `repeats` counts them.
     MechanismNotShown,
+    /// No kernel image identity: the program is told apart by PID, start
+    /// time and executable. The counts are read all the same.
+    ScanIdentity,
 }
 
 impl NoteKind {
@@ -198,6 +201,7 @@ impl NoteKind {
             Self::RefreshInterestsShed => "refresh_interests_shed",
             Self::DemandFallback => "demand_fallback",
             Self::MechanismNotShown => "mechanism_not_shown",
+            Self::ScanIdentity => "scan_identity",
         }
     }
 }

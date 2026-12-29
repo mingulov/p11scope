@@ -710,7 +710,7 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         let _ = writeln!(
             out,
             "note [{}] {} (no data lost)",
-            escape_controls(&note.subject),
+            escape_controls(gap_plain_subject(&note.subject, &note.reason)),
             escape_controls(&note.reason),
         );
     }

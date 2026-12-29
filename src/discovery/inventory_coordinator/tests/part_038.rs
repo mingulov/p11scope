@@ -461,6 +461,12 @@ fn a_counted_edge_after_a_clean_pid_exit_names_the_exit_not_dropped_records() {
         crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
+    let gaps = native.scene.coordinator.registry.gaps();
+    assert!(
+        gaps.iter()
+            .all(|gap| gap.subject != "native capture scope custody unproven"),
+        "a program that simply ended is no gap: {gaps:?}"
+    );
 }
 
 #[test]
@@ -619,6 +625,12 @@ fn a_later_lifecycle_loss_after_a_clean_pid_exit_clears_the_exit_claim() {
         crate::inventory_present::coverage_label_at(&coverage, None, 3_000),
         "counted until the PID target exited (lower bound)"
     );
+    let gaps = native.scene.coordinator.registry.gaps();
+    assert!(
+        gaps.iter()
+            .any(|gap| gap.subject == "native capture lifecycle evidence lost"),
+        "the later loss has its own row: {gaps:?}"
+    );
 }
 
 #[test]
@@ -674,7 +686,7 @@ fn a_later_loss_after_a_clean_pid_exit_records_a_gap_naming_that_loss() {
         .iter()
         .filter(|gap| gap.subject == "native capture scope custody unproven")
         .collect();
-    assert_eq!(gaps.len(), 2, "the exit gap plus the later-loss gap");
+    assert_eq!(gaps.len(), 1, "the exit is no gap, the later loss is one");
     assert!(
         gaps.iter().any(|gap| gap
             .reason
@@ -873,4 +885,30 @@ fn stream_view_unbound_sample_stays_bounded_under_churn() {
         &[1000, 1001, 1002, 1003, 1004],
         "the single group's sample keeps the oldest pids"
     );
+}
+
+#[test]
+fn the_weaker_program_identity_is_a_note_only_where_calls_are_counted() {
+    use crate::discovery::caller_registry::{GapClass, NoteKind};
+    for (counts, class) in [
+        (true, GapClass::Note(NoteKind::ScanIdentity)),
+        (false, GapClass::Loss),
+    ] {
+        let mut scene = CaptureScene::new(1);
+        if counts {
+            scene
+                .coordinator
+                .begin_capture_coverage(CaptureScopeCoverage::System);
+        }
+        scene.coordinator.record_authority_gaps(Vec::new(), 1);
+        scene.coordinator.commit_batch(false).unwrap();
+        let registry = &scene.coordinator.registry;
+        let found = registry
+            .gaps()
+            .iter()
+            .zip(registry.gap_classes())
+            .find(|(gap, _)| gap.subject == "exact image authority unavailable")
+            .map(|(_, class)| *class);
+        assert_eq!(found, Some(class), "counts {counts}");
+    }
 }

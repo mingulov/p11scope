@@ -1867,6 +1867,10 @@ note has the gap fields (`caller`, `module`, `pid`, `subject`, `reason`,
 - `demand_fallback`: sources that admission on a caller's first call could
   not queue, or handed back to the ordinary pass. A delay, not loss: the
   pass binds them in its own rotation.
+- `scan_identity`: a run that counts calls told programs apart by PID, start
+  time and executable, not by a kernel image identity. The counts are the
+  kernel's; a program that runs the same file again is not seen as a new one by
+  the scan. A run that only scans lists this under `gaps[]`.
 - `mechanism_not_shown`: calls through a table that only looks standard with a
   mechanism number that is not in the list of known mechanisms. The number is
   withheld; `repeats` counts the calls (up to the `--max-gaps` bound).

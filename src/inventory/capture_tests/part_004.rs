@@ -892,3 +892,29 @@ fn tick_receipt_forwards_only_on_forwardable_progress() {
         assert!(tick_receipt_forwards(&set));
     }
 }
+
+/// A PID target that ended with every provider attached: the refused
+/// extend that follows left nothing out. With a provider still to attach
+/// its calls were not seen, and the refusal stays a gap.
+#[test]
+fn a_refusal_after_the_target_ended_is_a_gap_only_with_providers_to_attach() {
+    for (owed, gaps) in [(false, 0), (true, 1)] {
+        let log = Log::default();
+        let mut host = ReceiptHost::with_absorbed_provider(100);
+        let mut lane = NativeLane::start(
+            checking_lane(&log, AttachBackend::Multi),
+            &mut host,
+            windows(),
+            None,
+        )
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+        if !owed {
+            lane.after_pass(&mut host);
+        }
+        lane.capture.refuse_extends = true;
+        lane.capture.target_ended = true;
+        lane.after_pass(&mut host);
+        assert_eq!(host.gaps.len(), gaps, "owed {owed}: {:?}", host.gaps);
+    }
+}

@@ -544,6 +544,8 @@ struct ScriptedLane {
     /// receipt carries the refusal and defers the whole delta, like the
     /// production facade's sticky refusal arm.
     refuse_extends: bool,
+    /// The PID target is gone, cleanly.
+    target_ended: bool,
     /// The worst single-attach wall time this lane reports per extend
     /// (the flush-fold twin varies it across ticks).
     attach_ns_max: u64,
@@ -623,6 +625,7 @@ impl ScriptedLane {
             backend: AttachWay::singles(),
             check_targets: false,
             refuse_extends: false,
+            target_ended: false,
             attach_ns_max: 0,
             exhaust_fds: false,
             extend_info: ScriptedExtendInfo::default(),
@@ -634,6 +637,16 @@ impl ScriptedLane {
     }
 
     fn custody(&self) -> ScopeCustody {
+        if self.target_ended {
+            let scope = crate::attach::capture::ScopeIncarnation {
+                pid: 7,
+                start_time: Some(500),
+            };
+            return ScopeCustody::PidExited {
+                at_ns: 600,
+                proof: crate::attach::capture::OriginalPidExit::scripted(self.domain, scope),
+            };
+        }
         match self.scope_coverage {
             CaptureScopeCoverage::System => ScopeCustody::System,
             CaptureScopeCoverage::Pid(_) => ScopeCustody::PidHeld,

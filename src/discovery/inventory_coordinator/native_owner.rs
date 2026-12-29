@@ -525,15 +525,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 self.semantic_tail.owner_lost(caller);
                 self.native_owners.scanned_owners.remove(&owner);
                 self.native_owners.churned_owners.remove(&owner);
-                self.registry.record_gap(RegistryGap {
-                    caller: Some(caller),
-                    module: None,
-                    pid: Some(pid),
-                    subject: "native owner suspended".into(),
-                    reason,
-                    budget: None,
-                    units: None,
-                });
+                // A caller that has ended has nothing left to be read.
+                if !retired {
+                    self.registry.record_gap(RegistryGap {
+                        caller: Some(caller),
+                        module: None,
+                        pid: Some(pid),
+                        subject: "native owner suspended".into(),
+                        reason,
+                        budget: None,
+                        units: None,
+                    });
+                }
             }
             Err(error) => {
                 self.refuse_scoped_native_owner(

@@ -22,10 +22,19 @@ const CUT_DOWN: u64 = 6;
 
 /// The report of a course, or why there is none, and what is wrong with it.
 pub(super) fn played(course: &[Event], files: &Arc<Files>) -> (Option<Report>, Vec<Fault>) {
+    played_and_told(course, files, false)
+}
+
+/// The same; `explain` puts what p11scope decided on the way in the report.
+pub(super) fn played_and_told(
+    course: &[Event],
+    files: &Arc<Files>,
+    explain: bool,
+) -> (Option<Report>, Vec<Fault>) {
     let played = catch_unwind(AssertUnwindSafe(|| {
         let _clock = crate::clock::posed::pose_all();
         let world = World::new(course);
-        let report = play(&world, files);
+        let report = play(&world, files, explain);
         let (runs, read) = (world.runs(), world.read_counts());
         let complete = world.lost_records() == 0 && world.room().is_none();
         let faults = judge(&runs, &read, complete, files, &report);

@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 use super::course::{course, text};
-use super::search::{Plan, played, search};
+use super::search::{Plan, played, played_and_told, search};
 use super::truth::Kind;
 use super::watch::Files;
 use std::sync::Arc;
@@ -17,16 +17,17 @@ fn setting(name: &str) -> Option<u64> {
     )
 }
 
-/// Shows the whole report of the course in the file that `P11SCOPE_COURSE`
-/// names.
+/// Shows what p11scope decided in the course in the file that
+/// `P11SCOPE_COURSE` names, and its whole report.
 #[test]
 fn a_course_from_a_file() {
     let Some(file) = std::env::var_os("P11SCOPE_COURSE") else {
         return;
     };
     let words = std::fs::read_to_string(file).expect("the file with the course");
-    let (report, faults) = played(&course(&words), &Arc::new(Files::new()));
+    let (report, faults) = played_and_told(&course(&words), &Arc::new(Files::new()), true);
     if let Some(report) = report {
+        println!("{}", report.decisions.as_deref().unwrap_or_default());
         println!("{}", report.text());
     }
     for fault in &faults {

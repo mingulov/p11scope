@@ -15,6 +15,9 @@ use crate::inspect_system::{
     ProcessRecord,
 };
 use crate::inventory::*;
+use crate::inventory_diagnostics::{
+    CaptureOutcome, CaptureSettlement, DiagnosticConfig, DiagnosticOutcome, RetainedIdentityView,
+};
 use crate::plan::AdmissionPolicy;
 use std::sync::Arc;
 
@@ -51,6 +54,20 @@ pub(super) struct Report {
     pub shown: Presentation,
     /// The same gaps as those shown, with the numbers that stand in the texts.
     pub gaps: Vec<(RegistryGap, u64)>,
+    /// What p11scope decided on the way, one line each, when it was asked.
+    pub decisions: Option<String>,
+}
+
+/// The world has no names for the decisions; its numbers are enough.
+struct Unnamed;
+
+impl RetainedIdentityView for Unnamed {
+    fn application(&self, _: u32) -> Option<&str> {
+        None
+    }
+    fn module(&self, _: u32) -> Option<&str> {
+        None
+    }
 }
 
 impl Report {
@@ -83,9 +100,9 @@ impl Report {
     }
 }
 
-/// Plays the course to its end.
-pub(super) fn play(world: &World, files: &Arc<Files>) -> Report {
-    let coordinator = InventoryCoordinator::new(
+/// Plays the course to its end. `explain` also asks for the decisions.
+pub(super) fn play(world: &World, files: &Arc<Files>, explain: bool) -> Report {
+    let mut coordinator = InventoryCoordinator::new(
         Scope::System,
         HookRegistry::builtin(),
         Vec::new(),
@@ -96,6 +113,10 @@ pub(super) fn play(world: &World, files: &Arc<Files>) -> Report {
             .map_or_else(RegistryLimits::default_limits, limits),
     )
     .expect("a coordinator");
+    if explain {
+        let decisions = coordinator.enable_diagnostics(DiagnosticConfig::default());
+        decisions.expect("room for the decisions");
+    }
     let mut watch = Watch {
         world: world.clone(),
         files: Arc::clone(files),
@@ -177,10 +198,21 @@ impl Watch {
         if coordinator.take_owed_tail_commit() || staged {
             coordinator.commit_batch(false).expect("the last commit");
         }
+        let decisions = coordinator.take_diagnostics(DiagnosticOutcome {
+            capture_outcome: CaptureOutcome::Completed,
+            capture_settlement: CaptureSettlement::Unavailable,
+        });
+        let decisions = decisions.map(|decisions| {
+            let mut lines = Vec::new();
+            let written = decisions.write_jsonl(&mut lines, &Unnamed, || false);
+            written.expect("the decisions can be written");
+            String::from_utf8(lines).expect("text")
+        });
         let registry = coordinator.registry();
         let gaps = registry.gaps().iter().cloned();
         Report {
             gaps: gaps.zip(registry.gap_repeats().iter().copied()).collect(),
+            decisions,
             shown: self.view(now_ns()),
         }
     }
@@ -234,8 +266,7 @@ impl PassDriver<Pin> for Watch {
     fn on_lane_stopped(&mut self) {
         self.coordinator.enter_terminal_phase();
         self.coordinator
-            .note_post_pass_newcomers(&self.world.live_pids(), 0);
-        self.coordinator.note_short_lived_never_scanned();
+            .note_unseen_at_stop(&self.world.live_pids(), 0);
     }
 }
 
@@ -266,7 +297,8 @@ fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sigh
     let read = read.count();
     Catalog {
         collection_start_ns: Some(began_ns),
-        arrivals_seen: None,
+        collection_end_ns: Some(now_ns()),
+        read_ns: sights.iter().filter_map(read_at).collect(),
         scan_status: "complete",
         lowering: Some(CatalogLowering {
             plan,
@@ -307,6 +339,11 @@ fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sigh
         unchanged: Default::default(),
         stopped: false,
     }
+}
+
+/// When the look read this process, if it did.
+fn read_at(sight: &Sight) -> Option<(u32, u64)> {
+    matches!(sight.found, Found::Maps { .. }).then_some((sight.pid, sight.began_ns))
 }
 
 fn object<'a>(

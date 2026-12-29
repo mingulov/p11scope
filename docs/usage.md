@@ -627,6 +627,21 @@ used no parameters or templates. Candidate-provider testing and observed
 application coverage remain separate evidence; neither certifies migration
 compatibility for unobserved calls or undecoded parameters.
 
+### Manifests from a library's symbols
+
+Where p11scope should not (or cannot) run the library to find its functions,
+`scripts/p11scope-manifest.py` writes a manifest from the symbols of the file
+and of its debug file; it only reads them:
+
+```bash
+python3 -I -S scripts/p11scope-manifest.py /usr/lib/libfoo.so -o libfoo.json
+sudo p11scope profile --pid <PID> --manifest libfoo.json -o observed-profile.json
+```
+
+A place from a manifest gets a hook only where the file exports that name or a
+function starts there; other places are named in the report. The section below
+says what the manifest holds and what the report says about it.
+
 ### Getter-only manifests (providers linked into a program)
 
 `p11scope-discover` loads its target with `dlopen`, so it cannot describe a

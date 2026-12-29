@@ -9,6 +9,15 @@ use std::collections::BTreeMap;
 
 use super::types::Label;
 
+/// A report records no p11scope version, so a part that is not there may have
+/// been lost or never written: the refusal says both.
+pub(super) fn missing_part(path: &str) -> String {
+    format!(
+        "{path}: missing required field (the report is damaged, or another p11scope version \
+         wrote it; only reports of the current format are read)"
+    )
+}
+
 pub(super) struct Object<'a> {
     pub(super) fields: &'a Map<String, Value>,
     pub(super) path: String,
@@ -27,7 +36,7 @@ impl<'a> Object<'a> {
     pub(super) fn value(&self, key: &str) -> Result<&'a Value> {
         self.fields
             .get(key)
-            .with_context(|| format!("{}: missing required field", self.field(key)))
+            .with_context(|| missing_part(&self.field(key)))
     }
     /// The rows of an array, each named by its position.
     pub(super) fn rows<T>(

@@ -2,7 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! The published schemas and the reader agree on what a report has to hold.
 
-use super::required::NOT_INSISTED_ON;
 use super::*;
 use std::collections::BTreeSet;
 
@@ -51,7 +50,7 @@ fn keys(
 }
 
 /// A report that no longer matches its schema after losing one field is not
-/// read, unless the reader says that it does not insist on that field.
+/// read.
 #[test]
 fn a_report_without_a_required_part_is_refused() {
     let validator = |text: &str| {
@@ -93,9 +92,6 @@ fn a_report_without_a_required_part_is_refused() {
                 .remove(&key);
             // Without its name a document is no report at all.
             if key == "schema" || valid(&damaged) {
-                continue;
-            }
-            if NOT_INSISTED_ON.contains(&path.as_str()) {
                 continue;
             }
             if report_from(&damaged, InputLimits::default()).is_ok() {

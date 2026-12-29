@@ -10,40 +10,12 @@ use anyhow::{Result, bail};
 use serde_json::Value;
 use std::sync::LazyLock;
 
+use super::object::missing_part;
+
 pub(super) enum Document {
     Inventory,
     Profile,
 }
-
-/// Required parts that reports of earlier 0.8 builds lack under the same
-/// schema version, and that the reader takes nothing from. Nothing else may
-/// be listed here: a field that the reader takes is always required.
-pub(super) const NOT_INSISTED_ON: &[&str] = &[
-    "budgets.callers.late_refused",
-    "budgets.callers.retired",
-    "budgets.callers.retired_with_calls",
-    "budgets.departed_use",
-    "budgets.edges.folded",
-    "budgets.edges.folded_entries",
-    "budgets.native_departed",
-    "edges[].entries.coverage.maybe_uncounted_before_ns",
-    "edges[].entries.coverage.uncounted_before_ns",
-    "evidence.coverage_retired_slots",
-    "evidence.learned_proof_gaps",
-    "evidence.member_stop_attached",
-    "evidence.member_stop_unattached",
-    "evidence.nest_suppressed",
-    "evidence.nest_untracked",
-    "evidence.pid_descendant_gaps_admitted",
-    "evidence.unseen_programs",
-    "modules[].departed_use.entries.coverage.mapped_before_watch",
-    "modules[].departed_use.entries.coverage.maybe_mapped_before_watch",
-    "modules[].departed_use.entries.coverage.maybe_uncounted_before_max_ns",
-    "modules[].departed_use.entries.coverage.uncounted_before_max_ns",
-    "modules[].departed_use.entries.coverage.until_min_ns",
-    "observation.semantic_capture.continued_across_misses",
-    "observation.semantic_capture.hook_misses",
-];
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).expect("the embedded schema is JSON")
@@ -81,7 +53,7 @@ pub(super) fn parts(value: &Value, document: Document) -> Result<()> {
 
 fn check(root: &Value, value: &Value, at: &str) -> Result<()> {
     if let Some(missing) = (Walk { root }).missing(root, value, at) {
-        bail!("root.{missing}: missing required field");
+        bail!(missing_part(&format!("root.{missing}")));
     }
     Ok(())
 }
@@ -140,7 +112,7 @@ impl Walk<'_> {
                     .filter_map(Value::as_str)
                 {
                     let path = join(at, key);
-                    if !fields.contains_key(key) && !not_insisted_on(&path) {
+                    if !fields.contains_key(key) {
                         return Some(path);
                     }
                 }
@@ -216,19 +188,4 @@ fn join(at: &str, key: &str) -> String {
     } else {
         format!("{at}.{key}")
     }
-}
-fn not_insisted_on(path: &str) -> bool {
-    // Row numbers do not matter to the list.
-    let mut plain = String::with_capacity(path.len());
-    let mut in_row = false;
-    for c in path.chars() {
-        match c {
-            '[' => in_row = true,
-            ']' => in_row = false,
-            _ if in_row => continue,
-            _ => {}
-        }
-        plain.push(c);
-    }
-    NOT_INSISTED_ON.contains(&plain.as_str())
 }

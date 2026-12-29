@@ -63,6 +63,12 @@ fn a_profile_without_a_part_is_refused() {
         remove(&mut document, pointer);
         let field = format!("root{}: missing required field", pointer.replace('/', "."));
         refused(pointer, &document, false, &field);
+        refused(
+            pointer,
+            &document,
+            false,
+            "another p11scope version wrote it",
+        );
     }
 }
 

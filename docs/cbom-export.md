@@ -183,8 +183,8 @@ missing part that the schema of the document requires, a value of the wrong
 type, a digest that is not 64 hex digits, a reference to a caller, module or
 key object that is not there, a repeated id or a section of another version
 ends the command with the field's name. No row is skipped. A refusal names the
-file. Some counters that earlier 0.8 builds did not write yet, and that
-neither command reads, are not insisted on.
+file.
+Reports of older p11scope versions are not read.
 
 Reader bounds are exactly the `inventory diff` per-input bounds (same
 constants, same help line); unknown additive input is bounded and

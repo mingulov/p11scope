@@ -182,7 +182,8 @@ versioned separately and are opaque, exact dispatch keys.
   is refused too, not read as a smaller one, and every refusal names the file.
   So is a report that lost any other part its schema requires (in a profile,
   for example `mechanisms` or `capture`), or that repeats an object or instance
-  id. Output for undamaged reports is unchanged.
+  id. Reports of older p11scope versions are not read. Output for reports of
+  this version is unchanged.
 
 ## [0.8.3] - 2026-12-29
 

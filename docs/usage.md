@@ -2759,7 +2759,8 @@ the final one. The throughput harness passes it through sudo with
 `inventory diff` compares saved [inventory v1](schema/inventory-v1.md)
 snapshots as an ordinary user. It performs no live process lookup, loads no
 provider, and requires no capture privileges. It accepts neither profile
-reports nor inventory-event JSONL.
+reports nor inventory-event JSONL. It reads only reports of the current
+format: reports of older p11scope versions are not read.
 
 ```bash
 p11scope inventory diff before.json after.json

@@ -495,9 +495,9 @@ fn run_prefix(module: &Path, out: &Path) -> Vec<String> {
 
 /// Shell wrapper: `sh -c` runs the workload twice sequentially. The
 /// shell never maps the provider, so every observed call is a
-/// grandchild's; both grandchildren land ledger-exact. Both retire
-/// between admission passes, so the verdict is honestly PARTIAL with
-/// two descendant gaps and zero loss.
+/// grandchild's; both grandchildren land ledger-exact. Each one is held
+/// at its load of the provider until the hooks are set, so there is no
+/// descendant gap and no loss.
 #[test]
 #[ignore = "privileged: run-tree shell-wrapper cell (root BPF capture, runtime SoftHSM workload + token)"]
 fn privileged_run_tree_shell_wrapper_shows_grandchild_calls() {
@@ -511,8 +511,7 @@ fn privileged_run_tree_shell_wrapper_shows_grandchild_calls() {
     // Drain settle: the shell holds the loop open two seconds after the
     // last grandchild so its exit record lands before the terminal drain
     // fixes its read position; without the settle the last exit strands
-    // past it on some hosts (Fedora) and the gap counts via the
-    // fail-closed sweep instead of the exit ledger.
+    // past it on some hosts (Fedora).
     // `exec` keeps the direct-child PID: no new process, no new exit.
     let script = format!(
         "{} {} {} 3; {} {} {} 3; exec sleep 2",
@@ -529,16 +528,15 @@ fn privileged_run_tree_shell_wrapper_shows_grandchild_calls() {
     let status = capture.wait_expect("run");
     assert!(status.success(), "run exits with the shell's status");
     let profile = read_profile(&out);
-    assert_honest_tree_gaps(&profile, 2);
+    assert_honest_tree(&profile);
     let want = sum_ledgers(&[ledger1, ledger2]);
     let sha = record_sha256(&profile, &module);
     assert_exact_counts(&function_calls(&profile, &sha), &want);
 }
 
 /// Double fork: the middle generation exits before the reparented
-/// leaf issues its calls. The leaf's ledger lands exact; the middle
-/// and the leaf both retire between admission passes (the direct
-/// child waits for both and exits last), so two descendant gaps stay.
+/// leaf issues its calls. The leaf's ledger lands exact and, the leaf
+/// being held at its load of the provider, no descendant gap stays.
 #[test]
 #[ignore = "privileged: run-tree double-fork cell (root BPF capture, runtime SoftHSM workload + token)"]
 fn privileged_run_tree_double_fork_shows_reparented_calls() {
@@ -561,7 +559,7 @@ fn privileged_run_tree_double_fork_shows_reparented_calls() {
     let status = capture.wait_expect("run");
     assert!(status.success(), "run exits with the fixture's status");
     let profile = read_profile(&out);
-    assert_honest_tree_gaps(&profile, 2);
+    assert_honest_tree(&profile);
     let want = sum_ledgers(&[ledger]);
     let sha = record_sha256(&profile, &module);
     assert_exact_counts(&function_calls(&profile, &sha), &want);
@@ -695,7 +693,7 @@ fn privileged_run_tree_outliving_child_is_disclosed() {
 /// first-use row. Judged by exact accounting (owner ruling 2026-11-15):
 /// every call after its function's first attach must land
 /// (`assert_exact_first_use_accounting`), and calls before a first attach
-/// require that row (PARTIAL also carries the descendant gaps). The
+/// require that row. The
 /// linger is load-bearing, not padding: at ~15 ms without it the debug
 /// observer under test cannot complete a proof scan inside one lifetime,
 /// so the cell would test build-profile speed instead of the fix; the
@@ -759,9 +757,7 @@ fn privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage() {
         early, 0,
         "calls entered before their first attach with the member-stop hook armed: {profile}"
     );
-    // The verdict stays PARTIAL: members that retired before admission
-    // stay counted gaps (checked below).
-    assert_eq!(verdict(&profile), "PARTIAL", "{profile}");
+    assert_verdict_follows_the_stops(&profile);
     let learned = evidence
         .get("learned_staged_files")
         .and_then(|learned| learned.as_u64())
@@ -770,21 +766,14 @@ fn privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage() {
         learned >= 1,
         "the run staged the learned provider file: {profile}"
     );
-    let gaps = evidence
-        .get("pid_descendant_gaps")
-        .and_then(|gaps| gaps.as_u64())
-        .expect("pid_descendant_gaps");
-    assert!(
-        gaps > 0,
-        "members that retired before admission stay counted: {profile}"
-    );
+    assert_every_program_held(&profile);
 }
 
 /// Pins the hold cell's mechanism and verdict shape on an already
 /// exact-accounted profile: the first-map stop held a mapper until
 /// attach (a fast attach that merely beat every mapper would leave it
-/// zero), the verdict stays PARTIAL, and the learned file plus the
-/// retired-member gaps stay counted. Each pin panics naming itself.
+/// zero), the verdict follows the partial stops, the learned file stays
+/// counted and every program was held. Each pin panics naming itself.
 fn assert_hold_cell_pins(profile: &serde_json::Value) {
     let evidence = profile.get("evidence").expect("evidence");
     // The hold did it: at least the first mapper resumed attached.
@@ -796,9 +785,7 @@ fn assert_hold_cell_pins(profile: &serde_json::Value) {
         held >= 1,
         "the first-map stop held a mapper until attach: {profile}"
     );
-    // The verdict stays PARTIAL: members that retired before admission
-    // stay counted gaps (checked below).
-    assert_eq!(verdict(profile), "PARTIAL", "{profile}");
+    assert_verdict_follows_the_stops(profile);
     let learned = evidence
         .get("learned_staged_files")
         .and_then(|learned| learned.as_u64())
@@ -807,14 +794,7 @@ fn assert_hold_cell_pins(profile: &serde_json::Value) {
         learned >= 1,
         "the run staged the learned provider file: {profile}"
     );
-    let gaps = evidence
-        .get("pid_descendant_gaps")
-        .and_then(|gaps| gaps.as_u64())
-        .expect("pid_descendant_gaps");
-    assert!(
-        gaps > 0,
-        "members that retired before admission stay counted: {profile}"
-    );
+    assert_every_program_held(profile);
 }
 
 /// The hold cell under an explicit `--pause auto`: 32 sequential
@@ -825,9 +805,9 @@ fn assert_hold_cell_pins(profile: &serde_json::Value) {
 /// accounting (owner ruling 2026-11-15) plus the zero-early pin:
 /// `member_stop_attached` proves the hold did it (a fast attach that
 /// merely beat every mapper would leave it zero), and a hook load refusal
-/// fails this cell, never passes it. The verdict stays PARTIAL: members
-/// that retired before admission stay counted gaps (checked below),
-/// exactly as in the default-flags twin.
+/// fails this cell, never passes it. No program is missed or left unread
+/// (checked below), and the verdict is judged as in the default-flags
+/// twin.
 #[test]
 #[ignore = "privileged: run-tree unprearmed shortlived auto-pause hold cell (root BPF capture, runtime SoftHSM workload + token)"]
 fn privileged_run_tree_unprearmed_shortlived_auto_pause_holds_first_mappers() {

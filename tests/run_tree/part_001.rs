@@ -808,19 +808,50 @@ fn verdict(profile: &serde_json::Value) -> &str {
         .unwrap_or_else(|| panic!("no completeness verdict: {profile}"))
 }
 
-/// The honest run-tree verdict for descendants that retired between
-/// admission passes: PARTIAL with exactly one descendant gap per
-/// never-admitted generation, zero event loss, the run cgroup scope,
-/// a measured zero handed back, and no run-scope refusal (no
-/// `run process tree` gap entry).
-fn assert_honest_tree_gaps(profile: &serde_json::Value, descendant_gaps: u64) {
-    assert_eq!(verdict(profile), "PARTIAL", "{profile}");
+/// A run that held every program is COMPLETE unless a stop ended partly
+/// (`pause_partial`), which happens on some hosts and runs and not others.
+/// The verdict follows that count exactly.
+fn assert_verdict_follows_the_stops(profile: &serde_json::Value) {
+    let partial = profile
+        .get("evidence")
+        .and_then(|evidence| evidence.get("pause_partial"))
+        .and_then(|count| count.as_u64())
+        .unwrap_or_else(|| panic!("no pause_partial: {profile}"));
+    let want = if partial > 0 { "PARTIAL" } else { "COMPLETE" };
+    assert_eq!(verdict(profile), want, "{profile}");
+}
+
+/// With `--pause auto` (the default) every new program is held until its
+/// hooks are set: no descendant is missed, no stop is left without its
+/// hooks, and no program ran unread.
+fn assert_every_program_held(profile: &serde_json::Value) {
     let evidence = profile.get("evidence").expect("evidence");
-    assert_eq!(
-        evidence.get("pid_descendant_gaps"),
-        Some(&serde_json::Value::from(descendant_gaps)),
-        "{profile}"
-    );
+    for (field, want) in [
+        ("pid_descendant_gaps", serde_json::json!(0)),
+        ("member_stop_unattached", serde_json::json!(0)),
+        (
+            "unseen_programs",
+            serde_json::json!({
+                "alive_at_end": 0,
+                "alive_at_end_pids": [],
+                "ended_unread": 0,
+                "ended_unread_pids": [],
+                "not_tracked": 0,
+            }),
+        ),
+    ] {
+        assert_eq!(evidence.get(field), Some(&want), "{field}: {profile}");
+    }
+}
+
+/// The honest run-tree verdict under the default pause policy: PARTIAL,
+/// every program held ([`assert_every_program_held`]), zero event loss,
+/// the run cgroup scope, a measured zero handed back, and no run-scope
+/// refusal (no `run process tree` gap entry).
+fn assert_honest_tree(profile: &serde_json::Value) {
+    assert_eq!(verdict(profile), "PARTIAL", "{profile}");
+    assert_every_program_held(profile);
+    let evidence = profile.get("evidence").expect("evidence");
     assert_eq!(
         evidence.get("run_tree_handed_back"),
         Some(&serde_json::Value::from(0)),

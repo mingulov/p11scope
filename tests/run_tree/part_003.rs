@@ -1,34 +1,96 @@
 
-/// The hold pin fires on a zero held count with everything else green:
-/// a fast attach that merely beat every mapper (PARTIAL, learned, gaps
-/// all nominal) fails exactly at the hold assertion, never passes as a
-/// held run. The live RED run fails earlier at zero-early, so this twin
-/// is the pin's failure-branch proof.
-#[test]
-#[should_panic(expected = "the first-map stop held a mapper until attach")]
-fn hold_cell_pins_reject_zero_held_count() {
-    assert_hold_cell_pins(&serde_json::json!({
-        "evidence": {
-            "member_stop_attached": 0,
-            "completeness": "PARTIAL",
-            "learned_staged_files": 1,
-            "pid_descendant_gaps": 3,
-        }
-    }));
-}
-
-/// The hold pins accept the healthy shape: held mappers, PARTIAL, the
-/// learned file and counted retired-member gaps.
-#[test]
-fn hold_cell_pins_accept_held_mapper_shape() {
-    assert_hold_cell_pins(&serde_json::json!({
+/// A report of the healthy hold cell: two held mappers, the learned
+/// file, and no program missed or left unread.
+fn held_report() -> serde_json::Value {
+    serde_json::json!({
         "evidence": {
             "member_stop_attached": 2,
             "completeness": "PARTIAL",
+            "pause_partial": 1,
             "learned_staged_files": 1,
-            "pid_descendant_gaps": 3,
+            "pid_descendant_gaps": 0,
+            "member_stop_unattached": 0,
+            "unseen_programs": {
+                "alive_at_end": 0,
+                "alive_at_end_pids": [],
+                "ended_unread": 0,
+                "ended_unread_pids": [],
+                "not_tracked": 0,
+            },
         }
-    }));
+    })
+}
+
+/// The hold pin fires on a zero held count with everything else green:
+/// a fast attach that merely beat every mapper fails exactly at the hold
+/// assertion, never passes as a held run. The live RED run fails earlier
+/// at zero-early, so this twin is the pin's failure-branch proof.
+#[test]
+#[should_panic(expected = "the first-map stop held a mapper until attach")]
+fn hold_cell_pins_reject_zero_held_count() {
+    let mut report = held_report();
+    report["evidence"]["member_stop_attached"] = 0.into();
+    assert_hold_cell_pins(&report);
+}
+
+/// The hold pins accept the healthy shape.
+#[test]
+fn hold_cell_pins_accept_held_mapper_shape() {
+    assert_hold_cell_pins(&held_report());
+}
+
+/// COMPLETE goes with no partial stop and PARTIAL with some; either one
+/// beside the other count is refused.
+#[test]
+fn the_verdict_must_follow_the_partial_stops() {
+    for (completeness, partial, ok) in [
+        ("COMPLETE", 0, true),
+        ("PARTIAL", 1, true),
+        ("PARTIAL", 0, false),
+        ("COMPLETE", 1, false),
+    ] {
+        let mut report = held_report();
+        report["evidence"]["completeness"] = completeness.into();
+        report["evidence"]["pause_partial"] = partial.into();
+        let passed = std::panic::catch_unwind(|| assert_hold_cell_pins(&report)).is_ok();
+        assert_eq!(passed, ok, "{completeness} with {partial} partial stops");
+    }
+}
+
+/// One missed descendant, one stop left without its hooks and one unread
+/// program each fail the check, and each is named.
+#[test]
+fn every_program_held_rejects_one_gap_one_unattached_one_unread() {
+    for (field, pointer) in [
+        ("pid_descendant_gaps", "/evidence/pid_descendant_gaps"),
+        ("member_stop_unattached", "/evidence/member_stop_unattached"),
+        (
+            "unseen_programs",
+            "/evidence/unseen_programs/alive_at_end",
+        ),
+        (
+            "unseen_programs",
+            "/evidence/unseen_programs/ended_unread",
+        ),
+        ("unseen_programs", "/evidence/unseen_programs/not_tracked"),
+    ] {
+        let mut report = held_report();
+        *report.pointer_mut(pointer).expect("field") = 1.into();
+        let failed = std::panic::catch_unwind(|| assert_every_program_held(&report))
+            .expect_err(pointer);
+        let text = failed.downcast_ref::<String>().expect("message");
+        assert!(text.contains(field), "{pointer}: {text}");
+    }
+    assert_every_program_held(&held_report());
+}
+
+/// The exact counts of the cells reject one missing call.
+#[test]
+#[should_panic(expected = "exact count for C_Sign")]
+fn exact_counts_reject_one_missing_call() {
+    let ledger = BTreeMap::from([("C_Sign".to_string(), 3)]);
+    assert_exact_counts(&ledger, &ledger);
+    assert_exact_counts(&BTreeMap::from([("C_Sign".to_string(), 2)]), &ledger);
 }
 
 /// Unprearmed short-lived descendants under `--pause never`: 32 sequential
@@ -493,8 +555,8 @@ fn privileged_run_tree_non_member_provider_is_never_staged() {
 }
 
 /// Many children: 32 sequential grandchildren through one shell loop
-/// land ledger-exact in one profile, with one descendant gap each:
-/// every grandchild retires between admission passes.
+/// land ledger-exact in one profile with no descendant gap: each one is
+/// held at its load of the provider until the hooks are set.
 #[test]
 #[ignore = "privileged: run-tree many-children cell (root BPF capture, runtime SoftHSM workload + token)"]
 fn privileged_run_tree_many_children_land_exact() {
@@ -526,7 +588,7 @@ fn privileged_run_tree_many_children_land_exact() {
     let status = capture.wait_expect("run");
     assert!(status.success(), "run exits with the shell's status");
     let profile = read_profile(&out);
-    assert_honest_tree_gaps(&profile, 32);
+    assert_honest_tree(&profile);
     let want = sum_ledgers(&ledgers);
     let sha = record_sha256(&profile, &module);
     assert_exact_counts(&function_calls(&profile, &sha), &want);

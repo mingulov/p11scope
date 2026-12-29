@@ -78,14 +78,15 @@ pub(in crate::discovery::engine) fn scanned_targets_without(
     modules: &[&ScannedModule],
     pinned: &PinnedObjects,
     ignored: &BTreeSet<PinnedObjectId>,
-) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
+) -> Option<NamedTargets> {
     modules
         .iter()
         .flat_map(|module| {
             module.tables.iter().flat_map(move |table| {
                 table.entries.iter().map(move |entry| {
                     let id = pinned.id_for_scanned(module, entry.object, &entry.object_path)?;
-                    Some((!ignored.contains(&id)).then_some((id, entry.file_offset)))
+                    let place = (entry.name.to_string(), entry.file_offset);
+                    Some((!ignored.contains(&id)).then_some((id, place)))
                 })
             })
         })

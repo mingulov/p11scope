@@ -102,7 +102,7 @@ fn scan_view_matches_by_hash_then_path_and_needs_a_pin() {
     assert!(view.agrees, "the recorded sha256 is the pinned one");
     let manifest_target = manifest_targets(&m, &own).unwrap();
     assert_eq!(manifest_target.len(), 1);
-    let (manifest_target, manifest_offset) = manifest_target.iter().next().unwrap();
+    let (manifest_target, (_, manifest_offset)) = manifest_target.iter().next().unwrap();
     assert_eq!(*manifest_offset, 0x40);
     assert_eq!(
         own.summary(*manifest_target).unwrap().path,

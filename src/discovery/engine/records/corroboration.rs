@@ -140,14 +140,8 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
             else {
                 continue;
             };
-            let same = pinned.exactly_same_targets(&scan_targets, pinned, &own_targets);
-            outcomes.push((
-                false,
-                match same {
-                    true => ScanAnswer::Confirms,
-                    false => ScanAnswer::Contradicts,
-                },
-            ));
+            let answer = exact_tables(pinned, &scan_targets, pinned, &own_targets);
+            outcomes.push((false, answer));
         }
         // A manifest with no comparable target set leaves the recorded
         // outcome standing for the whole object, as a walk's does.
@@ -258,6 +252,24 @@ pub(in crate::discovery::engine) fn resolve_outcome_owner(
     }
 }
 
+/// Places in files, each under the name that stands for it: a right place
+/// under a wrong name agrees with nothing.
+pub(crate) type NamedTargets = BTreeSet<(PinnedObjectId, (String, u64))>;
+
+/// The rule for manifests that claim whole tables: exactly the names and places
+/// that the scan's tables hold.
+fn exact_tables(
+    pinned: &PinnedObjects,
+    scan: &NamedTargets,
+    manifest_pins: &PinnedObjects,
+    own: &NamedTargets,
+) -> ScanAnswer {
+    match pinned.exactly_same_targets(scan, manifest_pins, own) {
+        true => ScanAnswer::Confirms,
+        false => ScanAnswer::Contradicts,
+    }
+}
+
 /// What the scan's table says about the places of one manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::discovery::engine) enum ScanAnswer {
@@ -272,21 +284,20 @@ pub(in crate::discovery::engine) enum ScanAnswer {
 /// `scan` is in `pinned`, `own` are the manifest's places in `manifest_pins`.
 pub(in crate::discovery::engine) fn targets_agree(
     pinned: &PinnedObjects,
-    scan: &BTreeSet<(PinnedObjectId, u64)>,
+    scan: &NamedTargets,
     manifest: &Manifest,
     manifest_pins: &PinnedObjects,
-    own: &BTreeSet<(PinnedObjectId, u64)>,
+    own: &NamedTargets,
 ) -> ScanAnswer {
-    let answer = |agree: bool| match agree {
-        true => ScanAnswer::Confirms,
-        false => ScanAnswer::Contradicts,
-    };
     // A getter a table lacks says nothing against it.
     if crate::manifest_input::is_getter_only(manifest) {
-        return answer(pinned.shares_targets(scan, manifest_pins, own));
+        return match pinned.shares_targets(scan, manifest_pins, own) {
+            true => ScanAnswer::Confirms,
+            false => ScanAnswer::Contradicts,
+        };
     }
     if !crate::manifest_input::claims_no_table(manifest) {
-        return answer(pinned.exactly_same_targets(scan, manifest_pins, own));
+        return exact_tables(pinned, scan, manifest_pins, own);
     }
     // Places from symbols: one that the table does not hold is another place of
     // the function when the file itself exports the name there. That only
@@ -309,14 +320,15 @@ pub(in crate::discovery::engine) fn targets_agree(
             else {
                 return false;
             };
-            if pinned.shares_targets(scan, manifest_pins, &BTreeSet::from([(id, file_offset)])) {
+            let place = (function.name.clone(), file_offset);
+            if pinned.shares_targets(scan, manifest_pins, &BTreeSet::from([(id, place.clone())])) {
                 seen = true;
                 return true;
             }
             exported
                 .entry(id)
                 .or_insert_with(|| crate::discovery::scan::exported_places(manifest_pins, id))
-                .contains(&(function.name.clone(), file_offset))
+                .contains(&place)
         });
     match (consistent, seen) {
         (false, _) => ScanAnswer::Contradicts,

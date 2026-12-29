@@ -229,9 +229,9 @@ use self::pressure::*;
 #[cfg(test)]
 pub(crate) fn targets_agree_for_test(
     pinned: &PinnedObjects,
-    scan: &std::collections::BTreeSet<(crate::discovery::identity::PinnedObjectId, u64)>,
+    scan: &NamedTargets,
     manifest: &p11scope_manifest::manifest::Manifest,
-    own: &std::collections::BTreeSet<(crate::discovery::identity::PinnedObjectId, u64)>,
+    own: &NamedTargets,
 ) -> &'static str {
     corroboration_label(corroborate_manifest(
         false,

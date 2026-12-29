@@ -404,7 +404,7 @@ fn getter_targets_join_corroboration_only_for_getter_only_manifests() {
     let offsets = |m: &Manifest| -> Vec<u64> {
         manifest_target_resolutions(m)
             .into_iter()
-            .filter_map(|resolution| match resolution {
+            .filter_map(|(_, resolution)| match resolution {
                 Resolution::Resolved { file_offset, .. } => Some(*file_offset),
                 _ => None,
             })

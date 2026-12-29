@@ -279,12 +279,23 @@ fn every_place_of_a_name_is_hooked() {
     // place: no contradiction. A place that neither explains is one.
     use crate::discovery::engine::targets_agree_for_test;
     let object = pinned.id_for_path(&manifest.module_path).unwrap();
-    let own: BTreeSet<_> = hooked.iter().map(|offset| (object, *offset)).collect();
+    // The places the manifest names, each under its name, as a table of the
+    // scan would give them.
+    let own: BTreeSet<_> = (manifest.surfaces.iter())
+        .flat_map(|surface| &surface.functions)
+        .filter_map(|function| match function.resolution {
+            Resolution::Resolved { file_offset, .. } => {
+                Some((object, (function.name.clone(), file_offset)))
+            }
+            _ => None,
+        })
+        .collect();
     let exported = crate::discovery::scan::exported_places(&pinned, object);
     assert_eq!(exported.len(), 1, "{exported:?}");
-    let exported = exported.first().unwrap().1;
-    let held: BTreeSet<_> = (own.iter().copied())
-        .filter(|(_, offset)| *offset != exported)
+    let (name, exported) = exported.first().unwrap().clone();
+    let held: BTreeSet<_> = (own.iter())
+        .filter(|(_, (_, offset))| *offset != exported)
+        .cloned()
         .collect();
     let answer = |scan: &BTreeSet<_>, manifest: &Manifest| {
         targets_agree_for_test(&pinned, scan, manifest, &own)
@@ -301,7 +312,7 @@ fn every_place_of_a_name_is_hooked() {
     // The table holds the other place and the file explains the exported one.
     assert_eq!(answer(&held, &manifest), "agreed");
     // The static place is in no table and is not exported.
-    let other = BTreeSet::from([(object, exported + 16)]);
+    let other = BTreeSet::from([(object, (name, exported + 16))]);
     assert_eq!(answer(&other, &manifest), "conflict");
     // Exports explain a place, they confirm none.
     let exports = only(&[exported]);
@@ -381,4 +392,55 @@ fn a_manifest_of_another_build_is_refused() {
         panic!("a manifest of another build was pinned");
     };
     assert!(format!("{refused:?}").contains("sha256"), "{refused:?}");
+}
+
+/// A library of two functions, both exported, with a table that names each at
+/// its own place: the manifest that exchanges the two names agrees with
+/// neither the table nor the exports.
+#[test]
+fn a_right_place_under_the_wrong_name_is_a_disagreement() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("two.c");
+    std::fs::write(
+        &source,
+        "int C_GetInfo(void) { return 1; }\nint C_GetSlotList(void) { return 2; }\n",
+    )
+    .unwrap();
+    let library = dir.path().join("two.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O2", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let library = library.canonicalize().unwrap();
+    let mut manifest = written(&library, dir.path());
+    let pinned = pin_manifest_objects(&manifest).unwrap();
+    let object = pinned.id_for_path(&manifest.module_path).unwrap();
+    let places = |manifest: &Manifest| -> BTreeSet<_> {
+        (manifest.surfaces.iter())
+            .flat_map(|surface| &surface.functions)
+            .filter_map(|function| match function.resolution {
+                Resolution::Resolved { file_offset, .. } => {
+                    Some((object, (function.name.clone(), file_offset)))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let table = places(&manifest);
+    use crate::discovery::engine::targets_agree_for_test;
+    let answer =
+        |manifest: &Manifest| targets_agree_for_test(&pinned, &table, manifest, &places(manifest));
+    assert_eq!(answer(&manifest), "agreed");
+    for function in &mut manifest.surfaces[0].functions {
+        if matches!(function.resolution, Resolution::Resolved { .. }) {
+            function.name = match function.name.as_str() {
+                "C_GetInfo" => "C_GetSlotList".into(),
+                _ => "C_GetInfo".into(),
+            };
+        }
+    }
+    assert_eq!(answer(&manifest), "conflict");
 }

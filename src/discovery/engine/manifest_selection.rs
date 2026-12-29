@@ -26,7 +26,7 @@ pub(crate) fn capture_manifest_object_key(
 /// getter-only manifest's targets are its getters. Beside a walked surface
 /// a getter's code is not a table entry, so it stays out of the exact
 /// walked set (it would manufacture a Conflict).
-pub(crate) fn manifest_target_resolutions(m: &Manifest) -> Vec<&Resolution> {
+pub(crate) fn manifest_target_resolutions(m: &Manifest) -> Vec<(&str, &Resolution)> {
     let getters = if crate::manifest_input::is_getter_only(m) {
         &m.getters[..]
     } else {
@@ -35,8 +35,8 @@ pub(crate) fn manifest_target_resolutions(m: &Manifest) -> Vec<&Resolution> {
     m.surfaces
         .iter()
         .flat_map(|surface| &surface.functions)
-        .map(|function| &function.resolution)
-        .chain(getters.iter().map(|getter| &getter.resolution))
+        .map(|function| (function.name.as_str(), &function.resolution))
+        .chain((getters.iter()).map(|getter| (getter.name.as_str(), &getter.resolution)))
         .collect()
 }
 

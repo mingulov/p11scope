@@ -325,12 +325,13 @@ impl PinnedObjects {
 
     /// Whether two target sets, whose IDs can belong to separate pin stores, are
     /// the same places in the same files ([`Self::is_same_file`]). Numeric IDs
-    /// are never compared across stores.
-    pub fn exactly_same_targets(
+    /// are never compared across stores. A place is what stands in a file: an
+    /// offset, or a name with its offset.
+    pub fn exactly_same_targets<T: Ord + Clone>(
         &self,
-        targets: &BTreeSet<(PinnedObjectId, u64)>,
+        targets: &BTreeSet<(PinnedObjectId, T)>,
         other: &Self,
-        other_targets: &BTreeSet<(PinnedObjectId, u64)>,
+        other_targets: &BTreeSet<(PinnedObjectId, T)>,
     ) -> bool {
         self.compare_targets(targets, other, other_targets, |ours, theirs| ours == theirs)
     }
@@ -341,11 +342,11 @@ impl PinnedObjects {
     /// a decoded table that holds one of them at that exact place
     /// corroborates it, and a table that lacks one says nothing against it
     /// (a provider may publish its tables one getter at a time).
-    pub fn shares_targets(
+    pub fn shares_targets<T: Ord + Clone>(
         &self,
-        targets: &BTreeSet<(PinnedObjectId, u64)>,
+        targets: &BTreeSet<(PinnedObjectId, T)>,
         other: &Self,
-        other_targets: &BTreeSet<(PinnedObjectId, u64)>,
+        other_targets: &BTreeSet<(PinnedObjectId, T)>,
     ) -> bool {
         self.compare_targets(targets, other, other_targets, |ours, theirs| {
             !ours.is_disjoint(&theirs)
@@ -353,9 +354,9 @@ impl PinnedObjects {
     }
 
     /// The objects of `targets`; none when one is missing or has no digest.
-    fn files_of(
+    fn files_of<T>(
         &self,
-        targets: &BTreeSet<(PinnedObjectId, u64)>,
+        targets: &BTreeSet<(PinnedObjectId, T)>,
     ) -> Option<BTreeMap<PinnedObjectId, &Entry>> {
         let entry = |id| self.by_id.get(id).filter(|it| !it.sha256.is_empty());
         targets
@@ -364,12 +365,12 @@ impl PinnedObjects {
             .collect()
     }
 
-    fn compare_targets(
+    fn compare_targets<T: Ord + Clone>(
         &self,
-        targets: &BTreeSet<(PinnedObjectId, u64)>,
+        targets: &BTreeSet<(PinnedObjectId, T)>,
         other: &Self,
-        other_targets: &BTreeSet<(PinnedObjectId, u64)>,
-        compare: impl FnOnce(BTreeSet<(usize, u64)>, BTreeSet<(usize, u64)>) -> bool,
+        other_targets: &BTreeSet<(PinnedObjectId, T)>,
+        compare: impl FnOnce(BTreeSet<(usize, T)>, BTreeSet<(usize, T)>) -> bool,
     ) -> bool {
         let (Some(ours), Some(theirs)) = (self.files_of(targets), other.files_of(other_targets))
         else {
@@ -388,11 +389,17 @@ impl PinnedObjects {
             }
         }
         let (of_ours, of_theirs) = numbers.split_at(ours.len());
-        let places = |targets: &BTreeSet<_>, ids: Vec<PinnedObjectId>, numbers: &[usize]| {
+        fn places<T: Ord + Clone>(
+            targets: &BTreeSet<(PinnedObjectId, T)>,
+            ids: Vec<PinnedObjectId>,
+            numbers: &[usize],
+        ) -> Option<BTreeSet<(usize, T)>> {
             let numbers: BTreeMap<_, _> = ids.into_iter().zip(numbers.iter().copied()).collect();
-            let places: BTreeSet<_> = targets.iter().map(|(id, at)| (numbers[id], *at)).collect();
+            let places: BTreeSet<_> = (targets.iter())
+                .map(|(id, at)| (numbers[id], at.clone()))
+                .collect();
             (places.len() == targets.len()).then_some(places)
-        };
+        }
         let both = places(targets, ours.into_keys().collect(), of_ours).zip(places(
             other_targets,
             theirs.into_keys().collect(),

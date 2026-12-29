@@ -9,7 +9,7 @@ use super::*;
 pub(in crate::discovery::engine) fn scanned_targets(
     modules: &[&ScannedModule],
     pinned: &PinnedObjects,
-) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
+) -> Option<NamedTargets> {
     scanned_targets_without(modules, pinned, &BTreeSet::new())
 }
 /// Scans one process and pins every object the scan named. The scan's own skips and

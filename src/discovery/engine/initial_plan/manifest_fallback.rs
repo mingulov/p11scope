@@ -101,20 +101,20 @@ pub(in crate::discovery::engine) fn corroborate_manifest(
 pub(in crate::discovery::engine) fn manifest_targets(
     m: &Manifest,
     pinned: &PinnedObjects,
-) -> Option<BTreeSet<(PinnedObjectId, u64)>> {
+) -> Option<NamedTargets> {
     manifest_target_resolutions(m)
         .into_iter()
-        .filter_map(|resolution| match *resolution {
+        .filter_map(|(name, resolution)| match *resolution {
             Resolution::Resolved {
                 object,
                 file_offset,
             } => {
                 let record = m.objects.iter().find(|o| o.id == object)?;
-                Some((record, file_offset))
+                Some((record, (name.to_string(), file_offset)))
             }
             _ => None,
         })
-        .map(|(record, file_offset)| Some((pinned.id_for_path(&record.path)?, file_offset)))
+        .map(|(record, place)| Some((pinned.id_for_path(&record.path)?, place)))
         .collect()
 }
 

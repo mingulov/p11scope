@@ -733,3 +733,38 @@ fn demand_t2_reused_pid_reports_image_moved() {
         "caller image moved before demand admission"
     );
 }
+
+/// A row about the calls of a process that is gone names it: it is not counted
+/// as a program that nobody read as well. What it started after those calls is.
+#[test]
+fn a_program_with_a_row_about_its_calls_is_not_counted_again() {
+    let gone = 4_100_000_000;
+    for (moved, later) in [(false, false), (true, false), (true, true)] {
+        let mut coordinator = coordinator_for_demand();
+        coordinator.leader_exit.exit_clocks_comparable = true;
+        let live = std::collections::BTreeSet::new();
+        (coordinator.engine.unseen).listed(
+            &live,
+            Some(10),
+            Some(20),
+            true,
+            |_| None,
+            std::collections::BTreeSet::new,
+        );
+        coordinator.note_unread_start(gone, 50);
+        if later {
+            coordinator.note_unread_start(gone, 150);
+        }
+        coordinator.note_program_end(gone, 200);
+        // Its calls were made at 100.
+        let entry = entry_for(gone, 19, 1, NOW);
+        if moved {
+            coordinator.note_demand_moved(&entry, far_deadline());
+        } else {
+            coordinator.note_demand_exited(&entry, far_deadline());
+        }
+        coordinator.note_unseen_at_stop(&[], 0);
+        let total = coordinator.engine.unseen.report().total();
+        assert_eq!(total, u64::from(later), "moved {moved}, later {later}");
+    }
+}

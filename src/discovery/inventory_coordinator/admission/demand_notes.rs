@@ -43,6 +43,15 @@ fn name_program(reason: &mut String, exe: Option<&DepartedExe>) {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// A row below names the program that made these calls, so it is not
+    /// counted as one that nobody read as well. Only clocks that can be
+    /// compared tell it from a program that the process started later.
+    fn has_row_for_its_calls(&mut self, entry: &DemandEntry) {
+        if self.leader_exit.clocks_comparable() {
+            self.note_start_has_own_row(entry.pid, entry.first_call_ns);
+        }
+    }
+
     /// The process ended before it could be admitted. Its calls keep their
     /// provider and their count, and get no caller row or key details.
     /// What is missing is evidence only a live process gives: a pin (pidfd
@@ -63,6 +72,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             entry.pid, entry.calls,
         );
         name_program(&mut reason, exe.as_ref());
+        self.has_row_for_its_calls(entry);
         self.registry.record_gap(RegistryGap {
             caller: None,
             module: entry.provider,
@@ -109,6 +119,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let exe = self.program_at(entry.pid, entry.first_call_ns, deadline);
             name_program(&mut reason, exe.as_ref());
         }
+        self.has_row_for_its_calls(entry);
         self.registry.record_gap(RegistryGap {
             caller,
             module: entry.provider,

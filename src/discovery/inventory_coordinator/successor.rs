@@ -171,6 +171,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Option<()> {
         let caller = transition.caller();
         if self.successor.pending_successors.contains_key(&caller) {
+            // Each row below names the new program.
+            self.note_start_has_own_row(transition.pid(), now_ns);
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,
@@ -214,6 +216,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pending_exact,
         );
         let Some((pid, pin)) = self.adapter.retire_for_exec_handoff(caller, now_ns) else {
+            self.note_start_has_own_row(transition.pid(), now_ns);
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,

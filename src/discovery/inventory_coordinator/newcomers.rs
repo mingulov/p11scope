@@ -368,7 +368,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
         for pid in self.looked_rows.named_pids() {
-            self.engine.unseen.has_own_row(pid, now, None);
+            // The row speaks for what the process ran last, also when it has
+            // ended since.
+            if self.engine.unseen.is_known(pid) {
+                self.engine.unseen.last_has_own_row(pid);
+            } else {
+                self.engine.unseen.has_own_row(pid, now, None);
+            }
         }
         for pid in &live {
             self.tell_caller(*pid, |record| record.first_seen_ns);

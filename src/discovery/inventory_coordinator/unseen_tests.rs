@@ -640,3 +640,15 @@ fn inventory_of_one_process_names_only_what_it_starts() {
         assert_eq!(scene.stop(&[]), expected);
     }
 }
+
+/// A process has a row that says it was not looked at, and it has ended since:
+/// the row names it.
+#[test]
+fn an_ended_process_with_a_row_of_its_own_is_not_counted_again() {
+    let mut scene = Scene::system();
+    scene.read((10, 20), &[1]);
+    scene.0.record_until_next_look(row_about(GONE));
+    scene.exec(GONE, 25);
+    scene.end(GONE, 27);
+    assert_eq!(scene.stop(&[1]), Unseen::default());
+}

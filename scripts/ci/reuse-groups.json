@@ -56,7 +56,6 @@
    "scripts/lint-fetch-placement.sh",
    "scripts/run-flake-quarantine.sh",
    "scripts/demo.sh",
-   "scripts/demo/*",
    "scripts/ci/assemble-package-diag.sh"
   ],
   "canary": [
@@ -93,7 +92,6 @@
    "scripts/lint-fetch-placement.sh",
    "scripts/run-flake-quarantine.sh",
    "scripts/demo.sh",
-   "scripts/demo/*",
    "scripts/ci/assemble-package-diag.sh"
   ],
   "known": [

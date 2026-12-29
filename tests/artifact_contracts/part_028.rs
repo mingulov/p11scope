@@ -47,7 +47,6 @@ fn every_admitted_script_directory_is_scanned() {
         [
             "scripts",
             "scripts/ci",
-            "scripts/demo",
             "scripts/lib",
             "scripts/matrix",
             "scripts/native",

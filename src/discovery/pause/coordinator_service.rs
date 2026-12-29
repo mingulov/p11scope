@@ -577,6 +577,14 @@ impl PauseCoordinator {
         match self.observe_resumed(io, deadline, install_successor) {
             Ok(()) => {}
             Err(ResumeFault::Key(error)) => return self.fail_key(io, error),
+            // The child could not be seen to run again. Under `auto` that
+            // costs this stop and not the recording: wake the child once
+            // more, go on without the pause and report it. A wake that fails
+            // still ends the capture, so that no thread stays stopped.
+            Err(ResumeFault::Other(error)) if self.policy == PausePolicy::Auto => {
+                self.release_owed = true;
+                return self.fail_cycle(io, error, false);
+            }
             Err(ResumeFault::Other(error)) => return self.fail_cycle(io, error, true),
         }
         if self.renewed.is_current()

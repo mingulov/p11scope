@@ -235,7 +235,7 @@
     }
 
     #[test]
-    fn generation_mismatch_after_resume_is_lifecycle_fatal() {
+    fn generation_mismatch_after_resume_is_partial() {
         let mut io = successful_io(vec![record(10, 0, false)]);
         io.resume_authorization = Some(None);
         io.same_generation_results = VecDeque::from([Ok(true), Ok(false)]);
@@ -243,15 +243,14 @@
         coordinator.successors_left = 0;
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
         assert_eq!(
             coordinator.counters(),
             PauseCounters {
                 attempts: 1,
                 confirmed: 0,
-                partial: 0,
+                partial: 1,
                 unavailable: 0,
             }
         );
@@ -303,13 +302,17 @@
 
             let result = coordinator.service(&mut io);
 
-            assert_eq!(result.is_ok(), confirms, "{name}: {result:?}");
+            assert!(result.is_ok(), "{name}: {result:?}");
             assert_eq!(
                 coordinator.counters().confirmed,
                 u64::from(confirms),
                 "{name}"
             );
-            assert_eq!(coordinator.counters().partial, 0, "{name}");
+            assert_eq!(
+                coordinator.counters().partial,
+                u64::from(!confirms),
+                "{name}"
+            );
         }
     }
 
@@ -334,7 +337,7 @@
     }
 
     #[test]
-    fn all_stopped_at_the_resume_deadline_fails_without_waiting_past_it() {
+    fn all_stopped_at_the_resume_deadline_is_partial_without_waiting_past_it() {
         let mut io = successful_io(vec![record(10, 0, false)]);
         io.post_resume_all_stopped = true;
         io.resume_authorization = Some(None);
@@ -343,16 +346,17 @@
         coordinator.successors_left = 0;
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
+        assert_partial(&coordinator);
         assert_eq!(
             io.events.iter().filter(|event| **event == "wait").count(),
             2
         );
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            1
+            2,
+            "the child is woken once more"
         );
     }
 
@@ -920,4 +924,39 @@
 
     fn waits(io: &FakeIo) -> usize {
         io.events.iter().filter(|event| **event == "wait").count()
+    }
+
+    /// A thread list that cannot be read after the resume: under `auto` the
+    /// child is woken again and the recording goes on; a required pause ends
+    /// it, as it promises.
+    #[test]
+    fn an_unreadable_child_after_the_resume_ends_only_a_required_pause() {
+        for policy in [PausePolicy::Auto, PausePolicy::Always] {
+            let mut io = successful_io(vec![record(10, 0, false)]);
+            io.resume_authorization = Some(None);
+            io.states = VecDeque::from([
+                Ok(stopped()),
+                Ok(stopped()),
+                Ok(stopped()),
+                Err("cannot read task 42 state".into()),
+            ]);
+            let mut coordinator = PauseCoordinator::for_test(policy, 41, 9, stopped());
+            coordinator.successors_left = 0;
+            coordinator.arm_for_test();
+
+            let result = coordinator.service(&mut io);
+
+            let resumes = io.events.iter().filter(|event| **event == "resume").count();
+            match policy {
+                PausePolicy::Always => {
+                    assert!(resumes >= 1, "{:?}", io.events);
+                    assert!(result.unwrap_err().lifecycle());
+                }
+                _ => {
+                    assert_eq!(resumes, 2, "woken once more: {:?}", io.events);
+                    result.unwrap();
+                    assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+                }
+            }
+        }
     }

@@ -791,7 +791,7 @@
     }
 
     #[test]
-    fn final_resume_all_stopped_to_deadline_is_lifecycle_fatal_not_partial() {
+    fn final_resume_all_stopped_to_deadline_is_partial_and_woken_again() {
         let mut io = successful_io(vec![record(10, 0, false)]);
         io.post_resume_all_stopped = true;
         io.resume_authorization = Some(None);
@@ -799,21 +799,20 @@
         coordinator.successors_left = 0;
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
         assert_eq!(
             coordinator.counters(),
             PauseCounters {
                 attempts: 1,
                 confirmed: 0,
-                partial: 0,
+                partial: 1,
                 unavailable: 0,
             }
         );
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            1
+            2
         );
     }
 
@@ -878,9 +877,9 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
-        let error = coordinator.service(&mut io).unwrap_err();
+        coordinator.service(&mut io).unwrap();
 
-        assert!(error.lifecycle());
+        assert_eq!(coordinator.counters().partial, 1);
         assert_eq!(coordinator.counters().confirmed, 0);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),

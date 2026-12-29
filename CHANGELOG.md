@@ -25,6 +25,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `run` could end with exit status 1 when a thread of the program ended while
+  p11scope stopped it to add hooks. Such a thread is now left out. When a stop
+  fails for another reason, `--pause auto` wakes the program, goes on without
+  that stop and reports `pause: partial`.
 - A manifest could put a hook in the middle of an instruction, which ended the
   watched program. A place from a manifest now gets a hook only where the file
   exports that name or a function starts, as the places that p11scope reads

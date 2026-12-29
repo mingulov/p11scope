@@ -1332,7 +1332,11 @@ after resuming the child, so a later loader hit is paused like any other;
 each incomplete cycle stays a counted partial attempt while the chain
 continues, and four straight incompletes retire the chain with a counted
 named gap (the retirement count is
-`evidence.pause_engine_incomplete_retirements`). Under `--pause always`
+`evidence.pause_engine_incomplete_retirements`). A thread of the child that
+ends while it is being stopped is left out. When a stop cannot be completed, or
+the child cannot be seen to run again, `--pause auto` wakes it once more, goes
+on without that stop and counts a partial attempt. It ends the run only when the
+child cannot be woken. Under `--pause always`
 the run fails instead (exit nonzero with the pause error), but the calls
 already captured are still written to the `-o` report, which reads
 `PARTIAL`; every counted shape reads `pause: partial`, never

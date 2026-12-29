@@ -7,34 +7,62 @@
 use super::*;
 use scopekit_procfs::stat::{parse_task_start, parse_task_state};
 use scopekit_procfs::status::{status_stop_pending, status_untraced};
+use std::path::{Path, PathBuf};
 
-/// One value from each task's `/proc/<pid>/task/<tid>/stat`, by thread id. An
-/// unreadable task, or an empty task set, is an error.
+/// Whether a `/proc` read failed because the thread or the program is gone:
+/// the entry was removed, or it was opened and the read found no task.
+fn is_gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
+/// The `stat` file of every thread listed in `task_dir`. A thread that ended
+/// since the list was made is left out, and so is every thread of a program
+/// that is gone. A program that exits threads all the time is an ordinary one.
+fn thread_stats(task_dir: &Path) -> Result<Vec<(u32, Vec<u8>)>, String> {
+    let failed = |error| format!("cannot enumerate {}: {error}", task_dir.display());
+    let directory = match std::fs::read_dir(task_dir) {
+        Ok(directory) => directory,
+        Err(error) if is_gone(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(failed(error)),
+    };
+    let mut threads = Vec::new();
+    for entry in directory {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if is_gone(&error) => break,
+            Err(error) => return Err(failed(error)),
+        };
+        let tid: u32 = entry
+            .file_name()
+            .to_string_lossy()
+            .parse()
+            .map_err(|_| format!("invalid task directory in {}", task_dir.display()))?;
+        match std::fs::read(entry.path().join("stat")) {
+            Ok(stat) => threads.push((tid, stat)),
+            Err(error) if is_gone(&error) => {}
+            Err(error) => return Err(format!("cannot read task {tid} state: {error}")),
+        }
+    }
+    Ok(threads)
+}
+
+fn task_dir(pid: u32) -> PathBuf {
+    PathBuf::from(format!("/proc/{pid}/task"))
+}
+
+/// One value from each task's `/proc/<pid>/task/<tid>/stat`, by thread id
+/// (see [`thread_stats`]). Empty when the program is gone.
 fn read_each_task<T>(
     pid: u32,
     parse: impl Fn(&[u8]) -> Option<T>,
 ) -> Result<BTreeMap<u32, T>, String> {
-    let directory = std::fs::read_dir(format!("/proc/{pid}/task"))
-        .map_err(|error| format!("cannot enumerate task set for pid {pid}: {error}"))?;
-    let mut tasks = BTreeMap::new();
-    for entry in directory {
-        let entry =
-            entry.map_err(|error| format!("cannot enumerate task for pid {pid}: {error}"))?;
-        let name = entry.file_name();
-        let tid: u32 = name
-            .to_string_lossy()
-            .parse()
-            .map_err(|_| format!("invalid task directory for pid {pid}"))?;
-        let stat = std::fs::read(entry.path().join("stat"))
-            .map_err(|error| format!("cannot read task {tid} state: {error}"))?;
-        let value = parse(&stat).ok_or_else(|| format!("cannot parse task {tid} state"))?;
-        tasks.insert(tid, value);
-    }
-    if tasks.is_empty() {
-        Err(format!("pid {pid} has an empty task set"))
-    } else {
-        Ok(tasks)
-    }
+    thread_stats(&task_dir(pid))?
+        .into_iter()
+        .map(|(tid, stat)| {
+            let value = parse(&stat).ok_or_else(|| format!("cannot parse task {tid} state"))?;
+            Ok((tid, value))
+        })
+        .collect()
 }
 
 /// Every task of `pid` and its `/proc` state letter. Crate-visible so the
@@ -58,20 +86,7 @@ pub(super) fn read_stop_landed(pid: u32) -> Result<bool, String> {
     if !status_untraced(&status) {
         return Err(format!("pid {pid} may be traced"));
     }
-    let tasks = std::fs::read_dir(format!("/proc/{pid}/task"))
-        .map_err(|error| format!("cannot enumerate task set for pid {pid}: {error}"))?;
-    for task in tasks {
-        let task = task.map_err(|error| format!("cannot enumerate task for pid {pid}: {error}"))?;
-        let stat = match std::fs::read(task.path().join("stat")) {
-            Ok(stat) => stat,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ESRCH) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(format!("cannot read a task state of pid {pid}: {error}")),
-        };
+    for (_, stat) in thread_stats(&task_dir(pid))? {
         match parse_task_state(&stat) {
             Some(b'T' | b't') => return Ok(true),
             Some(_) => {}
@@ -183,3 +198,28 @@ pub(super) fn hold_until_the_attach_tick_passes(
 }
 
 pub(crate) use crate::process::clock_tick_ns;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thread that ends between the list and the read is left out, and a
+    /// program that is gone has no threads; neither is an error.
+    #[test]
+    fn a_thread_that_is_gone_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        for tid in ["7", "8"] {
+            std::fs::create_dir(dir.path().join(tid)).unwrap();
+        }
+        std::fs::write(dir.path().join("7/stat"), b"7 (a) T 1").unwrap();
+        // 8 is listed and has no stat any more.
+        assert_eq!(
+            thread_stats(dir.path()),
+            Ok(vec![(7, b"7 (a) T 1".to_vec())])
+        );
+        assert_eq!(thread_stats(&dir.path().join("gone")), Ok(Vec::new()));
+        // What the read of an opened `stat` says for a thread that ended.
+        assert!(is_gone(&std::io::Error::from_raw_os_error(libc::ESRCH)));
+        assert!(!is_gone(&std::io::Error::from_raw_os_error(libc::EACCES)));
+    }
+}

@@ -166,7 +166,7 @@ fn projection_takes_every_auxiliary_row() {
     document["object_observations"] = json!({
         "version": 9, "revision": 1, "status": "populated", "reason": "none",
         "objects": [
-            {"object": 0, "label": "aes_128",
+            {"object": 0, "label": "aes_128", "creation": null,
              "established": metadata_block(Some(4), Some(31), Some(16)),
              "successful_key_references": 1}
         ],

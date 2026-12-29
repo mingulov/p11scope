@@ -325,8 +325,9 @@ fn cgroup_membership_uncertainty_is_a_known_label_with_nonempty_evidence() {
 #[test]
 fn instance_s1_additive_arrays_still_obey_parser_limits() {
     let mut v = fixture();
-    v["instances"] = json!([{"id":"i0"}]);
-    v["semantic_edges"] = json!([{"instance":"i0","extra":[null,true,1]}]);
+    v["instances"] = json!([{"id":"i0","caller":"c0","module":"m0"}]);
+    v["semantic_edges"] =
+        json!([{"caller":"c0","module":"m0","mechanisms":null,"extra":[null,true,1]}]);
     let raw = bytes(&v);
     let mut limits = InputLimits {
         bytes: raw.len(),

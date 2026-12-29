@@ -6,6 +6,7 @@ use super::file_read_tables::{hooks, learned, named_in_advance, rows, scan, syst
 use super::*;
 use crate::discovery::scan::IN_ANOTHER_LIBRARY_REASON;
 use crate::test_support::half_loaded::HalfLoadable;
+use std::path::Path;
 
 /// What the plan and the lasting report say of the provider: the functions of
 /// each table, and how many functions are said to be missing.
@@ -22,12 +23,25 @@ fn told(engine: &Engine, files: &HalfLoadable) -> Told {
     let planned = modules.filter(|module| module.path == path);
     let tables = planned.clone().flat_map(|module| &module.tables);
     let history = engine.publish.capture_facts().visible_history();
+    // A look with the scope of the whole machine also reads the programs of
+    // other tests: only what is said of this file counts.
+    let ours = |module: plan::ModuleId| {
+        let known = history.modules.get(&module);
+        known.is_some_and(|known| known.path == path)
+    };
+    let listed = history.tables.iter();
+    let listed = listed.filter(|(table, _)| ours(table.module()));
+    let skips = history.skips.iter();
+    let skips = skips.filter(|(skip, _)| ours(skip.module()));
     let open = |it: &&Skipped| it.reason == IN_ANOTHER_LIBRARY_REASON;
     let gaps = planned.flat_map(|module| &module.skipped).filter(open);
     Told {
         planned: tables.map(|table| table.entries).collect(),
-        reported: history.tables.values().map(|table| table.entries).collect(),
-        missing: [gaps.count(), history.skips.values().filter(open).count()],
+        reported: listed.map(|(_, table)| table.entries).collect(),
+        missing: [
+            gaps.count(),
+            skips.map(|(_, skip)| skip).filter(open).count(),
+        ],
     }
 }
 
@@ -42,13 +56,35 @@ fn reading(engine: &Engine, files: &HalfLoadable) -> usize {
         .count()
 }
 
-/// The names of the hooked functions of the other library.
-fn hooked_elsewhere(engine: &Engine) -> usize {
+/// How many functions of the library this provider is linked with are hooked.
+fn hooked_elsewhere(engine: &Engine, files: &HalfLoadable) -> usize {
+    let theirs = files.theirs();
     let plan = &engine.publish.plan;
     let slots = plan.slots.iter();
     slots
-        .filter(|slot| plan.is_active(slot.index) && slot.object_path.ends_with("libtheirs.so"))
+        .filter(|slot| plan.is_active(slot.index) && Path::new(&slot.object_path) == theirs)
         .count()
+}
+
+/// Another program with another provider, alive beside the test as the
+/// programs of other tests are. Nothing of it may count.
+struct Bystander {
+    _process: LazyLoader,
+    _dir: tempfile::TempDir,
+    _files: HalfLoadable,
+}
+
+fn bystander() -> Bystander {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN", "-DWITH_A_HOLE"]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut process = LazyLoader::spawn(dir.path(), &files.provider);
+    process.send(b'L');
+    process.wait_for(b"P11SCOPE_LAZY loaded\n");
+    Bystander {
+        _process: process,
+        _dir: dir,
+        _files: files,
+    }
 }
 
 /// Shows a process with the provider to the engine.
@@ -58,6 +94,10 @@ fn show(engine: &mut Engine, session: &mut ScriptedSession, files: &HalfLoadable
     process.send(b'L');
     process.wait_for(b"P11SCOPE_LAZY loaded\n");
     scan(engine, session, process.pid(), files);
+    // A later look of a capture reads every program of the machine, the
+    // bystander too. On a busy machine it can come during any of the steps.
+    refresh_inventory_with(engine, session);
+    apply_ordinary_batch(engine, session, Vec::new()).unwrap();
     process
 }
 
@@ -66,12 +106,13 @@ fn show(engine: &mut Engine, session: &mut ScriptedSession, files: &HalfLoadable
 /// is gone.
 #[test]
 fn a_learned_table_with_a_foreign_function_has_its_others() {
+    let _other = bystander();
     for more in [&["-DTHEIR_SIGN"][..], &["-DTHEIR_SIGN", "-DINTERFACE"]] {
         let files = HalfLoadable::linked_with_another(more);
         let (mut engine, mut session) = learned(&files);
         let from_file = hooks(&engine, &files);
         assert_eq!(from_file.len(), 67 + more.len() - 1);
-        assert_eq!(hooked_elsewhere(&engine), 0);
+        assert_eq!(hooked_elsewhere(&engine, &files), 0);
         let open = Told {
             planned: vec![67],
             reported: vec![67],
@@ -87,7 +128,7 @@ fn a_learned_table_with_a_foreign_function_has_its_others() {
             missing: [0; 2],
         };
         assert_eq!(told(&engine, &files), whole);
-        assert_eq!(hooked_elsewhere(&engine), 1);
+        assert_eq!(hooked_elsewhere(&engine, &files), 1);
         assert_eq!(hooks(&engine, &files), from_file);
 
         drop(process);
@@ -110,6 +151,7 @@ fn a_learned_table_with_a_foreign_function_has_its_others() {
 /// Each of the two is told once, also when a process completes the first.
 #[test]
 fn a_table_behind_a_completed_one_is_told_once() {
+    let _other = bystander();
     let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN", "-DWITH_A_HOLE"]);
     let (mut engine, mut session) = learned(&files);
     assert_eq!(told(&engine, &files).reported, [67, 67]);
@@ -122,6 +164,7 @@ fn a_table_behind_a_completed_one_is_told_once() {
 /// never starts to read arguments.
 #[test]
 fn a_table_with_a_foreign_getter_keeps_its_mechanisms() {
+    let _other = bystander();
     let files = HalfLoadable::linked_with_another(&["-DTHEIR_GETTER", "-DINTERFACE"]);
     let mut living = system_engine();
     let mut session = ScriptedSession::default();
@@ -140,6 +183,7 @@ fn a_table_with_a_foreign_getter_keeps_its_mechanisms() {
 /// start. All functions of the file are still hooked before the capture.
 #[test]
 fn a_named_file_with_a_foreign_function_is_completed_by_a_process() {
+    let _other = bystander();
     let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
     let mut engine = named_in_advance(&files);
     let before = told(&engine, &files);
@@ -170,6 +214,7 @@ fn a_named_file_with_a_foreign_function_is_completed_by_a_process() {
 /// reading is there again: the provider does not lose its hooks.
 #[test]
 fn a_dropped_row_of_a_process_leaves_the_file_its_table() {
+    let _other = bystander();
     let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
     let mut engine = named_in_advance(&files);
     let mut other = system_engine();
@@ -219,6 +264,7 @@ fn a_dropped_row_of_a_process_leaves_the_file_its_table() {
 /// another one. It is the same table at the same place, and listed once.
 #[test]
 fn a_table_read_with_fewer_functions_is_not_listed_again() {
+    let _other = bystander();
     let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
     let mut engine = named_in_advance(&files);
     let mut other = system_engine();
@@ -301,7 +347,7 @@ fn hooks_stay_while_an_unread_program_has_the_file() {
         let mut views = engine.view_table.views.iter();
         let ended = views.find(|view| view.pid() == first.pid()).unwrap().id();
         assert_eq!(told(&engine, &files).planned, [68]);
-        assert_eq!(hooked_elsewhere(&engine), 1);
+        assert_eq!(hooked_elsewhere(&engine, &files), 1);
 
         let dir = tempfile::tempdir().unwrap();
         let mut other = LazyLoader::spawn(dir.path(), &files.provider);

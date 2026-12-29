@@ -295,6 +295,12 @@ impl HalfLoadable {
         }
     }
 
+    /// The other library of [`Self::linked_with_another`].
+    pub(crate) fn theirs(&self) -> PathBuf {
+        let theirs = self._theirs.as_ref().expect("linked with another library");
+        theirs.path().join("libtheirs.so")
+    }
+
     /// A link-time address in the library's code: its text starts there.
     pub(crate) const NUMBER_IN_THE_CODE: u64 = 0x1000_1000;
 

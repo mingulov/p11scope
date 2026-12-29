@@ -4,13 +4,7 @@
 //! of them, so their field names and order are part of its output.
 
 use serde::{Serialize, Serializer};
-use std::{collections::BTreeMap, fs::File};
-
-#[derive(Debug)]
-pub(crate) struct LoadedSnapshot {
-    pub snapshot: Snapshot,
-    pub source: File,
-}
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Snapshot {

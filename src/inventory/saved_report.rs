@@ -45,16 +45,13 @@ pub(crate) use bounded::{
 };
 // The rows it hands out.
 pub(crate) use types::{
-    ActiveOperation, Admission, AdmissionChange, Attach, Budget, Budgets, Caller, Clock, Counters,
-    Coverage, CryptoFacts, DepartedEntries, DepartedIdentity, DepartedInstances, DepartedMapping,
-    DepartedMech, DepartedOperations, DepartedSettled, DepartedSources, DepartedUse, Edge, Entries,
-    Established, EstablishedSource, Exe, Gap, Image, Instance, KeyObjectRow, Label, Lifecycle,
-    LoadedSnapshot, Mapping, Mechanism, MechanismEvidence, MechanismLimitRow, Module,
-    NativeWitnesses, ObjectSection, Observation, OperationEvidence, Operations, PidNamespace,
-    Placement, Preadmission, ProfileMechanism, ProfileModule, ProviderInfo, ProviderRows, Refusal,
-    RetainedHistory, Return, SavedInventory, SavedProfile, SavedReport, SemanticBudget,
-    SemanticEdge, Snapshot, TokenRow, UnboundExe, UnboundPid, UnboundUse,
+    Admission, Budgets, Caller, Clock, Coverage, DepartedIdentity, DepartedUse, Edge, Entries,
+    Established, EstablishedSource, Exe, Label, Lifecycle, Mapping, Mechanism, Module,
+    NativeWitnesses, Observation, PidNamespace, Refusal, SavedInventory, SavedProfile, SavedReport,
+    Snapshot, UnboundUse,
 };
+#[cfg(test)]
+pub(crate) use types::{AdmissionChange, UnboundExe, UnboundPid};
 
 #[derive(Debug)]
 pub(crate) struct Loaded<T> {

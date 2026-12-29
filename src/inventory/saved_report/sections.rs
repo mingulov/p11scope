@@ -122,10 +122,10 @@ fn objects(section: &Object<'_>) -> Result<ObjectSection> {
 /// An established slot with a value and the source it came from. Query
 /// answers and creation successes qualify alike; a value without a known
 /// source is damage.
-fn slot<T>(
-    block: &Object<'_>,
+fn slot<'a, T>(
+    block: &Object<'a>,
     name: &str,
-    read: impl FnOnce(&Object<'_>, &str) -> Result<T>,
+    read: impl FnOnce(&Object<'a>, &str) -> Result<T>,
 ) -> Result<Option<Established<T>>> {
     let Some(field) = block.optional_object(name)? else {
         return Ok(None);

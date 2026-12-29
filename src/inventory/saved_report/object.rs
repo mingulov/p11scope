@@ -33,14 +33,14 @@ impl<'a> Object<'a> {
     pub(super) fn rows<T>(
         &self,
         key: &str,
-        read: impl FnMut(Object<'a>) -> Result<T>,
+        mut read: impl FnMut(Object<'a>) -> Result<T>,
     ) -> Result<Vec<T>> {
         let path = self.field(key);
         self.array(key)?
             .iter()
             .enumerate()
             .map(|(i, v)| Object::new(v, format!("{path}[{i}]")))
-            .map(|row| row.and_then(read))
+            .map(|row| row.and_then(&mut read))
             .collect()
     }
     /// An array that only some writers put there: absent reads as empty.

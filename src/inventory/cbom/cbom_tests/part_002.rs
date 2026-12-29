@@ -291,12 +291,11 @@ fn inventory_document_with_info(
     tokens: Vec<Value>,
     mechanisms: Vec<Value>,
 ) -> Vec<u8> {
-    serde_json::to_vec(&json!({
+    complete_inventory(json!({
         "schema": "p11scope/inventory/v1",
         "scope": "pid:4242",
         "clock": {"basis": "CLOCK_MONOTONIC", "unit": "ns"},
         "observation": {"started_ns": 100, "ended_ns": 200, "passes": 1, "usage_feed": true},
-        "budgets": {},
         "callers": callers,
         "modules": modules,
         "edges": edges,
@@ -309,7 +308,6 @@ fn inventory_document_with_info(
         "gaps": [],
         "gaps_suppressed": 0
     }))
-    .unwrap()
 }
 
 fn library_component(document: &Value, bom_ref: &str) -> Value {
@@ -382,12 +380,11 @@ fn cbom_refused_manufacturer_omits_supplier() {
 
 #[test]
 fn cbom_projection_rejects_unknown_info_version() {
-    let bytes = serde_json::to_vec(&json!({
+    let bytes = complete_inventory(json!({
         "schema": "p11scope/inventory/v1",
         "scope": "pid:4242",
         "clock": {"basis": "CLOCK_MONOTONIC", "unit": "ns"},
         "observation": {"started_ns": 100, "ended_ns": 200, "passes": 1, "usage_feed": true},
-        "budgets": {},
         "callers": [caller("c0", Some("/bin/driver"))],
         "modules": [module("m0", "/lib/p.so", Some(&"a".repeat(64)))],
         "edges": [edge("c0", "m0", None)],
@@ -399,8 +396,7 @@ fn cbom_projection_rejects_unknown_info_version() {
         },
         "gaps": [],
         "gaps_suppressed": 0
-    }))
-    .unwrap();
+    }));
     let error = parse_input(&bytes).unwrap_err().to_string();
     assert!(error.contains("provider_observations"), "{error}");
 }

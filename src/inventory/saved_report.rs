@@ -43,17 +43,28 @@ pub(crate) use bounded::{
     DEFAULT_INPUT_BYTES, DEFAULT_INPUT_DEPTH, DEFAULT_INPUT_NODES, DEFAULT_INPUT_ROWS,
     DEFAULT_INPUT_STRING_BYTES, InputLimits,
 };
-pub(in crate::inventory) use types::*;
+// The rows it hands out.
+pub(crate) use types::{
+    ActiveOperation, Admission, AdmissionChange, Attach, Budget, Budgets, Caller, Clock, Counters,
+    Coverage, CryptoFacts, DepartedEntries, DepartedIdentity, DepartedInstances, DepartedMapping,
+    DepartedMech, DepartedOperations, DepartedSettled, DepartedSources, DepartedUse, Edge, Entries,
+    Established, EstablishedSource, Exe, Gap, Image, Instance, KeyObjectRow, Label, Lifecycle,
+    LoadedSnapshot, Mapping, Mechanism, MechanismEvidence, MechanismLimitRow, Module,
+    NativeWitnesses, ObjectSection, Observation, OperationEvidence, Operations, PidNamespace,
+    Placement, Preadmission, ProfileMechanism, ProfileModule, ProviderInfo, ProviderRows, Refusal,
+    RetainedHistory, Return, SavedInventory, SavedProfile, SavedReport, SemanticBudget,
+    SemanticEdge, Snapshot, TokenRow, UnboundExe, UnboundPid, UnboundUse,
+};
 
 #[derive(Debug)]
-pub(in crate::inventory) struct Loaded<T> {
+pub(crate) struct Loaded<T> {
     pub content: T,
     /// The open file that was read, held so that no output replaces it.
     pub source: File,
 }
 
 /// One saved inventory; any other document is refused.
-pub(in crate::inventory) fn read_inventory(path: &Path) -> Result<Loaded<Snapshot>> {
+pub(crate) fn read_inventory(path: &Path) -> Result<Loaded<Snapshot>> {
     read_inventory_with_limits(path, InputLimits::default())
 }
 
@@ -67,7 +78,7 @@ fn read_inventory_with_limits(path: &Path, limits: InputLimits) -> Result<Loaded
 }
 
 /// A saved inventory or profile.
-pub(in crate::inventory) fn read_report(path: &Path) -> Result<Loaded<SavedReport>> {
+pub(crate) fn read_report(path: &Path) -> Result<Loaded<SavedReport>> {
     let limits = InputLimits::default();
     let (value, source) = bounded::read_bounded_value(path, limits)?;
     let content = report_from(&value, limits).map_err(|e| match e {
@@ -142,33 +153,24 @@ fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport, Refusa
 // Entry points for tests: the same reader over bytes, or under small limits.
 
 #[cfg(test)]
-pub(in crate::inventory) fn read_with_limits(
-    path: &Path,
-    limits: InputLimits,
-) -> Result<Loaded<Snapshot>> {
+pub(crate) fn read_with_limits(path: &Path, limits: InputLimits) -> Result<Loaded<Snapshot>> {
     read_inventory_with_limits(path, limits)
 }
 #[cfg(test)]
-pub(in crate::inventory) fn parse_snapshot(bytes: &[u8]) -> Result<Snapshot> {
+pub(crate) fn parse_snapshot(bytes: &[u8]) -> Result<Snapshot> {
     parse_with_limits(bytes, InputLimits::default())
 }
 #[cfg(test)]
-pub(in crate::inventory) fn parse_with_limits(
-    bytes: &[u8],
-    limits: InputLimits,
-) -> Result<Snapshot> {
+pub(crate) fn parse_with_limits(bytes: &[u8], limits: InputLimits) -> Result<Snapshot> {
     let value = bounded::parse_bounded_value(bytes, limits)?;
     inventory_from(&value, limits).map(|saved| saved.snapshot)
 }
 #[cfg(test)]
-pub(in crate::inventory) fn parse_report_with_limits(
-    bytes: &[u8],
-    limits: InputLimits,
-) -> Result<SavedReport> {
+pub(crate) fn parse_report_with_limits(bytes: &[u8], limits: InputLimits) -> Result<SavedReport> {
     let value = bounded::parse_bounded_value(bytes, limits)?;
     report_from(&value, limits).map_err(|e| match e {
         Refusal::Schema(error) | Refusal::Content(error) => error,
     })
 }
 #[cfg(test)]
-pub(in crate::inventory) use bounded::read_bounded;
+pub(crate) use bounded::read_bounded;

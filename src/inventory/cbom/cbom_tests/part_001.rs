@@ -134,7 +134,8 @@ fn module(id: &str, path: &str, sha256: Option<&str>) -> Value {
         },
         "lifecycle": "mapped",
         "unloaded_observed": false,
-        "unbound_use": null
+        "unbound_use": null,
+        "departed_use": null
     })
 }
 
@@ -178,20 +179,32 @@ fn edge(caller: &str, module: &str, mechanisms: Option<Vec<Value>>) -> Value {
     })
 }
 
+/// The rows a test writes, with what every saved inventory states besides
+/// them, as the shipped fixture has it.
+fn complete_inventory(mut document: Value) -> Vec<u8> {
+    let shipped: Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/inventory-diff/scan-current.json"
+    ))
+    .unwrap();
+    document["budgets"] = shipped["budgets"].clone();
+    document["pid_namespace"] = shipped["pid_namespace"].clone();
+    document["observation"]["native_witnesses"] =
+        shipped["observation"]["native_witnesses"].clone();
+    serde_json::to_vec(&document).unwrap()
+}
+
 fn inventory_document(callers: Vec<Value>, modules: Vec<Value>, edges: Vec<Value>) -> Vec<u8> {
-    serde_json::to_vec(&json!({
+    complete_inventory(json!({
         "schema": "p11scope/inventory/v1",
         "scope": "pid:4242",
         "clock": {"basis": "CLOCK_MONOTONIC", "unit": "ns"},
         "observation": {"started_ns": 100, "ended_ns": 200, "passes": 1, "usage_feed": true},
-        "budgets": {},
         "callers": callers,
         "modules": modules,
         "edges": edges,
         "gaps": [],
         "gaps_suppressed": 0
     }))
-    .unwrap()
 }
 
 #[test]

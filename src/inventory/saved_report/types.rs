@@ -7,13 +7,13 @@ use serde::{Serialize, Serializer};
 use std::{collections::BTreeMap, fs::File};
 
 #[derive(Debug)]
-pub(in crate::inventory) struct LoadedSnapshot {
+pub(crate) struct LoadedSnapshot {
     pub snapshot: Snapshot,
     pub source: File,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Snapshot {
+pub(crate) struct Snapshot {
     pub scope: String,
     pub clock: Clock,
     pub observation: Observation,
@@ -30,7 +30,7 @@ pub(in crate::inventory) struct Snapshot {
 /// Unknown enum labels remain available for diagnostics without becoming an
 /// admission, coverage or activity assertion. Serialization preserves the label.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::inventory) struct Label {
+pub(crate) struct Label {
     pub raw: String,
     pub known: bool,
 }
@@ -41,18 +41,18 @@ impl Serialize for Label {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Clock {
+pub(crate) struct Clock {
     pub basis: String,
     pub unit: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct PidNamespace {
+pub(crate) struct PidNamespace {
     pub observer: Label,
     pub kernel_pids: Label,
     pub proc_pids: Label,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Observation {
+pub(crate) struct Observation {
     pub started_ns: u64,
     pub ended_ns: u64,
     pub passes: u64,
@@ -65,14 +65,14 @@ pub(in crate::inventory) struct Observation {
     pub native_witnesses: NativeWitnesses,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Attach {
+pub(crate) struct Attach {
     pub selection: Label,
     pub mechanism: Label,
     pub fallback: Option<String>,
     pub scope_filter: Option<Label>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Lifecycle {
+pub(crate) struct Lifecycle {
     pub records: u64,
     pub ring_loss: u64,
     pub malformed: u64,
@@ -80,7 +80,7 @@ pub(in crate::inventory) struct Lifecycle {
     pub recovery_rescans: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct NativeWitnesses {
+pub(crate) struct NativeWitnesses {
     pub rows: u64,
     pub bound: u64,
     pub unbound: u64,
@@ -94,26 +94,26 @@ pub(in crate::inventory) struct NativeWitnesses {
     pub identity_budget_exhausted: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Placement {
+pub(crate) struct Placement {
     pub edge: u64,
     pub module: u64,
     pub ambiguous: u64,
     pub unresolved: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Budget {
+pub(crate) struct Budget {
     pub limit: u64,
     pub occupied: u64,
     pub refused: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Counters {
+pub(crate) struct Counters {
     pub cap: u64,
     pub observed_edges: u64,
     pub saturated_edges: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct SemanticBudget {
+pub(crate) struct SemanticBudget {
     pub limit: u64,
     pub occupied: u64,
     pub status: Label,
@@ -121,20 +121,20 @@ pub(in crate::inventory) struct SemanticBudget {
     pub refused: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct RetainedHistory {
+pub(crate) struct RetainedHistory {
     pub limit: u64,
     pub retained: u64,
     pub suppressed: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Preadmission {
+pub(crate) struct Preadmission {
     pub limit: u64,
     pub occupied: u64,
     pub refused: u64,
     pub pruned: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Budgets {
+pub(crate) struct Budgets {
     pub callers: Budget,
     pub modules: Budget,
     pub edges: Budget,
@@ -147,7 +147,7 @@ pub(in crate::inventory) struct Budgets {
     pub native_preadmission: Option<Preadmission>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(in crate::inventory) struct Exe {
+pub(crate) struct Exe {
     pub dev: u64,
     pub ino: u64,
     pub mtime_secs: i64,
@@ -155,7 +155,7 @@ pub(in crate::inventory) struct Exe {
     pub path: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Image {
+pub(crate) struct Image {
     pub authority: Label,
     pub task_cookie: Option<u64>,
     pub exec_id: Option<u64>,
@@ -163,7 +163,7 @@ pub(in crate::inventory) struct Image {
     pub exec_observed: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Caller {
+pub(crate) struct Caller {
     pub pid: u32,
     pub start_time: Option<u64>,
     pub start_time_unit: String,
@@ -176,7 +176,7 @@ pub(in crate::inventory) struct Caller {
     pub retired: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Admission {
+pub(crate) struct Admission {
     pub state: Label,
     pub class: Option<String>,
     pub endpoints: Option<u64>,
@@ -185,13 +185,13 @@ pub(in crate::inventory) struct Admission {
     pub history: Vec<AdmissionChange>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct AdmissionChange {
+pub(crate) struct AdmissionChange {
     pub from: Label,
     pub to: Label,
     pub at_ns: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct UnboundUse {
+pub(crate) struct UnboundUse {
     pub first_ns: u64,
     pub rows: u64,
     pub reasons: BTreeMap<String, u64>,
@@ -203,12 +203,12 @@ pub(in crate::inventory) struct UnboundUse {
     pub executables: Vec<UnboundExe>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct UnboundPid {
+pub(crate) struct UnboundPid {
     pub pid_host: u32,
     pub first_call_ns: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct UnboundExe {
+pub(crate) struct UnboundExe {
     pub exe: Option<String>,
     pub dev: u64,
     pub ino: u64,
@@ -218,7 +218,7 @@ pub(in crate::inventory) struct UnboundExe {
     pub calls_at_least: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedEntries {
+pub(crate) struct DepartedEntries {
     pub count: u64,
     pub saturated: u64,
     pub logical: u64,
@@ -231,7 +231,7 @@ pub(in crate::inventory) struct DepartedEntries {
     pub unknown: BTreeMap<String, u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedMapping {
+pub(crate) struct DepartedMapping {
     pub mapped: u64,
     pub ended: u64,
     pub uncertain: u64,
@@ -242,7 +242,7 @@ pub(in crate::inventory) struct DepartedMapping {
     pub reasons_overflow: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedMech {
+pub(crate) struct DepartedMech {
     pub mechanism: u64,
     pub name: Option<String>,
     pub operations: Vec<String>,
@@ -253,7 +253,7 @@ pub(in crate::inventory) struct DepartedMech {
     pub truncated: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedOperations {
+pub(crate) struct DepartedOperations {
     pub calls: u64,
     pub started: u64,
     pub completed: u64,
@@ -271,13 +271,13 @@ pub(in crate::inventory) struct DepartedOperations {
     pub settled_active_overflow: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedSettled {
+pub(crate) struct DepartedSettled {
     pub category: String,
     pub state: String,
     pub count: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedInstances {
+pub(crate) struct DepartedInstances {
     pub folded: u64,
     pub observed: u64,
     pub uncertain: u64,
@@ -292,7 +292,7 @@ pub(in crate::inventory) struct DepartedInstances {
     pub loss_reasons: BTreeMap<String, u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedIdentity {
+pub(crate) struct DepartedIdentity {
     pub caller: String,
     pub pid: u32,
     pub start_time: Option<u64>,
@@ -307,7 +307,7 @@ pub(in crate::inventory) struct DepartedIdentity {
     pub metadata_status: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct DepartedUse {
+pub(crate) struct DepartedUse {
     pub callers: u64,
     pub edges: u64,
     pub entries: DepartedEntries,
@@ -324,7 +324,7 @@ pub(in crate::inventory) struct DepartedUse {
     pub identities_dropped: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Module {
+pub(crate) struct Module {
     pub paths: Vec<String>,
     pub device_major: u32,
     pub device_minor: u32,
@@ -339,7 +339,7 @@ pub(in crate::inventory) struct Module {
     pub departed_use: Option<DepartedUse>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Mapping {
+pub(crate) struct Mapping {
     pub state: Label,
     pub evidence: Label,
     pub reason: Option<String>,
@@ -348,7 +348,7 @@ pub(in crate::inventory) struct Mapping {
     pub interruptions: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Coverage {
+pub(crate) struct Coverage {
     pub state: Label,
     pub since_ns: Option<u64>,
     pub until_ns: Option<u64>,
@@ -358,7 +358,7 @@ pub(in crate::inventory) struct Coverage {
     pub detail: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Entries {
+pub(crate) struct Entries {
     pub count: u64,
     pub saturated: bool,
     pub cap: u64,
@@ -367,7 +367,7 @@ pub(in crate::inventory) struct Entries {
     pub observation: Label,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Edge {
+pub(crate) struct Edge {
     pub caller: usize,
     pub module: usize,
     pub mapping: Mapping,
@@ -378,7 +378,7 @@ pub(in crate::inventory) struct Edge {
     pub operations: Option<Operations>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Mechanism {
+pub(crate) struct Mechanism {
     pub mechanism: u64,
     pub mechanism_hex: String,
     pub name: Option<String>,
@@ -389,19 +389,19 @@ pub(in crate::inventory) struct Mechanism {
     pub evidence: MechanismEvidence,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct MechanismEvidence {
+pub(crate) struct MechanismEvidence {
     pub functions: Vec<String>,
     pub returns: Vec<Return>,
     pub truncated: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Return {
+pub(crate) struct Return {
     pub rv: u64,
     pub rv_hex: String,
     pub name: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Operations {
+pub(crate) struct Operations {
     pub calls: u64,
     pub started: u64,
     pub completed: u64,
@@ -415,13 +415,13 @@ pub(in crate::inventory) struct Operations {
     pub evidence: OperationEvidence,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct ActiveOperation {
+pub(crate) struct ActiveOperation {
     pub category: String,
     pub state: Label,
     pub count: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct OperationEvidence {
+pub(crate) struct OperationEvidence {
     pub state_reconciliations: u64,
     pub session_cancel_ambiguities: u64,
     pub session_cancel_unknown_flags: u64,
@@ -433,13 +433,13 @@ pub(in crate::inventory) struct OperationEvidence {
     pub unmatched_closes: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Refusal {
+pub(crate) struct Refusal {
     pub resource: String,
     pub limit: u64,
     pub requested: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(in crate::inventory) struct Gap {
+pub(crate) struct Gap {
     pub caller: Option<usize>,
     pub module: Option<usize>,
     pub pid: Option<u32>,
@@ -452,12 +452,12 @@ pub(in crate::inventory) struct Gap {
 /// A saved inventory: the rows two inventories are compared by, and beside
 /// them what only the CBOM needs.
 #[derive(Debug)]
-pub(in crate::inventory) struct SavedInventory {
+pub(crate) struct SavedInventory {
     pub snapshot: Snapshot,
     pub crypto: CryptoFacts,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct CryptoFacts {
+pub(crate) struct CryptoFacts {
     /// The ids of the file, in the order of `Snapshot::callers`.
     pub caller_ids: Vec<String>,
     /// In the order of `Snapshot::modules`, like the two lists below.
@@ -471,14 +471,14 @@ pub(in crate::inventory) struct CryptoFacts {
     pub provider_rows: Option<ProviderRows>,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct ProviderInfo {
+pub(crate) struct ProviderInfo {
     pub manufacturer: Option<String>,
     pub library_major: u64,
     pub library_minor: u64,
 }
 /// What a module's departed aggregate holds beyond what `diff` compares.
 #[derive(Debug)]
-pub(in crate::inventory) struct DepartedSources {
+pub(crate) struct DepartedSources {
     /// The folded mechanism rows, whole.
     pub mechanisms: Vec<Mechanism>,
     /// (instance, caller) labels of callers that are no rows any more.
@@ -487,19 +487,19 @@ pub(in crate::inventory) struct DepartedSources {
     pub folded_dropped: u64,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct SemanticEdge {
+pub(crate) struct SemanticEdge {
     pub caller: usize,
     pub module: usize,
     pub mechanisms: Option<Vec<Mechanism>>,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct Instance {
+pub(crate) struct Instance {
     pub id: String,
     pub caller: usize,
     pub module: usize,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct ObjectSection {
+pub(crate) struct ObjectSection {
     pub status: String,
     pub reason: Option<String>,
     /// (object, instance) of every proved key use.
@@ -508,18 +508,18 @@ pub(in crate::inventory) struct ObjectSection {
 }
 /// The recorded source of one established value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::inventory) enum EstablishedSource {
+pub(crate) enum EstablishedSource {
     Query,
     CreationSuccess,
 }
 /// One established slot that has a value; other statuses read as no value.
 #[derive(Debug, Clone)]
-pub(in crate::inventory) struct Established<T> {
+pub(crate) struct Established<T> {
     pub value: T,
     pub source: EstablishedSource,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct KeyObjectRow {
+pub(crate) struct KeyObjectRow {
     pub object: u64,
     pub label: Option<String>,
     pub creation: Option<String>,
@@ -532,12 +532,12 @@ pub(in crate::inventory) struct KeyObjectRow {
     pub token: Option<Established<u64>>,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct ProviderRows {
+pub(crate) struct ProviderRows {
     pub tokens: Vec<TokenRow>,
     pub mechanisms: Vec<MechanismLimitRow>,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct TokenRow {
+pub(crate) struct TokenRow {
     pub module: usize,
     pub slot: u64,
     pub manufacturer: Option<String>,
@@ -549,7 +549,7 @@ pub(in crate::inventory) struct TokenRow {
     pub pin_max_len: u64,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct MechanismLimitRow {
+pub(crate) struct MechanismLimitRow {
     pub module: usize,
     pub caller: usize,
     pub slot: u64,
@@ -561,7 +561,7 @@ pub(in crate::inventory) struct MechanismLimitRow {
 
 /// A saved profile (`observed-profile/v3`): what the CBOM takes from it.
 #[derive(Debug)]
-pub(in crate::inventory) struct SavedProfile {
+pub(crate) struct SavedProfile {
     /// `capture.scope`, only when it is one of the three values p11scope
     /// writes.
     pub scope: Option<String>,
@@ -572,7 +572,7 @@ pub(in crate::inventory) struct SavedProfile {
     pub mechanisms: Vec<ProfileMechanism>,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct ProfileModule {
+pub(crate) struct ProfileModule {
     pub path: Option<String>,
     pub sha256: Option<String>,
     pub build_id: Option<String>,
@@ -580,7 +580,7 @@ pub(in crate::inventory) struct ProfileModule {
     pub ino: Option<u64>,
 }
 #[derive(Debug)]
-pub(in crate::inventory) struct ProfileMechanism {
+pub(crate) struct ProfileMechanism {
     pub mechanism: u64,
     pub name: Option<String>,
     pub calls: u64,
@@ -592,7 +592,7 @@ pub(in crate::inventory) struct ProfileMechanism {
 
 /// Either kind of report the CBOM export takes.
 #[derive(Debug)]
-pub(in crate::inventory) enum SavedReport {
+pub(crate) enum SavedReport {
     Inventory(Box<SavedInventory>),
     Profile(SavedProfile),
 }

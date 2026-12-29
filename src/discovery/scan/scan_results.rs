@@ -266,6 +266,12 @@ impl ScannedModule {
             && self.pre_copy_up == other.pre_copy_up
     }
 
+    /// The program that has the module. What was read from the file itself shows
+    /// none: that row stays when the last program is gone.
+    pub(crate) fn user(&self) -> Option<ProcessViewId> {
+        (self.view != ProcessViewId::RUN_LEARNED).then_some(self.view)
+    }
+
     /// Stands for the mount namespace of a module that was read from its file
     /// and not from a process. No process has it. The pin of the learned or
     /// named file stands behind such a module, so it never says that a process

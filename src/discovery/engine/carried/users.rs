@@ -85,12 +85,10 @@ impl Engine {
         let mut left: BTreeSet<_> = slots.map(|slot| slot.object).collect();
         let modules = self.publish.modules();
         left.retain(|object| {
-            let mut rows = modules.iter().filter(|module| module.object == *object);
-            rows.clone().next().is_some()
-                && rows.all(|row| {
-                    let view = row.scanned.view;
-                    view == Self::CARRIED_VIEW_ID || ended.contains(&view)
-                })
+            let users = self.publish.users_of(*object);
+            let is_gone =
+                |view: &ProcessViewId| *view == Self::CARRIED_VIEW_ID || ended.contains(view);
+            !users.is_empty() && users.iter().all(is_gone)
         });
         // What a process mapped before this end says nothing about a file that
         // had a known user until now. For one that nobody was known to use since

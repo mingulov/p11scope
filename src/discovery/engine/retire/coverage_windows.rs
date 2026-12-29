@@ -156,6 +156,7 @@ impl Engine {
                 let mapped: BTreeSet<PinnedObjectId> = candidate
                     .modules
                     .iter()
+                    .filter(|module| module.scanned.user().is_some())
                     .map(|module| module.object)
                     .collect();
                 candidate

@@ -50,6 +50,10 @@ const KEPT_WORDS: usize = 16 * 1024;
 struct Part {
     start: u64,
     length: u64,
+    /// How many zeros the loader puts behind it: up to its size in memory and on
+    /// to the end of that page. None when the file gives it whole, because then
+    /// the page goes on with other bytes of the file.
+    zeros: u64,
     offset: u64,
     /// The program can change it, but not run it: there are the tables.
     data: bool,
@@ -62,10 +66,18 @@ impl Part {
         let skew = load.vaddr % width;
         let start = load.vaddr - skew;
         let length = load.filesz.min(load.memsz).checked_add(skew)?;
-        start.checked_add(length)?;
+        let end = start.checked_add(length)?;
+        let page = scopekit_hostenv::kernel::page_size() as u64;
+        let zeros = if *writable && load.memsz > load.filesz {
+            let memory = load.vaddr.checked_add(load.memsz)?;
+            memory.checked_next_multiple_of(page)? - end
+        } else {
+            0
+        };
         Some(Self {
             start,
             length,
+            zeros,
             offset: load.offset.checked_sub(skew)?,
             data: *writable && !load.executable,
             code: load.executable,
@@ -145,8 +157,9 @@ struct FileTables<'a> {
     base: u64,
     filled: &'a LoaderFilledSpan,
     budget: CaptureWorkBudget,
-    /// The addresses of tables that are left to a process.
-    left_to_a_process: BTreeSet<u64>,
+    /// The addresses of tables that are left to a process, with the first field
+    /// that only a process tells. A table that ends before it is told whole.
+    left_to_a_process: BTreeMap<u64, usize>,
 }
 
 impl FileTables<'_> {
@@ -219,14 +232,15 @@ impl TableSource for FileTables<'_> {
                 // be counted would never show its mechanisms.
                 let name = p11scope_file_functions::function_names()[number];
                 if p11scope_file_functions::getter_kind(name).is_some() {
-                    self.left_to_a_process.insert(table);
+                    self.left_to_a_process.entry(table).or_insert(number);
                 }
                 Field::InAnotherLibrary
             }
             Some(FilledBy::DataOfAnotherFile) => Field::NotCode,
             // Without this word the table would be the shorter one, or none.
             Some(FilledBy::TheLoaderAlone) => {
-                self.left_to_a_process.insert(table);
+                // It decides how long the table is, so it counts as inside.
+                self.left_to_a_process.insert(table, 0);
                 Field::NotKnown
             }
             None if value == 0 => Field::Empty,
@@ -434,8 +448,16 @@ impl FileTableSearch {
             return false;
         }
         let base = part.start + from as u64;
-        let mut bytes = vec![0; to - from];
-        if (file.read_exact_at(&mut bytes, part.offset + from as u64)).is_err() {
+        // What a process would see behind the data can show that a list ends
+        // before its version says.
+        let zeros = if to == length {
+            part.zeros
+                .min(table_bytes(layout, MOST_FIELDS).unwrap_or(0) as u64)
+        } else {
+            0
+        };
+        let mut bytes = vec![0; to - from + zeros as usize];
+        if (file.read_exact_at(&mut bytes[..to - from], part.offset + from as u64)).is_err() {
             self.cut_short = true;
             return true;
         }
@@ -446,7 +468,7 @@ impl FileTableSearch {
             base,
             filled: &span,
             budget: step_budget(),
-            left_to_a_process: BTreeSet::new(),
+            left_to_a_process: BTreeMap::new(),
         };
         if self.for_interfaces {
             let mut found = Vec::new();
@@ -471,7 +493,8 @@ impl FileTableSearch {
             let left_to_a_process = source.left_to_a_process;
             let last = part.start + (to - overlap) as u64;
             for table in tables {
-                if left_to_a_process.contains(&table.address) {
+                let open = left_to_a_process.get(&table.address);
+                if open.is_some_and(|field| *field < table.decoded_slot_count()) {
                     continue;
                 }
                 let inside = |known: &ScannedTable| {

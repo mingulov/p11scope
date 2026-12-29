@@ -232,13 +232,7 @@ impl Engine {
         module: &plan::ModuleSummary,
         exited_views: &BTreeSet<ProcessViewId>,
     ) -> bool {
-        let users: BTreeSet<_> = self
-            .publish
-            .modules()
-            .iter()
-            .filter(|row| row.object == module.object)
-            .map(|row| row.scanned.view)
-            .collect();
+        let users = self.publish.users_of(module.object);
         !users.is_empty()
             && users.iter().all(|user| {
                 if *user == Self::CARRIED_VIEW_ID {

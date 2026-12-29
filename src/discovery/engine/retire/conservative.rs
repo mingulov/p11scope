@@ -277,7 +277,10 @@ impl Engine {
         let mut proven = BTreeSet::new();
         let mut unproven = BTreeSet::new();
         for module in self.publish.modules() {
-            if proven_gone.contains(&module.scanned.view) {
+            let Some(user) = module.scanned.user() else {
+                continue;
+            };
+            if proven_gone.contains(&user) {
                 proven.insert(module.object);
             } else {
                 unproven.insert(module.object);

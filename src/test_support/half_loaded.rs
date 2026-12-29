@@ -14,7 +14,18 @@ __asm__(".text\n.skip 8192, 0xc3\n");
 #define F(n) static unsigned long f##n(void) { return n; }
 #define TEN(M, n) M(n##0) M(n##1) M(n##2) M(n##3) M(n##4) M(n##5) M(n##6) M(n##7) M(n##8) M(n##9)
 TEN(F, 1) TEN(F, 2) TEN(F, 3) TEN(F, 4) TEN(F, 5) TEN(F, 6) F(70) F(71) F(72) F(73) F(74) F(75) F(76)
-struct list { unsigned long version; void *slots[68]; };
+#ifdef WORDS_BEHIND
+extern unsigned long C_Sign(void);
+extern unsigned long their_data[2];
+#define VERSION 0x0203
+#define SLOTS 70
+#define BEHIND (void *)C_Sign, their_data
+#else
+#define VERSION 0x2802
+#define SLOTS 68
+#define BEHIND
+#endif
+struct list { unsigned long version; void *slots[SLOTS]; };
 #ifdef CONSTANT
 #define KIND const
 #else
@@ -47,9 +58,9 @@ unsigned long C_GetFunctionList(struct list **out) {
 unsigned long C_GetFunctionList(struct list **out) { *out = (struct list *)&table; return 0; }
 #endif
 #define P(n) (void *)f##n,
-#define LIST(getter) { 0x2802, { \
+#define LIST(getter) { VERSION, { \
   (void *)f70, (void *)f71, (void *)f72, getter, (void *)f73, (void *)f74, (void *)f75, (void *)f76, \
-  TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) } }
+  TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) BEHIND } }
 #ifdef TWO
 static unsigned long own(struct list **out) { return C_GetFunctionList(out); }
 struct list second = LIST((void *)C_GetFunctionList);

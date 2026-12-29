@@ -117,6 +117,16 @@ impl PublishState {
         &self.modules
     }
 
+    /// The programs that are known to have the file. `CARRIED` stands for those
+    /// that ended while others may still have it.
+    pub(in crate::discovery::engine) fn users_of(
+        &self,
+        file: PinnedObjectId,
+    ) -> BTreeSet<ProcessViewId> {
+        let rows = self.modules.iter().filter(|row| row.object == file);
+        rows.filter_map(|row| row.scanned.user()).collect()
+    }
+
     /// The rendered discovery evidence.
     pub(in crate::discovery::engine) fn discovery(&self) -> &render::DiscoveryEvidence {
         &self.discovery

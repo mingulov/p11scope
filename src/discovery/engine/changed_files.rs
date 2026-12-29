@@ -64,7 +64,8 @@ impl Engine {
                 module.object == *id || module.entry_objects.iter().flatten().any(|it| it == id)
             };
             let rows = candidate.modules.iter().filter(has_it);
-            let mut mappers: BTreeSet<_> = rows.map(|module| module.scanned.view).collect();
+            let mut mappers: BTreeSet<_> =
+                rows.filter_map(|module| module.scanned.user()).collect();
             if self.rewritten_files.reads_at_once(key, &mappers) {
                 again.append(&mut mappers);
             } else {

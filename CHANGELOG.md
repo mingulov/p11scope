@@ -95,6 +95,10 @@ versioned separately and are opaque, exact dispatch keys.
   was hooked, and the JSON report says from when its calls are counted
   (`attached_at_ns`, `unobserved_windows`). Both could be missing for every
   library that a scan hooked before p11scope learned who had loaded it.
+- When one of two containers of the same image ends, the calls of the other one
+  are still counted when p11scope has not read it yet. Before, the hooks could be
+  off for some seconds if the library's file alone does not tell everything
+  about its functions.
 
 ## [0.8.3] - 2026-12-29
 

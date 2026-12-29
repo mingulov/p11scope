@@ -152,6 +152,7 @@ class Case:
         (self.dir / "app").mkdir()
         self.observer = options.observer
         self.client = options.client
+        self.old_list = options.old_list
         self.conf = options.conf
         self.mounts = []
         self.programs = []
@@ -159,12 +160,12 @@ class Case:
         self.settle = options.settle
         self.discover = options.observer.with_name("p11scope-discover")
 
-    def layer(self, name):
+    def layer(self, name, source=None):
         """A lower folder with a provider no other program has."""
         lower = self.dir / name
         lower.mkdir()
         provider = lower / "provider.so"
-        source = next(path for path in PROVIDERS if os.path.exists(path))
+        source = source or next(path for path in PROVIDERS if os.path.exists(path))
         provider.write_bytes(
             pathlib.Path(source).read_bytes() + f"{self.dir} {os.getpid()}".encode()
         )
@@ -306,9 +307,9 @@ def expect(report, *programs):
     return f"{got} of {made} calls"
 
 
-def pair(case):
+def pair(case, source=None):
     """Two containers of one image."""
-    lower = case.layer("lower")
+    lower = case.layer("lower", source)
     first = case.overlay("one", lower)
     second = case.overlay("two", lower)
     return case.program("one", first), case.program("two", second), first, second
@@ -459,6 +460,13 @@ def goes_on_alone(case, one, two):
 
 def one_ends(case):
     one, two, *_ = pair(case)
+    return goes_on_alone(case, one, two)
+
+
+def one_ends_with_an_old_list(case):
+    """The same with a library whose file has to be read to the end of its data
+    to know its list, whatever SoftHSM the machine has."""
+    one, two, *_ = pair(case, case.old_list)
     return goes_on_alone(case, one, two)
 
 
@@ -808,6 +816,7 @@ CASES = {
         one_stopped,
         link_moved_then_gone,
         one_ends,
+        one_ends_with_an_old_list,
         one_ends_no_container,
         copied_up,
         copied_up_and_old_ends,
@@ -840,6 +849,10 @@ def main():
     options.client = options.out / "client"
     source = REPO / "tests/fixtures/shared-image-file.c"
     run("gcc", "-std=gnu17", "-O2", "-o", options.client, source, "-ldl", "-lpthread")
+    options.old_list = options.out / "old-list.so"
+    source = REPO / "tests/fixtures/old-list-provider.c"
+    library = ("-D_GNU_SOURCE", "-shared", "-fPIC", "-Wl,-Bsymbolic")
+    run("gcc", "-std=gnu17", "-O2", *library, "-o", options.old_list, source)
     tokens = options.out / "tokens"
     tokens.mkdir()
     options.conf = options.out / "softhsm2.conf"

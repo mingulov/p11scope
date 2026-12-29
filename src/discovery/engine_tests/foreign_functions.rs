@@ -249,3 +249,76 @@ fn a_table_read_with_fewer_functions_is_not_listed_again() {
     }
     assert_eq!(listed, [vec![67], vec![68], vec![68]]);
 }
+
+/// An old list that calls itself 3.2, as some builds of SoftHSM have it, ends
+/// after its 68 functions. What stands behind it is no getter of the list, and
+/// the file tells the whole list.
+#[test]
+fn words_behind_an_old_list_do_not_belong_to_it() {
+    // The data ends soon after it, or goes on.
+    for more in [
+        &["-DWORDS_BEHIND", "-DINTERFACE"][..],
+        &["-DWORDS_BEHIND", "-DINTERFACE", "-DMANY_MORE"],
+    ] {
+        let files = HalfLoadable::linked_with_another(more);
+        let mut living = system_engine();
+        let mut session = ScriptedSession::default();
+        let _process = show(&mut living, &mut session, &files);
+        let expected = reading(&living, &files);
+        assert!(expected > 50, "{expected}");
+        let (engine, _) = learned(&files);
+        assert_eq!(told(&engine, &files).planned, [68], "{more:?}");
+        assert_eq!(reading(&engine, &files), expected, "{more:?}");
+    }
+}
+
+/// The same data, but the file gives it whole: what a process sees behind it is
+/// not known. The list keeps its functions, and nobody says that it ends there.
+#[test]
+fn an_unknown_word_behind_an_old_list_proves_nothing() {
+    let known = ["-DWORDS_BEHIND", "-DINTERFACE"];
+    let unknown = ["-DWORDS_BEHIND", "-DINTERFACE", "-nostartfiles"];
+    let [known, unknown] = [&known[..], &unknown[..]].map(|flags| {
+        let files = HalfLoadable::linked_with_another(flags);
+        let (engine, _) = learned(&files);
+        assert_eq!(told(&engine, &files).planned, [68], "{flags:?}");
+        reading(&engine, &files)
+    });
+    assert!(known > 50, "{known}");
+    assert_eq!(unknown, 0);
+}
+
+/// The only process that showed the table ends. Another one loaded the file
+/// after that and was not scanned since: its calls need the hooks. What was
+/// read from the file is no user of it. Without the other process they go.
+#[test]
+fn hooks_stay_while_an_unread_program_has_the_file() {
+    for has_other in [true, false] {
+        // The process shows one function more than the file.
+        let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
+        let (mut engine, mut session) = learned(&files);
+        let first = show(&mut engine, &mut session, &files);
+        let mut views = engine.view_table.views.iter();
+        let ended = views.find(|view| view.pid() == first.pid()).unwrap().id();
+        assert_eq!(told(&engine, &files).planned, [68]);
+        assert_eq!(hooked_elsewhere(&engine), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut other = LazyLoader::spawn(dir.path(), &files.provider);
+        if has_other {
+            other.send(b'L');
+            other.wait_for(b"P11SCOPE_LAZY loaded\n");
+        }
+        let id = engine.allocate_view_id().unwrap();
+        let view = ProcessView::open(id, other.pid()).unwrap();
+        engine.view_table.views.push(view);
+
+        drop(first);
+        engine.view_table.views.retain(|view| view.id() != ended);
+        let candidate = engine
+            .conservative_candidate(&BTreeSet::from([ended]), &BTreeSet::new())
+            .unwrap();
+        let lost = candidate.delta.retire.len() + candidate.delta.replace.len();
+        assert_eq!(lost == 0, has_other, "{lost} hooks were taken off");
+    }
+}

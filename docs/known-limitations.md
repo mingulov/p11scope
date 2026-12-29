@@ -76,15 +76,18 @@ Since: 0.8.2 does the same. p11scope will avoid it by itself in a later version.
 In 0.8.3, when the program is making a call just as key tracking starts, the
 report can count all its calls and show no key, session or mechanism table for
 it until the end of the capture. With `--cgroup` it then says `calls without a
-proven provider load`. This can happen with `--pid` and `--system`, too. A
-server that always has a call running can meet it at every start. Call counts
-are right.
+proven provider load`. This can happen with `--pid` and `--system`, too. Call
+counts are right.
 
 What helps: start the capture again, and if you can, start it before the
 program does its work.
 
-Repaired in 0.8.4. What remains: a session or key that comes out of the call
-that was running at the start is not known, and the report counts that call.
+Repaired in 0.8.4, with two limits. A program that is never without a running
+call, as a server with many busy threads, still gets no key and no session row
+while that lasts: the key history goes on only at a moment when none of its
+calls is running. The first such moment brings the rows, also those of the
+calls before it. And a session or key that comes out of the call
+that was running at the start is not known; the report counts that call.
 If that call may close sessions or remove keys (as `C_CloseSession`,
 `C_DestroyObject` or `C_Finalize`), the key history starts again when it has
 returned; the keys used until then can be missing from the tables.

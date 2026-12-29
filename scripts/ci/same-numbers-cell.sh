@@ -26,7 +26,7 @@ case $RUNGID in ''|0|*[!0-9]*) echo "same-numbers-cell: RUNGID must be a user's 
 export RUNUID RUNGID
 SET=${SAME_NUMBERS_SET:-full}
 case $SET in quick|full) ;; *) echo "same-numbers-cell: SAME_NUMBERS_SET is quick or full, got '$SET'" >&2; exit 2 ;; esac
-for tool in gcc python3 setpriv certutil; do
+for tool in gcc python3 setpriv certutil p11-kit; do
   command -v "$tool" >/dev/null 2>&1 || { echo "same-numbers-cell: missing prerequisite: $tool" >&2; exit 77; }
 done
 umask 022

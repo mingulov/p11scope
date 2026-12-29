@@ -21,6 +21,7 @@ recorded with its reason and the comparer makes it red.
 import argparse
 import json
 import os
+import pwd
 import shutil
 import signal
 import subprocess
@@ -40,6 +41,12 @@ STOP_SECONDS = 60
 # what inventory records about keys and mechanisms of a program that ends at
 # once depends on timing (a known limit that a test cannot hold to one number).
 LINGER_SECONDS = 6
+# The user configuration that p11kit-transparency.sh uses too: with it, p11-kit
+# loads the user's own modules only, not the ones the machine has registered.
+P11KIT_ONLY_USER = (Path(__file__).resolve().parents[2]
+                    / "tests/fixtures/p11kit/pkcs11-isolated.conf")
+# The one module behind the proxy, under a name no package registers.
+P11KIT_MODULE = "same-numbers"
 # The capture is stopped this long after the program has ended.
 AFTER_END_SECONDS = 2
 
@@ -53,6 +60,17 @@ def first_existing(candidates, what):
 
 def library(name, *folders):
     return first_existing([f"{folder}/{name}" for folder in folders], name)
+
+
+def check_proxy_modules(listing):
+    """Refuse unless `p11-kit list-modules` names our module and no other."""
+    names = [line.partition(":")[2].strip() for line in listing.splitlines()
+             if line.startswith("module:")]
+    if names != [P11KIT_MODULE]:
+        raise SystemExit(
+            f"same-numbers: the p11-kit proxy must have exactly the module "
+            f"{P11KIT_MODULE} behind it, but p11-kit lists "
+            f"{', '.join(names) or 'none'}")
 
 
 def modules():
@@ -87,9 +105,11 @@ class Run:
             "nssfips": dict(module=softokn, getter="FC_GetFunctionList",
                             env={"DRV_INIT": nss.format(self.state / "nssf")}),
             # Only SoftHSM behind the proxy, whatever the machine has
-            # installed: the driver's own configuration says so.
-            "p11proxy": dict(module=proxy, label="cell",
-                             env={**soft, "HOME": str(self.state / "home")}),
+            # registered. XDG_CONFIG_HOME, not HOME: `run` gives its child
+            # the home folder of the invoking user.
+            "p11proxy": dict(module=proxy, label="cell", env={
+                **soft, "HOME": str(self.state / "home"),
+                "XDG_CONFIG_HOME": str(self.state / "home" / ".config")}),
         }
 
     def as_user(self):
@@ -121,8 +141,9 @@ class Run:
         config = self.state / "home" / ".config"
         for path in (config, config / "pkcs11", config / "pkcs11" / "modules"):
             self.folder(path, user=True)
-        self.file(config / "pkcs11" / "pkcs11.conf", "user-config: only\n")
-        self.file(config / "pkcs11" / "modules" / "softhsm.module",
+        self.file(config / "pkcs11" / "pkcs11.conf",
+                  P11KIT_ONLY_USER.read_text())
+        self.file(config / "pkcs11" / "modules" / f"{P11KIT_MODULE}.module",
                   f"module: {self.providers['softhsm']['module']}\n")
         for name in ("nss", "nssf"):
             subprocess.run(
@@ -134,6 +155,16 @@ class Run:
             [*self.as_user(), *self.driver_argv(provider, "setup", self.state,
                                                 False)],
             env=self.env(provider), check=True, timeout=60)
+        self.check_proxy()
+
+    def check_proxy(self):
+        # Ask as `run` starts the driver: with the user's real home folder.
+        env = {**self.env(self.providers["p11proxy"]),
+               "HOME": pwd.getpwuid(self.uid).pw_dir}
+        listing = subprocess.run(
+            [*self.as_user(), "p11-kit", "list-modules"], env=env,
+            check=True, timeout=60, stdout=subprocess.PIPE, text=True).stdout
+        check_proxy_modules(listing)
 
     def env(self, provider):
         return {**os.environ, **provider["env"]}

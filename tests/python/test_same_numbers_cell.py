@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import same_numbers_compare as compare  # noqa: E402
+import same_numbers_run as run  # noqa: E402
 from same_numbers_cells import MATRIX, SETS  # noqa: E402
 
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
@@ -450,6 +451,15 @@ run 7 7 end fork
     def test_the_tracked_list_is_readable(self):
         compare.load_known(
             ROOT / "tests/fixtures/same-numbers/known-differences.json")
+
+
+class ProxyModulesCase(unittest.TestCase):
+    def test_only_the_cells_module_is_accepted(self):
+        ours = f"module: {run.P11KIT_MODULE}\n    path: /x/libsofthsm2.so\n"
+        run.check_proxy_modules(ours)
+        for listing in ("", "module: kryoptic\n", ours + "module: kryoptic\n"):
+            with self.assertRaisesRegex(SystemExit, "exactly the module"):
+                run.check_proxy_modules(listing)
 
 
 if __name__ == "__main__":

@@ -98,7 +98,7 @@ listed in the table), 1 a cell failed, 2 a harness/collect error.
   fail with the `static-executable-unobserved` gap while the static
   file-scan is unlanded; the `kryoptic-static-embed-getter-manifest`
   row runs the program under `p11scope run --manifest` with a
-  getter-only manifest from `scripts/getter-manifest.py` and passes
+  manifest from `scripts/p11scope-manifest.py` and passes
   when the table calls are counted, named and owned by the binary,
   equal to the program's `CALLS=n` (fewer only with a named
   observation gap, never more).

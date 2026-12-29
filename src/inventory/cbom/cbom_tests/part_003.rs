@@ -545,7 +545,6 @@ fn cbom_departed_multi_caller_names_bounds_and_withholds_linkage() {
             departed_identity("c0", Some("/bin/first"), "exited"),
             departed_identity("c1", Some("/bin/second"), "exec_retired"),
             departed_identity("c2", None, "exited"),
-            json!({"pid": 9}),
         ],
         true,
         3,
@@ -564,7 +563,6 @@ fn cbom_departed_multi_caller_names_bounds_and_withholds_linkage() {
     let projection = parse_input(&bytes).unwrap();
     assert_eq!(projection.applications.len(), 2);
     assert_eq!(projection.unknowns.callers_unknown_exe, 1);
-    assert_eq!(projection.unknowns.callers_skipped, 1);
     // Departed rows union into the same per-id totals.
     assert_eq!(projection.mechanisms.len(), 2);
     let gcm = projection

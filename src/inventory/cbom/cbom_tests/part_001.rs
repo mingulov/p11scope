@@ -268,37 +268,21 @@ fn mechanism_calls_of_two_providers_add_up_and_carry_the_note() {
 #[test]
 fn projection_degrades_unknowns_without_stopping() {
     let bytes = inventory_document(
-        vec![
-            caller("c0", Some("/bin/driver")),
-            caller("c1", None),
-            json!({"pid": 1}),
-        ],
-        vec![
-            module("m0", "/lib/p.so", Some("not-a-digest")),
-            json!({"paths": []}),
-        ],
+        vec![caller("c0", Some("/bin/driver")), caller("c1", None)],
+        vec![module("m0", "/lib/p.so", None)],
         vec![
             edge(
                 "c0",
                 "m0",
                 Some(vec![mechanism_row(1, None, &["encrypt"], 2)]),
             ),
-            edge(
-                "c0",
-                "missing",
-                Some(vec![mechanism_row(1, None, &["encrypt"], 2)]),
-            ),
-            edge("c0", "m0", None),
+            edge("c1", "m0", None),
         ],
     );
     let projection = parse_input(&bytes).unwrap();
     assert_eq!(projection.applications.len(), 1);
     assert_eq!(projection.unknowns.callers_unknown_exe, 1);
-    assert_eq!(projection.unknowns.callers_skipped, 1);
-    assert_eq!(projection.unknowns.modules_skipped, 1);
-    assert_eq!(projection.unknowns.modules_invalid_digest, 1);
     assert!(projection.providers[0].sha256.is_none());
-    assert_eq!(projection.unknowns.dangling_edge_refs, 1);
     assert_eq!(projection.unknowns.edges_without_mechanisms, 1);
     assert_eq!(projection.mechanisms.len(), 1);
     assert_eq!(projection.unknowns.mechanisms_unnamed, 1);

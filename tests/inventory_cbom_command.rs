@@ -725,3 +725,111 @@ fn refuses_unusable_input_and_usage_errors() {
     let output = command(&input).arg("-o").arg("-").output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
+
+/// Both commands read a saved inventory with one reader: what one refuses the
+/// other refuses too, in a sentence that says why, and neither writes a result.
+#[test]
+fn diff_and_cbom_refuse_the_same_damaged_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let good: Value = serde_json::from_slice(CRYPTO_FIXTURE).unwrap();
+    let good_path = write_input(dir.path(), "good.json", CRYPTO_FIXTURE);
+    let damaged = |pointer: &str, value: Value| {
+        let mut document = good.clone();
+        *document.pointer_mut(pointer).expect(pointer) = value;
+        serde_json::to_vec(&document).unwrap()
+    };
+    let text = String::from_utf8(CRYPTO_FIXTURE.to_vec()).unwrap();
+    let digest = good
+        .pointer("/modules/0/identity/sha256")
+        .and_then(Value::as_str)
+        .expect("the fixture's first module has a digest");
+    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        (
+            "bad digest",
+            damaged("/modules/0/identity/sha256", "not-a-digest".into()),
+            "expected 64 ASCII hex digits",
+        ),
+        (
+            "unknown module of an edge",
+            damaged("/edges/0/module", "m9999".into()),
+            "dangling reference",
+        ),
+        (
+            "caller without an id",
+            damaged("/callers/0/id", Value::Null),
+            "expected string",
+        ),
+        (
+            "a count as text",
+            damaged("/gaps_suppressed", "0".into()),
+            "expected u64",
+        ),
+        (
+            "no clock",
+            damaged("/clock", Value::Null),
+            "expected object",
+        ),
+        (
+            "another key section",
+            damaged("/object_observations/version", 7.into()),
+            "unsupported object_observations section version: 7",
+        ),
+        (
+            "a value without its source",
+            damaged(
+                "/object_observations/objects/0/established/class/source",
+                Value::Null,
+            ),
+            "has no known source",
+        ),
+        (
+            "cut",
+            CRYPTO_FIXTURE[..CRYPTO_FIXTURE.len() / 2].to_vec(),
+            "inventory JSON",
+        ),
+        ("wrong type at the top", b"[]".to_vec(), "schema"),
+        (
+            "deep",
+            format!("{}{}", "[".repeat(100_000), "]".repeat(100_000)).into_bytes(),
+            "depth limit",
+        ),
+        (
+            "huge string",
+            damaged("/scope", "x".repeat(20_000).into()),
+            "string limit",
+        ),
+        (
+            "a field twice",
+            text.replacen('{', "{\"scope\":\"system\",", 1).into_bytes(),
+            "duplicate key",
+        ),
+    ];
+    for (name, bytes, expected) in cases {
+        let path = write_input(dir.path(), "damaged.json", &bytes);
+        let mut diff = Command::new(env!("CARGO_BIN_EXE_p11scope"));
+        diff.args(["inventory", "diff"]).arg(&path).arg(&good_path);
+        for (who, output) in [
+            ("diff", diff.output().unwrap()),
+            ("cbom", command(&path).output().unwrap()),
+        ] {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{who}, {name}: {stderr}");
+            assert!(stderr.contains(expected), "{who}, {name}: {stderr}");
+            assert!(output.stdout.is_empty(), "{who}, {name}");
+        }
+    }
+    // Capitals are the same digest, and both commands write it one way.
+    let path = write_input(
+        dir.path(),
+        "capitals.json",
+        &damaged(
+            "/modules/0/identity/sha256",
+            digest.to_ascii_uppercase().into(),
+        ),
+    );
+    let output = command(&path).arg("--json").output().unwrap();
+    success(&output);
+    let bom = String::from_utf8(output.stdout).unwrap();
+    assert!(bom.contains(digest), "lower case in the BOM");
+    assert!(!bom.contains(&digest.to_ascii_uppercase()), "{bom}");
+}

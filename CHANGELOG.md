@@ -132,6 +132,13 @@ versioned separately and are opaque, exact dispatch keys.
   library before p11scope started: there these rows can still show no call.
   Before, a call was not counted when p11scope learned the function only from its
   answer, so these rows can show more calls than in 0.8.3.
+- `inventory diff` and `inventory cbom` read saved reports with one reader and
+  accept the same files. A damaged report is refused with the name of the field
+  instead of being converted in part: `inventory cbom` no longer skips broken
+  rows, unresolved references or bad digests (its "skipped", "dangling" and
+  "invalid digest" counts are gone), and `inventory diff` now refuses a
+  `provider_observations` or `object_observations` section of another version.
+  Output for undamaged reports is unchanged.
 
 ## [0.8.3] - 2026-12-29
 

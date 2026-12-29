@@ -2815,14 +2815,12 @@ mechanism properties come from the registered name and the observed
 operation categories alone, and key components carry type, size class
 and curve only from established metadata. Key values, CKA labels/IDs,
 PINs, states and dates are never emitted. Unknowns stay explicit:
-unregistered mechanism ids, unnamed primitives, mechanism rows with
-invalid ids, malformed token, limit, instance, key-operation and
-object rows, keys without established size, callers without an
-executable path, and — for profile inputs, which publish no caller,
-usage-edge or key linkage — the missing linkage are counted in the
-document and named in text.
-A malformed crypto detail degrades its component to unknown with a
-named note and never stops the view. See the [CBOM design
+unregistered mechanism ids, unnamed primitives, keys without established
+size, callers without an executable path, and — for profile inputs, which
+publish no caller, usage-edge or key linkage — the missing linkage are
+counted in the document and named in text.
+A damaged file is refused and nothing of it is converted, by the same
+reader that `inventory diff` uses. See the [CBOM design
 note](cbom-export.md) for the exact mapping.
 
 Unknown evidence exits 0; input, schema or output failures exit 1;

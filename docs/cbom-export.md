@@ -51,15 +51,14 @@ guessed.
 
 When the input carries Task 7 content (`modules[].provider_info`
 and/or the top-level `provider_observations` section, section
-version 8 — any other section version refuses the conversion), the
+version 8 — any other section version is refused), the
 projection re-projects it; profile inputs never carry it.
 
 - The `type: library` provider component keeps its `name` (first
   recorded path) and gains `supplier` as an object
   (`{"name": <manufacturerID>}` — never a string) plus `version`
   (`<library major>.<library minor>`). A refused (non-UTF8)
-  manufacturer omits the supplier; malformed provider detail
-  degrades to no supplier/version while the component renders.
+  manufacturer omits the supplier.
 - Tokens dedup to one `type: device` component per (module,
   slot, token identity; volatile PIN-state flag bits excluded)
   named `<manufacturerID> <model>`
@@ -165,29 +164,25 @@ scope, passes, gap count and coverage notes). Every unknown the input
 states stays an explicit unknown: unregistered mechanism ids, unnamed
 primitives, keys without established size, callers without an
 executable path, unavailable object observations, profile inputs'
-missing caller/key/provenance linkage, mechanism rows with a missing
-or non-numeric id (skipped, counted as
-`p11scope:mechanisms_skipped_invalid_id`, and named in the concise
-coverage line), malformed token rows (`p11scope:tokens_skipped`),
-malformed mechanism-limit rows with a valid id
-(`p11scope:mechanism_limits_skipped`), malformed instance rows
-(`p11scope:instances_skipped`), malformed key-operation rows
-(`p11scope:key_operations_skipped`), object rows with an invalid id
-(`p11scope:objects_skipped_invalid_id`), and the departed-fold bounds
+missing caller/key/provenance linkage, and the departed-fold bounds
 (`departed_identities_dropped`, `departed_identities_saturated`,
 `departed_folded_instances_dropped`,
 `departed_folded_instances_saturated`, `departed_mech_overflow` with
 its calls/errors, and `departed_links_withheld`) are counted in
 properties and
 named in text. The departed properties ride only when nonzero, so
-inputs without a fold render exactly as before; the invalid-id
-property and coverage note ride only when rows actually skip, so
-clean inputs render exactly as before. Text output follows
+inputs without a fold render exactly as before. Text output follows
 the usual contract (concise
-default, `-v` detail, `--quiet` head only, `--json`/`-o` complete);
-a malformed crypto detail degrades its component to unknown with a
-named note and never stops the view. Input, schema or output failures
+default, `-v` detail, `--quiet` head only, `--json`/`-o` complete).
+Input, schema or output failures
 exit 1; usage errors exit 2; a broken stdout pipe exits 0.
+
+`inventory diff` and `inventory cbom` read a saved file with one reader,
+so both accept the same inventories. A file is read whole or refused: a
+missing field, a value of the wrong type, a digest that is not 64 hex
+digits, a reference to a caller or module that is not there, a repeated id
+or a section of another version ends the command with the field's name.
+No row is skipped.
 
 Reader bounds are exactly the `inventory diff` per-input bounds (same
 constants, same help line); unknown additive input is bounded and

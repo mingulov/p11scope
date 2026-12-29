@@ -120,6 +120,7 @@ jobs:
       # One workload under run, metrics, profile, trace and inventory: every
       # number they print equals the workload's own record, up to the listed
       # known differences (tests/fixtures/same-numbers/known-differences.json).
+      # The quick set; privileged-full.yml runs all cells.
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         name: Run the same-numbers cell
         shell: bash
@@ -131,9 +132,9 @@ jobs:
           chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/same-numbers-out"
           cell_rc=0
-          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" \
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" SAME_NUMBERS_SET=quick \
             scripts/ci/run-cell-script.sh same-numbers-cell "$in/p11scope" "$out" \
-            --require-file tests/fixtures/same-numbers/cells.txt \
+            --require-file tests/fixtures/same-numbers/cells-quick.txt \
             --known-failing-results "$out/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/same-numbers-cell.sh \
             --known-failing-host github || cell_rc=$?

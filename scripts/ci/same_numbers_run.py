@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from same_numbers_cells import MATRIX, PIN  # noqa: E402
+from same_numbers_cells import PIN, SETS  # noqa: E402
 
 # Bounds, not tuning: a cell that needs more is broken.
 READY_SECONDS = 180
@@ -264,6 +264,7 @@ def main(argv):
     parser.add_argument("observer", type=Path)
     parser.add_argument("driver", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--set", choices=sorted(SETS), default="full")
     parser.add_argument("--provider")
     parser.add_argument("--scene")
     parser.add_argument("--command")
@@ -273,7 +274,7 @@ def main(argv):
     run = Run(str(args.observer.resolve()), args.driver.resolve(), out)
     run.folder(out / "cells")
     run.setup()
-    for provider, scene, command in MATRIX:
+    for provider, scene, command in SETS[args.set]:
         if (args.provider and provider not in args.provider.split(",")) or \
                 (args.scene and scene not in args.scene.split(",")) or \
                 (args.command and command not in args.command.split(",")):

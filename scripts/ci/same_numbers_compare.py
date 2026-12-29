@@ -28,7 +28,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from same_numbers_cells import COMMANDS, MATRIX  # noqa: E402
+from same_numbers_cells import (  # noqa: E402
+    COMMANDS, MATRIX, SETS, tables_not_compared)
 
 SCHEMA = "p11scope/known-differences/v1"
 ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)$")
@@ -343,6 +344,13 @@ def differences(folder, state):
               "mechanism tables": ("mechanism",)}
     skipped = {kind for name, parts in absent.items() if name in got
                for kind in parts}
+    # A library with no call at all has no call of any function either: the
+    # total says it once.
+    if got.get("calls") == 0 and want.get("calls"):
+        skipped.add("per-function")
+    if tables_not_compared(meta["scene"], meta["command"]):
+        skipped |= {"key", "mechanism"}
+        del absent["mechanism tables"]
     result = {}
     for name in set(want) | set(got):
         kind = name.split()[0]
@@ -426,8 +434,8 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("out", type=Path)
     parser.add_argument("--known", type=Path, required=True)
-    parser.add_argument("--require-matrix", action="store_true",
-                        help="every cell of the matrix must have run")
+    parser.add_argument("--require", choices=sorted(SETS),
+                        help="every cell of this set must have run")
     parser.add_argument("--print-differences", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -435,7 +443,7 @@ def main(argv):
     except (Damaged, OSError, ValueError, KeyError, TypeError) as error:
         print(f"same-numbers: the list is damaged: {error}", file=sys.stderr)
         return 2
-    matrix = MATRIX if args.require_matrix else tuple(
+    matrix = SETS[args.require] if args.require else tuple(
         cell for cell in MATRIX
         if (args.out / "cells" / ".".join(cell)).is_dir())
     rows, found = compare(args.out, known, matrix)

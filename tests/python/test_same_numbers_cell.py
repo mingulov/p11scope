@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import same_numbers_compare as compare  # noqa: E402
-from same_numbers_cells import MATRIX  # noqa: E402
+from same_numbers_cells import MATRIX, SETS  # noqa: E402
 
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 CELL = ("softhsm", "plain", "profile-pid")
@@ -224,6 +224,38 @@ class CompareCase(unittest.TestCase):
         self.assertEqual(self.judge(cell=cell)[1],
                          {"key and session tables": "unavailable"})
 
+    def test_no_call_at_the_library_is_not_one_difference_per_function(self):
+        self.cell(profile({}))
+        found = self.judge()[1]
+        self.assertEqual(found["calls"], 0)
+        self.assertFalse([n for n in found if n.startswith("calls C_")
+                          or n.startswith("error ")])
+
+    def inventory_missing_rows(self, scene, command):
+        cell = ("softhsm", scene, command)
+        report = inventory(entries=4)
+        report["semantic_edges"] = []
+        report["object_observations"]["key_operations"] = []
+        self.cell(report, cell)
+        return self.judge(cell=cell)[1]
+
+    def test_rows_of_an_image_that_ends_early_are_not_compared(self):
+        for scene, command in (("exec", "inventory-pid"),
+                               ("fork", "inventory-cgroup")):
+            with self.subTest(scene=scene):
+                found = self.inventory_missing_rows(scene, command)
+                self.assertEqual(found["calls"], 4)
+                self.assertFalse([n for n in found
+                                  if n.startswith(("key ", "mechanism "))])
+
+    def test_the_same_rows_are_compared_everywhere_else(self):
+        for scene, command in (("plain", "inventory-pid"),
+                               ("fork", "inventory-pid")):
+            with self.subTest(scene=scene):
+                found = self.inventory_missing_rows(scene, command)
+                self.assertIn("key sign rsa", found)
+                self.assertIn("mechanism tables", found)
+
     def test_damaged_list(self):
         for numbers in ({}, {"calls": 1.5}):
             with self.subTest(numbers=numbers), \
@@ -238,12 +270,17 @@ class CompareCase(unittest.TestCase):
                                            str(known)]), 0)
             self.assertEqual(compare.main(
                 [str(self.out), "--known", str(known),
-                 "--require-matrix"]), 1)
+                 "--require", "quick"]), 1)
 
-    def test_the_required_cells_are_the_matrix(self):
-        required = (ROOT / "tests/fixtures/same-numbers/cells.txt").read_text()
-        self.assertEqual(required.split(),
-                         ["same-numbers-" + "-".join(cell) for cell in MATRIX])
+    def test_the_required_cells_are_the_sets(self):
+        self.assertEqual(set(SETS["full"]), set(MATRIX))
+        self.assertLess(set(SETS["quick"]), set(MATRIX))
+        for name, file in (("quick", "cells-quick.txt"),
+                           ("full", "cells-full.txt")):
+            required = (ROOT / "tests/fixtures/same-numbers" / file)
+            self.assertEqual(
+                required.read_text().split(),
+                ["same-numbers-" + "-".join(c) for c in SETS[name]])
 
     def test_the_tracked_list_is_readable(self):
         compare.load_known(

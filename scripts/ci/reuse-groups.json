@@ -420,7 +420,8 @@
      "job_names": [
       "full / pkcs11-check-full",
       "full / providers-full-kryoptic",
-      "full / providers-full-haskoki"
+      "full / providers-full-haskoki",
+      "full / same-numbers-full"
      ]
     }
    },

@@ -241,7 +241,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
                 scan_targets
                     .as_ref()
                     .zip(own_targets.as_ref())
-                    .is_some_and(|(scan, own)| {
+                    .map_or(ScanAnswer::Contradicts, |(scan, own)| {
                         targets_agree(&pinned, scan, &manifest, manifest_pins, own)
                     })
             },

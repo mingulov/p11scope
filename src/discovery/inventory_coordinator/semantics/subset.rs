@@ -545,6 +545,7 @@ pub(super) fn accept_retained_inputs(
                 view.as_ref().map(|view| view.agrees),
                 scan_targets.as_ref().is_some_and(|targets| {
                     targets_agree(&pins, targets, &manifest, manifest_pins, &own_targets)
+                        == ScanAnswer::Confirms
                 }),
                 view.as_ref().is_some_and(|view| {
                     view.modules

@@ -508,31 +508,38 @@ fn manifest_naming(path: &str, sha256: Option<String>) -> Manifest {
 /// targets (a table published by the other getter, or none yet) leaves it
 /// uncorroborated, never a conflict. The identity check is unchanged, and
 /// `targets_agree` is asked in the getter-only sense.
+fn answer(agree: bool) -> ScanAnswer {
+    match agree {
+        true => ScanAnswer::Confirms,
+        false => ScanAnswer::Contradicts,
+    }
+}
+
 #[test]
 fn getter_only_manifest_corroboration_outcomes() {
     assert_eq!(
-        corroborate_manifest(true, false, Some(true), |getter_only| getter_only, false),
+        corroborate_manifest(true, false, Some(true), |getter_only| answer(getter_only), false),
         Corroboration::Agreed
     );
     assert_eq!(
-        corroborate_manifest(true, false, Some(true), |_| false, false),
+        corroborate_manifest(true, false, Some(true), |_| ScanAnswer::Contradicts, false),
         Corroboration::Uncorroborated
     );
     assert_eq!(
-        corroborate_manifest(true, false, Some(true), |_| false, true),
+        corroborate_manifest(true, false, Some(true), |_| ScanAnswer::Contradicts, true),
         Corroboration::Uncorroborated
     );
     assert_eq!(
-        corroborate_manifest(true, false, Some(false), |_| true, false),
+        corroborate_manifest(true, false, Some(false), |_| ScanAnswer::Confirms, false),
         Corroboration::IdentityMismatch
     );
     assert_eq!(
-        corroborate_manifest(true, false, None, |_| false, false),
+        corroborate_manifest(true, false, None, |_| ScanAnswer::Contradicts, false),
         Corroboration::Uncorroborated
     );
     // A manifest that walks a table keeps the exact-set rule.
     assert_eq!(
-        corroborate_manifest(false, false, Some(true), |getter_only| getter_only, false),
+        corroborate_manifest(false, false, Some(true), |getter_only| answer(getter_only), false),
         Corroboration::Conflict
     );
 }

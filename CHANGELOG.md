@@ -17,7 +17,8 @@ versioned separately and are opaque, exact dispatch keys.
   another one in the library's table); every place is written and hooked. It
   replaces `scripts/getter-manifest.py`. A written place that is neither in the
   table that p11scope reads itself nor exported by the file under that name
-  makes the report say that manifest and scan disagree. A written place that
+  makes the report say that manifest and scan disagree; when the scan saw none
+  of the places, it says that the file is not confirmed from a second source. A written place that
   cannot be watched, beside one that is, is named as such.
 
 ### Fixed

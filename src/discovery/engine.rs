@@ -224,15 +224,22 @@ use self::loader::*;
 pub(crate) use self::owned_watch::OwnedProviders;
 use self::owned_watch::*;
 use self::pressure::*;
-/// The rule of [`targets_agree`] for the test beside the manifest script.
+/// What a capture records for a manifest whose file the scan read: the rule of
+/// [`targets_agree`] for the test beside the manifest script.
 #[cfg(test)]
 pub(crate) fn targets_agree_for_test(
     pinned: &PinnedObjects,
     scan: &std::collections::BTreeSet<(crate::discovery::identity::PinnedObjectId, u64)>,
     manifest: &p11scope_manifest::manifest::Manifest,
     own: &std::collections::BTreeSet<(crate::discovery::identity::PinnedObjectId, u64)>,
-) -> bool {
-    targets_agree(pinned, scan, manifest, pinned, own)
+) -> &'static str {
+    corroboration_label(corroborate_manifest(
+        false,
+        false,
+        Some(true),
+        |_| targets_agree(pinned, scan, manifest, pinned, own),
+        scan.is_empty(),
+    ))
 }
 use self::records::*;
 use self::refresh::*;

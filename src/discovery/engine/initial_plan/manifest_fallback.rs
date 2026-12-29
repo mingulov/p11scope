@@ -80,12 +80,17 @@ pub(in crate::discovery::engine) fn corroborate_manifest(
     getter_only: bool,
     scan_unavailable: bool,
     identity: Option<bool>,
-    targets_agree: impl FnOnce(bool) -> bool,
+    targets_agree: impl FnOnce(bool) -> ScanAnswer,
     scan_empty: bool,
 ) -> Corroboration {
-    let agree = targets_agree(getter_only);
+    let answer = targets_agree(getter_only);
+    let agree = answer == ScanAnswer::Confirms;
     match corroborate(scan_unavailable, identity, agree, scan_empty) {
         Corroboration::Conflict | Corroboration::ScanEmpty if getter_only => {
+            Corroboration::Uncorroborated
+        }
+        // Nothing confirmed and nothing contradicted: not confirmed.
+        Corroboration::Conflict if answer == ScanAnswer::SawNothing => {
             Corroboration::Uncorroborated
         }
         outcome => outcome,

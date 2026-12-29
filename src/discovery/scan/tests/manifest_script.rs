@@ -286,11 +286,33 @@ fn every_place_of_a_name_is_hooked() {
     let held: BTreeSet<_> = (own.iter().copied())
         .filter(|(_, offset)| *offset != exported)
         .collect();
-    let agrees = |scan: &BTreeSet<_>, manifest: &Manifest| {
+    let answer = |scan: &BTreeSet<_>, manifest: &Manifest| {
         targets_agree_for_test(&pinned, scan, manifest, &own)
     };
-    assert!(agrees(&held, &manifest));
-    assert!(!agrees(&BTreeSet::new(), &manifest), "the static place");
+    // Only the places at these offsets, none when empty.
+    let only = |offsets: &[u64]| {
+        let mut manifest = manifest.clone();
+        manifest.surfaces[0].functions.retain(|function| {
+            matches!(&function.resolution,
+                     Resolution::Resolved { file_offset, .. } if offsets.contains(file_offset))
+        });
+        manifest
+    };
+    // The table holds the other place and the file explains the exported one.
+    assert_eq!(answer(&held, &manifest), "agreed");
+    // The static place is in no table and is not exported.
+    let other = BTreeSet::from([(object, exported + 16)]);
+    assert_eq!(answer(&other, &manifest), "conflict");
+    // Exports explain a place, they confirm none.
+    let exports = only(&[exported]);
+    assert_eq!(
+        [
+            answer(&BTreeSet::new(), &exports),
+            answer(&held, &exports),
+            answer(&held, &only(&[])),
+        ],
+        ["scan_empty", "uncorroborated", "uncorroborated"]
+    );
     let mut moved = manifest.clone();
     for function in &mut moved.surfaces[0].functions {
         if let Resolution::Resolved { file_offset, .. } = &mut function.resolution
@@ -299,7 +321,7 @@ fn every_place_of_a_name_is_hooked() {
             *file_offset += 16;
         }
     }
-    assert!(!agrees(&held, &moved));
+    assert_eq!(answer(&held, &moved), "conflict");
 }
 
 /// Without a debug file NSS has a getter of each name three times; all nine are

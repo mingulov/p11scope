@@ -2575,7 +2575,16 @@ observer's admission (and loader arming), it could have mapped, used, and
 unmapped a provider the observer never attached, leaving no trace the
 later scan could find. A capture whose scope forks, or a `--system`
 capture on a machine with any process churn, is therefore inherently
-`PARTIAL` on this axis; the PARTIAL names the unadmitted scope. Loader
+`PARTIAL` on this axis; the PARTIAL names the unadmitted scope.
+`run` is the exception, as long as it can stop programs: a forked child
+uses what `run` already hooked, and what it loads or starts is stopped
+until it is hooked, so it counts no such gap. Its calls are still missing
+when it alone asked a library for its functions and the library made that
+list while it ran. The report says so (`function list not fully
+identified`) and is never exact then. It says the same of any forked child
+when nothing counts the calls of the library's `C_GetInterface`. A library
+that p11scope knows only from its file, because it could look at no program
+that has it, is not judged this way. Loader
 hits are different: a load whose record resolves benignly — accepted,
 scan complete, no new provider, no suspicious close — is counted in
 `loader_discovery.benign_hits` and no longer gates exactness. What still

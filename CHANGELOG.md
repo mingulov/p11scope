@@ -24,6 +24,11 @@ versioned separately and are opaque, exact dispatch keys.
   What a program starts in its place (`exec`) counts as another program, also
   when p11scope follows the first one. With `--pid` only the named process
   counts, and what it starts in its place.
+- `profile`, `trace` and `run` keep the hooks of a library that a program opened
+  during the capture until the capture ends, also when no program uses it any
+  more, if its file shows its functions. This holds for up to 32 such files, so
+  the next program that loads one is counted from its first call. Before, the
+  hooks went with the last program and came back with the next one.
 - `run` names only the programs that it could not stop until their functions
   were hooked. Before, a script that starts a short tool again and again made
   the report `PARTIAL`, although no call was missing.
@@ -95,10 +100,20 @@ versioned separately and are opaque, exact dispatch keys.
   was hooked, and the JSON report says from when its calls are counted
   (`attached_at_ns`, `unobserved_windows`). Both could be missing for every
   library that a scan hooked before p11scope learned who had loaded it.
-- When one of two containers of the same image ends, the calls of the other one
-  are still counted when p11scope has not read it yet. Before, the hooks could be
-  off for some seconds if the library's file alone does not tell everything
-  about its functions.
+- When one of two containers of the same image ends while the other one, already
+  known but not read yet, goes on, the calls of the other one are still counted.
+  Before, the hooks could be off for some seconds if the library's file alone
+  does not tell everything about its functions. A program that starts just when
+  the last known one ends can still miss its hooks for a fraction of a second;
+  the report then says that calls are missing.
+- A report no longer calls its counts exact, or a library covered, when a program
+  got a list of functions that p11scope did not see, for example a forked child
+  that asks for one itself. This holds for `run`, `profile`, `trace` and their
+  metrics mode. The calls through such a list are still not counted. When no list
+  that p11scope knows has the library's `C_GetInterface`, its calls are not
+  counted, and a forked child alone makes the report `PARTIAL`. In metrics mode
+  p11scope sees no answer of `C_GetInterface`, so a capture in which a program
+  calls it is `PARTIAL`.
 
 ## [0.8.3] - 2026-12-29
 

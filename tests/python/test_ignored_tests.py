@@ -2178,6 +2178,7 @@ class IgnoredTestsTests(unittest.TestCase):
              'attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn',
              'attach::tests::bpf_loop_probe_reports_helper_presence_on_live_kernel',
              'discovery::scan::tests::privileged_cross_device_same_inode_alias_is_refused_on_scan_path',
+             'inventory::privileged_tests::privileged_a_call_through_two_places_counts_once',
              'metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses_clean_lp64',
              'run::root_fence_runtime::actual_original_exit_delayed_first_admission_retires_pending'])
         for path, until in sorted(versioned.items()):
@@ -2292,7 +2293,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "BTRFS_TESTS=20",
             f"OVERLAY_TESTS={len(OVERLAY_EXPECTED)}",
             "EXPECTED_FAILURE_TESTS=1",
-            "SKIP_TESTS=22",
+            "SKIP_TESTS=23",
             "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=2",
             "BTRFS_TMPDIR_XFAIL_TESTS=0",

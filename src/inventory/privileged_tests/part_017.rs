@@ -348,3 +348,99 @@ lane: Some(lane),
 ..DriverSetup::for_test(coordinator)
 })
 }
+
+/// One call of an application through a function that stands at two places is
+/// one call. Red until `inventory` counts only the outermost call of a library.
+#[test]
+#[ignore = "privileged: a call through two places of one function counts once (expected failure until one way of counting)"]
+fn privileged_a_call_through_two_places_counts_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/two-places")
+            .join(name)
+    };
+    let library = dir.path().join("lib.so");
+    let program = dir.path().join("prog");
+    let manifest = dir.path().join("lib.json");
+    let cc = |command: &mut Command| -> Result<()> {
+        ensure!(command.status()?.success(), "{command:?} failed");
+        Ok(())
+    };
+    cc(Command::new("cc")
+        .args(["-shared", "-fPIC", "-O1", "-DWRAP", "-o"])
+        .arg(&library)
+        .arg(source("lib.c")))?;
+    cc(Command::new("cc")
+        .args(["-std=gnu17", "-O1", "-o"])
+        .arg(&program)
+        .arg(source("prog.c"))
+        .arg("-ldl"))?;
+    cc(Command::new("python3")
+        .arg("-I")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/p11scope-manifest.py"))
+        .arg(&library)
+        .arg("-o")
+        .arg(&manifest))?;
+    let mut child = Command::new(&program).arg(&library).arg("10").spawn()?;
+    let pid = child.id();
+    let child = std::cell::RefCell::new(&mut child);
+    let ended = std::cell::Cell::new(None::<Instant>);
+    // Two more seconds after the program ends, for its last records.
+    let stop = || {
+        if ended.get().is_none() && !matches!(child.borrow_mut().try_wait(), Ok(None)) {
+            ended.set(Some(Instant::now()));
+        }
+        ended
+            .get()
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(2))
+    };
+    let mut stdout = Vec::new();
+    let code = run_with_terminal_budget(
+        InspectScope::System,
+        &[],
+        &[],
+        std::slice::from_ref(&manifest),
+        &[],
+        &HookRegistry::builtin(),
+        true,
+        None,
+        None,
+        inventory_endpoint_budget(None).map_err(anyhow::Error::msg)?,
+        Some(Duration::from_secs(120)),
+        None,
+        false,
+        None,
+        None,
+        None,
+        None,
+        CaptureMode::Native,
+        crate::attach::BackendSelection::Auto,
+        None,
+        false,
+        &stop,
+        &|| false,
+        false,
+        &mut crate::inventory_output::WriterStdout(&mut stdout),
+        &DashboardIo::stdio(),
+        DiagnosticRequest::disabled(),
+        None,
+        &|| Ok(crate::attach::MultiCapableHost::for_test()),
+        None,
+        None,
+        false,
+        false,
+        false,
+        None,
+    )?;
+    ensure!(code == 0, "exit code {code}");
+    let document: serde_json::Value = serde_json::from_slice(&stdout)?;
+    let edges = doc_edges(&document, pid);
+    ensure!(edges.len() == 1, "one library for the program: {edges:?}");
+    let count = edges[0]["entries"]["count"].as_u64();
+    ensure!(
+        count == Some(43),
+        "two places of one function: counted {count:?}, the program called 43 times"
+    );
+    Ok(())
+}

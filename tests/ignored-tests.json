@@ -1595,6 +1595,13 @@
     },
     {
       "file": "src/inventory/privileged_tests.rs",
+      "path": "inventory::privileged_tests::privileged_a_call_through_two_places_counts_once",
+      "reason": "root-owned live BPF lane; red today: a call through two places of one function is counted twice until inventory counts only the outermost call",
+      "cell": "privileged",
+      "until": "0.9.0"
+    },
+    {
+      "file": "src/inventory/privileged_tests.rs",
       "path": "inventory::privileged_tests::privileged_joint_absence_and_s1only_siblings_lp64",
       "reason": "privileged: live Joint absence and S1Only siblings beside a post-attach exec",
       "cell": "privileged"

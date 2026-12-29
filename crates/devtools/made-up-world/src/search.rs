@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Plays many courses and cuts a failing one down to the events it needs.
 
-use crate::course::{Event, courses, shorter, text};
+use crate::course::{Event, courses, shorter, text, without_impossible};
 use crate::judge::{Fault, Kind, Shape};
 use proptest::strategy::{Strategy as _, ValueTree};
 use proptest::test_runner::{Config, RngAlgorithm, TestCaseError, TestError, TestRng, TestRunner};
@@ -80,9 +80,27 @@ impl Plan {
             let shape = found.fault.shape();
             found = simplest(&mut runner, tree.expect("no choice"), &shape, play);
             if found.course.len() == events {
-                return Short { number, ..found };
+                return Short {
+                    number,
+                    ..possible(found, play)
+                };
             }
         }
+    }
+}
+
+/// Without the events that cannot happen, if the fault stays without them.
+fn possible(found: Short, play: &impl Player) -> Short {
+    let course = without_impossible(&found.course);
+    let shape = found.fault.shape();
+    let mut faults = play(&course).1.into_iter();
+    match faults.find(|fault| fault.is(&shape)) {
+        Some(fault) => Short {
+            course,
+            fault,
+            ..found
+        },
+        None => found,
     }
 }
 

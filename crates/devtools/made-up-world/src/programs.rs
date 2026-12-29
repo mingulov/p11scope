@@ -99,6 +99,35 @@ impl Programs {
         Change::Replaced { old, new }
     }
 
+    /// Whether the event is something that can happen now. One that cannot is
+    /// no event: a program that does not run cannot end. The kernel's and the
+    /// user's events are always possible.
+    pub fn possible(&self, event: Event) -> bool {
+        let live = |who| self.live.get(&who).map(|at| &self.images[*at]);
+        let mapped =
+            |who, lib: Lib| live(who).is_some_and(|image| image.mapped[usize::from(lib.0)]);
+        match event {
+            Event::Starts(who) => live(who).is_none(),
+            Event::Forks(who, child) => live(who).is_some() && live(child).is_none(),
+            Event::Becomes(who) | Event::StartsAnew(who) | Event::Ends(who) => live(who).is_some(),
+            Event::Loads(who, lib) => live(who).is_some() && !mapped(who, lib),
+            Event::Unloads(who, lib)
+            | Event::Calls(who, lib, _)
+            | Event::OpensSession(who, lib)
+            | Event::ClosesSession(who, lib, _)
+            | Event::MakesKey(who, lib)
+            | Event::Signs(who, lib, _) => mapped(who, lib),
+            Event::Enters(who, thread, lib) => {
+                mapped(who, lib)
+                    && live(who).is_some_and(|image| !image.running.contains_key(&thread))
+            }
+            Event::Returns(who, thread) | Event::JumpsOut(who, thread) => {
+                live(who).is_some_and(|image| image.running.contains_key(&thread))
+            }
+            _ => true,
+        }
+    }
+
     /// The course goes on by one event.
     pub fn happens(&mut self, event: Event) -> Change {
         match event {

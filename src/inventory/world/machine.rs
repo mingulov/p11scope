@@ -407,10 +407,12 @@ impl Machine {
             // Everything else is something a program does.
             _ => match self.programs.happens(event) {
                 Change::Nothing => {}
+                // A process that starts a program is one start of it: what it
+                // was before is no run of the program.
                 Change::Started(image) => {
                     let who = self.programs.images[image].who;
-                    self.new_process(who, image, 0);
-                    self.runs_a_program(self.runs.len() - 1, image);
+                    self.new_process(who, image, 1);
+                    self.announces(self.runs.len() - 1);
                 }
                 Change::Forked { parent, child } => {
                     let who = self.programs.images[child].who;
@@ -463,6 +465,11 @@ impl Machine {
         self.runs.push(new);
         let run = self.runs.len() - 1;
         self.run_is(image, run);
+        self.announces(run);
+    }
+
+    /// The record that says that the process of `run` runs a new program.
+    fn announces(&mut self, run: usize) {
         if self.records_on {
             self.ticket_of(run);
         }

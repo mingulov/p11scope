@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! What happens in the made-up world, as text and made up by chance.
 
+use crate::library;
+use crate::programs::Programs;
 use proptest::prelude::*;
 use std::fmt;
 
@@ -219,6 +221,8 @@ pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
     let who = || (0..PROGRAMS).prop_map(Who);
     // Most machines have one PKCS#11 library in use.
     let lib = || prop_oneof![4 => Just(Lib(0)), 1 => Just(Lib(1))];
+    // Most programs have one thread that uses the library.
+    let thread = || prop_oneof![3 => Just(Thread(1)), 2 => Just(Thread(2)), 1 => Just(Thread(3))];
     let moment = prop_oneof![
         6 => Just(Moment::Published),
         6 => Just(Moment::Looked),
@@ -231,12 +235,25 @@ pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
     ];
     // A slow disk, a coffee, a night.
     let time = prop_oneof![Just(200u64), Just(200_000), Just(40_000_000)];
+    let session = 1..3u64;
     let event = prop_oneof![
         60 => moment.prop_map(Event::P11scope),
-        60 => (who(), lib(), 1..6u64).prop_map(|(who, lib, times)| Event::Calls(who, lib, times)),
+        40 => (who(), lib(), 1..6u64).prop_map(|(who, lib, times)| Event::Calls(who, lib, times)),
+        14 => (who(), thread(), lib())
+            .prop_map(|(who, thread, lib)| Event::Enters(who, thread, lib)),
+        11 => (who(), thread()).prop_map(|(who, thread)| Event::Returns(who, thread)),
+        3 => (who(), thread()).prop_map(|(who, thread)| Event::JumpsOut(who, thread)),
+        6 => (who(), lib()).prop_map(|(who, lib)| Event::OpensSession(who, lib)),
+        4 => (who(), lib(), session)
+            .prop_map(|(who, lib, session)| Event::ClosesSession(who, lib, session)),
+        3 => (who(), lib()).prop_map(|(who, lib)| Event::MakesKey(who, lib)),
+        7 => (who(), lib()).prop_map(|(who, lib)| Event::Signs(who, lib, library::MECHANISM)),
+        // A library loaded by a program that p11scope may know already, one
+        // that other programs may have too.
+        7 => (who(), lib()).prop_map(|(who, lib)| Event::Loads(who, lib)),
         10 => who().prop_map(Event::Ends),
         5 => who().prop_map(Event::Becomes),
-        5 => (who(), who()).prop_map(|(who, child)| Event::Forks(who, child)),
+        6 => (who(), who()).prop_map(|(who, child)| Event::Forks(who, child)),
         3 => who().prop_map(Event::StartsAnew),
         3 => (who(), lib()).prop_map(|(who, lib)| Event::Unloads(who, lib)),
         5 => who().prop_map(Event::Missed),
@@ -247,42 +264,80 @@ pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
         1 => (1..4usize).prop_map(Event::Room),
         3 => Just(Event::Stop),
     ];
-    proptest::collection::vec(event, 1..=longest).prop_map(with_what_comes_first)
+    // A program that is there for a very short time: all of it between two
+    // things that p11scope does.
+    let short = (who(), lib(), 1..4u64).prop_map(|(who, lib, times)| {
+        vec![
+            Event::Starts(who),
+            Event::Loads(who, lib),
+            Event::Calls(who, lib, times),
+            Event::Ends(who),
+        ]
+    });
+    let part = prop_oneof![60 => event.prop_map(|event| vec![event]), 1 => short];
+    proptest::collection::vec(part, 1..=longest).prop_map(move |parts| {
+        let mut course = parts.concat();
+        course.truncate(longest);
+        with_what_comes_first(course)
+    })
 }
 
 /// In place of what a program cannot do yet, what it has to do first: start,
-/// or load the library.
+/// load the library, or begin a call.
 fn with_what_comes_first(course: Vec<Event>) -> Vec<Event> {
-    let mut maps = [None::<[bool; LIBS as usize]>; PROGRAMS as usize];
+    let mut programs = Programs::default();
     let first = |event| {
         let (who, lib) = match event {
-            Event::Calls(who, lib, _) | Event::Unloads(who, lib) => (who, Some(lib)),
-            Event::Ends(who) | Event::Becomes(who) | Event::StartsAnew(who) => (who, None),
-            Event::Forks(who, _) | Event::Missed(who) | Event::CutShort(who) => (who, None),
+            Event::Calls(who, lib, _)
+            | Event::Unloads(who, lib)
+            | Event::Enters(who, _, lib)
+            | Event::OpensSession(who, lib)
+            | Event::ClosesSession(who, lib, _)
+            | Event::MakesKey(who, lib)
+            | Event::Signs(who, lib, _) => (who, Some(lib)),
+            Event::Returns(who, _) | Event::JumpsOut(who, _) => (who, Some(Lib(0))),
+            Event::Loads(who, _)
+            | Event::Ends(who)
+            | Event::Becomes(who)
+            | Event::StartsAnew(who)
+            | Event::Forks(who, _)
+            | Event::Missed(who)
+            | Event::CutShort(who) => (who, None),
             _ => return event,
         };
-        let Some(mapped) = &mut maps[usize::from(who.0)] else {
-            maps[usize::from(who.0)] = Some(Default::default());
-            return Event::Starts(who);
-        };
-        if let Some(lib) = lib
-            && !std::mem::replace(&mut mapped[usize::from(lib.0)], true)
-        {
-            return Event::Loads(who, lib);
-        }
-        match event {
-            Event::Unloads(_, lib) => mapped[usize::from(lib.0)] = false,
-            Event::Becomes(_) | Event::StartsAnew(_) => *mapped = Default::default(),
-            Event::Ends(_) => maps[usize::from(who.0)] = None,
-            Event::Forks(_, child) => {
-                let mapped = *mapped;
-                maps[usize::from(child.0)].get_or_insert(mapped);
+        let event = if programs.possible(event) {
+            event
+        } else if programs.image_of(who).is_none() {
+            Event::Starts(who)
+        } else {
+            match (event, lib) {
+                (_, Some(lib)) if programs.possible(Event::Loads(who, lib)) => {
+                    Event::Loads(who, lib)
+                }
+                (Event::Returns(_, thread) | Event::JumpsOut(_, thread), Some(lib)) => {
+                    Event::Enters(who, thread, lib)
+                }
+                // A thread that is in a call cannot begin one: it returns.
+                (Event::Enters(_, thread, _), _) => Event::Returns(who, thread),
+                _ => event,
             }
-            _ => {}
-        }
+        };
+        programs.happens(event);
         event
     };
     course.into_iter().map(first).collect()
+}
+
+/// The course without the events that cannot happen at their turn: a course
+/// that is shown has no end without a start.
+pub fn without_impossible(course: &[Event]) -> Vec<Event> {
+    let mut programs = Programs::default();
+    let possible = course.iter().copied().filter(|event| {
+        let possible = programs.possible(*event);
+        programs.happens(*event);
+        possible
+    });
+    possible.collect()
 }
 
 /// Certain, as near as proptest takes it.
@@ -311,5 +366,52 @@ mod tests {
                      A opens a session in x\nA closes session 1 in x\nA makes a key in x\n\
                      A signs with mechanism 251 in x\nthe user stops p11scope\n";
         assert_eq!(text(&course(words)), words);
+    }
+
+    /// The search says all that the world can: each kind of event comes, as
+    /// often as it can happen, and so does a program that is there only between
+    /// two things that p11scope does.
+    #[test]
+    fn made_up_courses_say_everything() {
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut short = false;
+        let plan = crate::search::Plan {
+            seed: 1,
+            longest: 40,
+        };
+        for number in 0..300 {
+            let made_up = plan.made_up(number);
+            let mut programs = Programs::default();
+            for event in &made_up {
+                if programs.possible(*event) {
+                    kinds.insert(format!("{:?}", std::mem::discriminant(event)));
+                }
+                programs.happens(*event);
+            }
+            short |= made_up.windows(4).any(|four| {
+                matches!(
+                    four,
+                    [
+                        Event::Starts(_),
+                        Event::Loads(..),
+                        Event::Calls(..),
+                        Event::Ends(_)
+                    ]
+                )
+            });
+        }
+        assert!(short);
+        // All the events that there are.
+        assert_eq!(kinds.len(), 23);
+    }
+
+    #[test]
+    fn a_course_that_is_shown_has_no_end_without_a_start() {
+        let words =
+            "A ends\nA starts\nA calls x 1 times\nA loads x\nA returns\nA calls x 1 times\n";
+        assert_eq!(
+            text(&without_impossible(&course(words))),
+            "A starts\nA loads x\nA calls x 1 times\n"
+        );
     }
 }

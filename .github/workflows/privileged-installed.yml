@@ -36,7 +36,7 @@ jobs:
           test -d "$work" && test ! -L "$work" && test -O "$work"
           test "$(stat -c %a "$work")" = 700
           echo "TMPDIR=$work" >>"$GITHUB_ENV"
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc gnutls-bin jq libengine-pkcs11-openssl libpcsclite1 opensc opensc-pkcs11 openssl p11-kit-modules pkcs11-provider procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc gnutls-bin jq libengine-pkcs11-openssl libnss3-tools libpcsclite1 opensc opensc-pkcs11 openssl p11-kit-modules pkcs11-provider procps python3 softhsm2 util-linux
       - name: Download the release observer
         id: ready
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -117,6 +117,34 @@ jobs:
           mkdir -m 700 "$TMPDIR/openssl-tmp"
           P11SCOPE_BIN="$in/p11scope" P11SCOPE_OPENSSL_STRICT=1 TMPDIR="$TMPDIR/openssl-tmp" \
             python3 -I tests/python/test_openssl_pkcs11_cells.py -v 2>&1 | tee "$TMPDIR/openssl-cells.log"
+      # One workload under run, metrics, profile, trace and inventory: every
+      # number they print equals the workload's own record, up to the listed
+      # known differences (tests/fixtures/same-numbers/known-differences.json).
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        name: Run the same-numbers cell
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 022
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --check SHA256SUMS)
+          chmod +x "$in/p11scope"
+          out="$GITHUB_WORKSPACE/same-numbers-out"
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" \
+            scripts/ci/run-cell-script.sh same-numbers-cell "$in/p11scope" "$out" || cell_rc=$?
+          sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          exit "$cell_rc"
+      - name: Upload the same-numbers results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: same-numbers
+          path: |
+            ${{ github.workspace }}/same-numbers-out/results.jsonl
+            ${{ github.workspace }}/same-numbers-out/cells/
+          if-no-files-found: warn
+          retention-days: 7
       - if: ${{ !cancelled() }}
         name: Validate the four capture records
         shell: bash

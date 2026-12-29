@@ -21,6 +21,7 @@ recorded with its reason and the comparer makes it red.
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -72,6 +73,10 @@ class Run:
         self.out = out
         self.state = out / "state"
         softhsm, softokn, proxy = modules()
+        # A copy of SoftHSM, a file of this run only: a --system capture then
+        # counts this run's calls and not a neighbour's use of SoftHSM.
+        self.softhsm_source = softhsm
+        softhsm = str(self.state / "libsofthsm2.so")
         soft = {"SOFTHSM2_CONF": str(self.state / "softhsm2.conf")}
         nss = ("configdir='sql:{}' certPrefix='' keyPrefix='' "
                "secmod='secmod.db' flags=")
@@ -105,6 +110,8 @@ class Run:
 
     def setup(self):
         self.folder(self.state, user=True)
+        shutil.copyfile(self.softhsm_source, self.providers["softhsm"]["module"])
+        os.chmod(self.providers["softhsm"]["module"], 0o755)
         for name in ("soft", "nss", "nssf", "home"):
             self.folder(self.state / name, user=True)
         self.file(self.state / "softhsm2.conf",

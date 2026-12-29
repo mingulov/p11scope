@@ -296,3 +296,34 @@ fn the_script_names_the_nine_getters_of_nss() {
     let manifest = written(&library.canonicalize().unwrap(), dir.path());
     assert_eq!(manifest.getters.len(), 9, "{:?}", manifest.getters);
 }
+
+/// A manifest of another build of the library is not used at all, even with the
+/// same build ID: the SHA-256 of the whole file decides. So its places never
+/// get a hook inside another function.
+#[test]
+fn a_manifest_of_another_build_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("lib.c");
+    let library = dir.path().join("lib.so");
+    let build = |code: &str| {
+        std::fs::write(&source, code).unwrap();
+        let built = Command::new("cc")
+            .args([
+                "-shared",
+                "-fPIC",
+                "-O2",
+                "-Wl,--build-id=0x0123456789abcdef",
+            ])
+            .arg("-o")
+            .arg(&library)
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(built.success());
+    };
+    build("int C_GetInfo(void) { return 1; }\n");
+    let manifest = written(&library.canonicalize().unwrap(), dir.path());
+    build("int first(void) { return 7; }\nint C_GetInfo(void) { return 1; }\n");
+    let refused = pin_manifest_objects(&manifest).err().expect("refused");
+    assert!(format!("{refused:?}").contains("sha256"), "{refused:?}");
+}

@@ -71,21 +71,21 @@ pub(in crate::discovery::engine) struct PendingCorroboration {
     pub(in crate::discovery::engine) label: &'static str,
 }
 
-/// [`corroborate`] for one manifest. A manifest that claims no table, only
-/// places (getters, or what symbols give), agrees with a table that holds one
-/// of them (`targets_agree` asks that), and a table that holds none is not a
-/// contradiction: it stays uncorroborated. The identity comparison is
-/// unchanged.
+/// [`corroborate`] for one manifest. A getter-only manifest claims no
+/// table, only where its getters are (`targets_agree` then asks whether a
+/// decoded table holds one of them there), so a scan that decoded other
+/// targets is not a contradiction: it stays uncorroborated until a table
+/// holds a getter. The identity comparison is unchanged.
 pub(in crate::discovery::engine) fn corroborate_manifest(
-    places_only: bool,
+    getter_only: bool,
     scan_unavailable: bool,
     identity: Option<bool>,
     targets_agree: impl FnOnce(bool) -> bool,
     scan_empty: bool,
 ) -> Corroboration {
-    let agree = targets_agree(places_only);
+    let agree = targets_agree(getter_only);
     match corroborate(scan_unavailable, identity, agree, scan_empty) {
-        Corroboration::Conflict | Corroboration::ScanEmpty if places_only => {
+        Corroboration::Conflict | Corroboration::ScanEmpty if getter_only => {
             Corroboration::Uncorroborated
         }
         outcome => outcome,

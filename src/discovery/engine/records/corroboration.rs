@@ -127,9 +127,10 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
             .iter()
             .partition(|manifest| crate::manifest_input::claims_no_table(manifest));
         // Walking manifests keep the exact-set rule over their union. A
-        // manifest that names places only is judged on its own: a table holding
-        // a sibling's place, or a sibling's agreeing walk, never vouches for
-        // it, and a table that lacks its places says nothing against it.
+        // manifest that names places only is judged on its own, by whether the
+        // table holds one of them: a sibling's place or agreeing walk never
+        // vouches for it. A table that lacks a manifest's getters says nothing
+        // against it; a table with none of the places that symbols gave does.
         let mut outcomes = Vec::new();
         if !walking.is_empty() {
             let Some(own_targets) = walking
@@ -140,28 +141,31 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
             else {
                 continue;
             };
-            outcomes.push((false, own_targets));
+            outcomes.push((false, false, own_targets));
         }
         // A manifest with no comparable target set leaves the recorded
         // outcome standing for the whole object, as a walk's does.
-        let Some(getter_targets) = places_only
+        let Some(of_places) = places_only
             .iter()
-            .map(|manifest| manifest_targets(manifest, pinned))
+            .map(|manifest| {
+                let getter_only = crate::manifest_input::is_getter_only(manifest);
+                Some((true, getter_only, manifest_targets(manifest, pinned)?))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;
         };
-        outcomes.extend(getter_targets.into_iter().map(|targets| (true, targets)));
+        outcomes.extend(of_places);
         let Some(outcome) = outcomes
             .into_iter()
-            .map(|(places_only, own_targets)| {
+            .map(|(places_only, getter_only, own_targets)| {
                 corroborate_manifest(
-                    places_only,
+                    getter_only,
                     false,
                     // Scan and manifest resolved to one opened object, so
                     // the identity comparison already succeeded.
                     Some(true),
-                    |places_only| {
+                    |_| {
                         if places_only {
                             pinned.shares_targets(&scan_targets, pinned, &own_targets)
                         } else {

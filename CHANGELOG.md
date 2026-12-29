@@ -21,19 +21,6 @@ versioned separately and are opaque, exact dispatch keys.
   of the places, it says that the file is not confirmed from a second source. A written place that
   cannot be watched, beside one that is, is named as such.
 
-### Fixed
-
-- A `--manifest` file may name NSS's getters (`NSC_GetFunctionList`,
-  `FC_GetInterface` and the others) as getters, as a scan of a process does.
-  Before, such a manifest was refused.
-- `profile` and `trace` take a file's only table as the standard one also when
-  the file hands it out by an NSS getter, and then name the mechanisms of its
-  calls.
-- `scheduling.inter_drain_gap` gives `p50_ms` and `p99_ms` also when they are
-  above 32 seconds: the exact maximum. Before, they were `null`.
-- A program whose loader path is relative is treated the same everywhere: no
-  command looks for that loader from its own directory.
-
 ### Changed
 
 - All commands now decide in one place whether a library file is one that is
@@ -70,6 +57,16 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A `--manifest` file may name NSS's getters (`NSC_GetFunctionList`,
+  `FC_GetInterface` and the others) as getters, as a scan of a process does.
+  Before, such a manifest was refused.
+- `profile` and `trace` take a file's only table as the standard one also when
+  the file hands it out by an NSS getter, and then name the mechanisms of its
+  calls.
+- `scheduling.inter_drain_gap` gives `p50_ms` and `p99_ms` also when they are
+  above 32 seconds: the exact maximum. Before, they were `null`.
+- A program whose loader path is relative is treated the same everywhere: no
+  command looks for that loader from its own directory.
 - A table of a manifest whose functions are all there is no longer reported as
   "incompletely read", with "calls may be missing", because its version is not
   known.

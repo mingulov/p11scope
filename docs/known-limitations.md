@@ -219,7 +219,10 @@ reports can differ:
   children and what a program starts in its place (`exec`), but `inventory`
   reads the programs in passes and `profile` each one soon after it started. So
   one of them can name a program that the other had read. With `--capture scan`, `inventory` is not told when a
-  program ends and names only those that still ran at the end.
+  program ends and names only those that still ran at the end. In both, the
+  count can be off, mostly by one too many, when a process number is used again
+  at once, and when more than 4,096 programs end between two readings the
+  report says how many it could not follow, which is an upper limit.
 - Sessions and operations: after unusual courses, such as a call whose mechanism
   cannot be read or a session closed twice, the two can count sessions and
   operations differently.

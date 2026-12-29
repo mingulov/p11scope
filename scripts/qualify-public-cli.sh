@@ -400,7 +400,9 @@ gated() {
         --workload "$wl" --capturing "$cell.census.capturing" --settled "$cell.census.settled" \
         --ready "$cell.census.ready" --poll-ms 5 >"$cell.census.stderr" 2>&1 & census_pid=$!
       register "$census_pid" || true
-      if ! waitfor "$cell.census.ready" "^ready$" "$census_pid" "$READY_TICKS"; then
+      # Not READY_TICKS: a control run keeps that short, and a loaded host
+      # starts the helper late. The wait ends at its ready line or its death.
+      if ! waitfor "$cell.census.ready" "^ready$" "$census_pid" 1800; then
         terminate "$census_pid" || true; census_pid=''
         terminate "$wl" || true
         if [ -n "$holder" ]; then terminate "$holder" || true; fi

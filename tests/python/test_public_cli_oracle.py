@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -4652,7 +4653,8 @@ def save_failure_records(test, out):
 
 
 class ShellControls(unittest.TestCase):
-    def control(self, mode, want, cell="profile-pid", *, unrelated=False, local_output=False):
+    def control(self, mode, want, cell="profile-pid", *, unrelated=False, local_output=False,
+                timeout=8):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             fixture, observer, module = [tmp / p for p in ("fixture", "observer", "module")]
@@ -4677,7 +4679,7 @@ class ShellControls(unittest.TestCase):
             try:
                 proc = subprocess.run(["bash", str(SHELL), "--control-gated", str(observer),
                                        str(out), str(fixture), cell], env=env, text=True,
-                                      capture_output=True, timeout=8)
+                                      capture_output=True, timeout=timeout)
                 try:
                     self.check_control(proc, mode, want, cell, out, local, module, sentinel, local_output)
                 except AssertionError as error:
@@ -4762,6 +4764,15 @@ class ShellControls(unittest.TestCase):
 
     def test_system_control_uses_strict_argv_and_500_call_ledgers(self):
         self.control("healthy", 0, "system", unrelated=True)
+
+    def test_system_control_waits_for_a_census_that_starts_late(self):
+        with tempfile.TemporaryDirectory() as raw:
+            shim = Path(raw) / "python3"
+            shim.write_text('#!/bin/sh\ncase "$*" in *system-cell-census.py*) sleep 3 ;; esac\n'
+                            'exec "%s" "$@"\n' % sys.executable)
+            shim.chmod(0o755)
+            with mock.patch.dict(os.environ, PATH=raw + os.pathsep + os.environ["PATH"]):
+                self.control("healthy", 0, "system", timeout=30)
 
     def test_system_capture_spawns_no_runner_subprocesses(self):
         # A system-scope capture counts every ambient process exit as a

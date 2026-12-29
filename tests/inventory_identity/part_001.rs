@@ -416,7 +416,7 @@ fn attempt_observe(
     let doc: Value = serde_json::from_slice(&file).unwrap();
     let selected = selected_pids(&stderr);
     assert!(
-        stderr.contains("process maps (cap "),
+        cap == NO_SCAN_CAP || stderr.contains("process maps (cap "),
         "cap {cap} must force sweep proof"
     );
     Some(ObserveOutcome {
@@ -593,7 +593,11 @@ fn d4_projection(
             .filter(|(_, actual_pid)| **actual_pid == pid)
             .map(|(&id, _)| id)
             .collect();
-        if ids.len() > 1 || (role != FixtureRole::DataOnly && ids.len() != 1) {
+        // A capped pass reads the named library's programs first and may not
+        // reach the copy's; it must then say so for that program.
+        let may_be_unread =
+            role == FixtureRole::DataOnly || (role == FixtureRole::Copy && named_by_gap(doc, pid));
+        if ids.len() > 1 || (!may_be_unread && ids.len() != 1) {
             return Err(format!(
                 "{role:?} is missing or ambiguous in public callers"
             ));
@@ -797,6 +801,7 @@ fn d4_capture_leg(
         let attempt = format!("d4-{backend}-{cap}");
         let observed = attempt_observe(fixtures, &attempt, "sweep", &args, cap, report_dir);
         if let Some(projection) = d4_attempt_projection(fixtures, observed.as_ref(), backend)? {
+            copy_negative_without_cap(fixtures, backend, "id-d4.so", report_dir)?;
             return Ok(projection);
         }
     }

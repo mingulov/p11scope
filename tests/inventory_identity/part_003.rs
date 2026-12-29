@@ -117,6 +117,43 @@ fn d4_parity_rejects_wrong_duplicate_missing_and_foreign_edges() {
 }
 
 #[test]
+fn copy_holder_must_be_listed_unless_a_capped_pass_names_it() {
+    let (_dir, fixtures) = d4_control_fixtures();
+    let mut observed = d4_control_observation(&fixtures, "kernel", 1);
+    let healthy = observed.doc.clone();
+    let holders = observed.holder_pids.clone();
+    let copy = observed.copy_pid.unwrap();
+    let so_name = fixtures
+        .provider
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap();
+    let check = |doc: &Value| copy_holder_negative(doc, so_name, &holders, copy);
+    check(&healthy).unwrap();
+    let mut unlisted = healthy.clone();
+    unlisted["callers"].as_array_mut().unwrap().remove(3);
+    assert!(check(&unlisted).is_err(), "a missing copy holder passed");
+    let mut joined = healthy.clone();
+    let mut edge = joined["edges"][0].clone();
+    edge["caller"] = joined["callers"][3]["id"].clone();
+    joined["edges"].as_array_mut().unwrap().push(edge);
+    assert!(check(&joined).is_err(), "the copy joined the original");
+    let mut vacuous = healthy.clone();
+    vacuous["edges"].as_array_mut().unwrap().remove(1);
+    assert!(check(&vacuous).is_err(), "a holder without its edge passed");
+
+    // The capped leg: the unread copy passes only when the report names it.
+    observed.doc = unlisted.clone();
+    assert!(d4_projection(&fixtures, Some(&observed), "kernel").is_err());
+    unlisted["gaps"] = serde_json::json!([{
+        "subject": "maps attribution", "reason": "not examined",
+        "caller": null, "module": null, "pid": copy, "budget": null, "repeats": 1,
+    }]);
+    observed.doc = unlisted;
+    d4_projection(&fixtures, Some(&observed), "kernel").unwrap();
+}
+
+#[test]
 fn d4_parity_rejects_refusal_fallback_and_partial_legs() {
     let (_dir, fixtures) = d4_control_fixtures();
     assert!(d4_projection(&fixtures, None, "kernel").is_err());

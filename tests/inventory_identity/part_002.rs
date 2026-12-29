@@ -307,12 +307,16 @@ fn assert_forced_kernel_positive(fixtures: &BuiltFixtures, observed: &ObserveOut
         );
     }
     // Full ledger negatives: the byte-identical different file and
-    // the data-only mapping never edge to the original provider. The
-    // copy holder is inventoried (a nonempty caller set), so its
-    // negative is never vacuous.
+    // the data-only mapping never edge to the original provider. A
+    // capped pass reads the named library's programs first, so it may
+    // not reach the copy's: it must then say so for that program. The
+    // copy's negative is proven without a cap, where it is never
+    // vacuous ([`copy_negative_without_cap`]).
+    let copy_pid = observed.copy_pid.unwrap();
     assert!(
-        !callers_for(&observed.doc, u64::from(observed.copy_pid.unwrap())).is_empty(),
-        "copy holder is an inventoried caller"
+        !callers_for(&observed.doc, u64::from(copy_pid)).is_empty()
+            || named_by_gap(&observed.doc, copy_pid),
+        "copy holder (pid {copy_pid}) is neither listed nor reported as unread"
     );
     for (pid, why) in [
         (observed.copy_pid.unwrap(), "byte-identical different file"),
@@ -336,6 +340,89 @@ fn assert_forced_kernel_positive(fixtures: &BuiltFixtures, observed: &ObserveOut
         total >= observed.holder_pids.len(),
         "nonempty covered range set: {total}"
     );
+}
+
+/// A cap no host reaches: every process is deep-scanned.
+const NO_SCAN_CAP: usize = 65_536;
+
+/// Whether the report says something about this very program.
+fn named_by_gap(doc: &Value, pid: u32) -> bool {
+    doc["gaps"]
+        .as_array()
+        .is_some_and(|gaps| gaps.iter().any(|gap| gap["pid"] == u64::from(pid)))
+}
+
+/// The byte-identical copy is another file: its holder is listed and has
+/// no edge to the original provider, which all three holders do have.
+fn copy_holder_negative(
+    doc: &Value,
+    so_name: &str,
+    holder_pids: &[u32],
+    copy_pid: u32,
+) -> Result<(), String> {
+    let original: Vec<&str> = doc["modules"]
+        .as_array()
+        .ok_or("missing modules")?
+        .iter()
+        .filter(|module| {
+            module["paths"].as_array().is_some_and(|paths| {
+                paths.iter().any(|path| {
+                    path.as_str()
+                        .is_some_and(|path| path.rsplit('/').next() == Some(so_name))
+                })
+            })
+        })
+        .filter_map(|module| module["id"].as_str())
+        .collect();
+    let [original] = original[..] else {
+        return Err(format!("{} rows for {so_name}", original.len()));
+    };
+    let edges = doc["edges"].as_array().ok_or("missing edges")?;
+    let has_edge = |pid: u32| -> Result<bool, String> {
+        let callers = callers_for(doc, u64::from(pid));
+        let [caller] = callers[..] else {
+            return Err(format!("pid {pid} is listed {} times", callers.len()));
+        };
+        Ok(edges
+            .iter()
+            .any(|edge| edge["caller"] == caller["id"] && edge["module"] == original))
+    };
+    for pid in holder_pids {
+        if !has_edge(*pid)? {
+            return Err(format!("holder {pid} has no edge to the original"));
+        }
+    }
+    if has_edge(copy_pid)? {
+        return Err(format!("the copy's holder {copy_pid} edges to the original"));
+    }
+    Ok(())
+}
+
+fn copy_negative_without_cap(
+    fixtures: &BuiltFixtures,
+    backend: &str,
+    so_name: &str,
+    report_dir: &Path,
+) -> Result<(), String> {
+    let mut args = forced_kernel_args(fixtures, NO_SCAN_CAP);
+    let index = args
+        .iter()
+        .position(|arg| arg == "--identity-backend")
+        .ok_or("no backend argument")?;
+    args[index + 1] = backend.to_owned();
+    let attempt = format!("copy-{backend}");
+    let observed = attempt_observe(fixtures, &attempt, "sweep", &args, NO_SCAN_CAP, report_dir)
+        .ok_or("the capture without a cap was refused or failed")?;
+    let identity = &observed.doc["observation"]["identity"];
+    if identity["backend"] != backend || identity["fallback"] != Value::Null {
+        return Err(format!("backend without a cap: {identity}"));
+    }
+    copy_holder_negative(
+        &observed.doc,
+        so_name,
+        &observed.holder_pids,
+        observed.copy_pid.ok_or("no copy holder")?,
+    )
 }
 
 /// D3d forced kernel through the real command: either the kernel
@@ -403,6 +490,7 @@ fn d3d_forced_kernel_proves_or_refuses_before_sinks() {
             continue;
         }
         assert_forced_kernel_positive(&fixtures, &observed);
+        copy_negative_without_cap(&fixtures, "kernel", "id-k1.so", report_dir.path()).unwrap();
         return;
     }
     panic!("no cap left a selected supplier with two swept holders");
@@ -439,6 +527,7 @@ fn kernel_identity_positive_cell_rejects_refusal() {
             continue;
         }
         assert_forced_kernel_positive(&fixtures, &observed);
+        copy_negative_without_cap(&fixtures, "kernel", "id-k1.so", report_dir.path()).unwrap();
         return;
     }
     panic!("no cap left a selected supplier with two swept holders");

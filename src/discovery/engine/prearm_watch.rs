@@ -285,6 +285,10 @@ impl Engine {
             &proofs,
         );
         self.publish.name_used_early(self.learn.used_early());
+        // A program that stood still until the hooks were set used nothing.
+        if !owned_run || self.members_not_held() {
+            self.publish.name_found_in_use();
+        }
         module_only::file_unproven_module_only_gaps(self);
         self.file_lost_named_paths(&lost_paths);
         self.publish_terminal_learned_records();

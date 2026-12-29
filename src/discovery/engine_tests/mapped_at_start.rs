@@ -66,3 +66,59 @@ fn only_a_library_the_first_scan_found_mapped_was_there_before_the_watch() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A library that a program loads during the capture and that only a scan finds
+/// is named: the program could call it before its hooks. A program that was held
+/// until then could not.
+#[test]
+fn a_library_that_a_later_scan_found_in_use_is_named() {
+    use crate::render::PrearmWatchEnd;
+
+    for (owned, held, named) in [
+        (false, true, true),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let mut fixture = DiscoveryLifecycleFixture::start();
+        let pid = fixture.pid();
+        let mut args = system_args(Vec::new(), None);
+        args.scope = crate::cli::ScopeArg::Pid(pid);
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+        let mut engine = Engine::discover(&args, &Scope::Pid(pid), Some(view)).unwrap();
+        engine.scheduler.set_quantum_ns_for_test(u64::MAX);
+        engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+        if !held {
+            engine.note_members_not_held();
+        }
+        fixture.load();
+        engine.request_refresh(pid, None);
+        refresh_until_provider_mapped(&mut engine, pid);
+        engine.publish_current_capture_facts().unwrap();
+        let mut session = ScriptedSession::default();
+        for slot in engine.plan().slots.iter() {
+            session.scripted_links.insert(slot.index);
+            session.scripted_stamps.insert(slot.index, 900);
+        }
+        engine.set_scope_start_ns(Some(50));
+        engine.finish_prearm_capture(
+            &session,
+            PrearmWatchEnd::ScopeEnd,
+            None,
+            &[],
+            Some(5000),
+            &crate::metrics::KernelEvidence::default(),
+            0,
+            None,
+            owned,
+            None,
+        );
+        let mut told = crate::render::tests::evidence();
+        told.discovery = engine.publish.discovery.clone();
+        let line = crate::render::early_calls_line(&told).unwrap_or_default();
+        let [module] = told.discovery.modules.as_slice() else {
+            panic!("one library");
+        };
+        let is_named = line.starts_with("A program could use") && line.contains(&module.path);
+        assert_eq!(is_named, named, "owned {owned}, held {held}: {line:?}");
+    }
+}

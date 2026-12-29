@@ -75,6 +75,17 @@ impl PublishState {
         }
     }
 
+    /// Marks the rows of the libraries that a scan during the capture found in a
+    /// program and that were hooked only then. Nothing else tells of a program
+    /// whose load was not learned, such as one on a mount p11scope cannot name.
+    pub(in crate::discovery::engine) fn name_found_in_use(&mut self) {
+        for row in &mut self.discovery.modules {
+            let mut windows = row.unobserved_windows.iter().flatten();
+            row.used_before_hooks |= row.sources.contains(&"scan")
+                && windows.any(|it| it.reason == crate::render::UnobservedReason::LateDiscovery);
+        }
+    }
+
     /// Renders the current state of each module's watch. A row whose module
     /// left the plan keeps its last state.
     pub(in crate::discovery::engine) fn render_watches(

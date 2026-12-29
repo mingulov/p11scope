@@ -787,7 +787,11 @@ fn diff_and_cbom_refuse_the_same_damaged_files() {
             CRYPTO_FIXTURE[..CRYPTO_FIXTURE.len() / 2].to_vec(),
             "inventory JSON",
         ),
-        ("wrong type at the top", b"[]".to_vec(), "schema"),
+        (
+            "a schema that is no text",
+            b"{\"schema\":1}".to_vec(),
+            "schema",
+        ),
         (
             "deep",
             format!("{}{}", "[".repeat(100_000), "]".repeat(100_000)).into_bytes(),

@@ -564,7 +564,7 @@ pub(super) fn cause_fragments(
                 // (interface-linked, sole-complete) verify without a manifest
                 // and never reach this hint.
                 const PLAIN: &str = "function names follow the standard PKCS#11 table but their \
-                     layout was not verified from scan (add --manifest to confirm positions for mechanism decoding)";
+                     layout was not verified from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding)";
                 if verbose {
                     fragments.push(format!(
                         "{PLAIN} ({} slots; {cause})",

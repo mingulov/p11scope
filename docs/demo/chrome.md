@@ -65,7 +65,7 @@ the same). `[...]` marks trimmed lines.
 p11scope - PID scope - up 00:01:10 - mode profile - /usr/lib/x86_64-linux-gnu/libnssckbi.so (+1 more)
 caller: /opt/google/chrome/chrome
 78094 completed calls; 5695 returned errors; 0 entries without an observed return.
-coverage: partial - calls may be missing (1 provider file not watched, 1 discovery step unavailable, 3 provider tables incompletely read, function list not fully identified); names unconfirmed (function names follow the standard PKCS#11 table but their layout was not verified from scan (add --manifest to confirm positions for mechanism decoding))
+coverage: partial - calls may be missing (1 provider file not watched, 1 discovery step unavailable, 3 provider tables incompletely read, function list not fully identified); names unconfirmed (function names follow the standard PKCS#11 table but their layout was not verified from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding))
 [...]
 C_FindObjectsInit            libsoftokn3.so       9062      0    16.4us    65.5us   131.1us         0
 C_FindObjects                libsoftokn3.so       9062      0     4.1us     8.2us    32.8us         0

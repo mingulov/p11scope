@@ -306,7 +306,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Queue the unbound sources of one collection, once.
+    /// Queue the unbound sources of one collection, once. An image the
+    /// journal refuses is queued like any other: the refusal costs its key
+    /// history only, and the binding names it.
     fn queue_demand_sources(
         &mut self,
         lane: &AttestedSemanticLane,
@@ -335,13 +337,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .semantic_bindings
                 .find_by_image(lane.domain(), source.image)
                 .is_some()
-            {
-                continue;
-            }
-            if self
-                .joint_capture()
-                .adapter()
-                .image_refused((source.image.task_cookie, source.image.exec_id))
             {
                 continue;
             }

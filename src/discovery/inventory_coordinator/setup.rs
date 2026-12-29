@@ -313,6 +313,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.binder.set_current_binding_clock(clock);
     }
 
+    /// Test seam: the scope of a cgroup capture, under which only a pass or a
+    /// recorded call says who is a member.
+    #[cfg(test)]
+    pub(crate) fn set_cgroup_scope_for_test(&mut self) {
+        self.engine.inputs.scope = Scope::Cgroup {
+            id: 1,
+            path: "/refused-image-test".into(),
+            dir: Arc::new(std::fs::File::open("/dev/null").expect("/dev/null opens")),
+        };
+    }
+
     /// The run's attach set (read side): presentation reports its
     /// endpoint budget and occupancy.
     pub(crate) fn attach_set(&self) -> &InventoryAttachSet {

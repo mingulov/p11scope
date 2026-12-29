@@ -76,6 +76,9 @@ versioned separately and are opaque, exact dispatch keys.
 - With a manifest, a function that the scan itself found is no longer reported
   as skipped because the manifest did not name it, so it no longer makes "calls
   may be missing".
+- `inventory --cgroup`: a program that made a call just as key tracking
+  started no longer loses all its key, session and mechanism tables. Only the
+  history of its keys is incomplete, and the report says so.
 - A library whose only functions to get a table are those of NSS
   (`NSC_GetFunctionList`, `FC_GetInterface`, ...) is now recognised as a
   provider when a program opens it during a capture.

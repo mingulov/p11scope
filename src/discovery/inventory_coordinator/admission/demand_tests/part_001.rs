@@ -194,9 +194,10 @@ fn demand_intake_skips_non_required_slot() {
     assert!(coordinator.admission.queue.is_empty());
 }
 
-/// An already contradiction-refused image never enters the queue.
+/// A refused image waits its turn like any other: with a cgroup its own call
+/// is the only proof that binds it, and the refusal is about its key history.
 #[test]
-fn demand_intake_skips_refused_image() {
+fn demand_intake_queues_a_refused_image() {
     let mut coordinator = coordinator_for_demand();
     let lane = lane_for_demand();
     assert!(
@@ -212,11 +213,17 @@ fn demand_intake_skips_refused_image() {
         &raw,
         NOW,
         &mut detected_now(),
-        &mut allowance(4),
+        &mut allowance(0),
     );
-    assert!(admission.attempted.is_empty());
-    assert!(admission.outcomes.is_empty());
-    assert!(coordinator.admission.queue.is_empty());
+    assert_eq!(
+        admission.outcomes,
+        vec![DemandOutcome::Deferred {
+            pid: 50,
+            slot: SLOT,
+            calls: 1,
+        }]
+    );
+    assert_eq!(coordinator.admission.queue.len(), 1);
 }
 
 /// Past the queue bound, intake drops with an exact per-source

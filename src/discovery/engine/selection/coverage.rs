@@ -189,13 +189,50 @@ impl Engine {
         let observed = bindings.iter().any(|binding| binding.observed);
         let uncovered = bindings
             .iter()
-            .any(|binding| !binding.observed && !binding.coverage.silently_covered());
+            .any(|binding| !binding.observed && !self.is_silently_covered(binding));
         Some(match (observed, uncovered) {
             (true, true) => SelectionCoverageVerdict::ObservedUncovered,
             (true, false) => SelectionCoverageVerdict::Observed,
             (false, true) => SelectionCoverageVerdict::AbsentUncovered,
             (false, false) => SelectionCoverageVerdict::AbsentCovered,
         })
+    }
+
+    fn is_silently_covered(&self, binding: &SelectionBindingFact) -> bool {
+        binding.coverage.silently_covered()
+            && (!self.selection.needs_every_stop(binding.id)
+                || self.loader.is_pause_protected(binding.view))
+    }
+
+    /// The hooks `attached` came in the scan of `view`, which had the libraries
+    /// `before` until then. A library that is new was mapped in the stop that
+    /// still holds the process: nothing could call its getter without the hook.
+    pub(in crate::discovery::engine) fn open_selection_since_mapped(
+        &mut self,
+        view: ProcessViewId,
+        before: &[ScannedModule],
+        attached: &[u64],
+    ) {
+        if !self.owned_run.is_paused_batch()
+            || !self.loader.is_pause_protected(view)
+            || self.a_selection_can_be_lost()
+        {
+            return;
+        }
+        for id in attached {
+            let binding = self.selection.bindings().get(id);
+            let is_new = binding.is_some_and(|binding| {
+                let mut modules = self.publish.modules().iter();
+                modules.any(|module| {
+                    module.object == binding.object
+                        && module.scanned.view == view
+                        && is_newly_observed_module(before, &module.scanned)
+                })
+            });
+            if is_new {
+                self.selection.open_since_mapped(*id);
+            }
+        }
     }
 
     pub(in crate::discovery::engine) fn open_owned_selection(&mut self, id: u64) {

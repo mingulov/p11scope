@@ -23,6 +23,12 @@ owned_state! {
         selection_claims: BTreeMap<SelectionClaimKey, SelectionClaim>,
         selection_tables: BTreeMap<SelectionTableKey, SelectionTableFact>,
         gate: claim_gate::ClaimGate,
+        /// The owned target while a silent hook can still prove something.
+        owned: Option<NonZeroU64>,
+        /// The hooks that were set in the stop in which their library was
+        /// mapped. They cover it from its first call, as long as every stop of
+        /// the process held.
+        held_since_mapped: BTreeSet<u64>,
         /// Task 1.6 experiment: broad admission. Set once from
         /// `P11SCOPE_BROAD_ADMIT=1` in `discover_plan` (production) or directly
         /// by broad tests; `false` preserves selected admission everywhere.
@@ -137,11 +143,32 @@ impl SelectionState {
     /// The owned target's image is known: every live binding waits for its
     /// first call, or stays uncovered after a loss.
     pub(in crate::discovery::engine) fn begin_owned(&mut self, coverage: SelectionCoverageState) {
+        self.owned = match coverage {
+            SelectionCoverageState::OwnedPending(generation) => Some(generation),
+            _ => None,
+        };
         for binding in self.selection_bindings.values_mut() {
             if binding.attached && !binding.retired {
                 binding.coverage = coverage;
             }
         }
+    }
+
+    /// The hook was set in the stop in which its library was mapped.
+    pub(in crate::discovery::engine) fn open_since_mapped(&mut self, binding: u64) {
+        if let Some(generation) = self.owned
+            && let Some(fact) = self.selection_bindings.get_mut(&binding)
+            && fact.attached
+            && !fact.retired
+        {
+            fact.coverage = SelectionCoverageState::OwnedOpen(generation);
+            self.held_since_mapped.insert(binding);
+        }
+    }
+
+    /// Whether the binding covers its library only if every stop held.
+    pub(in crate::discovery::engine) fn needs_every_stop(&self, binding: u64) -> bool {
+        self.held_since_mapped.contains(&binding)
     }
 
     /// The state of a capture that has not started.
@@ -152,6 +179,8 @@ impl SelectionState {
             selection_claims: BTreeMap::new(),
             selection_tables: BTreeMap::new(),
             gate: claim_gate::ClaimGate::default(),
+            owned: None,
+            held_since_mapped: BTreeSet::new(),
             broad_admit: false,
             counter_hint: false,
         }

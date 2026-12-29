@@ -355,6 +355,49 @@ fn a_loader_context_whose_every_hit_was_paused_is_pause_protected() {
     );
 }
 
+/// A program loads a library and asks for its functions with `C_GetFunctionList`
+/// only. The hook on `C_GetInterface` sees no call then. It was set in the stop
+/// in which the library was mapped, so that proves that there was none. Where the
+/// program ran meanwhile, had the library before, or a record was lost, it does
+/// not.
+#[test]
+fn a_getter_hooked_in_the_stop_of_the_load_covers_its_library() {
+    let covered = Some(SelectionCoverageVerdict::AbsentCovered);
+    let uncovered = Some(SelectionCoverageVerdict::AbsentUncovered);
+    for (scene, expected) in [
+        ("held", covered),
+        ("running", uncovered),
+        ("mapped before", uncovered),
+        ("a later load runs", uncovered),
+        ("a record was lost before", uncovered),
+    ] {
+        let (_fixture, mut engine, _context, mut record, mut session) = match scene {
+            "mapped before" => armed_seed_route_with_retained_provider(2),
+            _ => armed_seed_route(2),
+        };
+        session.dynamic_attach_reports_added = true;
+        record.announced_count = 0;
+        engine.mark_owned_selection_pending(NonZeroU64::new(7).unwrap());
+        if scene == "a record was lost before" {
+            engine.mark_live_loss("live interface selection", "a scripted loss");
+        }
+
+        engine.set_pause_owned_batch(scene != "running");
+        apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+        engine.set_pause_owned_batch(false);
+        if scene == "a later load runs" {
+            record.hook_ts_ns += 1;
+            apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+        }
+
+        let bindings: Vec<_> = engine.selection.selection_bindings.values().collect();
+        assert_eq!(bindings.len(), 1, "{scene}");
+        assert!(bindings[0].attached && !bindings[0].observed, "{scene}");
+        let provider = bindings[0].provider;
+        assert_eq!(engine.selection_coverage(provider), expected, "{scene}");
+    }
+}
+
 /// GT-4: `attach_gap_ms` was `null` on ordinary `run` captures. An RT_ADD or
 /// RT_DELETE hit only defers a memory scan until the RT_CONSISTENT that ends
 /// the loader transaction; a process that exits first never relocated or

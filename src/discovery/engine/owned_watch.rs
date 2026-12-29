@@ -330,25 +330,28 @@ impl Engine {
     }
 
     pub(super) fn mark_owned_selection_pending(&mut self, generation: NonZeroU64) {
-        let prior_selection_loss = {
-            let history = self.publish.capture_facts().visible_history();
-            history.selection_truncated
-                || history
-                    .losses
-                    .keys()
-                    .any(|(subject, _)| subject == "live interface selection")
-        };
-        let transport_loss = self.publish.counters().ring_loss > 0
-            || self.publish.counters().export_state_failures > 0
-            || self.publish.counters().export_bounded_read_failures > 0
-            || self.publish.counters().abi_refusals > 0
-            || self.intake.malformed() > 0;
         self.selection
-            .begin_owned(if prior_selection_loss || transport_loss {
+            .begin_owned(if self.a_selection_can_be_lost() {
                 SelectionCoverageState::Uncovered
             } else {
                 SelectionCoverageState::OwnedPending(generation)
             });
+    }
+
+    /// Whether the call of a getter can be among what was lost so far. Then a
+    /// hook that saw none proves nothing.
+    pub(super) fn a_selection_can_be_lost(&self) -> bool {
+        let history = self.publish.capture_facts().visible_history();
+        history.selection_truncated
+            || history
+                .losses
+                .keys()
+                .any(|(subject, _)| subject == "live interface selection")
+            || self.publish.counters().ring_loss > 0
+            || self.publish.counters().export_state_failures > 0
+            || self.publish.counters().export_bounded_read_failures > 0
+            || self.publish.counters().abi_refusals > 0
+            || self.intake.malformed() > 0
     }
 
     /// Owned run-tree membership watch (E1): notice short-lived

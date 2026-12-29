@@ -743,6 +743,13 @@ impl Engine {
         let closed_on_entry = !*additions_allowed;
         let subject = self.view_table.views()[position].id();
         let brought = candidate.brings_hooks();
+        let mapped_before: Vec<ScannedModule> = self
+            .publish
+            .modules()
+            .iter()
+            .filter(|module| module.scanned.view == subject)
+            .map(|module| module.scanned.clone())
+            .collect();
         let outcome = match self.apply_candidate_for(session, candidate, additions_allowed, subject)
         {
             Ok(outcome) => outcome,
@@ -801,6 +808,15 @@ impl Engine {
             if retire {
                 let view = self.view_table.views()[position].id();
                 self.queue_stale_views(&[view].into_iter().collect(), pending_views);
+            }
+            let bindings = collected.dynamic.iter();
+            let new: Vec<u64> = bindings
+                .filter_map(|work| work.selection_binding)
+                .filter(|binding| !binding.attached)
+                .map(|binding| binding.id)
+                .collect();
+            if dynamic_complete {
+                self.open_selection_since_mapped(view, &mapped_before, &new);
             }
             for work in &collected.dynamic {
                 if let Some(binding) = work.selection_binding

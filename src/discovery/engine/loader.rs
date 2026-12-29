@@ -336,6 +336,12 @@ impl LoaderState {
         self.paused_loader_views.insert(view);
     }
 
+    /// Whether every loader hit of `view` was held by a stop, and nothing it
+    /// published was handled while the process ran.
+    pub(in crate::discovery::engine) fn is_pause_protected(&self, view: ProcessViewId) -> bool {
+        self.paused_loader_views.contains(&view) && !self.unpaused_loader_views.contains(&view)
+    }
+
     /// The state of a capture that has not started.
     pub(in crate::discovery::engine) fn empty() -> Self {
         Self {
@@ -535,9 +541,7 @@ impl Engine {
             // the child ran, and every cycle confirmed. That needs no loader
             // timing catalog: the child was stopped at each hit and at each
             // table publication until its probes were attached.
-            let protected = class.bound
-                && self.loader.paused_loader_views.contains(view)
-                && !self.loader.unpaused_loader_views.contains(view);
+            let protected = class.bound && self.loader.is_pause_protected(*view);
             let timing = if class.initial_set {
                 // Exactly one initial-set context per owned run, and the empty
                 // catalog can never make it eligible (D3 amendment §3).

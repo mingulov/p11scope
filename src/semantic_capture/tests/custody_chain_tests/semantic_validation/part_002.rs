@@ -42,7 +42,7 @@ impl HeldProviders {
         let mut providers = Vec::new();
         for index in 0..count {
             let path = dir.path().join(format!("provider-{index}.so"));
-            std::fs::copy("/usr/bin/true", &path).unwrap();
+            crate::discovery::identity::write_fixture_library(&path);
             providers.push(path);
         }
         Self::from_paths_on_surface(dir, &providers, resolved, attach, standard_interface)
@@ -103,15 +103,8 @@ impl HeldProviders {
             let file = open_object(path).unwrap();
             let inspected = inspect_file(&file).unwrap();
             let mapping = mapping_file_key(&file).unwrap();
-            let room = (resolved.len() as u64 + 1) * 0x100;
-            let (start, end) = *inspected
-                .executable_ranges
-                .iter()
-                .find(|(start, end)| end - start > room)
-                .unwrap();
-            // On Fedora a code segment begins at file offset 0 with the ELF
-            // headers, where no function lies, and ends with the code.
-            let code = if start == 0 { end - room } else { start };
+            // A manifest place gets a hook only where a function starts.
+            let starts = crate::discovery::identity::function_places(&inspected);
             let functions = match pkcs11_module::tables_for(surface) {
                 pkcs11_module::TableSet::Walk(spans) => spans
                     .iter()
@@ -121,7 +114,7 @@ impl HeldProviders {
                         resolution: match resolved.iter().position(|name| *name == field.name) {
                             Some(at) => Resolution::Resolved {
                                 object: 0,
-                                file_offset: code + (at as u64 + 1) * 0x100,
+                                file_offset: starts[at],
                             },
                             _ => Resolution::NullPointer,
                         },

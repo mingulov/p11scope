@@ -3,7 +3,8 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     let (_fixture, view, mut module, mut pins) = loaded_seed_provider();
     let provider = pins.pinned().next().unwrap();
     let path = provider.path.to_string();
-    let base = object_facts(Path::new(&path)).2;
+    let starts = function_starts(Path::new(&path));
+    let base = starts[0];
     module.tables.push(ScannedTable {
         version: (2, 40),
         walk: "full",
@@ -26,7 +27,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     for (index, function) in manifest.surfaces[0].functions.iter_mut().enumerate() {
         function.resolution = Resolution::Resolved {
             object: 0,
-            file_offset: base + index as u64,
+            file_offset: starts[index],
         };
     }
     let manifest_pins = pin_manifest_objects(&manifest).unwrap();
@@ -45,7 +46,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     engine
         .apply_candidate(&mut session, initial, &mut true, false, &[])
         .unwrap();
-    let shared_inventory = base + 10;
+    let shared_inventory = starts[10];
     let inventory = engine
         .publish.plan
         .slots
@@ -57,8 +58,8 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     inventory.semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
     let inventory = inventory.clone();
     let inventory_tables = engine.publish.plan.modules[0].tables.clone();
-    let extra = base + 80;
-    let removed_inventory = base + 1;
+    let extra = starts[80];
+    let removed_inventory = starts[1];
     manifest.surfaces[0]
         .functions
         .iter_mut()
@@ -76,8 +77,8 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
         &[
             ("C_Finalize", shared_inventory),
             ("C_GetInfo", extra),
-            ("C_GetSlotList", extra + 1),
-            ("C_GetMechanismList", extra + 2),
+            ("C_GetSlotList", starts[81]),
+            ("C_GetMechanismList", starts[82]),
         ],
     );
     let mut survivor = manifest_selection_evidence(
@@ -123,7 +124,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
     );
     for slot in
         candidate.plan.slots.iter().filter(
-            |slot| matches!(slot.file_offset, offset if offset >= extra && offset <= extra + 2),
+            |slot| matches!(slot.file_offset, offset if offset >= extra && offset <= starts[82]),
         )
     {
         assert_eq!(
@@ -176,14 +177,14 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
         .delta
         .new
         .iter()
-        .find(|slot| slot.file_offset == extra + 1)
+        .find(|slot| slot.file_offset == starts[81])
         .unwrap()
         .index;
     let later = candidate
         .delta
         .new
         .iter()
-        .find(|slot| slot.file_offset == extra + 2)
+        .find(|slot| slot.file_offset == starts[82])
         .unwrap()
         .index;
     assert_ne!(earlier, later);
@@ -221,7 +222,7 @@ fn manifest_selection_tables_enter_the_attach_transaction() {
                 .publish.plan
                 .slots
                 .iter()
-                .filter(|slot| matches!(slot.file_offset, offset if offset == extra + 1 || offset == extra + 2))
+                .filter(|slot| matches!(slot.file_offset, offset if offset == starts[81] || offset == starts[82]))
                 .all(|slot| !engine.publish.plan.is_active(slot.index)),
             "a later failure rolls back the successful selection-only prefix"
         );
@@ -246,10 +247,10 @@ fn manifest_selection_tables_lower_during_initial_rebuild() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
-    let base = object_facts(&provider).2;
+    let starts = function_starts(&provider);
     let mut manifest = valid_manifest_for(std::slice::from_ref(&provider), &[0; 67]);
     manifest.selection_evidence =
-        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", base + 80)]);
+        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", starts[80])]);
     let problems = crate::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
 
@@ -263,7 +264,7 @@ fn manifest_selection_tables_lower_during_initial_rebuild() {
         .publish.plan
         .slots
         .iter()
-        .find(|slot| slot.file_offset == base + 80)
+        .find(|slot| slot.file_offset == starts[80])
         .expect("initial manifest selection target enters the starting plan");
     assert_eq!(
         slot.semantics,
@@ -277,10 +278,10 @@ fn manifest_selection_table_without_a_candidate_provider_adds_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
-    let base = object_facts(&provider).2;
+    let starts = function_starts(&provider);
     let mut manifest = valid_manifest_for(std::slice::from_ref(&provider), &[0; 67]);
     manifest.selection_evidence =
-        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", base + 80)]);
+        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", starts[80])]);
     let problems = crate::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
     let pins = pin_manifest_objects(&manifest).unwrap();
@@ -305,10 +306,10 @@ fn structurally_valid_orphan_table_record_is_rejected_and_never_lowered() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
-    let base = object_facts(&provider).2;
+    let starts = function_starts(&provider);
     let mut manifest = valid_manifest_for(std::slice::from_ref(&provider), &[0; 67]);
     manifest.selection_evidence =
-        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", base + 80)]);
+        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", starts[80])]);
     let pins = pin_manifest_objects(&manifest).unwrap();
     let mut orphan = manifest.selection_evidence.tables[0].clone();
     orphan.id = 1;
@@ -319,7 +320,7 @@ fn structurally_valid_orphan_table_record_is_rejected_and_never_lowered() {
         .unwrap()
         .resolution = Resolution::Resolved {
         object: 0,
-        file_offset: base + 90,
+        file_offset: starts[90],
     };
     manifest.selection_evidence.tables.push(orphan);
     // The table record itself is fully valid. Schema v5 deliberately makes
@@ -348,7 +349,7 @@ fn structurally_valid_orphan_table_record_is_rejected_and_never_lowered() {
         [(7, 0)]
     );
     assert!(refused.is_empty());
-    assert!(plan.slots.iter().all(|slot| slot.file_offset != base + 90));
+    assert!(plan.slots.iter().all(|slot| slot.file_offset != starts[90]));
 }
 
 /// 6.07c item 16: KEM ordinals stay unwalked outside a resolved
@@ -389,10 +390,10 @@ fn manifest_selection_kem_ordinals_need_resolved_32_extent() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
-    let base = object_facts(&provider).2;
+    let starts = function_starts(&provider);
     let mut manifest = valid_manifest_for(std::slice::from_ref(&provider), &[0; 67]);
     manifest.selection_evidence =
-        manifest_selection_evidence(Version { major: 3, minor: 2 }, &[("C_GetInfo", base + 80)]);
+        manifest_selection_evidence(Version { major: 3, minor: 2 }, &[("C_GetInfo", starts[80])]);
     let problems = crate::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
     let pins = pin_manifest_objects(&manifest).unwrap();
@@ -428,7 +429,7 @@ fn manifest_selection_kem_ordinals_need_resolved_32_extent() {
     let mut manifest = valid_manifest_for(std::slice::from_ref(&provider), &[0; 67]);
     manifest.selection_evidence = manifest_selection_evidence(
         Version { major: 3, minor: 2 },
-        &[("C_GetInfo", base + 80), ("C_EncapsulateKey", base + 96)],
+        &[("C_GetInfo", starts[80]), ("C_EncapsulateKey", starts[96])],
     );
     let problems = crate::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
@@ -467,12 +468,12 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
-    let base = object_facts(&provider).2;
+    let starts = function_starts(&provider);
     let paths = vec![provider.clone()];
     let targets = vec![0; 67];
     let mut manifest = valid_manifest_for(&paths, &targets);
     manifest.selection_evidence =
-        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", base + 80)]);
+        manifest_selection_evidence(Version { major: 3, minor: 0 }, &[("C_GetInfo", starts[80])]);
     let problems = crate::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
     let scan = scanned_manifest_replacement(&paths, &targets);
@@ -502,7 +503,7 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
             .publish.plan
             .slots
             .iter()
-            .any(|slot| slot.file_offset == base),
+            .any(|slot| slot.file_offset == starts[0]),
         "the exact scan replacement was accepted"
     );
     assert!(
@@ -510,7 +511,7 @@ fn stale_manifest_selection_does_not_transfer_to_scan_replacement() {
             .publish.plan
             .slots
             .iter()
-            .all(|slot| slot.file_offset != base + 80),
+            .all(|slot| slot.file_offset != starts[80]),
         "the scan replacement cannot inherit stale offline selection authority"
     );
 }

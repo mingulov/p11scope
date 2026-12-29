@@ -17,6 +17,12 @@ fn loaded_seed_provider_with_seed_table(
         &source,
         r#"
 #include <stddef.h>
+/* Manifest places in the tests: a hook goes only where a function starts. */
+#define FILLER(n) void seed_filler_##n(void) {}
+#define FILLER10(n) FILLER(n##0) FILLER(n##1) FILLER(n##2) FILLER(n##3) FILLER(n##4) \
+    FILLER(n##5) FILLER(n##6) FILLER(n##7) FILLER(n##8) FILLER(n##9)
+FILLER10(1) FILLER10(2) FILLER10(3) FILLER10(4) FILLER10(5)
+FILLER10(6) FILLER10(7) FILLER10(8) FILLER10(9)
 int C_GetFunctionList(void **out);
 #ifdef P11SCOPE_SEED_READABLE_TABLE
 static struct {

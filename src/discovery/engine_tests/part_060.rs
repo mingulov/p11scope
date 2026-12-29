@@ -839,8 +839,16 @@ fn object_facts(path: &Path) -> (ObjectKey, p11scope_manifest::identity::ObjectI
             inode: mapping.inode,
         },
         inspected.identity,
-        inspected.executable_ranges[0].0,
+        inspected.function_starts[0],
     )
+}
+
+/// Where the functions of a fixture file start: a manifest place anywhere else
+/// gets no hook.
+fn function_starts(path: &Path) -> Vec<u64> {
+    let file = scopekit_heldfile::open_object(path).unwrap();
+    let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
+    inspected.function_starts
 }
 
 fn replace_fixture_with_changed_elf(path: &Path) {

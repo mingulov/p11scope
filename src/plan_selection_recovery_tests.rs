@@ -372,7 +372,7 @@ fn selected_dependency_abi_mismatch_keeps_local_targets_and_an_explicit_gap() {
     for table in &mut manifest.selection_evidence.tables {
         table.functions[20].resolution = Resolution::Resolved {
             object,
-            file_offset: inspected.executable_ranges[0].0,
+            file_offset: inspected.function_starts[0],
         };
     }
     assert!(crate::manifest_input::validate_structure(&manifest).is_empty());

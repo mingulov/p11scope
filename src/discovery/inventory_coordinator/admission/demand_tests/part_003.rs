@@ -52,7 +52,7 @@ fn demand_rotated_provider_falls_back_to_pass() {
     let mut coordinator = coordinator_for_demand();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("provider.so");
-    std::fs::copy("/bin/true", &path).unwrap();
+    crate::discovery::identity::write_fixture_library(&path);
     let (lane, _object) = lane_over_file(&path, "demand-rotated-test");
     std::fs::write(&path, "p11scope-fixture:rotated-bytes").unwrap();
     let pid = std::process::id();

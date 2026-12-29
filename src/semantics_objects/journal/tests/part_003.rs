@@ -171,16 +171,12 @@ impl AttestationFixture {
             .collect();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.so");
-        std::fs::copy("/bin/true", &path).unwrap();
+        crate::discovery::identity::write_fixture_library(&path);
         let file = open_object(&path).unwrap();
         let inspected = inspect_file(&file).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let start = inspected
-            .executable_ranges
-            .iter()
-            .find(|(a, b)| b - a > 64 + admitted_functions.len() as u64)
-            .unwrap()
-            .0;
+        // A manifest place gets a hook only where a function starts.
+        let starts = crate::discovery::identity::function_places(&inspected);
         let functions: Vec<FunctionRecord> =
             match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
                 version: cryptoki_sys::CK_VERSION {
@@ -197,7 +193,7 @@ impl AttestationFixture {
                             .position(|name| *name == field.name)
                             .map(|index| Resolution::Resolved {
                                 object: 0,
-                                file_offset: start + index as u64,
+                                file_offset: starts[index],
                             })
                             .unwrap_or(Resolution::NullPointer);
                         FunctionRecord {
@@ -210,8 +206,8 @@ impl AttestationFixture {
             };
         // The v3-only functions ride no legacy table: resolve
         // each on a v3 interface surface (canonical V3_2 walk
-        // order, a strict superset of V3_0) at `start + 64 +
-        // stride`, clear of the legacy `start + index` band.
+        // order, a strict superset of V3_0) at function `64 +
+        // stride`, clear of the legacy functions `index`.
         let message_functions: Vec<FunctionRecord> =
             match pkcs11_module::tables_for(pkcs11_module::Surface::StandardInterface {
                 version: cryptoki_sys::CK_VERSION { major: 3, minor: 2 },
@@ -225,7 +221,7 @@ impl AttestationFixture {
                             .position(|name| *name == field.name)
                             .map(|stride| Resolution::Resolved {
                                 object: 0,
-                                file_offset: start + 64 + stride as u64,
+                                file_offset: starts[64 + stride],
                             })
                             .unwrap_or(Resolution::NullPointer);
                         FunctionRecord {

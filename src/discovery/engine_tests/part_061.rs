@@ -116,7 +116,7 @@ fn discovery_open_stale_manifest_object_uses_only_the_exact_scanned_replacement(
 fn discovery_open_stale_manifest_object_ignores_diverging_manifest_entries() {
     // Controller ruling 2026-11-12 05:25, clause 2: the stale
     // manifest's entries are never used. Every manifest entry
-    // diverges from the scanned table (a valid executable offset,
+    // diverges from the scanned table (where a function starts,
     // but not a scanned one); the fallback still proves by
     // names/version, the slot lands on the exact scanned target and
     // stays count-only.
@@ -125,16 +125,8 @@ fn discovery_open_stale_manifest_object_ignores_diverging_manifest_entries() {
     std::fs::copy("/bin/sh", &provider).unwrap();
     let file = scopekit_heldfile::open_object(&provider).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
-    let scan_offset = inspected.executable_ranges[0].0;
-    let divergent = inspected
-        .executable_ranges
-        .iter()
-        .find_map(|(start, end)| {
-            (*start..*end)
-                .step_by(8)
-                .find(|offset| *offset != scan_offset)
-        })
-        .expect("the fixture has a second executable offset");
+    let scan_offset = inspected.function_starts[0];
+    let divergent = inspected.function_starts[1];
     let paths = vec![provider.clone()];
     let targets = vec![0; 67];
     let mut manifest = valid_manifest_for(&paths, &targets);
@@ -169,7 +161,7 @@ fn discovery_open_stale_manifest_object_ignores_diverging_manifest_entries() {
 }
 
 #[test]
-fn discovery_identity_stale_object_with_invalid_offset_is_skipped_before_fallback() {
+fn discovery_identity_stale_object_with_invalid_offset_is_never_pinned() {
     let dir = tempfile::tempdir().unwrap();
     let provider = dir.path().join("provider.so");
     std::fs::copy("/bin/sh", &provider).unwrap();
@@ -183,18 +175,11 @@ fn discovery_identity_stale_object_with_invalid_offset_is_skipped_before_fallbac
         *file_offset = 0xdead_beef;
     }
     std::fs::copy("/bin/true", &provider).unwrap();
-    // Never-stop: invalid offsets gap the object, siblings continue.
-    let pinning = pin_manifest_objects_deferred(&manifest)
-        .expect("invalid offsets gap the object before stale fallback");
+    // The object is stale, so none of its places is ever used.
+    let pinning =
+        pin_manifest_objects_deferred(&manifest).expect("a stale object is not a hard error");
     assert_eq!(pinning.pins.pinned().count(), 0);
-    assert_eq!(pinning.skipped.len(), 1);
-    assert!(
-        pinning.skipped[0]
-            .reason
-            .contains("outside every executable"),
-        "{:?}",
-        pinning.skipped
-    );
+    assert_eq!(pinning.stale.len(), 1);
 }
 
 #[test]
@@ -625,8 +610,13 @@ fn discovery_dependency_fallback_rejects_an_unrelated_modules_table() {
         "the uncovered stale object is a recorded gap: {:?}",
         discovered.publish.counters.object_skips
     );
+    // The manifest and the scan still disagree about a name, and that is said.
     assert!(
-        discovered.publish.counters.notes.is_empty(),
+        !discovered
+            .publish.counters
+            .notes
+            .iter()
+            .any(|note| note.contains("ignoring stale object")),
         "no fallback to the unrelated table was taken: {:?}",
         discovered.publish.counters.notes
     );

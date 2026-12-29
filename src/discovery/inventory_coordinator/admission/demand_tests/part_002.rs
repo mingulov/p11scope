@@ -7,7 +7,7 @@ fn lane_over_unmapped_file(
 ) -> (tempfile::TempDir, AttestedSemanticLane, PinnedObjectId) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(file_name);
-    std::fs::copy("/bin/true", &path).unwrap();
+    crate::discovery::identity::write_fixture_library(&path);
     let (lane, object) = lane_over_file(&path, "demand-unmapped-test");
     (dir, lane, object)
 }
@@ -32,13 +32,8 @@ fn lane_over_file_with(
     let file = open_object(path).unwrap();
     let inspected = inspect_file(&file).unwrap();
     let mapping = mapping_file_key(&file).unwrap();
-    let start = inspected
-        .executable_ranges
-        .iter()
-        .find(|(a, b)| b - a > 2)
-        .unwrap()
-        .0;
-    let offsets = [start, start + 1];
+    // A manifest place gets a hook only where a function starts.
+    let offsets = [inspected.function_starts[0], inspected.function_starts[1]];
     let functions = match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
         version: cryptoki_sys::CK_VERSION {
             major: 2,

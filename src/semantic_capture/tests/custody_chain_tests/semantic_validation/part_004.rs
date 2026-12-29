@@ -72,7 +72,7 @@ fn joint_prepared_current_receipt_budget_includes_held_provider_allocations() {
     }
     std::fs::create_dir_all(&provider_dir).unwrap();
     let provider = provider_dir.join("provider.so");
-    std::fs::copy("/usr/bin/true", &provider).unwrap();
+    crate::discovery::identity::write_fixture_library(&provider);
     let mut limited = RealScene::from_held(HeldProviders::from_paths(dir, &[provider]));
     limited.bind(pid, image(7), 0);
     limited.enqueue(pid, 0, "C_SignInit", 0x000d, 0);

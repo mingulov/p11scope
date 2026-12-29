@@ -209,7 +209,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
     let scanned_target_path = dir.path().join("scanned-target.so");
     let manifest_target_path = dir.path().join("manifest-target.so");
     for path in [&module_path, &scanned_target_path, &manifest_target_path] {
-        std::fs::copy("/bin/sh", path).unwrap();
+        crate::discovery::identity::write_fixture_library(path);
     }
 
     let opened = |path: &Path| {
@@ -229,7 +229,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
         scanned_mapping.inode, manifest_mapping.inode,
         "the witness requires distinct opened objects"
     );
-    let offset = scanned_inspected.executable_ranges[0].0;
+    let offset = crate::discovery::identity::function_places(&scanned_inspected)[0];
     let key = |mapping: p11scope_manifest::identity::MappingFileKey| ObjectKey {
         device: scopekit_procfs::maps::Device {
             major: mapping.device_major,

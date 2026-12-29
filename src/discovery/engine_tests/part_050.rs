@@ -439,7 +439,14 @@ fn an_interface_getter_credits_only_its_own_object() {
 fn every_manifest_on_one_object_is_corroborated_on_its_own() {
     let corroboration = |getters: &[u64], walking: bool| {
         let fixture = ScanManifestFixture::new();
-        let (view, modules, pins, input) = same_object_scan_and_manifest(&fixture, 0x40);
+        let (view, mut modules, pins, mut input) = same_object_scan_and_manifest(&fixture, 0x40);
+        // A table confirms a getter only where it holds that name.
+        modules[0].tables[0].entries[0].name = "C_GetFunctionList";
+        for function in &mut input.manifest.surfaces[0].functions {
+            if function.name == "C_Sign" {
+                function.name = "C_GetFunctionList".into();
+            }
+        }
         let getter_only = |offset: u64| {
             let mut manifest =
                 with_getters(input.manifest.clone(), &[("C_GetFunctionList", 0, offset)]);

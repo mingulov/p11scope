@@ -236,6 +236,14 @@ fn first_executable_offset(path: &Path) -> u64 {
         .0
 }
 
+/// A place that may get a hook: the pinning refuses any other.
+fn first_function_start(path: &Path) -> u64 {
+    let file = scopekit_heldfile::open_object(path).unwrap();
+    p11scope_manifest::identity::inspect_file(&file)
+        .unwrap()
+        .function_starts[0]
+}
+
 fn first_non_executable_offset(path: &Path) -> u64 {
     let file = scopekit_heldfile::open_object(path).unwrap();
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();

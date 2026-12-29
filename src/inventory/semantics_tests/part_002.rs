@@ -11,17 +11,13 @@ impl ProviderFixture {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("provider.so");
-        std::fs::copy("/bin/true", &path).unwrap();
+        crate::discovery::identity::write_fixture_library(&path);
         let file = open_object(&path).unwrap();
         let inspected = inspect_file(&file).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
-        let start = inspected
-            .executable_ranges
-            .iter()
-            .find(|(a, b)| b - a > 2)
-            .unwrap()
-            .0;
-        let offsets = [start, start + 1];
+        // A manifest place gets a hook only where a function starts.
+        let places = crate::discovery::identity::function_places(&inspected);
+        let offsets = [places[0], places[1]];
         let functions =
             match pkcs11_module::tables_for(pkcs11_module::Surface::LegacyFunctionList {
                 version: cryptoki_sys::CK_VERSION {

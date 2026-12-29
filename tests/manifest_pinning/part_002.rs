@@ -318,7 +318,7 @@ fn unreadable_manifest_prefix_requires_canonical_order_without_selection_authori
                 name: "C_GetInfo".into(),
                 resolution: Resolution::Resolved {
                     object: 0,
-                    file_offset: first_executable_offset(path),
+                    file_offset: first_function_start(path),
                 },
             },
         ],

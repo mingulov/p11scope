@@ -2,26 +2,42 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! What happens in the made-up world, as text and made up by chance.
 
-use super::machine::Moment;
 use proptest::prelude::*;
 use std::fmt;
+
+/// What p11scope can have done when the next event happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    Looked,
+    LookedAtOne,
+    Opened,
+    Hooked,
+    ReadRecords,
+    ReadOneCounter,
+    ReadCounters,
+    Published,
+}
+
+/// A thread of a program. The first one is not named in the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Thread(pub u8);
 
 /// One of the few programs, each with a process number of its own. A program
 /// that starts again after its end gets the same number again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Who(pub u8);
+pub struct Who(pub u8);
 
 /// One of the two library files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Lib(pub u8);
+pub struct Lib(pub u8);
 
-pub(super) const PROGRAMS: u8 = 3;
-pub(super) const LIBS: u8 = 2;
+pub const PROGRAMS: u8 = 3;
+pub const LIBS: u8 = 2;
 
 /// An event that is not possible when its turn comes does not happen: so a
 /// course stays a course whatever is cut out of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Event {
+pub enum Event {
     Starts(Who),
     Loads(Who, Lib),
     Calls(Who, Lib, u64),
@@ -47,6 +63,17 @@ pub(super) enum Event {
     Room(usize),
     /// The user ends the capture.
     Stop,
+    /// A call begins and does not return yet.
+    Enters(Who, Thread, Lib),
+    /// The call of the thread returns.
+    Returns(Who, Thread),
+    /// The thread leaves its call without returning from it.
+    JumpsOut(Who, Thread),
+    OpensSession(Who, Lib),
+    ClosesSession(Who, Lib, u64),
+    MakesKey(Who, Lib),
+    /// A signature with this mechanism, in the newest session.
+    Signs(Who, Lib, u64),
 }
 
 impl fmt::Display for Who {
@@ -58,6 +85,18 @@ impl fmt::Display for Who {
 impl fmt::Display for Lib {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}", char::from(b'x' + self.0))
+    }
+}
+
+/// "A" for the first thread, "A thread 2" for another one.
+struct By(Who, Thread);
+
+impl fmt::Display for By {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.1.0 {
+            1 => write!(out, "{}", self.0),
+            thread => write!(out, "{} thread {thread}", self.0),
+        }
     }
 }
 
@@ -95,6 +134,17 @@ impl fmt::Display for Event {
             Self::Room(programs) => write!(out, "p11scope has room for {programs} programs"),
             Self::GoesBy(ms) => write!(out, "{ms} ms go by"),
             Self::Stop => write!(out, "the user stops p11scope"),
+            Self::Enters(who, thread, lib) => write!(out, "{} enters {lib}", By(*who, *thread)),
+            Self::Returns(who, thread) => write!(out, "{} returns", By(*who, *thread)),
+            Self::JumpsOut(who, thread) => write!(out, "{} jumps out", By(*who, *thread)),
+            Self::OpensSession(who, lib) => write!(out, "{who} opens a session in {lib}"),
+            Self::ClosesSession(who, lib, session) => {
+                write!(out, "{who} closes session {session} in {lib}")
+            }
+            Self::MakesKey(who, lib) => write!(out, "{who} makes a key in {lib}"),
+            Self::Signs(who, lib, mechanism) => {
+                write!(out, "{who} signs with mechanism {mechanism} in {lib}")
+            }
         }
     }
 }
@@ -109,8 +159,24 @@ fn event(line: &str) -> Event {
     let who = |text: &str| Who(one(text, b'A', PROGRAMS));
     let lib = |text: &str| Lib(one(text, b'x', LIBS));
     let number = |text: &str| text.parse::<u64>().expect("a number");
-    let words: Vec<&str> = line.split_whitespace().collect();
+    let mut words: Vec<&str> = line.split_whitespace().collect();
+    let mut thread = Thread(1);
+    if words.get(1) == Some(&"thread") && words.len() > 3 {
+        thread = Thread(u8::try_from(number(words[2])).expect("a small number"));
+        words.drain(1..3);
+    }
     match words[..] {
+        [one, "enters", file] => Event::Enters(who(one), thread, lib(file)),
+        [one, "returns"] => Event::Returns(who(one), thread),
+        [one, "jumps", "out"] => Event::JumpsOut(who(one), thread),
+        [one, "opens", "a", "session", "in", file] => Event::OpensSession(who(one), lib(file)),
+        [one, "closes", "session", session, "in", file] => {
+            Event::ClosesSession(who(one), lib(file), number(session))
+        }
+        [one, "makes", "a", "key", "in", file] => Event::MakesKey(who(one), lib(file)),
+        [one, "signs", "with", "mechanism", mechanism, "in", file] => {
+            Event::Signs(who(one), lib(file), number(mechanism))
+        }
         ["the", "next", "record", "is", "lost"] => Event::Lost,
         ["the", "next", "records", "come", "late"] => Event::Late,
         ["the", "next", "look", "at", one, "is", "cut", "short"] => Event::CutShort(who(one)),
@@ -138,18 +204,18 @@ fn event(line: &str) -> Event {
 }
 
 /// The course that a text tells, one event in each line.
-pub(super) fn course(text: &str) -> Vec<Event> {
+pub fn course(text: &str) -> Vec<Event> {
     let lines = text.lines().map(str::trim);
     lines.filter(|line| !line.is_empty()).map(event).collect()
 }
 
-pub(super) fn text(course: &[Event]) -> String {
+pub fn text(course: &[Event]) -> String {
     course.iter().map(|event| format!("{event}\n")).collect()
 }
 
 /// Courses of up to `longest` events. Which events come often is taken from
 /// what programs do, not from any fault.
-pub(super) fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
+pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
     let who = || (0..PROGRAMS).prop_map(Who);
     // Most machines have one PKCS#11 library in use.
     let lib = || prop_oneof![4 => Just(Lib(0)), 1 => Just(Lib(1))];
@@ -223,10 +289,27 @@ fn with_what_comes_first(course: Vec<Event>) -> Vec<Event> {
 const CERTAIN: f64 = 1.0 - 1e-9;
 
 /// The same course, from which any event can be left out.
-pub(super) fn shorter(course: Vec<Event>) -> impl Strategy<Value = Vec<Event>> {
+pub fn shorter(course: Vec<Event>) -> impl Strategy<Value = Vec<Event>> {
     let events = course.into_iter();
     let each: Vec<_> = events
         .map(|event| proptest::option::weighted(CERTAIN, Just(event)))
         .collect();
     each.prop_map(|events| events.into_iter().flatten().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a course is told as in a test is what is played.
+    #[test]
+    fn a_course_is_the_same_as_its_text() {
+        let words = "A starts\nA loads x\nB starts\nA calls x 3 times\np11scope has published\n\
+                     A forks C\nthe next look misses C\nC becomes another program\nA unloads x\n\
+                     the next record is lost\nB starts itself anew\n200 ms go by\nB ends\n\
+                     A enters x\nA thread 2 enters x\nA returns\nA thread 2 jumps out\n\
+                     A opens a session in x\nA closes session 1 in x\nA makes a key in x\n\
+                     A signs with mechanism 251 in x\nthe user stops p11scope\n";
+        assert_eq!(text(&course(words)), words);
+    }
 }

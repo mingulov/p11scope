@@ -614,6 +614,7 @@ dependencies = [
  "p11scope-discover",
  "p11scope-ebpf-common",
  "p11scope-file-functions",
+ "p11scope-made-up-world",
  "p11scope-manifest",
  "p11scope-model",
  "p11scope-providers",
@@ -621,7 +622,6 @@ dependencies = [
  "pkcs11-module",
  "pkcs11-types",
  "proc-macro2",
- "proptest",
  "scopekit-cgroup",
  "scopekit-credit",
  "scopekit-elf",
@@ -673,6 +673,13 @@ name = "p11scope-file-functions"
 version = "0.0.0"
 dependencies = [
  "pkcs11-module",
+]
+
+[[package]]
+name = "p11scope-made-up-world"
+version = "0.0.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]

@@ -1,12 +1,44 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
-use super::course::{course, text};
-use super::search::{Plan, played, played_and_told, search};
-use super::truth::Kind;
-use super::watch::Files;
+use super::machine::World;
+use super::watch::{Files, Report, play};
+use p11scope_made_up_world::course::course;
+use p11scope_made_up_world::search::{Plan, caught, search};
+use p11scope_made_up_world::{Event, Fault, Kind, judge, same};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The report of a course, or why there is none, and what is wrong with it.
+/// `explain` puts what p11scope decided on the way in the report.
+fn played_and_told(
+    course: &[Event],
+    files: &Arc<Files>,
+    explain: bool,
+) -> (Option<Report>, Vec<Fault>) {
+    let (report, faults) = caught(|| {
+        let _clock = crate::clock::posed::pose_all();
+        let world = World::new(course);
+        let report = play(&world, files, explain);
+        let complete = world.lost_records() == 0 && world.room().is_none();
+        let faults = judge(&world.ran(), complete, &report.said(files));
+        (report, faults)
+    });
+    (report, faults)
+}
+
+fn played(course: &[Event], files: &Arc<Files>) -> (Option<Report>, Vec<Fault>) {
+    played_and_told(course, files, false)
+}
+
+/// Each thread of a search has its own library files.
+fn player() -> impl Fn(&[Event]) -> (Vec<String>, Vec<Fault>) {
+    let files = Arc::new(Files::new());
+    move |course| {
+        let (report, faults) = played(course, &files);
+        (report.map_or_else(Vec::new, |report| report.says()), faults)
+    }
+}
 
 fn setting(name: &str) -> Option<u64> {
     let value = std::env::var(name).ok()?;
@@ -29,6 +61,7 @@ fn a_course_from_a_file() {
     if let Some(report) = report {
         println!("{}", report.decisions.as_deref().unwrap_or_default());
         println!("{}", report.text());
+        println!("inventory tells no errors, mechanisms, sessions or keys: these are not judged");
     }
     for fault in &faults {
         println!("{fault}");
@@ -72,8 +105,8 @@ fn a_report_says_what_was() {
         longest: 40,
     };
     let findings = match setting("P11SCOPE_COURSES_SECONDS") {
-        None => search(plan, 250, Duration::from_secs(60)),
-        Some(seconds) => search(plan, u64::MAX, Duration::from_secs(seconds)),
+        None => search(plan, 250, Duration::from_secs(60), player),
+        Some(seconds) => search(plan, u64::MAX, Duration::from_secs(seconds), player),
     };
     println!("{findings}");
     if let Some(file) = std::env::var_os("P11SCOPE_COURSES_FAILING") {
@@ -83,16 +116,6 @@ fn a_report_says_what_was() {
         !findings.other_than(&KNOWN),
         "a fault that is not known, see above"
     );
-}
-
-/// What a course is told as in a test is what is played.
-#[test]
-fn a_course_is_the_same_as_its_text() {
-    let words = "A starts\nA loads x\nB starts\nA calls x 3 times\np11scope has published\n\
-                 A forks C\nthe next look misses C\nC becomes another program\nA unloads x\n\
-                 the next record is lost\nB starts itself anew\n200 ms go by\nB ends\n\
-                 the user stops p11scope\n";
-    assert_eq!(text(&course(words)), words);
 }
 
 /// The kinds of fault in the report of a course.
@@ -200,4 +223,100 @@ fn a_program_ends_with_all_its_calls_counted() {
                  p11scope has set its hooks
                  B becomes another program";
     assert_eq!(kinds(words), []);
+}
+
+/// Two threads of a program are in calls at the same time.
+#[test]
+fn calls_of_two_threads_that_overlap() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A enters x
+                 A thread 2 enters x
+                 p11scope has published
+                 A thread 2 returns
+                 A returns
+                 p11scope has published
+                 p11scope has published";
+    assert_eq!(kinds(words), []);
+}
+
+/// A process forks and starts a program while a call of it runs.
+#[test]
+fn fork_and_exec_with_a_call_running() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A enters x
+                 A forks C
+                 p11scope has published
+                 p11scope has published
+                 A becomes another program
+                 p11scope has published
+                 p11scope has published";
+    assert_eq!(kinds(words), []);
+}
+
+/// The session numbers of two programs are equal, and their calls stay apart.
+#[test]
+fn two_programs_with_equal_session_numbers() {
+    let words = "A starts
+                 A loads x
+                 B starts
+                 B loads x
+                 p11scope has published
+                 A opens a session in x
+                 B opens a session in x
+                 A signs with mechanism 251 in x
+                 B closes session 1 in x
+                 p11scope has published
+                 p11scope has published";
+    assert_eq!(kinds(words), []);
+}
+
+/// A call that is left by a jump was made.
+#[test]
+fn a_call_that_never_returns() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A enters x
+                 p11scope has published
+                 A jumps out
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// A call that runs when the watching starts is not counted, and the row says
+/// that some may be missing.
+#[test]
+fn a_call_in_flight_when_the_watching_starts() {
+    let words = "A starts
+                 A loads x
+                 A enters x
+                 p11scope has set its hooks
+                 p11scope has published
+                 A returns
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same course played twice gives the same report.
+#[test]
+fn two_reports_of_one_course_say_the_same() {
+    let files = Arc::new(Files::new());
+    let plan = Plan {
+        seed: 1,
+        longest: 40,
+    };
+    for number in 0..30 {
+        let course = plan.made_up(number);
+        let said = || played(&course, &files).0.map(|report| report.said(&files));
+        if let (Some(one), Some(other)) = (said(), said()) {
+            assert_eq!(same(&one, &other).len(), 0);
+        }
+    }
 }

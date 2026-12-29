@@ -2,11 +2,13 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! p11scope's own loop over the made-up machine: the same as
 //! `inventory --system`, but for the reading of `/proc` and of library files.
+//! Its report is put in the words that the world's judge reads.
 
-use super::course::{LIBS, Lib};
-use super::machine::{Found, Moment, Sight, World, file_name};
+use super::machine::{Found, Sight, World, file_name, program_of};
 use crate::attach::capture::world_lane::WorldLane;
-use crate::discovery::caller_registry::RegistryGap;
+use crate::discovery::caller_registry::{
+    CallerId, ModuleId, REFUSED_COUNT_SUBJECTS, RegistryGap, UseCoverage,
+};
 use crate::discovery::identity::PinnedObjects;
 use crate::discovery::inventory_attach_set::tests as fx;
 use crate::inspect_system::{
@@ -19,9 +21,18 @@ use crate::inventory_diagnostics::{
     CaptureOutcome, CaptureSettlement, DiagnosticConfig, DiagnosticOutcome, RetainedIdentityView,
 };
 use crate::plan::AdmissionPolicy;
+use p11scope_made_up_world::said::{Counting, Facts, Gap, Module, Name, Row, Said, Unnamed};
+use p11scope_made_up_world::{LIBS, Lib, Moment};
 use std::sync::Arc;
 
 type Pin = <World as ProcessSource>::Pin;
+
+/// The gap for a use of a library that has no place in the report. It does not
+/// say how many calls it stands for.
+const NO_LIBRARY: &str = "native witness for an unknown module";
+
+/// The gap for counters that were not read to the end.
+const NOT_ALL_READ: &str = "native count refresh loss";
 
 const SCOPE: &str = "a made-up world";
 const TICK: Duration = Duration::from_millis(10);
@@ -59,9 +70,9 @@ pub(super) struct Report {
 }
 
 /// The world has no names for the decisions; its numbers are enough.
-struct Unnamed;
+struct Nameless;
 
-impl RetainedIdentityView for Unnamed {
+impl RetainedIdentityView for Nameless {
     fn application(&self, _: u32) -> Option<&str> {
         None
     }
@@ -72,7 +83,7 @@ impl RetainedIdentityView for Unnamed {
 
 impl Report {
     /// What kinds of things it says, each once.
-    pub(super) fn says(&self) -> BTreeSet<String> {
+    pub(super) fn says(&self) -> Vec<String> {
         let rows = self.shown.edges.iter().map(|row| {
             let earlier = row.earlier_calls.map_or("", |_| ", earlier calls named");
             format!("row: {}{earlier}", row.coverage.state())
@@ -91,13 +102,109 @@ impl Report {
             .gaps
             .iter()
             .map(|(gap, _)| format!("gap: {}", gap.subject));
-        rows.chain(unbound).chain(ended).chain(gaps).collect()
+        let all = rows.chain(unbound).chain(ended).chain(gaps);
+        all.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// The report in the words of the world's judge.
+    pub(super) fn said(&self, files: &Files) -> Said {
+        let shown = &self.shown;
+        let lib_of = |module: ModuleId| lib_of(shown, files, module);
+        // A row and a gap name a program by the place it has among the callers.
+        let number = |caller: CallerId| {
+            let at = shown.callers.iter().position(|one| one.id == caller);
+            at.map_or(u64::MAX, |at| at as u64)
+        };
+        let rows = shown.edges.iter().map(|row| {
+            let caller = shown.callers.iter().find(|caller| caller.id == row.caller);
+            let name = caller.and_then(|caller| {
+                let program = program_of(caller.exe.as_ref()?);
+                Some(Name {
+                    process: caller.pid,
+                    started: caller.start_time?,
+                    program,
+                })
+            });
+            let counting = match row.coverage {
+                UseCoverage::Counted {
+                    since_ns, lossy, ..
+                } => Counting::Since { since_ns, lossy },
+                UseCoverage::WatchedNoUse { since_ns, until_ns } => {
+                    Counting::NoUse { since_ns, until_ns }
+                }
+                _ => Counting::Other,
+            };
+            Row {
+                name,
+                lib: lib_of(row.module),
+                caller: number(row.caller),
+                calls: row.entry_count,
+                counting,
+                until_ns: row.counted_until_ns,
+                earlier_named: row.earlier_calls.is_some(),
+                // inventory tells no errors, mechanisms, sessions or keys.
+                facts: Facts::default(),
+            }
+        });
+        let modules = shown.modules.iter().map(|module| Module {
+            lib: lib_of(module.id),
+            ended: module.departed_use.as_ref().map(|ended| ended.entries),
+            unidentified: module.unbound_use.as_ref().map(|unbound| {
+                let reasons = unbound.reasons.keys();
+                (
+                    unbound.entries,
+                    reasons.map(|reason| reason.to_string()).collect(),
+                )
+            }),
+        });
+        let gaps = self.gaps.iter().map(|(gap, repeats)| {
+            let refused = REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str());
+            Gap {
+                calls: refused.then(|| gap.units.unwrap_or(0) * repeats),
+                no_library: gap.subject == NO_LIBRARY,
+                not_all_read: gap.subject == NOT_ALL_READ,
+                reason: gap.reason.to_string(),
+                pid: gap.pid,
+                caller: gap.caller.map(number),
+                lib: gap.module.filter(|_| refused).map(lib_of),
+            }
+        });
+        let unnamed = shown.unbound_oldest_pids.iter().map(|image| Unnamed {
+            pid: image.pid_host,
+            calls_at_least: image.calls_at_least,
+            path: image.exe.path.clone(),
+        });
+        Said {
+            rows: rows.collect(),
+            modules: modules.collect(),
+            gaps: gaps.collect(),
+            unnamed: unnamed.collect(),
+            ended_ns: shown.ended_ns,
+            counted_until_ns: shown.counted_until_ns,
+            counting_ended_ns: shown.counting_ended_ns,
+            // inventory has no word for "nothing is missing".
+            claims_complete: false,
+        }
     }
 
     pub(super) fn text(&self) -> String {
         let verbose = crate::cli::TextVerbosity::Verbose;
         crate::inventory_present::render_snapshot_with_verbosity(&self.shown, verbose)
     }
+}
+
+fn lib_of(shown: &Presentation, files: &Files, module: ModuleId) -> usize {
+    let module = shown.modules.iter().find(|one| one.id == module);
+    let paths = &module.expect("the library of a row is shown").paths;
+    let is_it = |lib: &usize| {
+        files
+            .path(*lib)
+            .to_str()
+            .is_some_and(|path| paths.iter().any(|one| one == path))
+    };
+    (0..usize::from(LIBS))
+        .find(is_it)
+        .expect("a library of this world")
 }
 
 /// Plays the course to its end. `explain` also asks for the decisions.
@@ -204,7 +311,7 @@ impl Watch {
         });
         let decisions = decisions.map(|decisions| {
             let mut lines = Vec::new();
-            let written = decisions.write_jsonl(&mut lines, &Unnamed, || false);
+            let written = decisions.write_jsonl(&mut lines, &Nameless, || false);
             written.expect("the decisions can be written");
             String::from_utf8(lines).expect("text")
         });

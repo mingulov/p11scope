@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+[package]
+name = "p11scope-made-up-world"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.101"
+license = "GPL-3.0-or-later"
+description = "For tests only: made-up programs and a PKCS#11 library, what was true of them, and a judge of what a report says of it"
+publish = false
+
+[lib]
+name = "p11scope_made_up_world"
+path = "src/lib.rs"
+
+[dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

@@ -2,10 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Plays many courses and cuts a failing one down to the events it needs.
 
-use super::course::{Event, courses, shorter, text};
-use super::machine::World;
-use super::truth::{Fault, Kind, Shape, judge};
-use super::watch::{Files, Report, play};
+use crate::course::{Event, courses, shorter, text};
+use crate::judge::{Fault, Kind, Shape};
 use proptest::strategy::{Strategy as _, ValueTree};
 use proptest::test_runner::{Config, RngAlgorithm, TestCaseError, TestError, TestRng, TestRunner};
 use std::cell::Cell;
@@ -13,50 +11,49 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// What a command says of a course: the kinds of things it says, each once, and
+/// what is wrong with it.
+pub type Played = (Vec<String>, Vec<Fault>);
+
+/// Plays a course on one thread of a search, and keeps what it needs between
+/// courses.
+pub trait Player: Fn(&[Event]) -> Played {}
+impl<T: Fn(&[Event]) -> Played> Player for T {}
+
+/// The report of a course, or why there is none: a panic is a fault too.
+pub fn caught<T>(play: impl FnOnce() -> (T, Vec<Fault>)) -> (Option<T>, Vec<Fault>) {
+    match catch_unwind(AssertUnwindSafe(play)) {
+        Ok((report, faults)) => (Some(report), faults),
+        Err(panic) => {
+            let text = panic.downcast_ref::<String>().cloned();
+            let text = text.or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()));
+            let text = text.unwrap_or_else(|| "it panics".into());
+            let kind = Kind::Breaks;
+            (None, vec![Fault { kind, text }])
+        }
+    }
+}
 
 /// So many courses with the same fault are cut down, and the shortest is shown.
 const CUT_DOWN: u64 = 6;
 
-/// The report of a course, or why there is none, and what is wrong with it.
-pub(super) fn played(course: &[Event], files: &Arc<Files>) -> (Option<Report>, Vec<Fault>) {
-    played_and_told(course, files, false)
-}
-
-/// The same; `explain` puts what p11scope decided on the way in the report.
-pub(super) fn played_and_told(
-    course: &[Event],
-    files: &Arc<Files>,
-    explain: bool,
-) -> (Option<Report>, Vec<Fault>) {
-    let played = catch_unwind(AssertUnwindSafe(|| {
-        let _clock = crate::clock::posed::pose_all();
-        let world = World::new(course);
-        let report = play(&world, files, explain);
-        let (runs, read) = (world.runs(), world.read_counts());
-        let complete = world.lost_records() == 0 && world.room().is_none();
-        let faults = judge(&runs, &read, complete, files, &report);
-        (Some(report), faults)
-    }));
-    played.unwrap_or_else(|panic| {
-        let text = panic.downcast_ref::<String>().cloned();
-        let text = text.or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()));
-        let text = text.unwrap_or_else(|| "it panics".into());
-        let kind = Kind::Breaks;
-        (None, vec![Fault { kind, text }])
-    })
-}
-
 /// Which courses are made up. The same plan and number give the same course.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Plan {
+pub struct Plan {
     pub seed: u64,
     pub longest: usize,
 }
 
 impl Plan {
+    /// The course with this number.
+    pub fn made_up(self, number: u64) -> Vec<Event> {
+        self.course(number).1.current()
+    }
+
     fn course(self, number: u64) -> (TestRunner, impl ValueTree<Value = Vec<Event>>) {
         let mut seed = [0; 32];
         seed[..8].copy_from_slice(&self.seed.to_le_bytes());
@@ -74,18 +71,14 @@ impl Plan {
     /// The course cut down to what this fault needs, and the fault in it: the
     /// generator's own way first, which makes each event simple, then one event
     /// after the other is left out until each one is needed.
-    fn cut_down(self, number: u64, shape: &Shape, files: &Arc<Files>) -> Short {
+    fn cut_down(self, number: u64, shape: &Shape, play: &impl Player) -> Short {
         let (mut runner, tree) = self.course(number);
-        let mut found = simplest(&mut runner, tree, shape, files);
+        let mut found = simplest(&mut runner, tree, shape, play);
         loop {
             let events = found.course.len();
             let tree = shorter(found.course).new_tree(&mut runner);
-            found = simplest(
-                &mut runner,
-                tree.expect("no choice"),
-                &found.fault.shape(),
-                files,
-            );
+            let shape = found.fault.shape();
+            found = simplest(&mut runner, tree.expect("no choice"), &shape, play);
             if found.course.len() == events {
                 return Short { number, ..found };
             }
@@ -98,11 +91,11 @@ fn simplest(
     runner: &mut TestRunner,
     tree: impl ValueTree<Value = Vec<Event>>,
     shape: &Shape,
-    files: &Arc<Files>,
+    play: &impl Player,
 ) -> Short {
     let last = Cell::new(None);
     let failed = runner.run_one(tree, |course| {
-        let mut faults = played(&course, files).1.into_iter();
+        let mut faults = play(&course).1.into_iter();
         faults
             .find(|fault| fault.is(shape))
             .map_or(Ok(()), |fault| {
@@ -154,7 +147,7 @@ impl Found {
 }
 
 /// What a search has found.
-pub(super) struct Findings {
+pub struct Findings {
     seed: u64,
     played: u64,
     took: Duration,
@@ -164,13 +157,13 @@ pub(super) struct Findings {
     said: BTreeMap<String, u64>,
     /// The number of each failing course with its fault as it is before it is
     /// cut down, one in a line, to compare two versions of p11scope.
-    pub(super) failing: String,
+    pub failing: String,
 }
 
 impl Findings {
     /// Whether there is a fault that is none of these: a kind, and words that
     /// are in its text.
-    pub(super) fn other_than(&self, known: &[(Kind, &str)]) -> bool {
+    pub fn other_than(&self, known: &[(Kind, &str)]) -> bool {
         self.found.keys().any(|(kind, text)| {
             let is_it = |(known, words): &(Kind, &str)| kind == known && text.contains(words);
             !known.iter().any(is_it)
@@ -262,26 +255,31 @@ impl Shared {
 }
 
 /// Plays courses `0..count`, or as many of them as the time allows.
-pub(super) fn search(plan: Plan, count: u64, time: Duration) -> Findings {
+pub fn search<P: Player>(
+    plan: Plan,
+    count: u64,
+    time: Duration,
+    player: impl Fn() -> P + Sync,
+) -> Findings {
     let began = Instant::now();
     let shared = Shared::default();
     let work = || {
-        let files = Arc::new(Files::new());
+        let play = player();
         let mut said: BTreeMap<String, u64> = BTreeMap::new();
         while began.elapsed() < time {
             let number = shared.next.fetch_add(1, Ordering::Relaxed);
             if number >= count {
                 break;
             }
-            let (report, faults) = played(&plan.course(number).1.current(), &files);
+            let (says, faults) = play(&plan.course(number).1.current());
             shared.played.fetch_add(1, Ordering::Relaxed);
-            for what in report.iter().flat_map(Report::says) {
+            for what in says {
                 *said.entry(what).or_default() += 1;
             }
             let shapes: BTreeSet<Shape> = faults.iter().map(Fault::shape).collect();
             for shape in shapes {
                 if shared.note(&shape, number, began.elapsed()) {
-                    shared.keep(&shape, plan.cut_down(number, &shape, &files));
+                    shared.keep(&shape, plan.cut_down(number, &shape, &play));
                 }
             }
         }

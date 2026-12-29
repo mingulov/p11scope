@@ -83,7 +83,7 @@ p11scope-discover = { version = "0.8.3", path = "crates/discover" }
 # proc-macro2 names syn's spans (`span-locations` for line data).
 proc-macro2 = { version = "1", features = ["span-locations"] }
 # Makes up courses for the made-up world (src/inventory/world) and cuts a failing one down.
-proptest = { version = "1", default-features = false, features = ["std"] }
+p11scope-made-up-world = { version = "0.0.0", path = "crates/devtools/made-up-world" }
 sha2 = "=0.11.0"
 syn = { version = "2", features = ["full", "parsing", "visit", "extra-traits"] }
 tempfile = "3"
@@ -93,7 +93,7 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 sha2 = "=0.11.0"
 
 [workspace]
-members = ["crates/discover", "crates/file-functions", "crates/manifest", "crates/model", "crates/providers", "crates/unseen", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-process", "crates/shared/scopekit-elf", "crates/shared/scopekit-resultfile"]
+members = ["crates/devtools/made-up-world", "crates/discover", "crates/file-functions", "crates/manifest", "crates/model", "crates/providers", "crates/unseen", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-process", "crates/shared/scopekit-elf", "crates/shared/scopekit-resultfile"]
 exclude = ["third-party/src/aya-0.14.0-p2", "third-party/src/aya-obj-0.3.0-p2"]
 
 [patch.crates-io]

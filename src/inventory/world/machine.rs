@@ -1,9 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! The machine of the made-up world: its programs, what the kernel counts and
-//! records of them, and its clock. It goes on only while p11scope asks.
+//! The machine of the made-up world: the processes of its programs as the
+//! kernel has them, what it counts and records of them, and its clock. It goes
+//! on only while p11scope asks.
 
-use super::course::{Event, LIBS, Lib, Who};
 use crate::clock::posed;
 use crate::discovery::caller_registry::{ExeIdentity, ProcessSource};
 use crate::process::Life;
@@ -18,23 +18,13 @@ use p11scope_ebpf_common::{
     DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, DiscoveryRecord, ImageIdentity,
     classify_exec_task,
 };
+use p11scope_made_up_world::programs::{Change, Programs};
+use p11scope_made_up_world::said::{Calls, Facts, Name, Ran};
+use p11scope_made_up_world::{Event, LIBS, Lib, Moment, Who};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
-
-/// What p11scope can have done when the next event happens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Moment {
-    Looked,
-    LookedAtOne,
-    Opened,
-    Hooked,
-    ReadRecords,
-    ReadOneCounter,
-    ReadCounters,
-    Published,
-}
 
 /// More endpoints than the made-up libraries have functions.
 pub(crate) const ENDPOINTS: u32 = 64;
@@ -45,34 +35,27 @@ const FIRST_FILE: u64 = 1000;
 const TICK_NS: u64 = 10_000_000;
 /// Passes in which nothing happens any more, before the capture ends.
 const QUIET_PASSES: u32 = 3;
+/// Whole passes that p11scope has for a program that runs and calls no more.
+const ENOUGH_PASSES: u32 = 2;
 /// A moment that did not come by then is not waited for: the rest of one pass
 /// and a whole one.
 const PATIENCE: u32 = 2;
 
-/// Calls of one program into one library, all at one instant.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Calls {
-    pub at_ns: u64,
-    pub times: u64,
-    /// Whether the hooks were set, so that the kernel counted them.
-    pub counted: bool,
-}
-
-/// One program in one process, from its start until its end or until the
-/// process becomes another one.
+/// One program in one process as the kernel knows it: from one start of a
+/// program to the next.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Run {
-    pub pid: u32,
-    pub start_time: u64,
-    pub program: u64,
+struct Run {
+    /// Which program of the world it is.
+    image: usize,
+    pid: u32,
+    start_time: u64,
     exec_id: u64,
     ticket: Option<u64>,
-    mapped: [bool; LIBS as usize],
-    pub calls: [Vec<Calls>; LIBS as usize],
+    calls: [Vec<Calls>; LIBS as usize],
     seen: [bool; LIBS as usize],
     /// Passes published while it ran, after a look had shown the library in it
     /// and after its last call.
-    pub passes_since: [u32; LIBS as usize],
+    passes_since: [u32; LIBS as usize],
 }
 
 struct Row {
@@ -89,10 +72,10 @@ struct Machine {
     waited: u32,
     quiet: u32,
     stopped: bool,
+    programs: Programs,
     runs: Vec<Run>,
-    /// The programs that run now.
-    live: BTreeMap<Who, usize>,
-    programs: u64,
+    /// The run of each program of the world.
+    run_of_image: Vec<usize>,
     room: Option<usize>,
     missed: BTreeSet<Who>,
     cut_short: BTreeSet<Who>,
@@ -133,14 +116,6 @@ impl Sight {
     pub(super) fn maps(&self, lib: usize) -> bool {
         matches!(self.found, Found::Maps { mapped, .. } if mapped[lib])
     }
-}
-
-/// The calls that p11scope has read from one row of the kernel.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ReadCount {
-    pub run: usize,
-    pub lib: usize,
-    pub calls: u64,
 }
 
 #[derive(Clone)]
@@ -197,8 +172,7 @@ impl World {
     pub(super) fn published(&self) {
         self.asks(Moment::Published, || ());
         let mut machine = self.0.borrow_mut();
-        let live: Vec<usize> = machine.live.values().copied().collect();
-        for run in live {
+        for run in machine.live_runs() {
             let run = &mut machine.runs[run];
             for lib in 0..LIBS as usize {
                 run.passes_since[lib] += u32::from(run.seen[lib]);
@@ -218,7 +192,7 @@ impl World {
 
     /// The process list, and what a look at each of them finds.
     pub(super) fn look(&self) -> Vec<Sight> {
-        let listed: Vec<Who> = self.0.borrow().live.keys().copied().collect();
+        let listed: Vec<Who> = self.0.borrow().programs.live().keys().copied().collect();
         let sights = listed.into_iter().filter_map(|who| self.look_at(who));
         let sights = sights.collect();
         let mut machine = self.0.borrow_mut();
@@ -229,18 +203,19 @@ impl World {
 
     fn look_at(&self, who: Who) -> Option<Sight> {
         let began_ns = now_ns();
-        let before = self.0.borrow().live.get(&who).copied()?;
+        let before = self.0.borrow().run_for(who)?;
         let mut found = self.asks(Moment::LookedAtOne, || {
             self.0.borrow_mut().finds(who, before)
         });
         if let Found::Maps { complete_ns, .. } = &mut found {
             *complete_ns = complete_ns.map(|_| now_ns());
         }
-        let run = &self.0.borrow().runs[before];
+        let machine = self.0.borrow();
+        let run = &machine.runs[before];
         Some(Sight {
             pid: run.pid,
             start_time: run.start_time,
-            exe: exe(run),
+            exe: machine.exe(run),
             began_ns,
             found,
         })
@@ -258,22 +233,35 @@ impl World {
 
     pub(super) fn live_pids(&self) -> Vec<u32> {
         let machine = self.0.borrow();
-        let runs = machine.live.values().map(|run| machine.runs[*run].pid);
-        runs.collect()
+        let runs = machine.live_runs().into_iter();
+        runs.map(|run| machine.runs[run].pid).collect()
     }
 
-    pub(super) fn runs(&self) -> Vec<Run> {
-        self.0.borrow().runs.clone()
-    }
-
-    pub(super) fn read_counts(&self) -> Vec<ReadCount> {
+    /// What each program did, and what of it could be known.
+    pub(super) fn ran(&self) -> Vec<Ran> {
         let machine = self.0.borrow();
-        let rows = machine.rows.values().map(|row| ReadCount {
-            run: row.run,
-            lib: row.lib,
-            calls: row.read,
+        let each = machine.runs.iter().enumerate();
+        let ran = each.map(|(at, run)| {
+            let image = &machine.programs.images[run.image];
+            let rows = |lib| {
+                let of = machine.rows.values();
+                let of = of.filter(move |row| (row.run, row.lib) == (at, lib));
+                of.map(|row| row.read).sum::<u64>()
+            };
+            Ran {
+                name: Some(Name {
+                    process: run.pid,
+                    started: run.start_time,
+                    program: image.program,
+                }),
+                path: path_of(image.program),
+                calls: run.calls.clone(),
+                read: std::array::from_fn(rows),
+                known: run.passes_since.map(|passes| passes >= ENOUGH_PASSES),
+                facts: std::array::from_fn(|lib| Facts::of(image, lib)),
+            }
         });
-        rows.collect()
+        ran.collect()
     }
 }
 
@@ -354,9 +342,29 @@ pub(super) fn file_name(lib: Lib) -> String {
 }
 
 impl Machine {
+    fn run_for(&self, who: Who) -> Option<usize> {
+        Some(self.run_of_image[self.programs.image_of(who)?])
+    }
+
+    fn live_runs(&self) -> Vec<usize> {
+        let images = self.programs.live().values();
+        images.map(|image| self.run_of_image[*image]).collect()
+    }
+
     fn run_of(&self, pid: u32) -> Option<&Run> {
         let who = Who(u8::try_from(pid.checked_sub(FIRST_PID)?).ok()?);
-        self.live.get(&who).map(|run| &self.runs[*run])
+        self.run_for(who).map(|run| &self.runs[run])
+    }
+
+    fn exe(&self, run: &Run) -> ExeIdentity {
+        let program = self.programs.images[run.image].program;
+        ExeIdentity {
+            dev: 1,
+            ino: FIRST_FILE + program,
+            mtime_secs: 10,
+            mtime_nanos: 0,
+            path: Some(path_of(program)),
+        }
     }
 
     /// What a look at `who` finds that began when it was `before`.
@@ -368,64 +376,23 @@ impl Machine {
             let (now, before) = (&self.runs[**now], &self.runs[before]);
             now.start_time == before.start_time
         };
-        let Some(now) = self.live.get(&who).filter(same_process).copied() else {
+        let Some(now) = self.run_for(who).as_ref().filter(same_process).copied() else {
             return Found::Ended;
         };
+        let mapped = self.programs.images[self.runs[now].image].mapped;
         let run = &mut self.runs[now];
         let complete = now == before && !self.cut_short.contains(&who);
         for lib in 0..LIBS as usize {
-            run.seen[lib] |= run.mapped[lib] && now == before;
+            run.seen[lib] |= mapped[lib] && now == before;
         }
         Found::Maps {
-            mapped: run.mapped,
+            mapped,
             complete_ns: complete.then_some(0),
         }
     }
 
     fn happens(&mut self, event: Event) {
         match event {
-            Event::Starts(who) if !self.live.contains_key(&who) => {
-                self.programs += 1;
-                let program = self.programs;
-                self.new_process(
-                    who,
-                    Run {
-                        program,
-                        ..Run::default()
-                    },
-                );
-                self.runs_a_program(who, program);
-            }
-            Event::Forks(who, child) if !self.live.contains_key(&child) => {
-                let Some(run) = self.live.get(&who) else {
-                    return;
-                };
-                let parent = &self.runs[*run];
-                let run = Run {
-                    program: parent.program,
-                    exec_id: parent.exec_id,
-                    mapped: parent.mapped,
-                    ..Run::default()
-                };
-                self.new_process(child, run);
-            }
-            Event::Becomes(who) if self.live.contains_key(&who) => {
-                self.programs += 1;
-                self.runs_a_program(who, self.programs);
-            }
-            Event::StartsAnew(who) => {
-                if let Some(run) = self.live.get(&who) {
-                    self.runs_a_program(who, self.runs[*run].program);
-                }
-            }
-            Event::Ends(who) => {
-                if let Some(run) = self.live.remove(&who) {
-                    self.record(DISCOVERY_KIND_LEADER_EXIT, &self.runs[run].clone());
-                }
-            }
-            Event::Loads(who, lib) => self.maps(who, lib, true),
-            Event::Unloads(who, lib) => self.maps(who, lib, false),
-            Event::Calls(who, lib, times) => self.calls(who, usize::from(lib.0), times),
             Event::Missed(who) => {
                 self.missed.insert(who);
             }
@@ -436,45 +403,66 @@ impl Machine {
             Event::Late => self.late = true,
             Event::GoesBy(ms) => posed::advance(Duration::from_millis(ms)),
             Event::Stop => self.stopped = true,
-            Event::Starts(_) | Event::Forks(..) | Event::Becomes(_) => {}
             Event::Room(_) | Event::P11scope(_) => {}
+            // Everything else is something a program does.
+            _ => match self.programs.happens(event) {
+                Change::Nothing => {}
+                Change::Started(image) => {
+                    let who = self.programs.images[image].who;
+                    self.new_process(who, image, 0);
+                    self.runs_a_program(self.runs.len() - 1, image);
+                }
+                Change::Forked { parent, child } => {
+                    let who = self.programs.images[child].who;
+                    let exec_id = self.runs[self.run_of_image[parent]].exec_id;
+                    self.new_process(who, child, exec_id);
+                }
+                Change::Replaced { old, new } => {
+                    self.runs_a_program(self.run_of_image[old], new);
+                }
+                Change::Ended(image) => {
+                    let run = self.runs[self.run_of_image[image]].clone();
+                    self.record(DISCOVERY_KIND_LEADER_EXIT, &run);
+                }
+                Change::Called { image, lib, times } => {
+                    self.calls(self.run_of_image[image], lib, times);
+                }
+            },
         }
     }
 
-    fn maps(&mut self, who: Who, lib: Lib, mapped: bool) {
-        if let Some(run) = self.live.get(&who) {
-            self.runs[*run].mapped[usize::from(lib.0)] = mapped;
-        }
-    }
-
-    fn new_process(&mut self, who: Who, run: Run) {
+    fn new_process(&mut self, who: Who, image: usize, exec_id: u64) {
         // Two processes with one number never start in the same clock tick.
         posed::advance(Duration::from_nanos(TICK_NS));
         self.runs.push(Run {
+            image,
             pid: FIRST_PID + u32::from(who.0),
             start_time: now_ns() / TICK_NS,
-            ..run
+            exec_id,
+            ..Run::default()
         });
-        self.live.insert(who, self.runs.len() - 1);
+        self.run_is(image, self.runs.len() - 1);
     }
 
-    /// The process of `who` runs a program from its beginning.
-    fn runs_a_program(&mut self, who: Who, program: u64) {
-        let Some(run) = self.live.get_mut(&who) else {
-            return;
-        };
-        let before = &self.runs[*run];
+    fn run_is(&mut self, image: usize, run: usize) {
+        self.run_of_image.resize(self.programs.images.len(), 0);
+        self.run_of_image[image] = run;
+    }
+
+    /// The process of the run `before` runs a program from its beginning.
+    fn runs_a_program(&mut self, before: usize, image: usize) {
+        let before = &self.runs[before];
         let new = Run {
+            image,
             pid: before.pid,
             start_time: before.start_time,
-            program,
             exec_id: before.exec_id + 1,
             ticket: before.ticket,
             ..Run::default()
         };
         self.runs.push(new);
-        *run = self.runs.len() - 1;
-        let run = *run;
+        let run = self.runs.len() - 1;
+        self.run_is(image, run);
         if self.records_on {
             self.ticket_of(run);
         }
@@ -506,19 +494,14 @@ impl Machine {
         if kind == DISCOVERY_KIND_EXEC {
             record.case_id = classify_exec_task(u64::from(run.pid), record.pid_tgid, 1);
             record.binding_id = run.ticket.unwrap_or(0);
-            let exe = exe(run);
+            let exe = self.exe(run);
             (record.pointers[0], record.pointers[1]) = (exe.dev, exe.ino);
         }
         self.records.push_back(record);
     }
 
-    fn calls(&mut self, who: Who, lib: usize, times: u64) {
-        let Some(run) = self.live.get(&who).copied() else {
-            return;
-        };
-        if !self.runs[run].mapped[lib] {
-            return;
-        }
+    /// The program of `run` calls into a library it has loaded.
+    fn calls(&mut self, run: usize, lib: usize, times: u64) {
         let hook = self.hooked[lib];
         self.runs[run].passes_since[lib] = 0;
         self.runs[run].calls[lib].push(Calls {
@@ -538,16 +521,6 @@ impl Machine {
             };
             record_caller_use_with(entry, endpoint, ENDPOINTS, pid).expect("the kernel counts it");
         }
-    }
-}
-
-fn exe(run: &Run) -> ExeIdentity {
-    ExeIdentity {
-        dev: 1,
-        ino: FIRST_FILE + run.program,
-        mtime_secs: 10,
-        mtime_nanos: 0,
-        path: Some(path_of(run.program)),
     }
 }
 
@@ -642,7 +615,8 @@ impl ProcessSource for World {
 
     fn exe_identity(&self, pid: u32) -> Option<ExeIdentity> {
         self.go_on();
-        self.0.borrow().run_of(pid).map(exe)
+        let machine = self.0.borrow();
+        machine.run_of(pid).map(|run| machine.exe(run))
     }
 
     fn exe_maps_identity(&self, pid: u32) -> Option<ExeIdentity> {

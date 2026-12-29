@@ -1,29 +1,17 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! What a report must say of a course, whatever way p11scope came to it.
+//! What a report must say of a course, whatever way the observer came to it:
+//! each number is equal or the missing one is named, never at a wrong program,
+//! never twice, "complete" only when nothing is missing, and two reports of
+//! the same course say the same.
 
-use super::course::LIBS;
-use super::machine::{Calls, ReadCount, Run, path_of, program_of};
-use super::watch::{Files, Report};
-use crate::discovery::caller_registry::{
-    CallerId, ModuleId, REFUSED_COUNT_SUBJECTS, RegistryGap, UseCoverage,
-};
-use crate::inventory_present::EdgeView;
+use crate::course::LIBS;
+use crate::said::{Calls, Counting, Name, Ran, Row, Said};
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The gap for a use of a library that has no place in the report. It does not
-/// say how many calls it stands for.
-const NO_LIBRARY: &str = "native witness for an unknown module";
-
-/// The gap for counters that were not read to the end.
-const NOT_ALL_READ: &str = "native count refresh loss";
-
-/// Whole passes that p11scope has for a program that runs and calls no more.
-const ENOUGH_PASSES: u32 = 2;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Kind {
+pub enum Kind {
     /// More calls are told than there were.
     ToldTwice,
     /// Calls stand at a program that did not make them.
@@ -42,29 +30,31 @@ pub(super) enum Kind {
     Short,
     /// What is said about the calls is not so.
     WrongVerdict,
-    /// p11scope itself fails.
+    /// The observer itself fails.
     Breaks,
+    /// Two reports of the same course say different things.
+    Differ,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Fault {
+pub struct Fault {
     pub kind: Kind,
     pub text: String,
 }
 
 /// The same for the same fault in other courses: its kind, and the text without
 /// numbers.
-pub(super) type Shape = (Kind, String);
+pub type Shape = (Kind, String);
 
 impl Fault {
-    pub(super) fn shape(&self) -> Shape {
+    pub fn shape(&self) -> Shape {
         let parts = self.text.split(|one: char| one.is_ascii_digit());
         let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
         (self.kind, parts.join("#"))
     }
 
     /// Whether this is that fault, or the same with less around it.
-    pub(super) fn is(&self, (kind, words): &Shape) -> bool {
+    pub fn is(&self, (kind, words): &Shape) -> bool {
         self.kind == *kind && {
             let own = self.shape().1;
             own == *words || own.len() < words.len()
@@ -78,10 +68,6 @@ impl fmt::Display for Fault {
     }
 }
 
-/// A program in a process. One that starts itself anew stays the same here:
-/// nothing a user sees tells the two apart.
-type Name = (u32, u64, u64);
-
 /// What one program did with one library, and what is told of it.
 #[derive(Default)]
 struct Pair<'a> {
@@ -89,43 +75,79 @@ struct Pair<'a> {
     read: u64,
     /// p11scope had all the time it needs for each of its runs that called.
     well_known: bool,
-    rows: Vec<&'a EdgeView>,
+    rows: Vec<&'a Row>,
     /// How often the process started this program.
     starts: usize,
 }
 
 impl Pair<'_> {
     fn told(&self) -> u64 {
-        self.rows.iter().map(|row| row.entry_count).sum()
+        self.rows.iter().map(|row| row.calls).sum()
     }
 }
 
 struct Judge<'a> {
-    report: &'a Report,
+    said: &'a Said,
     pairs: BTreeMap<(Name, usize), Pair<'a>>,
     faults: Vec<Fault>,
 }
 
-/// `complete` says that p11scope got every record and had room for everything.
-pub(super) fn judge(
-    runs: &[Run],
-    read: &[ReadCount],
-    complete: bool,
-    files: &Files,
-    report: &Report,
-) -> Vec<Fault> {
+/// `complete` says that the observer got every record and had room for
+/// everything.
+pub fn judge(runs: &[Ran], complete: bool, said: &Said) -> Vec<Fault> {
     let mut judge = Judge {
-        report,
+        said,
         pairs: BTreeMap::new(),
         faults: Vec::new(),
     };
-    judge.what_was(runs, read);
-    judge.what_is_told(files);
+    judge.what_was(runs);
+    judge.what_is_told();
     judge.sums();
     judge.names(runs);
-    judge.programs(files, complete);
+    judge.programs(complete);
     judge.verdicts();
+    judge.facts(runs);
+    judge.completeness();
     judge.faults
+}
+
+/// What two reports of one course must both say, and what each says.
+pub fn same(one: &Said, other: &Said) -> Vec<Fault> {
+    let of = |said: &Said| {
+        let mut calls: BTreeMap<(Option<Name>, usize), u64> = BTreeMap::new();
+        for row in &said.rows {
+            *calls.entry((row.name, row.lib)).or_default() += row.calls;
+        }
+        for module in &said.modules {
+            let besides = module.ended.unwrap_or(0)
+                + module.unidentified.as_ref().map_or(0, |(calls, _)| *calls);
+            *calls.entry((None, module.lib)).or_default() += besides;
+        }
+        calls.retain(|_, calls| *calls > 0);
+        calls
+    };
+    let (one, other) = (of(one), of(other));
+    let keys: std::collections::BTreeSet<_> = one.keys().chain(other.keys()).collect();
+    let differ = keys
+        .into_iter()
+        .filter(|key| one.get(key) != other.get(key));
+    let text = |key: &(Option<Name>, usize)| {
+        let whose = key.0.map_or_else(
+            || "not in rows".to_owned(),
+            |name| format!("program {} (number {})", name.program, name.process),
+        );
+        format!(
+            "{whose}, library {}: one report says {} calls, the other {}",
+            key.1,
+            one.get(key).copied().unwrap_or(0),
+            other.get(key).copied().unwrap_or(0)
+        )
+    };
+    let fault = |key| Fault {
+        kind: Kind::Differ,
+        text: text(key),
+    };
+    differ.map(fault).collect()
 }
 
 impl<'a> Judge<'a> {
@@ -133,63 +155,55 @@ impl<'a> Judge<'a> {
         self.faults.push(Fault { kind, text });
     }
 
-    fn what_was(&mut self, runs: &[Run], read: &[ReadCount]) {
-        let name = |run: &Run| (run.pid, run.start_time, run.program);
-        for (at, run) in runs.iter().enumerate() {
-            let starts = runs.iter().filter(|one| name(one) == name(run)).count();
-            let name = name(run);
+    fn what_was(&mut self, runs: &[Ran]) {
+        for run in runs {
+            let Some(name) = run.name else { continue };
+            let starts = runs.iter().filter(|one| one.name == run.name).count();
             for lib in 0..usize::from(LIBS) {
                 if run.calls[lib].is_empty() {
                     continue;
                 }
-                let known = run.passes_since[lib] >= ENOUGH_PASSES;
                 let pair = self.pairs.entry((name, lib)).or_insert_with(|| Pair {
                     well_known: true,
                     ..Pair::default()
                 });
                 pair.calls.extend(&run.calls[lib]);
-                pair.well_known &= known;
+                pair.well_known &= run.known[lib];
                 pair.starts = starts;
-                let of_run = read.iter().filter(|row| (row.run, row.lib) == (at, lib));
-                pair.read += of_run.map(|row| row.calls).sum::<u64>();
+                pair.read += run.read[lib];
             }
         }
     }
 
-    fn what_is_told(&mut self, files: &Files) {
-        let shown = &self.report.shown;
-        for row in &shown.edges {
-            let lib = lib_of(self.report, files, row.module);
-            let caller = shown.callers.iter().find(|caller| caller.id == row.caller);
-            let name = caller.and_then(|caller| {
-                let program = program_of(caller.exe.as_ref()?);
-                Some((caller.pid, caller.start_time?, program))
-            });
-            let Some(name) = name else {
-                if row.entry_count > 0 {
-                    let text = format!("{} calls at a program without a name", row.entry_count);
+    fn what_is_told(&mut self) {
+        for row in &self.said.rows {
+            let Some(name) = row.name else {
+                if row.calls > 0 {
+                    let text = format!("{} calls at a program without a name", row.calls);
                     self.fault(Kind::SomeoneElses, text);
                 }
                 continue;
             };
-            self.pairs.entry((name, lib)).or_default().rows.push(row);
+            self.pairs
+                .entry((name, row.lib))
+                .or_default()
+                .rows
+                .push(row);
         }
     }
 
     /// Every call that was read is told once.
     fn sums(&mut self) {
-        let shown = &self.report.shown;
+        let said = self.said;
         let was: u64 = self.pairs.values().map(|pair| pair.read).sum();
         let rows: u64 = self.pairs.values().map(Pair::told).sum();
-        let sum = |of: fn(&crate::inventory_present::ModuleView) -> u64| -> u64 {
-            shown.modules.iter().map(of).sum()
-        };
-        let departed = sum(|one| one.departed_use.as_ref().map_or(0, |ended| ended.entries));
-        let unbound = sum(|one| {
-            one.unbound_use
-                .as_ref()
-                .map_or(0, |unbound| unbound.entries)
-        });
+        let departed: u64 = said.modules.iter().filter_map(|one| one.ended).sum();
+        let unbound: u64 = said
+            .modules
+            .iter()
+            .filter_map(|one| one.unidentified.as_ref())
+            .map(|(calls, _)| calls)
+            .sum();
         let refused: u64 = self.refused().map(|(_, calls)| calls).sum();
         let told = rows + departed + unbound + refused;
         let text = format!(
@@ -199,7 +213,7 @@ impl<'a> Judge<'a> {
         if told > was {
             self.fault(Kind::ToldTwice, text);
         } else if told < was {
-            let instead = if self.has_gap(NO_LIBRARY) {
+            let instead = if self.said.gaps.iter().any(|gap| gap.no_library) {
                 "a gap has no number"
             } else {
                 "no gap"
@@ -210,10 +224,13 @@ impl<'a> Judge<'a> {
 
     /// Calls that are in no row are told of the process that made them, and of
     /// its program where one is named.
-    fn names(&mut self, runs: &[Run]) {
-        let shown = &self.report.shown;
+    fn names(&mut self, runs: &[Ran]) {
+        let said = self.said;
         let of_pid = |pid: u32, calls: fn(&Pair) -> u64| -> u64 {
-            let pairs = self.pairs.iter().filter(|((name, _), _)| name.0 == pid);
+            let pairs = self
+                .pairs
+                .iter()
+                .filter(|((name, _), _)| name.process == pid);
             pairs.map(|(_, pair)| calls(pair)).sum()
         };
         let mut faults = Vec::new();
@@ -238,21 +255,22 @@ impl<'a> Judge<'a> {
                 faults.push((Kind::ToldTwice, text));
             }
         }
-        for image in &shown.unbound_oldest_pids {
-            let pid = image.pid_host;
+        for image in &said.unnamed {
+            let pid = image.pid;
             let read = of_pid(pid, |pair| pair.read);
             if image.calls_at_least > read {
                 let told = image.calls_at_least;
                 let text = format!("process {pid} made {read} calls, and {told} are told of it");
                 faults.push((Kind::SomeoneElses, text));
             }
-            let Some(path) = &image.exe.path else {
+            let Some(path) = &image.path else {
                 continue;
             };
             let mut called = runs.iter().filter(|run| {
-                run.pid == pid && run.calls.iter().flatten().any(|calls| calls.counted)
+                run.name.is_some_and(|name| name.process == pid)
+                    && run.calls.iter().flatten().any(|calls| calls.counted)
             });
-            if !called.any(|run| *path == path_of(run.program)) {
+            if !called.any(|run| *path == run.path) {
                 let text = format!("{path} did not call as process {pid}, but is named for it");
                 faults.push((Kind::SomeoneElses, text));
             }
@@ -262,38 +280,30 @@ impl<'a> Judge<'a> {
         }
     }
 
-    fn has_gap(&self, subject: &str) -> bool {
-        let mut gaps = self.report.gaps.iter();
-        gaps.any(|(gap, _)| gap.subject == subject)
-    }
-
-    fn refused(&self) -> impl Iterator<Item = (&'a RegistryGap, u64)> + use<'a> {
-        let gaps = self.report.gaps.iter();
-        gaps.filter(|(gap, _)| REFUSED_COUNT_SUBJECTS.contains(&gap.subject.as_str()))
-            .map(|(gap, repeats)| (gap, gap.units.unwrap_or(0) * repeats))
+    fn refused(&self) -> impl Iterator<Item = (&'a crate::said::Gap, u64)> + use<'a> {
+        let gaps = self.said.gaps.iter();
+        gaps.filter_map(|gap| Some((gap, gap.calls?)))
     }
 
     /// Whether all calls of a program that was started several times are told:
     /// in its rows, or in the row of the library that has those that ended.
-    fn told_of_each_start(&self, files: &Files, lib: usize, pair: &Pair) -> bool {
-        let modules = self.report.shown.modules.iter();
-        let of_lib = modules.filter(|module| lib_of(self.report, files, module.id) == lib);
-        let ended = of_lib.filter_map(|module| module.departed_use.as_ref());
-        let ended: u64 = ended.map(|ended| ended.entries).sum();
+    fn told_of_each_start(&self, lib: usize, pair: &Pair) -> bool {
+        let of_lib = self.said.modules.iter().filter(|module| module.lib == lib);
+        let ended: u64 = of_lib.filter_map(|module| module.ended).sum();
         pair.starts > 1 && pair.told() + ended >= pair.read
     }
 
     /// The calls of each program stand in its row.
-    fn programs(&mut self, files: &Files, complete: bool) {
-        let shown = &self.report.shown;
+    fn programs(&mut self, complete: bool) {
+        let said = self.said;
         let mut faults = Vec::new();
         for ((name, lib), pair) in &self.pairs {
             let (told, read) = (pair.told(), pair.read);
             let counted = pair.calls.iter().filter(|calls| calls.counted);
             let counted: u64 = counted.map(|calls| calls.times).sum();
-            let (pid, _, program) = name;
+            let (pid, program) = (name.process, name.program);
             let whose = format!("program {program} (number {pid}), library {lib}");
-            if read < counted && !self.has_gap(NOT_ALL_READ) {
+            if read < counted && !said.gaps.iter().any(|gap| gap.not_all_read) {
                 let text = format!("{whose}: {counted} calls were counted, {read} read");
                 faults.push((Kind::NotRead, text));
             }
@@ -304,21 +314,20 @@ impl<'a> Judge<'a> {
             if told >= read || !pair.well_known || !complete || pair.rows.is_empty() {
                 continue;
             }
-            let of_lib = |module: ModuleId| lib_of(self.report, files, module) == *lib;
-            if self.told_of_each_start(files, *lib, pair) {
+            if self.told_of_each_start(*lib, pair) {
                 continue;
             }
-            let callers: Vec<CallerId> = pair.rows.iter().map(|row| row.caller).collect();
+            let callers: Vec<u64> = pair.rows.iter().map(|row| row.caller).collect();
             let gap = self.refused().find(|(gap, _)| {
-                gap.module.is_none_or(of_lib)
+                gap.lib.is_none_or(|of| of == *lib)
                     && (gap.caller.is_some_and(|caller| callers.contains(&caller))
-                        || gap.pid == Some(*pid))
+                        || gap.pid == Some(pid))
             });
-            let unbound = shown.modules.iter().filter(|module| of_lib(module.id));
-            let unbound = unbound.filter_map(|module| module.unbound_use.as_ref());
+            let unbound = said.modules.iter().filter(|module| module.lib == *lib);
             let unbound: Vec<&str> = unbound
-                .filter(|unbound| unbound.entries > 0)
-                .flat_map(|unbound| unbound.reasons.keys().copied())
+                .filter_map(|module| module.unidentified.as_ref())
+                .filter(|(calls, _)| *calls > 0)
+                .flat_map(|(_, reasons)| reasons.iter().map(String::as_str))
                 .collect();
             let (kind, instead) = match gap {
                 Some((gap, _)) => (Kind::TakenBack, format!("a gap says: {}", gap.reason)),
@@ -329,7 +338,9 @@ impl<'a> Judge<'a> {
                         format!("some have no known program: {why}"),
                     )
                 }
-                None if self.has_gap(NO_LIBRARY) => (Kind::Short, "a gap has no number".into()),
+                None if said.gaps.iter().any(|gap| gap.no_library) => {
+                    (Kind::Short, "a gap has no number".into())
+                }
                 None => (Kind::Short, "nothing says where the others are".into()),
             };
             let text = format!("{whose}: made {read} calls, its row says {told}; {instead}");
@@ -344,14 +355,17 @@ impl<'a> Judge<'a> {
     fn verdicts(&mut self) {
         let mut faults = Vec::new();
         for ((name, lib), pair) in &self.pairs {
-            let whose = format!("program {} (number {}), library {lib}", name.2, name.0);
+            let whose = format!(
+                "program {} (number {}), library {lib}",
+                name.program, name.process
+            );
             let between = |since: u64, until: u64| -> u64 {
                 let calls = pair.calls.iter();
                 let inside = calls.filter(|calls| (since..=until).contains(&calls.at_ns));
                 inside.map(|calls| calls.times).sum()
             };
-            let shown = &self.report.shown;
-            if let Some(ended_ns) = shown.counting_ended_ns {
+            let said = self.said;
+            if let Some(ended_ns) = said.counting_ended_ns {
                 let (told, made) = (pair.told(), between(0, ended_ns));
                 if told > made {
                     faults.push(format!(
@@ -360,14 +374,13 @@ impl<'a> Judge<'a> {
                 }
             }
             for row in &pair.rows {
-                let end = shown.counted_until_ns.unwrap_or(shown.ended_ns);
-                let (since, until, says) = match row.coverage {
-                    UseCoverage::Counted {
+                let end = said.counted_until_ns.unwrap_or(said.ended_ns);
+                let (since, until, says) = match row.counting {
+                    Counting::Since {
                         since_ns,
                         lossy: false,
-                        ..
-                    } => (since_ns, row.counted_until_ns.unwrap_or(end), pair.told()),
-                    UseCoverage::WatchedNoUse { since_ns, until_ns } => {
+                    } => (since_ns, row.until_ns.unwrap_or(end), pair.told()),
+                    Counting::NoUse { since_ns, until_ns } => {
                         (since_ns, until_ns.unwrap_or(end), 0)
                     }
                     _ => continue,
@@ -390,7 +403,7 @@ impl<'a> Judge<'a> {
                 let missed = missed.filter(|calls| !calls.counted && calls.at_ns < since);
                 let missed: u64 = missed.map(|calls| calls.times).sum();
                 // Of several starts, the row may be of a later one.
-                if row.earlier_calls.is_none() && pair.starts == 1 && missed > 0 {
+                if !row.earlier_named && pair.starts == 1 && missed > 0 {
                     faults.push(format!(
                         "{whose}: made {missed} calls before it was watched, and the row does \
                          not say that some may be missing"
@@ -402,18 +415,78 @@ impl<'a> Judge<'a> {
             self.fault(Kind::WrongVerdict, text);
         }
     }
-}
 
-fn lib_of(report: &Report, files: &Files, module: ModuleId) -> usize {
-    let module = report.shown.modules.iter().find(|one| one.id == module);
-    let paths = &module.expect("the library of a row is shown").paths;
-    let is_it = |lib: &usize| {
-        files
-            .path(*lib)
-            .to_str()
-            .is_some_and(|path| paths.iter().any(|one| one == path))
-    };
-    (0..usize::from(LIBS))
-        .find(is_it)
-        .expect("a library of this world")
+    /// Errors, mechanisms, sessions and keys, where a report says them: each
+    /// equal to what was, over all starts of the program.
+    fn facts(&mut self, runs: &[Ran]) {
+        let mut faults = Vec::new();
+        for ((name, lib), pair) in &self.pairs {
+            let of = runs.iter().filter(|run| run.name == Some(*name));
+            let was: Vec<_> = of.map(|run| &run.facts[*lib]).collect();
+            let sum = |one: fn(&crate::said::Facts) -> Option<u64>| -> Option<u64> {
+                was.iter().map(|facts| one(facts)).sum()
+            };
+            let whose = format!(
+                "program {} (number {}), library {lib}",
+                name.program, name.process
+            );
+            for row in &pair.rows {
+                type Of = fn(&crate::said::Facts) -> Option<u64>;
+                let each: [(&str, Of); 3] = [
+                    ("errors", |facts| facts.errors),
+                    ("sessions", |facts| facts.sessions_opened),
+                    ("keys", |facts| facts.keys_made),
+                ];
+                for (what, one) in each {
+                    if let (Some(says), Some(made)) = (one(&row.facts), sum(one))
+                        && says != made
+                    {
+                        faults.push(format!(
+                            "{whose}: there were {made} {what}, its row says {says}"
+                        ));
+                    }
+                }
+                if let Some(says) = &row.facts.mechanisms {
+                    let mut made = BTreeMap::new();
+                    for facts in &was {
+                        for (mechanism, (calls, errors)) in facts.mechanisms.iter().flatten() {
+                            let entry: &mut (u64, u64) = made.entry(*mechanism).or_default();
+                            entry.0 += calls;
+                            entry.1 += errors;
+                        }
+                    }
+                    if *says != made {
+                        faults.push(format!(
+                            "{whose}: the mechanisms were {made:?}, its row says {says:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        for text in faults {
+            self.fault(Kind::WrongVerdict, text);
+        }
+    }
+
+    /// "Complete" is true only if no call is missing anywhere.
+    fn completeness(&mut self) {
+        if !self.said.claims_complete {
+            return;
+        }
+        let made: u64 = self
+            .pairs
+            .values()
+            .flat_map(|pair| &pair.calls)
+            .map(|calls| calls.times)
+            .sum();
+        let rows: u64 = self.pairs.values().map(Pair::told).sum();
+        let ended: u64 = self.said.modules.iter().filter_map(|one| one.ended).sum();
+        if rows + ended < made {
+            let text = format!(
+                "the report says nothing is missing, but {made} calls were made and {} are told",
+                rows + ended
+            );
+            self.fault(Kind::WrongVerdict, text);
+        }
+    }
 }

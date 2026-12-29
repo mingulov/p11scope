@@ -30,7 +30,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The scripts directory can be an integrity-checked stage: no __pycache__.
 sys.dont_write_bytecode = True
 from oracle_common import (  # noqa: E402
-    EvidenceError,
     require,
     integer,
     parse,

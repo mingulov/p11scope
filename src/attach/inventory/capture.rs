@@ -162,3 +162,6 @@ mod cgroup_tests;
 
 #[cfg(test)]
 mod privileged_tests;
+
+#[cfg(test)]
+pub(crate) mod world_lane;

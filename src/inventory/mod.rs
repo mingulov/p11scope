@@ -404,3 +404,5 @@ mod promotion_driver_tests;
 mod seal_readiness_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod world;

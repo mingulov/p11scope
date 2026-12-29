@@ -82,6 +82,8 @@ p11scope-discover = { version = "0.8.3", path = "crates/discover" }
 # real Rust parses replace the textual scans. No product dependency.
 # proc-macro2 names syn's spans (`span-locations` for line data).
 proc-macro2 = { version = "1", features = ["span-locations"] }
+# Makes up courses for the made-up world (src/inventory/world) and cuts a failing one down.
+proptest = { version = "1", default-features = false, features = ["std"] }
 sha2 = "=0.11.0"
 syn = { version = "2", features = ["full", "parsing", "visit", "extra-traits"] }
 tempfile = "3"

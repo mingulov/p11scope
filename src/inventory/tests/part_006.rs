@@ -757,7 +757,7 @@ fn the_stop_line_names_an_unproven_info_teardown() {
 
 fn lane_summary(retirement: crate::inventory_capture::Retirement) -> LaneSummary {
     LaneSummary {
-        backend: crate::inventory_capture::LaneBackend::singles(),
+        backend: crate::attach::AttachWay::singles(),
         retirement,
         passes: 2,
         attached: 4,

@@ -527,7 +527,7 @@ impl AyaInventoryLinkIo<'_> {
         let (links, refused) = scopekit_uprobe_multi::bisect_attach_counted(
             &mut |slice| {
                 let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
-                file.hook(|path| {
+                file.hook_by_link(|path| {
                     scopekit_uprobe_multi::attach_group(
                         prog_fd, pid, path, &offsets, &cookies, is_return,
                     )

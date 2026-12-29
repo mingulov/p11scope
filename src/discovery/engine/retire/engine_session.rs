@@ -396,7 +396,7 @@ impl EngineSession for Session {
         Session::instance_tracking(self).refused().is_some()
     }
     fn static_probes_process_wide(&self) -> bool {
-        Session::scope_filter(self).is_none()
+        !Session::is_for_one_process(self)
     }
     fn bind_exec(
         &self,

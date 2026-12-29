@@ -140,8 +140,9 @@ pub(in crate::attach) fn dynamic_attach(
     if multi {
         let prog_fd = multi_prog_fd(ebpf, program)?;
         let pid = multi_link_pid(scope);
-        let hook = file
-            .hook(|path| attach_group(prog_fd, pid, path, &[file_offset], &[cookie], is_return))?;
+        let hook = file.hook_by_link(|path| {
+            attach_group(prog_fd, pid, path, &[file_offset], &[cookie], is_return)
+        })?;
         return Ok(IndividualHook::Multi(hook));
     }
     let probe: &mut UProbe = ebpf
@@ -157,7 +158,7 @@ pub(in crate::attach) fn dynamic_attach(
 }
 
 /// PID filter for a uprobe-multi `link_create` (DR-CLASSIC-PID0): the
-/// target under PID scope, which [`select_session_backend`] allows only
+/// target under PID scope, which [`AttachWay`] allows only
 /// where the functional probe proved the kernel filter covers every thread
 /// of the named process and excludes every other process (and so a later
 /// process reusing the PID); 0 (all processes) under cgroup and system

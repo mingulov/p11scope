@@ -293,7 +293,7 @@ fn privileged_native_lane_system_many_endpoints_lp64() -> Result<()> {
     let summary = &stopped.summary;
     let backend = &summary.backend;
     let load = RetirementLoad {
-        backend: backend.backend,
+        backend: backend.backend(),
         links: stopped.capture.links_at_stop.unwrap_or(summary.attached),
         endpoints: summary.attached,
     };
@@ -305,9 +305,9 @@ fn privileged_native_lane_system_many_endpoints_lp64() -> Result<()> {
          attach_link_max_ms={:.1} extend_attach_max_ms={:.1} budget_ms={} retired_ms={:?} \
          retirement={} cleanup={cleanup:?}",
         if pid_scope.is_some() { "pid" } else { "system" },
-        backend.selection_label(),
+        backend.selection(),
         backend.mechanism(),
-        backend.fallback,
+        backend.fallback(),
         mappers.len(),
         summary.attached,
         summary.failed,
@@ -344,16 +344,15 @@ fn privileged_native_lane_system_many_endpoints_lp64() -> Result<()> {
     let closed = matches!(summary.retirement, Retirement::Closed(ref cleanup) if cleanup.failures.is_empty());
     ensure!(
         closed
-            || (backend.backend == crate::attach::AttachBackend::Singles
+            || (backend.backend() == crate::attach::AttachBackend::Singles
                 && matches!(summary.retirement, Retirement::Unsettled(_))),
         "{summary:?}"
     );
     if selection == crate::attach::BackendSelection::Auto
-        && crate::inventory_capture::multi_functional_probe().is_ok()
         && (pid_scope.is_none() || crate::attach::kernel_multi_pid_filter().is_ok())
     {
         ensure!(
-            backend.mechanism() == "uprobe-multi" && backend.fallback.is_none(),
+            backend.mechanism() == "uprobe-multi" && backend.fallback().is_none(),
             "auto did not take uprobe-multi on a capable kernel: {backend:?}"
         );
     }

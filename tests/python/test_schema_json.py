@@ -911,7 +911,7 @@ class SchemaOracleAgreement(unittest.TestCase):
                 valid = copy.deepcopy(document)
                 valid["capture"]["scope"] = scope
                 valid["evidence"]["attach_backend"]["scope_filter"] = (
-                    "kernel-pid+bpf" if scope == "pid" else None)
+                    {"pid": "kernel-pid+bpf", "cgroup": "bpf-cgroup", "system": None}[scope])
                 CHECKER["exact_metrics_schema"](valid)
                 invalid = copy.deepcopy(valid)
                 invalid["evidence"]["attach_backend"]["scope_filter"] = (

@@ -625,7 +625,7 @@ fn links_for_seconds(seconds: usize) -> usize {
 
 /// The post-report progress lines for an unsettled retirement with
 /// `attached` endpoints on `backend`.
-fn detach_lines_for(backend: LaneBackend, attached: usize, stop_seen: bool) -> Vec<String> {
+fn detach_lines_for(backend: AttachWay, attached: usize, stop_seen: bool) -> Vec<String> {
     let log = Log::default();
     let stopped = Stopped {
         events: Vec::new(),
@@ -662,7 +662,7 @@ fn detach_lines_for(backend: LaneBackend, attached: usize, stop_seen: bool) -> V
 fn unsettled_singles_detach_line_estimates_remaining_minutes() {
     let links = links_for_seconds(375);
     assert_eq!(
-        detach_lines_for(LaneBackend::singles(), links, true),
+        detach_lines_for(AttachWay::singles(), links, true),
         [
             format!("p11scope: output attempts finished; detaching the remaining native probes of \
              {links} endpoints, up to about 6 minutes remaining (press Ctrl-C again to stop waiting; \
@@ -687,7 +687,7 @@ fn unsettled_singles_detach_estimate_renders_plain_durations() {
         (5370, "about 2 hours"),
     ] {
         let attached = links_for_seconds(seconds);
-        let lines = detach_lines_for(LaneBackend::singles(), attached, true);
+        let lines = detach_lines_for(AttachWay::singles(), attached, true);
         assert_eq!(lines.len(), 2, "attached={attached}: {lines:?}");
         assert!(
             lines[0].contains(&format!("{duration} remaining")),
@@ -703,12 +703,7 @@ fn unsettled_singles_detach_estimate_renders_plain_durations() {
 fn unsettled_multi_detach_line_carries_no_estimate() {
     assert_eq!(
         detach_lines_for(
-            LaneBackend {
-                selection: BackendSelection::Multi,
-                backend: AttachBackend::Multi,
-                fallback: None,
-                scope_filter: ScopeFilter::None,
-            },
+            crate::attach::AttachWay::given(BackendSelection::Multi, crate::attach::HookScope::System, AttachBackend::Multi, None),
             20167,
             true,
         ),
@@ -728,7 +723,7 @@ fn unsettled_multi_detach_line_carries_no_estimate() {
 fn unsettled_detach_hint_names_again_or_twice() {
     let links = links_for_seconds(375);
     assert_eq!(
-        detach_lines_for(LaneBackend::singles(), links, false),
+        detach_lines_for(AttachWay::singles(), links, false),
         [
             format!("p11scope: output attempts finished; detaching the remaining native probes of \
              {links} endpoints, up to about 6 minutes remaining (press Ctrl-C twice to stop waiting; \
@@ -738,12 +733,7 @@ fn unsettled_detach_hint_names_again_or_twice() {
     );
     assert_eq!(
         detach_lines_for(
-            LaneBackend {
-                selection: BackendSelection::Multi,
-                backend: AttachBackend::Multi,
-                fallback: None,
-                scope_filter: ScopeFilter::None,
-            },
+            crate::attach::AttachWay::given(BackendSelection::Multi, crate::attach::HookScope::System, AttachBackend::Multi, None),
             20167,
             false,
         ),

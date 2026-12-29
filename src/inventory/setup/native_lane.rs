@@ -215,7 +215,7 @@ pub(in crate::inventory) fn open_native_lane_with(
     });
     match NativeLane::start(capture, coordinator, LaneWindows::PROVISIONAL, lossy) {
         Ok(lane) => {
-            shed_after_attach(backend.backend == crate::attach::AttachBackend::Multi)?;
+            shed_after_attach(backend.backend() == crate::attach::AttachBackend::Multi)?;
             inventory_diagnostic(&lane_active_line(&backend));
             Ok(Some(lane))
         }
@@ -229,10 +229,8 @@ pub(in crate::inventory) fn open_native_lane_with(
 
 /// The stderr line a native lane starts with: its attach mechanism and,
 /// under `auto`, why it fell back to per-offset links.
-pub(in crate::inventory) fn lane_active_line(
-    backend: &crate::inventory_capture::LaneBackend,
-) -> String {
-    let fallback = backend.fallback.as_deref().map_or(String::new(), |reason| {
+pub(in crate::inventory) fn lane_active_line(backend: &crate::attach::AttachWay) -> String {
+    let fallback = backend.fallback().map_or(String::new(), |reason| {
         format!(
             "; uprobe-multi fallback: {}",
             crate::render::escape_controls(reason)
@@ -242,7 +240,7 @@ pub(in crate::inventory) fn lane_active_line(
         "p11scope: native usage lane active (Inventory capture activated, {} links, \
          --attach-backend {}{fallback})",
         backend.mechanism(),
-        backend.selection_label()
+        backend.selection()
     )
 }
 

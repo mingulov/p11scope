@@ -34,18 +34,9 @@
 //! settlement is always `unsettled` — a call in flight at stop may leave no
 //! row. Witnesses are positive facts and survive stop.
 //!
-//! Backend (C5.11, owner directive "kernel tiers"): `--attach-backend
-//! auto` attaches the usage entries as uprobe-multi groups wherever a
-//! functional probe proves the kernel links one — a capability probe, never
-//! the kernel version, so distribution backports take the fast path; under
-//! `--pid` the probe must also prove the kernel pid filter covers every
-//! thread (the groups name the target, plus the in-BPF guard). Otherwise
-//! (5.15, or a kernel whose pid filter is thread-exact), or when the
-//! Multi preparation fails, the whole capture runs Singles. The choice is
-//! made before anything loads, so no observation precedes it and no fresh
-//! object is ever presented as a fallback. `multi` and `singles` force
-//! one (forced Multi surfaces the refusal). Every native document
-//! discloses the mechanism and any fallback reason.
+//! How the hooks are set is decided in [`AttachWay`], for all commands. The
+//! choice is made before anything loads, so no observation precedes it. Every
+//! native document names the way and why it is not the usual one.
 
 use crate::attach::capture::{
     CaptureScope, CaptureScopeCoverage, CaptureTargets, CleanupSummary, CookieQuery,
@@ -53,7 +44,7 @@ use crate::attach::capture::{
     MapperEstimate, NativeDomainId, ReadWindow, RetiredCapture, RetiringCapture, ScopeCustody,
     WitnessBatch, default_caller_budget,
 };
-use crate::attach::{AttachBackend, BackendSelection};
+use crate::attach::{AttachBackend, AttachWay, BackendSelection, HookScope, files_can_be_linked};
 use crate::discovery::caller_registry::{CallerEvent, ProcessSource, UnknownReason, now_ns};
 use crate::discovery::engine::inventory::image_guard::ImageAcquisition;
 use crate::discovery::engine::inventory_coordinator::{
@@ -73,9 +64,6 @@ use std::time::{Duration, Instant};
 #[path = "capture/lane_windows.rs"]
 mod lane_windows;
 pub(crate) use lane_windows::*;
-#[path = "capture/lane_backend.rs"]
-mod lane_backend;
-pub(crate) use lane_backend::*;
 #[path = "capture/lane_traits.rs"]
 mod lane_traits;
 pub(crate) use lane_traits::*;
@@ -113,10 +101,6 @@ pub(crate) use classic_run::*;
 #[path = "capture/facade_lane.rs"]
 mod facade_lane;
 pub(crate) use facade_lane::*;
-
-/// The production functional probe ([`crate::attach::multi_functional_probe`],
-/// shared with the classic session's backend selection).
-pub(crate) use crate::attach::multi_functional_probe;
 
 /// The lane: the capture plus the state the loop keeps between passes.
 pub(crate) struct NativeLane<L> {

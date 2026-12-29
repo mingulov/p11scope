@@ -51,7 +51,7 @@ pub(crate) struct Name {
     mapping: MappingFileKey,
     pub(super) fd_dev: u64,
     pub(super) file: TableHandle,
-    kernel: KernelKey,
+    pub(super) kernel: KernelKey,
     /// As it was pinned: tells names apart. Whether it still is that file is for
     /// `proof` to say.
     pub(super) pin: Pin,

@@ -25,15 +25,15 @@ impl Session {
                 );
                 let preparation =
                     CounterPreparation::new_with_backend(object, reservation, reserve, backend)?;
-                let selected = crate::attach::select_session_backend(
+                let way = crate::attach::AttachWay::choose(
+                    crate::attach::require_multi_capable_host(),
                     crate::attach::BackendSelection::Multi,
-                    true,
-                    crate::attach::multi_functional_probe,
-                    crate::attach::kernel_multi_pid_filter,
+                    crate::attach::HookScope::Process,
+                    || Ok(()),
                 )?;
                 preparation
                     .banks
-                    .validate_backend(selected.backend)
+                    .validate_backend(way.backend())
                     .map_err(|_| anyhow::anyhow!("private counter preparation backend mismatch"))?;
                 let counter_mode = preparation.banks.geometry_mode();
                 let (mut session, prepared_instance) = Self::prepare_inner_unlinked_with_object(
@@ -42,7 +42,7 @@ impl Session {
                     None,
                     None,
                     None,
-                    backend,
+                    &way,
                     None,
                     Some(preparation),
                     None,
@@ -63,9 +63,6 @@ impl Session {
                     .map_err(|_| {
                         anyhow::anyhow!("private counter backend or active registry mismatch")
                     })?;
-                session
-                    .setup
-                    .chosen(crate::attach::BackendSelection::Multi, None);
                 let lifecycle = crate::attach::activate_after_preparation_with(Ok(()), || {
                     crate::attach::attach_lifecycle_with(
                         &mut session.ebpf,
@@ -102,7 +99,7 @@ impl Session {
             None,
             None,
             None,
-            crate::attach::AttachBackend::Singles,
+            &crate::attach::AttachWay::for_test(crate::attach::AttachBackend::Singles, scope),
             None,
             Some(preparation),
             None,

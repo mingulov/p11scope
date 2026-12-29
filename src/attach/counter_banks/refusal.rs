@@ -143,17 +143,10 @@ pub(crate) fn counter_object_preflight(mode: CounterMode) -> Result<(), String> 
         .map_err(|(_, error)| format!("counter object load failed ({error})"))?;
     let spec = CounterSpec::for_production(mode, cpus, pool.reserver())
         .map_err(|refusal| format!("counter object load failed ({refusal:?})"))?;
-    // System-like backend selection (the primary counter path), the
-    // same functional probe production uses.
-    let backend = crate::attach::select_session_backend(
-        crate::attach::BackendSelection::Auto,
-        false,
-        crate::attach::multi_functional_probe,
-        crate::attach::kernel_multi_pid_filter,
-    )
-    .map_err(|error| counter_load_refusal(&error))?
-    .backend;
-    let prepared = spec.prepare(backend).map_err(|error| {
+    // As `metrics --system` chooses it, before any file is known.
+    let way = crate::attach::AttachWay::choose_to_diagnose(&Scope::System)
+        .map_err(|error| counter_load_refusal(&error))?;
+    let prepared = spec.prepare(way.backend()).map_err(|error| {
         let text = format!("{error:#}");
         if text.starts_with("counter-mode-") || text.starts_with("counter-memory-limit") {
             text.lines().next().unwrap_or(&text).to_string()
@@ -168,7 +161,7 @@ pub(crate) fn counter_object_preflight(mode: CounterMode) -> Result<(), String> 
         None,
         None,
         None,
-        backend,
+        &way,
         None,
         Some(prepared),
         None,

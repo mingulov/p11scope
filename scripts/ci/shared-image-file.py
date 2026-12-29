@@ -846,6 +846,59 @@ def inventory_keys(case):
     return detail + f", uses by key {seen}"
 
 
+def hooks_left_behind():
+    """What the kernel says when a hook is still in a file after its owner went."""
+    log = subprocess.run(["dmesg"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    return sum("WARNING" in line and "uprobe" in line for line in log.splitlines())
+
+
+def goes_on_after(case, first, one, before):
+    """The programs of a container whose file was changed go on when the capture is
+    gone. The kernels before 6.12 can crash here (KI-67)."""
+    time.sleep(1)
+    late = case.program("late", first)
+    late.load()
+    for _ in range(50):
+        one.call(1, 5)
+        late.call(1, 5)
+    one.quit()
+    late.quit()
+    if left := hooks_left_behind() - before:
+        raise Failure(f"the kernel warns {left} times of hooks that were left behind")
+
+
+def changed_then_ended(case):
+    """A container changes its library, then the capture ends."""
+    first = case.overlay("one", case.layer("lower"))
+    one = case.program("one", first)
+    one.load()
+    before = hooks_left_behind()
+    case.start("profile")
+    work(one)
+    (first / "provider.so").chmod(0o700)
+    one.call(1, 5)
+    report = case.stop()
+    detail = expect(report, one)
+    goes_on_after(case, first, one, before)
+    return f"{detail}, hooks: {', '.join(report['evidence']['attach_mechanisms'])}"
+
+
+def inventory_changed_then_killed(case):
+    """The same when the capture is killed: the kernel takes the hooks out."""
+    first = case.overlay("one", case.layer("lower"))
+    one = case.program("one", first)
+    one.load()
+    before = hooks_left_behind()
+    case.start("inventory", *manifests(case, first))
+    if not one.is_hooked():
+        raise Failure("the program was never hooked")
+    (first / "provider.so").chmod(0o700)
+    case.capture.kill()
+    case.capture.wait(PATIENCE)
+    goes_on_after(case, first, one, before)
+    return "the program goes on"
+
+
 CASES = {
     function.__name__.replace("_", "-"): function
     for function in (
@@ -865,6 +918,8 @@ CASES = {
         touched_then_second,
         touched_then_late,
         look_alikes,
+        changed_then_ended,
+        inventory_changed_then_killed,
         inventory_named,
         inventory_prearmed,
         inventory_first_calls,

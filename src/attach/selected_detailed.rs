@@ -710,11 +710,12 @@ impl PreparedSelectedSession {
 /// Runs on the preparation worker. Auto can retry only after the failed Multi
 /// attempt's original worker has joined successfully. A deadline or uncertain
 /// close returns the same retained failure owner instead of starting Singles.
-fn select_selected_backend(
+fn select_selected_way(
     original: &std::sync::Arc<crate::process::PidPin>,
     selection: super::BackendSelection,
     host: &dyn Fn() -> super::MultiHostVerdict,
-) -> Result<super::SessionBackend> {
+    hooked: impl FnOnce() -> std::result::Result<(), String>,
+) -> Result<super::AttachWay> {
     original
         .pidfd()
         .context("selected preparation requires original pidfd")?;
@@ -723,14 +724,9 @@ fn select_selected_backend(
         !original.original_exited().map_err(anyhow::Error::msg)?,
         "selected original exited"
     );
-    let _host = host()?;
+    let host = host();
     let _ = crate::fd_budget::raise_nofile_soft_to_hard();
-    super::select_session_backend(
-        selection,
-        true,
-        super::multi_functional_probe,
-        super::kernel_multi_pid_filter,
-    )
+    super::AttachWay::choose(host, selection, super::HookScope::Process, hooked)
 }
 
 #[allow(clippy::result_large_err)] // Cold preparation path: the failure retains the native owner for joined cleanup.
@@ -742,45 +738,31 @@ fn start_selected(
     selection: super::BackendSelection,
     window: super::capture::ReadWindow,
 ) -> std::result::Result<super::Session, SelectedPreparationFailure> {
-    let preliminary =
-        select_selected_backend(original, selection, &super::require_multi_capable_host)
-            .map_err(SelectedPreparationFailure::before_links)?;
-    let super::SessionBackend {
-        backend,
-        mut fallback,
-    } = preliminary;
-    let mut session = match start_selected_attempt(plan, objects, parent, original, backend) {
-        Ok(session) => session,
-        Err(mut failure) if failure.retries_on_singles(selection, backend) => {
-            let mut quiet = std::io::sink();
-            let settled = crate::process::child::poll_until(
-                window.deadline(),
-                std::time::Duration::from_millis(10),
-                || match failure.poll_cleanup(&mut quiet) {
-                    SelectedCleanupStatus::Settled => Some(true),
-                    SelectedCleanupStatus::Unproved => Some(false),
-                    SelectedCleanupStatus::Pending => None,
-                },
-            );
-            if settled != Some(true) {
-                return Err(failure);
-            }
-            fallback = Some(
-                "the uprobe-multi attach failed; its original cleanup settled before Singles"
-                    .into(),
-            );
-            start_selected_attempt(
-                plan,
-                objects,
-                parent,
-                original,
-                super::AttachBackend::Singles,
-            )?
-        }
-        Err(failure) => return Err(failure),
+    let host = &super::require_multi_capable_host;
+    let hooked = || objects.can_be_linked(plan.slots.iter().map(|slot| slot.object));
+    let way = select_selected_way(original, selection, host, hooked)
+        .map_err(SelectedPreparationFailure::before_links)?;
+    let mut failure = match start_selected_attempt(plan, objects, parent, original, &way) {
+        Ok(session) => return Ok(session),
+        Err(failure) => failure,
     };
-    session.setup.chosen(selection, fallback);
-    Ok(session)
+    let Some(next) = failure.next_way(&way) else {
+        return Err(failure);
+    };
+    let mut quiet = std::io::sink();
+    let settled = crate::process::child::poll_until(
+        window.deadline(),
+        std::time::Duration::from_millis(10),
+        || match failure.poll_cleanup(&mut quiet) {
+            SelectedCleanupStatus::Settled => Some(true),
+            SelectedCleanupStatus::Unproved => Some(false),
+            SelectedCleanupStatus::Pending => None,
+        },
+    );
+    if settled != Some(true) {
+        return Err(failure);
+    }
+    start_selected_attempt(plan, objects, parent, original, &next)
 }
 
 #[allow(clippy::result_large_err)] // Cold preparation path: the failure retains the native owner for joined cleanup.
@@ -789,7 +771,7 @@ fn start_selected_attempt(
     objects: &crate::discovery::identity::PinnedObjects,
     parent: &super::Scope,
     original: &std::sync::Arc<crate::process::PidPin>,
-    backend: super::AttachBackend,
+    way: &super::AttachWay,
 ) -> std::result::Result<super::Session, SelectedPreparationFailure> {
     let (mut session, prepared_instance) = (|| -> Result<_> {
         ensure!(
@@ -802,7 +784,7 @@ fn start_selected_attempt(
             None,
             None,
             None,
-            backend,
+            way,
             Some(original),
             // Promotion stays Detailed; child counter specs arrive later.
             None,

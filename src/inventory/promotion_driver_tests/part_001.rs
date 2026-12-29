@@ -738,6 +738,9 @@ impl<L: NativeIdentity<PidPin>> NativeIdentity<PidPin> for BaselineStub<L> {
 }
 
 impl<L: CaptureLane<PidPin>> CaptureLane<PidPin> for BaselineStub<L> {
+    fn backend(&self) -> crate::attach::AttachWay {
+        self.inner.backend()
+    }
     fn domain(&self) -> NativeDomainId {
         self.inner.domain()
     }

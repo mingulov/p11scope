@@ -37,11 +37,11 @@ impl<L> NativeLane<L> {
         } else {
             TargetDelta::default()
         };
-        host.order_drain_targets(&mut delta.endpoints, capture.backend().backend);
+        host.order_drain_targets(&mut delta.endpoints, capture.backend().backend());
         let receipt = capture.extend(
             delta,
             host.capture_targets(),
-            windows.extend_for(capture.backend().backend),
+            windows.extend_for(capture.backend().backend()),
         );
         if let Some(reason) = receipt.refused.clone() {
             host.abandon_capture_coverage();
@@ -159,11 +159,11 @@ impl<L> NativeLane<L> {
     {
         let mut delta = std::mem::take(&mut self.backlog);
         delta.append(host.take_target_delta());
-        host.order_drain_targets(&mut delta.endpoints, self.capture.backend().backend);
+        host.order_drain_targets(&mut delta.endpoints, self.capture.backend().backend());
         let receipt = self.capture.extend(
             delta,
             host.capture_targets(),
-            self.windows.extend_for(self.capture.backend().backend),
+            self.windows.extend_for(self.capture.backend().backend()),
         );
         // Each pass re-probes descriptors once: a pass that exhausts them
         // latches the ticks until the next pass, a pass that does not
@@ -348,7 +348,7 @@ impl<L> NativeLane<L> {
         {
             return;
         }
-        let backend = capture.backend().backend;
+        let backend = capture.backend().backend();
         let window = windows.extend_for_tick(backend);
         // The entry bound caps the prefix; the wall binds inside extend.
         let max_entries = match backend {

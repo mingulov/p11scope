@@ -189,65 +189,41 @@ impl Session {
         self.stopped_before_attach
     }
 
-    pub(crate) fn diagnostic() -> Result<Self> {
-        // Multi where the host proves link_create: the self-probe links
-        // instead of opening a perf event, so doctor needs no
-        // CAP_SYS_ADMIN at any paranoid. Only the host verdict gates
-        // this — the probe attaches and detaches without measuring
-        // delivery, so pid-filter coverage is irrelevant. Singles keeps
-        // today's behavior on pre-multi hosts.
-        let backend = match require_multi_capable_host() {
-            Ok(_) => AttachBackend::Multi,
-            Err(_) => AttachBackend::Singles,
-        };
-        Self::start_inner(
-            &Scope::Pid(std::process::id()),
-            CapturePolicy::Allowlisted,
-            None,
-            None,
-            None,
-            backend,
-            None,
-            None,
-            None,
-            false,
-            false,
-            host_stats_slots(),
-            None,
-        )
+    /// A session for a check of `doctor`, started as a capture of `scope` is.
+    pub(crate) fn diagnostic(scope: &Scope) -> Result<Self> {
+        let (session, _) = AttachWay::choose_to_diagnose(scope)?.start(|way| {
+            Self::start_inner(
+                scope,
+                CapturePolicy::Allowlisted,
+                None,
+                None,
+                None,
+                way,
+                None,
+                None,
+                None,
+                false,
+                false,
+                host_stats_slots(),
+                None,
+            )
+        })?;
+        Ok(session)
     }
 
+    /// Sets one hook in p11scope itself, the way this session hooks.
     pub(crate) fn attach_diagnostic_probe(&mut self, path: &Path, offset: u64) -> Result<()> {
         stopped_attachment_admission(self.mutation_stopped(), "diagnostic")?;
         self.admit_diagnostic()?;
-        // A multi session links the self-probe: uprobe-multi attach is not
-        // gated by perf_event_paranoid, so doctor needs no CAP_SYS_ADMIN
-        // where the host proves link_create. Coverage is irrelevant (this
-        // attaches and detaches without measuring delivery), so only the
-        // host verdict gates the session, never the pid-filter probe. A
-        // refused link falls back to the perf single: today's behavior on
-        // a host that proves link_create but refuses a pid-filtered link.
-        let multi = if self.setup.backend() == AttachBackend::Multi {
-            multi_prog_fd(&mut self.ebpf, "p11_entry")
-                .and_then(|prog_fd| {
-                    attach_group(
-                        prog_fd,
-                        std::process::id(),
-                        path,
-                        std::slice::from_ref(&offset),
-                        &[1],
-                        false,
-                    )
-                    .map_err(anyhow::Error::from)
-                })
-                .ok()
-        } else {
-            None
-        };
         // Nobody writes over the program that is running.
-        let hook = match multi {
-            Some(fd) => IndividualHook::Multi(Hook::unguarded(fd)),
-            None => {
+        let hook = match self.setup.backend() {
+            AttachBackend::Multi => {
+                let program = multi_prog_fd(&mut self.ebpf, "p11_entry")?;
+                let own = std::process::id();
+                let link = attach_group(program, own, path, &[offset], &[1], false)?;
+                IndividualHook::Multi(Hook::unguarded(link))
+            }
+            AttachBackend::Singles => {
                 let probe: &mut UProbe = self
                     .ebpf
                     .program_mut("p11_entry")
@@ -266,6 +242,11 @@ impl Session {
             hook,
         }]);
         Ok(())
+    }
+
+    /// How this session hooks.
+    pub(crate) fn way(&self) -> &AttachWay {
+        self.setup.way()
     }
 
     pub(crate) fn events_domain(&self) -> events::EventsDomain {

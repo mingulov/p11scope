@@ -28,6 +28,9 @@ impl NativeIdentity<WedgePin> for WedgeLane {
     }
 }
 impl CaptureLane<WedgePin> for WedgeLane {
+    fn backend(&self) -> crate::attach::AttachWay {
+        crate::attach::AttachWay::singles()
+    }
     fn domain(&self) -> NativeDomainId {
         unreachable!("scan-only wedge runs never construct the lane")
     }

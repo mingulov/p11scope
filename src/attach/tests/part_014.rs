@@ -351,7 +351,7 @@ fn mismatched_flavor_refuses_setup_before_attach() {
         unsafe_present: cfg!(feature = "unsafe-unvalidated-metadata"),
     };
     let _guard = super::hold_embedded_flavor_for_test(Ok(planted));
-    let error = super::Session::diagnostic()
+    let error = super::Session::diagnostic(&super::Scope::System)
         .err()
         .expect("mismatched flavor must refuse setup");
     let message = format!("{error:#}");
@@ -367,7 +367,7 @@ fn undeterminable_flavor_refuses_setup_before_attach() {
     let _guard = super::hold_embedded_flavor_for_test(Err(super::FlavorProbeError::new(
         "no exact return adapter",
     )));
-    let error = super::Session::diagnostic()
+    let error = super::Session::diagnostic(&super::Scope::System)
         .err()
         .expect("undeterminable flavor must refuse setup");
     let message = format!("{error:#}");
@@ -506,7 +506,7 @@ fn session_flavor_feeds_grouping_and_evidence() {
         let evidence = pin_body(
             source,
             "pub(crate) fn object_capture_evidence(",
-            "pub(crate) fn scope_filter(",
+            "/// What keeps programs out",
         )?;
         if !evidence.contains("self.setup.flavor().stubbed") {
             return Err("output evidence must read the session's flavor".to_string());

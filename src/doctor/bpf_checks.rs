@@ -99,42 +99,38 @@ pub(super) fn journal_pair_check(preflight: crate::attach::JournalPairPreflight)
     }
 }
 
+/// A row about a capture that was set up: it names the way the hooks go.
+fn set_up(name: &str, setup: anyhow::Result<crate::attach::AttachWay>) -> Check {
+    let status = match setup {
+        Ok(way) => Status::Ok(match way.fallback() {
+            Some(reason) => format!("available ({} hooks: {reason})", way.mechanism()),
+            None => format!("available ({} hooks)", way.mechanism()),
+        }),
+        Err(error) => Status::Fail(format_preflight_error(error.as_ref())),
+    };
+    Check {
+        name: name.into(),
+        status,
+    }
+}
+
 /// Load-and-release preflight of the embedded Inventory object:
-/// `inventory --system` needs it, and doctor once reported OK on kernels
+/// `inventory` needs it, and doctor once reported OK on kernels
 /// where it failed to load. The prepared object drops before return, so
 /// no program, link, or map survives the probe.
-pub(super) fn inventory_preflight_check() -> Check {
-    let name = INVENTORY_PREFLIGHT_ROW.to_string();
-    let budget = match crate::capacity::inventory_endpoint_budget(None) {
-        Ok(budget) => budget,
-        Err(reason) => {
-            return Check {
-                name,
-                status: Status::Fail(reason),
-            };
-        }
+pub(super) fn inventory_preflight_check(scope: &crate::attach::Scope) -> Check {
+    let prepare = || {
+        let budget =
+            crate::capacity::inventory_endpoint_budget(None).map_err(anyhow::Error::msg)?;
+        let (_, way) = crate::attach::AttachWay::choose_to_diagnose(scope)?.start(|way| {
+            // The default inventory: no `--provider-info`, so the opt-in INFO
+            // programs are not part of what this row certifies.
+            let backend = way.backend();
+            crate::attach::PreparedInventory::prepare(scope.clone(), budget, backend, false)
+        })?;
+        Ok(way)
     };
-    // The preflight proves the default inventory path: no
-    // `--provider-info`, so the opt-in INFO programs are not part
-    // of what this row certifies.
-    match crate::attach::PreparedInventory::prepare(
-        crate::attach::Scope::Pid(std::process::id()),
-        budget,
-        crate::attach::AttachBackend::Singles,
-        false,
-    ) {
-        Ok(prepared) => {
-            drop(prepared);
-            Check {
-                name,
-                status: Status::Ok("available".into()),
-            }
-        }
-        Err(error) => Check {
-            name,
-            status: Status::Fail(format_preflight_error(error.as_ref())),
-        },
-    }
+    set_up(INVENTORY_PREFLIGHT_ROW, prepare())
 }
 
 pub(super) fn attach_preflight_checks(
@@ -142,20 +138,9 @@ pub(super) fn attach_preflight_checks(
     cgroup: Option<&Path>,
     progress: DoctorProgress,
 ) -> Vec<Check> {
-    let self_pid = std::process::id();
-    let host = crate::attach::Session::preflight(&crate::attach::Scope::Pid(self_pid));
+    use crate::attach::{Scope, Session};
+    let host = Session::preflight(&Scope::System);
     let lifecycle = host.as_ref().is_ok_and(|fact| fact.lifecycle);
-    let host_scope = host.as_ref().is_ok_and(|fact| fact.scope);
-    let host_check = match host {
-        Ok(_) => Check {
-            name: "host program preflight".into(),
-            status: Status::Ok("available".into()),
-        },
-        Err(error) => Check {
-            name: "host program preflight".into(),
-            status: Status::Fail(format_preflight_error(error.as_ref())),
-        },
-    };
     let status = |available| {
         if available {
             Status::Ok("available".into())
@@ -163,32 +148,37 @@ pub(super) fn attach_preflight_checks(
             Status::Warn("unavailable".into())
         }
     };
-    let scope = match (pid, cgroup) {
-        (None, None) => not_applicable("scope preflight", "no requested scope"),
-        (pid, cgroup) => {
-            let pid_scope = pid.is_none_or(|pid| {
-                if pid == self_pid {
-                    host_scope
-                } else {
-                    crate::attach::Session::preflight(&crate::attach::Scope::Pid(pid))
-                        .is_ok_and(|fact| fact.scope)
-                }
-            });
-            let cgroup_scope = cgroup.is_none_or(|path| {
-                crate::scope::capture_cgroup(path)
-                    .and_then(|scope| crate::attach::Session::preflight(&scope))
-                    .is_ok_and(|fact| fact.scope)
-            });
-            Check {
-                name: "scope preflight".into(),
-                status: status(pid_scope && cgroup_scope),
-            }
+    let cgroup = cgroup.map(crate::scope::capture_cgroup);
+    // What the options ask for, set up as the capture with them is.
+    let is_requested = pid.is_some() || cgroup.is_some();
+    let mut requested: Vec<Scope> = pid.map(Scope::Pid).into_iter().collect();
+    let mut is_available = true;
+    match cgroup {
+        Some(Ok(cgroup)) => requested.push(cgroup),
+        Some(Err(_)) => is_available = false,
+        None => {}
+    }
+    let mut ways = Vec::new();
+    for scope in &requested {
+        match Session::preflight(scope) {
+            Ok(fact) if fact.scope => ways.push(fact.way.mechanism()),
+            _ => is_available = false,
         }
+    }
+    let scope = match (is_requested, is_available) {
+        (false, _) => not_applicable("scope preflight", "no requested scope"),
+        (true, is_available) => Check {
+            name: "scope preflight".into(),
+            status: match is_available {
+                true => Status::Ok(format!("available ({} hooks)", ways.join(", "))),
+                false => status(false),
+            },
+        },
     };
     progress.announce(DoctorPhase::InventoryPreflight);
     vec![
-        host_check,
-        inventory_preflight_check(),
+        set_up("host program preflight", host.map(|fact| fact.way)),
+        inventory_preflight_check(requested.last().unwrap_or(&Scope::System)),
         journal_pair_check(crate::attach::journal_pair_preflight()),
         Check {
             name: "lifecycle preflight".into(),
@@ -199,13 +189,14 @@ pub(super) fn attach_preflight_checks(
 }
 
 /// Uses capture's complete preparation and mandatory lifecycle ownership. The
-/// diagnostic link shares Session teardown ordering.
+/// diagnostic link shares Session teardown ordering. It names p11scope itself
+/// and does not measure whom it fires for, so it needs no proof of a pid filter.
 pub(super) fn bpf_checks(
     host: crate::attach::MultiHostVerdict,
     progress: DoctorProgress,
 ) -> Vec<Check> {
     bpf_checks_with_seccomp(
-        crate::attach::Session::diagnostic(),
+        crate::attach::Session::diagnostic(&crate::attach::Scope::System),
         attach_self_probe,
         || {
             progress.announce(DoctorPhase::UretprobeConfinement);

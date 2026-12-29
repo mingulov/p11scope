@@ -194,7 +194,7 @@ fn counter_bank_multi_storage_remains_paid_after_clean_rollback() {
 
 #[test]
 fn counter_bank_explicit_backend_is_fixed_before_loading() {
-    use super::super::{AttachBackend, BackendSelection, RegisteredLink};
+    use super::super::{AttachBackend, RegisteredLink};
     // API pins: a requested backend creates a NEW Session; no existing
     // Session or setter participates. The old constructor remains Singles.
     let _: fn(&Scope, &[u8], BankReservation, &SemanticResourceReserver) -> Result<Session> =
@@ -210,40 +210,6 @@ fn counter_bank_explicit_backend_is_fixed_before_loading() {
         |preparation: &CounterPreparation<'_>, ebpf: &mut Ebpf, backend: AttachBackend| {
             preparation.validate_and_load(ebpf, backend)
         };
-    let singles = super::super::select_session_backend(
-        BackendSelection::Singles,
-        true,
-        || panic!("Singles must not probe Multi"),
-        || panic!("Singles must not probe the Multi PID filter"),
-    )
-    .unwrap();
-    assert_eq!(singles.backend, AttachBackend::Singles);
-    let refused = super::super::select_session_backend(
-        BackendSelection::Multi,
-        true,
-        || panic!("PID scope uses its PID gate"),
-        || Err("actual PID-filter gate refused".into()),
-    );
-    assert!(
-        refused.is_err(),
-        "forced Multi cannot silently select Singles"
-    );
-    let activated = std::cell::Cell::new(false);
-    let refusal_before_activation =
-        super::super::activate_after_preparation_with(refused.map(|_| ()), || {
-            activated.set(true);
-            Ok(())
-        });
-    assert!(refusal_before_activation.is_err() && !activated.get());
-    let selected = super::super::select_session_backend(
-        BackendSelection::Multi,
-        true,
-        || panic!("PID scope uses its PID gate"),
-        || Ok(()),
-    )
-    .unwrap();
-    assert_eq!(selected.backend, AttachBackend::Multi);
-    assert!(selected.fallback.is_none());
     for backend in [AttachBackend::Singles, AttachBackend::Multi] {
         let pool = SemanticResourcePool::reference_limit(64 * 1024 * 1024);
         let geometry = BankGeometry::checked(CounterMode::Counts, 16, 512).unwrap();

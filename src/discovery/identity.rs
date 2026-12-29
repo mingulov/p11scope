@@ -61,6 +61,7 @@ pub(crate) use file_proof::{LAST_READING_TIME, SOON, answers_by, answers_unless}
 use kernel_key::{FileId, KernelFile, KernelKey, are_apart, ask};
 pub(crate) use p11scope_providers::FileAnswer;
 
+mod below_overlay;
 mod file_proof;
 mod file_proofs_identity;
 mod file_proofs_keys;
@@ -90,6 +91,8 @@ mod scanned_bind;
 mod scanned_bind_modules;
 mod seen_file;
 
+use self::below_overlay::OVERLAY_OUT_OF_REACH;
+pub(crate) use self::below_overlay::{hold_root_without_mounts, overlays_are_within_reach};
 pub(crate) use self::file_proofs_identity::*;
 pub(crate) use self::file_proofs_keys::*;
 use self::file_proofs_mounts::*;

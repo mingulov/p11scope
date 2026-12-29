@@ -39,6 +39,7 @@ impl CaptureScope {
         Ok(Self::Cgroup(CgroupCaptureScope { scope }))
     }
 
+    #[cfg(test)]
     pub(crate) fn scope_coverage(&self) -> CaptureScopeCoverage {
         match self {
             Self::System => CaptureScopeCoverage::System,
@@ -47,6 +48,15 @@ impl CaptureScope {
                 start_time: pin.start_time(),
             }),
             Self::Cgroup(_) => CaptureScopeCoverage::Cgroup,
+        }
+    }
+
+    /// The scope that the hooks are for.
+    pub(crate) fn hook_scope(&self) -> Scope {
+        match self {
+            Self::System => Scope::System,
+            Self::Pid(pin) => Scope::Pid(pin.pid()),
+            Self::Cgroup(cgroup) => cgroup.scope.clone(),
         }
     }
 

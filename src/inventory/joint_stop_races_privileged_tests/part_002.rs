@@ -763,7 +763,7 @@ impl<L: CaptureLane<PidPin>> CaptureLane<PidPin> for Probe<L> {
         self.inner.domain()
     }
 
-    fn backend(&self) -> crate::inventory_capture::LaneBackend {
+    fn backend(&self) -> crate::attach::AttachWay {
         self.inner.backend()
     }
 

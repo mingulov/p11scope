@@ -259,7 +259,7 @@ impl<L: CaptureLane<PidPin>> CaptureLane<PidPin> for Probe<L> {
         self.inner.domain()
     }
 
-    fn backend(&self) -> crate::inventory_capture::LaneBackend {
+    fn backend(&self) -> crate::attach::AttachWay {
         self.inner.backend()
     }
 
@@ -663,26 +663,19 @@ fn privileged_native_lane_pid_lp64() -> Result<()> {
     // C5.11: `auto` takes uprobe-multi under PID scope exactly where the
     // pid-filter probe proves the kernel filter, and discloses the filter.
     let backend = &stopped.summary.backend;
-    let expected = if crate::attach::kernel_multi_pid_filter().is_ok() {
-        (
-            crate::attach::AttachBackend::Multi,
-            crate::inventory_capture::ScopeFilter::KernelPidAndBpf,
-        )
-    } else {
-        (
-            crate::attach::AttachBackend::Singles,
-            crate::inventory_capture::ScopeFilter::PerfTaskAndBpf,
-        )
+    let expected = match crate::attach::kernel_multi_pid_filter() {
+        Ok(()) => ("uprobe-multi", Some("kernel-pid+bpf")),
+        Err(_) => ("per-offset", Some("perf-task+bpf")),
     };
     ensure!(
-        (backend.backend, backend.scope_filter) == expected,
+        (backend.mechanism(), backend.scope_filter()) == expected,
         "{backend:?}"
     );
     eprintln!(
         "C51_PID mechanism={} scope_filter={:?} fallback={:?}",
         backend.mechanism(),
-        backend.scope_filter.label(),
-        backend.fallback
+        backend.scope_filter(),
+        backend.fallback()
     );
     eprintln!(
         "C51_PID target={} foreign={} passes={} reads={} rows={} bound={} unbound={} \

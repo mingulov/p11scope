@@ -18,7 +18,7 @@ impl CaptureLane<Pin> for ScriptedLane {
         self.scope_coverage
     }
 
-    fn backend(&self) -> LaneBackend {
+    fn backend(&self) -> AttachWay {
         self.backend.clone()
     }
 

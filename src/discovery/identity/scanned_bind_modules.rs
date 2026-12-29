@@ -828,6 +828,7 @@ pub(super) fn pin_scanned_object_inner(
                 mapped,
                 verified_ns,
             )
+            .map(|proved| proved.with_mounts(Some(mounts.text())))
             .map_err(PinOutcome::for_prove_error);
         }
     }
@@ -890,5 +891,6 @@ pub(super) fn pin_scanned_object_inner(
         mapped,
         verified_ns,
     )
+    .map(|proved| proved.with_mounts(Some(mounts.text())))
     .map_err(PinOutcome::for_prove_error)
 }

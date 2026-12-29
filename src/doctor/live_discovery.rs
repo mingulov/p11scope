@@ -175,7 +175,17 @@ pub(super) fn libc_path_in_maps(bytes: &[u8]) -> Option<PathBuf> {
 /// at `getpid`, else an offset in its own text through the self-exe link
 /// (static builds, which map no libc). Either site only proves attach
 /// works — the probe is dropped immediately without ever firing.
+/// Where p11scope runs in a container, that file may be one that this kernel
+/// cannot take a hook off safely; then it is a function in memory.
 pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
+    crate::attach::host_btf::tell_whether_links_keep_their_file();
+    let (path, offset) = own_file_anchor()?;
+    let own_code = scopekit_uprobe_multi::OwnCode::instead_of(&path)
+        .with_context(|| format!("looking at {}", path.display()))?;
+    Ok(own_code.map_or((path, offset), |code| (code.path(), 0)))
+}
+
+fn own_file_anchor() -> Result<(PathBuf, u64)> {
     if let Ok(libc) = own_libc_path() {
         let file =
             std::fs::File::open(&libc).with_context(|| format!("open {}", libc.display()))?;

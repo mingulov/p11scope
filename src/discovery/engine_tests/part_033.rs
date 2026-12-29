@@ -620,7 +620,7 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
 }
 
 /// Outside `--pid` a learned-entry misfire is host-wide: only
-/// `--pid` links name the target pid (`select_session_backend`;
+/// `--pid` links name the target pid (`AttachWay`;
 /// cgroup and system links name pid 0). This pins the last gate
 /// before those links: an unproven learned entry is refused at the
 /// live bind — under the owned-run cgroup flow that harvests it

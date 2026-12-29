@@ -370,16 +370,18 @@ pub(super) fn pin_manifest_objects_with_read_policy(
             held,
             verified_ns,
         ) {
-            Ok(proved) => match file_proved_pin(proved, &mut filing) {
-                Ok(entry) => entry,
-                Err(reason) => {
-                    skipped.push(Skipped {
-                        subject: object.path.clone(),
-                        reason: trusted_refusal_gap(reason).into(),
-                    });
-                    continue;
+            Ok(proved) => {
+                match file_proved_pin(proved.with_mounts(mountinfo.as_deref()), &mut filing) {
+                    Ok(entry) => entry,
+                    Err(reason) => {
+                        skipped.push(Skipped {
+                            subject: object.path.clone(),
+                            reason: trusted_refusal_gap(reason).into(),
+                        });
+                        continue;
+                    }
                 }
-            },
+            }
             Err(error) => {
                 skipped.push(Skipped {
                     subject: object.path.clone(),

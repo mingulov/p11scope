@@ -291,7 +291,11 @@ ATTACH_BACKEND_KEYS = {"selection", "fallback", "scope_filter"}
 OBJECT_CAPTURE_KEYS = {"available", "reason"}
 OBJECT_CAPTURE_REASONS = {None, "not_enabled"}
 ATTACH_SELECTIONS = {"auto", "multi", "singles"}
-SCOPE_FILTERS = {None, "kernel-pid+bpf", "perf-task+bpf"}
+SCOPE_FILTERS = {
+    "pid": {"kernel-pid+bpf", "perf-task+bpf"},
+    "cgroup": {"bpf-cgroup"},
+    "system": {None},
+}
 RESIDUAL_EVIDENCE_KEYS = {
     # F-02: settlement latch + terminal verdict detail.
     "drain_proven", "verdict_detail",
@@ -3329,12 +3333,12 @@ def exact_attach_backend(backend, mechanisms, document, *, terminal=False):
     require(fallback is None or mechanisms is None or "uprobe-multi" not in mechanisms,
             f"a fallback session attached uprobe-multi: {backend!r} {mechanisms!r}")
     scope_filter = backend["scope_filter"]
-    require(scope_filter in SCOPE_FILTERS, f"invalid scope filter: {backend!r}")
+    require(any(scope_filter in filters for filters in SCOPE_FILTERS.values()),
+            f"invalid scope filter: {backend!r}")
     require(scope_filter != "kernel-pid+bpf" or fallback is None,
             f"a kernel pid filter with a fallback: {backend!r}")
     if not terminal:
-        pid_scope = document["capture"]["scope"] == "pid"
-        require(exact_equal(scope_filter is not None, pid_scope),
+        require(scope_filter in SCOPE_FILTERS.get(document["capture"]["scope"], ()),
                 f"scope filter disagrees with the capture scope: {backend!r}")
 
 

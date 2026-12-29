@@ -116,7 +116,7 @@ pub(crate) const SETTLEMENT: &str = "unsettled";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LaneSummary {
     pub retirement: Retirement,
-    pub backend: LaneBackend,
+    pub backend: AttachWay,
     pub passes: u64,
     pub attached: usize,
     pub failed: usize,

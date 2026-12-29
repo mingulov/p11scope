@@ -13,13 +13,9 @@ owned_state! {
         /// gate before anything loaded. Grouping and output evidence read
         /// this, never a re-read of the global cache.
         embedded_flavor: EmbeddedFlavor,
-        /// Load-time backend: static endpoint twins load with attach type 48
+        /// How this session hooks. Static endpoint twins load with attach type 48
         /// under multi, so the attach path must match the load decision.
-        backend: AttachBackend,
-        /// The operator's `--attach-backend`.
-        selection: BackendSelection,
-        /// Why an `auto` session runs per-offset links (DR-CLASSIC-PID0).
-        backend_fallback: Option<String>,
+        way: AttachWay,
         /// Dynamic (loader/export) probes attach through uprobe-multi links.
         /// Set at preparation from [`dynamic_multi_links`]: multi backend plus
         /// a proven kernel pid filter. The load flags and every dynamic attach
@@ -48,7 +44,7 @@ impl SetupFacts {
     pub(super) fn new(
         policy: CapturePolicy,
         embedded_flavor: EmbeddedFlavor,
-        backend: AttachBackend,
+        way: AttachWay,
         dynamic_multi: bool,
         uprobe_scope: UProbeScope,
         journal: bool,
@@ -59,9 +55,7 @@ impl SetupFacts {
         Self {
             policy,
             embedded_flavor,
-            backend,
-            selection: BackendSelection::Auto,
-            backend_fallback: None,
+            way,
             dynamic_multi,
             uprobe_scope,
             journal,
@@ -69,13 +63,6 @@ impl SetupFacts {
             counter_collection_generation,
             unpublished_mechanisms,
         }
-    }
-
-    /// The last step of a start: what the operator asked for, and why the
-    /// session that came up runs something else.
-    pub(super) fn chosen(&mut self, selection: BackendSelection, fallback: Option<String>) {
-        self.selection = selection;
-        self.backend_fallback = fallback;
     }
 
     pub(super) const fn policy(&self) -> CapturePolicy {
@@ -86,16 +73,12 @@ impl SetupFacts {
         self.embedded_flavor
     }
 
-    pub(super) const fn backend(&self) -> AttachBackend {
-        self.backend
+    pub(super) fn way(&self) -> &AttachWay {
+        &self.way
     }
 
-    pub(super) const fn selection(&self) -> BackendSelection {
-        self.selection
-    }
-
-    pub(super) fn backend_fallback(&self) -> Option<&str> {
-        self.backend_fallback.as_deref()
+    pub(super) fn backend(&self) -> AttachBackend {
+        self.way.backend()
     }
 
     pub(super) const fn dynamic_multi(&self) -> bool {

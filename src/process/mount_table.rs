@@ -259,7 +259,7 @@ impl MountTableCache {
         Ok(())
     }
 
-    pub(super) fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         self.table.as_ref().map_or("", |table| table.text.as_str())
     }
 }

@@ -927,16 +927,18 @@ functional probes, never by the kernel version:
   `singles`).
 - `fallback`: why `auto` runs per-offset links instead of uprobe-multi, else
   `null`. The reason is built from fixed text and the kernel's error. It
-  never names a provider path or a process. Three cases produce one: the
-  uprobe-multi functional probe failed; under `--pid`, the kernel pid filter
-  was not proven; or the kernel refused the uprobe-multi attach.
-- `scope_filter`: under `--pid`, what keeps other processes out of the static
-  probes besides the in-BPF PID guard. It is `kernel-pid+bpf` when the
+  never names a provider path or a process. Under `--pid`, the kernel pid filter was not
+  proven; or the kernel refused the uprobe-multi attach; or a file on an overlay
+  could not be hooked with uprobe-multi safely on this kernel (KI-67 in the known
+  limitations).
+- `scope_filter`: what keeps programs out that are not to be watched. Under
+  `--pid` it is `kernel-pid+bpf` when the
   uprobe-multi links name the target, which the probe allows only after it
   proves that the kernel pid filter covers every thread of the named process
   and no other process. It is `perf-task+bpf` when each per-offset link is
-  bound to the target's task. It is `null` under `--cgroup` and `--system`,
-  where links are process-wide and the in-BPF scope gate decides.
+  bound to the target's task. Under `--cgroup` and for `run` it is `bpf-cgroup`:
+  the hooks are for all processes, and the program in the kernel checks the
+  cgroup. It is `null` under `--system`, where nobody is kept out.
 
 A PID-scoped uprobe-multi link never names pid 0.
 

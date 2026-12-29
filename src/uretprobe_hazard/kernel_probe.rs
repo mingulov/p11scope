@@ -134,14 +134,22 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
             .with_context(|| format!("loading {SELF_PROBE_PROGRAM} for multi attach"))?;
     }
     let ebpf = &mut ebpf;
-    let offset = own_text_file_offset(probe_point as *const () as usize as u64)
+    crate::attach::host_btf::tell_whether_links_keep_their_file();
+    let mut point = probe_point as extern "C" fn(u64) -> u64;
+    let mut path = std::path::PathBuf::from("/proc/self/exe");
+    let mut offset = own_text_file_offset(point as usize as u64)
         .context("locating the self-probe attach point in this executable")?;
+    if let Some(code) = scopekit_uprobe_multi::OwnCode::instead_of(&path)
+        .context("looking for a self-probe attach point")?
+    {
+        (point, path, offset) = (code.function(), code.path(), 0);
+    }
     let (ready_read, ready_write) = pipe_pair().context("self-probe readiness pipe")?;
     let (release_read, release_write) = pipe_pair().context("self-probe release pipe")?;
 
     // SAFETY: nothing below the fork allocates, locks, or touches libc state
     // that a forked child may not: prctl, seccomp, read, write and `_exit` are
-    // async-signal-safe, and `probe_point` is arithmetic.
+    // async-signal-safe, and `point` is arithmetic.
     let child = unsafe { crate::process::child::fork_helper() };
     if child < 0 {
         return Err(anyhow!(
@@ -175,7 +183,7 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
             // The measured moment: this call returns, the kernel runs the
             // trampoline, and the child's own filter sees a syscall it never
             // made. On an affected kernel the process dies here.
-            std::hint::black_box(probe_point(1));
+            std::hint::black_box(std::hint::black_box(point)(1));
             crate::process::child::exit_child(0);
         }
     }
@@ -183,7 +191,7 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
     drop(ready_write);
     drop(release_read);
     let child = child as u32;
-    let verdict = probe_parent(ebpf, child, offset, &ready_read, release_write);
+    let verdict = probe_parent(ebpf, child, (&path, offset), &ready_read, release_write);
     // The child is unreaped and its pid cannot have been reused, so this is a
     // safe cleanup rather than a general signal fallback.
     if verdict.is_err() {
@@ -197,7 +205,7 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
 pub(super) fn probe_parent(
     ebpf: &mut Ebpf,
     child: u32,
-    offset: u64,
+    (path, offset): (&std::path::Path, u64),
     ready_read: &OwnedFd,
     release_write: OwnedFd,
 ) -> Result<KernelVerdict> {
@@ -229,7 +237,7 @@ pub(super) fn probe_parent(
     let link = scopekit_uprobe_multi::attach_group(
         prog_fd,
         child,
-        std::path::Path::new("/proc/self/exe"),
+        path,
         std::slice::from_ref(&offset),
         &[0],
         is_return,

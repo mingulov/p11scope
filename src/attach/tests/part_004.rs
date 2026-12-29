@@ -124,7 +124,7 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
         None,
         None,
         None,
-        super::AttachBackend::Singles,
+        &super::AttachWay::for_test(super::AttachBackend::Singles, &super::Scope::Pid(std::process::id())),
         None,
         None,
         None,

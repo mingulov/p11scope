@@ -8,7 +8,7 @@ use super::*;
 pub(crate) struct FacadeLane {
     pub(super) domain: NativeDomainId,
     pub(super) scope_coverage: CaptureScopeCoverage,
-    pub(super) backend: LaneBackend,
+    pub(super) backend: AttachWay,
     pub(super) state: FacadeState,
 }
 
@@ -22,8 +22,8 @@ pub(super) enum FacadeState {
 
 impl FacadeLane {
     /// Loads and prepares the Inventory object for `scope` with the attach
-    /// set's endpoint budget and the default caller-pair limit, on the
-    /// backend `selection` resolves to ([`prepare_on_backend`]).
+    /// set's endpoint budget and the default caller-pair limit, the way that
+    /// `selection` leads to ([`AttachWay`]). A second try keeps the scope.
     pub(crate) fn prepare(
         scope: CaptureScope,
         endpoints: crate::capacity::InventoryBudget,
@@ -31,22 +31,19 @@ impl FacadeLane {
         provider_info: bool,
     ) -> Result<Self> {
         let callers = default_caller_budget(endpoints)?;
-        let (capture, backend) = prepare_scoped_on_backend(
-            crate::attach::require_multi_capable_host(),
-            selection,
-            &scope,
-            |probe| match probe {
-                MultiScopeProbe::General => multi_functional_probe(),
-                MultiScopeProbe::PidFilter => crate::attach::kernel_multi_pid_filter(),
-            },
-            |attempt, backend| {
-                InventoryCapture::prepare(attempt, endpoints, callers, backend, provider_info)
-            },
-        )?;
+        let host = crate::attach::require_multi_capable_host();
+        let hooked = scope.hook_scope();
+        let way = AttachWay::choose(host, selection, HookScope::of(&hooked), || {
+            files_can_be_linked(&hooked)
+        })?;
+        let (capture, way) = way.start(|way| {
+            let scope = scope.clone_for_prepare()?;
+            InventoryCapture::prepare(scope, endpoints, callers, way.backend(), provider_info)
+        })?;
         Ok(Self {
             domain: capture.domain(),
             scope_coverage: capture.scope_coverage(),
-            backend,
+            backend: way,
             state: FacadeState::Active(Box::new(capture)),
         })
     }
@@ -151,7 +148,7 @@ impl CaptureLane<PidPin> for FacadeLane {
         }
     }
 
-    fn backend(&self) -> LaneBackend {
+    fn backend(&self) -> AttachWay {
         self.backend.clone()
     }
 
@@ -345,7 +342,7 @@ pub(crate) fn finish_native<L, T>(
         // counted, and the kernel still releases the remaining probes
         // on process exit.
         let presses = if stop_seen { "again" } else { "twice" };
-        let (estimate, hint) = match stopped.summary.backend.backend {
+        let (estimate, hint) = match stopped.summary.backend.backend() {
             AttachBackend::Singles => {
                 let ms = (stopped.summary.attached as u64)
                     .saturating_mul(crate::attach::SINGLE_LINK_CLOSE_MS);

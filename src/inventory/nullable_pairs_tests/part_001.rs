@@ -4,7 +4,7 @@ use crate::discovery::caller_registry::{
 };
 use crate::discovery::inventory_workload::{Harness, ScaleSpec};
 use crate::inspect_system::{IdentityBackend, IdentitySummary};
-use crate::inventory_capture::{LaneBackend, LaneSummary, LifecycleTally};
+use crate::inventory_capture::{LaneSummary, LifecycleTally};
 use crate::inventory_present::{
     EdgeSemanticsView, GapView, InstanceSemanticView, InstanceView, MechanismView, NoteView,
     OperationsView, Presentation,
@@ -49,12 +49,7 @@ fn lane_none() -> LaneSummary {
         retirement: crate::inventory_capture::Retirement::Unsettled(
             "fixture: stop budget passed".to_string(),
         ),
-        backend: LaneBackend {
-            selection: BackendSelection::Auto,
-            backend: crate::attach::AttachBackend::Multi,
-            fallback: None,
-            scope_filter: crate::inventory_capture::ScopeFilter::None,
-        },
+        backend: crate::attach::AttachWay::given(BackendSelection::Auto, crate::attach::HookScope::System, crate::attach::AttachBackend::Multi, None),
         passes: 3,
         attached: 4,
         failed: 0,
@@ -69,12 +64,7 @@ fn lane_some() -> LaneSummary {
         retirement: crate::inventory_capture::Retirement::Unsettled(
             "fixture: stop budget passed".to_string(),
         ),
-        backend: LaneBackend {
-            selection: BackendSelection::Auto,
-            backend: crate::attach::AttachBackend::Singles,
-            fallback: Some("fixture: functional probe refused multi".to_string()),
-            scope_filter: crate::inventory_capture::ScopeFilter::PerfTaskAndBpf,
-        },
+        backend: crate::attach::AttachWay::given(BackendSelection::Auto, crate::attach::HookScope::Process, crate::attach::AttachBackend::Singles, Some("fixture: functional probe refused multi")),
         passes: 3,
         attached: 4,
         failed: 0,

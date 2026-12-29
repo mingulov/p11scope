@@ -467,7 +467,7 @@ fn a_start_refuses_a_rewritten_provider_and_takes_a_deleted_one() {
             None,
             None,
             None,
-            super::AttachBackend::Singles,
+            &super::AttachWay::for_test(super::AttachBackend::Singles, &super::Scope::Pid(std::process::id())),
             None,
             None,
             None,

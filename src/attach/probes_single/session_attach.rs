@@ -298,7 +298,7 @@ impl Session {
                             });
                     let attempt = pid_continuity::NativeAttempt::run(
                         pid_continuity::comparable_monotonic_ns,
-                        || hook_files.hook(path, || attach_single(prog, point, path, scope)),
+                        || hook_files.hook(path, |path| attach_single(prog, point, path, scope)),
                     );
                     #[cfg(feature = "h6-reexec-diagnostic")]
                     if let Some(span) = diagnostic_span {

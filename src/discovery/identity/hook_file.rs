@@ -3,6 +3,7 @@
 //! The opened file that a hook is set through.
 
 use super::file_proof::FileProof;
+use super::kernel_key::KernelKey;
 use super::one_kernel_file::Names;
 use super::retained::Entry;
 use crate::discovery::handle_table::TableHandle;
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Debug, Clone)]
 pub(crate) struct HookFile {
     file: TableHandle,
+    kernel: KernelKey,
     proof: FileProof,
     digest: String,
     readable_again: bool,
@@ -33,6 +35,7 @@ impl HookFile {
         Self {
             readable_again: name.readable_again(),
             file: name.file,
+            kernel: name.kernel,
             proof: name.proof,
             digest: entry.sha256.clone(),
             names: entry.names.clone(),
@@ -41,6 +44,13 @@ impl HookFile {
 
     pub(crate) fn path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
+    }
+
+    /// The path for a uprobe-multi link: the same one, but that of the file in its
+    /// layer when the kernel could not remove a hook on the overlay safely. The
+    /// kernel has the same hook either way. Single hooks do not need it.
+    pub(crate) fn path_for_link(&self) -> PathBuf {
+        self.kernel.below().path_for_link(&self.file, self.path())
     }
 
     pub(crate) fn file(&self) -> &Arc<std::fs::File> {
@@ -55,6 +65,21 @@ impl HookFile {
         &self,
         attach: impl FnOnce(&Path) -> Result<L, E>,
     ) -> Result<Hook, E> {
+        self.set(|| attach(&self.path()))
+    }
+
+    /// The same for a uprobe-multi link, which gets [`Self::path_for_link`].
+    pub(crate) fn hook_by_link<L: Send + 'static, E: From<std::io::Error>>(
+        &self,
+        attach: impl FnOnce(&Path) -> Result<L, E>,
+    ) -> Result<Hook, E> {
+        self.set(|| attach(&self.path_for_link()))
+    }
+
+    fn set<L: Send + 'static, E: From<std::io::Error>>(
+        &self,
+        attach: impl FnOnce() -> Result<L, E>,
+    ) -> Result<Hook, E> {
         self.check()?;
         let (names, proof, held) = (self.names.clone(), self.proof.clone(), self.file().clone());
         let digest = self.digest.clone();
@@ -68,7 +93,7 @@ impl HookFile {
             }),
         };
         let file = hooked_file(self.file(), asks);
-        let hook = file.hook(|| attach(&self.path()))?;
+        let hook = file.hook(attach)?;
         self.check()?;
         Ok(hook)
     }

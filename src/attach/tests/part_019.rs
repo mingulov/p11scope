@@ -456,7 +456,7 @@ fn start_own_session(
         None,
         None,
         None,
-        super::AttachBackend::Singles,
+        &super::AttachWay::for_test(super::AttachBackend::Singles, &super::Scope::Pid(std::process::id())),
         None,
         None,
         None,

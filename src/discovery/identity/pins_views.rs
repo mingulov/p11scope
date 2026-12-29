@@ -53,6 +53,25 @@ impl PinnedObjects {
             .ok_or_else(|| format!("object {id:?} was not pinned"))
     }
 
+    /// Why a uprobe-multi link cannot be set on one of the `hooked` objects. The
+    /// text goes into the report, which names no file there.
+    pub(crate) fn can_be_linked(
+        &self,
+        hooked: impl IntoIterator<Item = PinnedObjectId>,
+    ) -> Result<(), String> {
+        let hooked: BTreeSet<_> = hooked.into_iter().collect();
+        let is_unsafe = |entry| {
+            let path = HookFile::of(entry).path_for_link();
+            // What cannot be looked at is for the attach to report.
+            scopekit_uprobe_multi::is_unsafe_to_link(&path).unwrap_or(false)
+        };
+        let mut entries = hooked.iter().filter_map(|id| self.by_id.get(id));
+        match entries.any(is_unsafe) {
+            true => Err(OVERLAY_OUT_OF_REACH.into()),
+            false => Ok(()),
+        }
+    }
+
     /// The file to set a hook on this object through, and to check afterwards.
     pub(crate) fn hook_file(&self, id: PinnedObjectId) -> Result<HookFile, String> {
         let entry = self.by_id.get(&id);

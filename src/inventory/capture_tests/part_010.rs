@@ -637,13 +637,15 @@ fn the_collection_worker_hands_back_its_value_or_its_panic() {
 
 // ---- C5.11: backend selection and disclosure --------------------------------
 
-mod cgroup_backend_selection {
+mod backend_selection {
     use super::*;
-    use crate::inventory_capture::{MultiScopeProbe, prepare_scoped_on_backend};
+    use crate::attach::{AttachWay, LoadingForMulti};
     use std::sync::Arc;
 
+    /// A second try watches the cgroup of the first, also when another one has its
+    /// name by then.
     #[test]
-    fn cgroup_multi_retry_uses_general_probe_and_the_same_retained_root() {
+    fn a_second_try_keeps_the_cgroup_that_was_opened() {
         let tree = tempfile::tempdir().unwrap();
         let selected = tree.path().join("selected");
         std::fs::create_dir(&selected).unwrap();
@@ -653,207 +655,23 @@ mod cgroup_backend_selection {
         };
         let original = Arc::clone(original);
         let scope = CaptureScope::cgroup(saved).unwrap();
-        let tried = RefCell::new(Vec::new());
-        let probes = RefCell::new(Vec::new());
-        let (prepared, chosen) = prepare_scoped_on_backend(
-            Ok(crate::attach::MultiCapableHost::for_test()),
-            BackendSelection::Auto,
-            &scope,
-            |probe| {
-                probes.borrow_mut().push(probe);
-                assert_eq!(probe, MultiScopeProbe::General);
-                Ok(())
-            },
-            |attempt, backend| {
-                let CaptureScope::Cgroup(cgroup) = attempt else {
+        let way = AttachWay::for_test(AttachBackend::Multi, &scope.hook_scope());
+        let (prepared, way) = way
+            .start(|way| {
+                let CaptureScope::Cgroup(cgroup) = scope.clone_for_prepare()? else {
                     panic!("scope changed")
                 };
-                assert!(Arc::ptr_eq(&original, cgroup.root()));
-                tried.borrow_mut().push(backend);
-                if backend == AttachBackend::Multi {
+                if way.backend() == AttachBackend::Multi {
                     std::fs::rename(&selected, tree.path().join("held-original")).unwrap();
                     std::fs::create_dir(&selected).unwrap();
-                    return Err(anyhow!("scripted Multi refusal"));
+                    return Err(anyhow!("scripted").context(LoadingForMulti("entry".into())));
                 }
                 Ok(cgroup)
-            },
-        )
-        .unwrap();
-        assert_eq!(probes.into_inner(), [MultiScopeProbe::General]);
-        assert_eq!(
-            tried.into_inner(),
-            [AttachBackend::Multi, AttachBackend::Singles]
-        );
+            })
+            .unwrap();
         assert!(Arc::ptr_eq(&original, prepared.root()));
-        assert_eq!(chosen.scope_filter.label(), Some("bpf-cgroup"));
-        assert_eq!(chosen.backend, AttachBackend::Singles);
-    }
-
-    #[test]
-    fn cgroup_singles_does_not_probe_and_keeps_cgroup_filter() {
-        let tree = tempfile::tempdir().unwrap();
-        let scope = CaptureScope::cgroup(crate::scope::cgroup(tree.path()).unwrap()).unwrap();
-        let (_, chosen) = prepare_scoped_on_backend(
-            Ok(crate::attach::MultiCapableHost::for_test()),
-            BackendSelection::Singles,
-            &scope,
-            |_| panic!("Singles must not probe"),
-            |attempt, backend| {
-                assert_eq!(backend, AttachBackend::Singles);
-                assert_eq!(attempt.scope_coverage(), CaptureScopeCoverage::Cgroup);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(chosen.scope_filter, ScopeFilter::BpfCgroup);
-    }
-
-    #[test]
-    fn cgroup_forced_multi_never_tries_singles_after_refusal() {
-        let tree = tempfile::tempdir().unwrap();
-        let scope = CaptureScope::cgroup(crate::scope::cgroup(tree.path()).unwrap()).unwrap();
-        let tried = RefCell::new(Vec::new());
-        let outcome = prepare_scoped_on_backend(
-            Ok(crate::attach::MultiCapableHost::for_test()),
-            BackendSelection::Multi,
-            &scope,
-            |probe| {
-                assert_eq!(probe, MultiScopeProbe::General);
-                Ok(())
-            },
-            |attempt, backend| {
-                assert_eq!(attempt.scope_coverage(), CaptureScopeCoverage::Cgroup);
-                tried.borrow_mut().push(backend);
-                Err::<(), _>(anyhow!("scripted forced refusal"))
-            },
-        );
-        assert!(outcome.is_err());
-        assert_eq!(tried.into_inner(), [AttachBackend::Multi]);
-    }
-}
-
-mod backend_selection {
-    use crate::attach::{AttachBackend, BackendSelection};
-    use crate::inventory_capture::{LaneBackend, prepare_on_backend};
-    use anyhow::anyhow;
-    use std::cell::RefCell;
-
-    /// Runs the resolution with a scripted probe and preparation, and
-    /// returns the outcome plus every backend a preparation was tried on.
-    fn resolve(
-        selection: BackendSelection,
-        probe: Result<(), &str>,
-        multi_prepares: bool,
-    ) -> (anyhow::Result<LaneBackend>, Vec<AttachBackend>, bool) {
-        let tried = RefCell::new(Vec::new());
-        let probed = RefCell::new(false);
-        let outcome = prepare_on_backend(
-            selection,
-            || {
-                *probed.borrow_mut() = true;
-                probe.map_err(String::from)
-            },
-            |backend| {
-                tried.borrow_mut().push(backend);
-                if backend == AttachBackend::Multi && !multi_prepares {
-                    return Err(anyhow!("multi load refused"));
-                }
-                Ok(backend)
-            },
-        )
-        .map(|(prepared, chosen)| {
-            assert_eq!(
-                prepared, chosen.backend,
-                "the prepared backend is disclosed"
-            );
-            chosen
-        });
-        (outcome, tried.into_inner(), probed.into_inner())
-    }
-
-    #[test]
-    fn auto_on_a_multi_kernel_attaches_multi_after_a_linking_probe() {
-        let (chosen, tried, probed) = resolve(BackendSelection::Auto, Ok(()), true);
-        let chosen = chosen.unwrap();
-        assert_eq!(chosen.backend, AttachBackend::Multi);
-        assert_eq!(chosen.mechanism(), "uprobe-multi");
-        assert_eq!(chosen.selection_label(), "auto");
-        assert_eq!(chosen.fallback, None);
-        assert!(probed);
-        assert_eq!(
-            tried,
-            [AttachBackend::Multi],
-            "no Singles object was loaded"
-        );
-    }
-
-    #[test]
-    fn auto_falls_back_to_singles_for_the_whole_capture_when_the_probe_fails() {
-        let (chosen, tried, _) = resolve(BackendSelection::Auto, Err("EOPNOTSUPP"), true);
-        let chosen = chosen.unwrap();
-        assert_eq!(chosen.backend, AttachBackend::Singles);
-        assert_eq!(chosen.mechanism(), "per-offset");
-        assert!(
-            chosen
-                .fallback
-                .as_deref()
-                .is_some_and(|reason| reason.contains("functional probe failed: EOPNOTSUPP")),
-            "{chosen:?}"
-        );
-        assert_eq!(tried, [AttachBackend::Singles], "Multi was never loaded");
-    }
-
-    #[test]
-    fn auto_retries_a_failed_multi_preparation_once_on_singles() {
-        let (chosen, tried, _) = resolve(BackendSelection::Auto, Ok(()), false);
-        let chosen = chosen.unwrap();
-        assert_eq!(chosen.backend, AttachBackend::Singles);
-        assert!(
-            chosen
-                .fallback
-                .as_deref()
-                .is_some_and(|reason| reason.contains("multi load refused"))
-        );
-        assert_eq!(tried, [AttachBackend::Multi, AttachBackend::Singles]);
-    }
-
-    /// The owner directive: a capability probe, never the kernel version,
-    /// decides; `auto` always asks the probe.
-    #[test]
-    fn auto_always_asks_the_probe_whatever_the_kernel_version() {
-        let (_, _, probed) = resolve(BackendSelection::Auto, Ok(()), true);
-        assert!(probed);
-        let (chosen, tried, probed) = resolve(BackendSelection::Auto, Err("EINVAL"), true);
-        assert!(probed);
-        assert_eq!(chosen.unwrap().backend, AttachBackend::Singles);
-        assert_eq!(tried, [AttachBackend::Singles]);
-    }
-
-    #[test]
-    fn forced_multi_surfaces_the_refusal_and_never_falls_back() {
-        let (chosen, tried, _) = resolve(BackendSelection::Multi, Err("ENOSYS"), true);
-        let error = chosen.unwrap_err();
-        assert!(
-            format!("{error:#}").contains("--attach-backend multi") && tried.is_empty(),
-            "{error:#} {tried:?}"
-        );
-        let (chosen, tried, _) = resolve(BackendSelection::Multi, Ok(()), false);
-        assert!(chosen.is_err());
-        assert_eq!(
-            tried,
-            [AttachBackend::Multi],
-            "forced Multi never tries Singles"
-        );
-        let (chosen, _, _) = resolve(BackendSelection::Multi, Ok(()), true);
-        assert_eq!(chosen.unwrap().backend, AttachBackend::Multi);
-    }
-
-    #[test]
-    fn forced_singles_never_probes() {
-        let (chosen, tried, probed) = resolve(BackendSelection::Singles, Ok(()), true);
-        assert_eq!(chosen.unwrap().backend, AttachBackend::Singles);
-        assert!(!probed);
-        assert_eq!(tried, [AttachBackend::Singles]);
+        assert_eq!(way.scope_filter(), Some("bpf-cgroup"));
+        assert_eq!(way.backend(), AttachBackend::Singles);
     }
 
     /// The security review's rule at the facade: a PID-scoped Multi

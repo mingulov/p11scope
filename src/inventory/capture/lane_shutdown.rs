@@ -11,7 +11,7 @@ impl<L> NativeLane<L> {
         L: CaptureLane<Pin>,
     {
         RetirementLoad {
-            backend: self.capture.backend().backend,
+            backend: self.capture.backend().backend(),
             links: self.capture.live_links().unwrap_or(self.attached),
             endpoints: self.attached,
         }

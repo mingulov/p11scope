@@ -267,6 +267,9 @@ pub(super) fn requested_stop_runs_no_pass() {
         }
     }
     impl crate::inventory_capture::CaptureLane<H6Pin> for H6NoLane {
+        fn backend(&self) -> crate::attach::AttachWay {
+            crate::attach::AttachWay::singles()
+        }
         fn domain(&self) -> NativeDomainId {
             unreachable!("the wiring probe runs without a lane")
         }

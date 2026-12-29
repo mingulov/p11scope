@@ -16,7 +16,9 @@
 //! the page, while the hook is set, and the old bytes before and after, twice.
 //! Whatever else is seen is no answer.
 
-use crate::{attach_group, is_unsupported_kernel_errno, prog_load_scratch_multi};
+use crate::{
+    attach_group, is_unsafe_to_link, is_unsupported_kernel_errno, prog_load_scratch_multi,
+};
 use std::ffi::CString;
 use std::fs::File;
 use std::io;
@@ -141,14 +143,16 @@ impl Hooker {
     }
 
     fn perf() -> io::Result<Self> {
-        let number = std::fs::read_to_string("/sys/bus/event_source/devices/uprobe/type")?;
-        let number = number.trim().parse().map_err(io::Error::other)?;
-        Ok(Self::Perf(number))
+        perf_source().map(Self::Perf)
     }
 
     fn set(&mut self, file: &File) -> io::Result<OwnedFd> {
         let path = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
         if let Self::Multi(program) = self {
+            // The kernel keeps the file of a single hook, so that one is safe.
+            if is_unsafe_to_link(&path)? {
+                return perf_uprobe(perf_source()?, &path);
+            }
             let process = std::process::id();
             match attach_group(program.as_raw_fd(), process, &path, &[0], &[0], false) {
                 // Kernels without such links know the attach type or do not.
@@ -167,6 +171,12 @@ impl Hooker {
             Self::Multi(_) => unreachable!("returned above"),
         }
     }
+}
+
+/// The number of the kernel's uprobe event source.
+fn perf_source() -> io::Result<u32> {
+    let number = std::fs::read_to_string("/sys/bus/event_source/devices/uprobe/type")?;
+    number.trim().parse().map_err(io::Error::other)
 }
 
 /// `perf_event_attr` as far as a uprobe needs it (`PERF_ATTR_SIZE_VER1`).

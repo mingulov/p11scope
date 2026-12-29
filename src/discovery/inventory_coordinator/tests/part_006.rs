@@ -58,10 +58,14 @@ fn failed_endpoints_stage_a_partial_attach_gap_per_module() {
         ReceiptKind::Pass,
     );
     // A second failure for the same module: a second gap with the
-    // cumulative count.
+    // cumulative count. A cause that the user can act on is told too.
+    let unsafe_to_link = scopekit_uprobe_multi::UnsafeToClose;
     coordinator.note_extend_receipt(
         &ExtendReceipt {
-            failed: vec![failed(2)],
+            failed: vec![EndpointFailure {
+                reason: format!("attaching endpoint 2: {unsafe_to_link}"),
+                ..failed(2)
+            }],
             ..ExtendReceipt::default()
         },
         ReceiptKind::Pass,
@@ -98,7 +102,10 @@ fn failed_endpoints_stage_a_partial_attach_gap_per_module() {
     );
     assert_eq!(
         gaps[1].reason,
-        "2 of 3 endpoints failed to attach (sticky, never retried); counted uses are lower bounds"
+        format!(
+            "2 of 3 endpoints failed to attach (sticky, never retried); counted uses are lower \
+             bounds; {unsafe_to_link}"
+        )
     );
     assert!(
         gaps[0].module.is_some() && gaps[1].module.is_some(),

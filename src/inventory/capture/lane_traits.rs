@@ -50,9 +50,7 @@ pub(crate) trait CaptureLane<Pin>: NativeIdentity<Pin> {
         Err(anyhow!("promotion baselines unavailable"))
     }
     /// The attach backend and how it was chosen.
-    fn backend(&self) -> LaneBackend {
-        LaneBackend::singles()
-    }
+    fn backend(&self) -> AttachWay;
     /// The kernel links the capture holds now (roots included), when the
     /// lane can count them; else the stop budgets one per endpoint.
     fn live_links(&self) -> Option<usize> {

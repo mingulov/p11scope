@@ -284,6 +284,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let mut by_module: BTreeMap<AttachModuleKey, (usize, BTreeSet<EndpointId>)> =
             BTreeMap::new();
         let mut unclaimed = (0usize, BTreeSet::new());
+        // The one cause that the user can do something about.
+        let unsafe_to_link = scopekit_uprobe_multi::UnsafeToClose.to_string();
+        let mut out_of_reach = BTreeSet::new();
         for failed in &receipt.failed {
             let owners: Vec<AttachModuleKey> = self
                 .attach_set
@@ -294,6 +297,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 unclaimed.0 += 1;
             } else {
                 for key in owners {
+                    if failed.reason.contains(&unsafe_to_link) {
+                        out_of_reach.insert(key.clone());
+                    }
                     by_module.entry(key).or_default().0 += 1;
                 }
             }
@@ -335,6 +341,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     ));
                 }
                 parts.push("counted uses are lower bounds".to_string());
+                if out_of_reach.contains(&key) {
+                    parts.push(unsafe_to_link.clone());
+                }
                 // Keyed (F3-04): the module may be staged-but-uncommitted
                 // (first-discovered this pass — receipts run pre-commit),
                 // so the ID resolves at publication, after its mapping

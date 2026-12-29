@@ -104,6 +104,8 @@ pub(crate) use stop_gate::{FirstStop, HooksQuiet, StopGate, validate_stop_gate};
 // Task 3 Stage A: the readers are consumed by the Task 6 native seam
 // (`stage_native`, DR-T3A-1) and today by the privileged instance gates.
 pub(crate) mod host_btf;
+mod way;
+pub(crate) use way::{AttachWay, HookScope, LoadingForMulti, files_can_be_linked};
 pub(crate) mod image_query;
 mod instance;
 #[cfg(test)]
@@ -353,9 +355,8 @@ pub enum AttachBackend {
     Singles,
 }
 
-/// Operator's `--attach-backend` request: `auto` follows a functional
-/// probe (never the kernel version; see [`select_session_backend`]),
-/// `multi`/`singles` force one.
+/// Operator's `--attach-backend` request: `auto` follows what the kernel shows
+/// (never its version; see [`AttachWay`]), `multi`/`singles` force one.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
 pub enum BackendSelection {
     #[default]
@@ -403,15 +404,6 @@ impl std::error::Error for BackendFallbackRequired {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
     }
-}
-
-/// The classic session's static attach backend, as selected before any
-/// object loads (DR-CLASSIC-PID0).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SessionBackend {
-    pub backend: AttachBackend,
-    /// Why `auto` runs per-offset links (a failed probe), else `None`.
-    pub fallback: Option<String>,
 }
 
 /// Frozen errno-only predecessor of [`classify_bpf_loop_probe_with_log`],

@@ -357,7 +357,7 @@ mod promotion_baseline_lane_tests {
         let mut facade = FacadeLane {
             domain: NativeDomainId::mint(),
             scope_coverage: CaptureScopeCoverage::System,
-            backend: LaneBackend::singles(),
+            backend: AttachWay::singles(),
             state: FacadeState::Moving,
         };
         let lane: &mut dyn CaptureLane<crate::process::PidPin> = &mut facade;

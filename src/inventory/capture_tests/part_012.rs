@@ -53,6 +53,9 @@ impl NativeIdentity<Pin> for DrainLane {
 }
 
 impl CaptureLane<Pin> for DrainLane {
+    fn backend(&self) -> crate::attach::AttachWay {
+        crate::attach::AttachWay::singles()
+    }
     fn domain(&self) -> NativeDomainId {
         self.domain
     }

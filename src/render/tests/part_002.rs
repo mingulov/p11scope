@@ -583,14 +583,6 @@ fn pin_omission_notes_render_exact_shape_and_hold_complete() {
 }
 #[test]
 fn metrics_serializes_actual_attach_backend_metadata() {
-    let pid_fallback = crate::attach::select_session_backend(
-        crate::attach::BackendSelection::Auto,
-        true,
-        || panic!("PID scope must use the PID-filter probe"),
-        || Err("not supported".to_owned()),
-    )
-    .unwrap();
-    assert_eq!(pid_fallback.backend, crate::attach::AttachBackend::Singles);
     for (scope, selection, fallback, scope_filter, expected) in [
         (
             "pid",
@@ -609,9 +601,9 @@ fn metrics_serializes_actual_attach_backend_metadata() {
         (
             "pid",
             "auto",
-            pid_fallback.fallback.as_deref(),
+            Some("not supported"),
             Some("perf-task+bpf"),
-            serde_json::json!({"selection": "auto", "fallback": "uprobe-multi under --pid needs a proven kernel pid filter: not supported", "scope_filter": "perf-task+bpf"}),
+            serde_json::json!({"selection": "auto", "fallback": "not supported", "scope_filter": "perf-task+bpf"}),
         ),
         (
             "system",
@@ -624,8 +616,8 @@ fn metrics_serializes_actual_attach_backend_metadata() {
             "cgroup",
             "singles",
             None,
-            None,
-            serde_json::json!({"selection": "singles", "fallback": null, "scope_filter": null}),
+            Some("bpf-cgroup"),
+            serde_json::json!({"selection": "singles", "fallback": null, "scope_filter": "bpf-cgroup"}),
         ),
     ] {
         let mut ev = evidence();

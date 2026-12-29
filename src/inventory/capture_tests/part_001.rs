@@ -22,29 +22,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-#[test]
-fn host_refusal_precedes_every_inventory_backend_and_preparation() {
-    use crate::attach::{MultiHostRefusal, MultiHostStage};
-    for selection in [
-        BackendSelection::Auto,
-        BackendSelection::Multi,
-        BackendSelection::Singles,
-    ] {
-        for errno in [libc::EOPNOTSUPP, libc::EPERM, libc::EINVAL] {
-            let refusal = MultiHostRefusal::for_test(MultiHostStage::SelfLink, Some(errno));
-            let error = prepare_scoped_on_backend::<()>(
-                Err(refusal),
-                selection,
-                &CaptureScope::System,
-                |_| panic!("scoped probe after failed host admission"),
-                |_, _| panic!("capture preparation after failed host admission"),
-            )
-            .unwrap_err();
-            assert_eq!(error.downcast_ref::<MultiHostRefusal>(), Some(&refusal));
-        }
-    }
-}
-
 type Pin = (u32, u64);
 type Log = Rc<RefCell<Vec<String>>>;
 
@@ -139,7 +116,7 @@ fn exit_finalizer_control(completed: bool) {
                 } else {
                     Retirement::Unsettled("actual host retirement close is still gated".into())
                 },
-                backend: LaneBackend::singles(),
+                backend: AttachWay::singles(),
                 passes: 0,
                 attached: 1,
                 failed: 0,
@@ -341,6 +318,9 @@ fn cgroup_runtime_lane_with_exec(
         }
     }
     impl CaptureLane<crate::process::PidPin> for OsLane {
+        fn backend(&self) -> crate::attach::AttachWay {
+            crate::attach::AttachWay::singles()
+        }
         fn domain(&self) -> NativeDomainId {
             self.0.domain()
         }
@@ -555,7 +535,7 @@ struct ScriptedLane {
     acquisition: Option<ScriptedAcquisition>,
     acquisition_active: bool,
     /// The attach backend this scripted lane reports (Singles by default).
-    backend: LaneBackend,
+    backend: AttachWay,
     /// Fail closed when an extend's targets resolve no pin for an endpoint
     /// (the collection-tick cache path): a broken pin cache then fails the
     /// test instead of attaching blindly.
@@ -640,7 +620,7 @@ impl ScriptedLane {
             info_windows: Rc::default(),
             acquisition: None,
             acquisition_active: false,
-            backend: LaneBackend::singles(),
+            backend: AttachWay::singles(),
             check_targets: false,
             refuse_extends: false,
             attach_ns_max: 0,

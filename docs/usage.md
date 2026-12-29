@@ -2440,9 +2440,9 @@ Limits that matter in pods:
   as torn. Both are test scaffolding for the K0 live cells, never part
   of the JSON report.
   `--attach-backend auto|multi|singles` (default `auto`) selects how the
-  native lane attaches the provider entries. `auto` decides by a
-  functional probe once per run, never by the kernel version: where the
-  kernel links a uprobe-multi probe, each extend's new entries attach as
+  native lane attaches the provider entries, by the same rules as for
+  `profile` (see there for files of containers). `auto` decides
+  once per run, never by the kernel version: each extend's new entries attach as
   one immutable uprobe-multi link per provider object (one file
   descriptor instead of one per entry, and a stop that closes hundreds
   of entries in well under a second on 6.12 and 7.x, against 35-95 ms
@@ -2549,8 +2549,7 @@ Limits that matter in pods:
   anything after it is a usage error, like the observer's.
 - `--attach-backend auto|multi|singles` — the static probe backend. The
   decision comes from a functional probe, never from the kernel version.
-  - `auto` (the default) uses one multi-uprobe link per attach group wherever
-    the scoped probe links one, with safe scoped per-offset fallback on an
+  - `auto` (the default) uses one multi-uprobe link per attach group, with safe scoped per-offset fallback on an
     eligible host. It also falls back to
     per-offset links if the kernel then refuses multi.
   - Under `--pid`, `auto` uses multi only where the probe also proves that the
@@ -2564,6 +2563,15 @@ Limits that matter in pods:
     (including working backports), and under `--pid` it also needs a
     proven pid filter; without one it is refused.
   - `singles` forces per-offset links after general host admission.
+  - Files of containers on Linux 6.6 to 6.11 and RHEL 9: these kernels can crash
+    when a uprobe-multi link on an overlay file system is removed
+    ([KI-67](known-limitations.md#ki-67)). p11scope finds out whether the kernel
+    has this fault, from the kernel's own type information, and then sets such
+    hooks through the file in the layer below the overlay. That is the same file
+    for the kernel, and as fast. Where the layer cannot be reached, `auto` uses
+    per-offset links. With `multi`, and with `--system` in `inventory` and for
+    libraries that are found later, such a file gets no hooks, and the report
+    names it.
 
   Dynamic loader and export probes always use per-offset links. Each profile
   report discloses the backend that owned each link
@@ -2989,7 +2997,9 @@ self-link eligibility gate. On such a host, `auto` selects Multi when its
 scope requirements pass, including process-wide PID filtering for PID scopes.
 If that PID filter is unavailable, `auto` can use safe target-bound Singles;
 a safe scoped startup retry can also select per-probe `perf_event` uprobes
-(`src/attach.rs`: `select_session_backend`). Other required permissions and
+(`src/attach/way.rs`). The rows `host program preflight`, `inventory program
+preflight` and `scope preflight` set a capture up in the way that `auto` takes
+for the given options and name it: `uprobe-multi hooks` or `per-offset hooks`. Other required permissions and
 scope features still apply. A host that fails Multi eligibility exits nonzero
 with a one-line refusal naming the cause. Both historical matrices below were measured by
 `scripts/matrix/verify-fork-scope.sh` against a same-UID non-descendant

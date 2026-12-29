@@ -48,15 +48,6 @@ fn pid_filter_hits() -> std::io::Result<scopekit_uprobe_multi::PidFilterHits> {
     )
 }
 
-/// The production functional probe: a mapless no-op program linked as a
-/// one-offset uprobe-multi probe at the observer's own anchor (the doctor
-/// row's self-link), dropped at once. It never fires a capture program.
-pub(crate) fn multi_functional_probe() -> std::result::Result<(), String> {
-    require_multi_capable_host()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
 /// Verdict of the functional bpf_loop (helper 181) probe that gates counter
 /// preparation: the 8192 owner cleanup calls helper 181, first shipped in
 /// Linux 5.17. Proven by the verifier's words on a minimal program that
@@ -269,83 +260,6 @@ pub(crate) fn kernel_bpf_loop_probe() -> BpfLoopVerdict {
     classify_bpf_loop_probe_with_log(&control, &probe.map(|_| ()), &log)
 }
 
-/// First backend attempted for a classic session, decided by functional
-/// probes, never by the kernel version (owner directive "kernel tiers").
-/// Public live callers establish required host eligibility before this
-/// separate scoped backend decision, including for explicit Singles.
-///
-/// - `singles`: per-offset links, never probed.
-/// - PID scope (`pid_scope`): uprobe-multi only where `pid_probe` proves
-///   the kernel pid filter covers every thread of the named process and
-///   no other process (`kernel_multi_pid_filter`); the links then name the
-///   target, so no other process mapping the provider carries a
-///   breakpoint, and the in-BPF PID guard stays as a second check. Where
-///   it is not proven, `auto` runs per-offset links bound to the target
-///   with the probe's reason, and forced `multi` is refused: a PID-scoped
-///   uprobe-multi link never names pid 0.
-/// - Cgroup and system scope: links name pid 0 and the in-BPF scope gate
-///   decides. `auto` takes uprobe-multi where `multi_probe` links one,
-///   else per-offset links with its reason; forced `multi` attempts
-///   regardless.
-///
-/// An auto uprobe-multi session that the kernel still refuses is rebuilt
-/// on per-offset links at session granularity (see [`Session::start`]).
-pub(crate) fn select_session_backend(
-    selection: BackendSelection,
-    pid_scope: bool,
-    multi_probe: impl FnOnce() -> std::result::Result<(), String>,
-    pid_probe: impl FnOnce() -> std::result::Result<(), String>,
-) -> Result<SessionBackend> {
-    let chosen = |backend, fallback| SessionBackend { backend, fallback };
-    Ok(match (selection, pid_scope) {
-        (BackendSelection::Singles, _) => chosen(AttachBackend::Singles, None),
-        (BackendSelection::Multi, false) => chosen(AttachBackend::Multi, None),
-        (BackendSelection::Multi, true) => {
-            pid_probe().map_err(|reason| {
-                anyhow!(
-                    "--attach-backend multi under --pid needs a proven kernel uprobe-multi pid \
-                     filter (links never name pid 0): {reason}"
-                )
-            })?;
-            chosen(AttachBackend::Multi, None)
-        }
-        (BackendSelection::Auto, true) => match pid_probe() {
-            Ok(()) => chosen(AttachBackend::Multi, None),
-            Err(reason) => chosen(
-                AttachBackend::Singles,
-                Some(format!(
-                    "uprobe-multi under --pid needs a proven kernel pid filter: {reason}"
-                )),
-            ),
-        },
-        (BackendSelection::Auto, false) => match multi_probe() {
-            Ok(()) => chosen(AttachBackend::Multi, None),
-            Err(reason) => chosen(
-                AttachBackend::Singles,
-                Some(format!(
-                    "the uprobe-multi functional probe failed: {reason}"
-                )),
-            ),
-        },
-    })
-}
-
-/// Whether a session whose attach on `backend` failed with `error` is rebuilt
-/// on per-offset links: an `auto` session whose uprobe-multi attach the kernel
-/// refused. A forced backend surfaces the refusal. Only the kernel's typed
-/// refusal counts, never the context chain (which names the provider path);
-/// it is returned so the caller can name it.
-pub(in crate::attach) fn refusal_for_singles_retry(
-    selection: BackendSelection,
-    backend: AttachBackend,
-    error: &anyhow::Error,
-) -> Option<&BackendFallbackRequired> {
-    if selection != BackendSelection::Auto || backend != AttachBackend::Multi {
-        return None;
-    }
-    error.downcast_ref::<BackendFallbackRequired>()
-}
-
 /// The static endpoint twins (every program `static_probe_side` routes)
 /// load with `expected_attach_type=48` under multi so one program can own
 /// the group's return/entry links, and the template-second continuation loads
@@ -428,10 +342,11 @@ pub(crate) fn preflight_pinned_identity(targets: &[Slot], objects: &PinnedObject
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttachPreflight {
     pub(crate) lifecycle: bool,
     pub(crate) scope: bool,
+    pub(crate) way: AttachWay,
 }
 
 pub(in crate::attach) fn validate_runtime_map(

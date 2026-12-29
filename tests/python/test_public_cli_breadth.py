@@ -78,7 +78,7 @@ def inputs(*, metrics=False, scope="pid", calls=None, cell="profile-pid"):
                              "standard_exports": [], "inventory_surfaces": [], "tuples": []},
         attach_mechanisms=["per-offset"],
         attach_backend={"selection": "singles", "fallback": None,
-                        "scope_filter": None if scope in ("system", "cgroup") else "perf-task+bpf"},
+                        "scope_filter": {"system": None, "cgroup": "bpf-cgroup"}.get(scope, "perf-task+bpf")},
         unseen_programs=NO_UNSEEN_PROGRAMS,
         pid_descendant_gaps=0, multi_rebuild_gaps=0,
         pid_descendant_gaps_admitted=0,

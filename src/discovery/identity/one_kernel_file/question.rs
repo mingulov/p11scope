@@ -140,7 +140,14 @@ fn ask_kernel(question: &Question) -> Result<Vec<usize>, String> {
 
 fn answer_of_kernel(question: &Question) -> Result<Vec<usize>, String> {
     let files = &question.files;
-    let opened: Vec<&std::fs::File> = files.iter().map(|it| it.file().as_ref()).collect();
+    // A hook that is safe on this kernel also needs fewer rights than one that is not.
+    let opened: Vec<&std::fs::File> = files
+        .iter()
+        .map(|it| {
+            let file = it.file().as_ref();
+            it.name.kernel.below().for_link(file).unwrap_or(file)
+        })
+        .collect();
     let hooked = &files[question.settled..];
     first_of_each(&question.sha256, &opened, question.settled, || {
         hooked.iter().all(|it| it.name.stands())

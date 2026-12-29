@@ -364,7 +364,9 @@ impl PreparedInventory {
                             InventoryProgramLoad::UProbe | InventoryProgramLoad::UProbeMulti => {
                                 let program: &mut UProbe = program.try_into()?;
                                 if mode == InventoryProgramLoad::UProbeMulti {
-                                    program.load_multi()?;
+                                    program.load_multi().with_context(|| {
+                                        crate::attach::LoadingForMulti(name.to_string())
+                                    })?;
                                 } else {
                                     program.load()?;
                                 }

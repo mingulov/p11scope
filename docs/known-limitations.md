@@ -40,35 +40,40 @@ under 0.8.3 in the [changelog](../CHANGELOG.md); the older sections
 below still apply wherever an entry is not marked fixed.
 
 <a id="ki-67"></a>
-### KI-67: On Linux 6.6 to 6.11 and RHEL 9 the kernel can crash when p11scope ends after a hooked library was changed in a container
+### KI-67: On Linux 6.6 to 6.11 and RHEL 9 a hook on a container's library can crash the kernel (fixed, two cases get fewer hooks)
 
-This is a fault of these kernels that p11scope can set off. It needs all of this:
+These kernels have a fault: when a uprobe-multi hook on a file of an overlay file
+system is removed after the container got its own copy of that file (`chmod`,
+`chown`, `touch`, an update with `dpkg` or `apt`), the kernel does not find the
+hook again, leaves it behind and frees its memory. Programs that use the library
+are killed, and the whole machine can stop. p11scope 0.8.2 and 0.8.3 could set
+this off when they ended.
 
-- the library file comes from the image of a container (it is on an overlay file
-  system) and p11scope has hooked it;
-- during the capture somebody changes that file in place in the container, also
-  when only its mode, owner or time changes (`chmod`, `chown`, `touch`), or
-  updates its package with `dpkg` or `apt`, so that the container gets its own
-  copy of the old file;
-- p11scope then takes the hooks out, at the end of the capture or before.
+p11scope no longer makes such a hook. It finds out whether the kernel has the
+fault (from the kernel's own type information, not from its version; if that
+cannot be read, it takes the fault for granted). There it sets the hook through
+the file in the layer below the overlay, which the kernel always finds again.
 
-The kernel then does not find its hooks again and leaves them behind, although
-their memory is freed. Programs that use the library are killed, and the whole
-machine can stop. A new file put in place of the old one with `mv` does not do
-this; `dpkg` does, because it first makes a second name for the old file.
+What remains, on these kernels only: when that layer cannot be reached from
+where p11scope runs (for example from inside another container without the
+folders of the host), then
 
-To be safe on these kernels, watch containers with `--attach-backend singles`
-(`profile`, `trace`, `run` and `inventory`). Starting and stopping takes longer
-with it, and it can need `CAP_SYS_ADMIN`. Linux 6.12 and later do not have the
-fault.
+- `profile`, `trace` and `run` use one hook for each function, for all
+  libraries of the capture, if they see it at their start; so does `inventory` with
+  `--pid` or `--cgroup`. Removing each takes about 50 ms, so the end of a capture
+  can take seconds to minutes, and it can need `CAP_SYS_ADMIN`;
+- a library that is found later, any library in `inventory --system`, and all with
+  `--attach-backend multi` get no hooks, and the report names them. Use
+  `--attach-backend singles` to watch them.
 
-Measured in virtual machines with one test: on 6.6.161 and on Ubuntu's 6.8 the
-programs were killed with `profile` and `inventory`, and Rocky Linux 9.9 stopped
-completely. With `--attach-backend singles` on 6.6.161 nothing happened. The
-steps of `dpkg` were repeated by a script. 6.7 and 6.9 to 6.11 are named because
-of their source code; they were not run.
+Other tools that use uprobe-multi on such a file can still crash these kernels.
 
-Since: 0.8.2 does the same. p11scope will avoid it by itself in a later version.
+Measured in virtual machines on 6.6.161, Ubuntu 6.8 and Rocky Linux 9.9: with 0.8.3
+the programs were killed or the machine stopped, with this version neither happens,
+also when p11scope is killed. The steps of `dpkg` were repeated by a script. 6.7 and
+6.9 to 6.11 are named because of their source code; they were not run.
+
+Since: fixed after 0.8.3.
 
 <a id="ki-69"></a>
 ### KI-69: `inventory` can show no keys, sessions or mechanisms of a program that is busy at the start

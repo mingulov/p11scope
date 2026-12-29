@@ -195,28 +195,16 @@ pub(super) fn validate_program_inventory_with_roots(
 
 impl Session {
     /// Exercises the real embedded object, policy maps, program inventory,
-    /// requested scope, process-creation boundary, and exec/exit links. Dropping the local
-    /// session detaches every link before this finite result is returned.
+    /// requested scope, process-creation boundary, and exec/exit links, the way a
+    /// capture of the scope hooks. Dropping the local session detaches every link
+    /// before this finite result is returned.
     pub(crate) fn preflight(scope: &Scope) -> Result<AttachPreflight> {
-        Self::start_inner(
-            scope,
-            CapturePolicy::Allowlisted,
-            None,
-            None,
-            None,
-            AttachBackend::Singles,
-            None,
-            None,
-            None,
-            false,
-            false,
-            host_stats_slots(),
-            None,
-        )?;
+        let session = Self::diagnostic(scope)?;
         Ok(AttachPreflight {
             // A session that lacks either fails to start.
             lifecycle: true,
             scope: true,
+            way: session.way().clone(),
         })
     }
 
@@ -254,19 +242,15 @@ impl Session {
     /// The profile lane's `evidence.attach_backend` (DR-CLASSIC-PID0).
     pub(crate) fn attach_backend_evidence(&self) -> crate::render::AttachBackendEvidence {
         crate::render::AttachBackendEvidence {
-            selection: match self.setup.selection() {
-                BackendSelection::Auto => "auto",
-                BackendSelection::Multi => "multi",
-                BackendSelection::Singles => "singles",
-            },
-            fallback: self.setup.backend_fallback().map(str::to_string),
+            selection: self.setup.way().selection(),
+            fallback: self.setup.way().fallback().map(str::to_string),
             scope_filter: self.scope_filter(),
         }
     }
 
     /// Why an `auto` session runs per-offset links, else `None`.
     pub(crate) fn backend_fallback(&self) -> Option<&str> {
-        self.setup.backend_fallback()
+        self.setup.way().fallback()
     }
 
     /// Object-attribute capture availability in the embedded bytes this
@@ -279,15 +263,13 @@ impl Session {
         crate::render::ObjectCaptureEvidence::for_build(self.setup.flavor().stubbed)
     }
 
-    /// Under PID scope, what keeps other processes out of the static
-    /// probes besides the in-BPF PID guard: `kernel-pid+bpf` (uprobe-multi
-    /// links name the target) or `perf-task+bpf` (each per-offset link is
-    /// bound to the target's task); `None` under cgroup and system scope.
+    /// What keeps programs out that are not to be watched ([`AttachWay`]).
     pub(crate) fn scope_filter(&self) -> Option<&'static str> {
-        match (self.setup.uprobe_scope(), self.setup.backend()) {
-            (UProbeScope::OneProcess(_), AttachBackend::Multi) => Some("kernel-pid+bpf"),
-            (UProbeScope::OneProcess(_), AttachBackend::Singles) => Some("perf-task+bpf"),
-            (UProbeScope::AllProcesses | UProbeScope::CallingProcess, _) => None,
-        }
+        self.setup.way().scope_filter()
+    }
+
+    /// Whether the static probes are for one process alone.
+    pub(crate) fn is_for_one_process(&self) -> bool {
+        matches!(self.setup.uprobe_scope(), UProbeScope::OneProcess(_))
     }
 }

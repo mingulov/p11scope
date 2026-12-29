@@ -1,7 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! Process-wide cache of the original and parsed host vmlinux BTF plus the
-//! pidfd-iterator selector probe derived from it.
+//! Process-wide cache of the original and parsed host vmlinux BTF plus two
+//! facts derived from it: the pidfd-iterator selector, and whether a
+//! uprobe-multi link remembers the file that it hooks.
 //!
 //! `aya::Btf::from_sys_fs` re-reads and re-parses the ~7MB
 //! `/sys/kernel/btf/vmlinux` blob on every call (tens of milliseconds),
@@ -42,6 +43,7 @@ pub(crate) struct HostBtf {
     raw: Vec<u8>,
     btf: aya::Btf,
     pidfd_selector: bool,
+    links_keep_their_file: bool,
 }
 
 impl HostBtf {
@@ -104,11 +106,43 @@ fn load(read_btf: impl FnOnce() -> Result<Vec<u8>, aya::BtfError>) -> Result<Hos
     let pidfd_selector = btf
         .id_by_type_name_kind(PIDFD_SELECTOR_TYPE, aya_obj::btf::BtfKind::Func)
         .is_ok();
+    let links_keep_their_file = has_member(&raw, b"bpf_uprobe", b"uprobe");
     Ok(HostBtf {
         raw,
         btf,
         pidfd_selector,
+        links_keep_their_file,
     })
+}
+
+/// Whether `struct name` has the member. False when that cannot be read.
+fn has_member(raw: &[u8], name: &[u8], member: &[u8]) -> bool {
+    decode::each_type(raw, |kind, found, record, strings| {
+        if kind != decode::BTF_KIND_STRUCT || found != name {
+            return Ok(false);
+        }
+        // Three words each: name, type, offset.
+        for at in (12..record.len()).step_by(12) {
+            if decode::string(strings, decode::u32_at(record, at))? == member {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .unwrap_or(false)
+}
+
+/// Tells the maker of uprobe-multi links whether those of this kernel remember
+/// the file that they hook. Those that do have it in the kernel's `struct
+/// bpf_uprobe`; the others look it up again when they are closed (see
+/// `scopekit_uprobe_multi::is_unsafe_to_link`). No version number says it:
+/// distributions carry changes back. Whoever hooks asks here before.
+pub(crate) fn tell_whether_links_keep_their_file() {
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    TOLD.call_once(|| {
+        let they_do = shared().is_ok_and(|host| host.links_keep_their_file);
+        scopekit_uprobe_multi::links_keep_their_file(they_do);
+    });
 }
 
 /// Fill a cell on first use. Crate-visible so the witness sharing
@@ -181,6 +215,32 @@ mod tests {
         out.extend_from_slice(&types);
         out.extend_from_slice(&strings);
         out
+    }
+
+    /// A blob with one `struct bpf_uprobe`.
+    fn blob_with_struct(members: &[&str]) -> Vec<u8> {
+        let mut strings = b"\0bpf_uprobe\0".to_vec();
+        let mut types = Vec::new();
+        let mut words = vec![1, (4 << 24) | members.len() as u32, 8];
+        for member in members {
+            words.extend([strings.len() as u32, 0, 0]);
+            strings.extend(member.bytes().chain([0]));
+        }
+        types.extend(words.into_iter().flat_map(u32::to_le_bytes));
+        let sizes = [24, 0, types.len(), types.len(), strings.len()];
+        let mut blob = vec![0x9f, 0xeb, 1, 0];
+        blob.extend(sizes.into_iter().flat_map(|it| (it as u32).to_le_bytes()));
+        [blob, types, strings].concat()
+    }
+
+    #[test]
+    fn a_link_keeps_its_file_only_where_its_struct_has_a_place_for_it() {
+        let keeps = |blob: &[u8]| has_member(blob, b"bpf_uprobe", b"uprobe");
+        // Linux 6.12, and 6.6 with RHEL 9.
+        assert!(keeps(&blob_with_struct(&["link", "offset", "uprobe"])));
+        assert!(!keeps(&blob_with_struct(&["link", "offset", "consumer"])));
+        assert!(!keeps(&fixture_blob(true)), "no such struct");
+        assert!(!keeps(b"no BTF at all"));
     }
 
     fn parse_fixture(with_selector: bool) -> Result<aya::Btf, aya::BtfError> {

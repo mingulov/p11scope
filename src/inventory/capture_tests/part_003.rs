@@ -649,12 +649,7 @@ fn two_object_delta(per_object: u32) -> TargetDelta {
 
 fn multi_lane(log: &Log) -> ScriptedLane {
     let mut lane = ScriptedLane::new(log);
-    lane.backend = LaneBackend {
-        selection: BackendSelection::Multi,
-        backend: AttachBackend::Multi,
-        fallback: None,
-        scope_filter: ScopeFilter::None,
-    };
+    lane.backend = crate::attach::AttachWay::given(BackendSelection::Multi, crate::attach::HookScope::System, AttachBackend::Multi, None);
     lane
 }
 
@@ -663,14 +658,12 @@ fn multi_lane(log: &Log) -> ScriptedLane {
 /// just the pass path over host targets.
 fn checking_lane(log: &Log, backend: AttachBackend) -> ScriptedLane {
     let mut lane = ScriptedLane::new(log);
-    lane.backend = LaneBackend {
-        selection: match backend {
+    lane.backend = {
+        let selection = match backend {
             AttachBackend::Multi => BackendSelection::Multi,
             AttachBackend::Singles => BackendSelection::Singles,
-        },
-        backend,
-        fallback: None,
-        scope_filter: ScopeFilter::None,
+        };
+        AttachWay::given(selection, HookScope::System, backend, None)
     };
     lane.check_targets = true;
     lane

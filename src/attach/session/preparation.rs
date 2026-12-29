@@ -13,7 +13,7 @@ impl Session {
         pause_key: Option<PauseKey>,
         ring_bytes: Option<u32>,
         owned_child: Option<&OwnedChild>,
-        backend: AttachBackend,
+        way: &AttachWay,
         selected: Option<&crate::process::PidPin>,
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
@@ -29,7 +29,7 @@ impl Session {
                 pause_key,
                 ring_bytes,
                 owned_child,
-                backend,
+                way,
                 selected,
                 None,
                 None,
@@ -39,14 +39,14 @@ impl Session {
                 stop,
             ),
             (Some(spec), None) => {
-                let prepared = spec.prepare(backend)?;
+                let prepared = spec.prepare(way.backend())?;
                 Self::prepare_inner_unlinked_with_object(
                     scope,
                     policy,
                     pause_key,
                     ring_bytes,
                     owned_child,
-                    backend,
+                    way,
                     selected,
                     Some(prepared),
                     None,
@@ -64,7 +64,7 @@ impl Session {
                     pause_key,
                     ring_bytes,
                     owned_child,
-                    backend,
+                    way,
                     selected,
                     None,
                     Some(prepared),
@@ -90,7 +90,7 @@ impl Session {
         pause_key: Option<PauseKey>,
         ring_bytes: Option<u32>,
         owned_child: Option<&OwnedChild>,
-        backend: AttachBackend,
+        way: &AttachWay,
         selected: Option<&crate::process::PidPin>,
         counter: Option<counter_banks::CounterPreparation<'_>>,
         journal: Option<journal::JournalPreparation<'_>>,
@@ -126,6 +126,7 @@ impl Session {
         // later dynamic attach, so they cannot disagree. Singles sessions
         // never run the pid-filter probe (forced singles probes nothing);
         // multi sessions ask the cached functional probe.
+        let backend = way.backend();
         let dynamic_multi = match backend {
             AttachBackend::Multi => dynamic_multi_links(backend, kernel_multi_pid_filter().is_ok()),
             AttachBackend::Singles => false,
@@ -425,9 +426,8 @@ impl Session {
                                     })?
                                     .try_into()?;
                                 if loads_with_multi_flag(backend, prog_name, dynamic_multi) {
-                                    prog.load_multi().with_context(|| {
-                                        format!("loading {prog_name} for multi attach")
-                                    })?;
+                                    prog.load_multi()
+                                        .with_context(|| LoadingForMulti(prog_name.to_string()))?;
                                 } else {
                                     prog.load()
                                         .with_context(|| format!("loading {prog_name}"))?;
@@ -536,7 +536,7 @@ impl Session {
                 setup: SetupFacts::new(
                     policy,
                     flavor,
-                    backend,
+                    way.clone(),
                     dynamic_multi,
                     uprobe_scope,
                     journal,

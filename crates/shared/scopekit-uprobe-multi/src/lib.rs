@@ -49,7 +49,13 @@ use std::os::fd::{FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
+mod closing;
+mod own_code;
 mod same_file;
+pub use closing::{
+    UnsafeToClose, do_links_keep_their_file, is_unsafe_to_link, links_keep_their_file,
+};
+pub use own_code::OwnCode;
 pub use same_file::first_same_file;
 
 pub const BPF_LINK_CREATE: u32 = 28;
@@ -247,6 +253,7 @@ fn link_create_multi(
             ),
         ));
     }
+    closing::refuse_unsafe(path)?;
     let mut attr: LinkAttr = zeroed();
     attr.prog_fd = prog_fd as u32;
     attr.attach_type = BPF_TRACE_UPROBE_MULTI;
@@ -391,8 +398,8 @@ fn split_error(error: &io::Error) -> io::Error {
 
 /// Attach one group's sites, bisecting attach errors to isolate
 /// kernel-rejected offsets (bounded: <= 2n-1 attempts, log n depth).
-/// `attach` tries a slice as ONE multi link. Permission-class errors
-/// fail the whole slice without splitting; anything else (EINVAL,
+/// `attach` tries a slice as ONE multi link. Permission-class errors and a
+/// file that is unsafe to link fail the whole slice without splitting; anything else (EINVAL,
 /// unknown kernel errnos — RHEL returns 524 for un-attachable offsets)
 /// bisects, so one poison offset cannot sink good siblings. Unsupported
 /// kernels and fd exhaustion halt with [`GroupHalt`] instead of
@@ -448,7 +455,8 @@ pub fn bisect_attach_counted<T>(
                 return Err(halt(links, GroupHalt::Exhausted(error)));
             }
             Err(error) => {
-                if idxs.len() > 1 && !is_permission_err(&error) {
+                let is_for_all = is_permission_err(&error) || closing::is_refusal(&error);
+                if idxs.len() > 1 && !is_for_all {
                     let mid = idxs.len() / 2;
                     stack.push(idxs[mid..].to_vec());
                     stack.push(idxs[..mid].to_vec());
@@ -656,8 +664,11 @@ fn probe_pid_filter_with(
     )?;
     // SAFETY: bpf() returned a fresh owned fd.
     let prog = unsafe { OwnedFd::from_raw_fd(prog) };
-    let target = p11scope_multi_pid_filter_probe_target as extern "C" fn(u64) -> u64;
-    let (path, offset) = own_function_offset(target as usize)?;
+    let mut target = p11scope_multi_pid_filter_probe_target as extern "C" fn(u64) -> u64;
+    let (mut path, mut offset) = own_function_offset(target as usize)?;
+    if let Some(code) = OwnCode::instead_of(&path)? {
+        (target, path, offset) = (code.function(), code.path(), 0);
+    }
     let link = attach_group(prog.as_raw_fd(), link_pid, &path, &[offset], &[1], false)?;
     let read_hits = || -> io::Result<u64> {
         let key = 0u32;

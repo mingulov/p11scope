@@ -71,6 +71,15 @@ versioned separately and are opaque, exact dispatch keys.
   `dropped collection coverage`. A
   program that an earlier pass read is no longer named because the last pass
   missed it.
+- One rule now decides for all commands how hooks are set, and when a start that
+  failed is tried again with single hooks. `inventory` tries again only when the
+  failed step is one that uprobe-multi alone needs.
+- `doctor` sets its test captures up as a capture with the same options does,
+  and its rows name the kind of hooks (`uprobe-multi` or `per-offset`). Before, it
+  always tested single hooks.
+- In the reports of `profile` with `--cgroup` and of `run`,
+  `evidence.attach_backend.scope_filter` is now `bpf-cgroup`, as `inventory` has
+  it. It was `null`, which now always means that no program is kept out.
 
 ### Fixed
 
@@ -225,6 +234,10 @@ versioned separately and are opaque, exact dispatch keys.
   the program once more between the call and the `exec`. Before, they could be
   shown as calls of an unidentified program. After an `exec` within about a
   second they still are.
+- On Linux 6.6 to 6.11 and RHEL 9 p11scope no longer makes the hooks that can
+  crash the kernel when a library was changed in a container during the capture
+  (KI-67). It sets them through the file below the overlay file system. Hooks on
+  other files, and on other kernels, are set as before.
 
 ## [0.8.3] - 2026-12-29
 

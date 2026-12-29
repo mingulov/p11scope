@@ -208,22 +208,12 @@ fn d3d_identity_target_limit_detail_is_finite() {
 #[test]
 fn a_native_document_discloses_its_attach_backend_and_fallback() {
     use crate::attach::{AttachBackend, BackendSelection};
-    use crate::inventory_capture::{LaneBackend, Retirement};
+    use crate::inventory_capture::Retirement;
     let mut coordinator = coordinator();
     coordinator.commit_batch(false).unwrap();
     let presentation = Presentation::capture(&coordinator, "system", 1, 2, 1);
-    let multi = LaneBackend {
-        selection: BackendSelection::Auto,
-        backend: AttachBackend::Multi,
-        fallback: None,
-        scope_filter: crate::inventory_capture::ScopeFilter::None,
-    };
-    let fell_back = LaneBackend {
-        selection: BackendSelection::Auto,
-        backend: AttachBackend::Singles,
-        fallback: Some("the uprobe-multi functional probe failed: EOPNOTSUPP".into()),
-        scope_filter: crate::inventory_capture::ScopeFilter::None,
-    };
+    let multi = crate::attach::AttachWay::given(BackendSelection::Auto, crate::attach::HookScope::System, AttachBackend::Multi, None);
+    let fell_back = crate::attach::AttachWay::given(BackendSelection::Auto, crate::attach::HookScope::System, AttachBackend::Singles, Some("the uprobe-multi functional probe failed: EOPNOTSUPP"));
     for (backend, mechanism, fallback) in [
         (multi.clone(), "uprobe-multi", serde_json::Value::Null),
         (
@@ -260,7 +250,7 @@ fn a_native_document_discloses_its_attach_backend_and_fallback() {
         assert!(active.contains(mechanism) && active.contains("--attach-backend auto"));
         assert_eq!(
             active.contains("fallback"),
-            backend.fallback.is_some(),
+            backend.fallback().is_some(),
             "{active}"
         );
     }

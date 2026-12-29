@@ -17,8 +17,9 @@ fn selected_backend_refuses_host_before_any_backend_or_links() {
     ] {
         for errno in [libc::EOPNOTSUPP, libc::EPERM, libc::EINVAL] {
             let refusal = MultiHostRefusal::for_test(MultiHostStage::SelfLink, Some(errno));
+            let files = || panic!("asked about files");
             let error =
-                select_selected_backend(&original, selection, &|| Err(refusal)).unwrap_err();
+                select_selected_way(&original, selection, &|| Err(refusal), files).unwrap_err();
             assert_eq!(
                 error.downcast_ref::<MultiHostRefusal>(),
                 Some(&refusal),

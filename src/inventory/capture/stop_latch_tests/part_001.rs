@@ -222,6 +222,9 @@ impl NativeIdentity<F9Pin> for F9Lane {
     }
 }
 impl CaptureLane<F9Pin> for F9Lane {
+    fn backend(&self) -> crate::attach::AttachWay {
+        crate::attach::AttachWay::singles()
+    }
     fn domain(&self) -> NativeDomainId {
         self.domain
     }

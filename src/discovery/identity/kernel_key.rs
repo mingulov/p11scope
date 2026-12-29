@@ -11,6 +11,7 @@
 //! Who can ask is the hook that stops the programs of a `run`. Without it no
 //! file has a key, and the files are told apart as far as their numbers allow.
 
+use super::below_overlay::BelowOverlay;
 use super::{Entry, PinnedObjectId, PinnedObjects};
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::Stamp;
@@ -108,7 +109,13 @@ impl From<Stamp> for OpenedAs {
 
 /// What a pin knows about its file. The copies of a pin share it.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KernelKey(Arc<OnceLock<KernelFile>>);
+pub(crate) struct KernelKey(Arc<Known>);
+
+#[derive(Debug, Default)]
+struct Known {
+    file: OnceLock<KernelFile>,
+    below: BelowOverlay,
+}
 
 impl KernelKey {
     pub(super) fn of(file: &File) -> Self {
@@ -120,12 +127,17 @@ impl KernelKey {
     /// `file` is the one of the pin. A pin from before the hook was there has no
     /// answer yet and gets it now: its file is still the same.
     pub(super) fn get(&self, file: &File) -> Option<KernelFile> {
-        if self.0.get().is_none()
+        if self.0.file.get().is_none()
             && let Some(answer) = ask(file)
         {
-            let _ = self.0.set(answer);
+            let _ = self.0.file.set(answer);
         }
-        self.0.get().copied()
+        self.0.file.get().copied()
+    }
+
+    /// The file below the overlay that `file` is on.
+    pub(super) fn below(&self) -> &BelowOverlay {
+        &self.0.below
     }
 }
 

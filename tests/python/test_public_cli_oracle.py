@@ -446,7 +446,7 @@ class OracleTests(unittest.TestCase):
         def tree_scope(d, l, r):
             d["capture"]["scope"] = "cgroup"
             r["scope"] = "cgroup"
-            d["evidence"]["attach_backend"]["scope_filter"] = None
+            d["evidence"]["attach_backend"]["scope_filter"] = "bpf-cgroup"
         self.run_case(tree_scope, cell="run-short", want=1)
         def confirmed(d, l, r):
             tree_scope(d, l, r)
@@ -2098,7 +2098,7 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             d["capture"]["scope"] = "cgroup"
             r["scope"] = "cgroup"
-            d["evidence"]["attach_backend"]["scope_filter"] = None
+            d["evidence"]["attach_backend"]["scope_filter"] = "bpf-cgroup"
             disclose(d, exit_row)
         result = self.run_case(mutate, cell="profile-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class",
@@ -2111,7 +2111,7 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             d["capture"]["scope"] = "cgroup"
             r["scope"] = "cgroup"
-            d["evidence"]["attach_backend"]["scope_filter"] = None
+            d["evidence"]["attach_backend"]["scope_filter"] = "bpf-cgroup"
             disclose(d, MIDFLIGHT_ROW, UNAVAILABLE_ROW)
         result = self.run_case(mutate, cell="profile-cgroup", want=1)
         self.assertIn("lossy or unknown observation gap class",

@@ -330,66 +330,38 @@ impl Session {
             );
         }
         let pause_key = pause_key_for(scope, pause_generation.as_ref())?;
-        let _host = host?;
+        host?;
         let admission = admission().map_err(crate::uretprobe_hazard::refusal_error)?;
         // Raise before the first link: every return/entry pair burns fds
         // against RLIMIT_NOFILE, and no tracker (the previous raise site)
         // exists yet at attach time. A 1024 soft limit dies near slot 256.
         let _ = crate::fd_budget::raise_nofile_soft_to_hard();
-        let SessionBackend { backend, fallback } = select_session_backend(
-            selection,
-            matches!(scope, Scope::Pid(_)) || selected.is_some(),
-            multi_functional_probe,
-            kernel_multi_pid_filter,
-        )?;
-        let started = match Self::start_on_backend(
-            plan,
-            scope,
-            objects,
-            policy,
-            pause_key,
-            ring_bytes,
-            owned_child,
-            backend,
-            selected,
-            counter,
-            journal,
-            track_short_lived,
-            count_only_armed,
-            &admission,
-            stop,
-        ) {
-            Ok(session) => Ok((session, fallback)),
-            Err(error) => {
-                // 48-loaded programs cannot single-attach, so a refused
-                // attempt is rebuilt on singles at session granularity; the
-                // dropped session detaches every probe it created.
-                let Some(refusal) = refusal_for_singles_retry(selection, backend, &error) else {
-                    return Err(error);
-                };
-                let reason = format!("the uprobe-multi attach failed: {refusal}");
-                Self::start_on_backend(
-                    plan,
-                    scope,
-                    objects,
-                    policy,
-                    pause_key,
-                    ring_bytes,
-                    owned_child,
-                    AttachBackend::Singles,
-                    selected,
-                    counter,
-                    journal,
-                    track_short_lived,
-                    count_only_armed,
-                    &admission,
-                    stop,
-                )
-                .map(|session| (session, Some(reason)))
-            }
+        let hooked = || objects.can_be_linked(plan.slots.iter().map(|slot| slot.object));
+        let hook_scope = match selected {
+            Some(_) => HookScope::Process,
+            None => HookScope::of(scope),
         };
-        let (mut session, fallback) = started?;
-        session.setup.chosen(selection, fallback);
+        let way = AttachWay::choose(host, selection, hook_scope, hooked)?;
+        #[cfg_attr(not(feature = "h6-reexec-diagnostic"), expect(unused_mut))]
+        let (mut session, _) = way.start(|way| {
+            Self::start_on_backend(
+                plan,
+                scope,
+                objects,
+                policy,
+                pause_key,
+                ring_bytes,
+                owned_child,
+                way,
+                selected,
+                counter,
+                journal,
+                track_short_lived,
+                count_only_armed,
+                &admission,
+                stop,
+            )
+        })?;
         #[cfg(feature = "h6-reexec-diagnostic")]
         {
             session.reexec_diagnostic = reexec_diagnostic::Diagnostic::selected(
@@ -518,7 +490,7 @@ impl Session {
         pause_key: Option<PauseKey>,
         ring_bytes: Option<u32>,
         owned_child: Option<&OwnedChild>,
-        backend: AttachBackend,
+        way: &AttachWay,
         selected: Option<&crate::process::PidPin>,
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
@@ -544,7 +516,7 @@ impl Session {
             pause_key,
             ring_bytes,
             owned_child,
-            backend,
+            way,
             selected,
             counter,
             journal,
@@ -603,7 +575,7 @@ impl Session {
         pause_key: Option<PauseKey>,
         ring_bytes: Option<u32>,
         owned_child: Option<&OwnedChild>,
-        backend: AttachBackend,
+        way: &AttachWay,
         selected: Option<&crate::process::PidPin>,
         counter: Option<&counter_banks::CounterSpec>,
         journal: Option<&journal::JournalSpec>,
@@ -618,7 +590,7 @@ impl Session {
             pause_key,
             ring_bytes,
             owned_child,
-            backend,
+            way,
             selected,
             counter,
             journal,

@@ -120,6 +120,15 @@ pub(crate) struct ProvedEntry {
 }
 
 impl ProvedEntry {
+    /// Notes where the file lies below its overlay, by the table of mounts that it
+    /// was opened with.
+    pub(super) fn with_mounts(self, mounts: Option<&str>) -> Self {
+        if let Some(mounts) = mounts.filter(|_| self.meta.overlay) {
+            self.meta.kernel.below().note_places(&self.file, mounts);
+        }
+        self
+    }
+
     /// Prove one opened file: the old `Entry::new` body, minus the
     /// handle wrap. Identity proof unchanged: fstat device, overlay
     /// witness, digest and exports from the inspected bytes.

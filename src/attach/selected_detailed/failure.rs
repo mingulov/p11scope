@@ -155,13 +155,12 @@ impl SelectedPreparationFailure {
         self.status
     }
 
-    /// [`super::super::refusal_for_singles_retry`] for this failure.
-    pub(super) fn retries_on_singles(
+    /// The way to try next, once the clean-up of this failure has settled.
+    pub(super) fn next_way(
         &self,
-        selection: super::super::BackendSelection,
-        backend: super::super::AttachBackend,
-    ) -> bool {
-        super::super::refusal_for_singles_retry(selection, backend, &self.diagnostic).is_some()
+        failed: &super::super::AttachWay,
+    ) -> Option<super::super::AttachWay> {
+        failed.after_failure(&self.diagnostic)
     }
 
     /// Poll without consuming or abandoning the original cleanup worker. A

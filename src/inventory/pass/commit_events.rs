@@ -362,10 +362,10 @@ pub(in crate::inventory) fn note_native_observation(
     // C5.11: the attach mechanism, as the classic `attach_mechanisms`
     // spells it, the operator's selection, and any `auto` fallback reason.
     observation["attach"] = serde_json::json!({
-        "selection": summary.backend.selection_label(),
+        "selection": summary.backend.selection(),
         "mechanism": summary.backend.mechanism(),
-        "fallback": summary.backend.fallback,
-        "scope_filter": summary.backend.scope_filter.label(),
+        "fallback": summary.backend.fallback(),
+        "scope_filter": summary.backend.scope_filter(),
     });
     let lifecycle = &summary.lifecycle;
     observation["lifecycle"] = serde_json::json!({

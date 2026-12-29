@@ -185,9 +185,10 @@ echo "nest_exit=\$?" >> $OUT/nest.log
 cp -r /tmp/qual/nest-cells $OUT/nest-cells
 # Before Linux 6.8 maps and stat show a file on an overlay under two numbers, so
 # the host kernel alone cannot show that a named library stays one library. The
-# cases make overlays, which cannot lie on an overlay.
+# cases make overlays, which cannot lie on an overlay. Before 6.12 the kernel can
+# crash when hooks are taken out of a file that a container has changed (KI-67).
 { mkdir -m 755 /tmp/shared && mount -t tmpfs -o mode=755 tmpfs /tmp/shared &&
-TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/shared-image-file.py --observer $BIN --out /tmp/shared/out inventory-named inventory-prearmed inventory-first-calls inventory-keys
+TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/shared-image-file.py --observer $BIN --out /tmp/shared/out inventory-named inventory-prearmed inventory-first-calls inventory-keys changed-then-ended inventory-changed-then-killed
 } > $OUT/shared-image.log 2>&1
 echo "shared_exit=\$?" >> $OUT/shared-image.log
 INNER

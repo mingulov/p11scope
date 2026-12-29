@@ -227,3 +227,79 @@ fn a_failed_search_is_not_repeated_at_once() {
     assert!(Arc::ptr_eq(below.to_hook(&file), &file));
     assert!(below.to_guard(&file).1.is_none());
 }
+
+/// Mounts of a test, taken away in the opposite order.
+struct Mounts(Vec<PathBuf>);
+
+impl Mounts {
+    fn add(&mut self, kind: &str, options: &str, at: &Path) {
+        let mut mount = std::process::Command::new("mount");
+        mount.args(["-t", kind, "-o", options, "none"]).arg(at);
+        assert!(
+            mount.status().unwrap().success(),
+            "{kind} on {}",
+            at.display()
+        );
+        self.0.push(at.to_owned());
+    }
+
+    fn hide_first(&mut self) {
+        let at = self.0.remove(0);
+        let done = std::process::Command::new("umount")
+            .arg("-l")
+            .arg(at)
+            .status();
+        assert!(done.unwrap().success());
+    }
+}
+
+impl Drop for Mounts {
+    fn drop(&mut self) {
+        for at in self.0.iter().rev() {
+            let _ = std::process::Command::new("umount")
+                .arg("-l")
+                .arg(at)
+                .status();
+        }
+    }
+}
+
+/// The whole search with a real overlay: the kernel says which layer has the file,
+/// and nothing is found once the layers cannot be seen, whatever the options say.
+#[test]
+#[ignore = "privileged: a tmpfs and overlay mounts, asks the kernel with a uprobe which layer has the file"]
+fn privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut mounts = Mounts(Vec::new());
+    for name in ["disk", "merged", "merged-hidden"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+    }
+    mounts.add("tmpfs", "mode=755", &root.join("disk"));
+    let disk = root.join("disk");
+    for name in ["other", "layer", "more"] {
+        std::fs::create_dir(disk.join(name)).unwrap();
+    }
+    // Whole pages, as a library has them. The first layer has only a look-alike.
+    std::fs::write(disk.join("layer/lib.so"), [0x90; 8192]).unwrap();
+    std::fs::write(disk.join("other/look-alike.so"), [0x90; 8192]).unwrap();
+    let place = disk.display();
+    let seen = format!("ro,lowerdir={place}/other:{place}/layer");
+    let hidden = format!("ro,lowerdir={place}/more:{place}/layer");
+    mounts.add("overlay", &seen, &root.join("merged"));
+    mounts.add("overlay", &hidden, &root.join("merged-hidden"));
+    let search = |name: &str| {
+        let library = File::open(root.join(name).join("lib.so")).unwrap();
+        BelowOverlay::default().search(&library, &mut BTreeSet::new())
+    };
+
+    let found = search("merged").expect("the layer can be seen");
+    let layer = std::fs::metadata(disk.join("layer/lib.so")).unwrap();
+    let is = found.file.metadata().unwrap();
+    assert_eq!((is.dev(), is.ino()), (layer.dev(), layer.ino()));
+    assert!(!found.is_upper);
+
+    drop(found);
+    mounts.hide_first();
+    assert!(search("merged-hidden").is_none());
+}

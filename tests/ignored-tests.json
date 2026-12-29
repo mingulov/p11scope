@@ -801,6 +801,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/identity/below_overlay_tests.rs",
+      "path": "discovery::identity::below_overlay::tests::privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all",
+      "reason": "privileged: a tmpfs and overlay mounts, asks the kernel with a uprobe which layer has the file",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/inventory_coordinator/admission/demand_tests.rs",
       "path": "discovery::engine::inventory_coordinator::admission::demand_tests::privileged_first_call_in_a_second_container_joins_the_hooked_library",
       "reason": "privileged: two overlay mounts, a first call in the second one",

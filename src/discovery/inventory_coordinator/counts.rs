@@ -476,6 +476,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     Some(recovery) if recovery.blocked() => true,
                     // The reconciliation adds them.
                     Some(recovery) if self.last_calls_are_its_own(key, recovery) => true,
+                    // Nobody else ever could have them, so nothing that is
+                    // still open about the program changes that.
+                    Some(_) if self.had_one_owner(key) => false,
                     Some(recovery) if !recovery.deferred_count() => false,
                     Some(recovery) if self.retirement_exit_clean(key, recovery) => {
                         // A clean exit freezes the pair's history: its
@@ -632,6 +635,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .is_some_and(|id| self.registry.edge(caller, id).is_some())
     }
 
+    /// Whether the file of the pair belonged to one module all the time. The
+    /// kernel names the program of a call and the file; with one owner of the
+    /// file nothing is left to find out about later calls. Only a file that
+    /// several modules use needs a look at the program for them.
+    pub(super) fn had_one_owner(&self, key: PairKey) -> bool {
+        let endpoint = match self.pairs.pair_targets.get(&key) {
+            Some(PairTarget::Bound { endpoint, .. }) => self.attach_set.endpoint(*endpoint),
+            _ => None,
+        };
+        endpoint.is_some_and(|endpoint| self.attach_set.had_one_owner(endpoint.object))
+    }
+
     /// The module a bound pair counts for, while it is still the only one.
     fn sole_bound_module(&self, key: PairKey) -> Option<ModuleKey> {
         let Some(PairTarget::Bound {
@@ -786,6 +801,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let key = PairKey::of(row);
         let told = self.pairs.resume_refused_pair(&key);
         self.pairs.note_caller_after_end(&key, caller);
+        let runs = (self.adapter.record(caller)).is_some_and(|record| !record.retired);
+        if runs && !self.stop.is_stopped() {
+            self.registry.expect_look(caller);
+        }
         let held_first = self
             .pairs
             .pair_counts

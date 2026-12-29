@@ -106,7 +106,7 @@ impl NativeBinder {
                 || state
                     .exec_ns
                     .get(&record.pid)
-                    .is_some_and(|ns| *ns >= record.first_seen_ns)
+                    .is_some_and(|execs| execs.latest >= record.first_seen_ns)
                 || state.loss_ns.is_some_and(|ns| ns >= record.first_seen_ns)
                 || state.lifecycle_ns.is_none_or(|ns| ns <= record.admitted_ns)
                 || state.health_ns.is_none_or(|ns| ns <= record.admitted_ns)

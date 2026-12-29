@@ -106,6 +106,9 @@ fn a_bound_caller_without_a_mapping_edge_stays_module_level() {
     native.answer(8, 600, 55);
     let row = native.row(55, 1, 8, 100, 0);
     native.witness(vec![row]);
+    assert!(native.module_unbound().is_none(), "a look can still show it");
+    native.scene.coordinator.registry.expect_no_more_looks();
+    native.scene.coordinator.commit_batch(false).unwrap();
     let unbound = native.module_unbound().unwrap();
     assert_eq!(unbound.reasons.get("no_mapping_edge"), Some(&1));
     assert!(

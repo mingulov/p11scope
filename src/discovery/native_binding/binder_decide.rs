@@ -47,8 +47,9 @@ impl NativeBinder {
             } else {
                 UnboundReason::EvidenceIncomplete
             };
-            self.record(pending.row, Binding::Unbound(reason));
+            self.tell(pending.row, Binding::Unbound(reason), pending.told);
         }
+        self.domains[index].unanswered = UnansweredRows::default();
     }
 
     pub(super) fn record(&mut self, row: WitnessRow, binding: Binding) {
@@ -56,7 +57,11 @@ impl NativeBinder {
             Binding::Bound(_) => self.census.bound += 1,
             Binding::Unbound(reason) => *self.census.unbound.entry(reason).or_default() += 1,
         }
-        self.decided.push(Decision { row, binding });
+        self.decided.push(Decision {
+            row,
+            binding,
+            instead_of: None,
+        });
     }
 
     pub(super) fn decide_ready(
@@ -144,7 +149,15 @@ impl NativeBinder {
                 &mut self.transitions,
             );
             match outcome {
-                DecideOutcome::Decided(binding) => self.record(pending.row, binding),
+                DecideOutcome::Decided(binding) => {
+                    let told = pending.told;
+                    self.tell(pending.row.clone(), binding, told);
+                    if let Binding::Unbound(reason) = binding {
+                        let limit = self.limits.pending;
+                        let unanswered = &mut self.domains[index].unanswered;
+                        unanswered.keep(pending, told.unwrap_or(reason), limit);
+                    }
+                }
                 DecideOutcome::Hold => {
                     // The front row's exit validation deferred past the
                     // holder pool: the row keeps the front for the next
@@ -263,7 +276,9 @@ pub(super) fn decide(
     }
     // Rule 3: never a row recorded before the admission, unless its
     // pre-admission window is provably clean (late binding).
-    if row.recorded_at_ns < sighting.first_seen_ns && !state.late_window_clean(row) {
+    if row.recorded_at_ns < sighting.first_seen_ns
+        && !state.late_window_clean(row, sighting.named_ns)
+    {
         return DecideOutcome::Decided(Binding::Unbound(UnboundReason::BeforeAdmission));
     }
     // Rule 4, coverage: an incarnation admitted before exec coverage began
@@ -277,13 +292,11 @@ pub(super) fn decide(
     {
         return DecideOutcome::Decided(Binding::Unbound(UnboundReason::ExecCoverageGap));
     }
-    // Rule 4: no exec of the tgid, and no lost lifecycle evidence, at or
-    // after the admission (both horizons cover the row's insertion).
-    if state
-        .exec_ns
-        .get(&row.host_tgid)
-        .is_some_and(|&exec_ns| exec_ns >= sighting.first_seen_ns)
-    {
+    // Rule 4: no exec of the tgid between the admission and the first call, or
+    // before the program of the incarnation was read, and no lost lifecycle
+    // evidence at or after the admission (both horizons cover the row's
+    // insertion).
+    if state.exec_after_admission(row, sighting) {
         return DecideOutcome::Decided(Binding::Unbound(UnboundReason::ExecAfterAdmission));
     }
     if state
@@ -292,15 +305,18 @@ pub(super) fn decide(
     {
         return DecideOutcome::Decided(Binding::Unbound(UnboundReason::LifecycleLoss));
     }
-    // Rule 5: no competing image of the ticket. A later sequence always
-    // competes; an earlier one competes unless another incarnation holds it
-    // (this one holds none: the branch above returned) or all its rows
-    // predate this admission.
+    // Rule 5: no competing image of the ticket. A later sequence competes
+    // unless records show that the process started it after this call; an
+    // earlier one competes unless another incarnation holds it (this one holds
+    // none: the branch above returned) or all its rows predate this admission.
+    let started_later = state.execs_after(row, sighting);
     let competing = state.cookies.get(&cookie).is_some_and(|execs| {
         execs.iter().any(|(&other, seen)| {
-            other != exec
-                && (other > exec
-                    || seen.bound.is_none() && seen.last_t0_ns >= sighting.first_seen_ns)
+            if other > exec {
+                other - exec > started_later
+            } else {
+                other < exec && seen.bound.is_none() && seen.last_t0_ns >= sighting.first_seen_ns
+            }
         })
     });
     if competing {
@@ -430,7 +446,7 @@ pub(super) fn decide_retained_inner(
     if state
         .exec_ns
         .get(&row.host_tgid)
-        .is_some_and(|&exec_ns| exec_ns >= retained.first_seen_ns)
+        .is_some_and(|execs| execs.latest >= retained.first_seen_ns)
     {
         return Binding::Unbound(UnboundReason::ExecAfterAdmission);
     }

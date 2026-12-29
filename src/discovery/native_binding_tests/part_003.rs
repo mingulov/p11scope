@@ -801,11 +801,11 @@ fn a_pre_activation_exec_to_another_binary_never_joins() {
     run.world.retire(T);
     let y = run.world.admit(T, 1, 1, 250);
 
-    // Nothing was cached for X: the image's next row binds to Y, the
-    // incarnation admitted after coverage began.
+    // Nothing was cached for X: every row of the image binds to Y, the
+    // incarnation admitted after coverage began, the two earlier ones too.
     run.read(vec![row_on(d, 7, 2, T, 260, 1)]);
     run.settle();
-    assert_eq!(run.verdicts(), vec![bound(y)]);
+    assert_eq!(run.verdicts(), vec![bound(y); 3]);
 }
 
 /// C1 named boundary: a re-exec of the same binary before activation keeps

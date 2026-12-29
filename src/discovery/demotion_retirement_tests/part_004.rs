@@ -318,6 +318,7 @@ fn demotion_retirement_round4_noncompeting_module_keeps_ordinary_growth() {
 fn demotion_retirement_late_mapping_stages_withheld_growth() {
     let receipts = WorkReceipts::begin();
     let (mut native, caller) = NativeScene::new();
+    native.scene.coordinator.attach_set.forget_owners_for_test();
     native
         .scene
         .coordinator

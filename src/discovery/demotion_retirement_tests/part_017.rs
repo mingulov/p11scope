@@ -34,6 +34,7 @@ fn calls_in_rows(scene: &LiveOrder) -> u64 {
 /// does not show it, still went on, so its first count has no proven origin.
 fn proven_again() -> (LiveOrder, u64) {
     let mut scene = LiveOrder::new();
+    scene.native.scene.coordinator.attach_set.forget_owners_for_test();
     scene.called_in_first_look = true;
     scene.loaded = false;
     scene.pass(false, None);
@@ -269,9 +270,9 @@ fn a_living_row_counts_only_through_its_second_proof() {
     assert_eq!(calls_in_rows(&scene), rows);
 }
 
-/// The first call of a program is read before the record of its start. Then no
-/// known process has the calls, and the provider says how many a program made
-/// that it cannot identify.
+/// The first call of a program is read before the record of its start, and the
+/// process has another task afterwards. Then no known process has the calls,
+/// and the provider says how many a program made that it cannot identify.
 fn an_unidentified_program() -> LiveOrder {
     let mut scene = LiveOrder::new();
     let coordinator = &mut scene.native.scene.coordinator;
@@ -286,6 +287,7 @@ fn an_unidentified_program() -> LiveOrder {
     row.entry_count = 1;
     scene.read(vec![row], Vec::new());
     scene.commit();
+    scene.native.answer(7, 500, 99);
     let at = scene.native.stamps.tick();
     let batch = DiscoveryBatch::scripted(scene.native.domain, vec![exec_of(7, seen + 1)], at);
     scene.native.stage(NativeBatch::Lifecycle(batch));

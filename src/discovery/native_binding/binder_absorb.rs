@@ -37,8 +37,11 @@ impl NativeBinder {
                 state.note_loss(ts);
                 continue;
             }
-            let latest = state.exec_ns.entry(tgid).or_insert(ts);
-            *latest = (*latest).max(ts);
+            state
+                .exec_ns
+                .entry(tgid)
+                .or_insert(ExecTimes::first(ts))
+                .note(ts);
         }
         if batch.failure.is_some() {
             state.note_loss(batch.finished_ns);
@@ -125,6 +128,7 @@ impl NativeBinder {
                 state.health_ns = Some(state.health_ns.map_or(read, |was| was.max(read)));
             }
         }
+        self.ask_again(index, lookup);
         // The re-sight pass runs before the read loop: rows this batch
         // newly reads were just attempted by the read-time lookup, so
         // the pass only owes rows carried from earlier batches.
@@ -201,6 +205,7 @@ impl NativeBinder {
                 live.map(|caller| Sighting {
                     caller: caller.id,
                     first_seen_ns: caller.first_seen_ns,
+                    named_ns: caller.named_ns,
                     query: identity.query_cookie(row.domain, caller.pin),
                     // A read-time sighting is decided against the row's
                     // read; only a late sighting carries its own query
@@ -276,6 +281,7 @@ impl NativeBinder {
                 resight_due: due,
                 exit_retry_owed: exit_deferred,
                 last_attempt: None,
+                told: None,
             });
             state.next_pos += 1;
             self.census.pending += 1;

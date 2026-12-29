@@ -248,6 +248,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         count: PairCount,
         advanced: bool,
     ) {
+        if self.had_one_owner(key) {
+            return;
+        }
         let Some(recovery) = self.recovery.of(&key) else {
             return;
         };

@@ -151,6 +151,12 @@ impl CallerRegistry {
                 cookie,
                 calls,
             } => self.apply_later_unidentified_calls(&module, cookie, calls),
+            Mutation::TakeBackUnidentifiedUse {
+                module,
+                cookie,
+                reason,
+                calls,
+            } => self.apply_take_back_unidentified(&module, cookie, reason, calls),
             Mutation::NoteUnresolvedWitness => self.witness.note_unresolved(),
             Mutation::NoteUseBeforeAdmission {
                 caller,

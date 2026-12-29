@@ -155,6 +155,52 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         });
     }
 
+    /// The program of a pair is known after all: its calls leave what the
+    /// provider has of unidentified programs, and the pair begins as one whose
+    /// program was known at once.
+    pub(in crate::discovery::engine::inventory_coordinator) fn take_back_unidentified_pair(
+        &mut self,
+        key: &PairKey,
+        reason: UnboundReason,
+    ) {
+        let Some(RefusedPair {
+            owner: RefusedOwner::Unidentified { module, .. },
+            told,
+            told_ns,
+            later,
+        }) = self.pairs.refused_pairs.get(key).cloned()
+        else {
+            // It was not told at one provider: what was said stays, and the
+            // program gets the calls after it.
+            return;
+        };
+        if !matches!(
+            self.pairs.pair_targets.get(key),
+            None | Some(PairTarget::Dropped { .. })
+        ) {
+            return;
+        }
+        self.pairs.refused_pairs.remove(key);
+        self.registry
+            .take_back_unidentified_use(module, key.image, reason, told);
+        self.pairs.pair_targets.remove(key);
+        self.take_pruned_pair_base(key);
+        self.folded_pairs.base_is_known(key);
+        let read = later.unwrap_or(PairCount {
+            count: told,
+            first_ns: told_ns,
+            anchor_ns: told_ns,
+            last_ns: told_ns,
+            retirement_usable: false,
+            diagnostic_observation: 0,
+            diagnostic_transition: 0,
+        });
+        let held = self.pairs.pair_counts.get(key);
+        if read.count > 0 && held.is_none_or(|held| held.count < read.count) {
+            (self.pairs.pair_counts).insert(*key, HeldPairCount::new(read));
+        }
+    }
+
     /// The file of a counted pair belongs to no provider any more: a gap has
     /// its calls that are in no row yet, and later those that still come.
     pub(in crate::discovery::engine::inventory_coordinator) fn refuse_pair_without_provider(

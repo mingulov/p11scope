@@ -39,6 +39,8 @@ fn a_rejected_count_is_never_promoted_by_a_later_mapping() {
         210,
     );
     native.read(vec![row_b]);
+    // No further look at the program: the refusal is final.
+    native.scene.coordinator.registry.expect_no_more_looks();
     native.scene.coordinator.commit_batch(false).unwrap();
     // Premise: the witness went module-level (no edge to place on).
     let placement = native.scene.coordinator.registry.witness_placement();

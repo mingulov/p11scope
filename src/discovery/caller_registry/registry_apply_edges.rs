@@ -41,9 +41,18 @@ impl WitnessCounts {
         self.witness_placement.unresolved += 1;
     }
 
+    /// A row that was told at its module gets a caller.
+    pub(crate) fn take_back_module_row(&mut self) {
+        self.witness_placement.module = self.witness_placement.module.saturating_sub(1);
+    }
+
     /// A later waiting count has all calls of this one.
     pub(crate) fn note_contained(&mut self, pending_id: u64, later: u64) {
         self.contained_counts.insert(pending_id, later);
+    }
+
+    pub(super) fn is_contained_in(&self, pending_id: u64, later: u64) -> bool {
+        self.contained_counts.get(&pending_id) == Some(&later)
     }
 
     /// The last publication's count placements, in apply order.

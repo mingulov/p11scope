@@ -273,6 +273,16 @@ impl<'a> Judge<'a> {
             .map(|(gap, repeats)| (gap, gap.units.unwrap_or(0) * repeats))
     }
 
+    /// Whether all calls of a program that was started several times are told:
+    /// in its rows, or in the row of the library that has those that ended.
+    fn told_of_each_start(&self, files: &Files, lib: usize, pair: &Pair) -> bool {
+        let modules = self.report.shown.modules.iter();
+        let of_lib = modules.filter(|module| lib_of(self.report, files, module.id) == lib);
+        let ended = of_lib.filter_map(|module| module.departed_use.as_ref());
+        let ended: u64 = ended.map(|ended| ended.entries).sum();
+        pair.starts > 1 && pair.told() + ended >= pair.read
+    }
+
     /// The calls of each program stand in its row.
     fn programs(&mut self, files: &Files, complete: bool) {
         let shown = &self.report.shown;
@@ -295,6 +305,9 @@ impl<'a> Judge<'a> {
                 continue;
             }
             let of_lib = |module: ModuleId| lib_of(self.report, files, module) == *lib;
+            if self.told_of_each_start(files, *lib, pair) {
+                continue;
+            }
             let callers: Vec<CallerId> = pair.rows.iter().map(|row| row.caller).collect();
             let gap = self.refused().find(|(gap, _)| {
                 gap.module.is_none_or(of_lib)
@@ -360,7 +373,9 @@ impl<'a> Judge<'a> {
                     _ => continue,
                 };
                 let was = between(since, until);
-                if was > says {
+                // The row of one start says nothing of the calls of another.
+                // `programs` looks at whether those are told.
+                if was > says && pair.starts == 1 {
                     let others = if pair.told() < pair.read {
                         "some"
                     } else {

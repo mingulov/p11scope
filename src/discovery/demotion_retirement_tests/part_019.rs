@@ -2,8 +2,8 @@
 /// process, which already saw the new program. The record replaces the row by
 /// a second one. Each call is told once, whenever the library and the first
 /// call come, on a quiet and on a busy machine, and however it ends: in the
-/// second row, in a gap, or as a call of an unidentified program when the
-/// record came after the first call. The first row has none of them.
+/// second row or in a gap, also when the record came after the first call. The
+/// first row has none of them, and none is left without a program.
 #[test]
 fn calls_are_told_once_after_a_late_record_of_the_program_start() {
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,11 +118,7 @@ fn calls_are_told_once_after_a_late_record_of_the_program_start() {
                 let (rows, gaps) = (calls_in_rows(&scene), calls_named_in_gaps(&scene));
                 let told = (first_row, rows, gaps, unidentified);
                 ran += 1;
-                let all_unidentified = row_at == 0 && unidentified == 44;
-                if first_row != 0
-                    || rows + gaps + unidentified != 44
-                    || all_unidentified != (row_at == 0)
-                {
+                if first_row != 0 || rows + gaps != 44 || unidentified != 0 {
                     wrong.push(format!("{case}: {told:?}"));
                 }
             }

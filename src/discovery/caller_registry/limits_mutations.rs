@@ -179,6 +179,14 @@ pub(super) enum Mutation {
         cookie: DomainCookie,
         calls: u64,
     },
+    /// The program of such an image is known now: its `NoteUnboundWitness`
+    /// with these calls no longer holds.
+    TakeBackUnidentifiedUse {
+        module: ModuleKey,
+        cookie: DomainCookie,
+        reason: UnboundReason,
+        calls: u64,
+    },
     NoteUnresolvedWitness,
     NoteUseBeforeAdmission {
         caller: CallerId,

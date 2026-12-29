@@ -202,6 +202,7 @@ impl CallerRegistry {
             coverage: registry_coverage::RegistryCoverage::new(),
             unidentified: registry_unbound::UnidentifiedImages::new(),
             witness: registry_apply_edges::WitnessCounts::new(),
+            early_uses: early_uses::EarlyUses::new(),
             folded: registry_views::FoldedGlobals::new(),
             semantic_budget: registry_coverage::SemanticBudget::new(),
             grants: instance_input::JointGrants::new(),

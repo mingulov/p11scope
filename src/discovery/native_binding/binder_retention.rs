@@ -44,6 +44,9 @@ impl NativeBinder {
                 .iter()
                 .map(|pending| pending.row.host_tgid)
                 .collect();
+            domain
+                .unanswered
+                .retain(|tgid| protected(tgid) || !gone(tgid));
             // Cheap evidence/protection checks precede the `/proc` read.
             domain.exec_ns.retain(|tgid, _latest| {
                 if protected(*tgid) || pending_tgids.contains(tgid) {
@@ -128,9 +131,14 @@ impl NativeBinder {
             .iter()
             .map(|domain| domain.cookies.values().map(BTreeMap::len).sum::<usize>())
             .sum();
+        let unanswered = (self.domains.iter())
+            .map(|domain| domain.unanswered.len())
+            .sum();
         BinderRetentionRows {
-            exec_ns: counter_row(exec_ns, size_of::<(u32, u64)>(), HEAP_MAP_ENTRY),
-            cookies: counter_row(cookies, size_of::<(u64, ExecSeen)>(), HEAP_MAP_ENTRY),
+            exec_ns: counter_row(exec_ns, size_of::<(u32, ExecTimes)>(), HEAP_MAP_ENTRY),
+            // One entry of the line, with the rows that nobody was found for.
+            cookies: counter_row(cookies, size_of::<(u64, ExecSeen)>(), HEAP_MAP_ENTRY)
+                .with(counter_row(unanswered, size_of::<Unanswered>(), 0)),
         }
     }
 

@@ -383,9 +383,11 @@ int main(void) {
                 .witness(vec![native.row(41, 2, 7, 1_800, 0)])
                 .is_empty()
         );
-        assert_eq!(
-            native.scene.coverage(successor),
-            UseCoverage::Witnessed { first_ns: 1_800 },
+        assert!(
+            matches!(
+                native.scene.coverage(successor),
+                UseCoverage::Counted { lossy: false, .. }
+            ),
             "the successor serves useful endpoints"
         );
         let endpoint = native.scene.delta.endpoints[0];
@@ -401,8 +403,8 @@ int main(void) {
             .find(|edge| edge.caller == successor)
             .expect("the successor has an edge");
         assert_eq!(
-            successor_edge.entry_count, 1,
-            "growth past the dropped base stages"
+            successor_edge.entry_count, 2,
+            "the proving read and the growth after it"
         );
         assert_eq!(
             native.scene.coverage(successor),

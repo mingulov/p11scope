@@ -12,6 +12,7 @@ use super::*;
 pub(super) struct Sighting {
     pub(super) caller: CallerId,
     pub(super) first_seen_ns: u64,
+    pub(super) named_ns: u64,
     pub(super) query: CookieQuery,
     /// Whether a re-sight pass installed this sighting after the row's
     /// read (`false`: taken at read time, decided against the read). A
@@ -79,6 +80,8 @@ pub(super) struct Pending {
     /// A row decides sightingless only on a miss from its own batch;
     /// an earlier miss is stale once later evidence may have arrived.
     pub(super) last_attempt: Option<u64>,
+    /// What was told of the row already, when it is decided once more.
+    pub(super) told: Option<UnboundReason>,
 }
 
 /// Whether `candidate` may carry the row at `event_ns`: proven
@@ -131,9 +134,11 @@ pub(super) struct DomainState {
     pub(super) malformed: u64,
     /// Latest instant at which lifecycle evidence may have been lost.
     pub(super) loss_ns: Option<u64>,
-    /// Latest exec record instant per tgid.
-    pub(super) exec_ns: HashMap<u32, u64>,
+    /// The last two exec record instants per tgid.
+    pub(super) exec_ns: HashMap<u32, ExecTimes>,
     pub(super) pending: VecDeque<Pending>,
+    /// Rows that were decided without a program.
+    pub(super) unanswered: UnansweredRows,
     /// Re-sight attempts still owed, as absolute row positions (see
     /// `popped`/`next_pos`): the pass cursor. Each pass pops from the
     /// front within its visit and query allowances and pushes
@@ -190,6 +195,7 @@ impl DomainState {
             loss_ns: None,
             exec_ns: HashMap::new(),
             pending: VecDeque::new(),
+            unanswered: UnansweredRows::default(),
             owed: VecDeque::new(),
             decision_owed: false,
             popped: 0,
@@ -234,20 +240,51 @@ impl DomainState {
         self.coverage_ns.is_none_or(|start| first_seen_ns < start)
     }
 
+    /// Whether the process may have started another program between the two
+    /// instants, or at one of them.
+    fn exec_within(&self, tgid: u32, from_ns: u64, to_ns: u64) -> bool {
+        self.exec_ns.get(&tgid).is_some_and(|execs| {
+            // Of the starts before these two nothing is known but that they
+            // were not later.
+            let last = if execs.latest > to_ns {
+                execs.before
+            } else {
+                Some(execs.latest)
+            };
+            last.is_some_and(|exec_ns| exec_ns >= from_ns)
+        })
+    }
+
+    /// Whether the process may have started another program between its first
+    /// sight and the first call, or before its program was read. A start after
+    /// both changes nothing about whose the call is.
+    pub(super) fn exec_after_admission(&self, row: &WitnessRow, sighting: &Sighting) -> bool {
+        let until = row.recorded_at_ns.max(sighting.named_ns);
+        self.exec_within(row.host_tgid, sighting.first_seen_ns, until)
+    }
+
+    /// How many starts of another program are recorded after the first call and
+    /// after the program was read, of the last two.
+    pub(super) fn execs_after(&self, row: &WitnessRow, sighting: &Sighting) -> u64 {
+        let until = row.recorded_at_ns.max(sighting.named_ns);
+        let Some(execs) = self.exec_ns.get(&row.host_tgid) else {
+            return 0;
+        };
+        let known = [Some(execs.latest), execs.before];
+        known.iter().flatten().filter(|at| **at > until).count() as u64
+    }
+
     /// Whether a row recorded before its incarnation's admission may
     /// still bind (late binding): exec coverage already covered the
-    /// row's instant, and no exec of the tgid or lost lifecycle
-    /// evidence is recorded at or after it, so no exec hides between
-    /// the row and the admission. Unknown coverage fails closed.
-    pub(super) fn late_window_clean(&self, row: &WitnessRow) -> bool {
-        !self.predates_coverage(row.recorded_at_ns)
-            && !self
-                .exec_ns
-                .get(&row.host_tgid)
-                .is_some_and(|&exec_ns| exec_ns >= row.recorded_at_ns)
-            && !self
-                .loss_ns
-                .is_some_and(|loss_ns| loss_ns >= row.recorded_at_ns)
+    /// row's instant, and no exec of the tgid until its program was read,
+    /// and no lost lifecycle evidence, is recorded at or after it, so no
+    /// exec hides between the row and the admission. Unknown coverage
+    /// fails closed.
+    pub(super) fn late_window_clean(&self, row: &WitnessRow, named_ns: u64) -> bool {
+        let called_ns = row.recorded_at_ns;
+        !self.predates_coverage(called_ns)
+            && !self.exec_within(row.host_tgid, called_ns, named_ns)
+            && !self.loss_ns.is_some_and(|loss_ns| loss_ns >= called_ns)
     }
 
     /// The row waits for the revalidation pass: its incarnation predates a
@@ -259,6 +296,30 @@ impl DomainState {
                 .sighting
                 .as_ref()
                 .is_some_and(|sighting| self.predates_coverage(sighting.first_seen_ns))
+    }
+}
+
+/// When a process last started another program, and the time before that.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ExecTimes {
+    pub(super) latest: u64,
+    before: Option<u64>,
+}
+
+impl ExecTimes {
+    pub(super) fn first(at_ns: u64) -> Self {
+        Self {
+            latest: at_ns,
+            before: None,
+        }
+    }
+
+    pub(super) fn note(&mut self, at_ns: u64) {
+        let (latest, other) = (self.latest.max(at_ns), self.latest.min(at_ns));
+        if other < latest {
+            self.before = self.before.max(Some(other));
+        }
+        self.latest = latest;
     }
 }
 

@@ -233,8 +233,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // A process whose end is known counts the same way: its last calls
             // may have been read before the end was known, and the counters
             // report a count only once.
-            if (exit_clean || classification_pending && last_calls_own)
-                && held.is_some_and(|held| held.count > recovery.watermark())
+            // The same holds for a file that never had another owner.
+            let one_owner = !recovery.blocked() && live.is_some() && self.had_one_owner(key);
+            let later = held.is_some_and(|held| held.count > recovery.watermark());
+            if (one_owner || (exit_clean || classification_pending && last_calls_own) && later)
                 && let Some(module) = self.sole_bound_module(key)
             {
                 self.resume_deferred_count(key, &mut recovery, &module, held);
@@ -303,6 +305,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 } else {
                     recovery.clear_reads();
                 }
+                self.recovery.recoveries.insert(key, recovery);
+                continue;
+            }
+            // The process ended and all its calls are counted: nothing is left
+            // that a look at it could prove.
+            if live.is_none() {
                 self.recovery.recoveries.insert(key, recovery);
                 continue;
             }

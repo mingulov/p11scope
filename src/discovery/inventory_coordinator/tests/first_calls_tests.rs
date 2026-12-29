@@ -107,11 +107,9 @@ fn counts_for_a_successor_reviving_past_a_zero_tombstone_are_whole() {
 }
 
 #[test]
-fn counts_for_a_successor_rebinding_past_a_nonzero_drop_start_after_it() {
-    // Complement of the zero-drop arm: the pre-mint rows drop
-    // with 5 attributed (folded to the unbound bucket, not the
-    // edge), and the successor's rebind starts past them: refresh to
-    // 44 reads 39.
+fn a_successor_gets_the_calls_that_were_read_before_it_was_known() {
+    // The first 5 calls are read before the program that made them has a
+    // caller. They have its key, so its row takes them: 44, not 39.
     let (mut native, caller, _setup, ordinary) = watched_native_with_setup();
     native.answer(7, 500, 41);
     let mut first = native.row(41, 1, 7, 100, ordinary);
@@ -138,14 +136,12 @@ fn counts_for_a_successor_rebinding_past_a_nonzero_drop_start_after_it() {
         .edges()
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
-    assert_eq!(edge.entry_count, 39);
+    assert_eq!(edge.entry_count, 44);
 }
 
 #[test]
-fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_start_after_it() {
-    // Tombstoned twin of the nonzero-drop pin: the drop of 5
-    // prunes to a nonzero tombstone, and the revival starts past it:
-    // refresh to 44 reads 39.
+fn a_successor_gets_the_calls_of_a_pair_that_was_put_away() {
+    // The same when the pair was put away in between.
     let (mut native, caller, _setup, ordinary) = watched_native_with_setup();
     native.answer(7, 500, 41);
     let mut first = native.row(41, 1, 7, 100, ordinary);
@@ -177,5 +173,5 @@ fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_start_after_it() {
         .edges()
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
-    assert_eq!(edge.entry_count, 39);
+    assert_eq!(edge.entry_count, 44);
 }

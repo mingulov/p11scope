@@ -15,11 +15,10 @@ fn rows_and_gaps_add_up_to_the_kernels_count() {
         // No row: the scan never found the provider in the process.
         (&[Row(25)], (0, 25)),
         (&[Row(3), Count(10), Count(25)], (0, 25)),
-        // The provider is found late and the kernel's row does not come again.
-        (&[Row(3), Mapped, Count(10), Count(25)], (0, 25)),
-        // It comes again: the row starts late and has what was not told yet.
-        (&[Row(3), Mapped, Count(10), Row(10), Count(25)], (22, 3)),
-        (&[Row(3), Count(10), Mapped, Row(3)], (7, 3)),
+        // The provider is found late: the calls waited for that.
+        (&[Row(3), Mapped, Count(10), Count(25)], (25, 0)),
+        (&[Row(3), Mapped, Count(10), Row(10), Count(25)], (25, 0)),
+        (&[Row(3), Count(10), Mapped, Row(3)], (10, 0)),
         (&[Row(3), Count(10), Quiet, Count(25)], (0, 25)),
     ];
     for (steps, want) in cases {
@@ -101,6 +100,9 @@ fn refused_pairs_keep_one_entry_for_each_row_of_the_kernel() {
         rows.push(row);
     }
     native.witness(rows);
+    // Until no look can come that shows the provider in them.
+    native.scene.coordinator.registry.expect_no_more_looks();
+    native.scene.coordinator.commit_batch(false).unwrap();
     let kept = |native: &NativeScene| native.scene.coordinator.pairs.refused_pairs.len();
     assert_eq!(kept(&native), PIDS.len(), "every pair is refused");
     for pid in PIDS {
@@ -127,7 +129,7 @@ fn refused_pairs_keep_one_entry_for_each_row_of_the_kernel() {
 fn calls_after_the_end_start_where_the_pair_was_told() {
     use Step::*;
     let cases: [Case<(u64, u64)>; 3] = [
-        (&[&[Row(3)], &[Mapped, Row(3)], &[End], &[Count(8)]], (0, 8)),
+        (&[&[Row(3)], &[Mapped, Row(3)], &[End], &[Count(8)]], (3, 5)),
         (
             &[
                 &[Row(3)],
@@ -136,7 +138,7 @@ fn calls_after_the_end_start_where_the_pair_was_told() {
                 &[Count(8)],
                 &[Count(9)],
             ],
-            (0, 9),
+            (3, 6),
         ),
         (&[&[Mapped, Row(3)], &[End], &[Count(8)]], (3, 5)),
     ];

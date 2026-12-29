@@ -16,6 +16,7 @@ impl CallerLookup<Pin> for ExitFirstLive {
         (pid == T && self.live.get()).then_some(LiveCaller {
             id: self.caller,
             first_seen_ns: 2_000,
+            named_ns: 2_000,
             pin: &self.pin,
         })
     }
@@ -370,7 +371,8 @@ fn same_binary_re_exec_splits_by_exec_id() {
     let successor = run.world.admit(T, 1, 1, 2_500);
     run.read(vec![row_on(d, 7, 2, T, 2_600, 3)]);
     run.settle();
-    assert_eq!(run.verdicts(), vec![bound(successor)]);
+    // The row that proved the exec is its own too.
+    assert_eq!(run.verdicts(), vec![bound(successor), bound(successor)]);
     assert!(run.binder.take_transitions().is_empty());
     // Both images keep their incarnations.
     run.read(vec![
@@ -880,4 +882,31 @@ fn an_exit_snapshot_decides_only_against_a_validator() {
         Some(&Holder7),
     );
     assert_eq!(run.verdicts(), vec![bound(CallerId(7))]);
+}
+
+/// A program starts another one after its call: the call stays its own. One
+/// that is recorded before the call leaves open which of the two called.
+#[test]
+fn an_exec_after_the_first_call_does_not_unbind_the_row() {
+    for (execs, whose) in [
+        (&[1_600][..], None),
+        (&[1_600, 1_700], Some(UnboundReason::ExecAfterAdmission)),
+        (&[900, 1_600], None),
+        (&[1_400, 1_600], Some(UnboundReason::ExecAfterAdmission)),
+        (&[1_600, 1_400], Some(UnboundReason::ExecAfterAdmission)),
+        (&[1_400], Some(UnboundReason::ExecAfterAdmission)),
+    ] {
+        let mut run = Run::new();
+        let d = run.domain;
+        let x = run.world.admit(T, 1, 0, 1_000);
+        run.world.answer(T, 1, d, cookie(d, 7));
+        run.read(vec![row(d, 7, 1, T, 1_500)]);
+        let records: Vec<_> = execs.iter().map(|at| (T, *at)).collect();
+        run.drain(&records);
+        run.read(Vec::new());
+        // Only the last two starts are kept: with two after the call, an
+        // earlier one is not ruled out.
+        let want = whose.map_or(bound(x), unbound);
+        assert_eq!(run.verdicts(), vec![want], "{execs:?}");
+    }
 }

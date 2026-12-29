@@ -107,6 +107,11 @@ pub(crate) mod posed {
         posed
     }
 
+    /// The clock of a scene that has all its times from [`pose_all`].
+    pub(crate) fn scene_clock() -> Option<fn() -> Option<u64>> {
+        ZERO.get().map(|_| monotonic_ns as fn() -> Option<u64>)
+    }
+
     /// So much time goes by.
     pub(crate) fn advance(by: Duration) {
         NOW.set(NOW.get().map(|now| now + by));

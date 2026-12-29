@@ -4,6 +4,7 @@ fn round4_late_initial_handle_requires_new_fence(delayed_staging: bool, competin
 
     let receipts = WorkReceipts::begin();
     let mut scene = round4_placed_with_known_b();
+    scene.native.scene.coordinator.attach_set.forget_owners_for_test();
     scene.apply(
         members_catalog_paths(&scene, &[(7, scene.caller, 41)], &[&scene.a], 200),
         200,

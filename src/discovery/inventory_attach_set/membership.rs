@@ -218,6 +218,26 @@ impl InventoryAttachSet {
         self.by_member.get(&endpoint).into_iter().flatten()
     }
 
+    /// Whether the functions of this file have belonged to one module only, for
+    /// as long as the file is hooked. Then every call through it is a use of
+    /// that module, whenever it was made and whatever is known of the program.
+    /// `false` also when it cannot be told.
+    pub(crate) fn had_one_owner(&self, object: AttachObjectId) -> bool {
+        !self.owners_unrecorded
+            && matches!(self.owners.get(&object), Some(Some(_)))
+            && self
+                .objects
+                .get(object.0 as usize)
+                .is_some_and(|object| !object.has_ended())
+    }
+
+    /// Test-only: as if some file had several owners, so that a change of the
+    /// owner is possible.
+    #[cfg(test)]
+    pub(crate) fn forget_owners_for_test(&mut self) {
+        self.owners_unrecorded = true;
+    }
+
     /// The endpoints one admitted module holds, or `None` when the set
     /// never admitted it. The capture coverage producer (Task 6 C3) reads
     /// this to tell a completely attached module from a partial one.
@@ -318,7 +338,16 @@ impl InventoryAttachSet {
                 }
             }
         }
+        self.owners_unrecorded |= members.is_none();
         for member in members.iter().flatten() {
+            let object = self.endpoints[member.0 as usize].object;
+            let owner = self
+                .owners
+                .entry(object)
+                .or_insert_with(|| Some(key.clone()));
+            if owner.as_ref().is_some_and(|owner| owner != key) {
+                *owner = None;
+            }
             self.by_member
                 .entry(*member)
                 .or_default()

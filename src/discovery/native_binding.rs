@@ -29,8 +29,9 @@
 //!    incarnation's image: the same task held the same image from the
 //!    row to the sighting, so no pre-admission exec could have swapped
 //!    it. Anything unprovable stays [`UnboundReason::BeforeAdmission`].
-//! 4. No exec record for `T` was seen at or after `X`'s admission, and no
-//!    lifecycle evidence was lost at or after it. The decision waits until
+//! 4. No exec record for `T` was seen between `X`'s admission and `t0`, nor before the
+//!    program that `X` names was read, and no
+//!    lifecycle evidence was lost at or after the admission. The decision waits until
 //!    both a complete lifecycle drain and a readable health read started
 //!    after the row was read: an exec that preceded the row's insertion was
 //!    submitted (or counted lost) before the row existed, so both horizons
@@ -91,7 +92,10 @@
 //! proves `X`'s image ended (a leader exec advances `E` under one ticket; a
 //! nonleader exec replaces the leader task under the held pidfd). That is an
 //! [`ExecTransition`]: the coordinator retires `X` and mints its successor.
-//! The proving row itself stays unbound: the successor is admitted after it.
+//! The proving row itself is unbound until its successor is admitted.
+//!
+//! Every row that is decided without a program is decided once more when its
+//! process has a caller that it was not compared with (`binder_ask_again`).
 //!
 //! What this does not claim: the `ImageGuard` `Exact` contract. The
 //! specifically approved inventory-owner guard may check an independently
@@ -114,6 +118,7 @@ mod metadata;
 pub(crate) use metadata::{BinderMetadataImage, BinderMetadataKey};
 
 mod binder_absorb;
+mod binder_ask_again;
 mod binder_coverage;
 mod binder_current;
 mod binder_decide;
@@ -124,6 +129,7 @@ mod census;
 mod domain;
 mod lookup;
 mod native_identity;
+use self::binder_ask_again::{Unanswered, UnansweredRows};
 pub(crate) use self::census::*;
 pub(crate) use self::domain::*;
 pub(crate) use self::lookup::*;
@@ -245,7 +251,7 @@ impl NativeBinder {
             #[cfg(test)]
             fold_sequence_visits: 0,
             #[cfg(test)]
-            resight_clock: None,
+            resight_clock: crate::clock::posed::scene_clock(),
         }
     }
 

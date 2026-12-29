@@ -430,6 +430,9 @@ impl CallerRegistry {
         #[cfg(test)]
         self.note_registry_visits(staged.len());
         for (position, mutation) in staged.into_iter().enumerate() {
+            let Some(mutation) = self.keep_early_use(mutation) else {
+                continue;
+            };
             let count = if observer.is_some() {
                 match &mutation {
                     Mutation::NoteCountedUse {
@@ -464,6 +467,7 @@ impl CallerRegistry {
                 observer.as_mut().expect("enabled count observer")(count);
             }
         }
+        self.settle_early_uses();
         // Retention follows every apply, on the plain and joint paths
         // alike: staged rows just landed in the live maps, so fold the
         // run-wide images past the bound before any reader runs.

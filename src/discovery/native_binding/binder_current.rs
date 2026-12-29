@@ -50,7 +50,7 @@ impl NativeBinder {
         if state
             .exec_ns
             .get(&pid)
-            .is_some_and(|at| *at >= live.first_seen_ns)
+            .is_some_and(|execs| execs.latest >= live.first_seen_ns)
             || state.loss_ns.is_some_and(|at| at >= live.first_seen_ns)
         {
             return None;
@@ -164,7 +164,7 @@ impl NativeBinder {
         } else if state
             .exec_ns
             .get(&request.pid)
-            .is_some_and(|ns| *ns >= sighting.first_seen_ns)
+            .is_some_and(|execs| execs.latest >= sighting.first_seen_ns)
         {
             Some(UnboundReason::ExecAfterAdmission)
         } else if state.loss_ns.is_some_and(|ns| ns >= sighting.first_seen_ns) {

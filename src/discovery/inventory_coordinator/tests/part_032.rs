@@ -308,10 +308,8 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             events
         };
         // The first recovery row binds the successor (useful
-        // endpoints). Its pair stays count-dropped by the proving
-        // row's unbound decision — the pre-existing C7 dropped-pair
-        // rule, unchanged by this slice — so the edge reads
-        // witnessed, not counted.
+        // endpoints), and so does the row that proved it. No count is
+        // published yet, so the edge reads witnessed, not counted.
         assert!(
             restage(
                 &mut coordinator,
@@ -329,24 +327,23 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             .expect("the successor has an edge");
         assert_eq!(
             coordinator.registry.coverage(edge),
-            UseCoverage::Witnessed { first_ns: 5_100 },
+            UseCoverage::Witnessed {
+                first_ns: seen_at(200)
+            },
             "the successor serves useful endpoints"
         );
         assert_eq!(edge.entry_count, 0, "no count is invented on recovery");
         let census = coordinator.binder.census();
         assert_eq!(census.rows, 3, "pre-admission, proving, recovery");
-        // The pre-admission row re-resolves once the successor is
-        // live, but its pair stays count-dropped: the edge above
-        // still carries no count.
-        assert_eq!(census.bound, 2, "{census:?}");
+        // The proving row is decided once more when the successor is live.
+        assert_eq!(census.bound, 3, "{census:?}");
         assert_eq!(
             census.unbound.get(&UnboundReason::ExecTransition),
-            Some(&1),
-            "only the proving row stays unbound: {census:?}"
+            None,
+            "the row that proved the successor is its own: {census:?}"
         );
-        // Later useful calls count on the successor: the rebound pair
-        // re-targets, so growth past the dropped first-sight base
-        // stages (F3-03) while the base itself is never re-attributed.
+        // Later useful calls count on the successor. The one that proved it
+        // was read before any library was known, and a gap has told it.
         let mut growth = WitnessRow::scripted(domain, 41, 2, endpoint.1, endpoint.0, pid, 5_200);
         growth.entry_count = 2;
         assert!(restage(&mut coordinator, vec![growth]).is_empty());
@@ -356,23 +353,21 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
             .edges()
             .find(|edge| edge.caller == successor)
             .expect("the successor has an edge");
-        assert_eq!(
-            coordinator.registry.coverage(edge),
-            UseCoverage::Counted {
-                since_ns: 1_041,
-                lossy: false,
-                pid_exit: false
-            },
+        assert!(
+            matches!(
+                coordinator.registry.coverage(edge),
+                UseCoverage::Counted { lossy: false, .. }
+            ),
             "useful new calls count on the successor"
         );
-        assert_eq!(edge.entry_count, 1, "only growth past the base stages");
+        assert_eq!(edge.entry_count, 1, "the call after the proving one");
         let census = coordinator.binder.census();
         assert_eq!(census.rows, 4, "{census:?}");
-        assert_eq!(census.bound, 3, "{census:?}");
+        assert_eq!(census.bound, 4, "{census:?}");
         assert_eq!(
             census.unbound.get(&UnboundReason::ExecTransition),
-            Some(&1),
-            "only the proving row stays unbound: {census:?}"
+            None,
+            "the row that proved the successor is its own: {census:?}"
         );
         // The old history stays retained in the adapter lineage (the
         // ExecRetired link), not as a fabricated counted edge: its

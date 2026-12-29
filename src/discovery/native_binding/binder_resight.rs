@@ -221,6 +221,7 @@ impl NativeBinder {
                     pending.sighting = Some(Sighting {
                         caller: caller.id,
                         first_seen_ns: caller.first_seen_ns,
+                        named_ns: caller.named_ns,
                         query: identity.query_cookie(pending.row.domain, caller.pin),
                         late: true,
                         sighted_ns: None,

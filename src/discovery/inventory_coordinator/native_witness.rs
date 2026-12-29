@@ -601,7 +601,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         decision: Decision,
         learned: &mut Option<LearnedExeMaps>,
     ) -> Result<(), String> {
-        let Decision { row, binding } = decision;
+        let Decision {
+            row,
+            binding,
+            instead_of,
+        } = decision;
+        if let Some(reason) = instead_of {
+            self.take_back_unidentified_pair(&PairKey::of(&row), reason);
+        }
         let modules = match self.witness_modules(&row) {
             Ok(modules) => modules,
             Err(reason) => {

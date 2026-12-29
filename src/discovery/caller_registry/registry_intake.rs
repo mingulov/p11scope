@@ -214,6 +214,23 @@ impl CallerRegistry {
         });
     }
 
+    /// Stage that the program of an image told of for `reason` is known now,
+    /// so the `calls` told of it leave the unidentified use.
+    pub(crate) fn take_back_unidentified_use(
+        &mut self,
+        module: ModuleKey,
+        cookie: DomainCookie,
+        reason: UnboundReason,
+        calls: u64,
+    ) {
+        self.intake.staged.push(Mutation::TakeBackUnidentifiedUse {
+            module,
+            cookie,
+            reason,
+            calls,
+        });
+    }
+
     /// Stage `calls` more of an unidentified image: its counter was read
     /// again after its row was told of.
     pub(crate) fn note_later_unidentified_calls(
@@ -398,7 +415,7 @@ impl CallerRegistry {
         mut unit: impl FnMut() -> bool,
     ) -> Option<HashSet<CallerId>> {
         let mut callers = HashSet::new();
-        for mutation in self.intake.staged() {
+        for mutation in self.intake.staged().iter().chain(self.early_uses.waiting()) {
             if let Mutation::NoteCountedUse { caller, .. }
             | Mutation::NotePendingCount { caller, .. } = mutation
             {
@@ -557,6 +574,7 @@ impl CallerRegistry {
     /// Stage one caller retirement: the caller's edges end with the
     /// reason and its counts freeze. Evidence is retained.
     pub(crate) fn retire_caller(&mut self, caller: CallerId, reason: String, at_ns: u64) {
+        self.expect_no_look(caller);
         self.intake.staged.push(Mutation::RetireCaller {
             caller,
             reason,

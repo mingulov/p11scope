@@ -10,6 +10,8 @@ use super::*;
 pub(crate) struct LiveCaller<'a, Pin> {
     pub id: CallerId,
     pub first_seen_ns: u64,
+    /// By when its program was read, `u64::MAX` when not known.
+    pub named_ns: u64,
     pub pin: &'a Pin,
 }
 
@@ -106,6 +108,7 @@ impl<Source: ProcessSource> CallerLookup<Source::Pin> for CallerAdapter<Source> 
         Some(LiveCaller {
             id: record.id,
             first_seen_ns: record.first_seen_ns,
+            named_ns: self.named_ns(record.id),
             pin,
         })
     }

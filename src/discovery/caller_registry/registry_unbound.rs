@@ -437,6 +437,102 @@ impl CallerRegistry {
         self.insert_run_wide_unbound_image(limit, true, image);
     }
 
+    /// The program of a row that was told with `calls` calls as one of an
+    /// unidentified image is known: the exact reverse of what was told.
+    pub(super) fn apply_take_back_unidentified(
+        &mut self,
+        key: &ModuleKey,
+        cookie: DomainCookie,
+        reason: UnboundReason,
+        calls: u64,
+    ) {
+        let Some(id) = self.records.module_id(key) else {
+            return;
+        };
+        let Some(module) = self.records.module_mut(id) else {
+            return;
+        };
+        let Some(unbound) = module.unbound_use.as_mut() else {
+            return;
+        };
+        unbound.rows = unbound.rows.saturating_sub(1);
+        unbound.entries = unbound.entries.saturating_sub(calls);
+        if let Some(rows) = unbound.reasons.get_mut(reason.code()) {
+            *rows = rows.saturating_sub(1);
+            if *rows == 0 {
+                unbound.reasons.remove(reason.code());
+            }
+        }
+        if let Some(known) = unbound.images.get_mut(&cookie) {
+            known.calls_at_least = known.calls_at_least.saturating_sub(calls);
+            if known.calls_at_least == 0 {
+                unbound.images.remove(&cookie);
+            }
+        } else {
+            unbound.pids_dropped = unbound.pids_dropped.saturating_sub(1);
+        }
+        let none_left = unbound.rows == 0;
+        if none_left {
+            module.unbound_use = None;
+        }
+        self.witness.take_back_module_row();
+        self.take_back_run_wide_image(cookie, calls);
+        if none_left {
+            self.unidentified
+                .witness_gap_memo
+                .remove(&(key.clone(), UNBOUND_USE_SUBJECT));
+            let told: Vec<RegistryGap> = (self.gaps().iter())
+                .filter(|gap| gap.module == Some(id) && gap.subject == UNBOUND_USE_SUBJECT)
+                .cloned()
+                .collect();
+            for gap in told {
+                self.gap_log.classify(&gap, GapClass::Cleared);
+            }
+        }
+    }
+
+    /// The run-wide side of a row that is taken back. The image goes when no
+    /// provider has it any more. One that was folded so long ago that its
+    /// group is forgotten stays: which group to correct is not known.
+    fn take_back_run_wide_image(&mut self, cookie: DomainCookie, calls: u64) {
+        let held = (self.records.modules())
+            .filter_map(|module| module.unbound_use.as_ref())
+            .any(|unbound| unbound.images.contains_key(&cookie));
+        let images = &mut self.unidentified;
+        if let Some(known) = images.unidentified_images.get_mut(&cookie) {
+            known.calls_at_least = known.calls_at_least.saturating_sub(calls);
+            if !held {
+                images.unidentified_images.remove(&cookie);
+            }
+            return;
+        }
+        let Some(group) = images.unidentified_fold_ring.get(&cookie).cloned() else {
+            return;
+        };
+        let gone = u64::from(!held);
+        if let Some(bucket) = images.unidentified_folded.get_mut(&group) {
+            bucket.images = bucket.images.saturating_sub(gone);
+            bucket.calls = bucket.calls.saturating_sub(calls);
+            if bucket.images == 0 {
+                images.unidentified_folded.remove(&group);
+            }
+        } else {
+            images.unidentified_fold_overflow_images = images
+                .unidentified_fold_overflow_images
+                .saturating_sub(gone);
+            images.unidentified_fold_overflow_calls = images
+                .unidentified_fold_overflow_calls
+                .saturating_sub(calls);
+        }
+        if !held {
+            images.unidentified_folded_total = images.unidentified_folded_total.saturating_sub(1);
+            images.unidentified_fold_ring.remove(&cookie);
+            images
+                .unidentified_fold_ring_order
+                .retain(|folded| *folded != cookie);
+        }
+    }
+
     /// Insert `image` into the run-wide slice-1 image set: a
     /// retained image refreshes in place (earliest call kept, calls
     /// accumulated, first executable kept); a folded image inside

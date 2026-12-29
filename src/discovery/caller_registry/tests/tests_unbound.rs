@@ -631,3 +631,55 @@ pub(super) fn rewitnessed_long_folded_cookie_counts_calls_without_a_new_image() 
         "the refresh calls stay counted exactly"
     );
 }
+
+/// Programs that are known after all: what was told of them leaves the library
+/// and the whole run, also what was folded there, and nothing else does.
+#[test]
+pub(super) fn programs_that_become_known_take_their_calls_with_them() {
+    const PROGRAMS: u64 = 600;
+    let mut registry = registry();
+    let keys = mapped(
+        &mut registry,
+        CallerId(0),
+        &[("/lib/a.so", 11, AdmissionState::Admitted)],
+    );
+    let domain = NativeDomainId::mint();
+    let exe = unbound_exe(8, 99, Some("/bin/x"), ExeResolution::SystemIndex);
+    let reason = UnboundReason::NoLiveCaller;
+    let cookie = |index| DomainCookie::scripted(domain, 41 + index);
+    for index in 0..PROGRAMS {
+        let at = 1_000 + index;
+        let image = unbound_image(cookie(index), 1_000 + index as u32, at, 2, exe.clone());
+        registry.note_unbound_witness_with_image(vec![keys[0].clone()], at, reason, 2, Some(image));
+    }
+    registry.publish();
+    let told = |registry: &CallerRegistry| {
+        let summary = registry.unidentified_exe_summary();
+        let calls: u64 = summary.groups.iter().map(|group| group.calls).sum();
+        let entries = (registry.modules())
+            .filter_map(|module| module.unbound_use.as_ref())
+            .map(|unbound| unbound.entries)
+            .sum::<u64>();
+        let rows = unbound_rows(registry);
+        (registry.unidentified_images(), calls, entries, rows)
+    };
+    assert_eq!(told(&registry), (600, 1_200, 1_200, 600));
+    // The oldest ones are folded, the last one is not.
+    for index in [0, 1, PROGRAMS - 1] {
+        registry.take_back_unidentified_use(keys[0].clone(), cookie(index), reason, 2);
+    }
+    registry.publish();
+    assert_eq!(told(&registry), (597, 1_194, 1_194, 597));
+    let class_of_gap = |registry: &CallerRegistry| {
+        let of = |gap: &RegistryGap| gap.subject == UNBOUND_USE_SUBJECT;
+        let at = registry.gaps().iter().position(of).expect("the gap");
+        registry.gap_classes()[at]
+    };
+    assert_eq!(class_of_gap(&registry), GapClass::Loss);
+    for index in 2..PROGRAMS - 1 {
+        registry.take_back_unidentified_use(keys[0].clone(), cookie(index), reason, 2);
+    }
+    registry.publish();
+    assert_eq!(told(&registry), (0, 0, 0, 0));
+    assert_eq!(class_of_gap(&registry), GapClass::Cleared);
+}

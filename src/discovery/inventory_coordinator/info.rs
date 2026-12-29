@@ -563,7 +563,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let adapter = &self.adapter;
         self.registry
             .name_lost_calls(|caller| adapter.record(caller).map(|record| record.pid));
-        let later_calls = self.name_calls_after_refusal(|_| true)
+        let later_calls = self.registry.expect_no_more_looks()
+            | self.name_calls_after_refusal(|_| true)
             | self.name_calls_of_changed_files(|_| true)
             | self.name_open_calls()
             | self.name_calls_after_end();

@@ -95,6 +95,11 @@ pub(crate) struct InventoryAttachSet {
     /// the endpoints of a file that has ended the modules it had then. Their
     /// calls can still wait for the program that made them.
     by_member: BTreeMap<EndpointId, BTreeSet<AttachModuleKey>>,
+    /// The module that each file's functions belonged to since the file was
+    /// hooked, or `None` when there were several.
+    owners: BTreeMap<AttachObjectId, Option<AttachModuleKey>>,
+    /// A module's endpoints had no room, so `owners` may lack one.
+    owners_unrecorded: bool,
     /// Per-endpoint smallest admitting-module size, by endpoint ID: the
     /// drain-order key independent of the membership bound (`record_module`
     /// keeps the minimum every admission saw, even one it cannot record).
@@ -140,6 +145,8 @@ impl InventoryAttachSet {
             modules: BTreeMap::new(),
             memberships: 0,
             by_member: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            owners_unrecorded: false,
             drain_hint: Vec::new(),
             named: drain::Named::default(),
             reported: BTreeSet::new(),

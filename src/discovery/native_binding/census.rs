@@ -102,6 +102,8 @@ pub(crate) enum Binding {
 pub(crate) struct Decision {
     pub row: WitnessRow,
     pub binding: Binding,
+    /// What was told of the row before its program was known.
+    pub instead_of: Option<UnboundReason>,
 }
 
 /// Proof that one incarnation's image ended, seen natively: under the

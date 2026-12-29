@@ -267,7 +267,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                leader_alive_ns: None,
+                named_after_ns: None,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {
@@ -443,7 +443,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                leader_alive_ns: None,
+                named_after_ns: None,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {
@@ -565,7 +565,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                leader_alive_ns: None,
+                named_after_ns: None,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {
@@ -788,6 +788,11 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 None => proven = false,
             }
         }
+        let named_after_ns = proven.then(|| {
+            detected()
+                .and_then(|stamp| stamp.saturating_sub(admitted_ns).try_into().ok())
+                .unwrap_or(u32::MAX)
+        });
         let tracked = self
             .callers
             .get_mut(&id)
@@ -797,7 +802,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             tracked.record.exe = Some(exe);
             tracked.record.exec_observed = true;
         }
-        tracked.leader_alive_ns = std::num::NonZeroU64::new(admitted_ns).filter(|_| proven);
+        tracked.named_after_ns = named_after_ns;
         if proven {
             self.proven_by_pid.entry(pid).or_default().push(id);
         }

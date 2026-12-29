@@ -300,8 +300,11 @@ fn ended_processes_leave_no_row_ends() {
         row.entry_count = 3;
         rows.push(row);
     }
-    // No scan found the provider in them: their first counts are refused.
+    // No scan found the provider in them, and none comes: their first counts
+    // are refused.
     native.witness(rows);
+    native.scene.coordinator.registry.expect_no_more_looks();
+    native.scene.coordinator.commit_batch(false).unwrap();
     assert_eq!(native.scene.coordinator.placement.ended_rows_for_test(), 10);
     for pid in 100..110 {
         native.scene.source.kill(pid);

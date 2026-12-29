@@ -48,6 +48,7 @@ mod caller_identity;
 mod capture_start;
 mod clock;
 mod cold_admission;
+mod early_uses;
 mod gaps_retirement;
 mod limits_mutations;
 mod module_records;
@@ -220,6 +221,7 @@ pub(crate) struct CallerRegistry {
     coverage: registry_coverage::RegistryCoverage,
     unidentified: registry_unbound::UnidentifiedImages,
     witness: registry_apply_edges::WitnessCounts,
+    early_uses: early_uses::EarlyUses,
     folded: registry_views::FoldedGlobals,
     semantic_budget: registry_coverage::SemanticBudget,
     grants: instance_input::JointGrants,

@@ -57,6 +57,11 @@ impl Orders {
             .copied()
             .map(|pid| (pid, adapter.live_id(pid).unwrap(), 2_000, true, false))
             .collect();
+        // A second proof is only for a file whose owner can change.
+        if start == Start::ProvenAgain {
+            let coordinator = &mut scene.native.scene.coordinator;
+            coordinator.attach_set.forget_owners_for_test();
+        }
         let mut orders = Self { scene, processes };
         if start == Start::ProvenAgain {
             orders.prove_again();

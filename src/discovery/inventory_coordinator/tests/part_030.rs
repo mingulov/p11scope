@@ -79,22 +79,21 @@ fn automatic_exec_live_group_exit_then_exec_recovers() {
     native.scene.coordinator.commit_batch(false).unwrap();
     native.answer(7, 500, 41);
     native.witness(vec![native.row(41, 2, 7, 1_800, 0)]);
-    // The recovery row binds the successor (useful endpoints). Its pair
-    // stays count-dropped by the proving row's unbound decision — the
-    // pre-existing C7 dropped-pair rule, unchanged by this slice — so
-    // the edge reads witnessed, not counted.
-    assert_eq!(
-        native.scene.coverage(successor),
-        UseCoverage::Witnessed { first_ns: 1_800 },
+    // The recovery row binds the successor (useful endpoints), and the
+    // proving row, which nobody was found for, goes to it as well.
+    assert!(
+        matches!(
+            native.scene.coverage(successor),
+            UseCoverage::Counted { lossy: false, .. }
+        ),
         "the successor serves useful endpoints"
     );
     let census = native.scene.coordinator.registry.witness_census();
-    assert_eq!(census.bound, 3, "leader, sibling, and successor rows bind");
     assert_eq!(
-        census.unbound.get(&UnboundReason::ExecTransition),
-        Some(&1),
-        "only the proving row stays unbound"
+        census.bound, 4,
+        "leader, sibling, and both successor rows bind"
     );
+    assert_eq!(census.unbound_total(), 0, "the proving row has its program");
     assert_eq!(
         native.scene.coverage(leader),
         UseCoverage::Counted {
@@ -491,8 +490,9 @@ fn turnover_during_reconciliation_stamps_each_admission_after_its_validation() {
     scene.scene.source.exec(8, 200, "/bin/driver2");
     let observed: BTreeSet<u32> = [7, 8].into_iter().collect();
     // The detection clock advances mid-sweep: pid 7's successor
-    // stamps 2100, pid 8's 2200.
-    let mut stamps = [2_100, 2_200].into_iter();
+    // stamps 2100, pid 8's 2200. It is read once more after each last look at
+    // the program file.
+    let mut stamps = [2_100, 2_150, 2_200, 2_250].into_iter();
     let events = scene.scene.coordinator.adapter.reconcile_detected(
         &observed,
         &mut |_| ImageAuthority::ScanPinned,

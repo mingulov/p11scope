@@ -12,7 +12,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             .get(&pid)
             .into_iter()
             .flatten()
-            .filter_map(|id| Some((*id, self.callers.get(id)?.leader_alive_ns?.get())))
+            .filter_map(|id| Some((*id, self.leader_alive_ns(*id)?)))
     }
 
     /// How many proven holders `pid` retains: the O(1) pre-count a
@@ -27,9 +27,23 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
     /// alive at that instant (bracketed by the held pin and a later
     /// live leader read), `None` otherwise: a raced, cold or unstamped
     /// admission proves nothing.
-    #[cfg(test)]
     pub(crate) fn leader_alive_ns(&self, id: CallerId) -> Option<u64> {
-        Some(self.callers.get(&id)?.leader_alive_ns?.get())
+        let tracked = self.callers.get(&id)?;
+        tracked.named_after_ns.map(|_| tracked.record.admitted_ns)
+    }
+
+    /// By when the program file of this incarnation was read, `u64::MAX` when
+    /// not known. A program that the process starts later is another one.
+    pub(crate) fn named_ns(&self, id: CallerId) -> u64 {
+        match self.callers.get(&id) {
+            Some(tracked) if tracked.record.admitted_ns != 0 => {
+                match tracked.named_after_ns.unwrap_or(0) {
+                    u32::MAX => u64::MAX,
+                    after => tracked.record.admitted_ns.saturating_add(after.into()),
+                }
+            }
+            _ => u64::MAX,
+        }
     }
 
     /// An instant after every read of the admission of `id`; `None` until a
@@ -283,7 +297,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                leader_alive_ns: None,
+                named_after_ns: None,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {

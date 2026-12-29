@@ -74,6 +74,7 @@ impl NativeBinder {
             sighting: Some(Sighting {
                 caller,
                 first_seen_ns: 0,
+                named_ns: 0,
                 query: CookieQuery::NoCookie,
                 late: false,
                 sighted_ns: None,
@@ -84,6 +85,7 @@ impl NativeBinder {
             resight_due: false,
             exit_retry_owed: false,
             last_attempt: None,
+            told: None,
         });
         self.census.pending = self.census.pending.saturating_add(1);
     }
@@ -125,6 +127,7 @@ impl NativeBinder {
             resight_due: false,
             exit_retry_owed: false,
             last_attempt: None,
+            told: None,
         });
         self.census.pending = self.census.pending.saturating_add(1);
     }

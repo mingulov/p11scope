@@ -136,7 +136,7 @@ fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
     let (coverage, concise, _) = early_calls_told(&scene);
     assert_eq!(coverage["uncounted_before_ns"], 300);
     assert!(
-        concise.contains("mapped before the watch started, some earlier calls are not counted"),
+        concise.contains("used before it was hooked, some earlier calls are not counted"),
         "{concise}"
     );
 }

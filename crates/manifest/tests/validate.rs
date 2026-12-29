@@ -182,3 +182,103 @@ fn every_getter_known_by_name_is_accepted() {
         "{problems:?}"
     );
 }
+
+fn place(name: &str, resolution: Resolution) -> FunctionRecord {
+    FunctionRecord {
+        name: name.into(),
+        resolution,
+    }
+}
+
+fn at(file_offset: u64) -> Resolution {
+    Resolution::Resolved {
+        object: 0,
+        file_offset,
+    }
+}
+
+fn symbols(functions: Vec<FunctionRecord>) -> SurfaceRecord {
+    SurfaceRecord {
+        source: SurfaceSource::Symbols,
+        acquisition: Acquisition::Ok,
+        version: None,
+        walk: WalkOutcome::Full,
+        functions,
+    }
+}
+
+/// Each rule of a surface from symbols refuses what breaks it.
+#[test]
+fn a_surface_from_symbols_refuses_each_broken_rule() {
+    let with = |surfaces: Vec<SurfaceRecord>| {
+        let mut manifest = minimal_valid_manifest();
+        manifest.surfaces = surfaces;
+        validate_structure(&manifest).join("; ")
+    };
+    let good = symbols(vec![
+        place("C_Sign", at(16)),
+        place("C_Sign", at(32)),
+        place("C_Verify", Resolution::NoSymbol),
+    ]);
+    assert_eq!(with(vec![good.clone()]), "");
+
+    let broken = |functions, wanted: &str| {
+        let problems = with(vec![symbols(functions)]);
+        assert!(problems.contains(wanted), "{wanted}: {problems}");
+    };
+    broken(vec![place("C_Signs", at(16))], "is not a standard function");
+    broken(
+        vec![place("C_Sign", at(16)), place("C_Sign", at(16))],
+        "names one place twice",
+    );
+    broken(
+        vec![
+            place("C_Sign", at(16)),
+            place("C_Sign", Resolution::NoSymbol),
+        ],
+        "both found and not found",
+    );
+    let problems = with(vec![good.clone(), good.clone()]);
+    assert!(
+        problems.contains("more than one surface from symbols"),
+        "{problems}"
+    );
+    let mut versioned = good.clone();
+    versioned.version = Some(Version {
+        major: 2,
+        minor: 40,
+    });
+    let problems = with(vec![versioned]);
+    assert!(
+        problems.contains("ok, full and without version"),
+        "{problems}"
+    );
+    let mut walked = good;
+    walked.source = SurfaceSource::LegacyFunctionList;
+    let problems = with(vec![walked]);
+    assert!(
+        problems.contains("which only a surface from symbols says"),
+        "{problems}"
+    );
+}
+
+/// A getter whose place was refused stays with its reason; one that is just not
+/// resolved is refused.
+#[test]
+fn a_getter_may_be_unusable_but_not_merely_unresolved() {
+    let with = |resolution| {
+        let mut manifest = minimal_valid_manifest();
+        manifest.surfaces = vec![];
+        manifest.getters = vec![GetterRecord {
+            name: "C_GetFunctionList".into(),
+            resolution,
+        }];
+        validate_structure(&manifest).join("; ")
+    };
+    let unusable = Resolution::UnusableFile {
+        reason: "no hook".into(),
+        path_hex: String::new(),
+    };
+    assert_eq!(with(unusable), "");
+    assert!(with(Resolution::Unmapped).contains("must be resolved"));
+}

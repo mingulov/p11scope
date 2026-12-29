@@ -74,6 +74,7 @@ mod account_display;
 mod account_drain;
 #[rustfmt::skip]
 mod account_metrics;
+mod attach_failures;
 #[rustfmt::skip]
 mod account_quiesce;
 #[rustfmt::skip]
@@ -102,6 +103,7 @@ pub(crate) use self::account_display::*;
 use self::account_drain::*;
 #[rustfmt::skip]
 pub(crate) use self::account_metrics::*;
+use self::attach_failures::*;
 #[rustfmt::skip]
 pub(crate) use self::account_quiesce::*;
 #[rustfmt::skip]

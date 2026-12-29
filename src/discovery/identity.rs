@@ -64,12 +64,12 @@ mod file_proofs_identity;
 mod file_proofs_keys;
 mod file_proofs_mounts;
 mod file_proofs_open;
+#[cfg(test)]
+mod fixture_library;
 mod hook_file;
 pub(crate) mod kernel_key;
 mod manifest_pin;
 mod manifest_pin_read;
-#[cfg(test)]
-mod fixture_library;
 mod manifest_places;
 mod named_paths;
 mod one_kernel_file;
@@ -92,11 +92,11 @@ pub(crate) use self::file_proofs_identity::*;
 pub(crate) use self::file_proofs_keys::*;
 use self::file_proofs_mounts::*;
 pub use self::file_proofs_open::*;
+#[cfg(test)]
+pub(crate) use self::fixture_library::{function_places, write_fixture_library};
 pub(crate) use self::hook_file::*;
 pub use self::manifest_pin::*;
 pub use self::manifest_pin_read::*;
-#[cfg(test)]
-pub(crate) use self::fixture_library::{function_places, write_fixture_library};
 pub(crate) use self::manifest_places::names_refused_place;
 use self::manifest_places::{CheckedFile, is_function_entry, refuse_places};
 pub(crate) use self::named_paths::*;

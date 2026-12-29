@@ -10,11 +10,54 @@ struct OwnCopies {
     scan_limit: usize,
     work_units: usize,
     directories: usize,
+    _mounts: FixedMounts,
+}
+
+/// The mount list every process of a scene is read with. A pass pays for the
+/// list's length, so the machine's own list (11 KB on one, over 30 KB on a
+/// container host) would decide what fits an allowance.
+struct FixedMounts {
+    _table: tempfile::NamedTempFile,
+    _pinned: crate::process::PinnedMountinfoGuard,
+}
+
+impl FixedMounts {
+    const BYTES: usize = 16 * 1024;
+
+    /// The machine's rows for the mounts that hold `paths`, so that their
+    /// files are still found, filled up with rows that hold nothing.
+    fn holding(paths: &[&Path]) -> Self {
+        let machine = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+        let mut table: String = machine
+            .lines()
+            .filter(|row| {
+                let point = row.split(' ').nth(4).unwrap();
+                paths.iter().any(|path| path.starts_with(point))
+            })
+            .map(|row| format!("{row}\n"))
+            .collect();
+        for number in 9_000_000.. {
+            let row = format!("{number} 1 999:999 / /no-such-mount-{number} rw - tmpfs none rw\n");
+            if table.len() + row.len() > Self::BYTES {
+                break;
+            }
+            table.push_str(&row);
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), table).unwrap();
+        let pinned = crate::process::pin_mountinfo_for_test(file.path());
+        Self {
+            _table: file,
+            _pinned: pinned,
+        }
+    }
 }
 
 impl OwnCopies {
     fn new(programs: usize) -> Self {
         let (dir, first, _) = cgroup_provider_scene();
+        let own = std::env::current_exe().unwrap();
+        let mounts = FixedMounts::holding(&[dir.path(), &own, Path::new("/usr/lib")]);
         let provider = dir.path().join("scoped-provider.so");
         let copies: Vec<PathBuf> = (0..programs)
             .map(|index| dir.path().join(format!("copy-{index}.so")))
@@ -49,6 +92,7 @@ impl OwnCopies {
             scan_limit: 1,
             work_units: CgroupWalkLimits::default().work_units,
             directories: CgroupWalkLimits::default().directories,
+            _mounts: mounts,
         };
         scene.list(0..programs);
         scene

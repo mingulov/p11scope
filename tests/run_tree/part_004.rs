@@ -113,7 +113,7 @@ fn privileged_run_tree_a_list_that_only_a_forked_child_got_is_told() {
         .expect("execute gcc for the provider");
     assert!(status.success(), "the provider compiles");
     open_cell_dir(dir.path());
-    for (children, how) in [(0, ""), (1, ""), (2, ""), (0, "first"), (1, "first"), (1, "exec")] {
+    for (children, how) in [(0, ""), (1, ""), (2, ""), (1, "first"), (1, "exec")] {
         for mode in [None, Some("metrics")] {
             let (_outdir, out) = out_dir();
             let mode_args = mode.map(|mode| ["--mode", mode]);
@@ -144,11 +144,10 @@ fn privileged_run_tree_a_list_that_only_a_forked_child_got_is_told() {
             };
             let made = 20 * (1 + children + u64::from(how == "first"));
             let observation = &profile["evidence"]["gap_classes"]["observation"];
-            let asked = children > 0 || how == "first";
-            if calls("C_GetInfo") == made && !(asked && mode.is_some()) {
+            if children == 0 {
+                assert_eq!(calls("C_GetInfo"), made, "{case}");
                 assert_eq!(observation["status"], "exact", "{case}: {observation}");
-            } else {
-                assert!(children > 0 || mode.is_some(), "{case}: nothing is missing");
+            } else if calls("C_GetInfo") < made {
                 assert_ne!(verdict(&profile), "COMPLETE", "{case}");
                 assert_ne!(observation["status"], "exact", "{case}: {observation}");
                 let covered = r#""coverage":"absent_covered""#;

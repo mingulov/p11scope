@@ -156,7 +156,17 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
             "C_GetInterface",
             0,
             |_, rows| rows[0].internal_calls = 1,
-            AbsentUncovered,
+            AbsentCovered,
+        ),
+        (
+            "a child asked, and the hook saw a call from inside",
+            "C_GetInterface",
+            1,
+            |engine, rows| {
+                rows[0].internal_calls = 1;
+                see(engine, true);
+            },
+            ObservedUncovered,
         ),
         (
             "whose is it",

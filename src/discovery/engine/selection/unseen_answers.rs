@@ -45,12 +45,16 @@ impl UnseenAnswers {
     }
 }
 
-/// The calls that gave a list, or can have given one: a call that did not
-/// return and one from inside of the library do not say how they ended.
+/// The calls of programs that gave a list, or can have given one: a call that
+/// did not return does not say how it ended.
+fn given_to_programs(row: &SlotReport) -> u64 {
+    (row.calls.saturating_sub(row.errors)).saturating_add(row.in_flight)
+}
+
+/// These and the calls from inside of the library. A hook does not tell the two
+/// apart, so both are compared with what it saw.
 fn handed_out(row: &SlotReport) -> u64 {
-    (row.calls.saturating_sub(row.errors))
-        .saturating_add(row.in_flight)
-        .saturating_add(row.internal_calls)
+    given_to_programs(row).saturating_add(row.internal_calls)
 }
 
 /// The hooks of one name that hands out lists, at every place that has it.
@@ -198,7 +202,9 @@ impl Engine {
                 None => !looked_at.is_empty(),
             })
             .collect();
-        for row in &counted {
+        // What a library asks itself for goes to a program only through the call
+        // that the program made, and that one is compared too.
+        for row in (counted.iter()).filter(|row| given_to_programs(row) > 0) {
             if self.is_answer_missing(row, &counted) {
                 match row.module {
                     Some(library) => _ = unseen.libraries.insert(library),

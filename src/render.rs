@@ -36,6 +36,7 @@ pub(crate) fn path_basename(path: &str) -> &str {
 mod causes;
 pub(crate) mod completeness;
 mod counted;
+mod coverage_line;
 mod discovery;
 mod evidence_impl;
 pub use evidence_impl::{VerdictFacts, VerdictWord};
@@ -46,8 +47,9 @@ mod verdict;
 #[cfg(test)]
 mod tick_tests;
 
-pub(crate) use self::causes::*;
+use self::causes::*;
 pub(crate) use self::counted::counted_note;
+pub(crate) use self::coverage_line::{coverage_line, totals_line};
 pub use self::discovery::*;
 pub use self::json::*;
 pub use self::live::*;

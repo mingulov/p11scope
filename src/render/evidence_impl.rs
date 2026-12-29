@@ -313,7 +313,9 @@ impl Evidence {
         let a = &mut attribution;
         // These three cost data only when such a function was called.
         let called = |calls: fn(&RowDoubts) -> u64| {
-            self.calls_behind_doubts.as_ref().is_none_or(|rows| calls(rows) > 0)
+            self.calls_behind_doubts
+                .as_ref()
+                .is_none_or(|rows| calls(rows) > 0)
         };
         // Metrics reads no arguments, so none can be missing there.
         cause(

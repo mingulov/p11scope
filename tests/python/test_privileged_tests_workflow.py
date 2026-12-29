@@ -1911,7 +1911,8 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         stripped = {
             f".github/workflows/{path.name}": "".join(
                 line for line in path.read_text(encoding="utf-8").splitlines(keepends=True)
-                if "--intermittent-failure" not in line).encode()
+                if "--intermittent-failure" not in line
+                and "--expected-failure privileged_every_call_" not in line).encode()
             for path in (ROOT / ".github/workflows").glob("*.yml")}
         ignored = json.loads((ROOT / "tests/ignored-tests.json").read_text(
             encoding="utf-8"))

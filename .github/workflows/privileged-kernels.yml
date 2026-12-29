@@ -621,12 +621,15 @@ jobs:
             --require privileged_every_call_only_getfunctionlist_module_only \
             --require privileged_every_call_only_getfunctionlist_module \
             --require privileged_every_call_only_getfunctionlist_module_prearm \
+            --expected-failure privileged_every_call_only_getfunctionlist_module_prearm \
             --require privileged_every_call_only_getinterface_module_only \
             --require privileged_every_call_only_getinterface_module \
             --require privileged_every_call_only_getinterface_module_prearm \
+            --intermittent-failure privileged_every_call_only_getinterface_module_prearm=task/module-only-tests \
             --require privileged_every_call_only_getinterfacelist_module_only \
             --require privileged_every_call_only_getinterfacelist_module \
             --require privileged_every_call_only_getinterfacelist_module_prearm \
+            --expected-failure privileged_every_call_only_getinterfacelist_module_prearm \
             --require privileged_every_call_only_nss_names_module_only \
             --require privileged_every_call_only_nss_names_module \
             --require privileged_every_call_only_nss_names_module_prearm \
@@ -653,13 +656,10 @@ jobs:
             --require privileged_every_call_p11_kit_proxy_module_prearm \
             --expected-failure privileged_every_call_only_getfunctionlist_module_only \
             --expected-failure privileged_every_call_only_getfunctionlist_module \
-            --expected-failure privileged_every_call_only_getfunctionlist_module_prearm \
             --expected-failure privileged_every_call_only_getinterface_module_only \
             --expected-failure privileged_every_call_only_getinterface_module \
-            --expected-failure privileged_every_call_only_getinterface_module_prearm \
             --expected-failure privileged_every_call_only_getinterfacelist_module_only \
             --expected-failure privileged_every_call_only_getinterfacelist_module \
-            --expected-failure privileged_every_call_only_getinterfacelist_module_prearm \
             --expected-failure privileged_every_call_only_nss_names_module_only \
             --expected-failure privileged_every_call_only_nss_names_module \
             --expected-failure privileged_every_call_only_nss_names_module_prearm \

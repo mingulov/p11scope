@@ -408,11 +408,11 @@
       "runner": "cell:scripts/ci/run-module-only-cli.sh",
       "signature": {
         "cell": "privileged_every_call_only_getfunctionlist_module_prearm",
-        "branch": "calls_missing"
+        "branch": "calls_unnamed"
       },
       "lane": "task/module-only-tests",
       "mode": "always",
-      "reason": "not every call of the named library is counted; the report says partial",
+      "reason": "with --prearm-module beside it, profile and trace count the calls but name none of the functions",
       "last_green_sha": "unknown",
       "since": "v0.8.2"
     },
@@ -465,12 +465,12 @@
       "runner": "cell:scripts/ci/run-module-only-cli.sh",
       "signature": {
         "cell": "privileged_every_call_only_getinterface_module_prearm",
-        "branch": "calls_missing"
+        "branch": "calls_unnamed"
       },
       "lane": "task/module-only-tests",
-      "mode": "always",
-      "reason": "not every call of the named library is counted; the report says partial",
-      "last_green_sha": "unknown",
+      "mode": "intermittent",
+      "reason": "with --prearm-module beside it, profile and trace sometimes name none of the functions whose calls they count",
+      "last_green_sha": "e227fbcd347917332a60fad220de2020d74e23c9",
       "since": "v0.8.2"
     },
     {
@@ -522,11 +522,11 @@
       "runner": "cell:scripts/ci/run-module-only-cli.sh",
       "signature": {
         "cell": "privileged_every_call_only_getinterfacelist_module_prearm",
-        "branch": "calls_missing"
+        "branch": "calls_unnamed"
       },
       "lane": "task/module-only-tests",
       "mode": "always",
-      "reason": "not every call of the named library is counted; the report says partial",
+      "reason": "with --prearm-module beside it, profile and trace count the calls but name none of the functions",
       "last_green_sha": "unknown",
       "since": "v0.8.2"
     },
@@ -697,7 +697,7 @@
       },
       "lane": "task/module-only-tests",
       "mode": "always",
-      "reason": "not every call of the named library is counted; the report says partial",
+      "reason": "profile and trace count none of the calls; the report says partial",
       "last_green_sha": "unknown",
       "since": "v0.8.2"
     },
@@ -716,7 +716,7 @@
       },
       "lane": "task/module-only-tests",
       "mode": "always",
-      "reason": "the report does not name the second library that the table of the listed file leads into",
+      "reason": "the profile report does not name the second library that the table of the listed file leads into",
       "last_green_sha": "unknown",
       "since": "v0.8.2"
     },

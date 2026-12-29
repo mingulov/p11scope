@@ -5,7 +5,7 @@
 //! `trace --system` against a program that writes down what it called.
 //!
 //! A cell passes only when every capture counted exactly what the program
-//! made. Today's misses (KI-68) are recorded as a typed known-failing branch,
+//! made, each call under its function's name. Today's misses (KI-68) are recorded as a typed known-failing branch,
 //! and only in their exact shape: the capture worked, nothing was counted
 //! that was not made, and the report said it is partial. Anything else fails.
 //!
@@ -413,6 +413,7 @@ pub fn cell(name: &str, kind: Library, naming: Naming) {
         &[SHORT]
     };
     let mut missed = Vec::new();
+    let mut nameless = Vec::new();
     let mut unnamed = Vec::new();
     let mut wrong = Vec::new();
     let mut seq = 0;
@@ -466,14 +467,18 @@ pub fn cell(name: &str, kind: Library, naming: Naming) {
                 )
                 .expect("table line");
             }
-            let too_much = seen
-                .counted
-                .iter()
-                .any(|(function, count)| expected.get(function).is_none_or(|made| count > made));
+            // A call that is counted without its function's name.
+            let too_much = total(&seen.counted) > total(&expected)
+                || seen.counted.iter().any(|(function, count)| {
+                    !["unknown", "(unnamed)"].contains(&function.as_str())
+                        && expected.get(function).is_none_or(|made| count > made)
+                });
             if too_much || silent {
                 wrong.push(format!("{case}: {:?} for {expected:?}", seen.counted));
-            } else if seen.counted != expected {
+            } else if total(&seen.counted) < total(&expected) {
                 missed.push(case);
+            } else if seen.counted != expected {
+                nameless.push(case);
             } else if left_out && !seen.names_unlisted {
                 unnamed.push(case);
             }
@@ -485,13 +490,15 @@ pub fn cell(name: &str, kind: Library, naming: Naming) {
     );
     let branch = if !missed.is_empty() {
         "calls_missing"
+    } else if !nameless.is_empty() {
+        "calls_unnamed"
     } else if !unnamed.is_empty() {
         "second_library_unnamed"
     } else {
         return;
     };
     record_known_failure(name, branch);
-    panic!("{branch}: {missed:#?} {unnamed:#?}");
+    panic!("{branch}: {missed:#?} {nameless:#?} {unnamed:#?}");
 }
 
 /// The typed record that the cell runner and the known-failing list judge.

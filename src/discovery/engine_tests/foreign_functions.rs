@@ -89,15 +89,26 @@ fn bystander() -> Bystander {
 
 /// Shows a process with the provider to the engine.
 fn show(engine: &mut Engine, session: &mut ScriptedSession, files: &HalfLoadable) -> LazyLoader {
+    let process = show_alone(engine, session, files);
+    // A later look of a capture reads every program of the machine, the
+    // bystander too. On a busy machine it can come during any of the steps.
+    refresh_inventory_with(engine, session);
+    apply_ordinary_batch(engine, session, Vec::new()).unwrap();
+    process
+}
+
+/// The same, and the engine knows no other program: hooks stay for one that it
+/// cannot read, and the programs of other tests start and end all the time.
+fn show_alone(
+    engine: &mut Engine,
+    session: &mut ScriptedSession,
+    files: &HalfLoadable,
+) -> LazyLoader {
     let dir = tempfile::tempdir().unwrap();
     let mut process = LazyLoader::spawn(dir.path(), &files.provider);
     process.send(b'L');
     process.wait_for(b"P11SCOPE_LAZY loaded\n");
     scan(engine, session, process.pid(), files);
-    // A later look of a capture reads every program of the machine, the
-    // bystander too. On a busy machine it can come during any of the steps.
-    refresh_inventory_with(engine, session);
-    apply_ordinary_batch(engine, session, Vec::new()).unwrap();
     process
 }
 
@@ -348,7 +359,7 @@ fn hooks_stay_while_an_unread_program_has_the_file() {
         // The process shows one function more than the file.
         let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
         let (mut engine, mut session) = learned(&files);
-        let first = show(&mut engine, &mut session, &files);
+        let first = show_alone(&mut engine, &mut session, &files);
         let mut views = engine.view_table.views.iter();
         let ended = views.find(|view| view.pid() == first.pid()).unwrap().id();
         assert_eq!(told(&engine, &files).planned, [68]);
@@ -382,7 +393,7 @@ fn hooks_stay_while_an_unread_program_has_the_file() {
 fn a_hook_that_goes_with_the_last_program_loses_no_calls() {
     let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
     let (mut engine, mut session) = learned(&files);
-    let process = show(&mut engine, &mut session, &files);
+    let process = show_alone(&mut engine, &mut session, &files);
     assert_eq!(hooked_elsewhere(&engine, &files), 1);
     for slot in &engine.publish.plan.slots {
         session.scripted_stamps.insert(slot.index, 1);

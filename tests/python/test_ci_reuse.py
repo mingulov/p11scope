@@ -470,6 +470,21 @@ class Table(unittest.TestCase):
     def test_every_tracked_file_is_named_by_a_group_or_known(self):
         self.assertEqual(PLAN.unnamed(TABLE, TRACKED), [])
 
+    def test_a_changed_schema_text_repeats_no_root_group_and_a_changed_schema_does(self):
+        """The code reads the schemas; their Markdown descriptions are documents."""
+        texts = [path for path in TRACKED if path.startswith("docs/schema/") and path.endswith(".md")]
+        schemas = [path for path in TRACKED if path.startswith("docs/schema/") and path.endswith(".json")]
+        self.assertTrue(texts and schemas)
+        entries = {path: "100644 before" for path in TRACKED}
+        for name in TABLE["workflows"]["privileged-tests"]["groups"]:
+            def key(changed):
+                return PLAN.group_key(TABLE, "privileged-tests", name,
+                                      {**entries, changed: "100644 after"}, {})
+            stored = PLAN.group_key(TABLE, "privileged-tests", name, entries, {})
+            with self.subTest(group=name):
+                self.assertEqual([path for path in texts if key(path) != stored], [])
+                self.assertEqual([path for path in schemas if key(path) == stored], [])
+
     def test_every_group_holds_what_its_jobs_really_use(self):
         """A key that misses an input would call a changed job covered."""
         for workflow, spec in TABLE["workflows"].items():

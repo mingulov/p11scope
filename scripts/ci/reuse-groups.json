@@ -147,7 +147,7 @@
    "tests/*.toml",
    "tests/fixtures/**",
    "tests/support/**",
-   "docs/schema/**",
+   "docs/schema/*.json",
    "docs/privacy/**",
    ".github/workflows/privileged-tests.yml"
   ]

@@ -655,9 +655,10 @@ of the library holds, and a program can call either, so **every** place of a
 name is written and the names with more than one are listed. p11scope hooks
 all of them. In the manifest they are one surface of source `symbols`: a list
 of places, a name once for each, which claims no table (a table of the running
-program that does not hold them all is no contradiction). A table that
-p11scope reads itself and that holds none of the places does contradict it: the
-report says that manifest and scan disagree. Run the script as shown; it
+program that does not hold them all is no contradiction). A place that
+is neither in the table that p11scope reads itself nor exported by the file under
+that name does contradict it: the report says that manifest and scan disagree.
+Run the script as shown; it
 refuses to start without `python3 -I`, so that no file beside it is imported.
 For a file with no such symbol but the three getters, as here, it writes a
 getter-only manifest. The manifest can be made on another machine for the same

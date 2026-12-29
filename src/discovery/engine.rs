@@ -224,6 +224,16 @@ use self::loader::*;
 pub(crate) use self::owned_watch::OwnedProviders;
 use self::owned_watch::*;
 use self::pressure::*;
+/// The rule of [`targets_agree`] for the test beside the manifest script.
+#[cfg(test)]
+pub(crate) fn targets_agree_for_test(
+    pinned: &PinnedObjects,
+    scan: &std::collections::BTreeSet<(crate::discovery::identity::PinnedObjectId, u64)>,
+    manifest: &p11scope_manifest::manifest::Manifest,
+    own: &std::collections::BTreeSet<(crate::discovery::identity::PinnedObjectId, u64)>,
+) -> bool {
+    targets_agree(pinned, scan, manifest, pinned, own)
+}
 use self::records::*;
 use self::refresh::*;
 use self::resume_arm::*;

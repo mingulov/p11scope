@@ -290,7 +290,14 @@ fn a_function_found_elsewhere_is_not_skipped() {
         facts.apply_to_plan(plan);
         plan.skipped.iter().map(|skip| skip.reason.clone()).collect()
     };
-    assert_eq!(left(&mut facts, &mut plan), ["row 1", "row 2", "row 3"]);
+    assert_eq!(
+        left(&mut facts, &mut plan),
+        [
+            "a second place of this function is not watched: row 1",
+            "row 2",
+            "row 3"
+        ]
+    );
     // Refused later, it has no hook any more: the gap is back.
     plan.slots.clear();
     assert_eq!(

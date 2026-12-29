@@ -544,7 +544,7 @@ pub(super) fn accept_retained_inputs(
                 engine.publish.scan_counters().scan_unavailable.is_some(),
                 view.as_ref().map(|view| view.agrees),
                 scan_targets.as_ref().is_some_and(|targets| {
-                    pins.exactly_same_targets(targets, manifest_pins, &own_targets)
+                    targets_agree(&pins, targets, &manifest, manifest_pins, &own_targets)
                 }),
                 view.as_ref().is_some_and(|view| {
                     view.modules

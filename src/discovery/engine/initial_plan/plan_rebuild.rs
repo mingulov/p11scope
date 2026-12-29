@@ -242,11 +242,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
                     .as_ref()
                     .zip(own_targets.as_ref())
                     .is_some_and(|(scan, own)| {
-                        if crate::manifest_input::claims_no_table(&manifest) {
-                            pinned.shares_targets(scan, manifest_pins, own)
-                        } else {
-                            pinned.exactly_same_targets(scan, manifest_pins, own)
-                        }
+                        targets_agree(&pinned, scan, &manifest, manifest_pins, own)
                     })
             },
             scan_empty,

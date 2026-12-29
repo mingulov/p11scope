@@ -274,6 +274,32 @@ fn every_place_of_a_name_is_hooked() {
             .map(|key| key.file_offset)
             .collect();
     assert_eq!(hooked, named);
+
+    // What the table holds and what the manifest says differ by the exported
+    // place: no contradiction. A place that neither explains is one.
+    use crate::discovery::engine::targets_agree_for_test;
+    let object = pinned.id_for_path(&manifest.module_path).unwrap();
+    let own: BTreeSet<_> = hooked.iter().map(|offset| (object, *offset)).collect();
+    let exported = crate::discovery::scan::exported_places(&pinned, object);
+    assert_eq!(exported.len(), 1, "{exported:?}");
+    let exported = exported.first().unwrap().1;
+    let held: BTreeSet<_> = (own.iter().copied())
+        .filter(|(_, offset)| *offset != exported)
+        .collect();
+    let agrees = |scan: &BTreeSet<_>, manifest: &Manifest| {
+        targets_agree_for_test(&pinned, scan, manifest, &own)
+    };
+    assert!(agrees(&held, &manifest));
+    assert!(!agrees(&BTreeSet::new(), &manifest), "the static place");
+    let mut moved = manifest.clone();
+    for function in &mut moved.surfaces[0].functions {
+        if let Resolution::Resolved { file_offset, .. } = &mut function.resolution
+            && *file_offset == exported
+        {
+            *file_offset += 16;
+        }
+    }
+    assert!(!agrees(&held, &moved));
 }
 
 /// Without a debug file NSS has a getter of each name three times; all nine are
@@ -329,6 +355,8 @@ fn a_manifest_of_another_build_is_refused() {
     build("int C_GetInfo(void) { return 1; }\n");
     let manifest = written(&library.canonicalize().unwrap(), dir.path());
     build("int first(void) { return 7; }\nint C_GetInfo(void) { return 1; }\n");
-    let refused = pin_manifest_objects(&manifest).err().expect("refused");
+    let Err(refused) = pin_manifest_objects(&manifest) else {
+        panic!("a manifest of another build was pinned");
+    };
     assert!(format!("{refused:?}").contains("sha256"), "{refused:?}");
 }

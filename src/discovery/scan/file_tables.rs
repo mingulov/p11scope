@@ -19,6 +19,7 @@ use super::{
     ScanLimits, ScannedInterface, ScannedModule, ScannedTable, complete_words, interface_name,
     provider_facts_for, raw_anchor_overlaps_metadata, same_interface, scanned_table, target_layout,
 };
+use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
 use p11scope_file_functions::{
     Field, INTERFACE_NAME_BYTES, Interface, Looked, MOST_FIELDS, Stopped, Table, TableSource, Work,
     sweep_interfaces, sweep_tables,
@@ -558,6 +559,30 @@ fn step_budget() -> CaptureWorkBudget {
         per_object_bytes: PROOF_PER_OPERATION_IO_BYTES,
         total_bytes: LEARNED_RETRY_TOTAL_IO_BYTES,
     })
+}
+
+/// The places at which a pinned library exports a function, each under the
+/// standard name: empty when the file cannot be read.
+pub(crate) fn exported_places(pins: &PinnedObjects, id: PinnedObjectId) -> BTreeSet<(String, u64)> {
+    let (Some(file), Some(summary)) = (pins.file_for(id), pins.summary(id)) else {
+        return BTreeSet::new();
+    };
+    // Each name after its `C_`, and every way a library spells it.
+    let mut spellings = BTreeMap::new();
+    for name in p11scope_file_functions::function_names() {
+        for prefix in ["C_", "NSC_", "FC_"] {
+            for form in ["", "V2"] {
+                spellings.insert(format!("{prefix}{}{form}", &name[2..]), *name);
+            }
+        }
+    }
+    let wanted: Vec<&str> = spellings.keys().map(String::as_str).collect();
+    let Ok(facts) = provider_facts_for(&file, summary.key, &wanted, &mut step_budget()) else {
+        return BTreeSet::new();
+    };
+    (facts.definition_exports.iter())
+        .filter_map(|(name, offset)| Some((spellings.get(name)?.to_string(), *offset)))
+        .collect()
 }
 
 #[cfg(test)]

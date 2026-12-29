@@ -127,29 +127,34 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
             .iter()
             .partition(|manifest| crate::manifest_input::claims_no_table(manifest));
         // Walking manifests keep the exact-set rule over their union. A
-        // manifest that names places only is judged on its own, by whether the
-        // table holds one of them: a sibling's place or agreeing walk never
-        // vouches for it. A table that lacks a manifest's getters says nothing
-        // against it; a table with none of the places that symbols gave does.
+        // manifest that names places only is judged on its own, by
+        // [`targets_agree`]: a sibling's place or agreeing walk never vouches
+        // for it.
         let mut outcomes = Vec::new();
         if !walking.is_empty() {
             let Some(own_targets) = walking
                 .iter()
                 .map(|manifest| manifest_targets(manifest, pinned))
                 .collect::<Option<Vec<_>>>()
-                .map(|sets| sets.into_iter().flatten().collect())
+                .map(|sets| sets.into_iter().flatten().collect::<BTreeSet<_>>())
             else {
                 continue;
             };
-            outcomes.push((false, false, own_targets));
+            outcomes.push((
+                false,
+                pinned.exactly_same_targets(&scan_targets, pinned, &own_targets),
+            ));
         }
         // A manifest with no comparable target set leaves the recorded
         // outcome standing for the whole object, as a walk's does.
         let Some(of_places) = places_only
             .iter()
             .map(|manifest| {
-                let getter_only = crate::manifest_input::is_getter_only(manifest);
-                Some((true, getter_only, manifest_targets(manifest, pinned)?))
+                let own = manifest_targets(manifest, pinned)?;
+                Some((
+                    crate::manifest_input::is_getter_only(manifest),
+                    targets_agree(pinned, &scan_targets, manifest, pinned, &own),
+                ))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -158,20 +163,14 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
         outcomes.extend(of_places);
         let Some(outcome) = outcomes
             .into_iter()
-            .map(|(places_only, getter_only, own_targets)| {
+            .map(|(getter_only, agree)| {
                 corroborate_manifest(
                     getter_only,
                     false,
                     // Scan and manifest resolved to one opened object, so
                     // the identity comparison already succeeded.
                     Some(true),
-                    |_| {
-                        if places_only {
-                            pinned.shares_targets(&scan_targets, pinned, &own_targets)
-                        } else {
-                            pinned.exactly_same_targets(&scan_targets, pinned, &own_targets)
-                        }
-                    },
+                    |_| agree,
                     scan_empty,
                 )
             })
@@ -253,4 +252,48 @@ pub(in crate::discovery::engine) fn resolve_outcome_owner(
         }
         OutcomeOwner::Manifest(locator) => pinned.id_for_manifest(locator.key, &locator.path),
     }
+}
+
+/// Whether what the scan decoded and what a manifest says do not contradict each
+/// other: the one rule for every command. `scan` is in `pinned`, `own` are the
+/// manifest's places in `manifest_pins`.
+pub(in crate::discovery::engine) fn targets_agree(
+    pinned: &PinnedObjects,
+    scan: &BTreeSet<(PinnedObjectId, u64)>,
+    manifest: &Manifest,
+    manifest_pins: &PinnedObjects,
+    own: &BTreeSet<(PinnedObjectId, u64)>,
+) -> bool {
+    // A getter a table lacks says nothing against it.
+    if crate::manifest_input::is_getter_only(manifest) {
+        return pinned.shares_targets(scan, manifest_pins, own);
+    }
+    if !crate::manifest_input::claims_no_table(manifest) {
+        return pinned.exactly_same_targets(scan, manifest_pins, own);
+    }
+    // Places from symbols: one that the table does not hold is another place of
+    // the function when the file itself exports the name there.
+    let mut exported = BTreeMap::new();
+    (manifest.surfaces.iter())
+        .flat_map(|surface| &surface.functions)
+        .all(|function| {
+            let Resolution::Resolved {
+                object,
+                file_offset,
+            } = function.resolution
+            else {
+                return true;
+            };
+            let Some(id) = (manifest.objects.iter())
+                .find(|record| record.id == object)
+                .and_then(|record| manifest_pins.id_for_path(&record.path))
+            else {
+                return false;
+            };
+            pinned.shares_targets(scan, manifest_pins, &BTreeSet::from([(id, file_offset)]))
+                || exported
+                    .entry(id)
+                    .or_insert_with(|| crate::discovery::scan::exported_places(manifest_pins, id))
+                    .contains(&(function.name.clone(), file_offset))
+        })
 }

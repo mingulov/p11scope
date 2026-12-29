@@ -700,13 +700,23 @@ impl CaptureFacts {
         let skipped: Vec<Skipped> = history
             .skips
             .iter()
-            .filter(|(occurrence, skip)| {
-                !(history.nameless.contains(occurrence)
-                    && planned.contains(&(occurrence.module(), skip.subject.as_str())))
+            .filter_map(|(occurrence, skip)| {
+                let mut skip = skip.clone();
+                if matches!(occurrence, DecodedOccurrence::ManifestFunction { .. })
+                    && planned.contains(&(occurrence.module(), skip.subject.as_str()))
+                {
+                    if history.nameless.contains(occurrence) {
+                        return None;
+                    }
+                    // Another place of the name has a hook, this one has none.
+                    skip.reason = format!(
+                        "a second place of this function is not watched: {}",
+                        skip.reason
+                    );
+                }
+                Some(skip)
             })
-            .map(|(_, skip)| skip)
-            .chain(history.losses.values())
-            .cloned()
+            .chain(history.losses.values().cloned())
             .collect();
         plan.modules_skipped = history
             .refusals

@@ -15,9 +15,10 @@ versioned separately and are opaque, exact dispatch keys.
   `C_*`, `NSC_*` and `FC_*` functions, or the getters when nothing else
   has a symbol. A function can stand at several places (the exported one and
   another one in the library's table); every place is written and hooked. It
-  replaces `scripts/getter-manifest.py`. When none of the written places is in
-  the table that p11scope reads itself, the report says that the manifest and
-  the scan disagree.
+  replaces `scripts/getter-manifest.py`. A written place that is neither in the
+  table that p11scope reads itself nor exported by the file under that name
+  makes the report say that manifest and scan disagree. A written place that
+  cannot be watched, beside one that is, is named as such.
 
 ### Fixed
 

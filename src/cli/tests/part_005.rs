@@ -791,7 +791,7 @@
 
     #[test]
     fn diff_help_publishes_the_live_input_bounds() {
-        use crate::inventory_diff::input::{
+        use crate::inventory::saved_report::{
             DEFAULT_INPUT_BYTES, DEFAULT_INPUT_DEPTH, DEFAULT_INPUT_NODES, DEFAULT_INPUT_ROWS,
             DEFAULT_INPUT_STRING_BYTES,
         };

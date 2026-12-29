@@ -689,7 +689,7 @@
         let probe = dir.path().join("probe.json");
         std::fs::write(
             &probe,
-            crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+            crate::inventory::saved_report::rustsec_2026_0650_probe(400),
         )
         .unwrap();
         let paths = manifest_attested_paths(&probe);

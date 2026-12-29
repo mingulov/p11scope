@@ -96,7 +96,7 @@ fn count_manifest_read_deep_nesting_is_a_typed_refusal() {
     let probe = dir.path().join("probe.json");
     std::fs::write(
         &probe,
-        crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+        crate::inventory::saved_report::rustsec_2026_0650_probe(400),
     )
     .unwrap();
     let err = super::read_count_manifest_file(
@@ -538,7 +538,7 @@ fn count_manifest_reservation_deep_nesting_counts_zero() {
     let probe = dir.path().join("probe.json");
     std::fs::write(
         &probe,
-        crate::inventory_diff::input::rustsec_2026_0650_probe(400),
+        crate::inventory::saved_report::rustsec_2026_0650_probe(400),
     )
     .unwrap();
     assert_eq!(

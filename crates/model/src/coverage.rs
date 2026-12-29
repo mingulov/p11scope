@@ -50,24 +50,37 @@ pub enum UnknownReason {
     Uncounted(Arc<str>),
 }
 
-impl UnknownReason {
-    /// Stable machine code (`entries.coverage.reason`).
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::ScanOnly => "scan_only",
-            Self::NotAdmitted => "not_admitted",
-            Self::NotAttached => "not_attached",
-            Self::AttachFailed => "attach_failed",
-            Self::IdentityUnavailable => "identity_unavailable",
-            Self::ScopeMembershipUnproven => "scope_membership_unproven",
-            Self::CapacityLimited(_) => "capacity_limited",
-            Self::Loss(_) => "loss",
-            Self::RetiredBeforeCoverage => "retired_before_coverage",
-            Self::UseBeforeAdmission => "use_before_admission",
-            Self::CallerExitedBeforeMatch => "caller_exited_before_match",
-            Self::PendingFirstUse => "pending_first_use",
-            Self::Uncounted(_) => "uncounted",
+/// One list of the reasons and their codes, so that whoever reads a saved
+/// report knows exactly the codes that are written.
+macro_rules! reason_codes {
+    ($($reason:pat => $code:literal,)*) => {
+        /// Every machine code [`UnknownReason::code`] gives.
+        pub const CODES: &'static [&'static str] = &[$($code),*];
+
+        /// Stable machine code (`entries.coverage.reason`).
+        pub const fn code(&self) -> &'static str {
+            match self {
+                $($reason => $code,)*
+            }
         }
+    };
+}
+
+impl UnknownReason {
+    reason_codes! {
+        Self::ScanOnly => "scan_only",
+        Self::NotAdmitted => "not_admitted",
+        Self::NotAttached => "not_attached",
+        Self::AttachFailed => "attach_failed",
+        Self::IdentityUnavailable => "identity_unavailable",
+        Self::ScopeMembershipUnproven => "scope_membership_unproven",
+        Self::CapacityLimited(_) => "capacity_limited",
+        Self::Loss(_) => "loss",
+        Self::RetiredBeforeCoverage => "retired_before_coverage",
+        Self::UseBeforeAdmission => "use_before_admission",
+        Self::CallerExitedBeforeMatch => "caller_exited_before_match",
+        Self::PendingFirstUse => "pending_first_use",
+        Self::Uncounted(_) => "uncounted",
     }
 
     /// The reason's detail (`entries.coverage.detail`): the exhausted

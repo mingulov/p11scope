@@ -225,24 +225,6 @@ fn render_metadata(projection: &Projection) -> Value {
             "p11scope:departed_links_withheld",
             unknowns.departed_links_withheld,
         ),
-        (
-            "p11scope:mechanisms_skipped_invalid_id",
-            unknowns.mechanisms_skipped_invalid_id,
-        ),
-        ("p11scope:tokens_skipped", unknowns.tokens_skipped),
-        (
-            "p11scope:mechanism_limits_skipped",
-            unknowns.mechanism_limits_skipped,
-        ),
-        ("p11scope:instances_skipped", unknowns.instances_skipped),
-        (
-            "p11scope:key_operations_skipped",
-            unknowns.key_operations_skipped,
-        ),
-        (
-            "p11scope:objects_skipped_invalid_id",
-            unknowns.objects_skipped_invalid_id,
-        ),
     ] {
         if count > 0 {
             properties.push(prop(name, count.to_string()));

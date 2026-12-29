@@ -1,10 +1,188 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! split-from: src/inventory/diff/input.rs
+//! The inventory document: every row typed, every required field present.
 
-use super::*;
+use anyhow::{Context as _, Result, ensure};
+use p11scope_model::UnknownReason;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn parse_caller(o: &Object<'_>) -> Result<Caller> {
+use super::object::{Object, sha256};
+use super::sections;
+use super::types::{
+    ActiveOperation, Admission, AdmissionChange, Attach, Budget, Budgets, Caller, Clock, Counters,
+    Coverage, CryptoFacts, DepartedEntries, DepartedIdentity, DepartedInstances, DepartedMapping,
+    DepartedMech, DepartedOperations, DepartedSettled, DepartedSources, DepartedUse, Edge, Entries,
+    Exe, Gap, Image, Lifecycle, Mapping, Mechanism, MechanismEvidence, Module, NativeWitnesses,
+    Observation, OperationEvidence, Operations, PidNamespace, Placement, Preadmission, Refusal,
+    RetainedHistory, Return, SavedInventory, SemanticBudget, Snapshot, UnboundExe, UnboundPid,
+    UnboundUse,
+};
+use crate::discovery::caller_registry::EntryObservation;
+use crate::semantics_edge::EDGE_SEMANTIC_LABELS;
+
+const ADMISSION: &[&str] = &["admitted", "refused", "unresolved"];
+
+/// The one reading of a saved inventory. The caller has already decided that
+/// `value` says it is one, and counted its rows.
+pub(super) fn convert(value: &Value) -> Result<SavedInventory> {
+    let root = Object::new(value, "root")?;
+    let mut caller_ids = BTreeMap::new();
+    let mut callers = Vec::new();
+    for (i, v) in root.array("callers")?.iter().enumerate() {
+        let o = Object::new(v, format!("callers[{i}]"))?;
+        ensure!(
+            caller_ids.insert(o.text("id")?, i).is_none(),
+            "callers[{i}]: duplicate caller id"
+        );
+        callers.push(parse_caller(&o)?);
+    }
+    let mut module_ids = BTreeMap::new();
+    let mut modules = Vec::new();
+    let mut provider_info = Vec::new();
+    let mut departed = Vec::new();
+    for (i, v) in root.array("modules")?.iter().enumerate() {
+        let o = Object::new(v, format!("modules[{i}]"))?;
+        ensure!(
+            module_ids.insert(o.text("id")?, i).is_none(),
+            "modules[{i}]: duplicate module id"
+        );
+        let (module, sources) = parse_module(&o)?;
+        modules.push(module);
+        departed.push(sources);
+        provider_info.push(sections::provider_info(&o)?);
+    }
+    let mut pairs = BTreeSet::new();
+    let mut edges = Vec::new();
+    for (i, v) in root.array("edges")?.iter().enumerate() {
+        let o = Object::new(v, format!("edges[{i}]"))?;
+        let caller = resolve(&o, "caller", &caller_ids)?;
+        let module = resolve(&o, "module", &module_ids)?;
+        ensure!(
+            pairs.insert((caller, module)),
+            "edges[{i}]: duplicate edge pair"
+        );
+        edges.push(parse_edge(&o, caller, module)?);
+    }
+    let mut gaps = Vec::new();
+    for (i, v) in root.array("gaps")?.iter().enumerate() {
+        let o = Object::new(v, format!("gaps[{i}]"))?;
+        let repeats = o.uint("repeats")?;
+        ensure!(repeats >= 1, "gaps[{i}].repeats: expected positive count");
+        let budget = o
+            .object_null("budget")?
+            .map(|b| {
+                Ok::<_, anyhow::Error>(Refusal {
+                    resource: b.text("resource")?,
+                    limit: b.uint("limit")?,
+                    requested: b.uint("requested")?,
+                })
+            })
+            .transpose()?;
+        let pid = o
+            .uint_null("pid")?
+            .map(u32::try_from)
+            .transpose()
+            .with_context(|| format!("gaps[{i}].pid: u32 overflow"))?;
+        gaps.push(Gap {
+            caller: resolve_null(&o, "caller", &caller_ids)?,
+            module: resolve_null(&o, "module", &module_ids)?,
+            pid,
+            subject: o.text("subject")?,
+            reason: o.text("reason")?,
+            budget,
+            repeats,
+        });
+    }
+    let c = root.object("clock")?;
+    let clock = Clock {
+        basis: c.text("basis")?,
+        unit: c.text("unit")?,
+    };
+    let mut limitations = Vec::new();
+    if clock.basis != "CLOCK_MONOTONIC" {
+        limitations.push("unknown_clock_basis".to_owned());
+    }
+    if clock.unit != "ns" {
+        limitations.push("unknown_clock_unit".to_owned());
+    }
+    if callers
+        .iter()
+        .any(|c| c.start_time_unit != "clock_ticks_since_boot")
+    {
+        limitations.push("unknown_start_time_unit".to_owned());
+    }
+    let p = root.object("pid_namespace")?;
+    let pid_namespace = PidNamespace {
+        observer: p.label("observer", &["initial", "nested", "unknown"])?,
+        kernel_pids: p.label("kernel_pids", &["initial"])?,
+        proc_pids: p.label("proc_pids", &["observer", "foreign"])?,
+    };
+    let ids = Ids {
+        callers: &caller_ids,
+        modules: &module_ids,
+    };
+    let sections = sections::read(&root, &ids)?;
+    let snapshot = Snapshot {
+        scope: root.text("scope")?,
+        clock,
+        observation: parse_observation(&root.object("observation")?)?,
+        budgets: parse_budgets(&root.object("budgets")?)?,
+        pid_namespace,
+        callers,
+        modules,
+        edges,
+        gaps,
+        gaps_suppressed: root.uint("gaps_suppressed")?,
+        limitations,
+    };
+    Ok(SavedInventory {
+        snapshot,
+        crypto: CryptoFacts {
+            caller_ids: labels(caller_ids),
+            module_ids: labels(module_ids),
+            provider_info,
+            departed,
+            semantic_edges: sections.semantic_edges,
+            instances: sections.instances,
+            objects: sections.objects,
+            provider_rows: sections.provider_rows,
+        },
+    })
+}
+
+/// The ids back in row order.
+fn labels(ids: BTreeMap<String, usize>) -> Vec<String> {
+    let mut rows: Vec<(usize, String)> = ids.into_iter().map(|(id, row)| (row, id)).collect();
+    rows.sort_unstable();
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+/// The caller and module ids a row may refer to. Every reference resolves or
+/// the document is refused.
+pub(super) struct Ids<'a> {
+    callers: &'a BTreeMap<String, usize>,
+    modules: &'a BTreeMap<String, usize>,
+}
+impl Ids<'_> {
+    pub(super) fn caller(&self, row: &Object<'_>) -> Result<usize> {
+        resolve(row, "caller", self.callers)
+    }
+    pub(super) fn module(&self, row: &Object<'_>) -> Result<usize> {
+        resolve(row, "module", self.modules)
+    }
+}
+
+/// The mechanism rows of an edge; `null` is none attributed.
+pub(super) fn mechanisms(row: &Object<'_>) -> Result<Option<Vec<Mechanism>>> {
+    if row.value("mechanisms")?.is_null() {
+        Ok(None)
+    } else {
+        row.rows("mechanisms", |m| parse_mechanism(&m)).map(Some)
+    }
+}
+
+fn parse_caller(o: &Object<'_>) -> Result<Caller> {
     let image = o.object("image")?;
     let exe = if image.value("exe")?.is_null() {
         None
@@ -40,20 +218,10 @@ pub(super) fn parse_caller(o: &Object<'_>) -> Result<Caller> {
         retired: o.boolean("retired")?,
     })
 }
-pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
+fn parse_module(o: &Object<'_>) -> Result<(Module, Option<DepartedSources>)> {
     let identity = o.object("identity")?;
     let device = identity.object("device")?;
-    let sha256 = identity
-        .text_null("sha256")?
-        .map(|digest| {
-            ensure!(
-                digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-                "{}.sha256: expected 64 ASCII hex digits",
-                identity.path
-            );
-            Ok(digest.to_ascii_lowercase())
-        })
-        .transpose()?;
+    let sha256 = sha256(&identity)?;
     let a = o.object("admission")?;
     let history = a
         .array("history")?
@@ -129,7 +297,11 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
             })
         })
         .transpose()?;
-    Ok(Module {
+    let (departed_use, departed) = match parse_departed_use(o)? {
+        Some((use_, sources)) => (Some(use_), Some(sources)),
+        None => (None, None),
+    };
+    let module = Module {
         paths: o.strings("paths")?,
         device_major: device.uint32("major")?,
         device_minor: device.uint32("minor")?,
@@ -141,14 +313,15 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
         lifecycle: o.label("lifecycle", &["mapped", "unloaded", "unknown"])?,
         unloaded_observed: o.boolean("unloaded_observed")?,
         unbound_use,
-        departed_use: parse_departed_use(o)?,
-    })
+        departed_use,
+    };
+    Ok((module, departed))
 }
 
 /// The per-module departed aggregate: null without a fold. Instants are not compared (times
 /// are not identity); every count, distribution, breakdown row and
 /// named identity is.
-pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> {
+fn parse_departed_use(o: &Object<'_>) -> Result<Option<(DepartedUse, DepartedSources)>> {
     let Some(d) = o.object_null("departed_use")? else {
         return Ok(None);
     };
@@ -158,35 +331,24 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
     let mapping_state = mapping.object("state")?;
     let mapping_evidence = mapping.object("evidence")?;
     let semantics = d.object("semantics")?;
-    let mechanisms = if d.value("mechanisms")?.is_null() {
+    let full = if d.value("mechanisms")?.is_null() {
         Vec::new()
     } else {
-        d.array("mechanisms")?
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                let m = Object::new(v, format!("{}.mechanisms[{i}]", d.path))?;
-                let evidence = m.object("evidence")?;
-                Ok::<_, anyhow::Error>(DepartedMech {
-                    mechanism: m.uint("mechanism")?,
-                    name: m.text_null("name")?,
-                    operations: m.strings("operations")?,
-                    calls: m.uint("calls")?,
-                    errors: m.uint("errors")?,
-                    functions: evidence.strings("functions")?,
-                    returns: evidence
-                        .array("returns")?
-                        .iter()
-                        .enumerate()
-                        .map(|(j, rv)| {
-                            Object::new(rv, format!("{}.returns[{j}]", d.path))?.uint("rv")
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                    truncated: evidence.boolean("truncated")?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?
+        d.rows("mechanisms", |m| parse_mechanism(&m))?
     };
+    let mechanisms = full
+        .iter()
+        .map(|m| DepartedMech {
+            mechanism: m.mechanism,
+            name: m.name.clone(),
+            operations: m.operations.clone(),
+            calls: m.calls,
+            errors: m.errors,
+            functions: m.evidence.functions.clone(),
+            returns: m.evidence.returns.iter().map(|r| r.rv).collect(),
+            truncated: m.evidence.truncated,
+        })
+        .collect();
     let overflow = d.object("mechanisms_overflow")?;
     let operations = d
         .object_null("operations")?
@@ -256,7 +418,19 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some(DepartedUse {
+    let sources = DepartedSources {
+        mechanisms: full,
+        folded_instances: d.optional_rows("folded_instances", |row| {
+            Ok((row.text("id")?, row.text("caller")?))
+        })?,
+        folded_saturated: d
+            .optional("folded_instances_saturated", Object::boolean)?
+            .unwrap_or(false),
+        folded_dropped: d
+            .optional("folded_instances_dropped", Object::uint)?
+            .unwrap_or(0),
+    };
+    let departed = DepartedUse {
         callers: d.uint("callers")?,
         edges: d.uint("edges")?,
         entries: DepartedEntries {
@@ -304,9 +478,10 @@ pub(super) fn parse_departed_use(o: &Object<'_>) -> Result<Option<DepartedUse>> 
         identities,
         identities_saturated: d.boolean("identities_saturated")?,
         identities_dropped: d.uint("identities_dropped")?,
-    }))
+    };
+    Ok(Some((departed, sources)))
 }
-pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result<Edge> {
+fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result<Edge> {
     let m = o.object("mapping")?;
     let e = o.object("entries")?;
     let c = e.object("coverage")?;
@@ -319,22 +494,10 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
         until_ns: c.uint_null("until_ns")?,
         first_ns: c.uint_null("first_ns")?,
         lossy: c.bool_null("lossy")?,
-        reason: c.label_null("reason", UNKNOWN_REASONS)?,
+        reason: c.label_null("reason", UnknownReason::CODES)?,
         detail: c.text_null("detail")?,
     };
-    let mechanisms = if o.value("mechanisms")?.is_null() {
-        None
-    } else {
-        Some(
-            o.array("mechanisms")?
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    parse_mechanism(&Object::new(v, format!("{}.mechanisms[{i}]", o.path))?)
-                })
-                .collect::<Result<Vec<_>>>()?,
-        )
-    };
+    let mechanisms = mechanisms(o)?;
     let operations = o
         .object_null("operations")?
         .map(|p| parse_operations(&p))
@@ -356,18 +519,15 @@ pub(super) fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result
             cap: e.uint("cap")?,
             first_seen_ns: e.uint_null("first_seen_ns")?,
             last_seen_ns: e.uint_null("last_seen_ns")?,
-            observation: e.label(
-                "observation",
-                crate::discovery::caller_registry::EntryObservation::LABELS,
-            )?,
+            observation: e.label("observation", EntryObservation::LABELS)?,
         },
         coverage,
-        semantics: o.label("semantics", SEMANTICS)?,
+        semantics: o.label("semantics", EDGE_SEMANTIC_LABELS)?,
         mechanisms,
         operations,
     })
 }
-pub(super) fn parse_observation(o: &Object<'_>) -> Result<Observation> {
+fn parse_observation(o: &Object<'_>) -> Result<Observation> {
     let attach = o
         .optional_object("attach")?
         .map(|a| {
@@ -427,14 +587,14 @@ pub(super) fn parse_observation(o: &Object<'_>) -> Result<Observation> {
         native_witnesses,
     })
 }
-pub(super) fn parse_budget(o: &Object<'_>) -> Result<Budget> {
+fn parse_budget(o: &Object<'_>) -> Result<Budget> {
     Ok(Budget {
         limit: o.uint("limit")?,
         occupied: o.uint("occupied")?,
         refused: o.uint("refused")?,
     })
 }
-pub(super) fn parse_budgets(o: &Object<'_>) -> Result<Budgets> {
+fn parse_budgets(o: &Object<'_>) -> Result<Budgets> {
     let c = o.object("counters")?;
     let s = o.object("semantic_state")?;
     let r = o.object("retained_history")?;
@@ -476,7 +636,7 @@ pub(super) fn parse_budgets(o: &Object<'_>) -> Result<Budgets> {
         native_preadmission,
     })
 }
-pub(super) fn parse_mechanism(o: &Object<'_>) -> Result<Mechanism> {
+fn parse_mechanism(o: &Object<'_>) -> Result<Mechanism> {
     let e = o.object("evidence")?;
     let returns = e
         .array("returns")?
@@ -506,7 +666,7 @@ pub(super) fn parse_mechanism(o: &Object<'_>) -> Result<Mechanism> {
         },
     })
 }
-pub(super) fn parse_operations(o: &Object<'_>) -> Result<Operations> {
+fn parse_operations(o: &Object<'_>) -> Result<Operations> {
     let e = o.object("evidence")?;
     let active = o
         .array("active")?
@@ -544,4 +704,17 @@ pub(super) fn parse_operations(o: &Object<'_>) -> Result<Operations> {
             unmatched_closes: e.uint("unmatched_closes")?,
         },
     })
+}
+
+fn resolve(o: &Object<'_>, key: &str, ids: &BTreeMap<String, usize>) -> Result<usize> {
+    ids.get(&o.text(key)?)
+        .copied()
+        .with_context(|| format!("{}: dangling reference", o.field(key)))
+}
+fn resolve_null(o: &Object<'_>, key: &str, ids: &BTreeMap<String, usize>) -> Result<Option<usize>> {
+    if o.value(key)?.is_null() {
+        Ok(None)
+    } else {
+        resolve(o, key, ids).map(Some)
+    }
 }

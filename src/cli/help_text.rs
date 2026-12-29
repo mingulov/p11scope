@@ -305,9 +305,9 @@ Counts describe independent windows; absence does not prove removal.
 
 /// The per-input bounds line carries the live reader constants, never a
 /// hard-coded copy: the numbers below follow
-/// [`crate::inventory_diff::input`]'s `DEFAULT_INPUT_*` bounds.
+/// [`crate::inventory::saved_report`]'s `DEFAULT_INPUT_*` bounds.
 pub(super) fn inventory_diff_limits_line() -> String {
-    use crate::inventory_diff::input::{
+    use crate::inventory::saved_report::{
         DEFAULT_INPUT_BYTES, DEFAULT_INPUT_DEPTH, DEFAULT_INPUT_NODES, DEFAULT_INPUT_ROWS,
         DEFAULT_INPUT_STRING_BYTES,
     };
@@ -344,7 +344,7 @@ Counts describe one observation window; absence does not prove inactivity.
 /// The CBOM reader shares the diff reader's per-input bounds, so this
 /// line carries the same live constants, never a hard-coded copy.
 pub(super) fn inventory_cbom_limits_line() -> String {
-    use crate::inventory_diff::input::{
+    use crate::inventory::saved_report::{
         DEFAULT_INPUT_BYTES, DEFAULT_INPUT_DEPTH, DEFAULT_INPUT_NODES, DEFAULT_INPUT_ROWS,
         DEFAULT_INPUT_STRING_BYTES,
     };

@@ -523,9 +523,9 @@ fn projection_enforces_the_shared_row_bound() {
         vec![module("m0", "/lib/p.so", Some(&"e".repeat(64)))],
         vec![edge("c0", "m0", None)],
     );
-    let limits = crate::inventory_diff::input::InputLimits {
+    let limits = crate::inventory::saved_report::InputLimits {
         rows: 2,
-        ..crate::inventory_diff::input::InputLimits::default()
+        ..crate::inventory::saved_report::InputLimits::default()
     };
     let error = parse_input_with_limits(&bytes, limits)
         .unwrap_err()

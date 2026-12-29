@@ -1,8 +1,18 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! split-from: src/inventory/diff/input.rs
+//! The one bounded read of a saved report: byte, depth, string, node and row
+//! limits, a regular file only, no duplicate keys, no trailing input.
 
-use super::*;
+use anyhow::{Context as _, Result, ensure};
+use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value};
+use std::{
+    fmt,
+    fs::{File, OpenOptions},
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
 
 /// Default per-input bounds, also published in the diff help text: the
 /// help line is built from these constants, never a hard-coded copy. They
@@ -33,28 +43,10 @@ impl Default for InputLimits {
     }
 }
 
-pub(in crate::inventory_diff) fn read_snapshot(path: &Path) -> Result<LoadedSnapshot> {
-    read_with_limits(path, InputLimits::default())
-}
-pub(in crate::inventory_diff) fn read_with_limits(
-    path: &Path,
-    limits: InputLimits,
-) -> Result<LoadedSnapshot> {
-    let (value, source) = read_bounded_value(path, limits)?;
-    let context = || {
-        format!(
-            "inventory input {}",
-            crate::render::escape_controls(&path.to_string_lossy())
-        )
-    };
-    let snapshot =
-        convert_snapshot(&value, limits).map_err(|e| anyhow::anyhow!("{}: {e:#}", context()))?;
-    Ok(LoadedSnapshot { snapshot, source })
-}
 /// Bounded read shared by the offline readers: a regular file only,
 /// opened nonblocking before a FIFO could hang, parsed under `limits`.
 /// The caller converts the returned temporary JSON tree and releases it.
-pub(crate) fn read_bounded_value(path: &Path, limits: InputLimits) -> Result<(Value, File)> {
+pub(super) fn read_bounded_value(path: &Path, limits: InputLimits) -> Result<(Value, File)> {
     let context = || {
         format!(
             "inventory input {}",
@@ -85,7 +77,7 @@ pub(crate) fn read_bounded_value(path: &Path, limits: InputLimits) -> Result<(Va
 /// Refuses a document with more rows than `limits` allows: the rows of all
 /// arrays that p11scope writes, nested ones included. One count for `diff` and
 /// `cbom`, so that a file one of them reads is not too large for the other.
-pub(crate) fn count_rows(value: &Value, limits: InputLimits) -> Result<()> {
+pub(super) fn count_rows(value: &Value, limits: InputLimits) -> Result<()> {
     fn rows_in(parent: Option<&Value>, keys: &[&str]) -> usize {
         keys.iter()
             .filter_map(|key| parent?.get(key)?.as_array())
@@ -137,7 +129,7 @@ pub(crate) fn count_rows(value: &Value, limits: InputLimits) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::inventory_diff) fn read_bounded(source: impl Read, limit: usize) -> Result<Vec<u8>> {
+pub(super) fn read_bounded(source: impl Read, limit: usize) -> Result<Vec<u8>> {
     let maximum = u64::try_from(limit)?
         .checked_add(1)
         .context("byte limit overflow")?;
@@ -152,22 +144,9 @@ pub(in crate::inventory_diff) fn read_bounded(source: impl Read, limit: usize) -
     );
     Ok(bytes)
 }
-#[cfg(test)]
-pub(in crate::inventory_diff) fn parse_snapshot(bytes: &[u8]) -> Result<Snapshot> {
-    parse_with_limits(bytes, InputLimits::default())
-}
-#[cfg(test)]
-pub(in crate::inventory_diff) fn parse_with_limits(
-    bytes: &[u8],
-    limits: InputLimits,
-) -> Result<Snapshot> {
-    let value = parse_bounded_value(bytes, limits)?;
-    // The bounded temporary JSON tree is released once conversion returns.
-    convert_snapshot(&value, limits)
-}
 /// Bounded JSON parse shared by the offline readers: byte, depth,
 /// string and node limits apply together, with no trailing input.
-pub(crate) fn parse_bounded_value(bytes: &[u8], limits: InputLimits) -> Result<Value> {
+pub(super) fn parse_bounded_value(bytes: &[u8], limits: InputLimits) -> Result<Value> {
     ensure!(
         bytes.len() <= limits.bytes,
         "inventory byte limit exceeded ({})",
@@ -209,28 +188,28 @@ pub(crate) fn rustsec_2026_0650_probe(layers: usize) -> String {
     nested
 }
 
-pub(super) struct ParseBudget {
-    pub(super) limits: InputLimits,
-    pub(super) nodes: usize,
+struct ParseBudget {
+    limits: InputLimits,
+    nodes: usize,
 }
 impl ParseBudget {
-    pub(super) fn node<E: de::Error>(&mut self) -> std::result::Result<(), E> {
+    fn node<E: de::Error>(&mut self) -> std::result::Result<(), E> {
         if self.nodes >= self.limits.nodes {
             return Err(E::custom("inventory node limit exceeded"));
         }
         self.nodes += 1;
         Ok(())
     }
-    pub(super) fn string<E: de::Error>(&self, value: &str) -> std::result::Result<(), E> {
+    fn string<E: de::Error>(&self, value: &str) -> std::result::Result<(), E> {
         if value.len() > self.limits.string_bytes {
             return Err(E::custom("inventory string limit exceeded"));
         }
         Ok(())
     }
 }
-pub(super) struct JsonSeed<'a> {
-    pub(super) budget: &'a mut ParseBudget,
-    pub(super) depth: usize,
+struct JsonSeed<'a> {
+    budget: &'a mut ParseBudget,
+    depth: usize,
 }
 impl<'de> DeserializeSeed<'de> for JsonSeed<'_> {
     type Value = Value;
@@ -302,8 +281,8 @@ impl<'de> Visitor<'de> for JsonSeed<'_> {
         Ok(Value::Object(values))
     }
 }
-pub(super) struct KeySeed<'a> {
-    pub(super) budget: &'a mut ParseBudget,
+struct KeySeed<'a> {
+    budget: &'a mut ParseBudget,
 }
 impl<'de> DeserializeSeed<'de> for KeySeed<'_> {
     type Value = String;

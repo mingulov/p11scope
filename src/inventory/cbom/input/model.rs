@@ -1,36 +1,15 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! split-from: src/inventory/cbom/input.rs
+//! What the CBOM renders, read off a saved report.
 
-use super::*;
+use crate::inventory::saved_report::EstablishedSource;
 
 #[derive(Debug, Default)]
 pub(in crate::inventory_cbom) struct Unknowns {
     pub callers_unknown_exe: u64,
-    pub callers_skipped: u64,
-    pub modules_skipped: u64,
-    pub modules_invalid_digest: u64,
-    pub dangling_edge_refs: u64,
     pub edges_without_mechanisms: u64,
     pub mechanisms_unnamed: u64,
     pub mechanisms_unknown_primitive: u64,
-    /// Observed-use mechanism rows dropped for a missing or
-    /// non-numeric mechanism id, summed over live, folded and
-    /// profile rows.
-    pub mechanisms_skipped_invalid_id: u64,
-    /// Token rows skipped as malformed (missing module/caller or
-    /// missing slot/identity attributes).
-    pub tokens_skipped: u64,
-    /// Mechanism-limit rows with a valid id skipped as malformed
-    /// (missing module/caller or missing bounds/slot). Rows with a
-    /// bad id count as invalid-id skips instead.
-    pub mechanism_limits_skipped: u64,
-    /// Live and folded instance rows skipped for missing keys.
-    pub instances_skipped: u64,
-    /// Key-operation rows skipped for missing object/instance keys.
-    pub key_operations_skipped: u64,
-    /// Object rows skipped for a missing or non-numeric object id.
-    pub objects_skipped_invalid_id: u64,
     pub keys_unknown_size: u64,
     pub keys_unknown_type: u64,
     pub keys_unjoinable: u64,
@@ -176,35 +155,6 @@ impl ProvenanceTallies {
             EstablishedSource::Query => self.query += 1,
             EstablishedSource::CreationSuccess => self.creation_success += 1,
         }
-    }
-}
-
-/// One qualified slot's recorded source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EstablishedSource {
-    Query,
-    CreationSuccess,
-}
-
-/// The recorded source of one qualified (`status == "value"`)
-/// established slot, or `None` when the slot does not qualify.
-/// Qualification ignores the source (K4: creation-success facts
-/// qualify exactly like queries); the source only feeds tallies.
-/// Every value the inventory writes has one.
-pub(super) fn qualified_source(
-    block: Option<&Value>,
-    slot: &str,
-) -> Result<Option<EstablishedSource>> {
-    let Some(field) = block.and_then(|block| block.get(slot)) else {
-        return Ok(None);
-    };
-    if field.get("status").and_then(str_of) != Some("value") {
-        return Ok(None);
-    }
-    match field.get("source").and_then(str_of) {
-        Some("query") => Ok(Some(EstablishedSource::Query)),
-        Some("creation_success") => Ok(Some(EstablishedSource::CreationSuccess)),
-        _ => anyhow::bail!("object_observations: established {slot} value has no known source"),
     }
 }
 

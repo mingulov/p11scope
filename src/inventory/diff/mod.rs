@@ -2,9 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Offline comparison of saved inventory evidence.
 
-// parse_snapshot and reduced-limit entry points are retained reader test seams.
-pub(crate) mod input;
-
 mod compare;
 mod model;
 
@@ -23,6 +20,8 @@ use crate::cli::InventoryDiffArgs;
 use crate::inventory::offline::{
     HeldInputs, Wording, finish_stdout, sanitize, write_fd_stdout, write_to,
 };
+// The rows compared are those of the one reader of saved reports.
+use crate::inventory::saved_report as input;
 
 const WORDING: Wording = Wording {
     inputs: "inventory",
@@ -54,13 +53,13 @@ fn run_inner(
     stdout: impl FnOnce(&[u8]) -> io::Result<()>,
     before_commit: impl FnOnce(),
 ) -> Result<i32> {
-    let before = input::read_snapshot(&args.before).context("before snapshot")?;
-    let after = input::read_snapshot(&args.after).context("after snapshot")?;
+    let before = input::read_inventory(&args.before).context("before snapshot")?;
+    let after = input::read_inventory(&args.after).context("after snapshot")?;
     let held = HeldInputs::new(
         WORDING,
         &[(&args.before, &before.source), (&args.after, &after.source)],
     )?;
-    let report = compare::compare(&before.snapshot, &after.snapshot);
+    let report = compare::compare(&before.content, &after.content);
     if let Some(path) = &args.out {
         held.publish(path, &report, before_commit)?;
     }

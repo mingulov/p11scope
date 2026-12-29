@@ -200,69 +200,6 @@ pub(super) fn coverage_parts(projection: &Projection) -> Vec<String> {
             "non-key objects skipped",
         ));
     }
-    if unknowns.modules_invalid_digest > 0 {
-        parts.push(counted(
-            unknowns.modules_invalid_digest as usize,
-            "invalid digest omitted",
-            "invalid digests omitted",
-        ));
-    }
-    if unknowns.dangling_edge_refs > 0 {
-        parts.push(counted(
-            unknowns.dangling_edge_refs as usize,
-            "dangling edge reference",
-            "dangling edge references",
-        ));
-    }
-    if unknowns.callers_skipped + unknowns.modules_skipped > 0 {
-        parts.push(counted(
-            (unknowns.callers_skipped + unknowns.modules_skipped) as usize,
-            "malformed caller/module row skipped",
-            "malformed caller/module rows skipped",
-        ));
-    }
-    if unknowns.mechanisms_skipped_invalid_id > 0 {
-        parts.push(counted(
-            unknowns.mechanisms_skipped_invalid_id as usize,
-            "mechanism row with invalid id skipped",
-            "mechanism rows with invalid ids skipped",
-        ));
-    }
-    if unknowns.tokens_skipped > 0 {
-        parts.push(counted(
-            unknowns.tokens_skipped as usize,
-            "malformed token row skipped",
-            "malformed token rows skipped",
-        ));
-    }
-    if unknowns.mechanism_limits_skipped > 0 {
-        parts.push(counted(
-            unknowns.mechanism_limits_skipped as usize,
-            "malformed mechanism limit row skipped",
-            "malformed mechanism limit rows skipped",
-        ));
-    }
-    if unknowns.instances_skipped > 0 {
-        parts.push(counted(
-            unknowns.instances_skipped as usize,
-            "malformed instance row skipped",
-            "malformed instance rows skipped",
-        ));
-    }
-    if unknowns.key_operations_skipped > 0 {
-        parts.push(counted(
-            unknowns.key_operations_skipped as usize,
-            "malformed key-operation row skipped",
-            "malformed key-operation rows skipped",
-        ));
-    }
-    if unknowns.objects_skipped_invalid_id > 0 {
-        parts.push(counted(
-            unknowns.objects_skipped_invalid_id as usize,
-            "object row with invalid id skipped",
-            "object rows with invalid ids skipped",
-        ));
-    }
     if unknowns.departed_identities_dropped > 0 {
         parts.push(counted(
             unknowns.departed_identities_dropped as usize,

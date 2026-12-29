@@ -676,9 +676,9 @@ fn cbom_departed_rows_count_toward_the_row_bound() {
         vec![],
     );
     // 1 module + 1 folded identity + 1 folded mechanism = 3 rows.
-    let limits = crate::inventory_diff::input::InputLimits {
+    let limits = crate::inventory::saved_report::InputLimits {
         rows: 2,
-        ..crate::inventory_diff::input::InputLimits::default()
+        ..crate::inventory::saved_report::InputLimits::default()
     };
     let error = parse_input_with_limits(&bytes, limits)
         .unwrap_err()

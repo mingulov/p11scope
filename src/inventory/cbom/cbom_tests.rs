@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::classify::classify;
 use super::input::{parse_input, parse_input_with_limits};
-use crate::inventory_diff::input::rustsec_2026_0650_probe;
+use crate::inventory::saved_report::rustsec_2026_0650_probe;
 include!("cbom_tests/part_001.rs");
 include!("cbom_tests/part_002.rs");
 include!("cbom_tests/part_003.rs");

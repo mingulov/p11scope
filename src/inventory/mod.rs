@@ -72,6 +72,7 @@ mod dashboard_run;
 mod driver;
 pub(crate) mod offline;
 mod pass;
+pub(crate) mod saved_report;
 mod seal;
 mod setup;
 mod terminal;

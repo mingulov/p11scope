@@ -1,38 +1,27 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! Bounded CBOM input: one saved inventory or profile document.
-//!
-//! The byte, depth, string and node bounds are exactly the offline
-//! `inventory diff` reader's; unknown additive input is bounded and
-//! ignored, never copied through. Malformed rows degrade to counted,
-//! named unknowns; only a missing or unsupported top-level schema
-//! fails the conversion.
+//! What the CBOM takes from a saved inventory or profile. The reading itself,
+//! its limits and what it refuses are `inventory::saved_report`'s.
 
-use anyhow::{Context as _, Result, ensure};
-use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use anyhow::Result;
 use std::fs::File;
 use std::path::Path;
 
 #[cfg(test)]
-use crate::inventory_diff::input::parse_bounded_value;
-use crate::inventory_diff::input::{InputLimits, read_bounded_value};
-use crate::mechanism_names::mechanism_name;
+use crate::inventory::saved_report::{InputLimits, parse_report_with_limits};
+use crate::inventory::saved_report::{SavedReport, read_report};
 
 #[path = "input/model.rs"]
 mod model;
 pub(in crate::inventory_cbom) use model::*;
 #[path = "input/values.rs"]
 mod values;
-pub(in crate::inventory_cbom) use values::*;
-#[path = "input/inventory_document.rs"]
-mod inventory_document;
-use inventory_document::*;
-#[path = "input/profile_document.rs"]
-mod profile_document;
-use profile_document::*;
-
-pub(super) use crate::render::{SCHEMA_INVENTORY_V1, SCHEMA_PROFILE_V3, SCHEMA_PROFILE_V3_METRICS};
+use values::add_dependency;
+pub(in crate::inventory_cbom) use values::join_bounded;
+#[path = "input/project_inventory.rs"]
+mod project_inventory;
+#[path = "input/project_profile.rs"]
+mod project_profile;
 
 /// Joined display lists keep this many entries before a `+N more` tail;
 /// counts stay exact either way.
@@ -46,21 +35,26 @@ pub(super) struct LoadedInput {
 }
 
 pub(super) fn read_input(path: &Path) -> Result<LoadedInput> {
-    let limits = InputLimits::default();
-    let (value, source) = read_bounded_value(path, limits)?;
-    let projection = convert_value(&value, limits)?;
-    Ok(LoadedInput { projection, source })
+    let report = read_report(path)?;
+    Ok(LoadedInput {
+        projection: project(&report.content),
+        source: report.source,
+    })
+}
+
+fn project(report: &SavedReport) -> Projection {
+    match report {
+        SavedReport::Inventory(saved) => project_inventory::project_inventory(saved),
+        SavedReport::Profile(saved) => project_profile::project_profile(saved),
+    }
 }
 
 #[cfg(test)]
 pub(super) fn parse_input(bytes: &[u8]) -> Result<Projection> {
-    let limits = InputLimits::default();
-    let value = parse_bounded_value(bytes, limits)?;
-    convert_value(&value, limits)
+    parse_input_with_limits(bytes, InputLimits::default())
 }
 
 #[cfg(test)]
 pub(super) fn parse_input_with_limits(bytes: &[u8], limits: InputLimits) -> Result<Projection> {
-    let value = parse_bounded_value(bytes, limits)?;
-    convert_value(&value, limits)
+    parse_report_with_limits(bytes, limits).map(|report| project(&report))
 }

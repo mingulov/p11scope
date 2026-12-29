@@ -18,21 +18,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-MODE=""
-BINARY=""
-WORK=""
-KEEP=0
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --self-test) MODE=self; shift ;;
-        --binary) [ "$#" -ge 2 ] || { echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2; }
-            BINARY=$2; shift 2 ;;
-        --work) [ "$#" -ge 2 ] || { echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2; }
-            WORK=$2; shift 2 ;;
-        --keep) KEEP=1; shift ;;
-        *) echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2 ;;
-    esac
-done
+. scripts/lib.sh
+verify_cell_args "$@"
 
 # The oracle, shared by --self-test (canned documents) and the live run.
 ORACLE='
@@ -81,10 +68,6 @@ JSON
     exit 0
 fi
 
-[ -n "$BINARY" ] && [ -n "$WORK" ] || {
-    echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2
-}
-[ -x "$BINARY" ] || { echo "observer is not executable: $BINARY" >&2; exit 2; }
 umask 077
 rm -rf "$WORK"
 mkdir -p "$WORK/tokens" "$WORK/logs"

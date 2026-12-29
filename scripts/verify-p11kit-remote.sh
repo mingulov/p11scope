@@ -27,44 +27,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-MODE=""
-BINARY=""
-WORK=""
-KEEP=0
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --self-test) MODE=self; shift ;;
-        --binary) [ "$#" -ge 2 ] || { echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2; }
-            BINARY=$2; shift 2 ;;
-        --work) [ "$#" -ge 2 ] || { echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2; }
-            WORK=$2; shift 2 ;;
-        --keep) KEEP=1; shift ;;
-        *) echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2 ;;
-    esac
-done
-
-if [ "$MODE" = self ]; then
-    [ -z "$BINARY$WORK" ] && [ "$KEEP" -eq 0 ] || {
-        echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2
-    }
-else
-    [ -n "$BINARY" ] && [ -n "$WORK" ] || {
-        echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2; exit 2
-    }
-    [ -x "$BINARY" ] || { echo "observer is not executable: $BINARY" >&2; exit 2; }
-    umask 077
-    if [ -e "$WORK" ] || [ -L "$WORK" ]; then
-        [ -d "$WORK" ] && [ ! -L "$WORK" ] && [ "$(stat -Lc %u "$WORK")" = "$(id -u)" ] || {
-            echo "work dir must be a caller-owned real directory: $WORK" >&2; exit 2
-        }
-        [ "$(stat -c %a "$WORK")" = 700 ] || {
-            echo "work dir must have mode 700: $WORK" >&2; exit 2
-        }
-    else
-        mkdir -p "$WORK"
-        chmod 700 "$WORK"
-    fi
-fi
+. scripts/lib.sh
+verify_cell_args "$@"
+[ "$MODE" = self ] || verify_cell_workdir "$WORK"
 
 python3 -I - "$MODE" "$BINARY" "$WORK" "$KEEP" <<'PY'
 import json

@@ -40,6 +40,7 @@
 # which the observer never reads.
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/lib.sh
 
 MODE=""
 BINARY=""
@@ -83,18 +84,7 @@ else
     esac
     [ "$RUNS" -ge 1 ] || { echo "runs must be a positive integer: $RUNS" >&2; exit 2; }
     [ -x "$BINARY" ] || { echo "observer is not executable: $BINARY" >&2; exit 2; }
-    umask 077
-    if [ -e "$WORK" ] || [ -L "$WORK" ]; then
-        [ -d "$WORK" ] && [ ! -L "$WORK" ] && [ "$(stat -Lc %u "$WORK")" = "$(id -u)" ] || {
-            echo "work dir must be a caller-owned real directory: $WORK" >&2; exit 2
-        }
-        [ "$(stat -c %a "$WORK")" = 700 ] || {
-            echo "work dir must have mode 700: $WORK" >&2; exit 2
-        }
-    else
-        mkdir -p "$WORK"
-        chmod 700 "$WORK"
-    fi
+    verify_cell_workdir "$WORK"
 fi
 
 # The embedded runner ships in two capped heredocs (scripts tree shape

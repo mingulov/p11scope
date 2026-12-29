@@ -100,6 +100,52 @@ observer_control_self_test() {
     return 0
 }
 
+verify_cell_usage() {
+    echo "usage: $0 --self-test | --binary P11SCOPE --work DIR [--keep]" >&2
+    exit 2
+}
+
+# verify_cell_args "$@": the command line of a verify cell,
+# `--self-test | --binary P11SCOPE --work DIR [--keep]`. Sets MODE ("self" or
+# empty), BINARY, WORK and KEEP; anything else exits 2, as does a live run
+# whose observer is not executable.
+verify_cell_args() {
+    MODE="" BINARY="" WORK="" KEEP=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --self-test) MODE=self; shift ;;
+            --binary) [ "$#" -ge 2 ] || verify_cell_usage; BINARY=$2; shift 2 ;;
+            --work) [ "$#" -ge 2 ] || verify_cell_usage; WORK=$2; shift 2 ;;
+            --keep) KEEP=1; shift ;;
+            *) verify_cell_usage ;;
+        esac
+    done
+    if [ "$MODE" = self ]; then
+        [ -z "$BINARY$WORK" ] && [ "$KEEP" -eq 0 ] || verify_cell_usage
+    else
+        [ -n "$BINARY" ] && [ -n "$WORK" ] || verify_cell_usage
+        [ -x "$BINARY" ] || { echo "observer is not executable: $BINARY" >&2; exit 2; }
+    fi
+}
+
+# verify_cell_workdir DIR: the work dir of a root cell, made when absent; an
+# existing one must be the caller's own real directory with mode 700 (exit 2
+# otherwise). Leaves umask 077.
+verify_cell_workdir() {
+    umask 077
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -Lc %u "$1")" = "$(id -u)" ] || {
+            echo "work dir must be a caller-owned real directory: $1" >&2; exit 2
+        }
+        [ "$(stat -c %a "$1")" = 700 ] || {
+            echo "work dir must have mode 700: $1" >&2; exit 2
+        }
+    else
+        mkdir -p "$1"
+        chmod 700 "$1"
+    fi
+}
+
 # softhsm_private_conf CONF TOKENDIR: an empty TOKENDIR, in CONF the
 # configuration of a disposable SoftHSM token there, and SOFTHSM2_CONF naming
 # it, so that no run touches a system token. The caller initialises the token:

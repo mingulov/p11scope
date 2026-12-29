@@ -3387,10 +3387,9 @@ and the report stays `COMPLETE`:
   session or other argument that was therefore not read;
 - functions that share one address, or that two provider files claim, as long
   as none of them was called;
-- with `--pid`, child programs of that process: their calls are not in the
-  report (`run` or `--cgroup` includes them). The note appears only when a
-  child was seen, and gives no number when the children ended too fast to be
-  counted.
+- with `--pid`, child programs of that process: `--pid` names that one process,
+  so their calls are not in the report. The note appears only when a child was
+  seen, and gives no number when the children ended too fast to be counted.
 
 `inventory` says `coverage: complete` or `coverage: partial` by the same rule,
 and gives the same note for `--pid`. It can say `partial` for a program that

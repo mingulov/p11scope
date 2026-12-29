@@ -4364,6 +4364,10 @@
         "type": "string"
       }
     },
+    "calls_before_hooks": {
+      "type": "string",
+      "description": "The sentence about calls made before the hooks were set, the same as in the text. Absent when none are known."
+    },
     "child_programs_not_included": {
       "type": ["integer", "null"],
       "minimum": 1,

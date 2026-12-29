@@ -72,6 +72,8 @@ impl CoverageState {
 /// the endpoint budget N: each endpoint is attached or failed at most once.
 pub(crate) struct CaptureCoverage {
     pub(super) scope: CaptureScopeCoverage,
+    /// When the capture began.
+    pub(super) began_ns: u64,
     /// The first caller proven to be the scope incarnation.
     pub(super) bound: Option<CallerId>,
     pub(super) attached_at: BTreeMap<EndpointId, u64>,
@@ -274,6 +276,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn begin_capture_coverage(&mut self, scope: CaptureScopeCoverage) {
         self.coverage.capture = Some(CaptureCoverage {
             scope,
+            began_ns: crate::attach::monotonic_ns().unwrap_or(0),
             bound: None,
             attached_at: BTreeMap::new(),
             failed: BTreeSet::new(),
@@ -863,17 +866,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .set_ns
             .entry(edge.module)
             .or_insert_with(|| self.module_probes_set_ns(edge.module));
-        EarlierCalls::of(coverage, edge, set_ns, |instant| {
+        let capture = self.coverage.capture.as_ref();
+        let first_hook_ns = capture.and_then(|one| one.attached_at.values().copied().min());
+        let watch_began_ns = capture.map(|one| one.began_ns);
+        let clocks = times.clocks;
+        let began_later = |instant: u64| {
             let started = self
                 .adapter
                 .record(edge.caller)
                 .and_then(|record| record.start_time);
-            started.is_some_and(|tick| {
-                record_there_at(tick, instant, times.clocks) == There::BornLater
-            }) || self
-                .adapter
-                .image_began_ns(edge.caller)
-                .is_some_and(|began_ns| began_ns >= instant)
+            started.is_some_and(|tick| record_there_at(tick, instant, clocks) == There::BornLater)
+                || self
+                    .adapter
+                    .image_began_ns(edge.caller)
+                    .is_some_and(|began_ns| began_ns >= instant)
+        };
+        EarlierCalls::of(coverage, edge, set_ns, began_later, || {
+            first_hook_ns.is_some_and(|hook| edge.mapping_first_seen_ns < hook)
+                && !watch_began_ns.is_some_and(began_later)
         })
     }
 

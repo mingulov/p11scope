@@ -268,8 +268,12 @@ impl UseCoverage {
 /// started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EarlierCalls {
-    /// The library was mapped earlier: calls before that are not counted.
+    /// The library was mapped before the watch started: calls made then are
+    /// not counted.
     Missing { before_ns: u64 },
+    /// The program had the library before its functions were hooked, and the
+    /// watch had started: calls until then are not counted.
+    BeforeHooks { before_ns: u64 },
     /// The program ran earlier, and nothing shows whether it had the library
     /// then: it may have called before that.
     MayBeMissing { before_ns: u64 },
@@ -285,11 +289,15 @@ impl EarlierCalls {
     /// the pass that saw the mapping proves nothing: the program may have
     /// loaded the library after it. Neither does a scan that did not show the
     /// library: the program may have used it and unloaded it before.
+    ///
+    /// `before_watch` says whether the mapping was there before the first
+    /// hook of the capture and its program before the capture.
     pub(crate) fn of(
         coverage: &UseCoverage,
         edge: &EdgeRecord,
         probes_set_ns: Option<u64>,
         began_later: impl FnOnce(u64) -> bool,
+        before_watch: impl FnOnce() -> bool,
     ) -> Option<Self> {
         let set_after_sight = probes_set_ns
             .zip(edge.probes_at_sight_ns)
@@ -305,7 +313,11 @@ impl EarlierCalls {
             UseCoverage::Witnessed { .. } | UseCoverage::Unknown(_) => return None,
         };
         if seen_before && edge.mapping_first_seen_ns < before_ns {
-            Some(Self::Missing { before_ns })
+            Some(if before_watch() {
+                Self::Missing { before_ns }
+            } else {
+                Self::BeforeHooks { before_ns }
+            })
         } else if began_later(before_ns) {
             None
         } else {
@@ -315,7 +327,7 @@ impl EarlierCalls {
 
     pub(crate) fn missing_before_ns(self) -> Option<u64> {
         match self {
-            Self::Missing { before_ns } => Some(before_ns),
+            Self::Missing { before_ns } | Self::BeforeHooks { before_ns } => Some(before_ns),
             Self::MayBeMissing { .. } => None,
         }
     }
@@ -323,7 +335,7 @@ impl EarlierCalls {
     pub(crate) fn may_be_missing_before_ns(self) -> Option<u64> {
         match self {
             Self::MayBeMissing { before_ns } => Some(before_ns),
-            Self::Missing { .. } => None,
+            Self::Missing { .. } | Self::BeforeHooks { .. } => None,
         }
     }
 }

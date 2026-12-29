@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::plan;
+use crate::render::completeness::{Cause, early_calls_sentence};
 use p11scope_file_functions::{
     FIELDS_3_0, INTERFACE_GETTER_NAMES, OLD_FIELDS, function_names, getter_kind,
 };
@@ -36,32 +37,32 @@ pub(in crate::render) fn says_what_may_be_missing(reason: &str) -> bool {
         || reason == crate::discovery::engine::module_only::MODULE_ONLY_UNPROVEN_REASON
 }
 
-/// The libraries a program had mapped before their probes were set: the first
-/// scan itself found them. `None` when there is none. An unobserved window
-/// alone does not say so, because it starts with the capture also for a file
-/// that an option names and a program loads later.
-///
-/// A second sentence names the libraries that a program could use before all
-/// their functions were hooked. The windows alone do not say this either, and
-/// the rows about it do not name the library.
+/// The sentence about calls before the hooks of a `run`, `profile`, `trace` or
+/// `metrics` report.
 pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
+    early_calls_sentence(&early_causes(ev))
+}
+
+/// The libraries a program had mapped before their probes were set (the first
+/// scan itself found them) or could use before all their functions were
+/// hooked. An unobserved window alone does not say the first, because it
+/// starts with the capture also for a file that an option names and a program
+/// loads later.
+pub(crate) fn early_causes(ev: &Evidence) -> Vec<Cause> {
     let before = library_names(ev, |module| {
         module.mapped_at_start && has_window(module, UnobservedReason::PreAttach)
-    })
-    .map(|names| {
-        format!("Mapped before the watch started, earlier calls are not counted: {names}.")
     });
     let late = library_names(ev, |module| {
         module.used_before_hooks && !module.mapped_at_start
-    })
-    .map(|names| {
-        format!(
-            "A program could use this library before all its functions were hooked, \
-             calls until then are not counted: {names}."
-        )
     });
-    let lines: Vec<String> = before.into_iter().chain(late).collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    let mut causes = Vec::new();
+    if !before.is_empty() {
+        causes.push(Cause::MappedBeforeWatch(before));
+    }
+    if !late.is_empty() {
+        causes.push(Cause::UsedBeforeHooks(late));
+    }
+    causes
 }
 
 /// The way out for calls of children that `--pause never` let go by. Said only
@@ -83,11 +84,13 @@ fn has_window(module: &DiscoveredModule, reason: UnobservedReason) -> bool {
         .any(|window| window.reason == reason && window.end_ns > window.start_ns)
 }
 
-/// The paths of the chosen libraries, three at most and the number of others.
-fn library_names(ev: &Evidence, chosen: impl Fn(&DiscoveredModule) -> bool) -> Option<String> {
-    let modules = ev.discovery.modules.iter();
-    let paths = modules.filter(|module| chosen(module));
-    joined_names(paths.map(|module| module.path.as_str()).collect())
+fn library_names(ev: &Evidence, chosen: impl Fn(&DiscoveredModule) -> bool) -> Vec<String> {
+    ev.discovery
+        .modules
+        .iter()
+        .filter(|module| chosen(module))
+        .map(|module| module.path.clone())
+        .collect()
 }
 
 pub(crate) fn joined_names(mut paths: Vec<&str>) -> Option<String> {

@@ -111,31 +111,35 @@ fn child_programs_of_a_pid_scope_are_a_note() {
 /// `inventory` uses the same rule over its own store.
 #[test]
 fn each_inventory_loss_alone_is_partial() {
-    use completeness::InventoryLosses as Losses;
-    let word = |losses: Losses| completeness::report_is_partial(losses.reasons().len(), false);
-    assert!(!word(Losses::default()));
-    for losses in [
-        Losses {
-            gaps: 1,
-            ..Default::default()
-        },
-        Losses {
-            refused: 1,
-            ..Default::default()
-        },
-        Losses {
-            provider_info_refused: 1,
-            ..Default::default()
-        },
-        Losses {
-            pending_aggregates: 1,
-            ..Default::default()
-        },
-        Losses {
-            gaps_not_shown: 1,
-            ..Default::default()
-        },
+    use completeness::{Cause, report_is_partial};
+    assert!(!report_is_partial(&[], false));
+    assert!(report_is_partial(&[], true));
+    for cause in [
+        Cause::Gaps(1),
+        Cause::Refused(1),
+        Cause::ProviderInfoRefused(1),
+        Cause::PendingAggregates(1),
+        Cause::GapsNotShown(1),
+        Cause::UsedBeforeHooks(vec!["/x.so".into()]),
     ] {
-        assert!(word(losses), "{losses:?}");
+        assert!(report_is_partial(std::slice::from_ref(&cause), false), "{cause:?}");
+        assert!(cause.inventory_reason().is_some(), "{cause:?}");
     }
+    let mapped = Cause::MappedBeforeWatch(vec!["/x.so".into()]);
+    assert!(!report_is_partial(std::slice::from_ref(&mapped), false));
+}
+
+#[test]
+fn the_sentence_about_early_calls_has_one_maker() {
+    use completeness::{Cause, early_calls_sentence};
+    assert_eq!(early_calls_sentence(&[Cause::Gaps(1)]), None);
+    assert_eq!(
+        early_calls_sentence(&[Cause::MappedBeforeWatch(
+            vec!["/b.so".into(), "/a.so".into()]
+        )])
+        .as_deref(),
+        Some("Mapped before the watch started, earlier calls are not counted: /a.so, /b.so.")
+    );
+    let late = early_calls_sentence(&[Cause::UsedBeforeHooks(vec!["/a.so".into()])]).unwrap();
+    assert!(late.starts_with("A program could use this library before"), "{late}");
 }

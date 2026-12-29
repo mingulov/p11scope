@@ -3,7 +3,7 @@
 //! split-from: src/inventory/present/rows.rs
 
 use super::*;
-use crate::render::completeness::{InventoryLosses, report_is_partial};
+use crate::render::completeness::{Cause, early_calls_sentence, report_is_partial};
 
 pub(in crate::inventory_present) fn render_snapshot_inner(
     presentation: &Presentation,
@@ -93,18 +93,27 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         verbose,
         "into the run",
     );
-    let reasons = InventoryLosses {
-        gaps,
-        refused: budgets.refusals(),
-        provider_info_refused: provider_gaps,
-        pending_aggregates: pending,
-        gaps_not_shown: presentation.gaps_suppressed,
-    }
-    .reasons();
-    if report_is_partial(reasons.len(), false) {
+    let early = early_causes(presentation);
+    let mut causes: Vec<Cause> = [
+        (gaps > 0).then_some(Cause::Gaps(gaps as u64)),
+        (budgets.refusals() > 0).then_some(Cause::Refused(budgets.refusals())),
+        (provider_gaps > 0).then_some(Cause::ProviderInfoRefused(provider_gaps)),
+        (pending > 0).then_some(Cause::PendingAggregates(pending)),
+        (presentation.gaps_suppressed > 0)
+            .then_some(Cause::GapsNotShown(presentation.gaps_suppressed)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    causes.extend(early.clone());
+    let reasons: Vec<String> = causes.iter().filter_map(Cause::inventory_reason).collect();
+    if report_is_partial(&causes, false) {
         let _ = writeln!(out, "coverage: partial - {}{counted}", reasons.join(", "));
     } else {
         let _ = writeln!(out, "coverage: complete{counted}");
+    }
+    if let Some(sentence) = early_calls_sentence(&early) {
+        let _ = writeln!(out, "{sentence}");
     }
     if let Some(seen) = presentation.child_programs_not_included {
         let _ = writeln!(out, "{}", crate::child_programs::note(seen));

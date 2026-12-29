@@ -66,6 +66,17 @@ pub(super) fn scan_generation_proves_caller(
         && record_exe == scan.exe.as_ref()
 }
 
+/// The gap row of a library whose function list the scan did not read whole.
+pub(super) const LIST_NOT_READ: &str = "calls may be missing: its function list was not fully read";
+
+fn list_not_read(object: &crate::inspect_system::CatalogObject) -> bool {
+    object
+        .observations
+        .iter()
+        .flat_map(|observation| &observation.tables)
+        .any(|table| !crate::manifest_input::walk_read_the_table(table.walk))
+}
+
 const UNJUDGED_REASON: &str = "the inventory attach set did not judge this object (no comparable \
      pin or digest in this pass's lowering); it is not instrumented";
 
@@ -717,6 +728,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     retained.len(),
                     retained_edges,
                 ),
+                budget: None,
+                units: None,
+            });
+        }
+        // A function list that was not read to its end leaves functions
+        // without hooks, as it does for the other commands.
+        for object in catalog
+            .objects
+            .iter()
+            .filter(|object| list_not_read(object))
+        {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: object.path.clone(),
+                reason: LIST_NOT_READ.to_string(),
                 budget: None,
                 units: None,
             });

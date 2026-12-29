@@ -157,7 +157,13 @@ impl CallerRegistry {
         max_opt(&mut departed.entries_last_max_ns, edge.entry_last_seen_ns);
         bump_count(&mut departed.entry_observation, facts.observation.label());
         match facts.earlier_calls {
-            Some(EarlierCalls::Missing { before_ns }) => {
+            Some(
+                earlier @ (EarlierCalls::Missing { before_ns }
+                | EarlierCalls::BeforeHooks { before_ns }),
+            ) => {
+                if matches!(earlier, EarlierCalls::BeforeHooks { .. }) {
+                    departed.coverage_used_early = departed.coverage_used_early.saturating_add(1);
+                }
                 departed.coverage_early = departed.coverage_early.saturating_add(1);
                 max_opt(
                     &mut departed.coverage_uncounted_before_max_ns,

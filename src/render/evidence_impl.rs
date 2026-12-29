@@ -11,7 +11,7 @@ use super::{
     VERDICT_CLEAN_BUT_UNPROVEN, VERDICT_CLEAN_PROVEN, VERDICT_CONCRETE_GAP, ring_unexplained,
 };
 use crate::manifest_input::walk_read_the_table;
-use crate::render::completeness::{RowDoubts, report_is_partial};
+use crate::render::completeness::{Cause, RowDoubts, report_is_partial};
 
 /// A word of the verdict: `completeness` or `verdict_detail`. Only
 /// [`Evidence::verdict`] chooses one, because nothing outside this file can
@@ -96,15 +96,15 @@ impl Evidence {
         let lost = !classes.observation.causes.is_empty() || !classes.semantics.causes.is_empty();
         let named = classes.attribution.causes.is_empty();
         let unproven_end = self.facts.sealed && !self.drain_proven;
-        let losses = [
+        let causes: Vec<Cause> = [
             &classes.observation,
             &classes.attribution,
             &classes.semantics,
         ]
         .iter()
-        .map(|class| class.causes.len())
-        .sum();
-        self.completeness = VerdictWord(if report_is_partial(losses, unproven_end) {
+        .flat_map(|class| class.causes.iter().copied().map(Cause::Check))
+        .collect();
+        self.completeness = VerdictWord(if report_is_partial(&causes, unproven_end) {
             "PARTIAL"
         } else {
             "COMPLETE"
@@ -193,6 +193,13 @@ impl Evidence {
         );
         cause(o, "attach_failures", !self.attach_failures.is_empty());
         cause(o, "kept_hooks", !self.kept_hooks.is_empty());
+        cause(
+            o,
+            "used_before_hooks",
+            crate::render::verdict::early_causes(self)
+                .iter()
+                .any(|cause| matches!(cause, Cause::UsedBeforeHooks(_))),
+        );
         cause(
             o,
             "skipped",

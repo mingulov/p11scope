@@ -114,6 +114,10 @@ pub(crate) fn render_json_from_presentation(presentation: &Presentation) -> serd
     if let Some(at_ns) = presentation.counted_until_ns {
         document["observation"]["counted_until_ns"] = at_ns.into();
     }
+    let early = crate::inventory_present::early_causes(presentation);
+    if let Some(sentence) = crate::render::completeness::early_calls_sentence(&early) {
+        document["calls_before_hooks"] = sentence.into();
+    }
     if let Some(seen) = presentation.child_programs_not_included {
         document["child_programs_not_included"] = serde_json::to_value(seen).unwrap_or_default();
     }

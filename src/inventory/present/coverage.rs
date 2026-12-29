@@ -16,3 +16,6 @@ pub(in crate::inventory_present) use gap_summary::*;
 #[path = "coverage/concise_sections.rs"]
 mod concise_sections;
 pub(in crate::inventory_present) use concise_sections::*;
+#[path = "coverage/early_causes.rs"]
+mod early_causes;
+pub(crate) use early_causes::*;

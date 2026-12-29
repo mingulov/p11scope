@@ -940,3 +940,31 @@ fn snapshot_gap_lines_escape_target_controlled_control_characters() {
             .any(|gap| gap["subject"] == hostile_subject && gap["reason"] == hostile_reason)
     );
 }
+
+/// The coverage line and the sentence about calls before the hooks, for the two
+/// facts: a library mapped before the watch is told and costs nothing, one that
+/// a program had before its hooks were set makes the report partial.
+#[test]
+fn calls_before_the_hooks_reach_the_verdict_and_the_sentence() {
+    for (earlier, word, sentence) in [
+        (MISSED, "coverage: complete", "Mapped before the watch started"),
+        (
+            EarlierCalls::BeforeHooks { before_ns: 100 },
+            "coverage: partial - a library was used before it was hooked",
+            "A program could use this library before all its functions were hooked",
+        ),
+    ] {
+        let harness = varied_harness();
+        let mut presentation = capture_for(&harness, &harness.render());
+        presentation.gaps.clear();
+        presentation.gaps_suppressed = 0;
+        presentation.pending_aggregate_loss = 0;
+        presentation.provider_observations = None;
+        presentation.budgets = Default::default();
+        presentation.edges.truncate(1);
+        presentation.edges[0].earlier_calls = Some(earlier);
+        let text = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Concise);
+        assert!(text.contains(word), "{earlier:?}\n{text}");
+        assert!(text.contains(sentence), "{earlier:?}\n{text}");
+    }
+}

@@ -29,6 +29,10 @@ versioned separately and are opaque, exact dispatch keys.
   p11scope stopped it to add hooks. Such a thread is now left out. When a stop
   fails for another reason, `--pause auto` wakes the program, goes on without
   that stop and reports `pause: partial`.
+- `inventory` says partial, like the other commands, when a function list was
+  not fully read, and when a program had a library before its functions were
+  hooked. It now says the same sentence about calls made before the hooks, in
+  its text and in `calls_before_hooks` of its JSON.
 - A manifest could put a hook in the middle of an instruction, which ended the
   watched program. A place from a manifest now gets a hook only where the file
   exports that name or a function starts, as the places that p11scope reads

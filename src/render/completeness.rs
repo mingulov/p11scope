@@ -8,11 +8,102 @@
 use p11scope_ebpf_common::SlotSemantics;
 
 use crate::metrics::{ArgumentReads, SlotReport};
+use crate::render::escape_controls;
 
-/// Both commands' stores end here: `losses` is the number of named causes of
-/// missing or wrong data, `unproven_end` that the last calls may be missing.
-pub(crate) fn report_is_partial(losses: usize, unproven_end: bool) -> bool {
-    losses > 0 || unproven_end
+/// Something a report lacks, or says less of. Every command fills this type;
+/// [`report_is_partial`] is the one place that turns it into the word, so
+/// nobody decides by reading a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// A check of the `run`, `profile`, `trace` and `metrics` evidence.
+    Check(&'static str),
+    /// Loss rows that `inventory` keeps.
+    Gaps(u64),
+    /// Things refused by a limit.
+    Refused(u64),
+    ProviderInfoRefused(u64),
+    PendingAggregates(u64),
+    GapsNotShown(u64),
+    /// Libraries a program had before all their functions were hooked.
+    UsedBeforeHooks(Vec<String>),
+    /// Libraries mapped before the watch started. Calls made then were not
+    /// asked for.
+    MappedBeforeWatch(Vec<String>),
+}
+
+/// What a cause says about calls and data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Calls {
+    Missing,
+    MayBeMissing,
+    /// Only less certain, or outside what was asked for.
+    Note,
+}
+
+impl Cause {
+    pub(crate) fn calls(&self) -> Calls {
+        match self {
+            Self::MappedBeforeWatch(_) => Calls::Note,
+            Self::Refused(_) | Self::GapsNotShown(_) => Calls::Missing,
+            _ => Calls::MayBeMissing,
+        }
+    }
+
+    /// The words of the `inventory` coverage line; `None` for a cause that it
+    /// does not list there.
+    pub(crate) fn inventory_reason(&self) -> Option<String> {
+        let plural = |n: u64| if n == 1 { "" } else { "s" };
+        Some(match *self {
+            Self::Gaps(n) => format!("{n} gap{}", plural(n)),
+            Self::Refused(n) => format!("{n} refused"),
+            Self::ProviderInfoRefused(n) => format!("provider info: {n} refused"),
+            Self::PendingAggregates(n) => format!("{n} pending aggregate{}", plural(n)),
+            Self::GapsNotShown(n) => format!("{n} more not shown"),
+            Self::UsedBeforeHooks(_) => "a library was used before it was hooked".to_string(),
+            Self::Check(_) | Self::MappedBeforeWatch(_) => return None,
+        })
+    }
+}
+
+/// The one rule: partial when a named cause can cost calls or data, or when
+/// the last calls may be missing (`unproven_end`).
+pub(crate) fn report_is_partial(causes: &[Cause], unproven_end: bool) -> bool {
+    unproven_end || causes.iter().any(|cause| cause.calls() != Calls::Note)
+}
+
+/// The one sentence about calls made before the hooks were set, a line for
+/// each of its two cases. `None` when nothing of the kind is known.
+pub(crate) fn early_calls_sentence(causes: &[Cause]) -> Option<String> {
+    let lines: Vec<String> = causes
+        .iter()
+        .filter_map(|cause| match cause {
+            Cause::MappedBeforeWatch(libraries) => names(libraries).map(|names| {
+                format!("Mapped before the watch started, earlier calls are not counted: {names}.")
+            }),
+            Cause::UsedBeforeHooks(libraries) => names(libraries).map(|names| {
+                format!(
+                    "A program could use this library before all its functions were hooked, \
+                     calls until then are not counted: {names}."
+                )
+            }),
+            _ => None,
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The paths of the libraries, three at most and the number of others.
+fn names(libraries: &[String]) -> Option<String> {
+    let mut paths: Vec<&str> = libraries.iter().map(String::as_str).collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let more = paths.len().saturating_sub(3);
+    paths.truncate(3);
+    let names = escape_controls(&paths.join(", ")).into_owned();
+    (!paths.is_empty()).then(|| match more {
+        0 => names,
+        more => format!("{names}, and {more} more"),
+    })
 }
 
 /// What the function rows say about the causes that can only cost data when
@@ -67,45 +158,4 @@ fn has_details(row: &SlotReport) -> bool {
             .names
             .iter()
             .any(|name| crate::kinds::descriptor(name) != Some(SlotSemantics::COUNT_ONLY))
-}
-
-/// What `inventory` could not collect, from its own store.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct InventoryLosses {
-    pub(crate) gaps: usize,
-    pub(crate) refused: u64,
-    pub(crate) provider_info_refused: u64,
-    pub(crate) pending_aggregates: u64,
-    pub(crate) gaps_not_shown: u64,
-}
-
-impl InventoryLosses {
-    /// The reasons of the coverage line; empty when nothing is missing.
-    pub(crate) fn reasons(self) -> Vec<String> {
-        let plural = |n: u64| if n == 1 { "" } else { "s" };
-        let mut reasons = Vec::new();
-        if self.gaps > 0 {
-            reasons.push(format!("{} gap{}", self.gaps, plural(self.gaps as u64)));
-        }
-        if self.refused > 0 {
-            reasons.push(format!("{} refused", self.refused));
-        }
-        if self.provider_info_refused > 0 {
-            reasons.push(format!(
-                "provider info: {} refused",
-                self.provider_info_refused
-            ));
-        }
-        if self.pending_aggregates > 0 {
-            reasons.push(format!(
-                "{} pending aggregate{}",
-                self.pending_aggregates,
-                plural(self.pending_aggregates)
-            ));
-        }
-        if self.gaps_not_shown > 0 {
-            reasons.push(format!("{} more not shown", self.gaps_not_shown));
-        }
-        reasons
-    }
 }

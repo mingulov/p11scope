@@ -667,7 +667,11 @@ and never proves an app identity. See the app identity rows of
   set. Both are `null` when the program started later, or replaced another
   one in its process later. The text says "mapped before the watch started,
   earlier calls are not counted" and "calls before the watch started may be
-  missing". `state` is:
+  missing". A library that the program had before its functions were hooked,
+  with the watch already running, is counted in `uncounted_before_ns` too, and
+  it makes the report partial; one that was mapped before the watch is only
+  said. The top-level `calls_before_hooks` (additive within v1) is that
+  sentence, the same as in the text. `state` is:
   - `counted`: a counting feed (actual call observations) covers the
     edge since `since_ns`; `count` and `last_seen_ns` are meaningful.
     `count` is a saturating lower bound of entries on the module's

@@ -366,6 +366,8 @@ pub(crate) struct DepartedUse {
     /// The folded edges with calls missed before the watch, and the latest
     /// instant before which some were.
     pub coverage_early: u64,
+    /// Of those, the programs that had the library before it was hooked.
+    pub coverage_used_early: u64,
     pub coverage_uncounted_before_max_ns: Option<u64>,
     /// The same for the folded edges where such calls may be missing.
     pub coverage_maybe_early: u64,

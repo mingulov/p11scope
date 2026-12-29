@@ -240,6 +240,11 @@ class CompareCase(unittest.TestCase):
                 [str(self.out), "--known", str(known),
                  "--require-matrix"]), 1)
 
+    def test_the_required_cells_are_the_matrix(self):
+        required = (ROOT / "tests/fixtures/same-numbers/cells.txt").read_text()
+        self.assertEqual(required.split(),
+                         ["same-numbers-" + "-".join(cell) for cell in MATRIX])
+
     def test_the_tracked_list_is_readable(self):
         compare.load_known(
             ROOT / "tests/fixtures/same-numbers/known-differences.json")

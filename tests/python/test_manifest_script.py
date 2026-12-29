@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+"""scripts/p11scope-manifest.py: manifests from the symbol tables of a file
+and of its debug file, checked against readelf as an independent oracle.
+The script's file is read by p11scope itself in a Rust test
+(src/discovery/scan/tests/manifest_script.rs).
+
+tests/fixtures/manifest-getter/static_getter_app.c, built without -rdynamic,
+is the program with a built-in provider whose getters live only in .symtab.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = ROOT / "scripts" / "p11scope-manifest.py"
+FIXTURE = ROOT / "tests" / "fixtures" / "manifest-getter" / "static_getter_app.c"
+
+
+def run(*args):
+    return subprocess.run([sys.executable, "-I", str(HELPER), *map(str, args)],
+                          capture_output=True, text=True, check=False)
+
+
+def readelf(*args):
+    return subprocess.run(["readelf", "-W", *args], capture_output=True,
+                          text=True, check=True).stdout
+
+
+def oracle_offsets(binary):
+    """{getter: file offset} from readelf's symbol and segment tables."""
+    values = {}
+    for line in readelf("-s", str(binary)).splitlines():
+        fields = line.split()
+        if len(fields) >= 8 and fields[3] == "FUNC" and fields[6] != "UND":
+            name = fields[7].split("@")[0]
+            if name.startswith(("C_", "NSC_", "FC_")):
+                values.setdefault(name, int(fields[1], 16))
+    segments = []
+    for line in readelf("-l", str(binary)).splitlines():
+        fields = line.split()
+        if fields and fields[0] == "LOAD" and "E" in fields[6:-1]:
+            segments.append((int(fields[1], 16), int(fields[2], 16), int(fields[4], 16)))
+    out = {}
+    for name, value in values.items():
+        for offset, vaddr, filesz in segments:
+            if vaddr <= value < vaddr + filesz:
+                out[name] = value - vaddr + offset
+    return out
+
+
+LIBRARY = """
+#define F(name) __attribute__((visibility("default"), noinline)) int name(void) \
+    { static volatile int n; return ++n + __LINE__; }
+F(C_GetFunctionList) F(NSC_Initialize) F(FC_Initialize) F(NSC_Sign) F(FC_Sign)
+F(C_Verify)
+int C_Digest = 7;
+static __attribute__((noinline, used)) int C_Login(void) { return 3; }
+static __attribute__((noinline, used)) int C_MessageSignInit(void) { return 4; }
+int use(void) { return C_Login() + C_MessageSignInit(); }
+"""
+
+
+def places(document):
+    """{function: {file offsets}} over every table of a manifest."""
+    found = {}
+    for surface in document["surfaces"]:
+        for function in surface["functions"]:
+            if function["resolution"]["status"] == "resolved":
+                found.setdefault(function["name"], set()).add(function["resolution"]["file_offset"])
+    return found
+
+
+def expected_places(binary):
+    """The same from readelf: C_, NSC_ and FC_ names are one function."""
+    out = {}
+    for name, offset in oracle_offsets(binary).items():
+        out.setdefault("C_" + name.split("_", 1)[1], set()).add(offset)
+    return out
+
+
+class Scratch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        for tool in ("cc", "readelf", "strip", "objcopy"):
+            if shutil.which(tool) is None:
+                raise RuntimeError(f"{tool} is required for this suite")
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.binary = Path(cls.dir.name) / "app"
+        subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-o",
+                        str(cls.binary), str(FIXTURE)], check=True)
+        # The shape under test: no PKCS#11 name in the dynamic symbols.
+        assert "C_Get" not in readelf("--dyn-syms", str(cls.binary))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def out(self, name):
+        return Path(self.dir.name) / name
+
+    def library(self, name, *flags, source=LIBRARY):
+        self.out(f"{name}.c").write_text(source)
+        path = self.out(name)
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wl,--build-id", *flags, "-o",
+                        str(path), str(self.out(f"{name}.c"))], check=True)
+        return path
+
+    def written(self, result, target):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(Path(target).read_text())
+
+
+class FunctionTests(Scratch):
+    def test_every_symbol_is_at_the_oracle_offset_and_the_rest_is_named(self):
+        library = self.library("lib.so")
+        target = self.out("lib.json")
+        result = run(library, "-o", target)
+        document = self.written(result, target)
+        expected = expected_places(library)
+        self.assertEqual(places(document), expected)
+        # NSS: two places for one name. A data symbol is no function.
+        self.assertEqual(len(expected["C_Sign"]), 2)
+        self.assertNotIn("C_Digest", expected)
+        self.assertIn("C_Login", expected)
+        self.assertIn("6 of 104 functions found", result.stderr)
+        self.assertRegex(result.stderr, r"not found \(no symbol of this name\): [^\n]*C_Digest,")
+        first = document["surfaces"][0]["functions"]
+        self.assertEqual(len(first), 68)
+        missing = next(f for f in first if f["name"] == "C_Digest")
+        self.assertEqual(missing["resolution"]["status"], "unusable_file")
+        self.assertNotIn("getters", document)
+
+    def test_32_bit_library(self):
+        library = self.library("lib32.so", "-m32", "-nostdlib")
+        target = self.out("lib32.json")
+        document = self.written(run(library, "-o", target), target)
+        self.assertEqual(places(document), expected_places(library))
+
+    def split(self, name):
+        """A stripped library, its debug file and the offsets before stripping."""
+        library = self.library(name)
+        expected = expected_places(library)
+        debug = self.out(f"{name}.debug")
+        subprocess.run(["objcopy", "--only-keep-debug", library, debug], check=True)
+        subprocess.run(["strip", "--strip-all", library], check=True)
+        return library, debug, expected
+
+    def test_a_separate_debug_file_is_found_by_link_and_build_id(self):
+        for way in ("given", "link", "build-id"):
+            with self.subTest(way):
+                library, debug, expected = self.split(f"{way}.so")
+                target = self.out(f"{way}.json")
+                flags = []
+                if way == "given":
+                    hidden = self.out(f"{way}.elsewhere")
+                    debug.rename(hidden)
+                    flags = ["--debug", hidden]
+                elif way == "link":
+                    subprocess.run(["objcopy", f"--add-gnu-debuglink={debug}", library],
+                                   check=True)
+                else:
+                    identity = re.search(r"Build ID: ([0-9a-f]+)",
+                                         readelf("-n", str(library))).group(1)
+                    folder = self.out("debug") / ".build-id" / identity[:2]
+                    folder.mkdir(parents=True)
+                    debug.rename(folder / f"{identity[2:]}.debug")
+                    flags = ["--debug-dir", self.out("debug")]
+                document = self.written(run(library, "-o", target, *flags), target)
+                self.assertEqual(places(document), expected)
+
+    def test_the_debug_file_of_another_build_is_refused(self):
+        library, _, _ = self.split("mine.so")
+        _, other, _ = self.split_other()
+        target = self.out("mine.json")
+        result = run(library, "-o", target, "--debug", other)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("not the debug file", result.stderr)
+        self.assertFalse(target.exists())
+
+    def split_other(self):
+        library = self.library("other.so", source=LIBRARY + "int more(void) { return 1; }\n")
+        debug = self.out("other.debug")
+        subprocess.run(["objcopy", "--only-keep-debug", library, debug], check=True)
+        return library, debug, None
+
+    def test_one_manifest_for_every_file_and_path(self):
+        one = self.library("one.so")
+        two = self.library("two.so")
+        folder = self.out("many")
+        result = run("-d", folder, f"{one}:/usr/lib/one.so:/in/container/one.so", two)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        documents = [json.loads(p.read_text()) for p in sorted(folder.iterdir())]
+        self.assertEqual(sorted(d["module_path"] for d in documents),
+                         sorted(["/usr/lib/one.so", "/in/container/one.so", str(two.resolve())]))
+        for document in documents:
+            path = document["module_path"]
+            self.assertEqual(document["objects"][0]["path"], path)
+            self.assertEqual(document["provenance_objects"][0]["path"], path)
+        result = run("-o", self.out("x.json"), one, two)
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_no_input_is_written_over_and_no_file_without_force(self):
+        library = self.library("kept.so")
+        before = library.read_bytes()
+        link = self.out("link-to-kept")
+        link.symlink_to(library)
+        hard = self.out("hard-kept")
+        os.link(library, hard)
+        for target in (library, link, hard):
+            for force in ([], ["--force"]):
+                result = run(library, "-o", target, *force)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("files that are read", result.stderr)
+                self.assertEqual(library.read_bytes(), before)
+        other = self.out("other.json")
+        other.write_text("mine")
+        result = run(library, "-o", other)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(other.read_text(), "mine")
+        self.assertEqual(run(library, "-o", other, "--force").returncode, 0)
+        self.assertEqual(json.loads(other.read_text())["schema"], "p11scope-manifest/5")
+
+    def test_a_file_without_a_function_writes_nothing(self):
+        plain = self.library("plain.so", source="int nothing(void) { return 1; }\n")
+        library = self.library("good.so")
+        folder = self.out("none")
+        result = run("-d", folder, library, plain)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(folder.exists())
+
+
+class GetterTests(Scratch):
+    def test_default_writes_every_defined_getter_at_the_oracle_offset(self):
+        target = self.out("all.json")
+        result = run(self.binary, "-o", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        document = json.loads(target.read_text())
+        self.assertEqual(document["schema"], "p11scope-manifest/5")
+        self.assertEqual(document["surfaces"], [])
+        self.assertEqual(document["interface_list"], {"status": "absent"})
+        self.assertEqual(document["selection_evidence"]["acquisition"], "export_absent")
+        got = {g["name"]: g["resolution"]["file_offset"] for g in document["getters"]}
+        self.assertEqual(set(got), {"C_GetFunctionList", "C_GetInterface",
+                                    "C_GetInterfaceList"})
+        self.assertEqual(got, oracle_offsets(self.binary))
+        for getter in document["getters"]:
+            self.assertEqual(getter["resolution"]["status"], "resolved")
+            self.assertEqual(getter["resolution"]["object"], 0)
+
+    def test_identity_names_the_exact_file(self):
+        target = self.out("identity.json")
+        self.assertEqual(run(self.binary, "-o", target).returncode, 0)
+        document = json.loads(target.read_text())
+        data = self.binary.read_bytes()
+        identity = document["objects"][0]["identity"]
+        self.assertEqual(identity["sha256"], hashlib.sha256(data).hexdigest())
+        build_id = re.search(r"Build ID: ([0-9a-f]+)", readelf("-n", str(self.binary)))
+        if build_id:
+            self.assertEqual(identity, {"kind": "gnu_build_id", "value": build_id.group(1),
+                                        "sha256": identity["sha256"], "reusable": True,
+                                        "note": None})
+        else:
+            self.assertEqual(identity["kind"], "sha256")
+        self.assertEqual(document["module_path"], str(self.binary.resolve()))
+        self.assertEqual(document["objects"][0]["path"], str(self.binary.resolve()))
+        provenance = document["provenance_objects"][0]
+        info = os.stat(self.binary)
+        self.assertEqual((provenance["device_major"], provenance["device_minor"],
+                          provenance["inode"]),
+                         (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino))
+        self.assertEqual(provenance["identity"], identity)
+
+    def test_stripped_file_has_no_function(self):
+        stripped = self.out("stripped")
+        subprocess.run(["strip", "--strip-all", "-o", str(stripped), str(self.binary)],
+                       check=True)
+        target = self.out("stripped.json")
+        result = run(stripped, "-o", target)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no PKCS#11 function has a symbol", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_not_an_elf_exits_2(self):
+        text = self.out("text")
+        text.write_text("not an elf\n")
+        result = run(text, "-o", self.out("text.json"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not an ELF file", result.stderr)
+
+    def test_truncated_elf_exits_2_without_a_traceback(self):
+        data = self.binary.read_bytes()
+        for cut in (64, len(data) // 2, len(data) - 64):
+            truncated = self.out(f"truncated-{cut}")
+            truncated.write_bytes(data[:cut])
+            result = run(truncated, "-o", self.out(f"truncated-{cut}.json"))
+            self.assertIn(result.returncode, (1, 2), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+        # A section header table pointing past the file is an ELF error.
+        broken = bytearray(data)
+        broken[0x28:0x30] = (len(data) + 4096).to_bytes(8, "little")  # e_shoff
+        target = self.out("broken")
+        target.write_bytes(bytes(broken))
+        result = run(target, "-o", self.out("broken.json"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_two_getters_at_one_address_are_named_once(self):
+        source = self.out("alias.c")
+        source.write_text(
+            "__attribute__((noinline, used)) int C_GetFunctionList(void) { return 0; }\n"
+            "int C_GetInterface(void) __attribute__((alias(\"C_GetFunctionList\")));\n"
+            "int main(void) { return C_GetInterface(); }\n")
+        binary = self.out("alias")
+        subprocess.run(["cc", "-O2", "-o", str(binary), str(source)], check=True)
+        target = self.out("alias.json")
+        document = self.written(run(binary, "-o", target), target)
+        self.assertEqual([g["name"] for g in document["getters"]], ["C_GetFunctionList"])
+
+    def test_two_functions_of_one_name_are_not_guessed(self):
+        one = self.out("one.c")
+        one.write_text("__attribute__((noinline, used)) static int C_GetFunctionList(void)"
+                       " { return 1; }\n"
+                       "__attribute__((noinline, used)) static int C_GetInterface(void)"
+                       " { return 2; }\n"
+                       "int main(void) { return C_GetFunctionList() + C_GetInterface(); }\n")
+        two = self.out("two.c")
+        two.write_text("__attribute__((noinline, used)) static int C_GetFunctionList(void)"
+                       " { return 3; }\n"
+                       "int other(void) { return C_GetFunctionList(); }\n")
+        binary = self.out("two")
+        subprocess.run(["cc", "-O2", "-fno-lto", "-o", str(binary), str(one), str(two)],
+                       check=True)
+        target = self.out("two.json")
+        result = run(binary, "-o", target)
+        document = self.written(result, target)
+        self.assertIn("C_GetFunctionList is defined at 2 places", result.stderr)
+        self.assertEqual({g["name"]: g["resolution"]["file_offset"] for g in document["getters"]},
+                         {"C_GetInterface": oracle_offsets(binary)["C_GetInterface"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,7 +16,7 @@ these rows:
 - kryoptic-static-embed-discover: a manifest with at least one surface
   passes; the dlopen refusal fails with the named static gap;
 - kryoptic-static-embed-getter-manifest (when the cell passes the
-  getter leg): `scripts/getter-manifest.py` writes a getter-only
+  getter leg): `scripts/p11scope-manifest.py` writes a getter-only
   manifest from the binary's own symbol table and `p11scope run
   --manifest` with it must count the program's table calls, named and
   owned by the binary. Table calls must equal the program's CALLS
@@ -67,7 +67,7 @@ UNKNOWN_NAME = "unknown"
 def judge_getter_manifest(rc, observed, binary_path, oracle_calls):
     """(pass, detail) for the getter-only manifest run leg."""
     if rc != 0:
-        return False, f"getter-manifest.py exit={rc} (wants 0)"
+        return False, f"p11scope-manifest.py exit={rc} (wants 0)"
     if observed is None:
         return False, "no observed report from the getter-manifest run"
     if oracle_calls is None:

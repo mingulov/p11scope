@@ -563,3 +563,7 @@ fn step_budget() -> CaptureWorkBudget {
 #[cfg(test)]
 #[path = "tests/file_tables.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/manifest_script.rs"]
+mod manifest_script_tests;

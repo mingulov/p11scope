@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Live cells for getter-only manifests: a statically linked program
 //! (`tests/fixtures/manifest-getter/static_getter_app.c`) embeds a
-//! provider and exports no PKCS#11 symbol. `scripts/getter-manifest.py`
+//! provider and exports no PKCS#11 symbol. `scripts/p11scope-manifest.py`
 //! writes a manifest naming only the getters, by file offset from the
 //! program's own symbol table. `p11scope profile --pid --manifest` then
 //! hooks the getters, reads the tables they return at run time, and must

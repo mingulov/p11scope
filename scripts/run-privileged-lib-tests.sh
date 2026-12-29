@@ -948,7 +948,7 @@ attach::prearm_witness::tests::privileged_finalize_settles_under_churn
 attach::member_stop::tests::privileged_an_open_file_stays_the_same_for_the_kernel_after_a_touch
 attach::member_stop::tests::privileged_member_stop_stops_members_at_first_exec_map
 # Getter-only manifests: a fully static program (no dynamic PKCS#11
-# export) embeds a provider; scripts/getter-manifest.py names only its
+# export) embeds a provider; scripts/p11scope-manifest.py names only its
 # getters, and profile --pid --manifest counts every table call exactly,
 # named, including a call reached through both getters' tables (counted
 # once); calls made right after the getter returns must name the attach

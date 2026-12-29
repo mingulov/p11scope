@@ -7,7 +7,7 @@
 # CALLS=n, the observation oracle), runs once more under `p11scope run`
 # with default discovery (no manifest can exist for a static binary),
 # and faces `p11scope-discover`, then runs under `p11scope run
-# --manifest` with a getter-only manifest from scripts/getter-manifest.py.
+# --manifest` with a getter-only manifest from scripts/p11scope-manifest.py.
 # Judged by static_embed_cell_compare.py: program-runs, run-observed and
 # discover (FAIL with the static-executable-unobserved gap while the
 # static file-scan is unlanded), and getter-manifest (the table calls
@@ -134,7 +134,7 @@ if [ -s "$OUT/manifest.json" ]; then MANIFEST_ARGS=(--manifest "$OUT/manifest.js
 # its own symbol table (no loading), and `p11scope run --manifest`
 # hooks them and reads the tables they return. rc is judged by the
 # compare, never aborts here.
-GETTER_HELPER=$HERE/../getter-manifest.py
+GETTER_HELPER=$HERE/../p11scope-manifest.py
 [ -f "$GETTER_HELPER" ] || { echo "static-embed-cell: missing helper: $GETTER_HELPER" >&2; exit 2; }
 set +e
 python3 -I "$GETTER_HELPER" "$STATIC_BIN" -o "$OUT/getter-manifest.json" \

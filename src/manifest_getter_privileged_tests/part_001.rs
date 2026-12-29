@@ -140,24 +140,31 @@ enum CellScope {
     DynamicCgroup,
 }
 
-/// `getters` empty: the helper's default, every standard getter defined.
+/// The script's manifest of a program with getters only. `getters` empty
+/// keeps every one it names, else only those.
 fn getter_manifest(app: &Path, out: &Path, getters: &[&str]) -> Result<()> {
-    let mut command = Command::new("python3");
-    command
+    let output = Command::new("python3")
         .arg("-I")
-        .arg(repo("scripts/getter-manifest.py"))
+        .arg(repo("scripts/p11scope-manifest.py"))
         .arg(app)
         .arg("-o")
-        .arg(out);
-    for getter in getters {
-        command.args(["--getter", getter]);
-    }
-    let output = command.output().context("running getter-manifest.py")?;
+        .arg(out)
+        .output()
+        .context("running p11scope-manifest.py")?;
     ensure!(
         output.status.success(),
-        "getter-manifest.py failed: {}",
+        "p11scope-manifest.py failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    if !getters.is_empty() {
+        let mut document: serde_json::Value = serde_json::from_slice(&std::fs::read(out)?)?;
+        let named = document["getters"]
+            .as_array_mut()
+            .context("the manifest names no getters")?;
+        named.retain(|getter| getters.iter().any(|name| getter["name"] == *name));
+        ensure!(named.len() == getters.len(), "a getter is missing");
+        std::fs::write(out, serde_json::to_vec(&document)?)?;
+    }
     Ok(())
 }
 

@@ -550,7 +550,7 @@ fn cbom_folded_instance_of_a_live_caller_takes_the_application_of_its_row() {
     let driver = projection
         .applications
         .iter()
-        .find(|app| app.name.contains("driver"))
+        .find(|app| app.path.contains("driver"))
         .expect("the live caller's application");
     assert!(
         projection

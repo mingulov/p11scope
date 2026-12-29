@@ -300,13 +300,13 @@ fn every_gap_counter_opens_the_evidence_gate_alone() {
             e.template_tail_failures = 1;
         }),
         (
-            "coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table",
+            "coverage: partial - counts complete since probes attached; mechanisms and sessions of some calls were not read",
             |e| {
                 e.semantic_unverified_slots = 1;
             },
         ),
         (
-            "coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table",
+            "coverage: partial - counts complete since probes attached; mechanisms and sessions of some calls were not read",
             |e| {
                 e.semantic_unverified_slots = 2;
             },

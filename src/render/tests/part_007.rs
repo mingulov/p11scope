@@ -183,8 +183,8 @@ fn attribution_only_coverage_names_unconfirmed_standard_names() {
     );
     assert!(
         out.contains(
-            "coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table \
-             but their layout was not verified from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding)"
+            "coverage: partial - counts complete since probes attached; mechanisms and sessions of some calls were not read, \
+             the function names are not confirmed (a --manifest that agrees with the tables of the file confirms them)"
         ),
         "{out}"
     );

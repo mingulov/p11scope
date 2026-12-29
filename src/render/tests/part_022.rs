@@ -159,6 +159,7 @@ fn evidence_with_every_field() -> Evidence {
     });
     ev.kept_hooks.push("x".into());
     ev.counted_until_ns = Some(1);
+    ev.child_programs_not_included = Some(None);
     ev.discovery_retry_classes.insert("x".into(), 1);
     ev.pin_omission_notes.push(PinOmissionNote {
         kind: PIN_OMISSION_NOTE_KIND,

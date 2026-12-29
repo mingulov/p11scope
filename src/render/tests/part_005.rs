@@ -635,8 +635,8 @@ fn live_view_names_why_the_verdict_is_partial() {
     assert!(
         out.contains(
             "-> PARTIAL - names unconfirmed (attribution withheld) \
-             (function names follow the standard PKCS#11 table but their layout was not verified \
-             from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding) (68 slots; semantic_unverified_slots))"
+             (mechanisms and sessions of some calls were not read, the function names are \
+             not confirmed (a --manifest that agrees with the tables of the file confirms them) (68 slots; semantic_unverified_slots))"
         ),
         "{out}"
     );
@@ -813,8 +813,8 @@ fn concise_profile_summary_keeps_plain_reasons_without_machine_names() {
     assert!(out.contains("names unconfirmed"), "{out}");
     assert!(
         out.contains(
-            "function names follow the standard PKCS#11 table but their layout was not verified \
-             from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding)"
+            "mechanisms and sessions of some calls were not read, the function names are \
+             not confirmed (a --manifest that agrees with the tables of the file confirms them)"
         ),
         "{out}"
     );

@@ -29,8 +29,8 @@ fn verbose_profile_summary_pairs_machine_names_with_plain_reasons() {
     );
     assert!(
         out.contains(
-            "function names follow the standard PKCS#11 table but their layout was not verified \
-             from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding) (68 slots; semantic_unverified_slots)"
+            "mechanisms and sessions of some calls were not read, the function names are \
+             not confirmed (a --manifest that agrees with the tables of the file confirms them) (68 slots; semantic_unverified_slots)"
         ),
         "{out}"
     );

@@ -1,0 +1,144 @@
+/// A row of a function that was only counted.
+fn counted_row(name: &str, calls: u64) -> SlotReport {
+    let mut row = report(name, calls, 0, false);
+    row.argument_reads = crate::metrics::ArgumentReads::Never;
+    row
+}
+
+fn judged(ev: &mut Evidence, rows: &[SlotReport]) -> (bool, String) {
+    ev.facts.rows = Some(completeness::RowDoubts::of(rows));
+    ev.verdict();
+    let text = scope_summary_with_verbosity("pid", rows, ev, crate::cli::TextVerbosity::Concise);
+    let trace = crate::trace::terminal_summary(
+        &crate::provider_sum::ProviderSum::of_rows(rows, &[]),
+        ev,
+        crate::cli::TextVerbosity::Concise,
+        &Default::default(),
+    )
+    .join("\n");
+    // `profile`, `run` and `trace` say the same word and the same notes.
+    let said = |all: &str| {
+        all.lines()
+            .filter(|line| line.starts_with("coverage:") || line.starts_with("note:"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(&text), said(&trace));
+    (ev.completeness == "PARTIAL", text)
+}
+
+/// A cause costs data only when such a function was called; else it is a note.
+#[test]
+fn a_doubt_is_partial_only_when_it_can_cost_data() {
+    type Setup = fn(&mut Evidence);
+    type Row = fn(u64) -> SlotReport;
+    let unverified: Setup = |ev| ev.semantic_unverified_slots = 1;
+    let sign: Row = |calls| counted_row("C_SignInit", calls);
+    let aliased: Setup = |ev| ev.aliased = vec![vec!["C_A".into(), "C_B".into()]];
+    let shared_address: Row = |calls| {
+        let mut row = report("C_GetSlotList", calls, 0, true);
+        row.argument_reads = crate::metrics::ArgumentReads::Never;
+        row
+    };
+    let two_files: Setup = |ev| ev.discovery.module_ambiguous = 1;
+    let claimed: Row = |calls| {
+        let mut row = report("C_GetSlotList", calls, 0, false);
+        row.module_ambiguous = true;
+        row
+    };
+    for (label, setup, row, note) in [
+        (
+            "unverified",
+            unverified,
+            sign,
+            "not confirmed from a second source",
+        ),
+        (
+            "shared address",
+            aliased,
+            shared_address,
+            "none of these was called",
+        ),
+        ("two files", two_files, claimed, "none of these was called"),
+    ] {
+        for (calls, partial) in [(0, false), (3, true)] {
+            let mut ev = evidence();
+            setup(&mut ev);
+            let (is_partial, text) = judged(&mut ev, &[row(calls)]);
+            assert_eq!(is_partial, partial, "{label} {calls}: {text}");
+            assert_eq!(text.contains(note), !partial, "{label} {calls}: {text}");
+        }
+    }
+
+    // A function without arguments to show loses nothing when only counted.
+    let mut ev = evidence();
+    ev.semantic_unverified_slots = 1;
+    let (partial, text) = judged(&mut ev, &[counted_row("C_GetSlotList", 9)]);
+    assert!(!partial, "{text}");
+    // `--mode metrics` asks for no argument.
+    let mut ev = evidence();
+    ev.semantic_unverified_slots = 1;
+    ev.facts.counts_only = true;
+    let (partial, text) = judged(&mut ev, &[sign(9)]);
+    assert!(!partial, "{text}");
+    // A function with no name may have anything to show.
+    let mut ev = evidence();
+    ev.semantic_unverified_slots = 1;
+    assert!(judged(&mut ev, &[counted_row("unknown", 1)]).0);
+    // Read arguments are not missing.
+    let mut ev = evidence();
+    ev.semantic_unverified_slots = 1;
+    assert!(!judged(&mut ev, &[report("C_SignInit", 9, 0, false)]).0);
+}
+
+#[test]
+fn child_programs_of_a_pid_scope_are_a_note() {
+    for (seen, said) in [
+        (Some(1), "note: 1 child program of the observed process"),
+        (Some(3), "note: 3 child programs of the observed process"),
+        (
+            None,
+            "note: child programs of the observed process are not included",
+        ),
+    ] {
+        let mut ev = evidence();
+        ev.child_programs_not_included = Some(seen);
+        let (partial, text) = judged(&mut ev, &[]);
+        assert!(!partial, "{text}");
+        assert!(text.contains(said), "{text}");
+    }
+    let (_, text) = judged(&mut evidence(), &[]);
+    assert!(!text.contains("child program"), "{text}");
+}
+
+/// `inventory` uses the same rule over its own store.
+#[test]
+fn each_inventory_loss_alone_is_partial() {
+    use completeness::InventoryLosses as Losses;
+    let word = |losses: Losses| completeness::report_is_partial(losses.reasons().len(), false);
+    assert!(!word(Losses::default()));
+    for losses in [
+        Losses {
+            gaps: 1,
+            ..Default::default()
+        },
+        Losses {
+            refused: 1,
+            ..Default::default()
+        },
+        Losses {
+            provider_info_refused: 1,
+            ..Default::default()
+        },
+        Losses {
+            pending_aggregates: 1,
+            ..Default::default()
+        },
+        Losses {
+            gaps_not_shown: 1,
+            ..Default::default()
+        },
+    ] {
+        assert!(word(losses), "{losses:?}");
+    }
+}

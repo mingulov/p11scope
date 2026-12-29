@@ -119,7 +119,7 @@
         // A retained table that names every mount except this fd's own:
         // the shape a private mount namespace leaves behind.
         let stale = "999999 1 8:1 / /other rw - ext4 /dev/other rw\n";
-        let found = identity_with_loader_fallback(
+        let (found, table) = identity_with_loader_fallback(
             &file,
             Some(stale),
             Some(LoaderPid::for_self_for_test().expect("pin the live test process")),
@@ -133,6 +133,10 @@
             "the key must resolve in the loader table, not the stale one"
         );
         assert_eq!(found.inode, observer.inode, "inode still comes from fstat");
+        // The file's place below an overlay is looked up in this table.
+        let table = table.expect("the table that names the mount");
+        let mount = format!("{} ", observer.mount_id);
+        assert!(table.lines().any(|row| row.starts_with(&mount)), "{table}");
     }
 
     /// A different live process that sees the same mount must not

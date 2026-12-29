@@ -237,7 +237,7 @@ pub(super) fn identity_of_in_loader_table(
     file: &std::fs::File,
     pin: &LoaderPid,
     budget: &mut CaptureWorkBudget,
-) -> Result<MappingFileKey, String> {
+) -> Result<(MappingFileKey, String), String> {
     identity_of_in_loader_table_with_verifier(file, pin, budget, verify_loader_pin)
 }
 
@@ -249,7 +249,7 @@ pub(super) fn identity_of_in_loader_table_with_verifier(
     pin: &LoaderPid,
     budget: &mut CaptureWorkBudget,
     mut verify: impl FnMut(&LoaderPid) -> Result<(), String>,
-) -> Result<MappingFileKey, String> {
+) -> Result<(MappingFileKey, String), String> {
     verify(pin)?;
     // The table fd stays owned here: the read borrows it, so success
     // closes below and every refusal drops it at scope end — no path
@@ -262,7 +262,7 @@ pub(super) fn identity_of_in_loader_table_with_verifier(
     let key = identity_of_in_mountinfo(file, &text, budget)?;
     verify(pin)?;
     drop(held);
-    Ok(key)
+    Ok((key, text))
 }
 
 /// [`identity_of_manifest`] with the learned-file fallback: when the
@@ -271,22 +271,24 @@ pub(super) fn identity_of_in_loader_table_with_verifier(
 /// loader's table follows. Success returns the loader-resolved key;
 /// any fallback failure keeps the first error text byte-for-byte, so
 /// refused files report exactly as before. Any other first error, or
-/// no loader pin, returns the first result untouched.
+/// no loader pin, returns the first result untouched. The text is the
+/// loader's table where that one names the mount: only it tells where
+/// the file lies below an overlay.
 pub(super) fn identity_with_loader_fallback(
     file: &std::fs::File,
     retained_mountinfo: Option<&str>,
     loader_pid: Option<LoaderPid>,
     budget: &mut CaptureWorkBudget,
-) -> Result<MappingFileKey, String> {
+) -> Result<(MappingFileKey, Option<String>), String> {
     let first = identity_of_manifest(file, retained_mountinfo, budget);
     match (&first, loader_pid) {
         (Err(error), Some(pin)) if is_missing_mount_id_error(error) => {
             match identity_of_in_loader_table(file, &pin, budget) {
-                Ok(key) => Ok(key),
-                Err(_) => first,
+                Ok((key, table)) => Ok((key, Some(table))),
+                Err(_) => first.map(|key| (key, None)),
             }
         }
-        _ => first,
+        _ => first.map(|key| (key, None)),
     }
 }
 

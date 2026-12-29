@@ -429,9 +429,9 @@ pub(super) fn prove_prearm_requests_in_views(
                 continue;
             }
         };
-        let mapping =
+        let (mapping, mountinfo) =
             match identity_with_loader_fallback(&file, mountinfo.as_deref(), loader_pid, budget) {
-                Ok(mapping) => mapping,
+                Ok((mapping, of_loader)) => (mapping, of_loader.or(mountinfo)),
                 Err(error) => {
                     skipped.push(Skipped {
                         subject: spelling.clone(),

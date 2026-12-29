@@ -889,7 +889,7 @@ def inventory_changed_then_killed(case):
     one = case.program("one", first)
     one.load()
     before = hooks_left_behind()
-    case.start("inventory", *manifests(case, first))
+    case.start("inventory")
     if not one.is_hooked():
         raise Failure("the program was never hooked")
     (first / "provider.so").chmod(0o700)

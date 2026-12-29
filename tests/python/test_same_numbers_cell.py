@@ -76,6 +76,7 @@ def trace_report(extra=""):
 def inventory(entries=5, unbound=0, departed=0):
     return {
         "schema": "p11scope/inventory/v1",
+        "gaps": [],
         "modules": [{
             "id": "m0", "paths": [MODULE],
             "departed_use": {"entries": {"count": departed}, "callers": 0,
@@ -304,6 +305,70 @@ run 7 7 end fork
         self.cell(report, self.FORK, truth=self.FORKED)
         self.assertEqual(self.judge(cell=self.FORK)[1]["key verify unknown"],
                          1)
+
+    # The child verifies twice and fails once more; the parent once.
+    SHORT = TRUTH.replace("run 7 7 end plain\n", """\
+run 7 7 key verify RSA 2048 0x40
+run 8 8 call C_SignInit 0x0
+run 8 8 use 0x40 0x0
+run 8 8 use 0x40 0x0
+run 8 8 key sign RSA 2048 0x40
+run 8 8 key sign RSA 2048 0x40
+run 8 8 key verify RSA 2048 0x40
+run 8 8 key verify RSA 2048 0x40
+run 7 7 end fork
+""")
+
+    def short(self, sign=3, verify=3, uses=3, unknown=0, gap=True):
+        report = inventory(entries=5)
+        report["edges"].append({"module": "m0", "caller": "c1",
+                                "entries": {"count": 1}})
+        report["gaps"] = [{"subject": compare.UNBOUND_GAP, "module": "m0"}
+                          ] if gap else []
+        report["semantic_edges"][0]["mechanisms"][0]["calls"] = uses
+        operations = report["object_observations"]["key_operations"]
+        operations[0]["started"] = sign
+        operations.append({"category": "verify", "started": verify,
+                           "inferred_family": {"value": "rsa"}})
+        if unknown:
+            operations.append({"category": "verify", "started": unknown,
+                               "inferred_family": {"value": None},
+                               "metadata_at_use": "rsa_2048"})
+        shutil.rmtree(self.out / "cells", ignore_errors=True)
+        self.cell(report, self.FORK, truth=self.SHORT)
+        return self.judge(cell=self.FORK)
+
+    def test_a_lower_number_passes_only_with_the_gap(self):
+        short = {"sign": 2, "verify": 2, "uses": 2}
+        row, _ = self.short(**short)
+        self.assertTrue(row["pass"], row)
+        self.assertIn("R17: short key sign rsa 2 of 3; key verify rsa 2 of 3; "
+                      "mechanism 0x40 calls 2 of 3", row["detail"])
+        row, found = self.short(**short, gap=False)
+        self.assertFalse(row["pass"], row)
+        self.assertEqual(found, {"key sign rsa": 2, "key verify rsa": 2,
+                                 "mechanism 0x40 calls": 2})
+
+    def test_a_number_above_or_below_what_can_be_is_red_with_the_gap(self):
+        for numbers, name in (({"sign": 4}, "key sign rsa"),
+                              ({"uses": 4}, "mechanism 0x40 calls"),
+                              ({"sign": 0}, "key sign rsa"),
+                              ({"uses": 0}, "mechanism 0x40 calls")):
+            with self.subTest(numbers=numbers):
+                row, found = self.short(**numbers)
+                self.assertFalse(row["pass"], row)
+                self.assertIn(name, found)
+
+    def test_a_call_that_lost_its_key_type_must_be_lacking_in_its_row(self):
+        row, _ = self.short(verify=2, unknown=1)
+        self.assertTrue(row["pass"], row)
+        self.assertIn("R17: short key verify unknown 1, a call of key verify "
+                      "rsa", row["detail"])
+        for numbers in ({"verify": 3}, {"verify": 2, "gap": False}):
+            with self.subTest(numbers=numbers):
+                row, found = self.short(unknown=1, **numbers)
+                self.assertFalse(row["pass"], row)
+                self.assertEqual(found["key verify unknown"], 1)
 
     def test_rows_of_a_live_image_may_not_be_missing(self):
         row, found = self.forked(1, 1, ("softhsm", "plain", "inventory-pid"))

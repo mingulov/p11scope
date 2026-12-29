@@ -191,7 +191,8 @@ pub(crate) const CHANGED_SUBJECT: &str = "inventory attach target changed identi
 /// What the report says of a file that has ended. The bytes can be the same as
 /// before: the library was only touched, or written back.
 pub(crate) const CHANGED_REASON: &str = "the library file was changed while it was watched; \
-     the calls counted until then stay in the report, and from then on it is taken as a new file";
+     the calls counted until then stay in the report, and from then on it is taken as a new file; \
+     calls in between, until it was hooked again, are not counted";
 
 pub(crate) const REFUSED_SUBJECT: &str = "inventory attach set refused module";
 

@@ -872,7 +872,7 @@ echo "=== posture: capabilities, seccomp, token, RBAC, read-only root ==="
 observe grep -E '^(CapEff|CapBnd|Seccomp):' /proc/self/status | tee "$WORK/posture.txt"
 python3 -I - "$DAEMONSET" "$WORK/posture.txt" <<'PY'
 import re, sys
-bits = {"DAC_READ_SEARCH": 2, "SYS_PTRACE": 19, "SYS_ADMIN": 21, "PERFMON": 38, "BPF": 39}
+bits = {"DAC_READ_SEARCH": 2, "SYS_PTRACE": 19, "SYS_ADMIN": 21, "LEASE": 28, "PERFMON": 38, "BPF": 39}
 manifest = open(sys.argv[1]).read()
 added = re.search(r"add:\n((?:\s+- [A-Z_]+.*\n)+)", manifest).group(1)
 want = 0

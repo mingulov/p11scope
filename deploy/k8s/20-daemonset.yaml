@@ -32,6 +32,9 @@
 #   user can traverse (a 0700 vendor directory). Without it a root workload
 #   degrades to a concrete-gap capture and a non-root one with a private
 #   provider is not captured at all.
+# - CAP_LEASE: takes the probes out of a library file before a program writes
+#   into it. Without it programs that load the file just then can break
+#   (docs/known-limitations.md, KI-60); every capture works without it.
 # Mounts: the node cgroup v2 hierarchy read-only (the pod's own cgroup
 # namespace hides every other pod, so the target cgroup is named from the
 # node view), and an emptyDir at /tmp, the only writable path. No bpffs,
@@ -132,6 +135,7 @@ spec:
                 - SYS_ADMIN
                 - SYS_PTRACE
                 - DAC_READ_SEARCH
+                - LEASE
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:

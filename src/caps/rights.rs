@@ -8,9 +8,9 @@
 
 use super::*;
 
-/// The `docker run` flags granting the minimal live set
-/// (see `deploy/README.md`).
-pub(crate) const CONTAINER_FLAGS: &str = "--cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH";
+/// The `docker run` flags granting the minimal live set, and `CAP_LEASE`, which
+/// takes the hooks out of a library before it is written (see `deploy/README.md`).
+pub(crate) const CONTAINER_FLAGS: &str = "--cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH --cap-add LEASE";
 
 /// The effective mask with the kernel's `CAP_SYS_ADMIN` equivalences: it
 /// is accepted for BPF load and attach, perf and `/proc/<pid>/map_files`,

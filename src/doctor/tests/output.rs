@@ -532,7 +532,10 @@ fn setcap_row_renders_the_one_line_recipe() {
     let recipe = caps::setcap_command(binary);
     assert_eq!(
         setcap_status(Ok(caps::minimal_live_mask()), binary, Some(true)),
-        Status::Ok(recipe.clone())
+        Status::Ok(format!(
+            "{recipe}{}",
+            super::super::capability_checks::ADD_LEASE_NOTE
+        ))
     );
     assert_eq!(
         setcap_status(Ok(u64::MAX), binary, Some(true)),
@@ -559,6 +562,7 @@ fn setcap_row_ok_when_admin_covers_the_live_set() {
     let binary = "/usr/bin/p11scope";
     let mask = (1u64 << caps::CAP_SYS_ADMIN_BIT)
         | (1u64 << caps::CAP_DAC_READ_SEARCH_BIT)
+        | (1u64 << caps::CAP_LEASE_BIT)
         | (1u64 << caps::CAP_SYS_PTRACE_BIT);
     assert_eq!(
         setcap_status(Ok(mask), binary, Some(true)),
@@ -589,6 +593,7 @@ fn container_recipe_names_docker_flags_never_setcap() {
     assert!(detail.contains("missing CAP_BPF"), "{detail}");
     assert!(detail.contains("--cap-drop ALL --cap-add BPF"), "{detail}");
     assert!(detail.contains("--cap-add DAC_READ_SEARCH"), "{detail}");
+    assert!(detail.contains("--cap-add LEASE"), "{detail}");
     assert!(!detail.contains("setcap"), "{detail}");
     assert!(!detail.contains("sudo"), "{detail}");
     let Status::Ok(detail) =

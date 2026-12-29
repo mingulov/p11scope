@@ -53,7 +53,7 @@ Container: the release publishes `ghcr.io/mingulov/p11scope:latest`
 Run `doctor` through it ([privileges](deploy/k8s/README.md)):
 
 ```sh
-docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro ghcr.io/mingulov/p11scope:latest doctor
+docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH --cap-add LEASE -v /sys/fs/cgroup:/sys/fs/cgroup:ro ghcr.io/mingulov/p11scope:latest doctor
 ```
 
 On Ubuntu and other AppArmor hosts, add `--security-opt
@@ -66,7 +66,7 @@ pages](docs/demo/README.md) have the full copy-paste
 commands, the hardened profile alternative, and the measured numbers.
 
 Alternative: `--cap-add SYS_ADMIN --cap-add SYS_PTRACE --cap-add
-DAC_READ_SEARCH` in place of the `--cap-drop ALL` and five
+DAC_READ_SEARCH` in place of the `--cap-drop ALL` and six
 `--cap-add` flags above.
 `CAP_SYS_ADMIN` grants very broad power — close to full root (mounts,
 namespaces, many kernel admin operations) — so use it only when

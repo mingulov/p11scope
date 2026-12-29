@@ -28,7 +28,7 @@ setup: Firefox always carries its own PKCS#11 module
 2. In a terminal, start watching that process for 60 seconds:
 
    ```sh
-   docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro --security-opt apparmor=unconfined ghcr.io/mingulov/p11scope:latest profile --pid "$FFPID" --duration 60s
+   docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH --cap-add LEASE -v /sys/fs/cgroup:/sys/fs/cgroup:ro --security-opt apparmor=unconfined ghcr.io/mingulov/p11scope:latest profile --pid "$FFPID" --duration 60s
    ```
 
    Wait until it says `capturing:` (a busy machine can take a minute).
@@ -122,7 +122,7 @@ signatures were checked with which key sizes, and which key-exchange
 keys Firefox created — run a system capture with key tracking:
 
 ```sh
-docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro --security-opt apparmor=unconfined ghcr.io/mingulov/p11scope:latest inventory --system --key-operations --key-sizes --duration 5m -v
+docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH --cap-add LEASE -v /sys/fs/cgroup:/sys/fs/cgroup:ro --security-opt apparmor=unconfined ghcr.io/mingulov/p11scope:latest inventory --system --key-operations --key-sizes --duration 5m -v
 ```
 
 No `--module`, no `/boot` mount: v0.7.3 starts key tracking over an

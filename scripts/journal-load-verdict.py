@@ -252,7 +252,7 @@ _BINARY = r"([A-Za-z0-9_@%+=:,./-]+|'([^']|'\\'')*')"
 _CONTAINER = re.escape(
     "Run the container with --cap-drop ALL --cap-add BPF --cap-add PERFMON "
     "--cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add "
-    "DAC_READ_SEARCH")
+    "DAC_READ_SEARCH --cap-add LEASE")
 _STARTER = re.escape(
     "Give them to the service or pod that starts p11scope, which removed them")
 _ADVICE = (rf"(Grant the minimal set: {_SETCAP}{_BINARY}|{_CONTAINER}"

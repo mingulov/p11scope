@@ -490,7 +490,7 @@ class RefusalFormTests(unittest.TestCase):
                 "cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' /usr/bin/p11scope",
                 "Run the container with --cap-drop ALL --cap-add BPF --cap-add PERFMON "
                 "--cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add "
-                "DAC_READ_SEARCH",
+                "DAC_READ_SEARCH --cap-add LEASE",
                 "Give them to the service or pod that starts p11scope, which removed them"):
             with self.subTest(advice[:20]):
                 self.assertEqual(verdict.live_refusal_form(needs.format(advice)), "needs")

@@ -112,8 +112,11 @@ the same file (as `cp new.so library.so` does), a probe that is still there can
 be in the middle of the new code, and a program that loads the file crashes or
 gets wrong results. p11scope now takes its probes out before the first byte
 changes, with every command: the program that writes waits in its `open` until
-the probes are out, normally some hundredths of a second. Then the file is read
-and hooked again. `touch`, a new mode and a new file put in place of the old
+the probes are out, normally some hundredths of a second. When it has closed the
+file, the file is read and hooked again; calls until then are missing, and the
+report says so. A program that keeps the file open for writing for more than 30
+seconds is not waited for any longer; p11scope says so on standard error.
+`touch`, a new mode and a new file put in place of the old
 one, as package managers and `mv` do, hold up nobody.
 
 A program that asks the kernel not to let it wait gets an error instead, and
@@ -126,15 +129,23 @@ programs that load the file in that time can break, when
 - p11scope has no `CAP_LEASE`. Root has it; with file capabilities or in a
   container add it to the others;
 - the file system has no leases, as some network file systems, or somebody has
-  the file open for writing when it is hooked. p11scope says so for these and
-  for a missing `CAP_LEASE`, once on standard error;
-- the capture runs with `run --pause never`, which holds up nobody;
+  the file open for writing when it is hooked for the first time. p11scope says
+  so for these and for a missing `CAP_LEASE`, once on standard error;
+- the capture runs with `run --pause never`, which holds up nobody. Here it can
+  be some seconds until the probes are out; p11scope says so when it starts;
 - somebody writes directly into the upper folder of a container's overlay, not
   through the container;
 - p11scope itself is stopped (`SIGSTOP`) for more than 45 seconds, the time
   after which the kernel lets the writer go on
   (`/proc/sys/fs/lease-break-time`), or it needs more than 10 seconds to take
-  the probes of one file out. If it is killed, the probes are out at once.
+  the probes of one file out;
+- p11scope is killed (`SIGKILL`) just then: the kernel takes the probes out
+  within about half a second, but the program that writes does not always wait
+  for that.
+
+A program in one container that writes into a library of the image takes the
+probes out of that library for all containers of the image, for about a second.
+No answer gets wrong, but calls are missing, and the report says so.
 
 A program that is broken stays so after the capture: start it again. To be safe
 in these cases, replace the file instead of writing into it.

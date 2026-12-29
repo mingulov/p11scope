@@ -106,12 +106,13 @@ the pushed digest, so both tags verify with one command:
 gh attestation verify oci://ghcr.io/mingulov/p11scope:0.8.3 -R mingulov/p11scope
 ```
 
-Run `doctor` through it with the narrow five-capability set (Docker
+Run `doctor` through it with the narrow five-capability set and `LEASE`
+([what for](known-limitations.md#ki-60)) (Docker
 24+ needs no seccomp flag; older engines use the vendored [seccomp
 profile](../deploy/seccomp-p11scope.json)):
 
 ```sh
-docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro ghcr.io/mingulov/p11scope:latest doctor
+docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH --cap-add LEASE -v /sys/fs/cgroup:/sys/fs/cgroup:ro ghcr.io/mingulov/p11scope:latest doctor
 ```
 
 On AppArmor hosts add `--security-opt apparmor=unconfined` (or load
@@ -120,7 +121,7 @@ notes](../deploy/README.md)). The [demos](demo/README.md) have the
 full copy-paste commands and the measured numbers.
 
 Alternative: `--cap-add SYS_ADMIN --cap-add SYS_PTRACE --cap-add
-DAC_READ_SEARCH` in place of the `--cap-drop ALL` and five
+DAC_READ_SEARCH` in place of the `--cap-drop ALL` and six
 `--cap-add` flags above.
 `CAP_SYS_ADMIN` grants very broad power — close to full root (mounts,
 namespaces, many kernel admin operations) — so use it only when
@@ -284,6 +285,9 @@ fallback still needs `CAP_SYS_ADMIN` on restrictive hosts —
 sudo setcap 'cap_bpf,cap_checkpoint_restore,cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' \
   /usr/local/bin/p11scope
 ```
+
+Add `cap_lease` to the list to protect programs also when somebody writes into a
+library file during a capture ([KI-60](known-limitations.md#ki-60)).
 
 [Run without sudo](usage.md#run-without-sudo) adds the group hardening, the
 service unit, and the re-grant-after-upgrade rule.

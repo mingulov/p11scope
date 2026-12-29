@@ -430,7 +430,9 @@ report format.
   equivalently a descendant target / `--manifest`. Root normally supplies
   these permissions; user namespace, seccomp, LSM and lockdown policy can
   still refuse capture.
-  No `CAP_LEASE`, no `fs.suid_dumpable=0`, no root-owned trusted exec dir
+  `CAP_LEASE` is optional: with it the probes leave a library file before a
+  program writes into it ([KI-60](known-limitations.md#ki-60)).
+  No `fs.suid_dumpable=0`, no root-owned trusted exec dir
   ([measured matrix](usage.md#privileges-per-environment)).
   Live host capability is tested, with a one-line refusal on failure;
   other unsupported configurations fail with a

@@ -50,9 +50,14 @@ profile, so no `--security-opt seccomp` flag is needed there.
 ```sh
 docker run --rm --pid=host --cap-drop ALL --cap-add BPF --cap-add PERFMON \
   --cap-add CHECKPOINT_RESTORE --cap-add SYS_PTRACE \
-  --cap-add DAC_READ_SEARCH -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
+  --cap-add DAC_READ_SEARCH --cap-add LEASE \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:ro \
   ghcr.io/mingulov/p11scope:latest doctor
 ```
+
+`LEASE` is not needed for a capture and was not part of the measured set. With it
+p11scope takes its probes out of a library file before somebody writes into it
+([KI-60](../docs/known-limitations.md#ki-60)).
 
 (On AppArmor hosts load [`apparmor-p11scope`](apparmor-p11scope) and
 add `--security-opt apparmor=p11scope-observer` (`apparmor=unconfined`
@@ -72,7 +77,7 @@ default filter active). `scripts/matrix/verify-container-image.sh`
 covers the recipe as `five-cap-exact`.
 
 Alternative: the `SYS_ADMIN` set. Replacing the `--cap-drop ALL`
-and five `--cap-add` flags above with `--cap-add SYS_ADMIN
+and six `--cap-add` flags above with `--cap-add SYS_ADMIN
 --cap-add SYS_PTRACE --cap-add DAC_READ_SEARCH` also captures:
 
 ```sh

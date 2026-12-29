@@ -68,6 +68,10 @@ pub(super) fn process_access_check() -> Check {
 /// back to point a deprived operator at the grant instead of root.
 pub(super) const MINIMAL_SETCAP_ROW: &str = "minimal setcap";
 
+/// Captures work without this one, so the minimal set leaves it out.
+pub(super) const ADD_LEASE_NOTE: &str = "; add cap_lease to the list to protect programs when \
+     somebody writes into a library file during a capture";
+
 /// The recipe row for one mask read: the exact one-line `setcap`
 /// command, warning with the missing names while the minimal live set
 /// is incomplete. A read failure reports the failure, like the
@@ -83,7 +87,9 @@ pub(super) fn setcap_status(
         Ok(mask) => {
             let recipe = crate::caps::setcap_command(binary);
             let missing = crate::caps::missing_for_live(with_admin_cover(mask, init_user_ns));
-            if missing.is_empty() {
+            if missing.is_empty() && mask & (1 << crate::caps::CAP_LEASE_BIT) == 0 {
+                Status::Ok(format!("{recipe}{ADD_LEASE_NOTE}"))
+            } else if missing.is_empty() {
                 Status::Ok(recipe)
             } else {
                 let names: Vec<&str> = missing.iter().map(|cap| cap.name).collect();

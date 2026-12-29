@@ -152,7 +152,7 @@ start (a provider loaded after start needs --prearm-module <provider.so>; with r
 required). The detail is the function's own counter values between selection and close; an exec of the owned child in between withholds it with a named reason
 while a leader exit that is the last lifecycle record ends the window cleanly.
 The selection attempt is recorded in the report; aggregate and detail counts are never summed.
---pause auto (default) stops CMD only when it would load unobserved, and each of its child processes at its first map of an unseen executable; always stops CMD on every load; never stops neither one nor the other (CMD still waits before its own exec until the hooks are there), so early calls can be missed.
+--pause auto (default) stops CMD only when it would load unobserved, and each of its child processes at its first map of an unseen executable; always stops CMD on every load; never stops neither one nor the other (CMD still waits before its own exec until the hooks are there), so early calls can be missed, and a program that writes into a library file does not wait for the probes to leave it.
 --kill-on-timeout ends the child when --duration expires instead of leaving it running.
 --track-short-lived also records exec-time detail (extra detail; default off): the kernel records exec-time
 executable identity and the child's own execs are grouped by linkage.

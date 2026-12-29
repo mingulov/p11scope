@@ -3,7 +3,7 @@
 //! split-from: src/discovery/caller_registry.rs
 
 use super::*;
-use crate::metrics::value_at_rank;
+use crate::metrics::percentile_upper_bound;
 
 /// Diagnostic settlement-latency histogram buckets: 1 ms linear
 /// buckets over [0, 10 s), plus overflow. The 1 ms resolution is the
@@ -104,20 +104,10 @@ impl SettlementLatencyHist {
     }
 
     pub(super) fn percentile(&self, numerator: u64, denominator: u64) -> Option<u64> {
-        if self.samples == 0 {
-            return None;
-        }
-        // 1-based rank: ceil(q * n), saturating (n > 0 here).
-        let rank = self
-            .samples
-            .saturating_mul(numerator)
-            .saturating_add(denominator - 1)
-            / denominator;
-        let rank = rank.max(1);
+        // A rank in overflow gets max_ms; the disclosed overflow count says
+        // that the bound is loose.
         let millis = (0u64..).zip(self.buckets.iter().copied());
-        // A rank in overflow gets max_ms: it bounds it above, and the
-        // disclosed overflow count says the bound is loose.
-        value_at_rank(millis, rank, Some(self.max_ms))
+        percentile_upper_bound(millis, self.samples, (numerator, denominator), self.max_ms)
     }
 
     pub(crate) fn summary(&self) -> SettlementLatencySummary {

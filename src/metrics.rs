@@ -863,10 +863,34 @@ pub fn percentile_ns(buckets: &[u64; LATENCY_BUCKETS], q: f64) -> Option<u64> {
     value_at_rank(lower_bounds, target, None)
 }
 
+/// The nearest-rank `numerator / denominator` percentile of `samples` timed
+/// events in `(upper bound, count)` buckets, in rising order. `max` is the
+/// largest value that was seen: no percentile is above it, and it is the answer
+/// for a rank above the last bucket, where it is the only bound there is.
+pub(crate) fn percentile_upper_bound(
+    buckets: impl IntoIterator<Item = (u64, u64)>,
+    samples: u64,
+    (numerator, denominator): (u64, u64),
+    max: u64,
+) -> Option<u64> {
+    if samples == 0 {
+        return None;
+    }
+    // 1-based, rounded up.
+    let rank = samples
+        .saturating_mul(numerator)
+        .div_ceil(denominator)
+        .max(1);
+    let bounds = buckets
+        .into_iter()
+        .map(|(bound, count)| (bound.min(max), count));
+    value_at_rank(bounds, rank, Some(max))
+}
+
 /// The value of the bucket that holds the `rank`th observation (from 1),
 /// for `(value, count)` buckets in rising order. `above` is the answer when
 /// the buckets hold fewer than `rank`: `None` says the quantile is unknown.
-pub(crate) fn value_at_rank(
+fn value_at_rank(
     buckets: impl IntoIterator<Item = (u64, u64)>,
     rank: u64,
     above: Option<u64>,

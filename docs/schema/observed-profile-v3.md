@@ -1252,7 +1252,8 @@ clock from `phase_ms`; no identity between them). `stage_unknown_clock`
 counts spans dropped for a failed clock read. `longest_op` names the
 longest single span (`stage`, `op`, `duration_ms`), all null when none was
 recorded. `inter_drain_gap` is the bounded gap distribution (`samples`,
-bucket-upper-bound `p50_ms`/`p99_ms`, exact `max_ms` agreeing with
+bucket-upper-bound `p50_ms`/`p99_ms` (the exact maximum above the last bucket,
+32,768 ms), exact `max_ms` agreeing with
 `max_inter_drain_gap_ms` whenever samples exist). `newcomer_queue` carries
 first-seen-to-admission ages (`admitted`, `max_admitted_age_ms`,
 `mean_admitted_age_ms`, `pending`, `oldest_pending_age_ms`, `dropped`,

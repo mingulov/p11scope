@@ -33,7 +33,7 @@
 //!   ran publishes total `0` with `0` invocations (an exact empty sum, not a
 //!   missing sample).
 
-use crate::metrics::value_at_rank;
+use crate::metrics::percentile_upper_bound;
 use scopekit_procfs::stat::{parse_stat_cpu_ms, parse_statm_rss_kb};
 use scopekit_procfs::status::{parse_io_bytes, parse_status_hwm_kb};
 
@@ -332,36 +332,22 @@ impl GapHistogram {
         (self.samples > 0).then_some(self.max_ms)
     }
 
-    /// The p50 bucket-upper-bound estimate, or `None` when empty or when the
-    /// quantile falls in the overflow bucket (reported missing, with the
-    /// exact maximum alongside — never an invented interpolation).
+    /// The p50 bucket-upper-bound estimate, or `None` when empty. A quantile
+    /// above the bucketed range is the exact maximum, never an invented
+    /// interpolation.
     pub fn p50_ms(&self) -> Option<u64> {
         self.quantile_ms(50)
     }
 
-    /// The p99 bucket-upper-bound estimate, with the same missing rules.
+    /// The p99 bucket-upper-bound estimate, with the same rules.
     pub fn p99_ms(&self) -> Option<u64> {
         self.quantile_ms(99)
     }
 
-    /// Nearest-rank quantile over the buckets, clamped to the exact
-    /// maximum: bucket bounds are upper estimates, and a quantile
-    /// never exceeds the max (the clamp keeps the upper bound
-    /// valid). Overflow stays missing, never invented.
     fn quantile_ms(&self, percent: u64) -> Option<u64> {
-        if self.samples == 0 {
-            return None;
-        }
-        // 1-based rank of the quantile, rounded up: the first sample whose
-        // cumulative count reaches it decides the bucket.
-        let rank = self.samples.saturating_mul(percent).div_ceil(100).max(1);
-        let bounds = GAP_BUCKET_BOUNDS_MS
-            .iter()
-            .zip(self.buckets)
-            .map(|(bound, count)| ((*bound).min(self.max_ms), count));
-        // A quantile in the overflow bucket is above the bucketed range:
-        // reported missing (the exact maximum still publishes).
-        value_at_rank(bounds, rank, None)
+        // The overflow bucket has no bound of its own: it is left to the maximum.
+        let bounds = GAP_BUCKET_BOUNDS_MS.into_iter().zip(self.buckets);
+        percentile_upper_bound(bounds, self.samples, (percent, 100), self.max_ms)
     }
 
     #[cfg(test)]
@@ -758,13 +744,19 @@ mod tests {
     }
 
     #[test]
-    fn gap_quantile_above_the_bucket_range_is_missing_not_invented() {
+    fn gap_quantile_above_the_bucket_range_is_the_exact_maximum() {
         let mut gaps = GapHistogram::new();
         gaps.observe_ms(100_000);
         assert_eq!(gaps.samples(), 1);
-        assert_eq!(gaps.p50_ms(), None);
-        assert_eq!(gaps.p99_ms(), None);
+        assert_eq!(gaps.p50_ms(), Some(100_000));
+        assert_eq!(gaps.p99_ms(), Some(100_000));
         assert_eq!(gaps.max_ms(), Some(100_000));
+        // A rank inside the buckets still has its bucket's bound.
+        for _ in 0..9 {
+            gaps.observe_ms(3);
+        }
+        assert_eq!(gaps.p50_ms(), Some(4));
+        assert_eq!(gaps.p99_ms(), Some(100_000));
     }
 
     #[test]

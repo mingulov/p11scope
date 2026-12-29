@@ -300,18 +300,21 @@ def validate_report(document, provider, pid, count, *, mapping_dev):
         require(len(capture["modules"]) == 1 and
                 all(capture["modules"][0][key] == value for key, value in identity.items()),
                 "observer provider identity disagrees")
-        require(ev["completeness"] == "PARTIAL" and ev["verdict_detail"] == "attribution_only" and
+        require(ev["completeness"] == "COMPLETE" and ev["verdict_detail"] == "clean_proven" and
                 ev["drain_proven"] is True and ev["uretprobe_override"] is None,
                 "observer has an unsupported verdict, unproven drain or risk override")
         # Scan-only slots preserve count authority and explicitly withhold
         # semantics (render::Evidence::semantic_unverified_slots / OD33).
-        # This finite actual disclosure is not permission to accept other loss.
+        # The workload calls only C_GetInfo, which has no arguments to report,
+        # so nothing asked for is missing.
         require(ev["slots"] == ev["active_slots"] == ev["semantic_unverified_slots"] == 2 and
                 ev["authority"] == "hash-pinned" and len(ev["discovery"]) == 1 and
                 ev["discovery"][0]["sources"] == ["scan"] and
+                ev["calls_behind_doubts"] == {"unread_calls": 0, "aliased_calls": 0,
+                                              "shared_calls": 0} and
                 ev["gap_classes"] == {
                     "observation": {"status": "exact", "causes": []},
-                    "attribution": {"status": "withheld", "causes": ["semantic_unverified_slots"]},
+                    "attribution": {"status": "attested", "causes": []},
                     "semantics": {"status": "not_applicable", "causes": []},
                     "open_calls": 0, "settlement": "proven", "stdout_data_sink": False,
                 }, "observer has more than the published scan-only attribution limitation")

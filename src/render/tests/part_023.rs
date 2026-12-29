@@ -6,7 +6,7 @@ fn counted_row(name: &str, calls: u64) -> SlotReport {
 }
 
 fn judged(ev: &mut Evidence, rows: &[SlotReport]) -> (bool, String) {
-    ev.facts.rows = Some(completeness::RowDoubts::of(rows));
+    ev.calls_behind_doubts = Some(completeness::RowDoubts::of(rows));
     ev.verdict();
     let text = scope_summary_with_verbosity("pid", rows, ev, crate::cli::TextVerbosity::Concise);
     let trace = crate::trace::terminal_summary(

@@ -414,6 +414,7 @@ pub(crate) fn evidence_for(
         pin_omission_notes: engine.settled_pin_omission_notes().to_vec(),
         semantic_unverified_slots: plan.semantic_unverified_slot_count(),
         child_programs_not_included: engine.child_programs_not_included(),
+        calls_behind_doubts: None,
         in_flight_at_end: crate::provider_sum::ProviderSum::of_rows(reports, &[]).in_flight,
         surfaces: plan.surfaces.clone(),
         vendor_interfaces: plan.vendor_interfaces,
@@ -604,7 +605,10 @@ pub(crate) fn evidence_for(
     }
     ev.watched_late = render::watched_late(&ev, reports);
     ev.facts.counts_only = !include_selection;
-    ev.facts.rows = Some(render::completeness::RowDoubts::of(reports));
+    let doubted = ev.semantic_unverified_slots > 0
+        || !ev.aliased.is_empty()
+        || ev.discovery.module_ambiguous > 0;
+    ev.calls_behind_doubts = doubted.then(|| render::completeness::RowDoubts::of(reports));
     ev.facts.members_not_held = engine.members_not_held();
     ev.verdict();
     ev

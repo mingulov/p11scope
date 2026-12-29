@@ -559,7 +559,7 @@ pub(super) fn cause_fragments(
                 // Said only when such a function was called: its names are
                 // the standard table's, not confirmed, so the probe reads no
                 // argument. A manifest that agrees with the file's tables confirms them.
-                let calls = ev.facts.rows.map_or_else(
+                let calls = ev.calls_behind_doubts.map_or_else(
                     || "some calls".to_string(),
                     |rows| count(rows.unread_calls(), "call", "calls"),
                 );

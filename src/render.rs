@@ -114,6 +114,11 @@ pub struct Evidence {
     /// the scope leaves out: how many, or `null` when that is not known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child_programs_not_included: Option<Option<u64>>,
+    /// Present when some row is in doubt (unread arguments, a shared address
+    /// or two provider files): how many calls fell on such rows. A doubt
+    /// makes the report partial only when this is not zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls_behind_doubts: Option<completeness::RowDoubts>,
     pub in_flight_at_end: u64,
     /// Per-surface discovery provenance (walk outcome, acquisition status).
     /// A surface that was not fully walked or failed to acquire means

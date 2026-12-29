@@ -43,7 +43,8 @@ def report(provider, pid, count):
     evidence = PUBLIC_CONTRACT["evidence_fixture"]({("full", 68): 1})
     evidence.update(
         slots=2, active_slots=2, attached_probes=4, table_entries=68,
-        semantic_unverified_slots=2, drain_proven=True,
+        semantic_unverified_slots=2, drain_proven=True, completeness="COMPLETE",
+        calls_behind_doubts={"unread_calls": 0, "aliased_calls": 0, "shared_calls": 0},
         stop_quiescence={"state": "proven", "post_q_events": False, "post_q_discovery": False},
         attach_backend={"selection": "auto", "fallback": None, "scope_filter": "kernel-pid+bpf"},
         attach_mechanisms=["per-offset", "uprobe-multi"],
@@ -92,9 +93,8 @@ class DisclosureControls(unittest.TestCase):
         PUBLIC_CONTRACT["exact_profile_v3_selection"](data)
         PUBLIC_CONTRACT["exact_capture_modules"](data)
         self.assertEqual(data["capture"]["scope"], "pid")
-        self.assertEqual(data["evidence"]["completeness"], "PARTIAL")
-        self.assertEqual(data["evidence"]["gap_classes"]["attribution"]["causes"],
-                         ["semantic_unverified_slots"])
+        self.assertEqual(data["evidence"]["completeness"], "COMPLETE")
+        self.assertEqual(data["evidence"]["gap_classes"]["attribution"]["causes"], [])
 
     def test_clean_without_functional_multi_host_row_cannot_launch_fixture(self):
         with self.assertRaises(self.mod.Refused):
@@ -175,7 +175,7 @@ class DisclosureControls(unittest.TestCase):
             ("functions.0.rv_counts", {"0x0000000000000005": 16}),
             ("capture.scope", "pid:124"), ("capture.modules.0.ino", 9),
             ("capture.privacy_mode", "unsafe-unvalidated-metadata"),
-            ("evidence.completeness", "COMPLETE"), ("evidence.drain_proven", False),
+            ("evidence.completeness", "PARTIAL"), ("evidence.drain_proven", False),
             ("evidence.stop_quiescence.post_q_events", True),
             ("evidence.stop_quiescence.post_q_discovery", True),
             ("evidence.uretprobe_override", {"reason": "accepted risk"}),

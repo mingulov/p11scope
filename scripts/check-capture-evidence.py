@@ -2686,6 +2686,10 @@ _U64_CEILING_PATHS = (
     ('evidence', 'multi_rebuild_gaps'),
     ('evidence', 'nest_suppressed'),
     ('evidence', 'nest_untracked'),
+    ('evidence', 'child_programs_not_included'),
+    ('evidence', 'calls_behind_doubts', 'unread_calls'),
+    ('evidence', 'calls_behind_doubts', 'aliased_calls'),
+    ('evidence', 'calls_behind_doubts', 'shared_calls'),
     ('evidence', 'operation_state_imports'),
     ('evidence', 'orphan_ops'),
     ('evidence', 'pause_attempts'),
@@ -3594,6 +3598,20 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False):
     # additive in every current lane that renders them, like
     # `slot_sizing` below. `unmatched_excludes` keeps its existing
     # terminal exclusion (outside this ruling's scope).
+    # Present only when the process of --pid had child programs.
+    if "child_programs_not_included" in evidence:
+        wanted.add("child_programs_not_included")
+        seen = evidence["child_programs_not_included"]
+        require(seen is None or (type(seen) is int and seen > 0),
+                f"invalid child_programs_not_included: {seen!r}")
+    # Present only when some row is in doubt.
+    if "calls_behind_doubts" in evidence:
+        wanted.add("calls_behind_doubts")
+        doubts = evidence["calls_behind_doubts"]
+        require(isinstance(doubts, dict), f"invalid calls_behind_doubts: {doubts!r}")
+        exact_keys(doubts, CALLS_BEHIND_DOUBTS_KEYS, "calls_behind_doubts")
+        require(all(type(value) is int and value >= 0 for value in doubts.values()),
+                f"invalid calls_behind_doubts: {doubts!r}")
     if "excluded_modules" in evidence:
         wanted.add("excluded_modules")
         exact_excluded_modules(evidence["excluded_modules"])
@@ -4767,6 +4785,15 @@ def selection_observation_complete(selection):
     )
 
 
+CALLS_BEHIND_DOUBTS_KEYS = {"unread_calls", "aliased_calls", "shared_calls"}
+
+
+def calls_behind(evidence, kind):
+    """Whether calls fell on doubted rows; without the record, assume they did."""
+    doubts = evidence.get("calls_behind_doubts")
+    return doubts is None or doubts[kind] > 0
+
+
 def expected_gap_classes(evidence):
     """Recompute the producer's gap classes from the published counters.
 
@@ -4834,10 +4861,15 @@ def expected_gap_classes(evidence):
             # key.
             ("pid_descendant_gaps", evidence["pid_descendant_gaps"] > 0),
         ],
+        # A doubt about a row is a gap only when a call fell on such a row;
+        # metrics reads no arguments, so unread ones are no gap there.
         "attribution": [
-            ("semantic_unverified_slots", evidence["semantic_unverified_slots"] > 0),
-            ("aliased", bool(evidence["aliased"])),
-            ("module_ambiguous", evidence["module_ambiguous"] > 0),
+            ("semantic_unverified_slots",
+             profile and evidence["semantic_unverified_slots"] > 0
+             and calls_behind(evidence, "unread_calls")),
+            ("aliased", bool(evidence["aliased"]) and calls_behind(evidence, "aliased_calls")),
+            ("module_ambiguous",
+             evidence["module_ambiguous"] > 0 and calls_behind(evidence, "shared_calls")),
             ("module_unresolved_slots",
              evidence.get("module_unresolved_counted_slots",
                           evidence["module_unresolved_slots"]) > 0),

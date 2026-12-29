@@ -1498,6 +1498,11 @@ trace evidence object.
 - `child_programs_not_included` is present only when the process of `--pid`
   had child programs, which that scope leaves out: their number, or `null` when
   they ended too fast to be counted. It does not make the report `PARTIAL`.
+- `calls_behind_doubts` is present when some row is in doubt:
+  `unread_calls` (the arguments were not read), `aliased_calls` (the address
+  has more than one name) and `shared_calls` (two provider files claim the
+  function). `semantic_unverified_slots`, `aliased` and `module_ambiguous`
+  are gap causes only when their number here is not zero.
 - `gap_classes` is `{observation, attribution, semantics, open_calls,
   settlement, stdout_data_sink}`. Each of the first three is `{status,
   causes}`: `causes` lists, in a fixed order, the evidence fields that put the

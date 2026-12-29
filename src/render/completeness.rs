@@ -17,8 +17,8 @@ pub(crate) fn report_is_partial(losses: usize, unproven_end: bool) -> bool {
 
 /// What the function rows say about the causes that can only cost data when
 /// the function was called.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RowDoubts {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct RowDoubts {
     /// Calls whose arguments were not read although the function has some
     /// that the report would show.
     unread_calls: u64,

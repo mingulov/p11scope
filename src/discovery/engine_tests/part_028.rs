@@ -583,6 +583,7 @@ fn evidence_verdict(
         discovery_retry_classes: BTreeMap::new(),
         pin_omission_notes: vec![],
         child_programs_not_included: None,
+        calls_behind_doubts: None,
         semantic_unverified_slots: plan
             .slots
             .iter()

@@ -56,6 +56,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         discovery_retry_classes: BTreeMap::new(),
         pin_omission_notes: vec![],
         child_programs_not_included: None,
+        calls_behind_doubts: None,
         semantic_unverified_slots: 0,
         in_flight_at_end: 0,
         surfaces: plan.surfaces.clone(),

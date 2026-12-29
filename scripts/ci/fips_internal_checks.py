@@ -148,10 +148,15 @@ def judge_nss_completeness(report):
         if provenance:
             problems.append(provenance)
     attribution = gaps.get("attribution", {})
+    # The unattested slot is a gap only when its function was called.
+    wanted_attribution = list(NSS_ATTRIBUTION_CAUSES)
+    doubts = evidence.get("calls_behind_doubts")
+    if isinstance(doubts, dict) and doubts.get("unread_calls") == 0:
+        wanted_attribution.remove("semantic_unverified_slots")
     if attribution.get("status") != "withheld" or \
-            sorted(attribution.get("causes", [])) != NSS_ATTRIBUTION_CAUSES:
+            sorted(attribution.get("causes", [])) != wanted_attribution:
         problems.append("attribution gap is %r, want withheld %r" %
-                        (attribution, NSS_ATTRIBUTION_CAUSES))
+                        (attribution, wanted_attribution))
     semantics = gaps.get("semantics")
     if (not isinstance(semantics, dict) or semantics.get("status") != "complete"
             or semantics.get("causes") != []):

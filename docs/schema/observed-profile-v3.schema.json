@@ -798,6 +798,7 @@
         "verdict_detail": {"enum": ["clean_proven", "clean_but_unproven", "attribution_only", "concrete_gap"]},
         "child_programs_not_included": {"type": ["integer", "null"], "minimum": 1, "description": "Present only when the process of --pid had child programs, which this scope leaves out: how many, or null when the number is not known. It does not make the report partial."},
         "semantic_unverified_slots": {"type": "integer", "minimum": 0},
+        "calls_behind_doubts": {"type": "object", "additionalProperties": false, "required": ["unread_calls", "aliased_calls", "shared_calls"], "properties": {"unread_calls": {"type": "integer", "minimum": 0}, "aliased_calls": {"type": "integer", "minimum": 0}, "shared_calls": {"type": "integer", "minimum": 0}}, "description": "Present when some row is in doubt: how many calls fell on rows whose arguments were not read, that share an address, or that two provider files claim. Each doubt makes the report partial only when its number is not zero."},
         "unprotected_live_windows": {"type": "integer", "minimum": 0},
         "module_unresolved_slots": {"type": "integer", "minimum": 0},
         "module_unresolved_counted_slots": {"type": "integer", "minimum": 0},

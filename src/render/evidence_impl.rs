@@ -60,9 +60,6 @@ pub struct VerdictFacts {
     pub(crate) stopped_before_attach: bool,
     /// `--pause never` held no child process while its hooks were set.
     pub(crate) members_not_held: bool,
-    /// What the function rows say; `None` before they were looked at, and
-    /// then every cause that depends on calls counts.
-    pub(crate) rows: Option<RowDoubts>,
 }
 
 impl Evidence {
@@ -316,7 +313,7 @@ impl Evidence {
         let a = &mut attribution;
         // These three cost data only when such a function was called.
         let called = |calls: fn(&RowDoubts) -> u64| {
-            self.facts.rows.as_ref().is_none_or(|rows| calls(rows) > 0)
+            self.calls_behind_doubts.as_ref().is_none_or(|rows| calls(rows) > 0)
         };
         // Metrics reads no arguments, so none can be missing there.
         cause(

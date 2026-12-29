@@ -1952,6 +1952,8 @@ def _ceiling_base_document():
     evidence["interface_selection"]["tuples"] = copy.deepcopy(
         donor["evidence"]["interface_selection"]["tuples"])
     evidence["run_tree_handed_back"] = 0
+    evidence["calls_behind_doubts"] = {
+        "unread_calls": 1, "aliased_calls": 0, "shared_calls": 0}
     evidence["nest_suppressed"] = 0
     evidence["nest_untracked"] = 0
     evidence["learned_proof_gaps"] = 0
@@ -2046,7 +2048,7 @@ class CeilingTests(unittest.TestCase):
             CHECKER.require_typed_entry(copy.deepcopy(self.base)))
 
     def test_every_ceiling_path_refuses_overflow(self):
-        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 222)
+        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 226)
         for path in CHECKER._U64_CEILING_PATHS:
             bad = copy.deepcopy(self.base)
             rendered = _set_ceiling_leaf(bad, path, 1 << 64)
@@ -2213,8 +2215,8 @@ def _expand_table_path(schema, path):
 class CeilingInventoryTests(unittest.TestCase):
     def test_ceiling_table_is_shaped(self):
         paths = CHECKER._U64_CEILING_PATHS
-        self.assertEqual(len(paths), 222)
-        self.assertEqual(len(set(paths)), 222)
+        self.assertEqual(len(paths), 226)
+        self.assertEqual(len(set(paths)), 226)
         for path in paths:
             self.assertIsInstance(path, tuple)
             self.assertTrue(path)

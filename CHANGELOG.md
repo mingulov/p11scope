@@ -8,6 +8,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `--manifest` file may name NSS's getters (`NSC_GetFunctionList`,
+  `FC_GetInterface` and the others) as getters, as a scan of a process does.
+  Before, such a manifest was refused.
+
 ### Changed
 
 - All commands now decide in one place whether a library file is one that is

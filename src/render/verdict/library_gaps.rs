@@ -6,7 +6,9 @@
 
 use super::*;
 use crate::plan;
-use p11scope_file_functions::{FIELDS_3_0, OLD_FIELDS, function_names, getter_kind};
+use p11scope_file_functions::{
+    FIELDS_3_0, INTERFACE_GETTER_NAMES, OLD_FIELDS, function_names, getter_kind,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How each of these rows starts.
@@ -203,10 +205,32 @@ pub(crate) fn add_library_gaps<'a>(
 /// The functions every provider has, and those of 3.0 for a file that offers
 /// its interfaces.
 pub(crate) fn standard_functions(exported: &BTreeSet<&str>) -> impl Iterator<Item = &'static str> {
-    let count = if exported.contains("C_GetInterface") {
+    let offers_interfaces = INTERFACE_GETTER_NAMES
+        .iter()
+        .any(|name| exported.contains(name));
+    let count = if offers_interfaces {
         FIELDS_3_0
     } else {
         OLD_FIELDS
     };
     function_names()[..count].iter().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_with_an_nss_interface_getter_has_the_functions_of_3_0() {
+        for getter in INTERFACE_GETTER_NAMES {
+            let exported = BTreeSet::from([getter]);
+            assert_eq!(
+                standard_functions(&exported).count(),
+                FIELDS_3_0,
+                "{getter}"
+            );
+        }
+        let old = BTreeSet::from(["NSC_GetFunctionList"]);
+        assert_eq!(standard_functions(&old).count(), OLD_FIELDS);
+    }
 }

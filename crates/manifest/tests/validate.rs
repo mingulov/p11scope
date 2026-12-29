@@ -151,3 +151,34 @@ fn detail_limit_accepts_4096_and_refuses_4097() {
         }
     }
 }
+
+/// The names a scan hooks are the names a manifest may use: a library that
+/// hands out its tables only under NSS's names can be described.
+#[test]
+fn every_getter_known_by_name_is_accepted() {
+    let mut manifest = minimal_valid_manifest();
+    manifest.surfaces.clear();
+    manifest.getters = p11scope_file_functions::GETTERS
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| GetterRecord {
+            name: (*name).to_string(),
+            resolution: Resolution::Resolved {
+                object: 0,
+                file_offset: 0x10 * (index as u64 + 1),
+            },
+        })
+        .collect();
+    assert_eq!(validate_structure(&manifest), Vec::<String>::new());
+
+    let mut guessed = manifest.clone();
+    guessed.getters.truncate(1);
+    guessed.getters[0].name = "XX_GetFunctionList".into();
+    let problems = validate_structure(&guessed);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("is not one of")),
+        "{problems:?}"
+    );
+}

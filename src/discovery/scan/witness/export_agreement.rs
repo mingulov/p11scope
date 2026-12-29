@@ -168,7 +168,7 @@ pub(crate) fn export_agreement(
 /// surface, proven without calling the provider: the scan showed the full
 /// declared extent readable with the first structural failure in `68..92`
 /// (`extension_impossible`, refuting 92/104-wide), the module exports
-/// neither 3.x interface getter in any symbol type (no conforming route
+/// no interface getter, under any known name, in any symbol type (no conforming route
 /// to a 3.x table), and every retained entry agrees with its export.
 /// `exports` is the module object's completely read `.dynsym` witness (a
 /// failed read never yields a `ReconciledModule`), so absence there is
@@ -195,11 +195,6 @@ pub(in crate::discovery::scan) fn proven_complete_legacy_prefix(
         return false;
     }
     if exports.getter_present || exports.witness_fault {
-        return false;
-    }
-    if exports.offsets_of("C_GetInterface").next().is_some()
-        || exports.offsets_of("C_GetInterfaceList").next().is_some()
-    {
         return false;
     }
     let agreement = export_agreement(table, exports);

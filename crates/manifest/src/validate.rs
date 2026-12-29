@@ -7,7 +7,7 @@
 
 use crate::identity::{IdentityKind, ObjectIdentity};
 use crate::manifest::*;
-use p11scope_file_functions::STANDARD_GETTER_NAMES;
+use p11scope_file_functions::{GETTERS, getter_kind};
 use pkcs11_module::{Surface, TableSet, tables_for};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -166,17 +166,17 @@ fn walk_name(walk: &WalkOutcome) -> &'static str {
     }
 }
 
-/// Getter records: each a distinct standard getter, resolved inside the
+/// Getter records: each a distinct getter that is known by its name, resolved inside the
 /// `module_path` object, at a location no other getter shares. A getter
 /// named beside a walked surface or selection table must agree with that
 /// walk's own record of the same function, so two claims about one name
 /// can never disagree inside one manifest.
 fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec<String>) {
-    if m.getters.len() > STANDARD_GETTER_NAMES.len() {
+    if m.getters.len() > GETTERS.len() {
         problems.push(format!(
             "manifest has {} getters; limit is {}",
             m.getters.len(),
-            STANDARD_GETTER_NAMES.len()
+            GETTERS.len()
         ));
         return;
     }
@@ -189,11 +189,11 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
     let mut locations = BTreeSet::new();
     for getter in &m.getters {
         bounded("getter name", &getter.name, 128, problems);
-        if !STANDARD_GETTER_NAMES.contains(&getter.name.as_str()) {
+        if getter_kind(&getter.name).is_none() || getter.name.contains('@') {
             problems.push(format!(
                 "getter {:?} is not one of {}",
                 getter.name,
-                STANDARD_GETTER_NAMES.join(", ")
+                GETTERS.map(|(name, _)| name).join(", ")
             ));
         }
         if !names.insert(getter.name.as_str()) {

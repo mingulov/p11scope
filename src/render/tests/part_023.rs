@@ -143,3 +143,36 @@ fn the_sentence_about_early_calls_has_one_maker() {
     let late = early_calls_sentence(&[Cause::UsedBeforeHooks(vec!["/a.so".into()])]).unwrap();
     assert!(late.starts_with("A program could use this library before"), "{late}");
 }
+
+/// One rule for `run`, `profile`, `trace` and `metrics`: a library that came
+/// after the recording began and was used before its hooks is a loss, one that
+/// was mapped before it is only told, and a library hooked before anyone asked
+/// for its functions is complete.
+#[test]
+fn a_library_used_before_its_hooks_is_partial_and_one_mapped_before_is_not() {
+    for (mapped_at_start, used_before_hooks, partial, said) in [
+        (false, true, true, "before all its functions were hooked"),
+        (true, false, false, "Mapped before the watch started"),
+        (true, true, false, "Mapped before the watch started"),
+        (false, false, false, ""),
+    ] {
+        for counts_only in [false, true] {
+            let mut library = discovered_fixture();
+            library.mapped_at_start = mapped_at_start;
+            library.used_before_hooks = used_before_hooks;
+            library.unobserved_windows = Some(vec![UnobservedWindow {
+                start_ns: 10,
+                end_ns: 20,
+                reason: UnobservedReason::PreAttach,
+            }]);
+            let mut ev = evidence();
+            ev.facts.counts_only = counts_only;
+            ev.discovery.modules = vec![library];
+            let (got, text) = judged(&mut ev, &[]);
+            let case = format!("{mapped_at_start} {used_before_hooks} {counts_only}\n{text}");
+            assert_eq!(got, partial, "{case}");
+            assert!(text.contains(said), "{case}");
+            assert_eq!(!said.is_empty(), early_calls_line(&ev).is_some(), "{case}");
+        }
+    }
+}

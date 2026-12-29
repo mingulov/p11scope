@@ -69,12 +69,22 @@ pub(super) fn scan_generation_proves_caller(
 /// The gap row of a library whose function list the scan did not read whole.
 pub(super) const LIST_NOT_READ: &str = "calls may be missing: its function list was not fully read";
 
+/// A place in a file holds one table: the longest reading of it counts, as in
+/// the other commands, and a shorter one is not a second list.
 fn list_not_read(object: &crate::inspect_system::CatalogObject) -> bool {
-    object
-        .observations
-        .iter()
-        .flat_map(|observation| &observation.tables)
-        .any(|table| !crate::manifest_input::walk_read_the_table(table.walk))
+    let mut places: BTreeMap<_, (usize, bool)> = BTreeMap::new();
+    let tables = object.observations.iter().flat_map(|seen| &seen.tables);
+    for table in tables {
+        let read = crate::manifest_input::walk_read_the_table(table.walk);
+        let at = (table.version, table.file_offset);
+        let best = places.entry(at).or_insert((table.entries.len(), read));
+        if table.entries.len() > best.0 {
+            *best = (table.entries.len(), read);
+        } else if table.entries.len() == best.0 {
+            best.1 |= read;
+        }
+    }
+    places.values().any(|(_, read)| !read)
 }
 
 const UNJUDGED_REASON: &str = "the inventory attach set did not judge this object (no comparable \

@@ -241,6 +241,12 @@ GAP_CLASS_KEYS = {
     "stdout_data_sink",
 }
 NULL_POINTER_REASON = "null pointer"
+
+
+def table_was_read(walk):
+    """Mirrors `walk_read_the_table`: a table whose functions are all there is
+    read, even when its version could not be."""
+    return walk.removesuffix("; version metadata unavailable") == "full"
 # SYSPLAN residual F-01: the only override flag durable evidence may name.
 URETPROBE_OVERRIDE_FLAG = "--allow-uretprobe-on-confined-target"
 # SYSPLAN residual F-26: capture-visible environment switches.
@@ -4787,7 +4793,8 @@ def expected_gap_classes(evidence):
             ("in_flight_at_end", evidence["in_flight_at_end"] > 0),
             (
                 "surfaces",
-                any(s["walk"] != "full" or s["acquisition"] != "ok" for s in evidence["surfaces"]),
+                any(not table_was_read(s["walk"]) or s["acquisition"] != "ok"
+                    for s in evidence["surfaces"]),
             ),
             ("vendor_interfaces", evidence["vendor_interfaces"] > 0),
             ("interface_list", evidence["interface_list"].startswith("error:")),

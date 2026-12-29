@@ -33,6 +33,13 @@ def build_corroborated(oracle):
     return document
 
 
+class TableReadTests(unittest.TestCase):
+    def test_a_table_without_a_version_was_read(self):
+        read = load_path(SCRIPT).table_was_read
+        self.assertTrue(read("full; version metadata unavailable"))
+        self.assertFalse(read("known_prefix; version metadata unavailable"))
+
+
 class AgreeingEntriesTests(unittest.TestCase):
     def setUp(self):
         self.assertTrue(SCRIPT.is_file(), "scripts/check-capture-evidence.py is missing")

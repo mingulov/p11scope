@@ -58,7 +58,7 @@ const EARLY_CALLS: &str = "mapped before the watch started, earlier calls are no
 /// 100: its calls of the time between are in no row, so the row says so.
 #[test]
 fn a_counted_row_names_the_calls_made_before_the_probes_were_set() {
-    let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
+    let (mut scene, caller) = early_calls_scene(STARTED_BEFORE);
     scene.project(7, 50);
     scene.coordinator.registry.publish();
     scene.attach_all(100, ScopeCustody::System);
@@ -74,6 +74,24 @@ fn a_counted_row_names_the_calls_made_before_the_probes_were_set() {
         .unwrap_or_else(|| panic!("no line for the row:\n{concise}"));
     assert!(line.contains(&format!("; {EARLY_CALLS}")), "{line}");
     assert!(verbose.contains(EARLY_CALLS), "{verbose}");
+}
+
+/// A program born after the watch began, seen with the library before its
+/// probes were set, used it before it was hooked: that is a loss, not a note.
+#[test]
+fn a_program_born_during_the_watch_used_the_library_before_its_hooks() {
+    let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
+    scene.project(7, 50);
+    scene.coordinator.registry.publish();
+    scene.attach_all(100, ScopeCustody::System);
+    count_nine(&mut scene, caller);
+    let (coverage, concise, _) = early_calls_told(&scene);
+    assert_eq!(coverage["uncounted_before_ns"], 100);
+    assert!(concise.contains("coverage: partial - "), "{concise}");
+    assert!(
+        concise.contains("used before it was hooked, earlier calls are not counted"),
+        "{concise}"
+    );
 }
 
 /// The healthy twins: the program began after the probes were set. The pass
@@ -106,7 +124,7 @@ fn a_library_seen_only_after_its_probes_were_set_has_no_uncounted_time() {
 /// the time ends with the last one, and only some calls are missing.
 #[test]
 fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
-    let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
+    let (mut scene, caller) = early_calls_scene(STARTED_BEFORE);
     let endpoints = scene.delta.endpoints.clone();
     scene.delta.endpoints.truncate(1);
     scene.attach_all(30, ScopeCustody::System);

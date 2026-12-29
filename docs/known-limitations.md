@@ -343,32 +343,31 @@ inside another container. The report says partial then, with the reason.
 Since: 0.8.2 misses all calls of every later program in this case.
 
 <a id="ki-58"></a>
-### KI-58: `inventory` can leave out the first calls of a program that is looked at while it loads its provider
+### KI-58: `inventory` can leave out the calls of a program that starts among many others (fixed in 0.8.4 for a few programs)
 
-`inventory` counts a call for a program when it has proof that the program uses
-the provider. When it judges a new program before it has noted that the provider
-is mapped there, it takes back the calls counted so far and starts again later.
-Only calls after that are added.
+Fixed in 0.8.4: when a few programs start during the capture and call right
+after they have loaded their provider, all their calls are in their rows, also
+when all processors are busy. Before, only the calls that were counted before
+p11scope had noted the provider in the program were in its row, and the later
+ones only in a gap ("the current physical owner is not proven for absolute
+count range").
 
-You see fewer calls for that program than it made, and a gap that says "the
-current physical owner is not proven for absolute count range" with the number
-of calls that are missing. No call is given to a wrong program. On a very busy
-machine the gap "calls not attributed to a process" can name a few calls that are
-in a row or in the other gap already.
+What is left: when many programs start at once on a busy machine, some of them
+have no row for the provider, although they still run. All their calls are then
+in a gap that says "no mapping ties the caller to this module", with their
+number, or at the library as those of an unidentified program. No call is given
+to a wrong program, and none is counted twice.
 
-In a rare form all calls of such a program are missing from its row. The report
-can then have them at the library, in `modules[].unbound_use`, with the program,
-its process number and the number of calls, and a gap that says "used by an
-unidentified caller image". Seen in 1 of about 110 test runs.
+In a small virtual machine with kernel 7.4 and all processors busy, each of
+three new programs had 3 of its 13 calls in its row before the fix and all 13
+after it, in 6 of 6 runs. With 40 new programs, 1 to 10 of them had no row in 3
+of 6 runs. `profile` is not affected.
 
-It comes when a program calls right after it has loaded the provider, and more
-often on a busy machine. In small virtual machines with kernel 7.4, 10 of 13
-calls of one program were missing in 3 of 28 runs, and in 9 of 14 runs when all
-processors were busy. Earlier, 90 of 91 were missing in 1 of 18 runs. Not seen in
-five runs on a Fedora machine with kernel 7.2. `profile` is not affected.
+A program that starts other programs in its place (`exec`) twice within a moment
+after a call can also have that call at the library, with its number.
 
-What to do: use `profile` when you need the counts of such a program.
-Since: before v0.8.3. Planned for the next version.
+What to do: use `profile` when you need the counts of each program of a crowd.
+Since: before v0.8.3. The rest is planned for the next version.
 
 <a id="ki-72"></a>
 ### KI-72: `run` can end with an error when a thread of the program ends

@@ -188,6 +188,14 @@ versioned separately and are opaque, exact dispatch keys.
   for example `mechanisms` or `capture`), or that repeats an object or instance
   id. Reports of older p11scope versions are not read. Output for reports of
   this version is unchanged.
+- `inventory` has all calls of a few programs that start during the capture and
+  call right after they have loaded their provider in the rows of these programs.
+  Before, most of them were only in a gap. Of many programs that start at once
+  on a busy machine, some can still have no row; their calls are in a gap with
+  their number ([KI-58](docs/known-limitations.md#ki-58)).
+- `inventory` keeps the calls of a program that then starts another one in its
+  place (`exec`) in the row of the program that made them. Before, they could be
+  shown as calls of an unidentified program.
 
 ## [0.8.3] - 2026-12-29
 

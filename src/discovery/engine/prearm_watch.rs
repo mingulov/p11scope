@@ -40,9 +40,9 @@ impl EnginePrearmState {
     /// assembly was discovered late.
     pub(in crate::discovery::engine) fn record_initial_modules(
         &mut self,
-        objects: impl IntoIterator<Item = PinnedObjectId>,
+        modules: impl IntoIterator<Item = (crate::plan::ModuleId, PinnedObjectId)>,
     ) {
-        self.prearm.record_initial_modules(objects);
+        self.prearm.record_initial_modules(modules);
     }
 
     /// The objects the first scan itself found mapped.

@@ -313,7 +313,7 @@ fn assembly_emits_pre_attach_window_for_attached_module() {
     plan.modules = vec![module(3, 7)];
     let mut state = PrearmState::empty();
     state.set_scope_start_ns(Some(50));
-    state.record_initial_modules([PinnedObjectId(7)]);
+    state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
     let mut records = vec![record(3, vec!["scan"])];
     state.assemble(
         &mut records,
@@ -323,6 +323,37 @@ fn assembly_emits_pre_attach_window_for_attached_module() {
         &BTreeMap::new(),
     );
     assert_eq!(records[0].attached_at_ns, Some(Some(900)));
+    assert_eq!(
+        records[0].unobserved_windows,
+        Some(vec![UnobservedWindow {
+            start_ns: 50,
+            end_ns: 900,
+            reason: UnobservedReason::PreAttach,
+        }]),
+    );
+}
+
+/// The program of a `--pid` capture ends before the report is made and its
+/// module leaves the plan: the file was still there when the capture began, so
+/// its calls before the hooks are a note, not a library that came late.
+#[test]
+fn a_module_that_left_the_plan_keeps_what_the_first_scan_saw() {
+    let mut plan = crate::plan::AttachPlan::from_slots(vec![slot(0, 7, 0x1000, 3)]);
+    let mut state = PrearmState::empty();
+    state.set_scope_start_ns(Some(50));
+    state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
+    state.record_mapped_at_start([PinnedObjectId(7)]);
+    plan.modules.clear();
+    let mut records = vec![record(3, vec!["scan"])];
+    let stamps = BTreeMap::from([(0, 900)]);
+    state.assemble(
+        &mut records,
+        &plan,
+        &stamps,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    );
+    assert!(records[0].mapped_at_start);
     assert_eq!(
         records[0].unobserved_windows,
         Some(vec![UnobservedWindow {
@@ -370,7 +401,7 @@ fn assembly_reads_a_declared_key_deactivated_by_an_ended_pid_retirement() {
         plan.deactivate(1);
         let mut state = PrearmState::empty();
         state.set_scope_start_ns(Some(50));
-        state.record_initial_modules([PinnedObjectId(7)]);
+        state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
         state.install_watch_for_test(
             PinnedObjectId(7),
             watched(BTreeSet::from([key(7, 0x1000), key(7, 0x2000)])),
@@ -487,7 +518,7 @@ fn assembly_matching_proof_empties_windows() {
     plan.modules = vec![module(3, 7)];
     let mut state = PrearmState::empty();
     state.set_scope_start_ns(Some(50));
-    state.record_initial_modules([PinnedObjectId(7)]);
+    state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
     let proofs = BTreeMap::from([(
         PinnedObjectId(7),
         ExactnessProof {
@@ -514,7 +545,7 @@ fn assembly_mismatched_proof_fails_closed_to_window() {
     plan.modules = vec![module(3, 7)];
     let mut state = PrearmState::empty();
     state.set_scope_start_ns(Some(50));
-    state.record_initial_modules([PinnedObjectId(7)]);
+    state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
     // The proof names a different interval than the would-be window.
     let proofs = BTreeMap::from([(
         PinnedObjectId(7),
@@ -545,7 +576,7 @@ fn assembly_watched_module_reports_declared_and_undeclared() {
     plan.modules = vec![module(3, 7)];
     let mut state = PrearmState::empty();
     state.set_scope_start_ns(Some(50));
-    state.record_initial_modules([PinnedObjectId(7)]);
+    state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
     state
         .watches
         .insert(PinnedObjectId(7), watched(BTreeSet::from([declared])));
@@ -641,7 +672,7 @@ fn assembly_requires_every_declared_stamp_for_attached_at() {
         plan.modules = vec![module(3, 7)];
         let mut state = PrearmState::empty();
         state.set_scope_start_ns(Some(50));
-        state.record_initial_modules([PinnedObjectId(7)]);
+        state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
         state
             .watches
             .insert(PinnedObjectId(7), watched(BTreeSet::from([a, b])));
@@ -665,7 +696,7 @@ fn assembly_never_mapped_watch_skips_base_window() {
     plan.modules = vec![module(3, 7)];
     let mut state = PrearmState::empty();
     state.set_scope_start_ns(Some(50));
-    state.record_initial_modules([PinnedObjectId(7)]);
+    state.record_initial_modules([(ModuleId(3), PinnedObjectId(7))]);
     state
         .watches
         .insert(PinnedObjectId(7), watched(BTreeSet::from([declared])));

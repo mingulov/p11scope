@@ -586,7 +586,7 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         .create_watches(&plan.modules, &declared, &pinned);
     discovered
         .prearm_watch
-        .record_initial_modules(plan.modules.iter().map(|module| module.object));
+        .record_initial_modules(plan.modules.iter().map(|module| (module.id, module.object)));
     discovered.prearm_watch.record_mapped_at_start(
         modules
             .iter()

@@ -411,6 +411,10 @@ pub(crate) struct PrearmState {
     watches: BTreeMap<PinnedObjectId, PrearmWatch>,
     scope_start_ns: Option<u64>,
     initial_module_objects: BTreeSet<PinnedObjectId>,
+    /// The file of each module of the initial build. A module whose program
+    /// ended leaves the plan before the report is made, and what the first
+    /// scan saw of its file stays true.
+    initial_modules: BTreeMap<crate::plan::ModuleId, PinnedObjectId>,
     /// The objects the first scan itself found mapped. A file that an option
     /// names is in the plan whether or not a program maps it.
     mapped_at_start: BTreeSet<PinnedObjectId>,
@@ -508,6 +512,7 @@ impl PrearmState {
     pub(crate) fn restart(&mut self) {
         self.watches.clear();
         self.initial_module_objects.clear();
+        self.initial_modules.clear();
         self.mapped_at_start.clear();
     }
 
@@ -523,9 +528,12 @@ impl PrearmState {
     /// assembly was discovered late.
     pub(crate) fn record_initial_modules(
         &mut self,
-        objects: impl IntoIterator<Item = PinnedObjectId>,
+        modules: impl IntoIterator<Item = (crate::plan::ModuleId, PinnedObjectId)>,
     ) {
-        self.initial_module_objects.extend(objects);
+        for (id, object) in modules {
+            self.initial_module_objects.insert(object);
+            self.initial_modules.insert(id, object);
+        }
     }
 
     /// Creates watches for every pre-armed plan module, freezing each
@@ -644,7 +652,10 @@ impl PrearmState {
             .map(|module| (module.id, module.object))
             .collect();
         for record in records {
-            let object = objects.get(&record.id).copied();
+            let object = objects
+                .get(&record.id)
+                .or_else(|| self.initial_modules.get(&record.id))
+                .copied();
             // One that declares nothing, such as that of a file which a scan had
             // hooked before it was learned, says nothing about the hooks.
             let watch = object

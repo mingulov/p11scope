@@ -14,9 +14,14 @@
 # build-time CARGO_BIN_EXE_p11scope sibling. OUTDIR receives
 # results.jsonl, summary.txt and one <test>.log per cell.
 #
+# The privileged_every_call_* cells ask one thing of each library and way of
+# naming it: are all its calls counted. The red ones are KI-68 rows in
+# tests/known-failing.json.
+#
 # Apt prerequisites on ubuntu-26.04: gcc (the cells compile their runtime
-# SoftHSM workload) and softhsm2 (provider plus token tooling), beyond
-# the base image (bash, coreutils, python3).
+# workloads), softhsm2 (provider plus token tooling), libnss3, opensc and
+# p11-kit-modules (the other real libraries), beyond the base image (bash,
+# coreutils, python3).
 set -u
 umask 022
 
@@ -33,6 +38,39 @@ privileged_profile_pid_module_only_target_exit_ends_capture
 privileged_profile_system_module_only_exact_counts
 privileged_profile_system_module_only_unlisted_zero_records
 privileged_run_module_only_exact_counts
+privileged_every_call_only_getfunctionlist_module_only
+privileged_every_call_only_getfunctionlist_module
+privileged_every_call_only_getfunctionlist_module_prearm
+privileged_every_call_only_getinterface_module_only
+privileged_every_call_only_getinterface_module
+privileged_every_call_only_getinterface_module_prearm
+privileged_every_call_only_getinterfacelist_module_only
+privileged_every_call_only_getinterfacelist_module
+privileged_every_call_only_getinterfacelist_module_prearm
+privileged_every_call_only_nss_names_module_only
+privileged_every_call_only_nss_names_module
+privileged_every_call_only_nss_names_module_prearm
+privileged_every_call_exports_all_module_only
+privileged_every_call_exports_all_module
+privileged_every_call_exports_all_module_prearm
+privileged_every_call_heap_table_module_only
+privileged_every_call_heap_table_module
+privileged_every_call_heap_table_module_prearm
+privileged_every_call_table_into_unlisted_module_only
+privileged_every_call_table_into_unlisted_module
+privileged_every_call_table_into_unlisted_module_prearm
+privileged_every_call_softhsm_module_only
+privileged_every_call_softhsm_module
+privileged_every_call_softhsm_module_prearm
+privileged_every_call_nss_softokn_module_only
+privileged_every_call_nss_softokn_module
+privileged_every_call_nss_softokn_module_prearm
+privileged_every_call_opensc_module_only
+privileged_every_call_opensc_module
+privileged_every_call_opensc_module_prearm
+privileged_every_call_p11_kit_proxy_module_only
+privileged_every_call_p11_kit_proxy_module
+privileged_every_call_p11_kit_proxy_module_prearm
 )
 
 # shellcheck source=scripts/ci/cli-cells.sh

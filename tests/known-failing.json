@@ -358,6 +358,519 @@
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getfunctionlist_module_only",
+      "cell": "privileged_every_call_only_getfunctionlist_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getfunctionlist_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getfunctionlist_module",
+      "cell": "privileged_every_call_only_getfunctionlist_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getfunctionlist_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getfunctionlist_module_prearm",
+      "cell": "privileged_every_call_only_getfunctionlist_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getfunctionlist_module_prearm",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getinterface_module_only",
+      "cell": "privileged_every_call_only_getinterface_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getinterface_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getinterface_module",
+      "cell": "privileged_every_call_only_getinterface_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getinterface_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getinterface_module_prearm",
+      "cell": "privileged_every_call_only_getinterface_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getinterface_module_prearm",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getinterfacelist_module_only",
+      "cell": "privileged_every_call_only_getinterfacelist_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getinterfacelist_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getinterfacelist_module",
+      "cell": "privileged_every_call_only_getinterfacelist_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getinterfacelist_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_getinterfacelist_module_prearm",
+      "cell": "privileged_every_call_only_getinterfacelist_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_getinterfacelist_module_prearm",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_nss_names_module_only",
+      "cell": "privileged_every_call_only_nss_names_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_nss_names_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_nss_names_module",
+      "cell": "privileged_every_call_only_nss_names_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_nss_names_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_only_nss_names_module_prearm",
+      "cell": "privileged_every_call_only_nss_names_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_only_nss_names_module_prearm",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_exports_all_module",
+      "cell": "privileged_every_call_exports_all_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_exports_all_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_heap_table_module_only",
+      "cell": "privileged_every_call_heap_table_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_heap_table_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_heap_table_module",
+      "cell": "privileged_every_call_heap_table_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_heap_table_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_heap_table_module_prearm",
+      "cell": "privileged_every_call_heap_table_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_heap_table_module_prearm",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_table_into_unlisted_module_only",
+      "cell": "privileged_every_call_table_into_unlisted_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_table_into_unlisted_module_only",
+        "branch": "second_library_unnamed"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "the report does not name the second library that the table of the listed file leads into",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_table_into_unlisted_module",
+      "cell": "privileged_every_call_table_into_unlisted_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_table_into_unlisted_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_table_into_unlisted_module_prearm",
+      "cell": "privileged_every_call_table_into_unlisted_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_table_into_unlisted_module_prearm",
+        "branch": "second_library_unnamed"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "the report does not name the second library that the table of the listed file leads into",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_softhsm_module",
+      "cell": "privileged_every_call_softhsm_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_softhsm_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_nss_softokn_module_only",
+      "cell": "privileged_every_call_nss_softokn_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_nss_softokn_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_nss_softokn_module",
+      "cell": "privileged_every_call_nss_softokn_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_nss_softokn_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_opensc_module_only",
+      "cell": "privileged_every_call_opensc_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_opensc_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_opensc_module",
+      "cell": "privileged_every_call_opensc_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_opensc_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_p11_kit_proxy_module_only",
+      "cell": "privileged_every_call_p11_kit_proxy_module_only",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_p11_kit_proxy_module_only",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_p11_kit_proxy_module",
+      "cell": "privileged_every_call_p11_kit_proxy_module",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_p11_kit_proxy_module",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
+    },
+    {
+      "path": "tests/module_only_cli.rs",
+      "test": "privileged_every_call_p11_kit_proxy_module_prearm",
+      "cell": "privileged_every_call_p11_kit_proxy_module_prearm",
+      "issues": [
+        "KI-68"
+      ],
+      "target": "0.8.4",
+      "runner": "cell:scripts/ci/run-module-only-cli.sh",
+      "signature": {
+        "cell": "privileged_every_call_p11_kit_proxy_module_prearm",
+        "branch": "calls_missing"
+      },
+      "lane": "task/module-only-tests",
+      "mode": "always",
+      "reason": "not every call of the named library is counted; the report says partial",
+      "last_green_sha": "unknown",
+      "since": "v0.8.2"
     }
   ]
 }

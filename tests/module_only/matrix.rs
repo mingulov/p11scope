@@ -426,9 +426,16 @@ pub fn cell(name: &str, kind: Library, naming: Naming) {
             let seen = capture(&setup, naming, how, *program, seq);
             // Only the functions that stay in the listed file are its calls.
             let mut expected = seen.made.clone();
-            if kind == Library::TableIntoUnlisted {
+            // With `--module-only` nothing but the listed file is hooked. With
+            // `--module` the calls through its table may be counted as its own;
+            // else they are left out and the other library is named.
+            let left_out = kind == Library::TableIntoUnlisted
+                && (matches!(naming, Naming::ModuleOnly) || seen.counted != seen.made);
+            if left_out {
                 expected.retain(|function, _| function == "C_GetFunctionList");
             }
+            // Calls into the other library are never silently lost either.
+            let silent = seen.counted != seen.made && !seen.partial;
             let total = |map: &BTreeMap<String, u64>| map.values().sum::<u64>();
             let case = format!(
                 "{name} {command} {}: counted {} of {}",
@@ -463,11 +470,11 @@ pub fn cell(name: &str, kind: Library, naming: Naming) {
                 .counted
                 .iter()
                 .any(|(function, count)| expected.get(function).is_none_or(|made| count > made));
-            if too_much || (seen.counted != expected && !seen.partial) {
+            if too_much || silent {
                 wrong.push(format!("{case}: {:?} for {expected:?}", seen.counted));
             } else if seen.counted != expected {
                 missed.push(case);
-            } else if kind == Library::TableIntoUnlisted && !seen.names_unlisted {
+            } else if left_out && !seen.names_unlisted {
                 unnamed.push(case);
             }
         }

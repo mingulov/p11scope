@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin libsofthsm2 opensc procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin libnss3 libsofthsm2 opensc p11-kit-modules procps python3 softhsm2 util-linux
       - name: Enable KVM and install pinned virtme-ng
         if: matrix.kernel != 'host'
         shell: bash
@@ -610,14 +610,74 @@ jobs:
           else
             scripts/ci/module-only-cli-vng.sh "$MODULE_ONLY_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
-          # The shared closed-set gate: the same 5 cells on every leg,
-          # all exact-positive.
+          # The shared closed-set gate: the same cells on every leg. The
+          # expected failures are the KI-68 rows of tests/known-failing.json.
           python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
             --require privileged_profile_pid_module_only_exact_counts \
             --require privileged_profile_pid_module_only_target_exit_ends_capture \
             --require privileged_profile_system_module_only_exact_counts \
             --require privileged_profile_system_module_only_unlisted_zero_records \
             --require privileged_run_module_only_exact_counts \
+            --require privileged_every_call_only_getfunctionlist_module_only \
+            --require privileged_every_call_only_getfunctionlist_module \
+            --require privileged_every_call_only_getfunctionlist_module_prearm \
+            --require privileged_every_call_only_getinterface_module_only \
+            --require privileged_every_call_only_getinterface_module \
+            --require privileged_every_call_only_getinterface_module_prearm \
+            --require privileged_every_call_only_getinterfacelist_module_only \
+            --require privileged_every_call_only_getinterfacelist_module \
+            --require privileged_every_call_only_getinterfacelist_module_prearm \
+            --require privileged_every_call_only_nss_names_module_only \
+            --require privileged_every_call_only_nss_names_module \
+            --require privileged_every_call_only_nss_names_module_prearm \
+            --require privileged_every_call_exports_all_module_only \
+            --require privileged_every_call_exports_all_module \
+            --require privileged_every_call_exports_all_module_prearm \
+            --require privileged_every_call_heap_table_module_only \
+            --require privileged_every_call_heap_table_module \
+            --require privileged_every_call_heap_table_module_prearm \
+            --require privileged_every_call_table_into_unlisted_module_only \
+            --require privileged_every_call_table_into_unlisted_module \
+            --require privileged_every_call_table_into_unlisted_module_prearm \
+            --require privileged_every_call_softhsm_module_only \
+            --require privileged_every_call_softhsm_module \
+            --require privileged_every_call_softhsm_module_prearm \
+            --require privileged_every_call_nss_softokn_module_only \
+            --require privileged_every_call_nss_softokn_module \
+            --require privileged_every_call_nss_softokn_module_prearm \
+            --require privileged_every_call_opensc_module_only \
+            --require privileged_every_call_opensc_module \
+            --require privileged_every_call_opensc_module_prearm \
+            --require privileged_every_call_p11_kit_proxy_module_only \
+            --require privileged_every_call_p11_kit_proxy_module \
+            --require privileged_every_call_p11_kit_proxy_module_prearm \
+            --expected-failure privileged_every_call_only_getfunctionlist_module_only \
+            --expected-failure privileged_every_call_only_getfunctionlist_module \
+            --expected-failure privileged_every_call_only_getfunctionlist_module_prearm \
+            --expected-failure privileged_every_call_only_getinterface_module_only \
+            --expected-failure privileged_every_call_only_getinterface_module \
+            --expected-failure privileged_every_call_only_getinterface_module_prearm \
+            --expected-failure privileged_every_call_only_getinterfacelist_module_only \
+            --expected-failure privileged_every_call_only_getinterfacelist_module \
+            --expected-failure privileged_every_call_only_getinterfacelist_module_prearm \
+            --expected-failure privileged_every_call_only_nss_names_module_only \
+            --expected-failure privileged_every_call_only_nss_names_module \
+            --expected-failure privileged_every_call_only_nss_names_module_prearm \
+            --expected-failure privileged_every_call_exports_all_module \
+            --expected-failure privileged_every_call_heap_table_module_only \
+            --expected-failure privileged_every_call_heap_table_module \
+            --expected-failure privileged_every_call_heap_table_module_prearm \
+            --expected-failure privileged_every_call_table_into_unlisted_module_only \
+            --expected-failure privileged_every_call_table_into_unlisted_module \
+            --expected-failure privileged_every_call_table_into_unlisted_module_prearm \
+            --expected-failure privileged_every_call_softhsm_module \
+            --expected-failure privileged_every_call_nss_softokn_module_only \
+            --expected-failure privileged_every_call_nss_softokn_module \
+            --expected-failure privileged_every_call_opensc_module_only \
+            --expected-failure privileged_every_call_opensc_module \
+            --expected-failure privileged_every_call_p11_kit_proxy_module_only \
+            --expected-failure privileged_every_call_p11_kit_proxy_module \
+            --expected-failure privileged_every_call_p11_kit_proxy_module_prearm \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/run-module-only-cli.sh \
             --known-failing-host "$kf_host"

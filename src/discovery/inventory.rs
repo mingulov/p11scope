@@ -306,6 +306,7 @@ impl Engine {
         engine.budget = CaptureWorkBudget::for_inventory(config.work);
         engine.budget.set_excludes(excludes);
         engine.inventory = Some(InventoryState::new(config));
+        engine.watch_child_programs(&scope);
         engine
             .inputs
             .set_inventory_selection(scope, hooks, module_hints);

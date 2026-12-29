@@ -92,6 +92,9 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     } else {
         let _ = writeln!(out, "coverage: complete{counted}");
     }
+    if let Some(seen) = presentation.child_programs_not_included {
+        let _ = writeln!(out, "{}", crate::child_programs::note(seen));
+    }
     // The edge list below never carries module-level use no caller could
     // claim: short-lived callers exit before their witness rows bind, so
     // their folded entries would hide behind an innocent edge count. The

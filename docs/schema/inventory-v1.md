@@ -1997,3 +1997,10 @@ A stale row keeps its sampled components and times, while a failed refresh
 clears current claims. Retired rows freeze historical evidence. Samples target
 1s refresh within the finite scheduling budget;4096 callers are not promised
 one refresh each second. A sample older than10s is stale at frame time.
+
+## Child programs of `--pid`
+
+`child_programs_not_included` is present only when the process of `--pid` had
+child programs. Their calls are not in the document, by the choice of the
+scope: the value is their number, or `null` when they ended too fast to be
+counted.

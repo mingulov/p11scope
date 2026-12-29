@@ -238,6 +238,7 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         unmatched_excludes: Vec::new(),
         unmatched_modules: Vec::new(),
         unused_module_notes: Vec::new(),
+        child_programs_not_included: None,
         object_observations: crate::key_operation_projection::ObjectObservations::unavailable(
             1,
             "bootstrap_unavailable",

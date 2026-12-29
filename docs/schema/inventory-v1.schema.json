@@ -4360,6 +4360,11 @@
         "type": "string"
       }
     },
+    "child_programs_not_included": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "Present only when the process of --pid had child programs, which this scope leaves out: how many, or null when the number is not known."
+    },
     "unmatched_modules": {
       "type": "array",
       "items": {

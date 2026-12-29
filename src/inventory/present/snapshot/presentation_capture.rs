@@ -411,6 +411,7 @@ impl Presentation {
             unmatched_excludes,
             unmatched_modules,
             unused_module_notes,
+            child_programs_not_included: coordinator.child_programs_not_included(),
             semantic_capture: crate::inventory_semantics::SemanticCaptureSummary::default(),
             // No Joint evidence reaches the live registry today
             // (live-loop carry): the projection is honestly

@@ -316,10 +316,15 @@ impl Engine {
 
     /// `--pid` leaves the children of its process out; a started command's
     /// scope has them, and so have the others.
-    pub(in crate::discovery::engine) fn watch_child_programs(&mut self, scope: &Scope) {
+    pub(in crate::discovery) fn watch_child_programs(&mut self, scope: &Scope) {
         if let Scope::Pid(pid) = scope {
             self.children = ChildPrograms::of_process(*pid);
         }
+    }
+
+    /// One look for children; rate-limited inside.
+    pub(crate) fn look_for_child_programs(&self) {
+        self.children.look();
     }
 
     /// See [`ChildPrograms::not_included`].

@@ -247,6 +247,8 @@ pub(crate) struct Presentation {
     /// that matched nothing
     /// must never print as a silent empty capture.
     pub unmatched_modules: Vec<String>,
+    /// Children of the `--pid` process, which the scope leaves out.
+    pub child_programs_not_included: Option<Option<u64>>,
     /// `(input, line)` for the inputs no process was seen to use: the text
     /// summary begins with the lines.
     pub unused_module_notes: Vec<(String, String)>,

@@ -903,6 +903,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .tiers_for_selection(|pid| crate::process::process_start_time(pid).ok())
     }
 
+    /// See [`crate::child_programs::ChildPrograms::not_included`].
+    pub(crate) fn child_programs_not_included(&self) -> Option<Option<u64>> {
+        self.engine.child_programs_not_included()
+    }
+
     /// The deep-scan skip priors for the next collection: the last
     /// applied pass's per-pid digests of the processes owed nothing,
     /// minus the rolling-backstop cohort (`pid % N == passes % N`, re-proved this pass), plus
@@ -910,6 +915,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// pass, so peers always confirm). Before the first pass both
     /// maps are empty and everything scans.
     pub(crate) fn priors_for_collection(&self) -> crate::inspect_system::ScanPriors {
+        self.engine.look_for_child_programs();
         let cohort = self.scan_pass.passes % SKIP_BACKSTOP_EVERY;
         let digests: BTreeMap<u32, (Option<u64>, u64)> = self
             .scan_pass

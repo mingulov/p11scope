@@ -3391,7 +3391,10 @@ and the report stays `COMPLETE`:
   child was seen, and gives no number when the children ended too fast to be
   counted.
 
-`inventory` says `coverage: complete` or `coverage: partial` by the same rule.
+`inventory` says `coverage: complete` or `coverage: partial` by the same rule,
+and gives the same note for `--pid`. It can say `partial` for a program that
+ended during the capture, where `profile` says `complete`: its gap rows are
+listed in the report.
 
 Discovery normally scans the target's mapped memory. An optional `--manifest`
 is explicit operator attestation of exact accepted function-name/offset claims,

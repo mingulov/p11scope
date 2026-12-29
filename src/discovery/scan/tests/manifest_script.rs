@@ -139,16 +139,13 @@ fn the_script_reads_nss_softokn() {
     let view = ProcessViewId::for_test(7);
     let search =
         FileTableSearch::start(&file, key, provider.to_str().unwrap(), &hooks, view).unwrap();
-    for getter in &manifest.getters {
-        let exported = search
-            .facts
-            .definition_exports
-            .iter()
-            .find(|(name, _)| *name == getter.name)
-            .map(|(_, offset)| *offset);
-        assert_eq!(
-            places(&manifest)[getter.name.as_str()].first(),
-            exported.as_ref()
+    // Every exported getter is a place of its standard name: NSS_GetX of C_GetX.
+    let places = places(&manifest);
+    for (name, offset) in &search.facts.definition_exports {
+        let standard = format!("C_{}", name.split_once('_').unwrap().1);
+        assert!(
+            places[standard.as_str()].contains(offset),
+            "{name}: {places:?}"
         );
     }
 }
@@ -262,8 +259,16 @@ fn every_place_of_a_name_is_hooked() {
     assert!(crate::manifest_input::claims_no_table(&manifest));
 
     let pinned = pin_manifest_objects(&manifest).unwrap();
+    // As every command does before it plans: the file as this capture sees it.
+    let mut planned = manifest.clone();
+    crate::discovery::engine::retarget_to_pins(
+        &mut planned,
+        &[],
+        &crate::discovery::identity::PinnedObjects::empty(),
+        &pinned,
+    );
     let hooked: BTreeSet<u64> =
-        crate::plan::operator_target_keys(std::slice::from_ref(&manifest), &[], &pinned)
+        crate::plan::operator_target_keys(std::slice::from_ref(&planned), &[], &pinned)
             .into_values()
             .flatten()
             .map(|key| key.file_offset)

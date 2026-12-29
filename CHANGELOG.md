@@ -15,7 +15,9 @@ versioned separately and are opaque, exact dispatch keys.
   `C_*`, `NSC_*` and `FC_*` functions, or the getters when nothing else
   has a symbol. A function can stand at several places (the exported one and
   another one in the library's table); every place is written and hooked. It
-  replaces `scripts/getter-manifest.py`.
+  replaces `scripts/getter-manifest.py`. When none of the written places is in
+  the table that p11scope reads itself, the report says that the manifest and
+  the scan disagree.
 
 ### Fixed
 
@@ -69,6 +71,9 @@ versioned separately and are opaque, exact dispatch keys.
 - A table of a manifest whose functions are all there is no longer reported as
   "incompletely read", with "calls may be missing", because its version is not
   known.
+- With a manifest, a function that the scan itself found is no longer reported
+  as skipped because the manifest did not name it, so it no longer makes "calls
+  may be missing".
 - A library whose only functions to get a table are those of NSS
   (`NSC_GetFunctionList`, `FC_GetInterface`, ...) is now recognised as a
   provider when a program opens it during a capture.

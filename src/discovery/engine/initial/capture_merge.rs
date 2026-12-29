@@ -686,9 +686,25 @@ impl CaptureFacts {
         let history = self.visible_history();
         plan.entries_seen = history.decoded.len();
         plan.surfaces = history.surfaces.values().cloned().collect();
+        // A manifest without the place of a function says it is missing, unless
+        // something else of the same library gave it a probe: the table that the
+        // scan read, or another manifest.
+        let found: BTreeSet<(plan::ModuleId, &str)> = history
+            .decoded
+            .iter()
+            .filter_map(|occurrence| match occurrence {
+                DecodedOccurrence::Target { module, name, .. } => Some((*module, name.as_ref())),
+                _ => None,
+            })
+            .collect();
         let skipped: Vec<Skipped> = history
             .skips
-            .values()
+            .iter()
+            .filter(|(occurrence, skip)| {
+                !matches!(occurrence, DecodedOccurrence::ManifestFunction { module, .. }
+                    if found.contains(&(*module, skip.subject.as_str())))
+            })
+            .map(|(_, skip)| skip)
             .chain(history.losses.values())
             .cloned()
             .collect();

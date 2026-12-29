@@ -224,6 +224,65 @@ fn merge_preflight_success_implies_identical_merge_results() {
     );
 }
 
+/// A function that a manifest could not place is not reported as skipped when
+/// the same library has a probe for it from elsewhere, as from a table that the
+/// scan read. One that nothing found stays, also when another library has it.
+#[test]
+fn a_function_found_elsewhere_is_not_skipped() {
+    const TEST: &str = "discovery::engine::tests::a_function_found_elsewhere_is_not_skipped";
+    if !crate::test_support::isolation::enter(TEST, "e07-found-elsewhere") {
+        return;
+    }
+    let (_provider, mut engine, _, mut loader) = e07_planted();
+    loader.rescan(&mut engine);
+    let pins = engine.publish.pinned.clone();
+    let key = pins
+        .pinned()
+        .find_map(|pin| pins.owned_timing_key(pin.id))
+        .expect("a pinned file with a digest");
+    let (library, other) = (plan::ModuleId(900), plan::ModuleId(901));
+    let mut facts = CaptureFacts::default();
+    facts.history.decoded.insert(DecodedOccurrence::Target {
+        module: library,
+        name: "C_Sign".into(),
+        object: Arc::new(key),
+        file_offset: 0x10,
+        occurrence: 0,
+    });
+    for (function, (module, name)) in
+        [(library, "C_Sign"), (library, "C_Verify"), (other, "C_Sign")]
+            .into_iter()
+            .enumerate()
+    {
+        facts.history.skips.insert(
+            DecodedOccurrence::ManifestFunction {
+                module,
+                manifest: 0,
+                surface: 0,
+                function,
+            },
+            Skipped {
+                subject: name.into(),
+                reason: format!("no symbol of this name ({function})"),
+            },
+        );
+    }
+    let mut plan = engine.publish.plan.clone();
+    facts.apply_to_plan(&mut plan);
+    let left: Vec<_> = plan
+        .skipped
+        .iter()
+        .map(|skip| (skip.subject.as_str(), skip.reason.as_str()))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            ("C_Verify", "no symbol of this name (1)"),
+            ("C_Sign", "no symbol of this name (2)")
+        ]
+    );
+}
+
 /// Success-side equivalence for a missing fallback replacement: the
 /// preflight passes, both merges succeed with byte-identical
 /// histories carrying the named gap, and both publish identical

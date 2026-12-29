@@ -1548,6 +1548,23 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("p11_anchor_vma", result.stdout)
         self.assertNotIn("p11_identity_vma", result.stdout)
 
+    def test_member_stop_group_is_known_and_left_out_of_other_objects(self):
+        # `run` loads the member-stop hook beside the Detailed object.
+        loads = [load_row("p11_entry", processed=100, btf_id=49),
+                 load_row("p11_image_query", processed=100, btf_id=49),
+                 load_row("p11_member_map_stop", processed=900, btf_id=50)]
+        result = self.run_report(self.write_loads("run.jsonl", loads),
+                                 budgets=self.write_budgets({
+                                     "detailed/p11_entry": {KERNEL: 200},
+                                     "detailed/p11_image_query": {KERNEL: 200}}),
+                                 object_name="detailed")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("p11_member_map_stop", result.stdout)
+        result = self.run_report(self.write_loads("stop.jsonl", loads),
+                                 object_name="member-stop")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("member-stop/p11_member_map_stop", result.stdout)
+
     def test_identity_object_scores_identity_only(self):
         loads = self.mixed_identity_journal_loads()
         budgets = self.write_budgets({

@@ -124,6 +124,9 @@ WITNESS_UNIQUE_ROOTS = frozenset({
 IDENTITY_UNIQUE_ROOTS = frozenset({
     "p11_anchor_vma", "p11_identity_vma",
 })
+# The member-stop hook (crates/ebpf/native/member_stop.c, src/attach/
+# member_stop.rs MEMBER_STOP_PROGRAM): `run` loads it, standalone.
+MEMBER_STOP_UNIQUE_ROOTS = frozenset({"p11_member_map_stop"})
 # Every root any shipped object loads (for foreign-group detection).
 # The 13 defaults are shared by Detailed and counter; 10 of them are
 # also shared by Inventory (which lacks p11_entry/p11_return/task_newtask).
@@ -137,7 +140,7 @@ KNOWN_SHARED_ROOTS = frozenset({
 KNOWN_ROOTS = (KNOWN_SHARED_ROOTS | INVENTORY_UNIQUE_ROOTS
                | COUNTER_UNIQUE_ROOTS | DETAILED_UNIQUE_ROOTS
                | JOURNAL_UNIQUE_ROOTS | WITNESS_UNIQUE_ROOTS
-               | IDENTITY_UNIQUE_ROOTS)
+               | IDENTITY_UNIQUE_ROOTS | MEMBER_STOP_UNIQUE_ROOTS)
 # Inventory's 12 loaded programs (for partial-group compatibility: a
 # shared-only group whose roots all sit in this set is an Inventory
 # partial that failed before its usage roots loaded).
@@ -301,6 +304,8 @@ def checked_load(row):
 def assign_btf_group(entries):
     """One object's name for a BTF group, or None when shared-only.
 
+    "member-stop" is a group of the member-stop root alone.
+
     Returns (object, error) where object is "inventory", "counter",
     "detailed", "journal", "witness", "identity", or None, and error
     names an ambiguous (two objects) or foreign (no known root) group.
@@ -314,6 +319,10 @@ def assign_btf_group(entries):
     them is ambiguous.
     """
     roots = {entry["root"] for entry in entries}
+    if roots & MEMBER_STOP_UNIQUE_ROOTS:
+        if roots <= MEMBER_STOP_UNIQUE_ROOTS:
+            return "member-stop", None
+        return None, f"matches two objects (member-stop with {','.join(sorted(roots - MEMBER_STOP_UNIQUE_ROOTS))})"
     has_inventory = bool(roots & INVENTORY_UNIQUE_ROOTS)
     has_counter = bool(roots & COUNTER_UNIQUE_ROOTS)
     has_detailed = bool(roots & DETAILED_UNIQUE_ROOTS)
@@ -481,6 +490,9 @@ def select_object_loads(parsed_loads, object_name, group_errors):
                 selected.extend(entries)
         elif assigned == "identity":
             if want_identity:
+                selected.extend(entries)
+        elif assigned == "member-stop":
+            if object_name == "member-stop":
                 selected.extend(entries)
         elif assigned == "detailed":
             if want_detailed:

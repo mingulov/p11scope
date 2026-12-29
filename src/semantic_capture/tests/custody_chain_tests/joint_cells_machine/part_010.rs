@@ -246,8 +246,13 @@ fn a_call_in_flight_at_the_start_hides_only_what_it_makes() {
             &["C_FindObjects"],
             &["C_SignInit"],
             &["C_OpenSession", "C_CreateObject", "C_SignInit"],
+            &["C_Initialize"],
         ] {
             for read in [EndRead::First, EndRead::Behind, EndRead::Later, EndRead::Never] {
+                // Nothing else succeeds before the library has started.
+                if in_flight == ["C_Initialize"] && read != EndRead::First {
+                    continue;
+                }
                 let course = || EarlyCallScene::course(scope.clone(), in_flight, read);
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(course));
                 let Ok(scene) = ran else {

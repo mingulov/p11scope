@@ -200,6 +200,7 @@ impl JointStaging {
             self.pre_attach_direct = self.pre_attach_direct.saturating_add(1);
             return false;
         }
+        self.staged.note_passed(function);
         match self.degraded_window {
             Some(DegradedWindow::Fallback) => {
                 self.degraded_fallback_direct = self.degraded_fallback_direct.saturating_add(1);

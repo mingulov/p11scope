@@ -8,6 +8,8 @@ use crate::semantics_edge::SemanticCall;
 use crate::semantics_objects::journal::call_may_free_a_handle;
 use std::collections::VecDeque;
 
+const LIBRARY_START: &str = "C_Initialize";
+
 /// The queue of one feed. A call leaves it with its proof or without one, and
 /// a call without its beginning may have given a handle to another key. From
 /// then on no handle of this history names a key: a wrong key is worse than an
@@ -16,6 +18,8 @@ use std::collections::VecDeque;
 pub(super) struct WaitingCalls {
     calls: VecDeque<StagedCall>,
     doubt: Option<Doubt>,
+    /// This history has taken a call, so it may know a handle.
+    used: bool,
 }
 
 /// A history that ended for good and has no fence yet.
@@ -70,6 +74,7 @@ impl WaitingCalls {
 
     /// A seal has this call: what it did to the handles is known.
     pub(super) fn take_proved(&mut self) -> Option<StagedCall> {
+        self.used = true;
         self.calls.pop_front()
     }
 
@@ -90,17 +95,33 @@ impl WaitingCalls {
 
     fn left(&mut self, call: &StagedCall, has_beginning: bool) {
         if !has_beginning {
-            self.note_lost_beginning(&call.facts);
+            self.judge_lost_beginning(&call.facts, !self.used);
         }
+        self.used = true;
         if let Some(doubt) = &mut self.doubt {
             doubt.calls += 1;
         }
     }
 
-    /// A call without its beginning, whether it waited or not.
+    /// A call without its beginning that did not wait. The waiting ones came
+    /// before it.
     pub(super) fn note_lost_beginning(&mut self, call: &SemanticCall) {
-        let harmless = crate::kinds::function_id(&call.function)
-            .is_some_and(|function| !call_may_free_a_handle(function, call.rv));
+        let first = !self.used && self.calls.is_empty();
+        self.judge_lost_beginning(call, first);
+        self.used = true;
+    }
+
+    /// A call of this history was read that does not wait here.
+    pub(super) fn note_passed(&mut self, function: &str) {
+        self.used |= function != LIBRARY_START;
+    }
+
+    /// The start of the library ends every handle from before it. That is no
+    /// doubt when it is the first call of the history: it knows no handle yet.
+    fn judge_lost_beginning(&mut self, call: &SemanticCall, first: bool) {
+        let harmless = first && call.function == LIBRARY_START
+            || crate::kinds::function_id(&call.function)
+                .is_some_and(|function| !call_may_free_a_handle(function, call.rv));
         if !harmless {
             self.doubt.get_or_insert_with(|| Doubt {
                 function: call.function.clone(),
@@ -118,5 +139,6 @@ impl WaitingCalls {
     /// Another history begins: none of its handles is an old one.
     pub(super) fn begin_history(&mut self) {
         self.doubt = None;
+        self.used = false;
     }
 }

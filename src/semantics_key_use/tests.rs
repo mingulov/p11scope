@@ -364,8 +364,11 @@ fn only_a_call_that_may_free_a_handle_is_a_doubt() {
     const KEY_HANDLE_INVALID: u64 = 0x60;
     const OBJECT_HANDLE_INVALID: u64 = 0x82;
     const SESSION_HANDLE_INVALID: u64 = 0xb3;
-    let in_doubt = |function: &str, rv: u64| {
+    let doubt_after = |before: Option<&str>, function: &str, rv: u64| {
         let mut feed = JointStaging::select_joint(Some(&receipt(proof(1, 1, 1))));
+        if let Some(before) = before {
+            feed.note_direct_reduction(before);
+        }
         let call = SemanticCall {
             function: function.into(),
             rv,
@@ -374,6 +377,7 @@ fn only_a_call_that_may_free_a_handle_is_a_doubt() {
         feed.note_lost_beginning(&call, 5);
         feed.staged.doubt().is_some()
     };
+    let in_doubt = |function: &str, rv: u64| doubt_after(None, function, rv);
     let sessions = ["C_OpenSession", "C_Login", "C_LoginUser"];
     let searches = ["C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal"];
     let creating = [
@@ -401,7 +405,6 @@ fn only_a_call_that_may_free_a_handle_is_a_doubt() {
         assert!(in_doubt(function, rv), "{function} returned {rv:#x}");
     }
     for function in [
-        "C_Initialize",
         "C_SetAttributeValue",
         "C_DestroyObject",
         "C_CloseSession",
@@ -411,4 +414,8 @@ fn only_a_call_that_may_free_a_handle_is_a_doubt() {
     ] {
         assert!(in_doubt(function, OK), "{function}");
     }
+    // The start of the library ends all handles from before it. A history that
+    // begins with it knows none; one that has seen a call may.
+    assert!(!in_doubt("C_Initialize", OK));
+    assert!(doubt_after(Some("C_OpenSession"), "C_Initialize", OK));
 }

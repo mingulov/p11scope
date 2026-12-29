@@ -74,23 +74,27 @@ Since: 0.8.2 does the same. p11scope will avoid it by itself in a later version.
 ### KI-69: `inventory` can show no keys, sessions or mechanisms of a program that is busy at the start
 
 In 0.8.3, when the program is making a call just as key tracking starts, the
-report can count all its calls and show no key, session or mechanism table for
-it until the end of the capture. With `--cgroup` it then says `calls without a
-proven provider load`. This can happen with `--pid` and `--system`, too. Call
-counts are right.
+report can show no key, session or mechanism table for it, or only some of the
+rows. This happens with `--pid`, `--cgroup` and `--system`. With `--cgroup` it
+can also say `calls without a proven provider load`. Call counts are right.
+A call that runs longer than two seconds at that moment, as a slow
+`C_OpenSession` or `C_Initialize`, brought it in every run; short calls bring it
+now and then.
 
 What helps: start the capture again, and if you can, start it before the
 program does its work.
 
-Repaired in 0.8.4, with two limits. A program that is never without a running
-call, as a server with many busy threads, still gets no key and no session row
-while that lasts: the key history goes on only at a moment when none of its
-calls is running. The first such moment brings the rows, also those of the
-calls before it. And a session or key that comes out of the call
-that was running at the start is not known; the report counts that call.
-If that call may close sessions or remove keys (as `C_CloseSession`,
-`C_DestroyObject` or `C_Finalize`), the key history starts again when it has
-returned; the keys used until then can be missing from the tables.
+In 0.8.4 such a call no longer costs the program its rows. What stays:
+
+- A session or key that comes out of the running call itself is not known. The
+  report counts that call.
+- If the running call may close sessions or remove keys (as `C_CloseSession`,
+  `C_DestroyObject` or `C_Finalize`), the key history starts again when it has
+  returned. Keys used until shortly after that can be missing.
+- A program that is never without a running call, as a server with many busy
+  threads, still gets no key and no session row while that lasts, and rows from
+  that time can be missing for good. The key history goes on only at a moment
+  when none of the program's calls is running. 0.8.3 does the same.
 
 <a id="ki-60"></a>
 ### KI-60: Writing over a library file during a capture can break programs

@@ -94,6 +94,25 @@ fn a_program_born_during_the_watch_used_the_library_before_its_hooks() {
     );
 }
 
+/// A library that only a later look found, in a program that was running all
+/// along, was loaded after the recording began: its calls before the hooks are
+/// a loss.
+#[test]
+fn a_library_found_by_a_later_look_and_used_before_its_hooks_is_partial() {
+    let (mut scene, caller) = early_calls_scene(STARTED_BEFORE);
+    scene.coordinator.note_look(10);
+    scene.project(7, 50);
+    scene.coordinator.registry.publish();
+    scene.attach_all(100, ScopeCustody::System);
+    count_nine(&mut scene, caller);
+    let (_, concise, _) = early_calls_told(&scene);
+    assert!(concise.contains("coverage: partial - "), "{concise}");
+    assert!(
+        concise.contains("used before it was hooked, earlier calls are not counted"),
+        "{concise}"
+    );
+}
+
 /// The healthy twins: the program began after the probes were set. The pass
 /// that saw it with the library may have begun before (50 < 100), which proves
 /// nothing.
@@ -136,7 +155,7 @@ fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
     let (coverage, concise, _) = early_calls_told(&scene);
     assert_eq!(coverage["uncounted_before_ns"], 300);
     assert!(
-        concise.contains("used before it was hooked, some earlier calls are not counted"),
+        concise.contains("mapped before the watch started, some earlier calls are not counted"),
         "{concise}"
     );
 }

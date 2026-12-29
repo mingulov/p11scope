@@ -190,6 +190,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // (covering `scan_pass` too): the owner scans below inherit
         // the previous pass's spent budget without this reset.
         self.engine.begin_teardown_pass();
+        self.note_look(now_ns);
         if self.stop.is_stopped() {
             return self.stopped_pass_report("a catalog pass");
         }

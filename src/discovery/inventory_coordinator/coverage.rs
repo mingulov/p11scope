@@ -72,8 +72,9 @@ impl CoverageState {
 /// the endpoint budget N: each endpoint is attached or failed at most once.
 pub(crate) struct CaptureCoverage {
     pub(super) scope: CaptureScopeCoverage,
-    /// When the capture began.
+    /// When the capture began, and when the first look at the scope did.
     pub(super) began_ns: u64,
+    pub(super) first_look_ns: Option<u64>,
     /// The first caller proven to be the scope incarnation.
     pub(super) bound: Option<CallerId>,
     pub(super) attached_at: BTreeMap<EndpointId, u64>,
@@ -277,6 +278,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.coverage.capture = Some(CaptureCoverage {
             scope,
             began_ns: crate::attach::monotonic_ns().unwrap_or(0),
+            first_look_ns: None,
             bound: None,
             attached_at: BTreeMap::new(),
             failed: BTreeSet::new(),
@@ -302,6 +304,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// Forgets a capture coverage whose capture never activated (the
     /// `--capture auto` fallback): the run is the scan lane again.
+    /// A pass looked at the scope at `now_ns`. What the first one saw mapped
+    /// was mapped before the watch; what a later one finds came after it.
+    pub(crate) fn note_look(&mut self, now_ns: u64) {
+        if let Some(capture) = self.coverage.capture.as_mut() {
+            capture.first_look_ns.get_or_insert(now_ns);
+        }
+    }
+
     pub(crate) fn abandon_capture_coverage(&mut self) {
         self.coverage.capture = None;
     }
@@ -867,7 +877,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .entry(edge.module)
             .or_insert_with(|| self.module_probes_set_ns(edge.module));
         let capture = self.coverage.capture.as_ref();
-        let first_hook_ns = capture.and_then(|one| one.attached_at.values().copied().min());
+        let first_look_ns = capture.and_then(|one| one.first_look_ns);
         let watch_began_ns = capture.map(|one| one.began_ns);
         let clocks = times.clocks;
         let began_later = |instant: u64| {
@@ -882,7 +892,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .is_some_and(|began_ns| began_ns >= instant)
         };
         EarlierCalls::of(coverage, edge, set_ns, began_later, || {
-            first_hook_ns.is_some_and(|hook| edge.mapping_first_seen_ns < hook)
+            first_look_ns.is_some_and(|look| edge.mapping_first_seen_ns <= look)
                 && !watch_began_ns.is_some_and(began_later)
         })
     }

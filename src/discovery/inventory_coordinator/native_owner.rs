@@ -336,6 +336,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         verdicts: &BTreeMap<AttachModuleKey, AttachVerdict>,
         now_ns: u64,
     ) {
+        self.note_look(now_ns);
         let Some(admitted) = self.admit_native_caller(caller, owner) else {
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller),

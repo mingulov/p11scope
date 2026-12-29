@@ -67,6 +67,13 @@ TRACE_HEADERS = (
     "Calls on unverified functions are not decoded (names only).",
 )
 
+# trace's own words for a library that a program could use before its hooks
+# were set. The other commands carry the same in their JSON, as a
+# late_discovery window of the library.
+TRACE_EARLY_CALLS = re.compile(
+    r"A program could use this library before all its functions were hooked, "
+    r"calls until then are not counted: (.+)\.")
+
 
 class Damaged(Exception):
     """A record that cannot be read as what it claims to be."""
@@ -227,6 +234,7 @@ def trace_numbers(path, _meta, _state):
     errors = collections.Counter()
     evidence = counts = summary = None
     reasons = False
+    early = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         match = TRACE_CALL.fullmatch(line)
         total = TRACE_SUMMARY.fullmatch(line)
@@ -236,6 +244,8 @@ def trace_numbers(path, _meta, _state):
             calls[name] += 1
             if code:
                 errors[(name, code)] += 1
+        elif TRACE_EARLY_CALLS.fullmatch(line):
+            early += TRACE_EARLY_CALLS.fullmatch(line)[1].split(", ")
         elif total:
             summary = tuple(map(int, total.groups()))
         elif line == "CALLER ERROR REASONS:":
@@ -250,6 +260,13 @@ def trace_numbers(path, _meta, _state):
             raise Damaged(f"trace line not understood: {line[:120]}")
     if evidence is None or counts is None or summary is None:
         raise Damaged("the trace has no evidence lines")
+    # The sentence names a gap of a library; it excuses no number below.
+    with_gap = {row["path"] for row in evidence.get("discovery", [])
+                if any(window["reason"] == "late_discovery"
+                       for window in row.get("unobserved_windows") or [])}
+    for path in early:
+        if path not in with_gap:
+            raise Damaged(f"early calls named without a window: {path[:120]}")
     numbers = call_numbers(calls, errors)
     if counts["raw_calls"] != numbers["calls"]:
         numbers["calls in the evidence line"] = counts["raw_calls"]

@@ -207,6 +207,38 @@ class CompareCase(unittest.TestCase):
         self.cell(trace_report("something else\n"), cell)
         self.assertIn("not understood", self.failed(cell=cell))
 
+    def early_calls(self, path=MODULE, reason="late_discovery"):
+        line = ("A program could use this library before all its functions "
+                f"were hooked, calls until then are not counted: {path}.\n")
+        evidence = {"completeness": "COMPLETE", "discovery": [
+            {"path": MODULE, "unobserved_windows": [{"reason": reason}]}]}
+        return trace_report(line).replace(
+            'EVIDENCE {"completeness":"COMPLETE"}\nA',
+            f"EVIDENCE {json.dumps(evidence)}\nA")
+
+    def test_trace_early_calls_line_with_its_window(self):
+        cell = ("softhsm", "plain", "trace-pid")
+        self.cell(self.early_calls(), cell)
+        self.assertTrue(self.judge(cell=cell)[0]["pass"])
+
+    def test_trace_early_calls_line_excuses_no_missing_call(self):
+        cell = ("softhsm", "plain", "trace-pid")
+        report = "".join(
+            line for line in self.early_calls().splitlines(True)
+            if "C_SignInit" not in line)
+        self.cell(report, cell)
+        self.assertIn("calls", self.failed(cell=cell))
+
+    def test_trace_early_calls_line_for_another_library(self):
+        cell = ("softhsm", "plain", "trace-pid")
+        self.cell(self.early_calls("/other.so"), cell)
+        self.assertIn("without a window", self.failed(cell=cell))
+
+    def test_trace_early_calls_line_without_a_late_window(self):
+        cell = ("softhsm", "plain", "trace-pid")
+        self.cell(self.early_calls(reason="pre_attach"), cell)
+        self.assertIn("without a window", self.failed(cell=cell))
+
     def test_inventory_equal(self):
         cell = ("softhsm", "plain", "inventory-pid")
         self.cell(inventory(), cell)

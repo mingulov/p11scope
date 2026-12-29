@@ -221,7 +221,7 @@ fn native_additions_are_validated_when_present() {
 }
 
 fn departed_fixture() -> serde_json::Value {
-    json!({
+    test_parts::departed_use(json!({
         "first_ns": 100, "callers": 2, "edges": 3,
         "entries": {
             "count": 144, "saturated": 1, "first_min_ns": 101, "last_max_ns": 202,
@@ -277,7 +277,7 @@ fn departed_fixture() -> serde_json::Value {
             "exec_observed": true, "metadata_status": "historical",
         }],
         "identities_saturated": false, "identities_dropped": 0,
-    })
+    }))
 }
 
 #[test]
@@ -389,8 +389,10 @@ fn unbound_use_executables_are_carried_when_present() {
         "pids_dropped": 0,
         "executables": [
             {"exe": "/usr/bin/tool", "dev": {"major": 0, "minor": 8}, "ino": 99, "resolution": "system_index",
+             "identity_ambiguous": false, "identity_candidates": [],
              "pid_host": 9, "first_call_ns": 210, "calls_at_least": 2},
             {"exe": null, "dev": {"major": 0, "minor": 0}, "ino": 0, "resolution": "exec_record_lost",
+             "identity_ambiguous": false, "identity_candidates": [],
              "pid_host": 11, "first_call_ns": 220, "calls_at_least": 1},
         ]
     });

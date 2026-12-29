@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Reader contract tests use complete producer-shaped inputs and real files.
 
+use super::test_parts;
 use crate::fixture_guard::DieWithParent as _;
 use crate::inventory::saved_report::*;
 use serde_json::{Value, json};

@@ -2,6 +2,7 @@ use super::{
     compare::compare,
     input::{self, Snapshot},
     model::{self, Presence, Side, UnresolvedKind},
+    test_parts,
 };
 use serde_json::{Value, json};
 

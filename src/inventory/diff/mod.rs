@@ -13,6 +13,9 @@ mod render_tests;
 #[cfg(test)]
 mod nullable_pairs_tests;
 
+#[cfg(test)]
+mod test_parts;
+
 use anyhow::{Context as _, Result};
 use std::io::{self, Write};
 

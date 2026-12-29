@@ -230,8 +230,9 @@ fn module_lifecycle_source_population_changes_with_unchanged_global_facts() {
 fn instance_s1_additive_details_do_not_change_physical_diff() {
     let old = document();
     let mut before = old.clone();
-    before["instances"] = json!([{"id":"i0","caller":"c0","module":"m0","state":"observed"}]);
-    before["semantic_edges"] = json!([{"caller":"c0","module":"m0","mechanisms":null,"instance":"i0","api_returns":{"unit":"api_returns","count":7},"operations":{"completed":1}}]);
+    before["instances"] = json!([test_parts::instance(json!({}))]);
+    before["semantic_edges"] =
+        json!([test_parts::semantic_edge(json!({"operations":{"completed":1}}))]);
     let mut after = before.clone();
     after["instances"][0]["state"] = json!("retired");
     after["semantic_edges"][0]["api_returns"]["count"] = json!(99);
@@ -255,36 +256,7 @@ fn departed_totals_are_shown_but_do_not_mark_the_library() {
     let old = document();
     let before = old.clone();
     let mut after = old.clone();
-    after["modules"][0]["departed_use"] = json!({
-        "first_ns": 100, "callers": 1, "edges": 1,
-        "entries": {
-            "count": 9, "saturated": 0, "first_min_ns": 101, "last_max_ns": 102,
-            "logical": 9,
-            "observation": {"observed": 1},
-            "coverage": {
-                "counted": 1, "witnessed": 0, "watched_no_use": 0,
-                "lossy": 0, "pid_exit": 0, "unknown": {},
-                "since_min_ns": 101, "until_max_ns": null, "first_min_ns": null,
-            },
-        },
-        "mapping": {
-            "state": {"mapped": 0, "ended": 1, "uncertain": 0},
-            "evidence": {"deep_scan": 1, "maps_match": 0},
-            "interruptions": 0, "first_min_ns": 101, "last_max_ns": 102,
-            "reasons": {}, "reasons_overflow": 0,
-        },
-        "semantics": {"labels": {"observed": 1}},
-        "mechanisms": [], "mechanisms_overflow": {"mechs": 0, "calls": 0, "errors": 0},
-        "operations": null,
-        "instances": {
-            "folded": 0, "observed": 0, "uncertain": 0, "retired": 0,
-            "settled_live": 0, "reasons": {}, "null_reasons": 0,
-            "first_min_ns": null, "last_max_ns": null, "api_returns": 0,
-            "api_returns_saturated_rows": 0, "historical_only_returns": 0,
-            "lossy_rows": 0, "loss_reasons": {},
-        },
-        "identities": [], "identities_saturated": false, "identities_dropped": 0,
-    });
+    after["modules"][0]["departed_use"] = departed_use_json(1, 1, vec![]);
     let report = compare(&snapshot(&before), &snapshot(&after));
     let row = &report.module_contents[0];
     assert!(row.changes.is_empty(), "{:?}", row.changes);
@@ -296,15 +268,18 @@ fn departed_totals_are_shown_but_do_not_mark_the_library() {
 fn departed_identity_json(caller: &str, path: Option<&str>, lifecycle: &str) -> Value {
     json!({
         "caller": caller, "pid": 4242, "start_time": 1000, "incarnation": 0,
-        "exe": path.map(|path| json!({"dev": 1, "ino": 100, "path": path})),
+        "exe": path.map(|path| json!({
+            "dev": 1, "ino": 100, "mtime_secs": 1, "mtime_nanos": 2, "path": path,
+        })),
         "authority": "scan_pinned", "lifecycle": lifecycle,
         "lifecycle_reason": "process exited (pid names no live process)",
+        "first_seen_ns": 101, "last_seen_ns": 102,
         "exec_observed": true, "metadata_status": "historical",
     })
 }
 
 fn departed_use_json(callers: u64, edges: u64, identities: Vec<Value>) -> Value {
-    json!({
+    test_parts::departed_use(json!({
         "first_ns": 100, "callers": callers, "edges": edges,
         "entries": {
             "count": 9, "saturated": 0, "first_min_ns": 101, "last_max_ns": 102,
@@ -333,7 +308,7 @@ fn departed_use_json(callers: u64, edges: u64, identities: Vec<Value>) -> Value 
             "lossy_rows": 0, "loss_reasons": {},
         },
         "identities": identities, "identities_saturated": false, "identities_dropped": 0,
-    })
+    }))
 }
 
 /// A live edge folded between snapshots keeps its application
@@ -485,11 +460,7 @@ fn an_ended_program_does_not_mark_the_other_programs_of_its_library() {
 fn native_semantic_resource_budgets_do_not_change_physical_diff() {
     let old = document();
     let mut charged = old.clone();
-    charged["budgets"]["instance_semantic_resources"] = json!({
-        "limit_bytes": 67108864, "charged_bytes": 1074691,
-        "peak_charged_bytes": 1074691, "refused": 0,
-        "occupancy": {"active_machines": 1, "detached_calls": 1, "mechanisms": 1}
-    });
+    charged["budgets"]["instance_semantic_resources"] = test_parts::semantic_resources(json!({}));
     let mut refused = charged.clone();
     refused["budgets"]["instance_semantic_resources"]["charged_bytes"] = json!(1068880);
     refused["budgets"]["instance_semantic_resources"]["refused"] = json!(7);

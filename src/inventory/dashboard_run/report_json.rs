@@ -221,7 +221,7 @@ pub(in crate::inventory) fn module_json(
 /// edge-row shape with unioned provenance, operations keep the edge
 /// keys with the settlement accounted, identities name the folded
 /// callers up to the shared bounds.
-pub(in crate::inventory) fn departed_use_json(
+pub(crate) fn departed_use_json(
     departed: &crate::discovery::caller_registry::DepartedUse,
 ) -> serde_json::Value {
     let folded: Vec<crate::inventory_present::MechanismView> = departed

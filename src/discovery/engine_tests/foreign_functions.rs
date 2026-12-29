@@ -214,3 +214,38 @@ fn a_dropped_row_of_a_process_leaves_the_file_its_table() {
         .flat_map(|module| &module.tables);
     assert_eq!(tables.map(|table| table.entries).collect::<Vec<_>>(), [67]);
 }
+
+/// A reading of a process can get fewer of the functions of a table than
+/// another one. It is the same table at the same place, and listed once.
+#[test]
+fn a_table_read_with_fewer_functions_is_not_listed_again() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
+    let mut engine = named_in_advance(&files);
+    let mut other = system_engine();
+    let process = show(&mut other, &mut ScriptedSession::default(), &files);
+    let path = files.provider.to_string_lossy();
+    let mut rows = other.publish.modules.iter().map(|it| it.scanned.clone());
+    let row = rows.find(|row| row.path == path).unwrap();
+    let mut short = row.clone();
+    for _ in 0..2 {
+        let entry = short.tables[0].entries.remove(1);
+        short.tables[0].unpinned.push(Skipped {
+            subject: entry.name.to_string(),
+            reason: "not usable".into(),
+        });
+    }
+    let mut budget = CaptureWorkBudget::default();
+    let mut listed = Vec::new();
+    for reading in [short.clone(), row, short] {
+        let pins = crate::discovery::identity::pin_scanned_objects(
+            process.pid(),
+            std::slice::from_ref(&reading),
+            &mut budget,
+        );
+        engine.seed_scan_input_for_test(vec![reading], pins.unwrap().0);
+        rebuild_discovered(&mut engine).unwrap();
+        engine.publish_current_capture_facts().unwrap();
+        listed.push(told(&engine, &files).reported);
+    }
+    assert_eq!(listed, [vec![67], vec![68], vec![68]]);
+}

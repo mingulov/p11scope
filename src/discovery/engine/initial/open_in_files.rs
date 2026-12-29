@@ -40,6 +40,52 @@ impl CaptureHistory {
             })
     }
 
+    /// A place in a file holds one table. A reading that got fewer of its
+    /// functions than another one is not a second table there. What it proved
+    /// about the table stays.
+    pub(super) fn drop_shorter_readings(&mut self) {
+        let place = |key: &TableOccurrence| match *key {
+            TableOccurrence::Scan {
+                module,
+                version,
+                entries,
+                file_offset: Some(at),
+                ..
+            } => Some(((module, version, at), entries)),
+            _ => None,
+        };
+        let mut longest = BTreeMap::new();
+        for (at, entries) in self.tables.keys().filter_map(place) {
+            let most = longest.entry(at).or_insert(entries);
+            *most = entries.max(*most);
+        }
+        let mut proven = BTreeMap::new();
+        self.tables.retain(|key, table| {
+            let Some((at, entries)) = place(key) else {
+                return true;
+            };
+            let keep = longest.get(&at) == Some(&entries);
+            if !keep {
+                let (linked, agreeing) = proven.entry(at).or_insert(("heuristic", None));
+                if table.linkage != "heuristic" {
+                    *linked = table.linkage;
+                }
+                *agreeing = table.exports_agreeing.max(*agreeing);
+            }
+            keep
+        });
+        for (key, table) in &mut self.tables {
+            let found = place(key).and_then(|(at, _)| proven.get(&at));
+            let Some(&(linked, agreeing)) = found else {
+                continue;
+            };
+            if table.linkage == "heuristic" {
+                table.linkage = linked;
+            }
+            table.exports_agreeing = table.exports_agreeing.max(agreeing);
+        }
+    }
+
     pub(super) fn note_open_table(&mut self, key: TableOccurrence, table: &ScannedTable) {
         if table.has_functions_elsewhere() {
             self.open_in_files.tables.push(key);

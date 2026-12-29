@@ -677,6 +677,7 @@ impl CaptureFacts {
         if history.interface_list.is_empty() || history.interface_list == "absent" {
             history.interface_list.clone_from(&plan.interface_list);
         }
+        history.drop_shorter_readings();
         self.replace_visible_history(history);
         Ok(())
     }

@@ -250,6 +250,18 @@ fn a_function_found_elsewhere_is_not_skipped() {
         },
     );
     let mut facts = CaptureFacts::default();
+    // Found once, as every occurrence that was ever decoded is kept.
+    let key = engine.publish.pinned.clone();
+    let key = (key.pinned())
+        .find_map(|pin| key.owned_timing_key(pin.id))
+        .expect("a pinned file with a digest");
+    facts.history.decoded.insert(DecodedOccurrence::Target {
+        module: library,
+        name: hooked.clone().into(),
+        object: Arc::new(key),
+        file_offset: slot.file_offset,
+        occurrence: 0,
+    });
     let rows = [
         // No place in the manifest, hooked from elsewhere: no gap.
         (library, hooked.as_str(), &nameless),

@@ -161,6 +161,20 @@ class FunctionTests(Scratch):
         self.assertEqual(missing["resolution"], {"status": "no_symbol"})
         self.assertNotIn("getters", document)
 
+    def test_a_place_that_cannot_be_used_stays_beside_one_that_can(self):
+        # NSC_Sign is a function symbol in the data of the file.
+        library = self.library("data.so", source=LIBRARY + """
+__asm__(".pushsection .data; .globl NSC_Digest; .type NSC_Digest,@function;"
+        "NSC_Digest: .byte 0xc3; .size NSC_Digest,1; .popsection");
+int FC_Digest(void) { return 7; }
+""")
+        target = self.out("data.json")
+        result = run(library, "-o", target)
+        records = self.written(result, target)["surfaces"][0]["functions"]
+        states = [f["resolution"]["status"] for f in records if f["name"] == "C_Digest"]
+        self.assertEqual(states, ["resolved", "unusable_file"])
+        self.assertRegex(result.stderr, r"cannot use a place \([^)]*not in the code[^)]*\): C_Digest")
+
     def test_every_name_under_every_prefix_is_written(self):
         functions = script().FUNCTIONS
         self.assertEqual(len(functions), 104)

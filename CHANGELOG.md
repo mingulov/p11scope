@@ -180,7 +180,9 @@ versioned separately and are opaque, exact dispatch keys.
   `provider_observations` or `object_observations` section of another version.
   A report without its `instances`, `semantic_edges` or `object_observations`
   is refused too, not read as a smaller one, and every refusal names the file.
-  Output for undamaged reports is unchanged.
+  So is a report that lost any other part its schema requires (in a profile,
+  for example `mechanisms` or `capture`), or that repeats an object or instance
+  id. Output for undamaged reports is unchanged.
 
 ## [0.8.3] - 2026-12-29
 

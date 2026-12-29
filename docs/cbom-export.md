@@ -179,12 +179,12 @@ exit 1; usage errors exit 2; a broken stdout pipe exits 0.
 
 `inventory diff` and `inventory cbom` read a saved file with one reader,
 so both accept the same inventories. A file is read whole or refused: a
-missing field, a value of the wrong type, a digest that is not 64 hex
-digits, a reference to a caller or module that is not there, a repeated id
-or a section of another version ends the command with the field's name.
-No row is skipped. Only `provider_observations` may be absent from an
-inventory: it is written when there is something in it. A refusal names the
-file.
+missing part that the schema of the document requires, a value of the wrong
+type, a digest that is not 64 hex digits, a reference to a caller, module or
+key object that is not there, a repeated id or a section of another version
+ends the command with the field's name. No row is skipped. A refusal names the
+file. Some counters that earlier 0.8 builds did not write yet, and that
+neither command reads, are not insisted on.
 
 Reader bounds are exactly the `inventory diff` per-input bounds (same
 constants, same help line); unknown additive input is bounded and

@@ -10,7 +10,7 @@ use crate::discovery::native_binding::{BoundImage, OwnerImages, ScanOnlyIdentity
 use crate::fixture_guard::{DieWithParent as _, RetainCoverageProfile as _};
 use p11scope_ebpf_common::ImageIdentity;
 use std::cell::Cell;
-include!("tests/unread_starts.rs");
+include!("tests/part_061.rs");
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");
 include!("tests/part_003.rs");

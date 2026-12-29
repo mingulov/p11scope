@@ -347,3 +347,15 @@ packages, pinned Rust/BPF tools, and canonical checks. Ubuntu 26.04 is a
 development host choice, not a product runtime dependency. The command above
 is a debug build of every binary; [Install](#install) describes the release
 assets and local release-mode builds.
+
+## Manifests from debug information
+
+On a machine that has a library and its debug information, but where p11scope
+should not be installed, `scripts/p11scope-manifest.py` (one Python file, only
+reads) writes a manifest to use with `--manifest` on the observed machine:
+
+```bash
+python3 -I p11scope-manifest.py -o libfoo.json ./libfoo.so:/usr/lib/libfoo.so
+```
+
+See [usage](usage.md#getter-only-manifests-providers-linked-into-a-program).

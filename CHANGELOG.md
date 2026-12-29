@@ -8,6 +8,13 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/p11scope-manifest.py` writes a manifest from the symbols of a
+  library or program and of its separate debug file, without loading it: all
+  `C_*`, `NSC_*` and `FC_*` functions, or the three getters when nothing else
+  has a symbol. It replaces `scripts/getter-manifest.py`.
+
 ### Fixed
 
 - A `--manifest` file may name NSS's getters (`NSC_GetFunctionList`,

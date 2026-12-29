@@ -639,18 +639,25 @@ hands out at run time, so nothing about the table is trusted from the
 manifest:
 
 ```bash
-# Reads the file's own symbol table (.symtab, else .dynsym); loads nothing.
-python3 scripts/getter-manifest.py /opt/app/bin/app -o app-getters.json
-sudo p11scope profile --pid <PID> --manifest app-getters.json \
+# Only reads the file (and its debug file); loads and runs nothing.
+python3 -I scripts/p11scope-manifest.py /opt/app/bin/app -o app.json
+sudo p11scope profile --pid <PID> --manifest app.json \
   --duration 60 -o observed-profile.json
 ```
 
-`scripts/getter-manifest.py` (in the source tree) writes every standard
-getter the symbol table defines, or only those named with repeatable
-`--getter C_GetFunctionList|C_GetInterface|C_GetInterfaceList`. It exits 1
-when a named getter is missing (a stripped program has none) or stands at
-more than one address (two providers in one program), and 2 on a usage or
-ELF error. You can also write the manifest yourself: it is a
+`scripts/p11scope-manifest.py` (in the source tree, Python standard library
+only) is short enough to read before use. It names the `C_*` functions that
+have a symbol in the file or in its separate debug file (found by
+`.gnu_debuglink` or build ID under `/usr/lib/debug`, or given with `--debug`),
+with NSS's `NSC_` and `FC_` names, and says by name what it did not find. For
+a file with no such symbol but the three getters, as here, it writes a
+getter-only manifest. The manifest can be made on another machine for the same
+file: `python3 -I p11scope-manifest.py -o m.json ./lib.so:/usr/lib/lib.so`
+reads `./lib.so` and names it `/usr/lib/lib.so`; several files and paths
+(`-d DIR`) give one manifest each. It exits 1 when a file has no PKCS#11
+function symbol and 2 on a usage or file error, and never replaces a file
+without `--force`.
+You can also write the manifest yourself: it is a
 `p11scope-manifest/5` document whose `getters` array holds
 `{"name": ..., "resolution": {"status": "resolved", "object": ID,
 "file_offset": N}}` records with `surfaces: []`; the field is optional and

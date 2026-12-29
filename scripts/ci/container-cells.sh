@@ -35,6 +35,8 @@
 # --require), or add a non-root mode to the template on port.
 set -u
 cd "$(dirname "$0")/../.." || exit 2
+# shellcheck source=scripts/lib.sh
+. scripts/lib.sh
 
 P11SCOPE=${1-}
 OUTDIR=${2-}
@@ -200,7 +202,7 @@ else
 fi
 
 echo "=== cell: d1 ==="
-rm -rf "$OUTDIR/d1"
+own_dir_remove "$OUTDIR/d1" || exit 2
 if sh scripts/docker-shared-layer-e2e.sh --host dev --observer "$P11SCOPE" --work "$OUTDIR/d1" --iters-a 400 --iters-b 250 --duration 30 --span 60 >"$OUTDIR/d1.log" 2>&1; then
     record d1 1 qualified "one file is one module, and two after the copy; every call counted once"
 else
@@ -221,6 +223,7 @@ else
     fi
     unset rc
 fi
+[ ! -d "$OUTDIR/d1" ] || own_dir_mark "$OUTDIR/d1"
 
 python3 -c 'import json; r=[json.loads(l) for l in open("'"$OUTDIR"'/results.jsonl")]; print("SUMMARY pass=%d fail=%d nonqualifying=%d failed=%s" % (sum(x["pass"] for x in r), sum(not x["pass"] and x["qualification"]=="failed" for x in r), sum(x["qualification"]=="nonqualifying" for x in r), [x["cell"] for x in r if not x["pass"]]))'
 if [ "$FAILED" -ne 0 ]; then exit 1; fi

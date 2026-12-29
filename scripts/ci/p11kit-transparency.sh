@@ -35,6 +35,8 @@
 # isolation comes from an owned $XDG_CONFIG_HOME plus user-config.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd) || exit 64
+# shellcheck source=scripts/lib.sh
+. "$HERE/lib.sh" || exit 64
 ORACLE=$HERE/p11kit-transparency-oracle.py
 FIXSRC=$HERE/../tests/fixtures/p11kit
 [ $# -ge 2 ] || { echo 'usage: p11kit-transparency.sh P11SCOPE OUTDIR [CELL...]' >&2; exit 64; }
@@ -234,7 +236,7 @@ softhsm2-util --init-token --free --label wp3b --so-pin 5678 --pin 1234 >/dev/nu
 chown -R "$RUNUID:$RUNGID" tokens; chmod 644 softhsm2.conf
 
 for mode in isolated merge; do
-  rm -rf "$OUT/xdg-$mode"
+  own_dir_new "$OUT/xdg-$mode" || exit 2
   mkdir -p "$OUT/xdg-$mode/pkcs11/modules"
   cp "$FIXSRC/pkcs11-$mode.conf" "$OUT/xdg-$mode/pkcs11/pkcs11.conf"
   sed "s|@PKCS11_SPY@|$SPY|" "$FIXSRC/owned-spy.module.in" > "$OUT/xdg-$mode/pkcs11/modules/owned-spy.module"
@@ -243,7 +245,7 @@ grep -q "^module: $SPY$" "$OUT/xdg-isolated/pkcs11/modules/owned-spy.module" || 
 # Trust override for T5b: copy the system p11-kit-trust entry and point only
 # its module line at the spy, preserving distro priority/trust-policy lines.
 TRUST_MOD=$(probe_first /usr/share/p11-kit/modules/p11-kit-trust.module /etc/pkcs11/modules/p11-kit-trust.module) || prereq 'system p11-kit-trust.module not found'
-rm -rf "$OUT/xdg-trust"
+own_dir_new "$OUT/xdg-trust" || exit 2
 mkdir -p "$OUT/xdg-trust/pkcs11/modules"
 cp "$FIXSRC/pkcs11-merge.conf" "$OUT/xdg-trust/pkcs11/pkcs11.conf"
 sed "s|^module:.*|module: $SPY|" "$TRUST_MOD" > "$OUT/xdg-trust/pkcs11/modules/p11-kit-trust.module"

@@ -41,6 +41,8 @@ if [ "${1-}" = --inside ]; then INSIDE=1; shift; else INSIDE=0; fi
 P=$(realpath -e "$1"); OUT=$2
 SELF=$(realpath -e "$0")
 SRC=$(cd "$(dirname "$SELF")/../../tests/fixtures/public-cli" && pwd) || exit 64
+# shellcheck source=scripts/lib.sh
+. "$SRC/../../../scripts/lib.sh" || exit 64
 # Probe SoftHSM provider paths (Debian + Fedora); an explicit MODULE is
 # honored strictly. A missing prerequisite exits 77.
 if [ -z "${MODULE-}" ]; then
@@ -200,7 +202,7 @@ FIX=$OUT/fix; mkdir -p "$FIX"
 gcc -O1 -I "$SRC/.." -o "$FIX/gated" "$SRC/gated.c" -ldl || { echo "fixture build failed" >&2; exit 65; }
 chmod 755 "$FIX" "$FIX/gated"
 : > results.jsonl
-rm -rf tokens; mkdir -p tokens
+own_dir_new "$OUT/tokens" || exit 64
 printf 'directories.tokendir = %s/tokens\nobjectstore.backend = file\nlog.level = ERROR\n' "$OUT" > softhsm2.conf
 SOFTHSM2_CONF=$OUT/softhsm2.conf softhsm2-util --init-token --free --label pidns --so-pin 5678 --pin 1234 >/dev/null || { echo "token init failed" >&2; exit 65; }
 chown -R "$RUNUID:$RUNGID" tokens; chmod 644 softhsm2.conf

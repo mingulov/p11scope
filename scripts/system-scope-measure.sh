@@ -345,8 +345,7 @@ run_condition() {
     mode=$2
     cond="${scope}-${mode}"
     dir="$WORK/$cond"
-    rm -rf "$dir"
-    mkdir -p "$dir"
+    own_dir_new "$dir" || exit 1
     chmod 700 "$dir"
     echo "=== condition: $cond ==="
 

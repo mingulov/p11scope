@@ -196,6 +196,7 @@ RUN = [
     ("test_object_observations.py", []),
     ("test_observed_key_operations.py", []),
     ("test_openssl_pkcs11_cells.py", []),
+    ("test_own_dir.py", []),
     ("test_owner_rule_advice.py", []),
     ("test_package_release.py", []),
     ("test_package_preview.py", []),

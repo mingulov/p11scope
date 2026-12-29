@@ -18,6 +18,8 @@
 # harness error, 77 means a prerequisite is missing.
 set -u
 if [ $# -ne 2 ]; then echo "usage: minimal-setcap.sh P11SCOPE OUTDIR" >&2; exit 2; fi
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/../lib.sh" || exit 2
 P=$1; OUT=$2
 [ -x "$P" ] || { echo "minimal-setcap: no executable observer: $P" >&2; exit 2; }
 if [ "$(id -u)" != 0 ]; then echo "minimal-setcap: must run as root" >&2; exit 2; fi
@@ -77,8 +79,9 @@ cleanup() {
   # Keep the detailed row logs beside the results for failed-run
   # debugging (CELLTMP itself lives under /var/tmp or /tmp and is removed).
   if [ -n "${CELLTMP:-}" ] && [ -d "$CELLTMP/out" ]; then
-    rm -rf "$OUT/logs"
-    cp -r "$CELLTMP/out" "$OUT/logs" 2>/dev/null || true
+    if own_dir_remove "$OUT/logs"; then
+      cp -r "$CELLTMP/out" "$OUT/logs" 2>/dev/null && own_dir_mark "$OUT/logs" || true
+    fi
     rm -rf "$CELLTMP"
   fi
 }

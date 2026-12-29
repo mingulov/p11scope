@@ -63,6 +63,8 @@
 # around this script (flock self-deadlocks).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 64
+# shellcheck source=scripts/lib.sh
+. "$HERE/lib.sh" || exit 64
 ORACLE=$HERE/real-provider-oracle.py
 EXPECTS=$HERE/../tests/fixtures/real-providers/expected-causes.json
 TIMEOUT=${REAL_PROVIDERS_TIMEOUT:-180}
@@ -278,7 +280,7 @@ trust_cell() {
     CELL=$base; MODE=$mode; TOOL=trust; TOOL_VERSION=$version; SPIED=$spied
     [ "$mode" = metrics ] && CELL=$base-metrics
     local xdg=$WORK/xdg-$CELL
-    rm -rf -- "$xdg"; mkdir -p "$xdg/pkcs11/modules"
+    own_dir_new "$xdg" || exit 2; mkdir -p "$xdg/pkcs11/modules"
     printf 'user-config: only\n' > "$xdg/pkcs11/pkcs11.conf"
     cat > "$xdg/pkcs11/modules/spy.module" <<EOF
 module: $SPY
@@ -335,7 +337,7 @@ nss_cell() {
   # back and double the ledger; an owned empty p11-kit user config blinds
   # that path (verified: only p11-kit-proxy.so opens, exit 0).
   local xdg=$WORK/xdg-nss
-  rm -rf -- "$xdg"; mkdir -p "$xdg/pkcs11/modules"
+  own_dir_new "$xdg" || exit 2; mkdir -p "$xdg/pkcs11/modules"
   printf 'user-config: only\n' > "$xdg/pkcs11/pkcs11.conf"
   local mode
   for mode in profile metrics; do

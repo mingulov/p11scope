@@ -564,7 +564,7 @@ fi
 log "module: $MODULE"
 
 log "setting up SoftHSM token"
-SOFTHSM_DIR=$OUTDIR/softhsm; rm -rf "$SOFTHSM_DIR"; mkdir -p "$SOFTHSM_DIR" || exit 2
+SOFTHSM_DIR=$OUTDIR/softhsm; own_dir_new "$SOFTHSM_DIR" || exit 2
 softhsm_private_conf "$SOFTHSM_DIR/softhsm2.conf" "$SOFTHSM_DIR/tokens" || exit 2
 softhsm2-util --init-token --free --label jointstall --so-pin 1234 --pin 1234 >/dev/null \
     || die "softhsm2-util --init-token failed" 2

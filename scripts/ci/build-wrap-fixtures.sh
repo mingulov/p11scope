@@ -22,6 +22,8 @@ set -uo pipefail
 
 PROG=${0##*/}
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=scripts/lib.sh
+. "$REPO_ROOT/scripts/lib.sh" || exit 1
 # Inputs are declared once in runner_inputs.py (also the release stage list).
 [ -f "$REPO_ROOT/scripts/runner_inputs.py" ] && [ -r "$REPO_ROOT/scripts/runner_inputs.py" ] || {
     echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; exit 64; }
@@ -82,13 +84,14 @@ fi
 
 parent=$(dirname "$outdir")
 mkdir -p "$parent" || exit 1
-rm -rf "$outdir" || exit 1
+own_dir_remove "$outdir" || exit 2
 echo "build: $outdir (97 prebuilt32-object inputs)"
 if ! python3 -I "$REPO_ROOT/tests/fixtures/operator-output/prepare-diagnostics-wrap.py" \
     --out "$outdir" >"$parent/wrap-fixtures-build.log" 2>&1; then
     echo "$PROG: fixture build failed, see $parent/wrap-fixtures-build.log" >&2
     exit 1
 fi
+own_dir_mark "$outdir" || exit 1
 count=$(find "$outdir" -maxdepth 1 -type f | wc -l)
 if [ "$count" -ne 97 ]; then
     echo "$PROG: build left $count regular files, want 97" >&2

@@ -69,9 +69,9 @@ JSON
 fi
 
 umask 077
-rm -rf "$WORK"
+own_dir_new "$WORK" || exit 2
 mkdir -p "$WORK/tokens" "$WORK/logs"
-cleanup() { [ "$KEEP" -eq 1 ] || rm -rf "$WORK"; }
+cleanup() { [ "$KEEP" -eq 1 ] || own_dir_remove "$WORK"; }
 trap cleanup EXIT
 
 probe() { for p in "$@"; do [ -e "$p" ] && { echo "$p"; return 0; }; done; return 1; }

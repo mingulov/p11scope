@@ -129,6 +129,7 @@
    "tests/inventory_scale/**",
    "tests/loader_gate_standalone/**",
    "tests/manifest_pinning/**",
+   "tests/module_only/**",
    "tests/native_journal_roots/**",
    "tests/object_journal_contracts/**",
    "tests/object_producer_activation/**",

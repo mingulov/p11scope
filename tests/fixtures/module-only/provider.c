@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later
- * SPDX-FileCopyrightText: 2026 Denis Mingulov
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov
  *
  * The made-up PKCS#11 libraries of the --module-only cells, one source for all.
  * What a build exports and where its table lives is chosen with -D:

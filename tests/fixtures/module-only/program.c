@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later
- * SPDX-FileCopyrightText: 2026 Denis Mingulov
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov
  *
  * A PKCS#11 program that knows what it called.
  *   program MODULE ENTRY LOAD_DELAY_MS LIFE_MS ITERATIONS LEDGER [NSS_PARAMS]

@@ -182,7 +182,9 @@ so both accept the same inventories. A file is read whole or refused: a
 missing field, a value of the wrong type, a digest that is not 64 hex
 digits, a reference to a caller or module that is not there, a repeated id
 or a section of another version ends the command with the field's name.
-No row is skipped.
+No row is skipped. Only `provider_observations` may be absent from an
+inventory: it is written when there is something in it. A refusal names the
+file.
 
 Reader bounds are exactly the `inventory diff` per-input bounds (same
 constants, same help line); unknown additive input is bounded and

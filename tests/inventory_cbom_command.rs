@@ -738,6 +738,11 @@ fn diff_and_cbom_refuse_the_same_damaged_files() {
         *document.pointer_mut(pointer).expect(pointer) = value;
         serde_json::to_vec(&document).unwrap()
     };
+    let without = |key: &str| {
+        let mut document = good.clone();
+        document.as_object_mut().unwrap().remove(key).expect(key);
+        serde_json::to_vec(&document).unwrap()
+    };
     let text = String::from_utf8(CRYPTO_FIXTURE.to_vec()).unwrap();
     let digest = good
         .pointer("/modules/0/identity/sha256")
@@ -783,6 +788,21 @@ fn diff_and_cbom_refuse_the_same_damaged_files() {
             "has no known source",
         ),
         (
+            "no key section",
+            without("object_observations"),
+            "root.object_observations: missing required field",
+        ),
+        (
+            "no instances",
+            without("instances"),
+            "root.instances: missing required field",
+        ),
+        (
+            "no semantic edges",
+            without("semantic_edges"),
+            "root.semantic_edges: missing required field",
+        ),
+        (
             "cut",
             CRYPTO_FIXTURE[..CRYPTO_FIXTURE.len() / 2].to_vec(),
             "inventory JSON",
@@ -820,7 +840,21 @@ fn diff_and_cbom_refuse_the_same_damaged_files() {
             assert_eq!(output.status.code(), Some(1), "{who}, {name}: {stderr}");
             assert!(stderr.contains(expected), "{who}, {name}: {stderr}");
             assert!(output.stdout.is_empty(), "{who}, {name}");
+            assert!(stderr.contains("damaged.json"), "{who}, {name}: {stderr}");
         }
+    }
+    // A refusal of the kind of document names the file too.
+    for (name, bytes) in [
+        ("no schema", without("schema")),
+        ("a list", b"[1]".to_vec()),
+        ("unknown schema", damaged("/schema", "other/v1".into())),
+    ] {
+        let path = write_input(dir.path(), "wrong-kind.json", &bytes);
+        let output = command(&path).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
+        assert!(stderr.contains("wrong-kind.json"), "{name}: {stderr}");
+        assert!(output.stdout.is_empty(), "{name}");
     }
     // Capitals are the same digest, and both commands write it one way.
     let path = write_input(

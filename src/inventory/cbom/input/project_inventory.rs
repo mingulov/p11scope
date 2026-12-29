@@ -486,17 +486,18 @@ pub(super) fn project_inventory(saved: &SavedInventory) -> Projection {
     }
 
     // Key objects: established facts only; requested values never qualify.
-    out.object_observations = match &crypto.objects {
-        None => "absent".to_string(),
-        Some(section) if section.status == "populated" => "populated".to_string(),
-        Some(section) => format!(
+    let section = &crypto.objects;
+    out.object_observations = if section.status == "populated" {
+        "populated".to_string()
+    } else {
+        format!(
             "{} ({})",
             section.status,
             section.reason.as_deref().unwrap_or("unknown")
-        ),
+        )
     };
     let mut key_use: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
-    if let Some(section) = &crypto.objects {
+    {
         for (object, instance) in &section.key_operations {
             key_use.entry(*object).or_default().push(instance);
         }

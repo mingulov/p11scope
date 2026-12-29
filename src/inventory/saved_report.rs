@@ -14,7 +14,7 @@
 //! the model crate. What it offers: [`read_inventory`], [`read_report`] and
 //! the limits for the help text.
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::Value;
 use std::fs::File;
 use std::path::Path;
@@ -78,10 +78,7 @@ fn read_inventory_with_limits(path: &Path, limits: InputLimits) -> Result<Loaded
 pub(crate) fn read_report(path: &Path) -> Result<Loaded<SavedReport>> {
     let limits = InputLimits::default();
     let (value, source) = bounded::read_bounded_value(path, limits)?;
-    let content = report_from(&value, limits).map_err(|e| match e {
-        Refused::Schema(error) => error,
-        Refused::Content(error) => named(path, error),
-    })?;
+    let content = report_from(&value, limits).map_err(|e| named(path, e))?;
     Ok(Loaded { content, source })
 }
 
@@ -115,35 +112,27 @@ fn inventory_from(value: &Value, limits: InputLimits) -> Result<SavedInventory> 
     inventory::convert(value)
 }
 
-/// A wrong kind of document is not the file's damage: it is told without the
-/// reader's prefix.
-enum Refused {
-    Schema(anyhow::Error),
-    Content(anyhow::Error),
-}
-
-fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport, Refused> {
+fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport> {
     let schema = value
         .get("schema")
         .and_then(Value::as_str)
-        .context("CBOM input has no schema string")
-        .map_err(Refused::Schema)?;
+        .context("CBOM input has no schema string")?;
     match schema {
-        SCHEMA_INVENTORY_V1 => bounded::count_rows(value, limits)
-            .and_then(|()| inventory::convert(value))
-            .map(|saved| SavedReport::Inventory(Box::new(saved)))
-            .map_err(Refused::Content),
-        SCHEMA_PROFILE_V3 => bounded::count_rows(value, limits)
-            .and_then(|()| profile::convert(value))
-            .map(SavedReport::Profile)
-            .map_err(Refused::Content),
-        SCHEMA_PROFILE_V3_METRICS => Err(Refused::Schema(anyhow::anyhow!(
+        SCHEMA_INVENTORY_V1 => {
+            bounded::count_rows(value, limits)?;
+            Ok(SavedReport::Inventory(Box::new(inventory::convert(value)?)))
+        }
+        SCHEMA_PROFILE_V3 => {
+            bounded::count_rows(value, limits)?;
+            Ok(SavedReport::Profile(profile::convert(value)?))
+        }
+        SCHEMA_PROFILE_V3_METRICS => bail!(
             "unsupported CBOM input schema: {SCHEMA_PROFILE_V3_METRICS}: metrics output has no mechanism rows; capture without `--mode metrics`"
-        ))),
-        other => Err(Refused::Schema(anyhow::anyhow!(
+        ),
+        other => bail!(
             "unsupported CBOM input schema: {}",
             render_found_schema(other)
-        ))),
+        ),
     }
 }
 
@@ -165,9 +154,7 @@ pub(crate) fn parse_with_limits(bytes: &[u8], limits: InputLimits) -> Result<Sna
 #[cfg(test)]
 pub(crate) fn parse_report_with_limits(bytes: &[u8], limits: InputLimits) -> Result<SavedReport> {
     let value = bounded::parse_bounded_value(bytes, limits)?;
-    report_from(&value, limits).map_err(|e| match e {
-        Refused::Schema(error) | Refused::Content(error) => error,
-    })
+    report_from(&value, limits)
 }
 #[cfg(test)]
 pub(crate) use bounded::read_bounded;

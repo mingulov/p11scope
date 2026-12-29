@@ -460,8 +460,7 @@ pub(crate) struct CryptoFacts {
     pub departed: Vec<Option<DepartedSources>>,
     pub semantic_edges: Vec<SemanticEdge>,
     pub instances: Vec<Instance>,
-    /// `None` when the file has no `object_observations`.
-    pub objects: Option<ObjectSection>,
+    pub objects: ObjectSection,
     pub provider_rows: Option<ProviderRows>,
 }
 #[derive(Debug)]

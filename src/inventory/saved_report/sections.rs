@@ -1,8 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! The sections of an inventory that only the CBOM shows. A report may be
-//! without one; a section that is there is read as strictly as the rest, so
-//! that `diff` and `cbom` accept the same files.
+//! The sections of an inventory that only the CBOM shows. They are read as
+//! strictly as the rest, so that `diff` and `cbom` accept the same files. Only
+//! `provider_observations` may be absent: it is written when it has content.
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -19,7 +19,7 @@ use crate::key_operation_projection::OBSERVATIONS_VERSION;
 pub(super) struct Sections {
     pub semantic_edges: Vec<SemanticEdge>,
     pub instances: Vec<Instance>,
-    pub objects: Option<ObjectSection>,
+    pub objects: ObjectSection,
     pub provider_rows: Option<ProviderRows>,
 }
 
@@ -36,24 +36,21 @@ pub(super) fn provider_info(module: &Object<'_>) -> Result<Option<ProviderInfo>>
 
 pub(super) fn read(root: &Object<'_>, ids: &Ids<'_>) -> Result<Sections> {
     Ok(Sections {
-        semantic_edges: root.optional_rows("semantic_edges", |edge| {
+        semantic_edges: root.rows("semantic_edges", |edge| {
             Ok(SemanticEdge {
                 caller: ids.caller(&edge)?,
                 module: ids.module(&edge)?,
                 mechanisms: mechanisms(&edge)?,
             })
         })?,
-        instances: root.optional_rows("instances", |row| {
+        instances: root.rows("instances", |row| {
             Ok(Instance {
                 id: row.text("id")?,
                 caller: ids.caller(&row)?,
                 module: ids.module(&row)?,
             })
         })?,
-        objects: root
-            .optional_object("object_observations")?
-            .map(|section| objects(&section))
-            .transpose()?,
+        objects: objects(&root.object("object_observations")?)?,
         provider_rows: root
             .optional_object("provider_observations")?
             .map(|section| provider_rows(&section, ids))

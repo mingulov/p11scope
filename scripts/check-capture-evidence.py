@@ -9581,14 +9581,20 @@ def self_test():
         document["evidence"].update(counters)
         return settle_fixture_verdict(document)
 
-    attributed = verdict_doc(semantic_unverified_slots=68)
+    # Metrics reads no arguments, so names that are not confirmed cost it
+    # nothing; a provider that could not be corroborated still withholds.
+    unread = verdict_doc(semantic_unverified_slots=68)
+    exact_metrics_schema(unread)
+    require(unread["evidence"]["gap_classes"]["attribution"]["causes"] == [],
+            unread["evidence"]["gap_classes"])
+    attributed = verdict_doc(discovery_uncorroborated=1)
     exact_metrics_schema(attributed)
     require(
         attributed["evidence"]["verdict_detail"] == "attribution_only"
         and attributed["evidence"]["gap_classes"]["attribution"]["causes"]
-        == ["semantic_unverified_slots"]
+        == ["discovery_uncorroborated"]
         and attributed["evidence"]["gap_classes"]["observation"]["status"] == "exact"
-        and attributed["evidence"]["gap_classes"]["semantics"]["status"] == "not_applicable",
+        and attributed["evidence"]["gap_classes"]["semantics"]["status"] == "complete",
         f"names-only withholding is attribution_only: {attributed['evidence']['gap_classes']}",
     )
     lossy = verdict_doc(unmatched_returns=1)
@@ -9668,7 +9674,7 @@ def self_test():
         (lossy, lambda d: d["evidence"]["gap_classes"]["observation"].update(status="exact")),
         (attributed, lambda d: d["evidence"].update(verdict_detail="concrete_gap")),
         (attributed, lambda d: d["evidence"].update(verdict_detail="clean_but_unproven")),
-        (attributed, lambda d: d["evidence"].update(semantic_unverified_slots=0)),
+        (attributed, lambda d: d["evidence"].update(discovery_uncorroborated=0)),
         (attributed, lambda d: d["evidence"]["gap_classes"].update(extra=1)),
         (attributed, lambda d: d["evidence"]["gap_classes"].pop("settlement")),
         (attributed, lambda d: d["evidence"].pop("gap_classes")),

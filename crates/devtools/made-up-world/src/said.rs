@@ -76,6 +76,8 @@ pub struct Ran {
     pub read: [u64; LIBRARIES],
     /// The observer had all the time it needs after the last call.
     pub known: [bool; LIBRARIES],
+    /// The program does not run any more: it ended or became another one.
+    pub ended: bool,
     pub facts: [Facts; LIBRARIES],
 }
 

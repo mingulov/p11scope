@@ -75,6 +75,10 @@ struct Pair<'a> {
     read: u64,
     /// p11scope had all the time it needs for each of its runs that called.
     well_known: bool,
+    /// A run of it that called still runs.
+    running: bool,
+    /// The calls read of its runs that do not run any more.
+    of_ended: u64,
     rows: Vec<&'a Row>,
     /// How often the process started this program.
     starts: usize,
@@ -171,6 +175,8 @@ impl<'a> Judge<'a> {
                 pair.well_known &= run.known[lib];
                 pair.starts = starts;
                 pair.read += run.read[lib];
+                pair.running |= !run.ended;
+                pair.of_ended += if run.ended { run.read[lib] } else { 0 };
             }
         }
     }
@@ -219,6 +225,36 @@ impl<'a> Judge<'a> {
                 "no gap"
             };
             self.fault(Kind::LeftOut, format!("{text}; {instead}"));
+        }
+        self.sums_of_each_library();
+    }
+
+    /// The calls of one library are not told at another, and the sum of the
+    /// ended programs has no calls of one that runs.
+    fn sums_of_each_library(&mut self) {
+        for lib in 0..usize::from(LIBS) {
+            let pairs = || self.pairs.iter().filter(move |((_, of), _)| *of == lib);
+            let was: u64 = pairs().map(|(_, pair)| pair.read).sum();
+            let of_ended: u64 = pairs().map(|(_, pair)| pair.of_ended).sum();
+            let rows: u64 = pairs().map(|(_, pair)| pair.told()).sum();
+            let modules = || self.said.modules.iter().filter(|one| one.lib == lib);
+            let departed: u64 = modules().filter_map(|one| one.ended).sum();
+            let unbound = modules().filter_map(|one| one.unidentified.as_ref());
+            let unbound: u64 = unbound.map(|(calls, _)| calls).sum();
+            if rows + departed + unbound > was {
+                let text = format!(
+                    "library {lib}: {was} calls were read; told are {rows} in rows, {departed} \
+                     of ended programs, {unbound} of unidentified programs"
+                );
+                self.fault(Kind::ToldTwice, text);
+            }
+            if departed > of_ended {
+                let text = format!(
+                    "library {lib}: the programs that ended made {of_ended} calls, and their \
+                     sum has {departed}"
+                );
+                self.fault(Kind::SomeoneElses, text);
+            }
         }
     }
 
@@ -311,7 +347,9 @@ impl<'a> Judge<'a> {
                 let text = format!("{whose}: made {read} calls, its row says {told}");
                 faults.push((Kind::SomeoneElses, text));
             }
-            if told >= read || !pair.well_known || !complete || pair.rows.is_empty() {
+            // The row of a program that has ended may be in the sum of those.
+            let gone = pair.rows.is_empty() && !pair.running;
+            if told >= read || !pair.well_known || !complete || gone {
                 continue;
             }
             if self.told_of_each_start(*lib, pair) {
@@ -343,7 +381,12 @@ impl<'a> Judge<'a> {
                 }
                 None => (Kind::Short, "nothing says where the others are".into()),
             };
-            let text = format!("{whose}: made {read} calls, its row says {told}; {instead}");
+            let says = if pair.rows.is_empty() {
+                "it has no row".to_owned()
+            } else {
+                format!("its row says {told}")
+            };
+            let text = format!("{whose}: made {read} calls, {says}; {instead}");
             faults.push((kind, text));
         }
         for (kind, text) in faults {

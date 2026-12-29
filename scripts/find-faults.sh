@@ -8,6 +8,18 @@
 #   scripts/find-faults.sh [SECONDS]        many courses, 60 seconds by default
 #   scripts/find-faults.sh --course FILE    one course, with its whole report
 #
+# What a line of a course can say, beyond start, load, call, fork and end:
+#   A enters x                  a call that does not return yet (A thread 2 ...)
+#   A returns                   the call of the thread returns
+#   A jumps out                 the thread leaves its call without returning
+#   A opens a session in x      sessions have the same numbers in all programs
+#   A closes session 1 in x
+#   A makes a key in x
+#   A signs with mechanism 1 in x
+#   A loads x                   also late, in a program that was seen before
+# A random course also has programs that start, call and end all between two
+# things that p11scope does. A seed gives other courses than before 12-30.
+#
 # Each fault is shown once, with the shortest course that has it. Such a course
 # can stand in src/inventory/world/tests.rs as it is printed.
 #   P11SCOPE_COURSES_SEED=N        other courses; the same number, the same ones

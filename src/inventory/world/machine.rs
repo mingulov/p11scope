@@ -240,6 +240,7 @@ impl World {
     /// What each program did, and what of it could be known.
     pub(super) fn ran(&self) -> Vec<Ran> {
         let machine = self.0.borrow();
+        let running = machine.live_runs();
         let each = machine.runs.iter().enumerate();
         let ran = each.map(|(at, run)| {
             let image = &machine.programs.images[run.image];
@@ -258,6 +259,7 @@ impl World {
                 calls: run.calls.clone(),
                 read: std::array::from_fn(rows),
                 known: run.passes_since.map(|passes| passes >= ENOUGH_PASSES),
+                ended: !running.contains(&at),
                 facts: std::array::from_fn(|lib| Facts::of(image, lib)),
             }
         });
@@ -508,6 +510,10 @@ impl Machine {
     }
 
     /// The program of `run` calls into a library it has loaded.
+    ///
+    /// EACH START COUNTS: the kernel side counts a call when it begins, as
+    /// `inventory` hooks it today. A call that never returns counts too. A
+    /// counter of start and end, without inner calls, changes this.
     fn calls(&mut self, run: usize, lib: usize, times: u64) {
         let hook = self.hooked[lib];
         self.runs[run].passes_since[lib] = 0;

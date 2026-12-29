@@ -97,3 +97,22 @@ fn two_reports_of_one_course_say_the_same() {
     assert_eq!(faults.len(), 1);
     assert_eq!(faults[0].kind, Kind::Differ);
 }
+
+#[test]
+fn a_program_that_runs_has_a_row_or_is_named() {
+    let mut gone = said(Vec::new());
+    gone.claims_complete = false;
+    gone.modules[0].ended = Some(5);
+    assert!(kinds(&gone).contains(&Kind::Short), "it still runs");
+    assert!(kinds(&gone).contains(&Kind::SomeoneElses), "none has ended");
+    let mut ended = ran(5);
+    ended.ended = true;
+    assert!(judge(&[ended], true, &gone).is_empty());
+}
+
+#[test]
+fn calls_of_one_library_told_at_another() {
+    let mut other = row(5);
+    other.lib = 1;
+    assert!(kinds(&said(vec![other])).contains(&Kind::ToldTwice));
+}

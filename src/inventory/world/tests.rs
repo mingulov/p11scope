@@ -226,6 +226,7 @@ fn a_program_ends_with_all_its_calls_counted() {
 }
 
 /// Two threads of a program are in calls at the same time.
+/// EACH START COUNTS (see `machine::Machine::calls`).
 #[test]
 fn calls_of_two_threads_that_overlap() {
     let words = "A starts
@@ -275,6 +276,7 @@ fn two_programs_with_equal_session_numbers() {
 }
 
 /// A call that is left by a jump was made.
+/// EACH START COUNTS (see `machine::Machine::calls`).
 #[test]
 fn a_call_that_never_returns() {
     let words = "A starts
@@ -290,6 +292,7 @@ fn a_call_that_never_returns() {
 
 /// A call that runs when the watching starts is not counted, and the row says
 /// that some may be missing.
+/// EACH START COUNTS (see `machine::Machine::calls`).
 #[test]
 fn a_call_in_flight_when_the_watching_starts() {
     let words = "A starts

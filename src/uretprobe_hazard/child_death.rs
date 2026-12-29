@@ -41,12 +41,33 @@ pub(super) fn is_trampoline_death_shape(signal: i32) -> bool {
 pub(super) fn describe_owned_child_death_with(
     exit_code: i32,
     attached_probes: usize,
+    manifest_hooks: bool,
     probe: impl FnOnce() -> KernelVerdict,
 ) -> Option<String> {
     let signal = signal_from_shell_status(exit_code)?;
     let named = signal_name(signal);
     let mut message =
         format!("the target was killed by {named} ({signal}) during capture, not exited");
+    // A hook at a wrong place can end a program in any of these ways, and a
+    // manifest is where places come from that nothing but this check saw.
+    let doubtful_hooks = manifest_hooks
+        && attached_probes > 0
+        && [
+            libc::SIGSEGV,
+            libc::SIGSYS,
+            libc::SIGILL,
+            libc::SIGBUS,
+            libc::SIGTRAP,
+            libc::SIGABRT,
+            libc::SIGFPE,
+        ]
+        .contains(&signal);
+    if doubtful_hooks {
+        message.push_str(
+            ". p11scope set hooks at places that a manifest gave; a hook at a wrong place \
+             can end a program, so p11scope cannot be ruled out",
+        );
+    }
     if is_trampoline_death_shape(signal) {
         // Blaming ourselves for a death we could not have caused would be the
         // same dishonesty as hiding one we did: with no probe installed there
@@ -63,6 +84,7 @@ pub(super) fn describe_owned_child_death_with(
                  (self-probe: {how}), so if the target confined syscalls, p11scope's own \
                  uretprobes are the likely cause and the capture will be missing its returns"
             )),
+            KernelVerdict::Clean if doubtful_hooks => {}
             KernelVerdict::Clean => message.push_str(
                 ". This kernel exempts the uretprobe trampoline from seccomp, so p11scope's \
                  uretprobes are not the cause",
@@ -81,6 +103,10 @@ pub(super) fn describe_owned_child_death_with(
 }
 
 /// Production wiring for [`describe_owned_child_death_with`].
-pub(crate) fn describe_owned_child_death(exit_code: i32, attached_probes: usize) -> Option<String> {
-    describe_owned_child_death_with(exit_code, attached_probes, probe_kernel)
+pub(crate) fn describe_owned_child_death(
+    exit_code: i32,
+    attached_probes: usize,
+    manifest_hooks: bool,
+) -> Option<String> {
+    describe_owned_child_death_with(exit_code, attached_probes, manifest_hooks, probe_kernel)
 }

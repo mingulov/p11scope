@@ -327,7 +327,7 @@ fn an_owned_child_needs_positive_kernel_evidence() {
 fn an_ordinary_exit_is_never_described_as_a_death() {
     for code in [0, 1, 42, 127, 128] {
         assert_eq!(
-            describe_owned_child_death_with(code, 136, || panic!("must not probe")),
+            describe_owned_child_death_with(code, 136, false, || panic!("must not probe")),
             None,
             "exit {code}"
         );
@@ -338,7 +338,7 @@ fn an_ordinary_exit_is_never_described_as_a_death() {
 /// ordinary exit code.
 #[test]
 fn a_signalled_death_is_named_as_one() {
-    let message = describe_owned_child_death_with(128 + libc::SIGTERM, 136, || {
+    let message = describe_owned_child_death_with(128 + libc::SIGTERM, 136, false, || {
         panic!("SIGTERM is not this defect's shape")
     })
     .expect("a signalled death must be described");
@@ -351,7 +351,7 @@ fn a_signalled_death_is_named_as_one() {
 #[test]
 fn the_two_measured_shapes_consult_the_kernel_and_say_what_it_found() {
     for signal in [libc::SIGSYS, libc::SIGSEGV] {
-        let affected = describe_owned_child_death_with(128 + signal, 136, || {
+        let affected = describe_owned_child_death_with(128 + signal, 136, false, || {
             KernelVerdict::Affected("the probe child was killed by SIGSYS")
         })
         .expect("described");
@@ -360,15 +360,31 @@ fn the_two_measured_shapes_consult_the_kernel_and_say_what_it_found() {
             "{affected}"
         );
 
-        let clean = describe_owned_child_death_with(128 + signal, 136, || KernelVerdict::Clean)
+        let clean = describe_owned_child_death_with(128 + signal, 136, false, || KernelVerdict::Clean)
             .expect("described");
         assert!(clean.contains("not the cause"), "{clean}");
 
-        let unknown = describe_owned_child_death_with(128 + signal, 136, || {
+        let unknown = describe_owned_child_death_with(128 + signal, 136, false, || {
             KernelVerdict::Unknown("no bpf".into())
         })
         .expect("described");
         assert!(unknown.contains("cannot be ruled out"), "{unknown}");
+    }
+}
+
+/// With hooks from a manifest in the program, no crash is called somebody
+/// else's.
+#[test]
+fn a_crash_with_manifest_hooks_is_never_called_another_cause() {
+    for signal in [libc::SIGSEGV, libc::SIGILL] {
+        let message = describe_owned_child_death_with(128 + signal, 136, true, || {
+            KernelVerdict::Clean
+        })
+        .expect("described");
+        assert!(
+            message.contains("cannot be ruled out") && !message.contains("not the cause"),
+            "{message}"
+        );
     }
 }
 
@@ -377,7 +393,7 @@ fn the_two_measured_shapes_consult_the_kernel_and_say_what_it_found() {
 #[test]
 fn a_death_with_no_probe_attached_is_never_blamed_on_our_uretprobes() {
     for signal in [libc::SIGSYS, libc::SIGSEGV] {
-        let message = describe_owned_child_death_with(128 + signal, 0, || {
+        let message = describe_owned_child_death_with(128 + signal, 0, false, || {
             panic!("no probe was attached, so the kernel cannot be at issue")
         })
         .expect("described");

@@ -438,8 +438,11 @@ pub(in crate::run) fn run_owned_inner_with_host(
     // status is available and folding a SIGSYS into a bare exit code would be
     // the tool hiding a kill it may itself have caused (uretprobe_hazard §1).
     if let Some(code) = owned.exit_code
-        && let Some(explanation) =
-            uretprobe_hazard::describe_owned_child_death(code, evidence.attached_probes)
+        && let Some(explanation) = uretprobe_hazard::describe_owned_child_death(
+            code,
+            evidence.attached_probes,
+            !args.manifests.is_empty(),
+        )
     {
         emit_capture_diagnostic(&format!("p11scope: {explanation}"));
     }

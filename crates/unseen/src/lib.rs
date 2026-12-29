@@ -276,9 +276,11 @@ pub struct UnseenPrograms {
     /// Processes that ended and were let go to keep the limit, and when at the
     /// latest. A record of that end says nothing new.
     let_go: BTreeMap<u32, u64>,
-    /// Every process of the last list, with the start of the last list that
-    /// did not name it: it is not older. 0 when the first list named it.
+    /// Every process of the last list, with the start of the last whole list
+    /// before it was first named: it is not older. 0 when there was none.
     listed_since: BTreeMap<u32, u64>,
+    /// Start of the last whole list. Only such a list says who did not run.
+    last_whole: u64,
     /// Start of the last list; the inner `None`: no clock.
     last_list: Option<Option<u64>>,
     /// Start of the list before that one.
@@ -373,8 +375,8 @@ impl UnseenPrograms {
 
     /// The process that has the number now did not start before this.
     fn not_before(&self, pid: u32) -> u64 {
-        let last = self.last_list.flatten().unwrap_or(0);
-        self.listed_since.get(&pid).copied().unwrap_or(last)
+        let listed = self.listed_since.get(&pid).copied();
+        listed.unwrap_or(self.last_whole)
     }
 
     /// The one place that says whom the book leaves out: everybody but the
@@ -761,9 +763,15 @@ impl UnseenPrograms {
         self.list_before = previous;
         self.no_room.retain(|pid| live.contains(pid));
         self.let_go.retain(|_, end| *end >= previous);
-        self.listed_since.retain(|pid, _| live.contains(pid));
+        // A part of a list does not say who left, unless it has to make room.
+        if whole || self.listed_since.len() > MAX_RUNNING {
+            self.listed_since.retain(|pid, _| live.contains(pid));
+        }
         for pid in live {
-            self.listed_since.entry(*pid).or_insert(previous);
+            self.listed_since.entry(*pid).or_insert(self.last_whole);
+        }
+        if whole {
+            self.last_whole = start.unwrap_or(0);
         }
         let left = (self.lives.iter()).filter(|(pid, lives)| {
             !live.contains(pid) && lives.last().is_some_and(|life| !life.is_over())

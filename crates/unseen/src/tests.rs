@@ -746,3 +746,28 @@ fn an_end_told_after_a_later_list_does_not_say_when_the_program_started() {
     assert_eq!(end(&mut book, 9, 65), Ended::Unread { waited: false });
     assert_eq!(counts(&book), (1, 0, 0));
 }
+
+/// A list that names only a part does not say that the others did not run yet.
+#[test]
+fn a_part_of_the_list_does_not_say_who_had_not_started() {
+    let mut book = UnseenPrograms::default();
+    list(&mut book, &[], 10);
+    book.listed(
+        &live(&[]),
+        Some(50),
+        Some(51),
+        false,
+        only(&[7]),
+        BTreeSet::new,
+    );
+    list(&mut book, &[7], 60);
+    let no_limit = Some(Born {
+        ticks: 1,
+        not_before: None,
+    });
+    book.arrived(7, Some(62), no_limit);
+    // Its exec, told late: the same program.
+    book.started(7, 30, true);
+    book.finish(&[7], only(&[7]));
+    assert_eq!(counts(&book), (0, 1, 0));
+}

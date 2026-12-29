@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 // A PKCS#11 workload that keeps its own exact record of every call it makes.
 // Each event is one line appended to the truth file, so that threads, forked
 // children and exec'ed images all add to the same record.

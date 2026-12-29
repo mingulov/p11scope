@@ -1998,7 +1998,9 @@ class LiveLedgerHygieneTests(unittest.TestCase):
         self.assertTrue(ledger["rows"], "the live ledger must not be empty")
         for row in ledger["rows"]:
             with self.subTest(row.get("test")):
-                self.assertEqual(row["target"], "0.9.0")
+                # KI-68 is repaired in 0.8.4, so its rows expire there.
+                want = "0.8.4" if "KI-68" in row["issues"] else "0.9.0"
+                self.assertEqual(row["target"], want)
 
     def test_row_identity_helper_refuses_malformed_shapes(self):
         driver = {"name": "basic-matrix/cell2", "sha256": "s" * 64}

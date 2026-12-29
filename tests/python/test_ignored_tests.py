@@ -2303,7 +2303,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "COUNTER_BANK_PROOF_TESTS=0",
             "COUNTER_ARTIFACTS_TESTS=2",
             "DISCOVER_BTRFS_SUBVOL_TESTS=1",
-            "INTEGRATION_TESTS=44",
+            "INTEGRATION_TESTS=80",
         ):
             with self.subTest(pin=pin):
                 self.assertIn(pin, result.stdout)
@@ -2467,7 +2467,15 @@ class IgnoredTestsTests(unittest.TestCase):
                  "privileged_profile_pid_module_only_target_exit_ends_capture",
                  "privileged_profile_system_module_only_exact_counts",
                  "privileged_profile_system_module_only_unlisted_zero_records",
-                 "privileged_run_module_only_exact_counts"])
+                 "privileged_run_module_only_exact_counts",
+                 *(f"privileged_every_call_{library}_{naming}"
+                   for library in (
+                       "only_getfunctionlist", "only_getinterface",
+                       "only_getinterfacelist", "only_nss_names",
+                       "exports_all", "heap_table", "table_into_unlisted",
+                       "softhsm", "nss_softokn", "opensc", "p11_kit_proxy",
+                       "kryoptic")
+                   for naming in ("module_only", "module", "module_prearm"))])
             write_fake_integration_binary(
                 deps, "run_tree",
                 ["privileged_run_tree_shell_wrapper_shows_grandchild_calls",
@@ -2495,11 +2503,11 @@ class IgnoredTestsTests(unittest.TestCase):
             result = run_runner("--list-integration", str(deps))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
-        self.assertIn("integration (44)", result.stdout)
+        self.assertIn("integration (80)", result.stdout)
         for entry in INTEGRATION_EXPECTED:
             self.assertIn(entry, result.stdout)
         self.assertIn("verify: integration curation selects exactly one "
-                      "test per entry (44 entries)", result.stdout)
+                      "test per entry (80 entries)", result.stdout)
 
     def test_integration_list_mode_refuses_zero_selection(self):
         # The inventory_identity binary below is missing one of its two

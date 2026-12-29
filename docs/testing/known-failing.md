@@ -31,7 +31,7 @@ rows (never both, never neither). Optional fields: `hosts`, `since`,
   field it must equal the row `cell`.
 - `issues`: nonempty unique list of `KI-nn` ids. One row may cover two
   issues.
-- `target`: `0.7.3`, `0.8.0`, or `0.9.0`. A row expires at its target release:
+- `target`: `0.7.3`, `0.8.0`, `0.8.4`, or `0.9.0`. A row expires at its target release:
   once `docs/releases/v<target>.md` exists without the exact draft
   marker line (`Status: draft (not released)`), the row is refused.
   Draft-marked notes are not a release.
@@ -56,7 +56,8 @@ rows (never both, never neither). Optional fields: `hosts`, `since`,
   `p11scope_signature`.
 - `lane`: the lane that owns the fix. `reason`: nonempty printable
   plain human text. `last_green_sha`: newest passing commit, 40-hex,
-  or `unknown` (host-matrix rows only, when no passing commit was
+  or `unknown` (host-matrix rows, and `cell:` rows of mode `always`,
+  when no passing commit was
   observed — never write an unverified SHA).
 - `hosts`: optional unique nonempty subset of `github`, `vng`,
   `fedora`, `fedora-sm1` — but required for `host-matrix` rows, which

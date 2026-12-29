@@ -114,7 +114,7 @@ ISSUE_PRE_REGISTRY_HEADINGS = ("## Known limitations in 0.7.0", "## Known limita
 # Any other release section fails closed until it is named above.
 ISSUE_SECTION_RE = re.compile(r"(?m)^## Known limitations in \S.*$")
 ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
-TARGETS = {"0.7.3", "0.8.0", "0.9.0"}
+TARGETS = {"0.7.3", "0.8.0", "0.8.4", "0.9.0"}
 MODES = {"always", "intermittent"}
 HOSTS = {"fedora", "fedora-sm1", "vng", "github"}
 BASE_RUNNERS = {"privileged-lib", "python-suite", "python-suite-strict-browser", "host-matrix"}
@@ -379,6 +379,10 @@ def validate_row(raw, index):
             ord(character) < 32 or ord(character) == 127 for character in raw["reason"]):
         problems.append(f"{label}: reason must be nonempty printable plain text")
     if raw.get("runner") == "host-matrix" and raw.get("last_green_sha") == "unknown":
+        pass
+    # A cell that was written red has never passed either.
+    elif (raw.get("last_green_sha") == "unknown" and raw.get("mode") == "always"
+            and isinstance(raw.get("runner"), str) and raw["runner"].startswith("cell:")):
         pass
     elif not isinstance(raw["last_green_sha"], str) or not SHA_RE.fullmatch(raw["last_green_sha"]):
         problems.append(f"{label}: last_green_sha must be a 40-hex commit SHA"

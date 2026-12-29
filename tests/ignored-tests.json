@@ -2790,6 +2790,222 @@
       "cell": "live-kernel"
     },
     {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getfunctionlist_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getfunctionlist_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getfunctionlist_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getinterface_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getinterface_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getinterface_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getinterfacelist_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getinterfacelist_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_getinterfacelist_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_nss_names_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_nss_names_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_only_nss_names_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_exports_all_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_exports_all_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_exports_all_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_heap_table_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_heap_table_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_heap_table_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_table_into_unlisted_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_table_into_unlisted_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_table_into_unlisted_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_softhsm_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_softhsm_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_softhsm_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_nss_softokn_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_nss_softokn_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_nss_softokn_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_opensc_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_opensc_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_opensc_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_p11_kit_proxy_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_p11_kit_proxy_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_p11_kit_proxy_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_kryoptic_module_only",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_kryoptic_module",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
+      "file": "tests/module_only_cli.rs",
+      "path": "privileged_every_call_kryoptic_module_prearm",
+      "reason": "privileged: every call of the named library is counted, run/profile/trace (root BPF capture, ~20 s; needs the named provider installed)",
+      "cell": "live-kernel"
+    },
+    {
       "file": "src/forced_cells/burst_at_end.rs",
       "path": "forced_cells::burst_at_end::privileged_forced_burst_at_the_end_is_counted_in_the_programs_row",
       "reason": "privileged: calls in a burst right before a program ends (root, BPF, SoftHSM, trace probes)",

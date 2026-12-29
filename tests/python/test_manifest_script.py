@@ -302,6 +302,17 @@ int FC_Digest(void) { return 7; }
         subprocess.run(["strip", "--strip-all", library], check=True)
         return library, debug, expected
 
+    def test_a_header_offset_beyond_any_file_ends_with_exit_2(self):
+        library = self.library("far.so")
+        data = bytearray(library.read_bytes())
+        self.assertEqual(data[4], 2)
+        data[0x28:0x30] = (2**63).to_bytes(8, "little")  # e_shoff
+        broken = self.out("broken.so")
+        broken.write_bytes(bytes(data))
+        result = run(broken, "-o", self.out("broken.json"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_a_separate_debug_file_is_found_by_link_and_build_id(self):
         for way in ("given", "link", "build-id"):
             with self.subTest(way):

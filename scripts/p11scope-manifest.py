@@ -142,7 +142,7 @@ class Elf:
     def unpack(self, layout, at):
         try:
             return struct.unpack_from(layout, self.data, at)
-        except struct.error:
+        except (struct.error, OverflowError):
             raise Problem(f"{self.path}: the file ends in the middle of its ELF data") from None
 
     def text(self, at):

@@ -350,7 +350,7 @@ fn cgroup_native_owner_suspends_retired_member_and_keeps_history() {
     assert!(scene.coordinator.owner_of(scene.caller).is_some());
     assert_eq!(staged_counts(&scene), (1, 0, 0));
 
-    let dead_pid = scene.kill_child();
+    scene.kill_child();
     let successor = scene.spawn_second_child("ready-b");
     let successor_pid = successor.id();
     scene.child = Some(successor);

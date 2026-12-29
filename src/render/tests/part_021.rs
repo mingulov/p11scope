@@ -558,6 +558,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
         FileRefusal::OtherFile,
         FileRefusal::ThirdFile,
         FileRefusal::Forged,
+        FileRefusal::OpenForWriting,
     ] {
         row(PRIVATE, refusal.text(), refusal.text());
         row("pid 9", &format!("{PRIVATE}: {}", refusal.text()), refusal.text());

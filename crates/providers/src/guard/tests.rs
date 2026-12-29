@@ -21,6 +21,10 @@ impl Drop for Set {
     }
 }
 
+fn with_leases() {
+    set_up(true, |_| {});
+}
+
 fn asks() -> Asks {
     Asks {
         has_other_bytes: Box::new(|file, _| {
@@ -63,6 +67,7 @@ impl Library {
     }
 
     fn opened(dir: Arc<tempfile::TempDir>, path: PathBuf, has_other_bytes: HasOtherBytes) -> Self {
+        with_leases();
         let file = Arc::new(File::open(&path).unwrap());
         let told = Arc::new(AtomicUsize::new(0));
         let tell = told.clone();
@@ -178,45 +183,49 @@ fn no_hook_comes_back_before_the_writer_has_closed_the_file() {
     assert_eq!((after.set(), after.told()), (1, 0));
 }
 
-/// A writer that never ends must not keep the calls out of the report for good.
+/// However long he has it open. It is named once.
 #[test]
-fn a_file_that_stays_open_for_writing_is_hooked_after_the_limit() {
+fn a_file_that_stays_open_for_writing_gets_no_hook() {
     let library = Library::new();
     drop(library.hook(Duration::ZERO).unwrap());
-    let _writer = OpenOptions::new().write(true).open(&library.path).unwrap();
+    let writer = OpenOptions::new().write(true).open(&library.path).unwrap();
     until(|| library.told() == 1);
-    assert!(is_being_written(&library.opened_again().hooked.file));
+    let next = library.opened_again();
+    assert!(is_being_written(&next.hooked.file));
     let guard = GUARD.get().unwrap();
     let own = FileId::of(&library.hooked.file).unwrap();
-    for left in lock(&guard.left).iter_mut().filter(|it| it.file == own) {
-        left.refused_since = Instant::now().checked_sub(LONGEST_WRITE);
-    }
-    let next = library.opened_again();
-    assert!(!is_being_written(&next.hooked.file));
-    let _hook = next.hook(Duration::ZERO).unwrap();
-    assert_eq!((next.set(), next.has_lease(), next.told()), (1, false, 0));
-    let named = lock(&guard.named).clone();
-    assert!(named.contains(&Some(libc::EAGAIN)), "nobody is told");
+    let is_named = |since: Option<Instant>| {
+        let mut written = lock(&guard.written);
+        let it = written.iter_mut().find(|it| it.file == own).unwrap();
+        it.since = since.or(it.since);
+        it.is_named
+    };
+    assert!(!is_named(Instant::now().checked_sub(100 * LONG_WRITE)));
+    until(|| is_named(None));
+    assert!(next.hook(Duration::ZERO).is_err() && next.set() == 0);
+    drop(writer);
+    assert!(!is_being_written(&library.opened_again().hooked.file));
 }
 
-/// The writer has the file mapped from before the first hook. A write through a
-/// mapping can leave no new time, so the bytes are read when the lease comes.
+/// A library that is being copied into place has no hooks yet, and gets none.
 #[test]
-fn bytes_written_before_a_late_lease_are_not_missed() {
+fn a_new_file_that_is_being_written_gets_no_first_hook() {
+    with_leases();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("lib.so");
     std::fs::write(&path, "old").unwrap();
     let mut writer = OpenOptions::new().write(true).open(&path).unwrap();
+    assert!(is_being_written(&Arc::new(File::open(&path).unwrap())));
     let library = Library::at(dir, path);
-    let _hook = library.hook(Duration::ZERO).unwrap();
-    assert!(!library.has_lease());
+    assert!(library.hook(Duration::ZERO).is_err() && !library.has_lease());
+    assert_eq!((library.set(), library.told()), (0, 1), "it is read again");
     writer.write_all(b"new").unwrap();
     drop(writer);
-    until(|| library.told() == 1);
-    assert_eq!(
-        (library.set(), library.in_time.load(Ordering::SeqCst)),
-        (0, false)
-    );
+
+    let after = library.opened_again_as(Box::new(|_, _| false));
+    assert!(!is_being_written(&after.hooked.file));
+    let _hook = after.hook(Duration::ZERO).unwrap();
+    assert!(after.has_lease() && after.set() == 1);
 }
 
 /// A file is being read again after a gap: a writer does not wait for all of it.
@@ -264,6 +273,21 @@ fn a_panic_in_the_worker_does_not_end_the_work() {
     assert_eq!(library.set(), 0);
     assert!(began.elapsed() < Duration::from_secs(4));
     drop((before, bad, after));
+}
+
+/// The writer had the file open when the record was made. A write through a mapping
+/// can leave no new time, so the bytes are read when the lease comes.
+#[test]
+fn bytes_written_before_a_late_lease_are_not_missed() {
+    let library = Library::new();
+    let mut writer = OpenOptions::new().write(true).open(&library.path).unwrap();
+    until(|| library.told() == 1);
+    let next = library.opened_again();
+    writer.write_all(b"new").unwrap();
+    drop(writer);
+    until(|| next.told() == 1);
+    assert!(!next.in_time.load(Ordering::SeqCst));
+    assert!(next.hook(Duration::ZERO).is_err() && next.set() == 0);
 }
 
 /// None of these can write into the file, and nobody waits for them.
@@ -320,24 +344,6 @@ fn a_writer_waits_no_longer_than_the_limit() {
         assert!(!library.in_time.load(Ordering::SeqCst), "he wrote before");
         drop(hooks);
     }
-}
-
-/// The file is open for writing: a lease as soon as the writer has closed it.
-#[test]
-fn a_file_that_was_open_for_writing_gets_its_lease_later() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("lib.so");
-    let writer = File::create(&path).unwrap();
-    let file = Arc::new(File::open(&path).unwrap());
-    let hooked = hooked_file(&file, asks());
-    let set = Arc::new(AtomicUsize::new(1));
-    let hook = hooked.hook(|| Ok::<_, io::Error>(Set(set.clone(), Duration::ZERO)));
-    assert!(!lock(&hooked.lease).is_held);
-    drop(writer);
-    until(|| lock(&hooked.lease).is_held);
-    drop(OpenOptions::new().write(true).open(&path).unwrap());
-    assert_eq!(set.load(Ordering::SeqCst), 0);
-    drop(hook);
 }
 
 /// Opens as somebody who does not wait: refused while there is a lease.

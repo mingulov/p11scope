@@ -662,6 +662,7 @@
                   "another file is watched under the same number already; that one stays, and calls through this one are not counted",
                   "a library and its changed copy are watched under the same number already; calls through a third file are not counted",
                   "two different files with the same bytes have one number; which one a program uses is not known",
+                  "a library file is open for writing; calls into it are not counted until it is closed",
                   "physical identity is ambiguous; the collision group was not attached",
                   "static probe coverage gap incomplete",
                   "static probes detached and exact pairs reattached",

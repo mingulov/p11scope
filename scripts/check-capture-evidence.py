@@ -1463,6 +1463,10 @@ FILE_FORGED = (
     "two different files with the same bytes have one number; which one a "
     "program uses is not known"
 )
+FILE_OPEN_FOR_WRITING = (
+    "a library file is open for writing; calls into it are not counted until "
+    "it is closed"
+)
 # Audit F-13: render.rs `capture_skipped_out` emits this sixth reason when
 # equal mapping keys carry unequal or unavailable full opened-file
 # identities. It is a discovery-scope loss (subject `discovery subject`),
@@ -1907,6 +1911,7 @@ DISCOVERY_REASONS = {
     FILE_OTHER_FILE,
     FILE_THIRD_FILE,
     FILE_FORGED,
+    FILE_OPEN_FOR_WRITING,
     PHYSICAL_IDENTITY_AMBIGUITY,
     "static probe coverage gap incomplete",
     "static probes detached and exact pairs reattached",

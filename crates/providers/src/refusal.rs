@@ -17,6 +17,8 @@ pub enum FileRefusal {
     Forged,
     /// It is written right now.
     StillChanging,
+    /// Somebody has it open for writing.
+    OpenForWriting,
     /// A copy beside the file before it: that one has to be read again first.
     CopyWaits,
     /// Another file has the number, and nothing says how they belong together.
@@ -26,7 +28,7 @@ pub enum FileRefusal {
 }
 
 impl FileRefusal {
-    pub fn text(self) -> &'static str {
+    pub const fn text(self) -> &'static str {
         match self {
             Self::NotProven => {
                 "the kernel could not say whether this is the file that is watched under the same \
@@ -38,6 +40,10 @@ impl FileRefusal {
                  is not known"
             }
             Self::StillChanging => "a library file is changing; it is hooked again once it is read",
+            Self::OpenForWriting => {
+                "a library file is open for writing; calls into it are not counted until it is \
+                 closed"
+            }
             Self::CopyWaits => SECOND_COPY_REASON,
             Self::OtherFile => {
                 "another file is watched under the same number already; that one stays, and calls \

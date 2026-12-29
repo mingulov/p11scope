@@ -956,7 +956,7 @@ fn fold_by_names(pinned: &mut PinnedObjects) -> usize {
             found_by: FoundBy::Bytes,
             hooks: Hooks::Count,
         });
-        match choose(held.as_slice(), PassFacts::default()) {
+        match choose(held.as_slice(), PassFacts::default(), || false) {
             FileChoice::Known(first) => {
                 folded.insert(*id, first);
             }

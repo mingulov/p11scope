@@ -164,6 +164,7 @@ fn hooks_leave_a_file_for_other_bytes_and_not_for_new_times() {
     if !crate::test_support::isolation::enter(TEST, "hooks-leave-for-other-bytes") {
         return;
     }
+    p11scope_providers::guard::set_up(true, |_| {});
     let time = std::time::Duration::from_secs(20);
     for is_in_a_container in [false, true] {
         let dir = tempfile::tempdir().unwrap();

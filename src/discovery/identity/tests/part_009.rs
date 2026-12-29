@@ -914,3 +914,28 @@
             "the first detection keeps its bracket: a later pass never moves last-ok"
         );
     }
+
+/// A library that somebody has open for writing is not filed, so that it gets no
+/// hooks. The engine gets the file, to ask it again.
+/// In a process of its own, because leases are switched on for all of it, and
+/// another thread that starts a program has every open file for a moment.
+#[test]
+fn a_file_that_is_open_for_writing_is_not_filed() {
+    const TEST: &str = "discovery::identity::tests::a_file_that_is_open_for_writing_is_not_filed";
+    if !crate::test_support::isolation::enter(TEST, "open-for-writing") {
+        return;
+    }
+    p11scope_providers::guard::set_up(true, |_| {});
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lib.so");
+    let writer = std::fs::File::create(&path).unwrap();
+    let pin = || crate::discovery::identity::test_fixture::real_scan_pin(&path, None, 1, "sha");
+    let mut all = PinnedObjects::empty();
+    all.absorb(pin());
+    assert_eq!(all.pinned().count(), 0);
+    let files = all.take_open_for_writing();
+    let key = *files.keys().next().expect("the engine is not told");
+    assert!(all.rejects(key) && all.rewritten().contains_key(&key));
+    drop(writer);
+    assert_eq!(pin().pinned().count(), 1);
+}

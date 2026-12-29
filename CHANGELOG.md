@@ -118,8 +118,10 @@ versioned separately and are opaque, exact dispatch keys.
 - Writing other content into a library file during a capture no longer breaks
   the programs that load it ([KI-60](docs/known-limitations.md#ki-60)). All
   commands take their probes out before the first byte changes; the program that
-  writes waits for that, normally some hundredths of a second. The probes come
-  back when it has closed the file. This needs
+  writes waits for that, normally some hundredths of a second. No probe is set in
+  a library that a program has open for writing, also at the start of a capture;
+  the report names that as a gap, and the probes come when the file is closed.
+  This needs
   `CAP_LEASE`, which root has and which is new in the list of capabilities.
   Without it, and with `run --pause never`, the probes leave after the write,
   now also with `inventory`.

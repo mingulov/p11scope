@@ -114,8 +114,17 @@ gets wrong results. p11scope now takes its probes out before the first byte
 changes, with every command: the program that writes waits in its `open` until
 the probes are out, normally some hundredths of a second. When it has closed the
 file, the file is read and hooked again; calls until then are missing, and the
-report says so. A program that keeps the file open for writing for more than 30
-seconds is not waited for any longer; p11scope says so on standard error.
+report says so.
+
+No probe is set in a library file while a program has it open for writing, however
+long that is, also when p11scope sees the file for the first time. The report then
+has the gap "a library file is open for writing; calls into it are not counted
+until it is closed", and after about 5 seconds a line on standard error names the
+library. A program that never closes such a file keeps its calls out of the
+report; this can be so with a library that a program makes in memory
+(`memfd_create`). With `--module-only`, a listed library that is open for writing
+when the capture starts gets no probes later either.
+
 `touch`, a new mode and a new file put in place of the old
 one, as package managers and `mv` do, hold up nobody.
 
@@ -128,9 +137,8 @@ programs that load the file in that time can break, when
 
 - p11scope has no `CAP_LEASE`. Root has it; with file capabilities or in a
   container add it to the others;
-- the file system has no leases, as some network file systems, or somebody has
-  the file open for writing when it is hooked for the first time. p11scope says
-  so for these and for a missing `CAP_LEASE`, once on standard error;
+- the file system has no leases, as some network file systems. p11scope says so
+  for this and for a missing `CAP_LEASE`, once on standard error;
 - the capture runs with `run --pause never`, which holds up nobody. Here it can
   be some seconds until the probes are out; p11scope says so when it starts;
 - somebody writes directly into the upper folder of a container's overlay, not

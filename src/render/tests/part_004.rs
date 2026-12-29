@@ -46,6 +46,10 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
                 p11scope_providers::FileRefusal::Forged.text()
             ),
         },
+        Skipped {
+            subject: "/private/OVERLAY_SUBJECT_SENTINEL.so".into(),
+            reason: p11scope_providers::FileRefusal::OpenForWriting.text().into(),
+        },
     ];
     let mut ev = evidence();
     ev.skipped = skips.iter().map(capture_skipped_out).collect();
@@ -86,6 +90,10 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
         (
             "discovery subject",
             "two different files with the same bytes have one number; which one a program uses is not known",
+        ),
+        (
+            "discovery subject",
+            "a library file is open for writing; calls into it are not counted until it is closed",
         ),
     ];
     for document in [profile, metrics] {

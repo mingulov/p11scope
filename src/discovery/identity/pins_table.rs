@@ -198,6 +198,9 @@ pub struct PinnedObjects {
     /// Keys under which a changed copy waits: its hooks need a second look at the
     /// programs that have the file from before. The engine takes them out.
     pub(super) waiting_copies: BTreeSet<ObjectKey>,
+    /// The files that got no hooks because somebody has them open for writing. The
+    /// engine takes them out, and asks them until he has closed them.
+    pub(super) open_for_writing: BTreeMap<ObjectKey, std::sync::Arc<std::fs::File>>,
     pub(super) ambiguous_keys: BTreeSet<ObjectKey>,
     pub(super) ambiguity_published: BTreeSet<ObjectKey>,
     pub(super) ownership: BTreeMap<ProcessViewId, ViewClaims>,
@@ -244,6 +247,7 @@ impl Clone for PinnedObjects {
             proven_collision_keys: self.proven_collision_keys.clone(),
             rewritten: self.rewritten.clone(),
             waiting_copies: self.waiting_copies.clone(),
+            open_for_writing: self.open_for_writing.clone(),
             ambiguous_keys: self.ambiguous_keys.clone(),
             ambiguity_published: self.ambiguity_published.clone(),
             ownership: self.ownership.clone(),

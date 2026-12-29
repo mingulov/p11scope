@@ -107,7 +107,7 @@ impl Engine {
     ) -> Result<LiveCandidate> {
         self.retire
             .note_rejected(candidate_pins.newly_rejected_keys(self.publish.pinned()));
-        self.note_rewritten_files(&candidate_pins, &[]);
+        self.note_rewritten_files(&mut candidate_pins, &[]);
         self.note_waiting_copies(&mut candidate_pins, &[]);
         self.publish.forget_loader_plan();
         self.note_object_skips(skipped);

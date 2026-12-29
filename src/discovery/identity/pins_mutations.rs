@@ -276,9 +276,17 @@ impl PinnedObjects {
         let facts = PassFacts {
             forged,
             one_name: !self.can_give_up(&entry.raw),
-            being_written: p11scope_providers::guard::is_being_written(entry.file.arc()),
         };
-        match choose(&held, facts) {
+        let is_being_written = || p11scope_providers::guard::is_being_written(entry.file.arc());
+        let choice = choose(&held, facts, is_being_written);
+        if choice == FileChoice::LookAgain(LookFor::Writer) {
+            self.open_for_writing.insert(key, entry.file.arc().clone());
+            skipped.push(Skipped {
+                subject: entry.path.clone(),
+                reason: LookFor::Writer.meanwhile().text().into(),
+            });
+        }
+        match choice {
             FileChoice::Known(id) => {
                 self.join(id, entry);
                 return Some(id);
@@ -300,7 +308,7 @@ impl PinnedObjects {
             }
             // The hooks of the old bytes have to leave first; then the file is
             // read again.
-            FileChoice::NewBytes(_) | FileChoice::LookAgain(LookFor::Bytes) => {
+            FileChoice::NewBytes(_) | FileChoice::LookAgain(LookFor::Bytes | LookFor::Writer) => {
                 self.refuse_collision(key);
                 let files = held.iter().filter(|it| it.relation.is_one_file());
                 self.rewritten.insert(key, files.map(|it| it.id).collect());

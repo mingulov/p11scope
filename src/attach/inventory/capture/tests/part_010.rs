@@ -354,8 +354,14 @@ fn calls_count_again_after_a_noticed_change_was_undone() {
 
 /// Calls that were not read yet when somebody opened the library for writing: the
 /// hooks left before he wrote, so all of them are in the row of the old file.
+/// In a process of its own, because leases are switched on for all of it.
 #[test]
 fn calls_before_a_write_count_also_when_they_are_read_after_it() {
+    const TEST: &str = "attach::inventory::capture::tests::calls_before_a_write_count_also_when_they_are_read_after_it";
+    if !crate::test_support::isolation::enter(TEST, "calls-before-a-write") {
+        return;
+    }
+    p11scope_providers::guard::set_up(true, |_| {});
     for is_told_first in [false, true] {
         let mut fixture = SetFixture::new(16);
         let mut harness = Harness::new(16, None);

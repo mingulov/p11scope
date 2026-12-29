@@ -373,6 +373,7 @@ pub(super) const LOADER_ARM_LEDGER_FULL: &str = "the bounded loader-arm catch-up
 /// keep the generic fallback.
 pub(super) const DISCOVERY_WORK_CEILING_DEFERRED: &str = "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval";
 /// A program whose mappings changed during each of up to 30 looks at it.
+pub(super) const OPEN_FOR_WRITING: &str = p11scope_providers::FileRefusal::OpenForWriting.text();
 pub(super) const MAPPINGS_KEPT_CHANGING: &str = "a program changed its mappings each time p11scope read it, so a library was not looked at in that program; its calls may be missing";
 pub(super) const MANIFEST_OBJECT_UNAVAILABLE: &str = "manifest object unavailable";
 pub(super) const PREARM_OBJECT_UNAVAILABLE: &str = "prearm object unavailable";

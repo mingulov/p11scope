@@ -149,23 +149,32 @@ fn tick_deferral_causes_project_from_their_producers() {
 }
 
 #[test]
-fn a_missing_loader_hook_is_said_in_the_coverage_line() {
+fn what_keeps_hooks_out_is_said_in_the_coverage_line() {
     use crate::cli::TextVerbosity;
-    let mut ev = super::tests::evidence();
-    ev.skipped = vec![capture_skipped_out(&Skipped {
-        subject: "live loader arming".into(),
-        reason: LOADER_HOOK_UNSET_REASON.into(),
-    })];
-    ev.verdict();
-    for verbosity in [TextVerbosity::Concise, TextVerbosity::Verbose] {
-        let text = scope_summary_with_verbosity("pid", &[], &ev, verbosity);
-        // The verbose line has the capture's state between the two.
-        let said = match verbosity {
-            TextVerbosity::Concise => format!("calls may be missing ({LOADER_HOOK_UNSET_REASON})"),
-            _ => format!("({LOADER_HOOK_UNSET_REASON} (skipped)"),
-        };
-        assert!(text.contains(&said), "{text}");
-        assert!(!text.contains("could not be set: 1"), "{text}");
-        assert!(!text.contains("discovery step"), "{text}");
+    let reasons = [
+        ("live loader arming", LOADER_HOOK_UNSET_REASON),
+        ("/home/me/lib.so", OPEN_FOR_WRITING),
+    ];
+    for (subject, reason) in reasons {
+        let mut ev = super::tests::evidence();
+        let row = capture_skipped_out(&Skipped {
+            subject: subject.into(),
+            reason: reason.into(),
+        });
+        assert_eq!(row.reason, reason);
+        ev.skipped = vec![row];
+        ev.verdict();
+        for verbosity in [TextVerbosity::Concise, TextVerbosity::Verbose] {
+            let text = scope_summary_with_verbosity("pid", &[], &ev, verbosity);
+            // The verbose line has the capture's state between the two.
+            let said = match verbosity {
+                TextVerbosity::Concise => format!("calls may be missing ({reason})"),
+                _ => format!("({reason} (skipped)"),
+            };
+            assert!(text.contains(&said), "{text}");
+            assert!(!text.contains(&format!("{reason}: 1")), "{text}");
+            assert!(!text.contains("discovery step"), "{text}");
+            assert!(!text.contains("/home/me"), "{text}");
+        }
     }
 }

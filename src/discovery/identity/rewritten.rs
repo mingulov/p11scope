@@ -51,6 +51,13 @@ impl PinnedObjects {
         std::mem::take(&mut self.waiting_copies)
     }
 
+    /// The files that wait for a writer.
+    pub(crate) fn take_open_for_writing(
+        &mut self,
+    ) -> BTreeMap<ObjectKey, std::sync::Arc<std::fs::File>> {
+        std::mem::take(&mut self.open_for_writing)
+    }
+
     /// Nothing is read again: the keys stay refused.
     pub(crate) fn leave_rewritten(&mut self) {
         self.rewritten.clear();

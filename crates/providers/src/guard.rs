@@ -16,12 +16,13 @@
 //! kernel lets the writer go on after its own limit
 //! (`/proc/sys/fs/lease-break-time`, 45 s).
 //!
-//! Hooks that left for a writer do not come back while he has the file open: see
-//! [`is_being_written`].
+//! A file that somebody has open for writing gets no hooks, however long that
+//! lasts: calls that are missing and named are better than a program that breaks.
+//! See [`is_being_written`].
 //!
-//! There is not always a lease: it needs `CAP_LEASE`, a file system that has
-//! leases, and a file that nobody has open for writing. Then the change is seen
-//! after it happened, by whoever asks for the bytes of the file.
+//! There is not always a lease: it needs `CAP_LEASE` and a file system that has
+//! leases. Without one the file is hooked all the same, and a change is seen after
+//! it happened, by whoever asks for the bytes of the file.
 
 use scopekit_hostenv::caps::{CAP_DAC_READ_SEARCH_BIT, CAP_LEASE_BIT, drop_to_keep};
 use std::any::Any;
@@ -30,6 +31,7 @@ use std::io;
 use std::os::fd::{AsRawFd as _, RawFd};
 use std::os::unix::fs::MetadataExt as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -38,13 +40,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(10);
 /// The leases are looked at this often also without a signal, and files without
 /// one are tried again.
 const ROUND: Duration = Duration::from_secs(1);
-/// So many tries go by before a file without a lease is named: a file that was
-/// just written can still be open.
-const TRIES: u32 = 5;
-/// So long a file whose hooks left for a writer stays without them while it is
-/// open for writing. A program can keep it open for good, and the calls are to be
-/// counted then all the same.
-const LONGEST_WRITE: Duration = Duration::from_secs(30);
+/// A file that is open for writing for longer is named: most are only being copied.
+const LONG_WRITE: Duration = Duration::from_secs(5);
 
 /// What keeps a hook set. It is only held; dropping it takes the hook out.
 type Link = Box<dyn Any + Send>;
@@ -128,14 +125,15 @@ struct Hooks {
 #[derive(Default)]
 struct Lease {
     is_held: bool,
-    refused: u32,
+    /// It was asked for before and not given.
+    was_refused: bool,
     /// Since when the hooks have to leave.
     broken: Option<Instant>,
     /// For a moment there was no lease, and somebody may have written.
     had_a_gap: bool,
     /// A thread reads the file or takes the hooks out.
     has_worker: bool,
-    /// Hooks left this file for a writer, and it is still open for writing.
+    /// The file is open for writing, and gets no hooks.
     has_to_wait: bool,
 }
 
@@ -149,25 +147,35 @@ impl FileId {
     }
 }
 
-/// A file that hooks left for a writer. Known until there is a lease again.
-struct Left {
+/// A file that hooks left for a writer, or that got none because of him. Known
+/// until there is a lease.
+struct Written {
     file: FileId,
-    /// Since when a lease is refused because the file is open for writing.
-    refused_since: Option<Instant>,
+    /// Since when it is known to be open for writing.
+    since: Option<Instant>,
+    is_named: bool,
 }
 
-/// Before the first hook: whether writers may be held up at all, and what is
-/// called once for each reason why files have no lease. Without this there are
-/// leases, and nobody is told.
+/// What the user has to know.
+pub enum Notice<'a> {
+    /// Files are hooked without a lease, for this reason. Once for each.
+    NoLease(&'a io::Error),
+    /// This file is open for writing for some time and has no hooks. Once for each
+    /// file.
+    OpenForWriting(&'a Path),
+}
+
+/// Before the first hook: whether writers may be held up at all, and who is told.
+/// Without this there is no lease, and nobody is told.
 pub fn set_up(may_wait: bool, tell: Tell) {
     let _ = SET_UP.set((may_wait, tell));
 }
 static SET_UP: OnceLock<(bool, Tell)> = OnceLock::new();
-type Tell = fn(&io::Error);
+type Tell = fn(Notice<'_>);
 
-fn tell(why: &io::Error) {
+fn tell(what: Notice<'_>) {
     if let Some((_, tell)) = SET_UP.get() {
-        tell(why);
+        tell(what);
     }
 }
 
@@ -175,7 +183,7 @@ struct Guard {
     files: Mutex<Vec<Known>>,
     thread: libc::pid_t,
     named: Mutex<Vec<Option<i32>>>,
-    left: Mutex<Vec<Left>>,
+    written: Mutex<Vec<Written>>,
 }
 static GUARD: OnceLock<Guard> = OnceLock::new();
 
@@ -193,6 +201,10 @@ impl Known {
     }
 }
 
+fn nobody_may_wait() -> bool {
+    !SET_UP.get().is_some_and(|(may_wait, _)| *may_wait)
+}
+
 fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every state between two statements is a safe one.
     it.lock().unwrap_or_else(PoisonError::into_inner)
@@ -208,13 +220,13 @@ pub fn hooked_file(file: &Arc<File>, asks: Asks) -> Arc<HookedFile> {
             asks,
         })
     };
-    if SET_UP.get().is_some_and(|(may_wait, _)| !may_wait) {
+    if nobody_may_wait() {
         return new(asks);
     }
     let guard = match guard() {
         Ok(guard) => guard,
         Err(why) => {
-            tell(&why);
+            tell(Notice::NoLease(&why));
             return new(asks);
         }
     };
@@ -236,17 +248,17 @@ pub fn hooked_file(file: &Arc<File>, asks: Asks) -> Arc<HookedFile> {
     made
 }
 
-/// Whether hooks left this file for a writer who still has it open, for at most
-/// [`LONGEST_WRITE`]. Until then it gets no hooks, and what is read is not whole.
-/// [`HookedFile::hook`] refuses them, too; this is for whoever has to choose
-/// before that.
+/// Whether somebody has this file open for writing. Until he closes it, it gets no
+/// hooks, and what is read is not whole. [`HookedFile::hook`] refuses them, too;
+/// this is for whoever has to choose before that. Where there can be no lease
+/// nobody knows, and the answer is no.
 pub fn is_being_written(file: &Arc<File>) -> bool {
-    let Some(guard) = GUARD.get() else {
-        return false;
-    };
-    if !guard.hooks_left(file) {
+    if nobody_may_wait() {
         return false;
     }
+    let Ok(guard) = guard() else {
+        return false;
+    };
     // While this is locked nobody else begins or ends with the lease of `file`.
     let files = lock(&guard.files);
     let known = files.iter().find(|it| it.is_of(file));
@@ -260,14 +272,14 @@ pub fn is_being_written(file: &Arc<File>) -> bool {
             give_back(file.as_raw_fd());
             false
         }
-        Err(why) => guard.has_to_wait(file, &why),
+        Err(why) => guard.is_open_for_writing(file, &why),
     }
 }
 
 impl HookedFile {
     /// Sets a hook. `attach` runs while nobody can take the hooks out, so none is
-    /// set after they left; then it is refused. So it is while the file has to
-    /// wait for a writer.
+    /// set after they left; then it is refused. So it is while the file is open
+    /// for writing.
     pub fn hook<L: Send + 'static, E: From<io::Error>>(
         self: &Arc<Self>,
         attach: impl FnOnce() -> Result<L, E>,
@@ -303,15 +315,13 @@ impl HookedFile {
                 lease.is_held = true;
                 lease.has_to_wait = false;
                 // The bytes were read while somebody could write.
-                lease.had_a_gap = lease.refused > 0 || guard.hooks_left(&self.file);
+                lease.had_a_gap = lease.was_refused || guard.was_written(&self.file);
                 guard.forget(&self.file);
             }
             Err(why) => {
-                lease.refused = lease.refused.saturating_add(1);
-                lease.has_to_wait = guard.has_to_wait(&self.file, &why);
-                let may_be_a_moment = why.raw_os_error() == Some(libc::EAGAIN);
-                let is_long = lease.refused >= TRIES || guard.hooks_left(&self.file);
-                if !may_be_a_moment || (is_long && !lease.has_to_wait) {
+                lease.was_refused = true;
+                lease.has_to_wait = guard.is_open_for_writing(&self.file, &why);
+                if !lease.has_to_wait {
                     drop(lease);
                     guard.name(&why);
                 }
@@ -397,7 +407,7 @@ impl HookedFile {
         let mut hooks = lock(&self.hooks);
         hooks.have_left = true;
         if let Some(guard) = GUARD.get() {
-            guard.note_left(&self.file);
+            guard.note_written(&self.file);
         }
         while let Some(slot) = hooks.all.pop() {
             if let Some(slot) = slot.upgrade() {
@@ -439,43 +449,50 @@ impl Guard {
         take_lease(fd, self.thread).inspect_err(|_| give_back(fd))
     }
 
-    fn hooks_left(&self, file: &File) -> bool {
-        let left = lock(&self.left);
+    fn was_written(&self, file: &File) -> bool {
+        let written = lock(&self.written);
         // Nearly always there is none, and the file is not asked.
-        !left.is_empty() && FileId::of(file).is_some_and(|id| left.iter().any(|it| it.file == id))
+        !written.is_empty()
+            && FileId::of(file).is_some_and(|id| written.iter().any(|it| it.file == id))
     }
 
-    fn note_left(&self, file: &File) {
+    /// Hooks left the file. The time begins with the first lease that is refused.
+    fn note_written(&self, file: &File) {
         self.forget(file);
-        let refused_since = None;
-        let left = FileId::of(file).map(|file| Left {
+        let written = FileId::of(file).map(|file| Written {
             file,
-            refused_since,
+            since: None,
+            is_named: false,
         });
-        lock(&self.left).extend(left);
+        lock(&self.written).extend(written);
     }
 
     fn forget(&self, file: &File) {
-        let mut left = lock(&self.left);
-        if !left.is_empty() {
+        let mut written = lock(&self.written);
+        if !written.is_empty() {
             let id = FileId::of(file);
-            left.retain(|it| Some(it.file) != id);
+            written.retain(|it| Some(it.file) != id);
         }
     }
 
-    /// Whether a file without a lease gets no hooks yet. The first hooks of a file
-    /// do not wait: it is most likely whole already, and calls would be missing.
-    fn has_to_wait(&self, file: &File, why: &io::Error) -> bool {
+    /// Whether this is why there is no lease. No other reason keeps hooks out.
+    fn is_open_for_writing(&self, file: &File, why: &io::Error) -> bool {
         if why.raw_os_error() != Some(libc::EAGAIN) {
             return false;
         }
+        if !self.was_written(file) {
+            self.note_written(file);
+        }
         let id = FileId::of(file);
-        let mut left = lock(&self.left);
-        let left = left.iter_mut().find(|it| Some(it.file) == id);
-        left.is_some_and(|it| {
-            let since = it.refused_since.get_or_insert_with(Instant::now);
-            since.elapsed() < LONGEST_WRITE
-        })
+        let mut written = lock(&self.written);
+        if let Some(it) = written.iter_mut().find(|it| Some(it.file) == id) {
+            let is_long = it.since.get_or_insert_with(Instant::now).elapsed() >= LONG_WRITE;
+            if is_long && !std::mem::replace(&mut it.is_named, true) {
+                drop(written);
+                tell(Notice::OpenForWriting(&path_of(file)));
+            }
+        }
+        true
     }
 
     fn name(&self, why: &io::Error) {
@@ -483,7 +500,7 @@ impl Guard {
         if !named.contains(&why.raw_os_error()) {
             named.push(why.raw_os_error());
             drop(named);
-            tell(why);
+            tell(Notice::NoLease(why));
         }
     }
 
@@ -522,7 +539,7 @@ fn guard() -> io::Result<&'static Guard> {
         files: Mutex::default(),
         thread,
         named: Mutex::default(),
-        left: Mutex::default(),
+        written: Mutex::default(),
     }))
 }
 
@@ -592,6 +609,11 @@ fn take_lease(fd: RawFd, thread: libc::pid_t) -> io::Result<()> {
             && libc::fcntl(fd, libc::F_SETLEASE, libc::F_RDLCK) == 0
     };
     done.then_some(()).ok_or_else(io::Error::last_os_error)
+}
+
+/// As the kernel shows it now. Empty when it does not.
+fn path_of(file: &File) -> PathBuf {
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap_or_default()
 }
 
 /// Whether nobody broke the lease.

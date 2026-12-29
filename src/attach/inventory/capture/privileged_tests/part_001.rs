@@ -137,23 +137,39 @@ fn rows_of(rows: &[WitnessRow], pid: u32) -> Vec<&WitnessRow> {
     rows.iter().filter(|row| row.host_tgid == pid).collect()
 }
 
-/// Whether the code of `file` at `offset` is not in the memory of the process as
-/// it is in the file.
-fn has_a_hook(pid: u32, file: &std::path::Path, offset: u64) -> Result<bool> {
-    use std::os::unix::fs::{FileExt as _, MetadataExt as _};
-    let maps = std::fs::read(format!("/proc/{pid}/maps"))?;
-    let inode = std::fs::metadata(file)?.ino();
-    let maps = scopekit_procfs::maps::parse_maps(&maps).map_err(anyhow::Error::msg)?;
-    let map = maps.iter().find(|map| {
-        let bytes = map.file_offset..map.file_offset + (map.end - map.start);
-        map.inode == inode && map.permissions[2] == b'x' && bytes.contains(&offset)
-    });
-    let map = map.context("the program has not mapped the code")?;
-    let (mut in_file, mut in_memory) = ([0; 4], [0; 4]);
-    std::fs::File::open(file)?.read_exact_at(&mut in_file, offset)?;
-    let at = map.start + (offset - map.file_offset);
-    std::fs::File::open(format!("/proc/{pid}/mem"))?.read_exact_at(&mut in_memory, at)?;
-    Ok(in_file != in_memory)
+/// Maps the page of `file` that has the code at `offset`, as a program does
+/// that uses it. The closure says whether that code is now not the one of the
+/// file: a hook. The page stays mapped until the test process ends.
+fn mapped_code(file: &std::path::Path, offset: u64) -> Result<impl Fn() -> bool> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::FileExt as _;
+    const PAGE: u64 = 4096;
+    let file = std::fs::File::open(file)?;
+    let mut in_file = [0];
+    file.read_exact_at(&mut in_file, offset)?;
+    // SAFETY: a new private mapping at an address that the kernel chooses.
+    let page = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            PAGE as usize,
+            libc::PROT_READ | libc::PROT_EXEC,
+            libc::MAP_PRIVATE,
+            file.as_raw_fd(),
+            (offset / PAGE * PAGE).try_into()?,
+        )
+    };
+    ensure!(
+        page != libc::MAP_FAILED,
+        "{}",
+        std::io::Error::last_os_error()
+    );
+    let page = page.cast::<u8>();
+    Ok(move || {
+        // SAFETY: the byte is in the page mapped above, which is never unmapped,
+        // and the file does not become shorter.
+        let now = unsafe { page.add((offset % PAGE) as usize).read_volatile() };
+        now != in_file[0]
+    })
 }
 
 /// The thread that answers writers keeps the two rights that it needs.
@@ -177,6 +193,7 @@ fn ensure_guard_has_few_rights() -> Result<()> {
 #[test]
 #[ignore = "root-owned live BPF lane; a provider extended after activation is witnessed only after extend"]
 fn privileged_inventory_capture_extend_late_provider_lp64() -> Result<()> {
+    p11scope_providers::guard::set_up(true, |_| {});
     let a = OwnedFixture::build_n(false, 64)?;
     let b = OwnedFixture::build_n(false, 4)?;
     let mut set = InventoryAttachSet::new(budget(N));
@@ -267,19 +284,20 @@ fn privileged_inventory_capture_extend_late_provider_lp64() -> Result<()> {
         b2.object.index()
     );
     caller_a.finish()?;
+    // A running program cannot be written to, so B ends first.
+    caller_b.finish()?;
     // M8: B's provider modified in place after it was attached: the next
     // read's bounded pin recheck reports its object, once. Its hooks leave
     // before the writer gets the file.
     {
         use std::io::Write as _;
-        let has_hook = || has_a_hook(caller_b.child.id(), &b.path, b2.file_offset);
-        ensure!(has_hook()?, "no hook in the running program");
+        let has_hook = mapped_code(&b.path, b2.file_offset)?;
+        ensure!(has_hook(), "no hook in the mapped code");
         ensure_guard_has_few_rights()?;
         let mut writer = std::fs::OpenOptions::new().append(true).open(&b.path)?;
-        ensure!(!has_hook()?, "the writer goes on while a hook is set");
+        ensure!(!has_hook(), "the writer goes on while a hook is set");
         writer.write_all(b"modified in place")?;
     }
-    caller_b.finish()?;
     let changed = capture.read_witnesses(read_window());
     ensure!(
         changed.changed_objects == [b2.object],
@@ -293,9 +311,10 @@ fn privileged_inventory_capture_extend_late_provider_lp64() -> Result<()> {
         again.changed_objects
     );
     eprintln!("C3_PIN_RECHECK changed_object={}", b2.object.index());
+    // The 64 of A and two roots: the 4 of B have left for the writer.
     let retired = stop(capture)?;
     ensure!(
-        retired.cleanup().closed == 70 && retired.cleanup().failures.is_empty(),
+        retired.cleanup().closed == 66 && retired.cleanup().failures.is_empty(),
         "{:?}",
         retired.cleanup()
     );

@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// Where nobody may be held up, a writer goes on at once, although a hook is set.
 #[test]
 fn without_leave_to_wait_there_is_no_lease() {
-    set_up(false, |why| panic!("nobody asked for a lease: {why}"));
+    set_up(false, |_| panic!("nobody asked for a lease"));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("lib.so");
     std::fs::write(&path, "old").unwrap();

@@ -61,7 +61,7 @@ impl InventoryAttachSet {
             };
         };
         let held = self.held_for(summary.key, &content, pins, id, prepared);
-        let choice = choose(&held, PassFacts::default());
+        let choice = choose(&held, PassFacts::default(), || false);
         match choice {
             FileChoice::Known(object) => {
                 self.record_view(summary.key, object);

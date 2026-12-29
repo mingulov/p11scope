@@ -320,8 +320,8 @@ def producer_reasons():
     handoff = set(handoff_const.values())
     assert (
         len(entry) == 2
-        and len(refusals) == 4
-        and len(discovery) == 29
+        and len(refusals) == 5
+        and len(discovery) == 30
         and len(run_tree) == 3
         and len(learned) == 24
         and len(metrics) == 1

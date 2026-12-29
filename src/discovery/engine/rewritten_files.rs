@@ -5,6 +5,7 @@
 //! written again and again waits longer every time.
 
 use super::*;
+use p11scope_providers::guard::is_being_written;
 
 pub(super) const SECOND: u64 = 1_000_000_000;
 /// The longest pause before a file is read again. One that stays unchanged
@@ -48,6 +49,8 @@ pub(in crate::discovery::engine) struct RewrittenFile {
     readings: u32,
     /// Readings of the present change that brought no hooks yet.
     retries: u32,
+    /// Somebody had this file open for writing when it was to be hooked.
+    written: Option<std::sync::Arc<std::fs::File>>,
     /// Looks at its old hooks that were not off yet.
     looks: u32,
     read_at: u64,
@@ -96,11 +99,32 @@ impl RewrittenFile {
         self.due = Some(now.saturating_add(pause));
     }
 
+    /// While somebody has it open for writing it is not read, only asked again
+    /// soon, however long that lasts. The end of that is a new change.
+    fn waits_for_a_writer(
+        &mut self,
+        now: u64,
+        is_being_written: impl Fn(&std::sync::Arc<std::fs::File>) -> bool,
+    ) -> bool {
+        let Some(written) = &self.written else {
+            return false;
+        };
+        let waits = is_being_written(written);
+        if waits {
+            self.due = Some(now.saturating_add(SECOND));
+        } else {
+            self.written = None;
+            self.retries = 0;
+        }
+        waits
+    }
+
     /// Nothing more is owed for it.
     fn ends(&mut self) {
         self.due = None;
         self.asked = false;
         self.proved = false;
+        self.written = None;
         self.views.clear();
     }
 }
@@ -263,9 +287,10 @@ impl Engine {
     /// processes among `rows` that have them.
     pub(in crate::discovery::engine) fn note_rewritten_files(
         &mut self,
-        pins: &PinnedObjects,
+        pins: &mut PinnedObjects,
         rows: &[ScannedModule],
     ) {
+        let mut open_for_writing = pins.take_open_for_writing();
         for (key, old) in pins.rewritten().clone() {
             let has_it = |row: &&ScannedModule| has_file(row, key);
             let views = rows.iter().filter(has_it).map(|row| row.view).collect();
@@ -274,6 +299,9 @@ impl Engine {
             let file = self.rewritten_files.files.entry(key).or_default();
             file.proved |= file.waits();
             file.objects.extend(old.intersection(&committed));
+            if let Some(written) = open_for_writing.remove(&key) {
+                file.written = Some(written);
+            }
         }
     }
 
@@ -341,8 +369,8 @@ impl Engine {
         if !refused.is_empty() {
             let modules = self.publish.modules().iter();
             let rows: Vec<_> = modules.map(|module| module.scanned.clone()).collect();
-            let pins = self.publish.pinned().clone();
-            self.note_rewritten_files(&pins, &rows);
+            let mut pins = self.publish.pinned().clone();
+            self.note_rewritten_files(&mut pins, &rows);
             changed.extend(refused);
         }
         self.retire.note_rejected(changed);
@@ -505,6 +533,10 @@ impl Engine {
                     continue;
                 }
             }
+            let file = self.rewritten_files.files.entry(key).or_default();
+            if file.waits_for_a_writer(now, is_being_written) {
+                continue;
+            }
             let file = &self.rewritten_files.files[&key];
             let pids: Vec<_> = self
                 .view_table
@@ -632,5 +664,23 @@ mod tests {
         assert_eq!(pauses[..9], [0, 0, 1, 2, 4, 8, 16, 32, 60]);
         assert!(pauses[9..].iter().all(|pause| *pause == 60));
         assert_eq!(change(&mut files, LONGEST_PAUSE), 0);
+    }
+
+    /// A file that is open for writing is asked every second, also after a long
+    /// time: hooks come soon after the writer is done.
+    #[test]
+    fn a_file_that_is_open_for_writing_is_asked_every_second() {
+        let written = tempfile::tempfile().unwrap();
+        let mut file = RewrittenFile {
+            written: Some(written.into()),
+            retries: 6,
+            ..RewrittenFile::default()
+        };
+        for now in [0, SECOND, 90 * SECOND] {
+            assert!(file.waits_for_a_writer(now, |_| true));
+            assert_eq!(file.due, Some(now + SECOND));
+        }
+        assert!(!file.waits_for_a_writer(91 * SECOND, |_| false));
+        assert!(file.written.is_none() && file.retries == 0);
     }
 }

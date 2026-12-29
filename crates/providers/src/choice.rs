@@ -136,9 +136,6 @@ pub struct PassFacts {
     pub forged: bool,
     /// The held file would have no name left if the seen one took its own.
     pub one_name: bool,
-    /// Hooks left the seen file for a writer who still has it open: see
-    /// [`crate::guard::is_being_written`].
-    pub being_written: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +161,8 @@ pub enum LookFor {
     Proof,
     /// The bytes, once they rest.
     Bytes,
+    /// The end of a writer who has the file open.
+    Writer,
 }
 
 impl LookFor {
@@ -173,21 +172,28 @@ impl LookFor {
             Self::Users => FileRefusal::CopyWaits,
             Self::Proof => FileRefusal::NotProven,
             Self::Bytes => FileRefusal::StillChanging,
+            Self::Writer => FileRefusal::OpenForWriting,
         }
     }
 }
 
 /// The rule. `held` is every file that is held under the number or has the bytes
-/// of the seen one.
-pub fn choose<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {
-    match choose_by_what_is_held(held, facts) {
+/// of the seen one. A file that would get hooks now is asked first whether
+/// somebody has it open for writing ([`crate::guard::is_being_written`]).
+pub fn choose<I: Copy>(
+    held: &[Held<I>],
+    facts: PassFacts,
+    is_being_written: impl FnOnce() -> bool,
+) -> FileChoice<I> {
+    let choice = choose_by_what_is_held(held, facts);
+    let gets_hooks = matches!(
+        choice,
         FileChoice::New | FileChoice::Beside(_) | FileChoice::NewBytes(_)
-            if facts.being_written =>
-        {
-            FileChoice::LookAgain(LookFor::Bytes)
-        }
-        choice => choice,
+    );
+    if gets_hooks && is_being_written() {
+        return FileChoice::LookAgain(LookFor::Writer);
     }
+    choice
 }
 
 fn choose_by_what_is_held<I: Copy>(held: &[Held<I>], facts: PassFacts) -> FileChoice<I> {

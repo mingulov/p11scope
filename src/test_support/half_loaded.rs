@@ -20,6 +20,11 @@ extern unsigned long their_data[2];
 #define VERSION 0x0203
 #define SLOTS 70
 #define BEHIND (void *)C_Sign, their_data
+#elif defined ONE_WORD_BEHIND
+extern unsigned long C_Sign(void);
+#define VERSION 0x0203
+#define SLOTS 69
+#define BEHIND (void *)C_Sign
 #else
 #define VERSION 0x2802
 #define SLOTS 68
@@ -39,6 +44,10 @@ extern unsigned long C_Sign(void);
 #ifdef INTERFACE
 extern KIND struct list table;
 struct interface { const char *name; const void *list; unsigned long flags; };
+#ifdef ONE_WORD_BEHIND
+/* The list is the last of the data. */
+__attribute__((section(".data.rel.ro")))
+#endif
 struct interface interfaces[1] __attribute__((visibility("hidden"))) = { { "PKCS 11", &table, 0 } };
 unsigned long C_GetInterfaceList(struct interface *out, unsigned long *count) {
   if (out) *out = interfaces[0];

@@ -104,7 +104,14 @@ pub fn table_at<S: TableSource>(
     if !whole && !(shape.version.0 == 3 && there(OLD_FIELDS)) {
         return Ok(None);
     }
-    let count = if whole { shape.fields } else { OLD_FIELDS };
+    // A list whose end is not there keeps its old part. A word that is there and
+    // is no function still tells that the list ends before it.
+    let count = if whole {
+        shape.fields
+    } else {
+        let more = (OLD_FIELDS..shape.fields).take_while(|fields| there(*fields));
+        more.last().unwrap_or(OLD_FIELDS)
+    };
     let mut fields = Vec::with_capacity(count);
     let mut functions = 0;
     let mut wrong = None;
@@ -134,7 +141,7 @@ pub fn table_at<S: TableSource>(
         }
         fields.push(field);
     }
-    if wrong.is_some() {
+    if wrong.is_some() || !whole {
         fields.truncate(OLD_FIELDS);
     }
     if !fields.iter().any(|field| matches!(field, Field::Here(_))) {

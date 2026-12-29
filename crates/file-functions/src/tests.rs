@@ -123,6 +123,19 @@ fn swept(words: &[u64], from: usize) -> (Vec<(u64, Table<u64>)>, Swept) {
     sweep_tables(layout, &words, BASE, from * 8, &mut Words::new())
 }
 
+/// The words end before the list that the version stands for. What is there can
+/// still rule it out; what is not there proves nothing.
+#[test]
+fn a_list_that_is_cut_off_is_ruled_out_only_by_a_word_that_is_there() {
+    for (behind, ruled_out) in [(&[][..], false), (&[0, 0], false), (&[0, 7], true)] {
+        let mut words = table((3, 2), 68);
+        words.extend(behind);
+        let told = read(&words, FoundBy::Search).unwrap();
+        assert_eq!(told.fields.len(), 68, "{behind:?}");
+        assert_eq!((told.complete, told.longer_ruled_out), (false, ruled_out));
+    }
+}
+
 #[test]
 fn every_version_has_its_number_of_fields() {
     for (version, fields, complete) in [

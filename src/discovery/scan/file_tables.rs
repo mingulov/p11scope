@@ -50,9 +50,9 @@ const KEPT_WORDS: usize = 16 * 1024;
 struct Part {
     start: u64,
     length: u64,
-    /// How many zeros the loader puts behind it: up to its size in memory and on
-    /// to the end of that page. None when the file gives it whole, because then
-    /// the page goes on with other bytes of the file.
+    /// How many zeros every loader puts behind it: up to its size in memory. What
+    /// follows on that page is not known. glibc leaves the next bytes of the
+    /// file there.
     zeros: u64,
     offset: u64,
     /// The program can change it, but not run it: there are the tables.
@@ -66,11 +66,10 @@ impl Part {
         let skew = load.vaddr % width;
         let start = load.vaddr - skew;
         let length = load.filesz.min(load.memsz).checked_add(skew)?;
-        let end = start.checked_add(length)?;
-        let page = scopekit_hostenv::kernel::page_size() as u64;
-        let zeros = if *writable && load.memsz > load.filesz {
-            let memory = load.vaddr.checked_add(load.memsz)?;
-            memory.checked_next_multiple_of(page)? - end
+        start.checked_add(length)?;
+        load.vaddr.checked_add(load.memsz)?;
+        let zeros = if *writable {
+            load.memsz.saturating_sub(load.filesz)
         } else {
             0
         };

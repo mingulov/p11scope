@@ -8,7 +8,9 @@ An oracle runs under `python3 -I`, which leaves its directory off sys.path:
 it inserts that directory itself before the import.
 """
 
+import argparse
 import json
+from pathlib import Path
 import re
 import stat
 
@@ -94,3 +96,26 @@ def ownership(row):
     if module["sha256"] is None:
         return None
     return identity(module)
+
+
+def judge_cell(description, judge, argv=None):
+    """The command line of an inventory cell oracle: read the four inputs,
+    print one typed result row, exit 0 only for a judged pass."""
+    parser = argparse.ArgumentParser(description=description)
+    for option in ("report", "ledger", "receipt", "cell", "event-log"):
+        parser.add_argument("--" + option, required=True)
+    args = parser.parse_args(argv)
+    result = {"cell": args.cell, "pass": False, "detail": "", "qualification": "failed"}
+    try:
+        qualification, detail, proof = judge(read(Path(args.report)), read(Path(args.ledger)),
+                                             parse(read(Path(args.receipt))),
+                                             read(Path(args.event_log)), args.cell)
+        result.update({"pass": True, "qualification": qualification, "detail": detail,
+                       "proof": proof})
+        code = 0
+    except (EvidenceError, OSError, ValueError, TypeError, KeyError, AttributeError,
+            AssertionError) as error:
+        result["detail"] = str(error)
+        code = 1
+    print(json.dumps(result, sort_keys=True))
+    return code

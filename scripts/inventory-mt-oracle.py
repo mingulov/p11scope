@@ -22,8 +22,6 @@ calls count (entry, not return, is observed). Rows never sum as deltas: the
 last record per edge key replaces earlier ones.
 """
 
-import argparse
-import json
 from pathlib import Path
 import re
 import sys
@@ -36,8 +34,8 @@ from oracle_common import (  # noqa: E402
     require,
     integer,
     parse,
-    read,
     identity,
+    judge_cell,
 )
 
 MT_NAMES = ("C_GenerateRandom", "C_DigestInit", "C_DigestUpdate", "C_DigestFinal",
@@ -270,25 +268,5 @@ def judge(report_text, ledger_text, receipt, event_text, cell):
             proof)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("report", "ledger", "receipt", "cell", "event-log"):
-        parser.add_argument("--" + option, required=True)
-    args = parser.parse_args(argv)
-    result = {"cell": args.cell, "pass": False, "detail": "", "qualification": "failed"}
-    try:
-        qualification, detail, proof = judge(read(Path(args.report)), read(Path(args.ledger)),
-                                      parse(read(Path(args.receipt))),
-                                      read(Path(getattr(args, "event_log"))), args.cell)
-        result.update({"pass": True, "qualification": qualification, "detail": detail,
-                       "proof": proof})
-        code = 0
-    except (EvidenceError, OSError, ValueError, TypeError, KeyError, AttributeError, AssertionError) as error:
-        result["detail"] = str(error)
-        code = 1
-    print(json.dumps(result, sort_keys=True))
-    return code
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(judge_cell(__doc__, judge))

@@ -45,9 +45,6 @@ impl PreparedExecutable {
             return Ok(None);
         };
         let interpreter = PathBuf::from(OsStr::from_bytes(interpreter));
-        if !interpreter.is_absolute() {
-            return Ok(None);
-        }
         let interpreter_file = File::open(&interpreter)?;
         let interpreter_metadata = interpreter_file.metadata()?;
         // Fast path only: the capped read enforces the cap itself.
@@ -161,23 +158,14 @@ pub(super) fn is_script_launch(launch_file: &File) -> bool {
     launch_file.read_at(&mut magic, 0).is_ok() && magic == *b"#!"
 }
 
-/// Whether `launch_file` plausibly starts a conventional x86 ELF: magic,
-/// 32/64-bit class, little-endian, i386/x86-64 machine — the structural
-/// gate without the table walk, read from the first 20 bytes. Used only
-/// past the launch snapshot cap, where a whole read is refused: the
+/// Whether `launch_file` starts as an ELF file that the readers take. Used
+/// only past the launch snapshot cap, where a whole read is refused: the
 /// kernel decides the rest at exec.
 pub(super) fn is_elf_launch(launch_file: &File) -> bool {
     use std::os::unix::fs::FileExt as _;
     let mut header = [0u8; 20];
-    if launch_file.read_at(&mut header, 0).unwrap_or(0) != 20 {
-        return false;
-    }
-    let class = header[4];
-    let machine = u16::from_le_bytes([header[18], header[19]]);
-    header.starts_with(b"\x7fELF")
-        && (class == 1 || class == 2)
-        && header[5] == 1
-        && (machine == 3 || machine == 62)
+    launch_file.read_at(&mut header, 0).unwrap_or(0) == 20
+        && scopekit_elf::header_abi(&header).is_some()
 }
 
 /// The launch-file checks: a regular executable file, and either ELF

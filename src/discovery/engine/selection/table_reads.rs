@@ -3,7 +3,6 @@
 //! split-from: src/discovery/engine/selection.rs
 
 use super::*;
-use p11scope_ebpf_common::le_bytes::u16_at;
 use p11scope_file_functions::{
     MOST_FIELDS, OLD_FIELDS, old_part_bytes, table_addresses, whole_table_bytes,
 };
@@ -102,13 +101,13 @@ impl Engine {
         {
             return Err(ExactReadRefusal::Unstable);
         }
-        if read != header.len() || &header[..4] != b"\x7fELF" || header[5] != 1 || header[6] != 1 {
+        if read != header.len() || header[6] != 1 {
             return Err(ExactReadRefusal::Unreadable);
         }
-        match (header[4], u16_at(&header, 18)) {
-            (1, 3) => Ok(LinuxLayout::Ilp32),
-            (2, 62) => Ok(LinuxLayout::Lp64),
-            _ => Err(ExactReadRefusal::Unreadable),
+        match scopekit_elf::header_abi(&header) {
+            Some(scopekit_elf::ElfAbi::Ilp32) => Ok(LinuxLayout::Ilp32),
+            Some(scopekit_elf::ElfAbi::Lp64) => Ok(LinuxLayout::Lp64),
+            None => Err(ExactReadRefusal::Unreadable),
         }
     }
 

@@ -192,12 +192,7 @@ fn interpreter(object: &object::File<'_>) -> Result<Option<Range<usize>>, String
                         bytes.len()
                     ));
                 }
-                let Some(path) = bytes.strip_suffix(&[0]) else {
-                    return Err("PT_INTERP is not terminated by one trailing NUL".into());
-                };
-                if path.is_empty() || path.contains(&0) {
-                    return Err("PT_INTERP contains an empty path or embedded NUL".into());
-                }
+                let path = crate::interp::interpreter_path(bytes)?;
                 let (offset, _) = segment.file_range($elf.endian());
                 let start: usize = offset
                     .try_into()
@@ -376,10 +371,13 @@ impl ElfSnapshot {
         self.table_bounds
     }
 
+    /// The loader the file names; `None` also for a relative path, which no
+    /// reader takes (see [`MAX_INTERPRETER_BYTES`]).
     pub fn interpreter(&self) -> Option<&[u8]> {
         self.interpreter
             .as_ref()
             .map(|range| &self.data[range.clone()])
+            .filter(|path| path.starts_with(b"/"))
     }
 
     pub fn defined_symbol(&self, name: &str) -> Result<Option<SymbolFact>, String> {

@@ -547,27 +547,31 @@ fn span_at(
     span
 }
 
-struct Header {
-    width: usize,
+pub(crate) struct Header {
+    pub(crate) width: usize,
     machine: u16,
-    loads: Vec<LoadSegment>,
+    pub(crate) loads: Vec<LoadSegment>,
     /// For each of `loads`.
     writable: Vec<bool>,
-    dynamics: Vec<(u64, u64)>,
+    /// The file range of each `PT_DYNAMIC`.
+    pub(crate) dynamics: Vec<(u64, u64)>,
+    /// Where the first of them is loaded.
+    pub(crate) dynamic_vaddr: Option<u64>,
 }
 
-struct Reader<'a> {
-    file: &'a std::fs::File,
-    charge: &'a mut dyn FnMut(u64) -> Result<(), String>,
+pub(crate) struct Reader<'a> {
+    pub(crate) file: &'a std::fs::File,
+    /// Told of every byte, for an exact read before it is made.
+    pub(crate) charge: &'a mut dyn FnMut(u64) -> Result<(), String>,
 }
 
 impl Reader<'_> {
-    fn bytes(&mut self, at: u64, len: usize) -> Result<Vec<u8>, String> {
+    pub(crate) fn bytes(&mut self, at: u64, len: usize) -> Result<Vec<u8>, String> {
+        (self.charge)(len as u64)?;
         let mut bytes = vec![0u8; len];
         self.file
             .read_exact_at(&mut bytes, at)
             .map_err(|error| format!("reading the file's relocations failed: {error}"))?;
-        (self.charge)(len as u64)?;
         Ok(bytes)
     }
 
@@ -593,31 +597,32 @@ impl Reader<'_> {
         Ok(bytes.chunks_exact(width).map(word).collect())
     }
 
-    fn header(&mut self) -> Result<Header, String> {
-        let ident = self.bytes(0, 16)?;
-        let abi = match (&ident[..4], ident[4], ident[5]) {
+    pub(crate) fn header(&mut self) -> Result<Header, String> {
+        // One read for both classes: the program headers follow it.
+        let header = self.bytes(0, 64)?;
+        let abi = match (&header[..4], header[4], header[5]) {
             (b"\x7fELF", 1, 1) => ElfAbi::Ilp32,
             (b"\x7fELF", 2, 1) => ElfAbi::Lp64,
             _ => return Err("not a little-endian ELF file".into()),
         };
-        let (width, header_len, entry_len) = match abi {
-            ElfAbi::Ilp32 => (4, 52, 32),
-            ElfAbi::Lp64 => (8, 64, 56),
+        let (width, entry_len) = match abi {
+            ElfAbi::Ilp32 => (4, 32),
+            ElfAbi::Lp64 => (8, 56),
         };
-        let header = self.bytes(0, header_len)?;
         let half = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
         let (phoff, entry_at) = match abi {
             ElfAbi::Ilp32 => (word(&header[28..32]), 42),
             ElfAbi::Lp64 => (word(&header[32..40]), 54),
         };
         let count = half(entry_at + 2);
-        if usize::from(half(entry_at)) != entry_len || count == u16::MAX {
+        if count != 0 && usize::from(half(entry_at)) != entry_len || count == u16::MAX {
             return Err("the program headers have no usual layout".into());
         }
         let table = self.bytes(phoff, usize::from(count) * entry_len)?;
         let mut loads = Vec::new();
         let mut writable = Vec::new();
         let mut dynamics = Vec::new();
+        let mut dynamic_vaddr = None;
         for entry in table.chunks_exact(entry_len) {
             // Field order differs: p_flags is second in ELF64, seventh in ELF32.
             let field = |at: usize| word(&entry[at..at + width]);
@@ -648,7 +653,10 @@ impl Reader<'_> {
                     });
                     writable.push(flags as u32 & elf::PF_W != 0);
                 }
-                elf::PT_DYNAMIC => dynamics.push((offset, filesz)),
+                elf::PT_DYNAMIC => {
+                    dynamics.push((offset, filesz));
+                    dynamic_vaddr.get_or_insert(vaddr);
+                }
                 _ => {}
             }
         }
@@ -658,6 +666,7 @@ impl Reader<'_> {
             loads,
             writable,
             dynamics,
+            dynamic_vaddr,
         })
     }
 
@@ -890,7 +899,7 @@ fn relocation_kind(machine: u16, kind: u32) -> Kind {
 }
 
 /// One little-endian word of four or eight bytes.
-fn word(bytes: &[u8]) -> u64 {
+pub(crate) fn word(bytes: &[u8]) -> u64 {
     let mut value = [0u8; 8];
     value[..bytes.len()].copy_from_slice(bytes);
     u64::from_le_bytes(value)

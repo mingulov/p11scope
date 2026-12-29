@@ -53,18 +53,6 @@ impl<'a> ObjectExports<'a> {
         witness_fault: false,
     };
 
-    /// Every definition of `name`, in dynsym order (a versioned name may
-    /// have several).
-    pub(in crate::discovery::scan) fn offsets_of<'b>(
-        &'b self,
-        name: &'b str,
-    ) -> impl Iterator<Item = u64> + 'b {
-        self.symbols
-            .iter()
-            .filter(move |(symbol, _)| symbol == name)
-            .map(|(_, offset)| *offset)
-    }
-
     /// Standard names defined at `offset` in this object, other than `name`.
     pub(crate) fn aliases_at(&self, name: &str, offset: u64) -> Vec<&'a str> {
         let symbols: &'a [(String, u64)] = self.symbols;

@@ -310,6 +310,24 @@ fn oversized_launch_binary_declines_preparation() {
     );
 }
 
+/// The processor is judged the same on both sides of the snapshot cap: a
+/// 32-bit file for x86-64 is no program that the readers take.
+#[test]
+fn an_oversized_file_for_the_wrong_processor_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let huge = directory.path().join("x32");
+    let mut header = [0u8; 20];
+    header[..6].copy_from_slice(b"\x7fELF\x01\x01");
+    header[18] = 62;
+    std::fs::write(&huge, header).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&huge)
+        .unwrap();
+    file.set_len(300 * 1024 * 1024).unwrap();
+    assert!(!is_elf_launch(&File::open(&huge).unwrap()));
+}
+
 /// Important-1: a spawned size decline records its cause for the
 /// engine's truthful PARTIAL reason (not the generic non-ELF text).
 /// Small targets record no size decline.

@@ -25,12 +25,11 @@ use scopekit_identity::{KernelExeId, Stamp, StatFileId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{FileExt as _, MetadataExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 mod dependency_walk;
-mod elf_reader;
-pub(crate) use self::elf_reader::*;
+pub(crate) use scopekit_elf::{ElfNeeded, ElfReadFailure};
 
 /// Row D (D-transitive): the executable is depth 0, its `DT_NEEDED`
 /// names are name-tested and resolved at depth 1, their names at depth 2.
@@ -137,6 +136,21 @@ pub(crate) fn learn_view_exe(state: &mut ExtensiveState, view: &ProcessView) {
     {
         state.learn_scan_path(id, &path);
     }
+}
+
+/// Row B: one object's names, charged to the per-analysis budget and to what
+/// is left of the per-capture one. A span that would pass either is refused
+/// before it is read.
+pub(crate) fn read_elf_needed(
+    file: &File,
+    charge: &mut u64,
+    capture_base: u64,
+) -> Result<ElfNeeded, ElfReadFailure> {
+    scopekit_elf::read_needed_names(file, HINT_MAX_NEEDED_NAME_BYTES, &mut |bytes| {
+        *charge = charge.saturating_add(bytes);
+        *charge <= HINT_MAX_BYTES_PER_ANALYSIS
+            && capture_base.saturating_add(*charge) <= HINT_MAX_BYTES_PER_CAPTURE
+    })
 }
 
 /// One watched provider the Row B name test matches against: the pinned

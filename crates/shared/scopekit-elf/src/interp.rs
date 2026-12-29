@@ -15,6 +15,17 @@ use object::elf;
 const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
 use crate::MAX_INTERPRETER_BYTES;
 
+/// The path in the bytes of one `PT_INTERP` segment.
+pub(crate) fn interpreter_path(bytes: &[u8]) -> Result<&[u8], String> {
+    let Some(path) = bytes.strip_suffix(&[0]) else {
+        return Err("PT_INTERP is not terminated by one trailing NUL".to_string());
+    };
+    if path.is_empty() || path.contains(&0) {
+        return Err("PT_INTERP contains an empty path or embedded NUL".to_string());
+    }
+    Ok(path)
+}
+
 fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<(), String> {
     let mut done = 0usize;
     while done < bytes.len() {
@@ -39,6 +50,18 @@ fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<
 /// bounded, so a hostile or truncated file refuses with a named error
 /// instead of over-reading.
 pub fn read_bounded_interpreter(
+    file: &std::fs::File,
+    size: u64,
+) -> Result<(Option<PathBuf>, ElfAbi), String> {
+    let (interpreter, abi) = read_named_interpreter(file, size)?;
+    if interpreter.as_ref().is_some_and(|path| path.is_relative()) {
+        return Err("PT_INTERP is not one nonempty absolute path".to_string());
+    }
+    Ok((interpreter, abi))
+}
+
+/// The path as the file names it, also a relative one.
+fn read_named_interpreter(
     file: &std::fs::File,
     size: u64,
 ) -> Result<(Option<PathBuf>, ElfAbi), String> {
@@ -113,12 +136,7 @@ pub fn read_bounded_interpreter(
             .ok_or_else(|| "PT_INTERP range is out of bounds".to_string())?;
         let mut bytes = vec![0u8; length];
         read_exact_at(file, &mut bytes, offset)?;
-        let Some(path) = bytes.strip_suffix(&[0]) else {
-            return Err("PT_INTERP is not terminated by one trailing NUL".to_string());
-        };
-        if path.is_empty() || path.contains(&0) || path[0] != b'/' {
-            return Err("PT_INTERP is not one nonempty absolute path".to_string());
-        }
+        let path = interpreter_path(&bytes)?;
         interpreter = Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)));
     }
     Ok((interpreter, abi))
@@ -137,7 +155,7 @@ pub fn is_program_file(file: &std::fs::File) -> Result<bool, String> {
     if le_u16(&kind) == 2 {
         return Ok(true);
     }
-    if read_bounded_interpreter(file, size)?.0.is_none() {
+    if read_named_interpreter(file, size)?.0.is_none() {
         return Ok(false);
     }
     let Ok(tags) = crate::loader_filled::dynamic_tags(file) else {
@@ -482,5 +500,25 @@ mod tests {
             read(&file[..100], Some(0x400)).unwrap_err(),
             "bounded ELF pread ended before the requested bytes".to_string()
         );
+    }
+
+    /// A relative loader path is refused by both readers, and still says that
+    /// the file starts as a program does.
+    #[test]
+    fn a_relative_loader_path_is_taken_by_no_reader() {
+        let dir = fixture::unique_dir("relative");
+        let open = |name: &str, bytes: &[u8]| {
+            std::fs::File::open(fixture::write_file(&dir, name, bytes)).unwrap()
+        };
+        let relative = fixture::interp_fixture(b"lib/ld.so\0");
+        let file = open("relative", &relative);
+        assert!(read_bounded_interpreter(&file, relative.len() as u64).is_err());
+        assert_eq!(crate::ElfSnapshot::read(&file).unwrap().interpreter(), None);
+        assert_eq!(is_program_file(&file), Ok(true));
+
+        let absolute = open("absolute", &fixture::interp_fixture(b"/lib/ld.so\0"));
+        let snapshot = crate::ElfSnapshot::read(&absolute).unwrap();
+        assert_eq!(snapshot.interpreter(), Some(&b"/lib/ld.so"[..]));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

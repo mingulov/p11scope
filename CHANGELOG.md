@@ -15,6 +15,8 @@ versioned separately and are opaque, exact dispatch keys.
   Before, such a manifest was refused.
 - `scheduling.inter_drain_gap` gives `p50_ms` and `p99_ms` also when they are
   above 32 seconds: the exact maximum. Before, they were `null`.
+- A program whose loader path is relative is treated the same everywhere: no
+  command looks for that loader from its own directory.
 
 ### Changed
 

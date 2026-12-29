@@ -77,6 +77,16 @@ pub(crate) fn admitted_abi(class64: bool, machine: u16) -> Option<ElfAbi> {
         .filter(|abi| (*abi == ElfAbi::Lp64) == class64)
 }
 
+/// The ABI that the start of a file promises: the one test for a caller that
+/// reads only the header, past a size at which the whole file is read.
+pub fn header_abi(header: &[u8]) -> Option<ElfAbi> {
+    let start = header.get(..20)?;
+    if &start[..4] != b"\x7fELF" || start[5] != 1 || !matches!(start[4], 1 | 2) {
+        return None;
+    }
+    admitted_abi(start[4] == 2, u16::from_le_bytes([start[18], start[19]]))
+}
+
 /// The `e_machine` of a parsed object; `None` when it is not ELF.
 pub(crate) fn machine_of(object: &object::File<'_>) -> Option<u16> {
     use object::read::elf::FileHeader as _;

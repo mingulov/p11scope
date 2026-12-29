@@ -124,15 +124,15 @@
 # set it for a guest or qualification run. A set opt-in is recorded as an
 # `# opt-in:` line in results.txt and echoed to stderr.
 #
-# Btrfs group (--include-btrfs): the 18 cells that run with TMPDIR on
+# Btrfs group (--include-btrfs): the 20 cells that run with TMPDIR on
 # btrfs. The runner loop-mounts one btrfs image for the group
 # (scripts/ci/prepare-btrfs-tmpdir.sh), runs those cells with TMPDIR
 # pointed at the mount, and unmounts it afterwards. The two-subvolume
 # pair cell additionally reads its staged ELFs from the mount (the
 # runner creates the subvolumes). Without mkfs.btrfs (or loop/btrfs
 # support) the cells SKIP with a reason. The same mount is also
-# provided to the two btrfs-needing expected-failure cells so their
-# XFAIL reflects the named gate failure.
+# provided to btrfs-needing expected-failure cells, when there are any, so
+# their XFAIL reflects the named failure.
 #
 # Expected-failure group (--include-expected-failures): known-failing
 # reproducers. A failing cell records XFAIL (counts as passed); a passing
@@ -1265,6 +1265,8 @@ discovery::sweep_attribution::tests::privileged_btrfs_equal_pin_twins_use_their_
 discovery::sweep_attribution::tests::privileged_btrfs_snapshot_twins_do_not_merge
 discovery::unbound_exe::tests::privileged_btrfs_subvolume_collision_resolves_ambiguous
 discovery::identity::tests::btrfs_live_two_subvolumes_merge_per_file
+inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64
+inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64
 )
 
 # Cells reading the staged two-subvolume pair: the runner creates two
@@ -1276,13 +1278,11 @@ BTRFS_PAIR_TESTS=(
 discovery::identity::tests::btrfs_live_two_subvolumes_merge_per_file
 )
 
-# Btrfs TMPDIR provisioning also covers these expected-failure cells,
+# Btrfs TMPDIR provisioning also covers the expected-failure cells listed here,
 # so their recorded XFAIL reflects the named gate failure rather than
 # a missing-btrfs setup failure. Every member must also be curated in
 # EXPECTED_FAILURE_TESTS.
 BTRFS_TMPDIR_XFAIL_TESTS=(
-inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64
-inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64
 )
 
 # Overlay campaign cells: run only with --include-overlay on a lane-B
@@ -1321,23 +1321,15 @@ discovery::sweep_attribution::tests::d4_overlay_cells::privileged_a_library_touc
 # the pin; all three stay index-aligned with the tests.
 EXPECTED_FAILURE_TESTS=(
 discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation
-inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64
-inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64
 )
 XFAIL_REASONS=(
 "expected failure: R57 future positive, RED until a provider-free settlement receipt lands (unprivileged, no BPF or root); an unexpected pass un-ignores the cell"
-"expected failure: D3d forced-kernel positive gate fails at exactly-one-module for gate-k1.so on loop and physical btrfs alike (stale-vs-product verdict belongs to src/inventory/privileged_tests.rs); an unexpected pass promotes the cell to the btrfs group"
-"expected failure: D3d forced-kernel positive gate fails at exactly-one-module for gate-k2.so on loop and physical btrfs alike (stale-vs-product verdict belongs to src/inventory/privileged_tests.rs); an unexpected pass promotes the cell to the btrfs group"
 )
 XFAIL_SIGNATURES=(
 "R57: balanced benign exit-time work needs a strong settlement receipt"
-"exactly one module for gate-k1.so"
-"exactly one module for gate-k2.so"
 )
 XFAIL_OWNERS=(
 "src/discovery/engine_tests.rs"
-"src/inventory/privileged_tests.rs"
-"src/inventory/privileged_tests.rs"
 )
 
 # Typed known-failing rows (tests/known-failing.json). They are not part of

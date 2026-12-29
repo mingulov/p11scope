@@ -112,8 +112,6 @@ class Fixture:
         (self.root / "scripts/run-privileged-lib-tests.sh").write_text(
             "EXPECTED_FAILURE_TESTS=(\n"
             "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation\n"
-            "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64\n"
-            "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64\n"
             ")\n"
             "KNOWN_FAILING_TYPED_TESTS=(\n"
             ")\n", encoding="utf-8")
@@ -6486,8 +6484,6 @@ def checker_mutant_case(name, case):
         (f.root / "scripts/run-privileged-lib-tests.sh").write_text(
             "EXPECTED_FAILURE_TESTS=(\n"
             "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation\n"
-            "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64\n"
-            "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64\n"
             ")\n"
             "KNOWN_FAILING_TYPED_TESTS=(\nSample.test_x\n)\n", encoding="utf-8")
         f.rows([row(runner="privileged-lib")])

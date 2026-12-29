@@ -158,8 +158,6 @@ TEXTUAL_SIGNATURE_KEY_TOKENS = {
 # patch removes a name here and adds its typed row in the same change.
 LEGACY_PRIVILEGED_LIB = frozenset({
     "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation",
-    "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64",
-    "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64",
 })
 LEGACY_CELL_EXPECTED = frozenset({
     "profile-cgroup", "trace-cgroup", "profile-pid-ia32", "run-ia32",

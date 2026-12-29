@@ -628,7 +628,8 @@ def runner_lists(runner_path):
     text = Path(runner_path).read_text(encoding="utf-8")
     lists = {}
     for name in COUNT_LISTS:
-        match = re.search(rf"^{name}=\(\n(.*?)\n\)", text, re.M | re.S)
+        # A list may be empty, so its closing line may follow the opening one.
+        match = re.search(rf"^{name}=\(\n(.*?)^\)", text, re.M | re.S)
         if match is None:
             raise ValueError(f"{runner_path} has no {name} list")
         items = set()

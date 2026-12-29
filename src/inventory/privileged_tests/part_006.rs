@@ -1,4 +1,3 @@
-
 fn churn_outcome(
     workload: &Workload,
     churn: &Path,
@@ -607,6 +606,68 @@ impl IdentitySweep {
             .collect()
     }
 
+    fn original_module<'a>(doc: &'a serde_json::Value, so_name: &str) -> Result<&'a str> {
+        let modules: Vec<&serde_json::Value> = doc["modules"]
+            .as_array()
+            .context("modules")?
+            .iter()
+            .filter(|module| {
+                module["paths"].as_array().is_some_and(|paths| {
+                    paths.iter().any(|path| {
+                        path.as_str()
+                            .is_some_and(|path| path.rsplit('/').next() == Some(so_name))
+                    })
+                })
+            })
+            .collect();
+        ensure!(modules.len() == 1, "exactly one module for {so_name}");
+        modules[0]["id"].as_str().context("module id")
+    }
+
+    /// The byte-identical copy is another file: its holder is listed and has
+    /// no edge to the original provider, which all three holders do have.
+    fn copy_negative(
+        doc: &serde_json::Value,
+        so_name: &str,
+        holders: &[u32],
+        copy_pid: u32,
+    ) -> Result<()> {
+        let original = Self::original_module(doc, so_name)?;
+        let edges = doc["edges"].as_array().context("edges")?;
+        let has_edge = |pid: u32| -> Result<bool> {
+            let callers = Self::callers_for(doc, u64::from(pid));
+            ensure!(
+                callers.len() == 1,
+                "pid {pid} is listed {} times",
+                callers.len()
+            );
+            Ok(edges
+                .iter()
+                .any(|edge| edge["caller"] == callers[0]["id"] && edge["module"] == original))
+        };
+        for pid in holders {
+            ensure!(has_edge(*pid)?, "holder {pid} has no edge to the original");
+        }
+        ensure!(
+            !has_edge(copy_pid)?,
+            "the copy's holder {copy_pid} edges to the original"
+        );
+        Ok(())
+    }
+
+    /// The copy's negative where it is never vacuous: a run without a cap,
+    /// which reads the copy's program.
+    fn assert_copy_negative_without_cap(&self, so_name: &str) -> Result<()> {
+        // A cap no host reaches: every process is deep-scanned.
+        let doc = self.run_forced_kernel(65_536, None, &|| false)?;
+        let identity = &doc["observation"]["identity"];
+        ensure!(
+            identity["backend"] == "kernel" && identity["fallback"].is_null(),
+            "identity without a cap: {identity}"
+        );
+        Self::copy_negative(&doc, so_name, &self.holders, self.copy_pid)
+    }
+
     /// The full positive gate: kernel backend with no fallback, the exact
     /// three holder/provider edges, zero false edges over all enumerated
     /// module edges, both negatives un-edged, and per-range coverage of
@@ -622,20 +683,7 @@ impl IdentitySweep {
             "identity: {}",
             doc["observation"]["identity"]
         );
-        let modules: Vec<&serde_json::Value> = doc["modules"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|module| {
-                module["paths"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|path| path.as_str().unwrap().rsplit('/').next().unwrap() == so_name)
-            })
-            .collect();
-        ensure!(modules.len() == 1, "exactly one module for {so_name}");
-        let module_id = modules[0]["id"].as_str().unwrap();
+        let module_id = Self::original_module(doc, so_name)?;
         let mut edge_callers = BTreeSet::new();
         for edge in doc["edges"].as_array().unwrap() {
             if edge["module"] == module_id {
@@ -665,9 +713,15 @@ impl IdentitySweep {
                 "edge caller {caller_id} (pid {pid}) is a ledgered holder"
             );
         }
+        // A capped pass reads the named library's programs first, so it may
+        // not reach the copy's: it must then say so for that program.
         ensure!(
-            !Self::callers_for(doc, u64::from(self.copy_pid)).is_empty(),
-            "copy holder is an inventoried caller"
+            !Self::callers_for(doc, u64::from(self.copy_pid)).is_empty()
+                || doc["gaps"].as_array().is_some_and(|gaps| gaps
+                    .iter()
+                    .any(|gap| gap["pid"] == u64::from(self.copy_pid))),
+            "copy holder (pid {}) is neither listed nor reported as unread",
+            self.copy_pid
         );
         for (pid, why) in [
             (self.copy_pid, "byte-identical different file"),
@@ -691,6 +745,34 @@ impl IdentitySweep {
         );
         Ok(())
     }
+}
+
+#[test]
+fn the_copy_holder_must_be_listed_and_without_an_edge_to_the_original() {
+    let healthy = serde_json::json!({
+        "modules": [{"id": "m", "paths": ["/x/gate.so"]}],
+        "callers": [
+            {"id": "a", "pid": 1}, {"id": "b", "pid": 2},
+            {"id": "c", "pid": 3}, {"id": "copy", "pid": 4},
+        ],
+        "edges": [
+            {"caller": "a", "module": "m"}, {"caller": "b", "module": "m"},
+            {"caller": "c", "module": "m"},
+        ],
+    });
+    let check =
+        |doc: &serde_json::Value| IdentitySweep::copy_negative(doc, "gate.so", &[1, 2, 3], 4);
+    check(&healthy).expect("healthy document");
+    let mut unlisted = healthy.clone();
+    unlisted["callers"].as_array_mut().unwrap().remove(3);
+    assert!(check(&unlisted).is_err(), "a missing copy holder passed");
+    let mut joined = healthy.clone();
+    let edges = joined["edges"].as_array_mut().unwrap();
+    edges.push(serde_json::json!({"caller": "copy", "module": "m"}));
+    assert!(check(&joined).is_err(), "the copy joined the original");
+    let mut vacuous = healthy;
+    vacuous["edges"].as_array_mut().unwrap().remove(1);
+    assert!(check(&vacuous).is_err(), "a holder without its edge passed");
 }
 
 /// Live processes on this host (numeric /proc entries): a sweep cap is
@@ -732,6 +814,7 @@ fn privileged_identity_kernel_sweep_cell_lp64() -> Result<()> {
         let identity = &doc["observation"]["identity"];
         if identity["backend"] == "kernel" && identity["fallback"].is_null() {
             sweep.assert_kernel_positive(&doc, "gate-k1.so")?;
+            sweep.assert_copy_negative_without_cap("gate-k1.so")?;
             eprintln!(
                 "D3D_KERNEL_CELL mode=single cap={cap} edges=3/3 ranges={:?} \
                  provider_sha256={} backend=kernel fallback=null",
@@ -786,6 +869,7 @@ fn privileged_identity_kernel_multipass_reuse_lp64() -> Result<()> {
         "expected repeated installs, got {passes} pass(es)"
     );
     sweep.assert_kernel_positive(&doc, "gate-k2.so")?;
+    sweep.assert_copy_negative_without_cap("gate-k2.so")?;
     eprintln!(
         "D3D_KERNEL_CELL mode=multi cap={cap} passes={passes} edges=3/3 ranges={:?} \
          provider_sha256={} backend=kernel fallback=null",
@@ -801,8 +885,8 @@ fn privileged_identity_kernel_multipass_reuse_lp64() -> Result<()> {
 fn softhsm_joint_manifest(workload: &Workload) -> Result<std::path::PathBuf> {
     use anyhow::Context as _;
     use p11scope_manifest::identity::{inspect_file, mapping_file_key};
-    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
+    use scopekit_heldfile::open_object;
     let path = std::path::Path::new(softhsm());
     ensure!(path.exists(), "SoftHSM2 provider {} is missing", softhsm());
     let file = open_object(path).map_err(anyhow::Error::msg)?;

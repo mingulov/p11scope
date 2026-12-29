@@ -169,21 +169,18 @@ BTRFS_EXPECTED = [
     "discovery::sweep_attribution::tests::privileged_btrfs_snapshot_twins_do_not_merge",
     "discovery::unbound_exe::tests::privileged_btrfs_subvolume_collision_resolves_ambiguous",
     "discovery::identity::tests::btrfs_live_two_subvolumes_merge_per_file",
+    "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64",
+    "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64",
 ]
 
 # The two D3d forced-kernel cells fail their positive gate (observed on
 # loop and physical btrfs alike) and wait for the owning file's
 # stale-vs-product verdict, so they run as expected failures with the
 # btrfs TMPDIR provisioned.
-BTRFS_TMPDIR_XFAIL_EXPECTED = [
-    "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64",
-    "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64",
-]
+BTRFS_TMPDIR_XFAIL_EXPECTED = []
 
 XFAIL_EXPECTED = [
     "discovery::engine::tests::exit_loader_balanced_benign_transaction_needs_no_terminal_truncation",
-    "inventory::privileged_tests::privileged_identity_kernel_sweep_cell_lp64",
-    "inventory::privileged_tests::privileged_identity_kernel_multipass_reuse_lp64",
 ]
 
 # The failure signatures and owners pinned beside each expected
@@ -193,14 +190,10 @@ XFAIL_EXPECTED = [
 # literally so a weakened signature fails here, not silently.
 XFAIL_SIGNATURE_EXPECTED = [
     "R57: balanced benign exit-time work needs a strong settlement receipt",
-    "exactly one module for gate-k1.so",
-    "exactly one module for gate-k2.so",
 ]
 
 XFAIL_OWNER_EXPECTED = [
     "src/discovery/engine_tests.rs",
-    "src/inventory/privileged_tests.rs",
-    "src/inventory/privileged_tests.rs",
 ]
 
 # Canned failing logs for the signature twins: real privileged-run
@@ -560,11 +553,9 @@ def runner_array_lines(path, name):
     test lines strip `#` comments. Empty lines contribute nothing.
     """
     text = Path(path).read_text(encoding="utf-8")
-    head = f"{name}=(\n"
-    start = text.index(head) + len(head)
-    end = text.index("\n)", start)
+    body = re.search(rf"^{name}=\(\n(.*?)^\)", text, re.M | re.S).group(1)
     lines = []
-    for line in text[start:end].splitlines():
+    for line in body.splitlines():
         stripped = line.strip()
         if stripped.startswith('"'):
             lines.append(stripped)
@@ -1983,9 +1974,9 @@ class IgnoredTestsTests(unittest.TestCase):
         # alternative beside DEFAULT_TESTS. A name that disappears is caught
         # by check-ignored-tests.py, so no total is written here.
         self.assertIn(f"default ({len(lists['DEFAULT_TESTS']) + 1})", result.stdout)
-        self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
+        self.assertIn("btrfs (20, --include-btrfs only)", result.stdout)
         self.assertIn(f"overlay ({len(OVERLAY_EXPECTED)}, --include-overlay only)", result.stdout)
-        self.assertIn("expected-failures (3, --include-expected-failures "
+        self.assertIn("expected-failures (1, --include-expected-failures "
                       "only)", result.stdout)
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
@@ -2298,13 +2289,13 @@ class IgnoredTestsTests(unittest.TestCase):
             f"DEFAULT_TESTS={default}",
             "ALTERNATIVE_TESTS=2",
             "LONG_TESTS=7",
-            "BTRFS_TESTS=18",
+            "BTRFS_TESTS=20",
             f"OVERLAY_TESTS={len(OVERLAY_EXPECTED)}",
-            "EXPECTED_FAILURE_TESTS=3",
+            "EXPECTED_FAILURE_TESTS=1",
             "SKIP_TESTS=22",
             "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=2",
-            "BTRFS_TMPDIR_XFAIL_TESTS=2",
+            "BTRFS_TMPDIR_XFAIL_TESTS=0",
             "WIDE_ONLY_TESTS=18",
             "WIDE_DETAILED_2112_TESTS=0",
             "COUNTER_BANK_PROOF_TESTS=0",

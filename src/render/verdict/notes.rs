@@ -10,7 +10,8 @@ use crate::render::Evidence;
 use super::unattributed_provider_line;
 
 /// The note lines of a report, without line ends. A cause that made the
-/// report partial is in the coverage line and gets no note.
+/// report partial is in the coverage line and gets no note; only the line
+/// that names the provider files without a manifest stays beside it.
 pub(crate) fn coverage_notes(ev: &Evidence, verbose: bool, reports: &[SlotReport]) -> Vec<String> {
     let partial_for = |cause: &str| ev.gap_classes.attribution.causes.contains(&cause);
     let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });

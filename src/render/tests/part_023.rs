@@ -47,12 +47,7 @@ fn a_doubt_is_partial_only_when_it_can_cost_data() {
         row
     };
     for (label, setup, row, note) in [
-        (
-            "unverified",
-            unverified,
-            sign,
-            "names are unconfirmed",
-        ),
+        ("unverified", unverified, sign, "names are unconfirmed"),
         (
             "shared address",
             aliased,
@@ -66,7 +61,9 @@ fn a_doubt_is_partial_only_when_it_can_cost_data() {
             setup(&mut ev);
             let (is_partial, text) = judged(&mut ev, &[row(calls)]);
             assert_eq!(is_partial, partial, "{label} {calls}: {text}");
-            assert_eq!(text.contains(note), !partial, "{label} {calls}: {text}");
+            if !partial {
+                assert!(text.contains(note), "{label} {calls}: {text}");
+            }
         }
     }
 

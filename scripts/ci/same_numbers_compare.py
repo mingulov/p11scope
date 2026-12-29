@@ -56,9 +56,14 @@ TRACE_CALL = re.compile(
     r"\d\d:\d\d:\d\d\.\d{6} .*?\(PID (\d+), TID \d+\)"
     r"(?: exe=\"[^\"]*\")?(?: sess#\d+)? (C_\w+)(?: (?:CKM_\w+|0x[0-9a-fA-F]+))?"
     r" -> (CKR_\w+|0x[0-9a-fA-F]+) [0-9.]+(?:ns|us|ms|s)")
+# The summary `trace` writes after the events.
+TRACE_SUMMARY = re.compile(
+    r"(\d+) completed calls?; (\d+) returned errors?; "
+    r"\d+ entr(?:y|ies) without an observed return\.")
 TRACE_HEADERS = (
     "CAPTURE privacy=", "Trace - completed call events in arrival order",
     "Executable labels use verified observed paths", "Trace times are UTC.",
+    "Calls on unverified functions are not decoded (names only).",
 )
 
 
@@ -77,6 +82,9 @@ def call_numbers(calls, errors):
 def truth(path, command):
     """What the driver did, as the numbers one command is to print."""
     attached = command not in ("run", "metrics")
+    # --pid is that process: what its children call is not asked of it.
+    only_first = command.endswith("-pid")
+    first = None
     calls = collections.Counter()
     errors = collections.Counter()
     uses = collections.Counter()
@@ -95,6 +103,9 @@ def truth(path, command):
             ended = True
         if what == "exec":
             execs[pid] += 1
+        first = first or pid
+        if only_first and pid != first:
+            continue
         # An attached command starts after the getter call that loads the
         # library; the driver marks what came before that as "pre".
         if attached and phase == "pre":
@@ -167,6 +178,8 @@ def profile_numbers(report, meta, state):
     elsewhere = 0
     system = meta["command"].endswith("-system")
     for function in report["functions"]:
+        if function["module"] is None and not function["calls"]:
+            continue
         path = paths[identity(function["module"])]
         if path != meta["module"]:
             # A --system capture also sees the machine's other programs:
@@ -200,9 +213,11 @@ def trace_numbers(path, _meta, _state):
     calls = collections.Counter()
     errors = collections.Counter()
     programs = set()
-    evidence = counts = None
+    evidence = counts = summary = None
+    reasons = False
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         match = TRACE_CALL.fullmatch(line)
+        total = TRACE_SUMMARY.fullmatch(line)
         if match:
             pid, name, rv = match.groups()
             code = int(rv, 16) if rv.startswith("0x") else RV[rv]
@@ -210,17 +225,25 @@ def trace_numbers(path, _meta, _state):
             programs.add(pid)
             if code:
                 errors[(name, code)] += 1
+        elif total:
+            summary = tuple(map(int, total.groups()))
+        elif line == "CALLER ERROR REASONS:":
+            reasons = True
+        elif reasons or line.startswith("coverage: "):
+            continue
         elif line.startswith("EVIDENCE "):
             evidence = json.loads(line[len("EVIDENCE "):])
         elif line.startswith("COUNT_EVIDENCE "):
             counts = json.loads(line[len("COUNT_EVIDENCE "):])
         elif line and not line.startswith(TRACE_HEADERS):
             raise Damaged(f"trace line not understood: {line[:120]}")
-    if evidence is None or counts is None:
+    if evidence is None or counts is None or summary is None:
         raise Damaged("the trace has no evidence lines")
     numbers = call_numbers(calls, errors)
     if counts["raw_calls"] != numbers["calls"]:
         numbers["calls in the evidence line"] = counts["raw_calls"]
+    if summary != (numbers["calls"], sum(errors.values())):
+        numbers["calls and errors in the summary"] = "%d and %d" % summary
     numbers["programs"] = len(programs)
     numbers["complete"] = evidence["completeness"]
     return numbers, {"calls", "per-function", "programs", "complete"}

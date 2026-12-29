@@ -63,6 +63,9 @@ def trace_report(extra=""):
         rv = "CKR_PIN_INCORRECT" if name == "C_Login" else "CKR_OK"
         lines.append(f'12:00:00.000001 "drv" (PID 7, TID 7) sess#1 {name}'
                      f" -> {rv} 9.5us")
+    lines.append("5 completed calls; 1 returned errors; 0 entries without "
+                 "an observed return.")
+    lines.append("coverage: complete since the probes attached")
     lines.append('COUNT_EVIDENCE {"raw_calls":5}')
     lines.append('EVIDENCE {"completeness":"COMPLETE"}')
     return "\n".join(lines) + "\n" + extra

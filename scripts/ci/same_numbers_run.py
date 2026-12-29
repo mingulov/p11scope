@@ -35,6 +35,10 @@ from same_numbers_cells import MATRIX, PIN  # noqa: E402
 READY_SECONDS = 180
 DRIVER_SECONDS = 90
 STOP_SECONDS = 60
+# For inventory the program stays this long after its work, as a server does:
+# what inventory records about keys and mechanisms of a program that ends at
+# once depends on timing (a known limit that a test cannot hold to one number).
+LINGER_SECONDS = 6
 # The capture is stopped this long after the program has ended.
 AFTER_END_SECONDS = 2
 
@@ -194,7 +198,9 @@ class Run:
                 drv = subprocess.Popen(
                     [*self.as_user(),
                      *self.driver_argv(provider, meta["scene"], work, True)],
-                    env=self.env(provider), stdout=log, stderr=log, cwd=work)
+                    env={**self.env(provider), "DRV_LINGER": str(
+                        LINGER_SECONDS if command.startswith("inventory")
+                        else 0)}, stdout=log, stderr=log, cwd=work)
             wait_file(work / "ready", drv, "driver not ready")
             if command.endswith("-cgroup"):
                 cgroup = Path(f"/sys/fs/cgroup/p11scope-same-{drv.pid}")
@@ -207,7 +213,10 @@ class Run:
             # start the work at the right moment, never to judge a number.
             markers = [b"capturing:"]
             if command.startswith("inventory"):
-                markers = [b"pass 0:", b"semantic lane ready"]
+                markers = [b"pass 0:"]
+                # Key tracking needs a provider to start on.
+                if meta["scene"] != "late":
+                    markers.append(b"semantic lane ready")
             wait_text(folder / "observer.err", markers, obs)
             (work / "go").touch()
             meta["driver_rc"] = drv.wait(timeout=DRIVER_SECONDS)

@@ -212,7 +212,9 @@ fn the_script_has_the_list_of_functions_of_p11scope() {
         script = u.module_from_spec(spec)\n\
         spec.loader.exec_module(script)\n\
         print(*script.FUNCTIONS)\n\
-        print(*script.GETTERS)";
+        print(*script.GETTERS)\n\
+        print(*script.PREFIXES)\n\
+        print(*(form or '-' for form in script.FORMS))";
     let run = Command::new("python3")
         .args(["-I", "-B", "-c", PRINT])
         .arg(repo("scripts/p11scope-manifest.py"))
@@ -228,6 +230,11 @@ fn the_script_has_the_list_of_functions_of_p11scope() {
     assert_eq!(
         lines.next().unwrap(),
         p11scope_file_functions::STANDARD_GETTER_NAMES
+    );
+    assert_eq!(lines.next().unwrap(), p11scope_file_functions::PREFIXES);
+    assert_eq!(
+        lines.next().unwrap(),
+        ["-", p11scope_file_functions::FORMS[1]]
     );
 }
 

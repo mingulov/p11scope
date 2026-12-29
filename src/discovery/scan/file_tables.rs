@@ -567,15 +567,7 @@ pub(crate) fn exported_places(pins: &PinnedObjects, id: PinnedObjectId) -> BTree
     let (Some(file), Some(summary)) = (pins.file_for(id), pins.summary(id)) else {
         return BTreeSet::new();
     };
-    // Each name after its `C_`, and every way a library spells it.
-    let mut spellings = BTreeMap::new();
-    for name in p11scope_file_functions::function_names() {
-        for prefix in ["C_", "NSC_", "FC_"] {
-            for form in ["", "V2"] {
-                spellings.insert(format!("{prefix}{}{form}", &name[2..]), *name);
-            }
-        }
-    }
+    let spellings: BTreeMap<String, &str> = p11scope_file_functions::spellings().collect();
     let wanted: Vec<&str> = spellings.keys().map(String::as_str).collect();
     let Ok(facts) = provider_facts_for(&file, summary.key, &wanted, &mut step_budget()) else {
         return BTreeSet::new();

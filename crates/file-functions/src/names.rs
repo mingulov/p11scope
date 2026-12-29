@@ -5,6 +5,24 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+/// The prefixes of a function's symbol: the standard one and those of the two
+/// modes of NSS, which has a set of functions for each.
+pub const PREFIXES: [&str; 3] = ["C_", "NSC_", "FC_"];
+
+/// The endings of a symbol: some libraries have a second form of a function,
+/// and a table holds that one.
+pub const FORMS: [&str; 2] = ["", "V2"];
+
+/// Every way a library spells a function in its symbols, with the standard
+/// name it stands for.
+pub fn spellings() -> impl Iterator<Item = (String, &'static str)> {
+    function_names().iter().flat_map(|name| {
+        PREFIXES.iter().flat_map(move |prefix| {
+            (FORMS.iter()).map(move |form| (format!("{prefix}{}{form}", &name[2..]), *name))
+        })
+    })
+}
+
 /// How a function hands out a table, and with which arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GetterKind {

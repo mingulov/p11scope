@@ -869,6 +869,33 @@ def extract_inventory_invocation():
     return found[0]
 
 
+class SignalChildTests(unittest.TestCase):
+    """await_signal_child of owned-children.sh: only the named parent's own
+    child is taken into custody."""
+
+    def await_child(self, pidfile_value):
+        body = (
+            ". '" + str(QUAL.parent / "owned-children.sh") + "'; READY_TICKS=20\n"
+            "sleep 30 & stranger=$!; register \"$stranger\"\n"
+            "bash -c 'sleep 30 & echo $! > child.pid; wait' & parent=$!; register \"$parent\"\n"
+            "until [ -s child.pid ]; do sleep 0.05; done\n"
+            "printf '%%s' \"%s\" > named.pid\n"
+            "if await_signal_child named.pid \"$parent\"; then rc=0; else rc=1; fi\n"
+            "echo \"RC=$rc OWN=$([ \"$CUSTODY_CHILD\" = \"$(cat child.pid)\" ] && echo 1 || echo 0)\"\n"
+            "kill \"$(cat child.pid)\" \"$parent\" \"$stranger\" 2>/dev/null; wait 2>/dev/null\n"
+            % pidfile_value)
+        with tempfile.TemporaryDirectory() as raw:
+            proc = subprocess.run(["bash", "-u", "-c", body], capture_output=True,
+                                  text=True, timeout=30, cwd=raw)
+        return proc.stdout.strip()
+
+    def test_the_parents_child_is_registered(self):
+        self.assertEqual(self.await_child("$(cat child.pid)"), "RC=0 OWN=1")
+
+    def test_a_process_of_another_parent_is_refused(self):
+        self.assertEqual(self.await_child("$stranger"), "RC=1 OWN=0")
+
+
 class GenerationHandoffTests(unittest.TestCase):
     """The shell hands each registered workload generation to the
     oracle in its own position; a swap fails the healthy cell."""

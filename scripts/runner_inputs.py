@@ -25,11 +25,11 @@ _PIN = "scripts/mapped-provider-pin.py"
 _COUNTER = ("tests/fixtures/counter-banks.c", "tests/fixtures/counter-bank-growth.c")
 _WRAP = ("tests/fixtures/operator-output/prepare-diagnostics-wrap.py",
          "tests/fixtures/operator-output/diagnostics-wrap-ledger.c",
-         "tests/fixtures/public-cli/demotion-ledger.c", _PIN)
+         "tests/fixtures/public-cli/demotion-ledger.c", _PIN,
+         # Sourced by the fixture build: it removes only a folder of its own.
+         "scripts/own-dir.sh")
 _CI = ("scripts/ci/build-counter-fixtures.sh", "scripts/ci/build-wrap-fixtures.sh",
-       "scripts/ci/prepare-btrfs-tmpdir.sh", "scripts/ci/joint_stop_verdict.py",
-       # Sourced by the fixture build: a script removes only a folder of its own.
-       "scripts/own-dir.sh")
+       "scripts/ci/prepare-btrfs-tmpdir.sh", "scripts/ci/joint_stop_verdict.py")
 # The ledger judgment the lib runner invokes through $REPO_ROOT when the CI
 # workflow sets P11SCOPE_KNOWN_FAILING_RESULTS/HOST: the selection/verdict
 # converter, the known-failing checker and its split-source reader, and

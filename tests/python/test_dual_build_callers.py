@@ -28,7 +28,7 @@ PREPARED = ("P11SCOPE_PREPARED_STABLE_CARGO", "P11SCOPE_PREPARED_STABLE_RUSTC",
 # execute plus the contract's import closure (scripts/ci/*). The closure
 # must cover every non-stdlib import of the staged contract, checked by
 # test_staged_scripts_cover_the_contract_import_closure.
-STAGED_REPO_SCRIPTS = ("product-build.sh", "cargo.sh", "lib.sh", "cleanup-traps.sh",
+STAGED_REPO_SCRIPTS = ("product-build.sh", "cargo.sh", "lib.sh", "own-dir.sh", "cleanup-traps.sh",
                        "release-matrix-contract.py", "runner_inputs.py")
 STAGED_CONTRACT_CLOSURE = ("scripts/ci/result_row.py", "scripts/lib/splitsources.py")
 # The one shared fake-sudo decision, rendered as shell for the

@@ -17,6 +17,7 @@ error.
 import argparse
 import collections
 import json
+import mmap
 import os
 import pathlib
 import re
@@ -36,6 +37,7 @@ PATIENCE = 120
 BREAKPOINT = b"\xcc"
 # With the calls in the rows, the calls in these gaps give the kernel's own count.
 REFUSED_COUNTS = ("rejected demoted count", "counted calls without a row", "revived folded count")
+MORE_NAMES = re.compile(r", and \d+ more\.$")
 REFUSED_CALLS = re.compile(r"\b(\d+) unattributed calls\b")
 TRIES = 6  # On a very busy machine a named loss came in up to two runs of three.
 
@@ -69,6 +71,22 @@ def address_of(function, library):
     ).stdout
     found = [line.split()[0] for line in symbols.splitlines() if line.split()[-1] == function]
     return int(found[0], 16)
+
+
+class ImageFile:
+    """The provider of the image, to be opened before a capture starts: whether
+    it has hooks can be seen without a program that uses it."""
+
+    def __init__(self, lower):
+        self.file = open(lower / "provider.so", "rb")
+        self.place = None
+
+    def is_hooked(self):
+        """Whether the kernel puts a hook on `C_GetInfo` where the file is mapped.
+        The mapping is there for this one look."""
+        flags, reads = mmap.MAP_PRIVATE, mmap.PROT_READ
+        with mmap.mmap(self.file.fileno(), 0, flags=flags, prot=reads) as mapping:
+            return mapping[self.place : self.place + 1] == BREAKPOINT
 
 
 class Program:
@@ -111,6 +129,14 @@ class Program:
         """The device and inode under which the kernel lists its provider."""
         maps = pathlib.Path(f"/proc/{self.pid}/maps").read_text().splitlines()
         return next(it.split()[3:5] for it in maps if it.endswith("/provider.so"))
+
+    def place_in_file(self):
+        """Where the file of its provider has `C_GetInfo`."""
+        maps = pathlib.Path(f"/proc/{self.pid}/maps").read_text().splitlines()
+        parts = [it.split() for it in maps if it.endswith("/provider.so")]
+        spans = [(*(int(end, 16) for end in it[0].split("-")), int(it[2], 16)) for it in parts]
+        address = spans[0][0] + self.function
+        return next(address - low + part for low, high, part in spans if low <= address < high)
 
     def is_hooked(self):
         """Whether the kernel has put a hook on `C_GetInfo` in this program. One
@@ -235,12 +261,14 @@ class Case:
                 raise Failure(f"the capture never said {line!r}")
             time.sleep(0.1)
 
-    def wait(self):
-        """Gives the capture time to see a program that loaded the provider: until
-        a hook is in every one that runs, or for long where none will come."""
-        end = time.monotonic() + 5 * self.settle
+    def wait(self, *never):
+        """Gives the capture time to see a program that loaded the provider, and
+        waits until a hook is in every one that runs. `never` get none."""
+        start = time.monotonic()
         time.sleep(self.settle)
-        while time.monotonic() < end and not all(it.is_hooked() for it in self.programs):
+        while missing := [it.name for it in self.programs if not (it in never or it.is_hooked())]:
+            if (waited := time.monotonic() - start) > PATIENCE:
+                raise Failure(f"the hooks never came in {waited:.0f} s: program {missing}")
             time.sleep(0.2)
 
     def wait_until_open(self, path):
@@ -392,7 +420,7 @@ def one_of_two_named(case, replaced, stopped):
     if replaced:
         replace_provider(first)
     one.load()
-    case.wait()
+    case.wait(*([one] if replaced else []))
     one.call(1, 7)
     work(two)
     detail = ""
@@ -517,15 +545,21 @@ def touched_then_second(case):
 
 def first_calls_are_named(case, report):
     """The first call of a program that loads a changed copy comes before the
-    hooks. The report says so with the name of the library."""
+    hooks. The report says so with the name of the library. The sentence names
+    three libraries at most: where others hide this one, the report's own list,
+    which has all of them, has to tell when its hooks came."""
     said = "A program could use this library before all its functions were hooked"
     lines = (case.dir / "observer.log").read_text().splitlines()
     path = str(case.dir / "app" / "provider.so")
-    if not any(line.startswith(said) and path in line for line in lines):
+    lines = [line for line in lines if line.startswith(said)]
+    if not any(path in line or MORE_NAMES.search(line) for line in lines):
         raise Failure("the calls through the copy before its hooks are not named")
     files = [it for it in report["evidence"]["discovery"] if it["path"] == path]
     if len(files) != 2 or not all(it.get("unobserved_windows") for it in files):
         raise Failure(f"the report does not say when the hooks of each file came: {files}")
+    late = [window for it in files for window in it["unobserved_windows"]]
+    if not any(window["reason"] == "late_discovery" for window in late):
+        raise Failure(f"the report does not say that the hooks of the copy came late: {files}")
 
 
 def files_of_the_provider(report):
@@ -576,11 +610,15 @@ def copied_up_and_old_ends(case):
     changed copy. The hooks of the old file go, unless the file of the image
     itself was learned: then they wait for its next program. Those of the copy
     stay, and each file has the calls of its program."""
-    first = case.overlay("one", case.layer("lower"))
+    lower = case.layer("lower")
+    first, old = case.overlay("one", lower), ImageFile(lower)
     one = case.program("one", first)
     one.load()
+    old.place = one.place_in_file()
     case.start("profile")
     work(one)
+    if not old.is_hooked():
+        raise Failure("the hooks of the image file cannot be seen")
     os.utime(first / "provider.so")
     late = case.program("late", first)
     late.load()
@@ -588,11 +626,15 @@ def copied_up_and_old_ends(case):
     work(late)
     one.quit()
     case.wait()
-    before = case.cpu_seconds()
-    end = time.monotonic() + 3 * case.settle
-    while time.monotonic() < end:
+    before, start = case.cpu_seconds(), time.monotonic()
+    waited, learned = 0, False
+    while waited < 3 * case.settle or (old.is_hooked() and not learned):
+        if waited > PATIENCE:
+            raise Failure(f"the hooks of the old file never went in {waited:.0f} s")
         late.call(1, 3)
         time.sleep(0.05)
+        waited = time.monotonic() - start
+        learned = any("/lower/" in name for name in case.held_links())
     used = case.cpu_seconds() - before
     files = case.held_links()
     if not late.is_hooked():
@@ -604,12 +646,11 @@ def copied_up_and_old_ends(case):
         for module in report["evidence"]["discovery"]
         if module["path"] == str(case.dir / "app" / "provider.so") and is_retired(module)
     ]
-    learned = any("/lower/" in name for name in files)
     if retired != [functions] and not (learned and not retired):
         raise Failure(f"hooks gone by file: {retired} of {functions}, open files {files}")
     first_calls_are_named(case, report)
     return expect(report, one, late) + (
-        f", hooks {'gone' if retired else 'left in the image file'}, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
+        f", hooks {'gone' if retired else 'left in the image file'}, {used:.1f} s of CPU in {waited:.0f} s"
     )
 
 

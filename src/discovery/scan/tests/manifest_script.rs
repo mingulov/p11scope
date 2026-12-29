@@ -444,3 +444,65 @@ fn a_right_place_under_the_wrong_name_is_a_disagreement() {
     }
     assert_eq!(answer(&manifest), "conflict");
 }
+
+/// A place in the middle of a function gets no hook (it would kill the
+/// program); the other places of the manifest stay, and a manifest with such a
+/// place is never confirmed.
+#[test]
+fn a_place_inside_a_function_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("two.c");
+    std::fs::write(
+        &source,
+        "int C_GetInfo(int a) { return a * 3 + 1; }\nint C_Sign(int a) { return a * 5 + 2; }\n",
+    )
+    .unwrap();
+    let library = dir.path().join("two.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O2", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let library = library.canonicalize().unwrap();
+    let mut manifest = written(&library, dir.path());
+    let pinned = pin_manifest_objects(&manifest).unwrap();
+    let object = pinned.id_for_path(&manifest.module_path).unwrap();
+    let table: BTreeSet<_> = (manifest.surfaces[0].functions.iter())
+        .filter_map(|function| match function.resolution {
+            Resolution::Resolved { file_offset, .. } => {
+                Some((object, (function.name.clone(), file_offset)))
+            }
+            _ => None,
+        })
+        .collect();
+    for function in &mut manifest.surfaces[0].functions {
+        if function.name == "C_GetInfo"
+            && let Resolution::Resolved { file_offset, .. } = &mut function.resolution
+        {
+            *file_offset += 1;
+        }
+    }
+    assert!(
+        pin_manifest_objects(&manifest).is_err(),
+        "a place in the middle of an instruction was accepted"
+    );
+    let pinning = crate::discovery::identity::pin_manifest_objects_deferred(&manifest).unwrap();
+    assert_eq!(pinning.refused.len(), 1, "{:?}", pinning.refused);
+    assert!(pinning.refused[0].reason.contains("C_GetInfo"));
+    let states: Vec<_> = (pinning.manifest.surfaces[0].functions.iter())
+        .filter(|function| ["C_GetInfo", "C_Sign"].contains(&function.name.as_str()))
+        .map(|function| matches!(function.resolution, Resolution::Resolved { .. }))
+        .collect();
+    assert_eq!(states, [false, true]);
+    use crate::discovery::engine::targets_agree_for_test;
+    let kept: BTreeSet<_> = (table.iter())
+        .filter(|(_, (name, _))| name == "C_Sign")
+        .cloned()
+        .collect();
+    assert_eq!(
+        targets_agree_for_test(&pinned, &table, &pinning.manifest, &kept),
+        "conflict"
+    );
+}

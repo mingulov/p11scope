@@ -238,6 +238,8 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                     .first()
                     .map_or("unknown", |skip| skip.reason.as_str())
             );
+            manifest = pinning.manifest;
+            (collection.scope_gaps).extend(pinning.refused.into_iter().map(PidGap::scope));
             ensure!(
                 pinning.pins.check_unchanged() == Ok(true),
                 "manifest object identity changed"

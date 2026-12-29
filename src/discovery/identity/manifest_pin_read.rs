@@ -328,51 +328,6 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 continue;
             }
         };
-        // One gap per object, not per function: count the bad offsets and
-        // name the first, so a 67-function manifest with all offsets bad
-        // records one skip, not 67.
-        let mut bad_offsets = 0usize;
-        let mut first_bad: Option<(String, u64)> = None;
-        let surface_functions = m.surfaces.iter().flat_map(|surface| &surface.functions);
-        let selection_functions = m
-            .selection_evidence
-            .tables
-            .iter()
-            .flat_map(|table| &table.functions);
-        // Getters are code locations exactly like function records: the
-        // same executable-segment proof pins them to the identified file.
-        let getter_records = m
-            .getters
-            .iter()
-            .map(|getter| (&getter.name, &getter.resolution));
-        for (name, resolution) in surface_functions
-            .chain(selection_functions)
-            .map(|function| (&function.name, &function.resolution))
-            .chain(getter_records)
-        {
-            let Resolution::Resolved {
-                object: target,
-                file_offset,
-            } = *resolution
-            else {
-                continue;
-            };
-            if target == object.id && !inspected.contains_executable_offset(file_offset) {
-                bad_offsets += 1;
-                if first_bad.is_none() {
-                    first_bad = Some((name.clone(), file_offset));
-                }
-            }
-        }
-        if let Some((name, file_offset)) = first_bad {
-            skipped.push(Skipped {
-                subject: object.path.clone(),
-                reason: format!(
-                    "manifest object unavailable: {bad_offsets} function or getter offset(s) outside every executable ELF segment, first {name}+{file_offset:#x}"
-                ),
-            });
-            continue;
-        }
         let mapping = match count_mapping
             .map(Ok)
             .unwrap_or_else(|| identity_of_manifest(&file, mountinfo.as_deref(), budget))
@@ -475,11 +430,27 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 entry.probed_maps_unproven = true;
             }
         }
-        opened.insert(object.id, (entry, inspected));
+        // The provider's own file and shared libraries: their function starts
+        // are places; another program's only where it exports the name.
+        let starts_count = object.path == m.module_path
+            || !scopekit_elf::is_program_file(&entry.file).unwrap_or(false);
+        opened.insert(object.id, (entry, inspected, starts_count));
     }
 
+    let files = (opened.iter())
+        .map(|(id, (_, inspected, starts_count))| {
+            let file = CheckedFile {
+                inspected,
+                starts_count: *starts_count,
+            };
+            (*id, file)
+        })
+        .collect();
+    let (manifest, refused) = refuse_places(m, &files);
+    drop(files);
+
     let mut result = PinnedObjects::empty();
-    for (entry, _) in opened.into_values() {
+    for (entry, ..) in opened.into_values() {
         let path = entry.path.clone();
         let mut insert_skipped = Vec::new();
         if result.insert_entry(entry, &mut insert_skipped).is_none() {
@@ -493,13 +464,21 @@ pub(super) fn pin_manifest_objects_with_read_policy(
         pins: result,
         stale,
         skipped,
+        manifest,
+        refused,
     })
 }
 
 /// Strict compatibility API for callers that have no scan fallback context.
 pub fn pin_manifest_objects(m: &Manifest) -> Result<PinnedObjects, Vec<String>> {
     match pin_manifest_objects_deferred(m) {
-        Ok(result) if result.stale.is_empty() && result.skipped.is_empty() => Ok(result.pins),
+        Ok(result)
+            if result.stale.is_empty()
+                && result.skipped.is_empty()
+                && result.refused.is_empty() =>
+        {
+            Ok(result.pins)
+        }
         Ok(result) => Err(result
             .stale
             .into_iter()
@@ -508,6 +487,7 @@ pub fn pin_manifest_objects(m: &Manifest) -> Result<PinnedObjects, Vec<String>> 
                 result
                     .skipped
                     .into_iter()
+                    .chain(result.refused)
                     .map(|skip| format!("{}: {}", skip.subject, skip.reason)),
             )
             .collect()),

@@ -395,7 +395,7 @@ impl SemanticInputs {
                     Ok((
                         ManifestInput {
                             path: path.clone(),
-                            manifest,
+                            manifest: pinning.manifest,
                             pins: pinning.pins,
                             stale: pinning.stale,
                         },

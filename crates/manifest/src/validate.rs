@@ -218,7 +218,10 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
             file_offset,
         } = getter.resolution
         else {
-            problems.push(format!("getter {} must be resolved", getter.name));
+            // A place that cannot be hooked stays with its reason.
+            if !matches!(getter.resolution, Resolution::UnusableFile { .. }) {
+                problems.push(format!("getter {} must be resolved", getter.name));
+            }
             continue;
         };
         if !object_ids.contains(&object) {

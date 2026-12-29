@@ -54,6 +54,11 @@ pub struct ManifestPinning {
     /// object becomes one gap (PARTIAL) while good pins continue.
     /// `Invalid` (structural) and whole-budget refusals stay `Err`.
     pub skipped: Vec<Skipped>,
+    /// The manifest to use from here on: a place that may not get a hook
+    /// stands as a record that says why.
+    pub manifest: Manifest,
+    /// One line per file that had such places.
+    pub refused: Vec<Skipped>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

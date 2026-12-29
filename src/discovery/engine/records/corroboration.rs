@@ -140,7 +140,12 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
             else {
                 continue;
             };
-            let answer = exact_tables(pinned, &scan_targets, pinned, &own_targets);
+            let refused = (walking.iter())
+                .any(|manifest| crate::discovery::identity::names_refused_place(manifest));
+            let answer = match refused {
+                true => ScanAnswer::Contradicts,
+                false => exact_tables(pinned, &scan_targets, pinned, &own_targets),
+            };
             outcomes.push((false, answer));
         }
         // A manifest with no comparable target set leaves the recorded
@@ -289,6 +294,10 @@ pub(in crate::discovery::engine) fn targets_agree(
     manifest_pins: &PinnedObjects,
     own: &NamedTargets,
 ) -> ScanAnswer {
+    // A manifest with a place that its own file refuses is wrong.
+    if crate::discovery::identity::names_refused_place(manifest) {
+        return ScanAnswer::Contradicts;
+    }
     // A getter a table lacks says nothing against it.
     if crate::manifest_input::is_getter_only(manifest) {
         return match pinned.shares_targets(scan, manifest_pins, own) {

@@ -687,7 +687,8 @@ pub(in crate::discovery::engine) fn discover_plan(
         })?;
         // Never-stop: per-object pin failures become gaps, good pins continue.
         // Structurally invalid and whole-budget refusals still bail above.
-        for skip in &pinning.skipped {
+        let gaps = pinning.skipped.iter().chain(&pinning.refused);
+        for skip in gaps.clone() {
             eprintln!(
                 "p11scope: discovery skipped {} - {}",
                 crate::render::escape_controls(&skip.subject),
@@ -695,10 +696,10 @@ pub(in crate::discovery::engine) fn discover_plan(
             );
             attribution::note(skip);
         }
-        discovered.cgroup.note_base_skips(pinning.skipped.clone());
+        discovered.cgroup.note_base_skips(gaps.cloned().collect());
         discovered.inputs.add_manifest(ManifestInput {
             path: path.clone(),
-            manifest,
+            manifest: pinning.manifest,
             pins: pinning.pins,
             stale: pinning.stale,
         });

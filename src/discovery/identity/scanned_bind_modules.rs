@@ -482,13 +482,13 @@ pub(super) fn bind_scanned_modules_inner(
                             if pinned.proven_targets.contains(&(id, entry.file_offset)) {
                                 false
                             } else {
-                                let fresh = pinned.exports_for(id).iter().any(|(name, offset)| {
-                                    name == entry.name && *offset == entry.file_offset
-                                }) || (pinned
-                                    .function_starts_for(id)
-                                    .binary_search(&entry.file_offset)
-                                    .is_ok()
-                                    && (id == object || !pinned.is_program(id)));
+                                let fresh = is_function_entry(
+                                    &pinned.exports_for(id),
+                                    &pinned.function_starts_for(id),
+                                    entry.name,
+                                    entry.file_offset,
+                                    || id == object || !pinned.is_program(id),
+                                );
                                 if fresh {
                                     pinned.proven_targets.insert((id, entry.file_offset));
                                 }

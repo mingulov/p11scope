@@ -555,11 +555,12 @@ def first_calls_are_named(case, report):
     if not any(path in line or MORE_NAMES.search(line) for line in lines):
         raise Failure("the calls through the copy before its hooks are not named")
     files = [it for it in report["evidence"]["discovery"] if it["path"] == path]
-    if len(files) != 2 or not all(it.get("unobserved_windows") for it in files):
+    if len(files) != 2 or not all(it.get("attached_at_ns") for it in files):
         raise Failure(f"the report does not say when the hooks of each file came: {files}")
-    late = [window for it in files for window in it["unobserved_windows"]]
-    if not any(window["reason"] == "late_discovery" for window in late):
-        raise Failure(f"the report does not say that the hooks of the copy came late: {files}")
+    # The copy is the one that got its hooks last.
+    copy = max(files, key=lambda it: it["attached_at_ns"])
+    if not any(it["reason"] == "late_discovery" for it in copy.get("unobserved_windows") or []):
+        raise Failure(f"the report does not say that the hooks of the copy came late: {copy}")
 
 
 def files_of_the_provider(report):

@@ -12,8 +12,7 @@ containing the ledger-paste-ready command/revision/config/seed, phase
 timings, every loss counter, verdict, admission truth, and observer
 resource peaks. Read-only against the repo: the loss-counter universe is
 imported from scripts/check-capture-evidence.py (COUNTERS) so it cannot
-drift; an embedded fallback is used only if that import fails, and the
-record says which source was used.
+drift, and the record names that source.
 
 System-scope owned matching needs the workload's own mapping/pin
 receipt: meta["condition"]["workload_module_identity"], a list of
@@ -153,68 +152,18 @@ def prepare_detailed_resources(profile, calculator, out):
                                   "calculator": str(calculator_path)}, sort_keys=True) + "\n",
                       encoding="utf-8")
 
-# Fallback only: used when check-capture-evidence.py cannot be imported,
-# and flagged in the record as counters_source=embedded-fallback.
-EMBEDDED_COUNTERS = (
-    "event_loss",
-    "start_insert_failures",
-    "unmatched_returns",
-    "rv_update_failures",
-    "cgroup_scope_failures",
-    "abi_refusals",
-    "nest_untracked",
-    "semantic_capture_failures",
-    "unregistered_mechanisms",
-    "template_tail_failures",
-    "process_tracking_fallbacks",
-    "process_tracking_failures",
-    "process_tracking_evictions",
-    "state_reconciliations",
-    "session_cancel_ambiguities",
-    "session_cancel_unknown_flags",
-    "operation_state_imports",
-    "auth_state_ambiguities",
-    "async_target_failures",
-    "async_orphans",
-    "async_duplicates",
-    "async_evictions",
-    "fork_state_ambiguities",
-    "semantic_state_drops",
-    "mechanism_id_overflow",
-    "semantic_history_drops",
-    "pending_at_end",
-    "malformed_records",
-    "orphan_ops",
-    "unmatched_closes",
-    "shape_decode_failures",
-    "shape_decode_total_failures",
-    "discovery_conflicts",
-    "discovery_uncorroborated",
-    "module_ambiguous",
-    "discovery_ring_loss",
-    "discovery_state_failures",
-    "discovery_read_failures",
-    "discovery_truncated",
-    "task_uprobe_link_losses",
-)
-
-
 def load_counters():
     """Import COUNTERS from the canonical evidence oracle (read-only)."""
     oracle = Path(__file__).resolve().parent / "check-capture-evidence.py"
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "check_capture_evidence", oracle
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        names = tuple(module.COUNTERS)
-        if names and all(isinstance(name, str) for name in names):
-            return names, "check-capture-evidence.py:COUNTERS"
-    except Exception as error:  # noqa: BLE001 - fallback is the point
-        print(f"measure: oracle import failed ({error}); embedded fallback",
-              file=sys.stderr)
-    return EMBEDDED_COUNTERS, "embedded-fallback"
+    spec = importlib.util.spec_from_file_location(
+        "check_capture_evidence", oracle
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    names = tuple(module.COUNTERS)
+    if not names or not all(isinstance(name, str) for name in names):
+        raise ValueError("check-capture-evidence.py:COUNTERS is not a name list")
+    return names, "check-capture-evidence.py:COUNTERS"
 
 
 def load_jsonl(path):

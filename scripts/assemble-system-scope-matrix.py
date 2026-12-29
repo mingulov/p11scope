@@ -48,8 +48,7 @@ REPORT_SCHEMA_CODES = {
     "p11scope/observed-profile/v3-metrics": "observed-profile-v3-metrics",
     "trace-stream": "trace-stream",
 }
-COUNTERS_SOURCE_CODES = {"check-capture-evidence.py:COUNTERS": "oracle",
-                         "embedded-fallback": "embedded-fallback"}
+COUNTERS_SOURCE_CODES = {"check-capture-evidence.py:COUNTERS": "oracle"}
 OBSERVED_SOURCE_CODES = {
     "trace lines (delivered: lossy, ring-dependent)": "trace-lines",
     "aggregate maps (ring-independent kernel counts)": "aggregate-maps",
@@ -913,35 +912,20 @@ def validate_public_matrix(public, allowed_counters):
 def load_allowed_counters():
     """Counter names the public schema accepts.
 
-    The union of the canonical oracle COUNTERS and the embedded
-    fallback: the measurement stamps which source it used, and either
-    may name the record's counters. When the oracle import fails, only
-    the embedded names validate — an oracle-sourced record then refuses
-    instead of publishing unenumerated keys.
+    These are the oracle's COUNTERS, the one list the measurement stamps
+    its record with.
     """
-    script_dir = Path(__file__).resolve().parent
-
-    def load_names(filename, attribute):
-        spec = importlib.util.spec_from_file_location(
-            "public_matrix_" + attribute.lower(), script_dir / filename)
+    path = Path(__file__).resolve().parent / "check-capture-evidence.py"
+    try:
+        spec = importlib.util.spec_from_file_location("public_matrix_counters", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        names = tuple(getattr(module, attribute))
-        if not names or not all(isinstance(name, str) for name in names):
-            raise PublicRenderError(f"{filename}:{attribute} is not str tuple")
-        return names
-
-    try:
-        allowed = set(load_names("system-scope-measure.py",
-                                 "EMBEDDED_COUNTERS"))
+        names = tuple(module.COUNTERS)
     except Exception as error:  # noqa: BLE001 - message carries the cause
-        raise PublicRenderError(
-            f"embedded counter names unreadable: {error}")
-    try:
-        allowed.update(load_names("check-capture-evidence.py", "COUNTERS"))
-    except Exception:  # noqa: BLE001 - embedded-only validation is the point
-        pass
-    return frozenset(allowed)
+        raise PublicRenderError(f"counter names unreadable: {error}")
+    if not names or not all(isinstance(name, str) for name in names):
+        raise PublicRenderError("check-capture-evidence.py:COUNTERS is not str tuple")
+    return frozenset(names)
 
 
 def assemble_matrices(cells, *, harness_git_rev, observer_identity,

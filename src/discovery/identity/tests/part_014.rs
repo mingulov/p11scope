@@ -728,6 +728,40 @@
         assert_eq!(skipped[0].reason, FileRefusal::NotProven.text());
     }
 
+    /// On a tmpfs with `inode32` two living files can have one number. Their size,
+    /// times and bytes agree here too, and still the second one, under another
+    /// mount, is not taken for the first: that one keeps its hooks, and the report
+    /// names the other. One path of one mount with one change time is one file.
+    #[test]
+    fn a_second_file_with_a_repeated_tmpfs_number_is_refused() {
+        let key = overlay(102);
+        let dir = tempfile::tempdir().unwrap();
+        let first_file = backing_file(&dir, "first.so");
+        let second_file = backing_file(&dir, "second.so");
+        scopekit_identity::file::opened::fake::let_numbers_repeat((102, INODE));
+        for (sha256, other_mount, refusal) in [
+            (SHA, 1, Some(FileRefusal::NotProven)),
+            ("bbbbbbbb", 1, Some(FileRefusal::OtherFile)),
+            ("bbbbbbbb", 0, Some(FileRefusal::OtherFile)),
+            (SHA, 0, None),
+        ] {
+            let mut first = pins(&[(key, SHA, 1)]);
+            reback(&mut first, &first_file);
+            let held = first.pinned().next().unwrap().id;
+            let mut second = pins(&[(key, sha256, 1)]);
+            reback(&mut second, &second_file);
+            second.by_id.values_mut().next().unwrap().mapping.mount_id += other_mount;
+
+            let skipped = first.absorb(second);
+
+            let kept: Vec<_> = first.pinned().map(|it| (it.id, it.sha256)).collect();
+            assert_eq!(kept, [(held, SHA)], "{refusal:?}");
+            let reasons: Vec<_> = skipped.iter().map(|row| row.reason.as_str()).collect();
+            let expected: Vec<_> = refusal.iter().map(|it| it.text()).collect();
+            assert_eq!(reasons, expected);
+        }
+    }
+
     /// A manifest speaks for the file it names, by any of its names, and for no
     /// other file.
     #[test]

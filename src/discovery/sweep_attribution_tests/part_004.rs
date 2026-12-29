@@ -33,8 +33,9 @@ fn assert_mount_token(mount: &std::path::Path, token: &str) {
 }
 
 /// Root mounting tmpfs with `inode32` and `inode64`: the `inode32` file
-/// labels `tmpfs-inode32`, two pins of it refuse (never merge, never
-/// cache), while the `inode64` control merges. Mount tokens are asserted
+/// labels `tmpfs-inode32`, and a pin of it through another mount is refused
+/// and named while the first one stays (never merged by its number, never
+/// in the cache). The `inode64` control merges. Mount tokens are asserted
 /// (no self-skip).
 #[test]
 #[ignore = "root mounting tmpfs inode32/inode64: labels, refusal, and control merge"]
@@ -84,17 +85,23 @@ fn privileged_tmpfs_inode32_refuses_while_inode64_merges() {
     )
     .unwrap();
     assert_eq!(budget.inspected_file(&cache_key), None);
-    // Two pins of one inode32 file refuse instead of merging.
+    // One path of one mount leads to one file at a time, and another file there
+    // has another change time: that proves it without the number.
     let (pins32b, skipped) = pin_file_via_self_view(&path32, &mut budget);
     assert!(skipped.is_empty(), "{skipped:?}");
     let mut combined = pins32;
     let skipped = combined.absorb(pins32b);
-    assert_eq!(combined.pinned().count(), 0);
-    assert_eq!(skipped.len(), 1, "{skipped:?}");
-    assert!(
-        skipped[0].reason.contains("physical identity is ambiguous"),
-        "{skipped:?}"
-    );
+    assert!(skipped.is_empty(), "{skipped:?}");
+    // Through another mount only the number, the times and the bytes agree, as
+    // they can for two files: the first pin stays, and the other one is refused.
+    let again = mnt32.mounted_again();
+    let (elsewhere, skipped) = pin_file_via_self_view(&again.mount.join("lib.so"), &mut budget);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let skipped = combined.absorb(elsewhere);
+    let kept: Vec<_> = combined.pinned().map(|it| it.id).collect();
+    assert_eq!(kept, [id32]);
+    let reasons: Vec<_> = skipped.iter().map(|row| row.reason.as_str()).collect();
+    assert_eq!(reasons, [p11scope_providers::FileRefusal::NotProven.text()]);
 
     // The inode64 control merges.
     let file64 = std::fs::File::open(&path64).unwrap();

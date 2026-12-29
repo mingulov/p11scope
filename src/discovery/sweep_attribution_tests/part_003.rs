@@ -895,4 +895,18 @@ impl TmpfsMount {
         );
         Self { _dir: dir, mount }
     }
+
+    /// The same file system at a second place.
+    fn mounted_again(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join("mnt");
+        std::fs::create_dir(&mount).unwrap();
+        let status = std::process::Command::new("mount")
+            .arg("--bind")
+            .args([&self.mount, &mount])
+            .status()
+            .unwrap();
+        assert!(status.success(), "mount --bind: {status}");
+        Self { _dir: dir, mount }
+    }
 }

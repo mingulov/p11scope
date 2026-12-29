@@ -52,6 +52,8 @@ impl<F: Deref<Target = File>> OpenedFile<F> {
     pub fn of(file: F) -> Self {
         crate::file::change::note_fstat();
         let numbers = file.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
+        #[cfg(any(test, feature = "test-hook"))]
+        let numbers = fake::repeated_numbers().or(numbers);
         Self {
             file,
             numbers,
@@ -200,6 +202,10 @@ pub fn repeating_inode_numbers_metered(
     fd: RawFd,
     admit: &mut dyn FnMut() -> bool,
 ) -> Option<Result<Option<&'static str>, String>> {
+    #[cfg(any(test, feature = "test-hook"))]
+    if fake::repeated_numbers().is_some() {
+        return Some(Ok(tmpfs_repeating_kind(Some("inode32"))));
+    }
     let magic = match metered::fstatfs(fd, admit)? {
         Ok(stat) => magic_of(&stat),
         Err(error) => {
@@ -286,6 +292,19 @@ pub mod fake {
     thread_local! {
         static UNIQUE: Cell<Option<bool>> = const { Cell::new(None) };
         static OVERLAY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static REPEATED: Cell<Option<(u64, u64)>> = const { Cell::new(None) };
+    }
+
+    /// Every file is on a tmpfs with `inode32` whose counter gave all of them
+    /// this device and inode, for this thread. A real one repeats a number only
+    /// after four billion files.
+    pub fn let_numbers_repeat(numbers: (u64, u64)) {
+        REPEATED.set(Some(numbers));
+        UNIQUE.set(Some(false));
+    }
+
+    pub(super) fn repeated_numbers() -> Option<(u64, u64)> {
+        REPEATED.get()
     }
 
     /// The files below this folder are on an overlay, for this thread.

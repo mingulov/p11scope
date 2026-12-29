@@ -384,7 +384,6 @@ const UNAVAILABLE_REASON: &str =
 const REFRESH_REFUSED_SUBJECT: &str = "native owner refresh refused";
 const SUSPENDED_SUBJECT: &str = "native owner suspended";
 const SUSPENDED_ABSENT_REASON: &str = "the caller was absent from the complete cgroup transaction; its native owner was released and scan-pinned fallback retained";
-const SUSPENDED_RETIRED_REASON: &str = "the caller retired; its native owner was released";
 const SUSPENDED_EXEC_REASON: &str = "the caller's image changed; native authority was cancelled and its native owner was released; scan-pinned fallback retained";
 const SUSPENDED_LOST_REASON: &str = "the caller failed its final permit proof after admission; native authority was cancelled and its native owner was released; scan-pinned fallback retained";
 

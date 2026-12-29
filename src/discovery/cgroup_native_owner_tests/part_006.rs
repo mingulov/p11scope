@@ -368,7 +368,8 @@ fn cgroup_native_owner_suspends_retired_member_and_keeps_history() {
         "the dead generation retires"
     );
     assert_eq!(scene.coordinator.owner_of(scene.caller), None);
-    assert_suspended_gap(&scene, scene.caller, dead_pid, SUSPENDED_RETIRED_REASON);
+    // A caller that ended has nothing left to be read, so no row.
+    assert_no_suspended_gap(&scene);
     assert_eq!(
         scene.coordinator.registry().witness_census().bound,
         1,

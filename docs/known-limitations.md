@@ -95,27 +95,44 @@ Since: 0.8.2 behaves the same. A repair is planned for a later version.
 <a id="ki-68"></a>
 ### KI-68: `--module` and `--module-only` alone can miss calls of the library you name
 
-To count every call of one library, name it twice:
+The safest way to count every call of one library is to let p11scope start the
+program:
+
+```sh
+sudo p11scope run --module /path/to/lib.so -- your-program
+```
+
+This counted every call in the tests with all twelve kinds of library.
+
+For programs that p11scope does not start, name the library twice:
 
 ```sh
 sudo p11scope profile --system --module /path/to/lib.so --prearm-module /path/to/lib.so
 ```
 
-This hooks only that library, reads its function table from the file, and sets
-the hooks before the capture starts. In every test run it counted all calls.
+This hooks only that library and reads its function table from the file before
+the capture starts. It counted every call of SoftHSM, NSS `softokn3`, OpenSC and
+Kryoptic. It does **not** help in these cases:
 
-- With `--module` alone, `profile --system` sets the hooks when it sees the
-  library in use. The first program that uses it in the capture can have ended by
-  then when it lives only a fraction of a second. Measured with `pkcs11-tool` as
-  that program: in some runs all calls were counted, in others none (0 of 242
-  with NSS, 0 of 89 with SoftHSM). `run --module` counted all of them.
+- p11-kit's proxy, and a library that makes its table while it runs (see
+  [KI-57](#ki-57)): 1 of 43 calls was counted.
+- A library that exports only the function that hands out its table, without
+  debug names: all calls were counted, but nearly all of them without a function
+  name.
+
+What the options do alone, measured with a program that makes 43 calls:
+
+- With `--module`, `profile --system` and `trace --system` set the hooks when
+  they see the library in use. The first program that uses it can have ended by
+  then: none of its calls were counted.
 - With `--module-only`, only the functions that the file exports are hooked.
-  That is all of them for SoftHSM and OpenSC. NSS `softokn3`, Kryoptic and
-  p11-kit's proxy export only the functions that hand out their table, so nearly
-  all calls are missing: 1 of 242 with NSS.
+  That is all of them for SoftHSM. NSS `softokn3`, Kryoptic and p11-kit's proxy
+  export only the functions that hand out their table: 1 of 43 was counted. With
+  OpenSC 23 of 43 were counted: all calls of `C_GetInfo` were missing, because
+  the function in its table is not the one it exports.
 
-The report says partial in these cases and names the file. A library that makes
-its table while it runs has none in its file; see [KI-57](#ki-57).
+The report says partial in these cases. It names the file except with OpenSC and
+`--module-only`, and except in the text of `trace`.
 
 Since: 0.8.2 has the same limit for `--module-only`. In a later version
 `--module` alone will set the hooks at the start, and `--module-only` will read

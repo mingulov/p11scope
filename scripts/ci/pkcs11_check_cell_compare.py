@@ -426,6 +426,8 @@ def mismatch_records(mismatches):
 # PARTIAL/concrete_gap with full recall: the discovery-unavailable
 # skips predate the v0.7.2 window, so they are pinned, not excused.
 # The skipped multiset is pinned (stable across both samples).
+# Every worker is stopped until its functions are hooked, so no program is
+# named as unread (since 0.8.4).
 # Full mode has NO allowed calibration artifact (full cells run on
 # schedule only; none of the synthesis-named runs 46940050181,
 # 46895171391, 45702008127, 46115860733 carries one), so full-mode
@@ -436,8 +438,7 @@ def mismatch_records(mismatches):
 EXPECTED_TERMINAL = {
     ("smoke", "b"): (
         "PARTIAL", "concrete_gap",
-        {"observation": ["loader_discovery", "pid_descendant_gaps",
-                         "skipped"],
+        {"observation": ["loader_discovery", "skipped"],
          "attribution": ["semantic_unverified_slots"],
          "semantics": []},
         [("discovery subject", "discovery unavailable"),
@@ -445,8 +446,7 @@ EXPECTED_TERMINAL = {
     ),
     ("smoke", "c"): (
         "PARTIAL", "concrete_gap",
-        {"observation": ["loader_discovery", "pid_descendant_gaps",
-                         "skipped"],
+        {"observation": ["loader_discovery", "skipped"],
          "attribution": ["discovery_uncorroborated"],
          "semantics": []},
         [("discovery subject", "discovery unavailable"),

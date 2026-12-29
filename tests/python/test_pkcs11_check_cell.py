@@ -1094,8 +1094,7 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
             "loader_hits": None,
             "loader_benign_hits": None,
             "gap_causes": {
-                "observation": ["loader_discovery", "pid_descendant_gaps",
-                                "skipped"],
+                "observation": ["loader_discovery", "skipped"],
                 "attribution": ["discovery_uncorroborated"],
                 "semantics": [],
             },

@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+"""The comparer of the same-numbers cell, on small made-up reports."""
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import same_numbers_compare as compare  # noqa: E402
+from same_numbers_cells import MATRIX  # noqa: E402
+
+MODULE = "/usr/lib/softhsm/libsofthsm2.so"
+CELL = ("softhsm", "plain", "profile-pid")
+TRUTH = """\
+pre 7 7 call C_GetFunctionList 0x0
+run 7 7 call C_Initialize 0x0
+run 7 7 call C_OpenSession 0x0
+run 7 7 session open
+run 7 7 call C_Login 0xa0
+run 7 7 call C_SignInit 0x0
+run 7 7 use 0x40 0x0
+run 7 7 key sign RSA 2048 0x40
+run 7 7 call C_CloseSession 0x0
+run 7 7 session close
+run 7 7 end plain
+"""
+CALLS = {"C_Initialize": 1, "C_OpenSession": 1, "C_Login": 1,
+         "C_SignInit": 1, "C_CloseSession": 1}
+
+
+def function(name, calls, rv=None):
+    return {"names": [name], "calls": calls,
+            "rv_counts": {rv: calls} if rv else {"0x0": calls},
+            "module": {"sha256": "a", "dev": [0, 1], "ino": 2}}
+
+
+def profile(calls=None, login_rv="0xa0"):
+    calls = CALLS if calls is None else calls
+    return {
+        "schema": "p11scope/observed-profile/v3",
+        "capture": {"modules": [{"sha256": "a", "dev": [0, 1], "ino": 2,
+                                 "path": MODULE}]},
+        "functions": [function(name, n, login_rv if name == "C_Login"
+                               else None) for name, n in calls.items()],
+        "evidence": {"completeness": "COMPLETE"},
+        "sessions": {"opened": 1, "closed": 1},
+        "mechanisms": [{"mechanism": 0x40, "calls": 1, "errors": 0}],
+    }
+
+
+def trace_report(extra=""):
+    lines = ["CAPTURE privacy=allowlisted",
+             "Trace - completed call events in arrival order"]
+    for name in CALLS:
+        rv = "CKR_PIN_INCORRECT" if name == "C_Login" else "CKR_OK"
+        lines.append(f'12:00:00.000001 "drv" (PID 7, TID 7) sess#1 {name}'
+                     f" -> {rv} 9.5us")
+    lines.append('COUNT_EVIDENCE {"raw_calls":5}')
+    lines.append('EVIDENCE {"completeness":"COMPLETE"}')
+    return "\n".join(lines) + "\n" + extra
+
+
+def inventory(entries=5, unbound=0, departed=0):
+    return {
+        "schema": "p11scope/inventory/v1",
+        "modules": [{
+            "id": "m0", "paths": [MODULE],
+            "departed_use": {"entries": {"count": departed}, "callers": 0,
+                             "mechanisms": None} if departed else None,
+            "unbound_use": {"entries": unbound} if unbound else None}],
+        "edges": [{"module": "m0", "caller": "c0",
+                   "entries": {"count": entries}}],
+        "semantic_edges": [{"module": "m0", "mechanisms": [
+            {"mechanism": 0x40, "calls": 1, "errors": 0}]}],
+        "object_observations": {
+            "status": "complete",
+            "sessions": [{"status": "closed"}],
+            "key_operations": [{"category": "sign", "started": 1,
+                                "inferred_family": {"value": "rsa"}}]},
+    }
+
+
+class CompareCase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.out = Path(temporary.name).resolve()
+
+    def cell(self, report, cell=CELL, truth=TRUTH, **meta):
+        folder = self.out / "cells" / ".".join(cell)
+        (folder / "work").mkdir(parents=True)
+        (folder / "work" / "truth.txt").write_text(truth)
+        record = dict(provider=cell[0], scene=cell[1], command=cell[2],
+                      module=MODULE, error=None, driver_rc=0, observer_rc=0)
+        record.update(meta)
+        (folder / "cell.json").write_text(json.dumps(record))
+        name = "report.txt" if cell[2].startswith("trace") else "report.json"
+        if report is not None:
+            (folder / name).write_text(
+                report if isinstance(report, str) else json.dumps(report))
+
+    def known(self, numbers=None, cell=CELL):
+        rows = [] if numbers is None else [dict(
+            zip(("provider", "scene", "command"), cell),
+            issue="R10", reason="made up", numbers=numbers)]
+        path = self.out / "known.json"
+        path.write_text(json.dumps({"schema": compare.SCHEMA, "rows": rows}))
+        return path
+
+    def judge(self, numbers=None, cell=CELL, matrix=None):
+        known = compare.load_known(self.known(numbers, cell))
+        rows, found = compare.compare(self.out, known, matrix or (cell,))
+        return rows[0], found.get(cell)
+
+    def failed(self, numbers=None, cell=CELL):
+        row, _ = self.judge(numbers, cell)
+        self.assertFalse(row["pass"], row)
+        self.assertEqual(row["qualification"], "failed")
+        return row["detail"]
+
+    def test_equal_numbers_pass(self):
+        self.cell(profile())
+        row, found = self.judge()
+        self.assertTrue(row["pass"], row)
+        self.assertEqual(found, {})
+
+    def test_one_call_too_many(self):
+        self.cell(profile({**CALLS, "C_SignInit": 2}))
+        detail = self.failed()
+        self.assertIn("calls C_SignInit is 2", detail)
+
+    def test_one_call_missing(self):
+        calls = dict(CALLS)
+        del calls["C_CloseSession"]
+        self.cell(profile(calls))
+        self.assertIn("calls C_CloseSession is 0", self.failed())
+
+    def test_wrong_error_code(self):
+        self.cell(profile(login_rv="0x100"))
+        detail = self.failed()
+        self.assertIn("error C_Login 0x100 is 1", detail)
+        self.assertIn("error C_Login 0xa0 is 0", detail)
+
+    def test_listed_difference_passes_only_with_its_number(self):
+        self.cell(profile({**CALLS, "C_SignInit": 2}))
+        listed = {"calls": 6, "calls C_SignInit": 2}
+        self.assertTrue(self.judge(listed)[0]["pass"])
+        self.assertIn("listed 3", self.failed({**listed,
+                                                "calls C_SignInit": 3}))
+
+    def test_listed_difference_that_is_gone(self):
+        self.cell(profile())
+        detail = self.failed({"calls": 6})
+        self.assertIn("no longer differs", detail)
+
+    def test_damaged_and_missing_reports(self):
+        self.cell(json.dumps(profile())[:-20])
+        self.assertIn("JSONDecodeError", self.failed())
+
+    def test_missing_report(self):
+        self.cell(None)
+        self.assertIn("FileNotFoundError", self.failed())
+
+    def test_report_of_another_schema(self):
+        self.cell({**profile(), "schema": "p11scope/observed-profile/v9"})
+        self.assertIn("schema", self.failed())
+
+    def test_report_without_a_field(self):
+        report = profile()
+        del report["sessions"]
+        self.cell(report)
+        self.assertIn("KeyError", self.failed())
+
+    def test_cell_that_did_not_run(self):
+        self.cell(profile(), error="RuntimeError: observer not ready")
+        self.assertIn("observer not ready", self.failed())
+
+    def test_driver_that_stopped_early(self):
+        self.cell(profile(), truth=TRUTH.replace("run 7 7 end plain\n", ""))
+        self.assertIn("did not reach the end", self.failed())
+
+    def test_missing_cell_of_the_matrix(self):
+        rows, _ = compare.compare(self.out, {}, MATRIX[:1])
+        self.assertFalse(rows[0]["pass"])
+
+    def test_trace_equal_and_unknown_line(self):
+        cell = ("softhsm", "plain", "trace-pid")
+        self.cell(trace_report(), cell)
+        self.assertTrue(self.judge(cell=cell)[0]["pass"])
+
+    def test_trace_line_not_understood_is_damage(self):
+        cell = ("softhsm", "plain", "trace-pid")
+        self.cell(trace_report("something else\n"), cell)
+        self.assertIn("not understood", self.failed(cell=cell))
+
+    def test_inventory_equal(self):
+        cell = ("softhsm", "plain", "inventory-pid")
+        self.cell(inventory(), cell)
+        row, found = self.judge(cell=cell)
+        self.assertTrue(row["pass"], row)
+
+    def test_inventory_calls_at_no_program_are_their_own_number(self):
+        cell = ("softhsm", "plain", "inventory-pid")
+        self.cell(inventory(entries=3, unbound=2), cell)
+        self.assertEqual(self.judge(cell=cell)[1],
+                         {"calls at no program": 2})
+
+    def test_inventory_without_key_tables_is_one_difference(self):
+        cell = ("softhsm", "plain", "inventory-pid")
+        report = inventory()
+        report["object_observations"] = {"status": "unavailable"}
+        self.cell(report, cell)
+        self.assertEqual(self.judge(cell=cell)[1],
+                         {"key and session tables": "unavailable"})
+
+    def test_damaged_list(self):
+        for numbers in ({}, {"calls": 1.5}):
+            with self.subTest(numbers=numbers), \
+                    self.assertRaises(compare.Damaged):
+                compare.load_known(self.known(numbers))
+
+    def test_main_exit_codes(self):
+        self.cell(profile())
+        known = self.known()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(compare.main([str(self.out), "--known",
+                                           str(known)]), 0)
+            self.assertEqual(compare.main(
+                [str(self.out), "--known", str(known),
+                 "--require-matrix"]), 1)
+
+    def test_the_tracked_list_is_readable(self):
+        compare.load_known(
+            ROOT / "tests/fixtures/same-numbers/known-differences.json")
+
+
+if __name__ == "__main__":
+    unittest.main()

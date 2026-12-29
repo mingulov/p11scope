@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov
+"""Every number a p11scope command prints equals the driver's own record.
+
+usage: same_numbers_compare.py OUTDIR --known LIST [--require-matrix]
+       [--print-differences]
+
+OUTDIR holds the cell folders same_numbers_run.py made. For each cell the
+numbers read from the report (JSON fields; the lines of `trace`, which has no
+other form, are read whole and an unknown line is a damaged report) are
+compared with the driver's record of the same run. One rule, exact: a number
+that differs is red unless the known-differences list holds that command,
+provider, scene and number with exactly that value, and a listed number that
+no longer differs is red too. A cell that did not run, or whose report is
+missing or damaged, is red. No tolerance.
+
+Writes OUTDIR/results.jsonl (one row per cell) and exits 0 when every cell
+passes, 1 otherwise, 2 when the list itself is damaged.
+"""
+
+import argparse
+import collections
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from same_numbers_cells import COMMANDS, MATRIX  # noqa: E402
+
+SCHEMA = "p11scope/known-differences/v1"
+ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)$")
+ROW_KEYS = {"provider", "scene", "command", "issue", "reason", "numbers"}
+# The key type names of the driver as inventory names the families.
+FAMILY = {"AES": "aes", "GENERIC": "generic_secret", "RSA": "rsa", "EC": "ec"}
+# The return codes `trace` prints by name that the driver can produce.
+RV = {
+    "CKR_OK": 0x0, "CKR_SLOT_ID_INVALID": 0x3, "CKR_GENERAL_ERROR": 0x5,
+    "CKR_ARGUMENTS_BAD": 0x7, "CKR_ATTRIBUTE_SENSITIVE": 0x11,
+    "CKR_ATTRIBUTE_TYPE_INVALID": 0x12, "CKR_ATTRIBUTE_VALUE_INVALID": 0x13,
+    "CKR_DEVICE_ERROR": 0x30, "CKR_FUNCTION_NOT_SUPPORTED": 0x54,
+    "CKR_KEY_HANDLE_INVALID": 0x60, "CKR_KEY_FUNCTION_NOT_PERMITTED": 0x68,
+    "CKR_MECHANISM_INVALID": 0x70, "CKR_MECHANISM_PARAM_INVALID": 0x71,
+    "CKR_OBJECT_HANDLE_INVALID": 0x82, "CKR_OPERATION_ACTIVE": 0x90,
+    "CKR_OPERATION_NOT_INITIALIZED": 0x91, "CKR_PIN_INCORRECT": 0xa0,
+    "CKR_SESSION_HANDLE_INVALID": 0xb3, "CKR_SIGNATURE_INVALID": 0xc0,
+    "CKR_TEMPLATE_INCOMPLETE": 0xd0, "CKR_TOKEN_NOT_PRESENT": 0xe0,
+    "CKR_RANDOM_SEED_NOT_SUPPORTED": 0x120,
+    "CKR_RANDOM_NO_RNG": 0x121, "CKR_USER_ALREADY_LOGGED_IN": 0x100,
+    "CKR_BUFFER_TOO_SMALL": 0x150, "CKR_CRYPTOKI_NOT_INITIALIZED": 0x190,
+    "CKR_CRYPTOKI_ALREADY_INITIALIZED": 0x191,
+}
+TRACE_CALL = re.compile(
+    r"\d\d:\d\d:\d\d\.\d{6} .*?\(PID (\d+), TID \d+\)"
+    r"(?: exe=\"[^\"]*\")?(?: sess#\d+)? (C_\w+)(?: (?:CKM_\w+|0x[0-9a-fA-F]+))?"
+    r" -> (CKR_\w+|0x[0-9a-fA-F]+) [0-9.]+(?:ns|us|ms|s)")
+TRACE_HEADERS = (
+    "CAPTURE privacy=", "Trace - completed call events in arrival order",
+    "Executable labels use verified observed paths", "Trace times are UTC.",
+)
+
+
+class Damaged(Exception):
+    """A record that cannot be read as what it claims to be."""
+
+
+def call_numbers(calls, errors):
+    numbers = {"calls": sum(calls.values())}
+    numbers.update({f"calls {name}": n for name, n in calls.items()})
+    numbers.update({f"error {name} {rv:#x}": n
+                    for (name, rv), n in errors.items()})
+    return numbers
+
+
+def truth(path, command):
+    """What the driver did, as the numbers one command is to print."""
+    attached = command not in ("run", "metrics")
+    calls = collections.Counter()
+    errors = collections.Counter()
+    uses = collections.Counter()
+    failed = collections.Counter()
+    keys = collections.Counter()
+    opened = closed = 0
+    live = collections.Counter()
+    programs = set()
+    execs = collections.Counter()
+    ended = False
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        phase, pid, _tid, what, *rest = line.split()
+        if what == "died":
+            raise Damaged("the driver died: " + " ".join(rest))
+        if what == "end":
+            ended = True
+        if what == "exec":
+            execs[pid] += 1
+        # An attached command starts after the getter call that loads the
+        # library; the driver marks what came before that as "pre".
+        if attached and phase == "pre":
+            continue
+        if what == "call":
+            name, rv = rest[0], int(rest[1], 16)
+            calls[name] += 1
+            programs.add((pid, execs[pid]))
+            if rv:
+                errors[(name, rv)] += 1
+        elif what == "use":
+            uses[int(rest[0], 16)] += 1
+            if int(rest[1], 16):
+                failed[int(rest[0], 16)] += 1
+        elif what == "key":
+            keys[(rest[0], FAMILY[rest[1]])] += 1
+        elif what == "session":
+            if rest[0] == "open":
+                opened += 1
+                live[pid] += 1
+            elif rest[0] == "close":
+                closed += 1
+                live[pid] -= 1
+            else:
+                closed += live[pid]
+                live[pid] = 0
+    if not ended or not calls:
+        raise Damaged("the driver did not reach the end of the scene")
+    numbers = call_numbers(calls, errors)
+    numbers["calls at another library"] = 0
+    numbers["calls at no program"] = 0
+    numbers["sessions opened"] = opened
+    numbers["sessions closed"] = closed
+    for mech, n in uses.items():
+        numbers[f"mechanism {mech:#x} calls"] = n
+        if failed[mech]:
+            numbers[f"mechanism {mech:#x} errors"] = failed[mech]
+    for (op, family), n in keys.items():
+        numbers[f"key {op} {family}"] = n
+    numbers["programs"] = len(programs)
+    numbers["complete"] = "COMPLETE"
+    return numbers
+
+
+def add_mechanisms(total, rows):
+    for row in rows:
+        calls, errors = total.get(row["mechanism"], (0, 0))
+        total[row["mechanism"]] = (calls + row["calls"], errors + row["errors"])
+
+
+def mechanism_numbers(mechanisms):
+    numbers = {}
+    for mech, (calls, errors) in mechanisms.items():
+        numbers[f"mechanism {mech:#x} calls"] = calls
+        if errors:
+            numbers[f"mechanism {mech:#x} errors"] = errors
+    return numbers
+
+
+def state_module(path, state):
+    return path.startswith(str(state) + "/")
+
+
+def profile_numbers(report, meta, state):
+    """profile, metrics and run: the numbers of the report document."""
+    identity = lambda m: (m["sha256"], tuple(m["dev"]), m["ino"])
+    paths = {identity(m): m["path"] for m in report["capture"]["modules"]}
+    calls = collections.Counter()
+    errors = collections.Counter()
+    elsewhere = 0
+    system = meta["command"].endswith("-system")
+    for function in report["functions"]:
+        path = paths[identity(function["module"])]
+        if path != meta["module"]:
+            # A --system capture also sees the machine's other programs:
+            # only the libraries of this run belong to the comparison.
+            if not system or state_module(path, state):
+                elsewhere += function["calls"]
+            continue
+        name = "|".join(function["names"])
+        calls[name] += function["calls"]
+        for rv, n in (function.get("rv_counts") or {}).items():
+            if int(rv, 16):
+                errors[(name, int(rv, 16))] += n
+    numbers = call_numbers(calls, errors)
+    numbers["calls at another library"] = elsewhere
+    evidence = report["evidence"]
+    if not system:
+        numbers["complete"] = evidence["completeness"]
+    if meta["command"] != "metrics":
+        numbers["sessions opened"] = report["sessions"]["opened"]
+        numbers["sessions closed"] = report["sessions"]["closed"]
+        mechanisms = {}
+        add_mechanisms(mechanisms, report["mechanisms"])
+        numbers.update(mechanism_numbers(mechanisms))
+    kinds = {"calls", "per-function", "complete"}
+    if meta["command"] != "metrics":
+        kinds |= {"mechanism", "sessions"}
+    return numbers, kinds
+
+
+def trace_numbers(path, _meta, _state):
+    calls = collections.Counter()
+    errors = collections.Counter()
+    programs = set()
+    evidence = counts = None
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        match = TRACE_CALL.fullmatch(line)
+        if match:
+            pid, name, rv = match.groups()
+            code = int(rv, 16) if rv.startswith("0x") else RV[rv]
+            calls[name] += 1
+            programs.add(pid)
+            if code:
+                errors[(name, code)] += 1
+        elif line.startswith("EVIDENCE "):
+            evidence = json.loads(line[len("EVIDENCE "):])
+        elif line.startswith("COUNT_EVIDENCE "):
+            counts = json.loads(line[len("COUNT_EVIDENCE "):])
+        elif line and not line.startswith(TRACE_HEADERS):
+            raise Damaged(f"trace line not understood: {line[:120]}")
+    if evidence is None or counts is None:
+        raise Damaged("the trace has no evidence lines")
+    numbers = call_numbers(calls, errors)
+    if counts["raw_calls"] != numbers["calls"]:
+        numbers["calls in the evidence line"] = counts["raw_calls"]
+    numbers["programs"] = len(programs)
+    numbers["complete"] = evidence["completeness"]
+    return numbers, {"calls", "per-function", "programs", "complete"}
+
+
+def inventory_numbers(path, meta, state):
+    report = json.loads(Path(path).read_text(encoding="utf-8"))
+    if report["schema"] != "p11scope/inventory/v1":
+        raise Damaged(f"report schema {report['schema']!r}")
+    paths = {m["id"]: m["paths"] for m in report["modules"]}
+    mine = {i for i, p in paths.items() if meta["module"] in p}
+    system = meta["command"].endswith("-system")
+    counted = lambda i: (not system or state_module(paths[i][0], state))
+    calls = at_no_program = elsewhere = 0
+    programs = set()
+    mechanisms = {}
+    for edge in report["edges"]:
+        n = edge["entries"]["count"] or 0
+        if edge["module"] in mine:
+            calls += n
+            if n:
+                programs.add(edge["caller"])
+        elif counted(edge["module"]):
+            elsewhere += n
+    departed = 0
+    for module in report["modules"]:
+        gone = module.get("departed_use")
+        unbound = module.get("unbound_use")
+        if module["id"] not in mine:
+            if counted(module["id"]):
+                elsewhere += (gone["entries"]["count"] if gone else 0)
+                elsewhere += (unbound["entries"] if unbound else 0)
+            continue
+        if gone:
+            calls += gone["entries"]["count"]
+            departed += gone["callers"]
+            add_mechanisms(mechanisms, gone.get("mechanisms") or [])
+        if unbound:
+            calls += unbound["entries"]
+            at_no_program += unbound["entries"]
+    for edge in report["semantic_edges"]:
+        if edge["module"] in mine:
+            add_mechanisms(mechanisms, edge["mechanisms"] or [])
+    numbers = {"calls": calls, "calls at no program": at_no_program,
+               "calls at another library": elsewhere,
+               "programs": len(programs) + departed}
+    observations = report["object_observations"]
+    if observations["status"] == "unavailable":
+        numbers["key and session tables"] = "unavailable"
+    else:
+        keys = collections.Counter()
+        for row in observations["key_operations"]:
+            family = (row.get("inferred_family") or {}).get("value")
+            keys[(row["category"], family or "unknown")] += row["started"]
+        for (op, family), n in keys.items():
+            numbers[f"key {op} {family}"] = n
+        states = [s["status"] for s in observations["sessions"]]
+        numbers["sessions opened"] = len(states)
+        numbers["sessions closed"] = states.count("closed")
+    if mechanisms:
+        numbers.update(mechanism_numbers(mechanisms))
+        kinds = {"mechanism"}
+    else:
+        numbers["mechanism tables"] = "unavailable"
+        kinds = set()
+    kinds |= {"calls", "programs", "key", "sessions"}
+    return numbers, kinds
+
+
+def read_report(folder, meta, state):
+    name = meta["command"].split("-")[0]
+    if name == "trace":
+        return trace_numbers(folder / "report.txt", meta, state)
+    if name == "inventory":
+        return inventory_numbers(folder / "report.json", meta, state)
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    if report["schema"] != "p11scope/observed-profile/v3":
+        raise Damaged(f"report schema {report['schema']!r}")
+    return profile_numbers(report, meta, state)
+
+
+def differences(folder, state):
+    """{number: value the command printed} where it is not the driver's."""
+    meta = json.loads((folder / "cell.json").read_text(encoding="utf-8"))
+    if meta["error"]:
+        raise Damaged(meta["error"])
+    for key in ("driver_rc", "observer_rc"):
+        if meta.get(key, 0) != 0:
+            raise Damaged(f"{key} {meta[key]}")
+    want = truth(folder / "work" / "truth.txt", meta["command"])
+    got, kinds = read_report(folder, meta, state)
+    # A number that the command cannot print at all is one difference of
+    # its own, not one per row.
+    absent = {"key and session tables": ("key", "sessions"),
+              "mechanism tables": ("mechanism",)}
+    skipped = {kind for name, parts in absent.items() if name in got
+               for kind in parts}
+    result = {}
+    for name in set(want) | set(got):
+        kind = name.split()[0]
+        if kind == "error" or name.startswith("calls C_"):
+            kind = "per-function"
+        if name in absent:
+            result[name] = got[name]
+            continue
+        if kind in skipped or (kind not in kinds and name not in got):
+            continue
+        printed = got.get(name, 0)
+        if printed != want.get(name, 0):
+            result[name] = printed
+    return result
+
+
+def load_known(path):
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    if set(document) != {"schema", "rows"} or document["schema"] != SCHEMA:
+        raise Damaged("the list wants exactly schema and rows")
+    known = collections.defaultdict(dict)
+    for row in document["rows"]:
+        if set(row) != ROW_KEYS:
+            raise Damaged(f"row keys {sorted(row)}")
+        cell = (row["provider"], row["scene"], row["command"])
+        if cell[2] not in COMMANDS or not ISSUE_RE.match(row["issue"]) or \
+                not row["reason"] or not row["numbers"]:
+            raise Damaged(f"row {cell} {row['issue']!r}")
+        for name, value in row["numbers"].items():
+            if type(value) not in (int, str):
+                raise Damaged(f"{cell} {name}: a number or a word is wanted")
+            if name in known[cell]:
+                raise Damaged(f"{cell} {name} is listed twice")
+            known[cell][name] = value
+    return known
+
+
+def judge(found, listed):
+    """The problems of one cell: unlisted differences and stale entries."""
+    problems = []
+    for name in sorted(set(found) | set(listed)):
+        if name not in listed:
+            problems.append(f"{name} is {found[name]}, not the driver's")
+        elif name not in found:
+            problems.append(f"{name}: listed as {listed[name]}, but it no "
+                            "longer differs (take it off the list)")
+        elif type(found[name]) is not type(listed[name]) or \
+                found[name] != listed[name]:
+            problems.append(f"{name} is {found[name]}, listed {listed[name]}")
+    return problems
+
+
+def compare(out, known, matrix):
+    """(results rows, {cell: differences}) for the cells of the matrix."""
+    state = out.resolve() / "state"
+    rows, found = [], {}
+    extra = sorted(set(known) - set(MATRIX))
+    for cell in matrix:
+        name = "same-numbers-" + "-".join(cell)
+        folder = out / "cells" / ".".join(cell)
+        try:
+            found[cell] = differences(folder, state)
+            problems = judge(found[cell], known.get(cell, {}))
+            detail = (f"{len(found[cell])} listed differences"
+                      if not problems else "; ".join(problems[:6]))
+        except (Damaged, OSError, ValueError, KeyError, TypeError) as error:
+            problems = [f"{type(error).__name__}: {error}"]
+            detail = problems[0]
+        rows.append({"cell": name, "pass": not problems,
+                     "qualification": "failed" if problems else "qualified",
+                     "detail": detail})
+    if extra:
+        rows.append({"cell": "same-numbers-list", "pass": False,
+                     "qualification": "failed",
+                     "detail": f"the list names cells that do not exist: "
+                               f"{extra[:3]}"})
+    return rows, found
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--known", type=Path, required=True)
+    parser.add_argument("--require-matrix", action="store_true",
+                        help="every cell of the matrix must have run")
+    parser.add_argument("--print-differences", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        known = load_known(args.known)
+    except (Damaged, OSError, ValueError, KeyError, TypeError) as error:
+        print(f"same-numbers: the list is damaged: {error}", file=sys.stderr)
+        return 2
+    matrix = MATRIX if args.require_matrix else tuple(
+        cell for cell in MATRIX
+        if (args.out / "cells" / ".".join(cell)).is_dir())
+    rows, found = compare(args.out, known, matrix)
+    (args.out / "results.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    for row in rows:
+        print(f"{'PASS' if row['pass'] else 'FAIL'} {row['cell']} "
+              f"{row['detail']}")
+    if args.print_differences:
+        for cell, numbers in found.items():
+            if numbers:
+                print("DIFF " + json.dumps(
+                    dict(zip(("provider", "scene", "command"), cell),
+                         numbers=dict(sorted(numbers.items())))))
+    return 0 if rows and all(row["pass"] for row in rows) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

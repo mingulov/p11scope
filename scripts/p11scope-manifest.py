@@ -64,6 +64,8 @@ WrapKeyAuthenticated UnwrapKeyAuthenticated
 GETTERS = ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface")
 # NSS has one set of functions per mode. A name is looked for in this order.
 PREFIXES = ("C_", "NSC_", "FC_")
+# NSS has a second form of these two, and its 2.x tables hold that one.
+SECOND_FORMS = ("C_GetInfo", "C_GetMechanismInfo")
 
 PT_LOAD, PF_X = 1, 1
 SHT_SYMTAB, SHT_NOTE, SHT_NOBITS, SHT_DYNSYM = 2, 7, 8, 11
@@ -216,8 +218,10 @@ def find_places(elf, debug):
     places, why = {}, {}
     for function in FUNCTIONS:
         found = []
-        for prefix in PREFIXES:
-            symbol = prefix + function[2:]
+        symbols = [prefix + function[2:] for prefix in PREFIXES]
+        if function in SECOND_FORMS:
+            symbols += [prefix + function[2:] + "V2" for prefix in PREFIXES[1:]]
+        for symbol in symbols:
             # What the library exports is what an application gets by name.
             values = exported.get(symbol) or addresses.get(symbol, set())
             if len(values) > 1:
@@ -239,7 +243,7 @@ def surfaces_for(places, why, path):
     """The tables that hold the places found, in the manifest's form.
 
     A table has 68, 92 or 104 functions. The first table takes the first place
-    of each name. A name with a second or third place (NSS) gets further tables,
+    of each name. A name with further places (NSS) gets further tables,
     which otherwise repeat the first place."""
     highest = max(FUNCTIONS.index(name) for name in places)
     length = 68 if highest < 68 else 92 if highest < 92 else 104

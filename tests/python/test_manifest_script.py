@@ -62,6 +62,7 @@ LIBRARY = """
 #define F(name) __attribute__((visibility("default"), noinline)) int name(void) \
     { static volatile int n; return ++n + __LINE__; }
 F(C_GetFunctionList) F(NSC_Initialize) F(FC_Initialize) F(NSC_Sign) F(FC_Sign)
+F(NSC_GetInfo) F(NSC_GetInfoV2)
 F(C_Verify)
 int C_Digest = 7;
 static __attribute__((noinline, used)) int C_Login(void) { return 3; }
@@ -84,7 +85,8 @@ def expected_places(binary):
     """The same from readelf: C_, NSC_ and FC_ names are one function."""
     out = {}
     for name, offset in oracle_offsets(binary).items():
-        out.setdefault("C_" + name.split("_", 1)[1], set()).add(offset)
+        short = name.split("_", 1)[1]
+        out.setdefault("C_" + short.removesuffix("V2"), set()).add(offset)
     return out
 
 
@@ -132,7 +134,7 @@ class FunctionTests(Scratch):
         self.assertEqual(len(expected["C_Sign"]), 2)
         self.assertNotIn("C_Digest", expected)
         self.assertIn("C_Login", expected)
-        self.assertIn("6 of 104 functions found", result.stderr)
+        self.assertIn("7 of 104 functions found", result.stderr)
         self.assertRegex(result.stderr, r"not found \(no symbol of this name\): [^\n]*C_Digest,")
         first = document["surfaces"][0]["functions"]
         self.assertEqual(len(first), 68)

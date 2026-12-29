@@ -152,8 +152,10 @@ programs that load the file in that time can break, when
   for that.
 
 A program in one container that writes into a library of the image takes the
-probes out of that library for all containers of the image, for about a second.
-No answer gets wrong, but calls are missing, and the report says so.
+probes out of that library for all containers of the image, normally for about a
+second. The same is so for programs in his own container that loaded the library
+before he changed it; there it can be some seconds. No answer gets wrong, but
+calls are missing, and the report says so.
 
 A program that is broken stays so after the capture: start it again. To be safe
 in these cases, replace the file instead of writing into it.

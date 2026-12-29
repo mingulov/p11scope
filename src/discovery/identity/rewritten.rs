@@ -46,7 +46,7 @@ impl PinnedObjects {
         }
     }
 
-    /// The keys under which a changed copy waits for a second look.
+    /// The keys under which a file waits for a second look.
     pub(crate) fn take_waiting_copies(&mut self) -> BTreeSet<ObjectKey> {
         std::mem::take(&mut self.waiting_copies)
     }

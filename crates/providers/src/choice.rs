@@ -179,17 +179,17 @@ impl LookFor {
 
 /// The rule. `held` is every file that is held under the number or has the bytes
 /// of the seen one. A file that would get hooks now is asked first whether
-/// somebody has it open for writing ([`crate::guard::is_being_written`]).
+/// somebody has it open for writing ([`crate::guard::is_being_written`]). He keeps
+/// hooks away only from that file: one that is held and is another stays as it
+/// is. The held file that was written over ends in any case, and is asked when it
+/// is seen the next time.
 pub fn choose<I: Copy>(
     held: &[Held<I>],
     facts: PassFacts,
     is_being_written: impl FnOnce() -> bool,
 ) -> FileChoice<I> {
     let choice = choose_by_what_is_held(held, facts);
-    let gets_hooks = matches!(
-        choice,
-        FileChoice::New | FileChoice::Beside(_) | FileChoice::NewBytes(_)
-    );
+    let gets_hooks = matches!(choice, FileChoice::New | FileChoice::Beside(_));
     if gets_hooks && is_being_written() {
         return FileChoice::LookAgain(LookFor::Writer);
     }

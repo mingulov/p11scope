@@ -59,30 +59,34 @@ impl Scene {
 
     /// The same for programs that are read in one pass.
     fn programs_with(&mut self, programs: &[(&str, &str, bool)]) -> [Vec<String>; 2] {
-        let files = programs.iter().map(|(name, bytes, is_below)| {
-            let path = self.dir.path().join(name);
-            if !path.exists() {
-                std::fs::write(&path, name).unwrap();
-            }
-            let mut pins = real_scan_pin(&path, Some(KEY), 1, bytes);
-            let_files_be_on_an_overlay_for_test(&mut pins);
-            (pins, *is_below)
-        });
+        let files = programs.iter();
+        let files = files.map(|(name, bytes, is_below)| (self.open(name, bytes), *is_below));
         let files = files.collect();
         self.read(files)
+    }
+
+    fn open(&self, name: &str, bytes: &str) -> PinnedObjects {
+        let path = self.dir.path().join(name);
+        if !path.exists() {
+            std::fs::write(&path, name).unwrap();
+        }
+        let mut pins = real_scan_pin(&path, Some(KEY), 1, bytes);
+        let_files_be_on_an_overlay_for_test(&mut pins);
+        pins
     }
 
     fn read(&mut self, files: Vec<(PinnedObjects, bool)>) -> [Vec<String>; 2] {
         let library = self.library();
         let mut pins = PinnedObjects::empty();
+        let mut rows = Vec::new();
         for (mut file, is_below) in files {
             if is_below {
                 mark_pre_copy_up(&mut file);
             }
             repath_single_pin(&mut file, library.to_str().unwrap());
-            assert!(pins.absorb(file).is_empty());
+            rows.extend(pins.absorb(file));
         }
-        let rows = self.engine.absorb(pins.clone());
+        rows.extend(self.engine.absorb(pins.clone()));
         let files = pins.pinned();
         let modules: Vec<_> = files
             .map(|it| {
@@ -201,6 +205,46 @@ fn both_look_again_for_the_proof_of_a_copy() {
     assert_eq!(scene.programs_with(&both), NO_ROWS);
     assert_eq!(scene.files(), [2, 2]);
     assert!(scene.engine.take_waiting_copies().is_empty());
+}
+
+/// Somebody has the changed copy open for writing: only the copy gets no hooks.
+/// The file from before stays as it is, with its hooks. In a process of its own,
+/// because leases are switched on for all of it.
+#[test]
+fn a_writer_of_the_copy_takes_nothing_from_the_file_before_it() {
+    const TEST: &str = "discovery::both_file_stores_tests::a_writer_of_the_copy_takes_nothing_from_the_file_before_it";
+    if !crate::test_support::isolation::enter(TEST, "a-writer-of-the-copy") {
+        return;
+    }
+    p11scope_providers::guard::set_up(true, |_| {});
+    let _kernel = files_named_by_their_own_numbers();
+    let mut scene = Scene::new(ScriptedAnswer::Apart);
+    scene.program_with("before", "sha-a", true);
+    let held: Vec<_> = scene.engine.pinned().map(|pin| pin.id).collect();
+    let copy = scene.open("copy", "sha-b");
+    let write = std::fs::OpenOptions::new().write(true).clone();
+    let writer = write.open(scene.dir.path().join("copy")).unwrap();
+    for _ in 0..2 {
+        let [profile, _] = scene.read(vec![(copy.clone(), false)]);
+        assert_eq!(profile, [FileRefusal::OpenForWriting.text()]);
+        let now: Vec<_> = scene.engine.pinned().map(|pin| pin.id).collect();
+        assert_eq!(now, held, "the file from before was given up");
+        assert!(!scene.engine.rejects(KEY) && scene.engine.rewritten().is_empty());
+        assert_eq!(scene.files(), [1, 1]);
+        assert_eq!(scene.program_with("before", "sha-a", true), NO_ROWS);
+    }
+    drop(writer);
+    assert_eq!(scene.program_with("copy", "sha-b", false), NO_ROWS);
+    assert_eq!(scene.files(), [2, 2]);
+
+    // The held copy itself is written over: its hooks leave, and then it waits.
+    std::fs::write(scene.dir.path().join("copy"), "other bytes").unwrap();
+    let copy = scene.open("copy", "sha-c");
+    let _writer = write.open(scene.dir.path().join("copy")).unwrap();
+    scene.engine.absorb(copy);
+    assert!(scene.engine.rewritten().contains_key(&KEY));
+    let now: Vec<_> = scene.engine.pinned().map(|pin| pin.id).collect();
+    assert_eq!(now, held, "only the copy was given up");
 }
 
 /// A library that is written over is one file before and one after.

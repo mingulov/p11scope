@@ -76,14 +76,14 @@ fn a_copy_waits_for_a_name_of_its_own() {
 /// the hooks that count goes on.
 #[test]
 fn a_file_that_is_being_written_waits() {
-    for held in [
-        &[][..],
-        &[held(1, Relation::NewBytes)],
-        &[held(1, Relation::Apart)],
-    ] {
+    for held in [&[][..], &[held(1, Relation::Apart)]] {
         let choice = super::choose(held, NOTHING, || true);
         assert_eq!(choice, FileChoice::LookAgain(LookFor::Writer));
     }
+    // This one is the file that he writes: its hooks leave, whether he is done or
+    // not.
+    let written = super::choose(&[held(1, Relation::NewBytes)], NOTHING, || panic!("asked"));
+    assert_eq!(written, FileChoice::NewBytes(1));
     // Nobody is asked where no hook is to be set.
     let known = super::choose(&[held(1, Relation::Same)], NOTHING, || panic!("asked"));
     assert_eq!(known, FileChoice::Known(1));

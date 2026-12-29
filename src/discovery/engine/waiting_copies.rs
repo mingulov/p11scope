@@ -4,10 +4,13 @@
 //! changes its library makes a copy with the same number, and the programs that
 //! loaded the file before still use that one. A new scan of these proves which
 //! file lies below; then both have a name of their own, and the scan of the
-//! programs with the copy gives it hooks.
+//! programs with the copy gives it hooks. A library that somebody has open for
+//! writing waits here, too.
 
 use super::rewritten_files::{LONGEST_PAUSE, SECOND, has_file, pause_after};
 use super::*;
+use p11scope_providers::guard::is_being_written;
+use std::{fs::File, sync::Arc};
 
 #[derive(Debug, Default)]
 pub(in crate::discovery::engine) struct WaitingCopy {
@@ -18,6 +21,30 @@ pub(in crate::discovery::engine) struct WaitingCopy {
     read_at: u64,
     /// The programs with the copy or with the file before it.
     views: BTreeSet<ProcessViewId>,
+    /// Somebody had this file open for writing when it was to be hooked.
+    written: Option<Arc<File>>,
+}
+
+impl WaitingCopy {
+    /// While somebody has it open for writing its programs are not read. It is
+    /// asked again soon, however long that lasts. The end of that is a new change.
+    fn waits_for_a_writer(
+        &mut self,
+        now: u64,
+        is_being_written: impl Fn(&Arc<File>) -> bool,
+    ) -> bool {
+        let Some(written) = &self.written else {
+            return false;
+        };
+        let waits = is_being_written(written);
+        if waits {
+            self.due = Some(now.saturating_add(SECOND));
+        } else {
+            self.written = None;
+            self.rounds = 0;
+        }
+        waits
+    }
 }
 
 owned_state! {
@@ -37,10 +64,12 @@ impl WaitingCopies {
         &mut self,
         key: ObjectKey,
         views: impl Iterator<Item = ProcessViewId>,
+        written: Option<Arc<File>>,
         now: u64,
     ) {
         let copy = self.copies.entry(key).or_default();
         copy.views.extend(views);
+        copy.written = written.or(copy.written.take());
         if copy.due.is_none() {
             if now.saturating_sub(copy.read_at) >= LONGEST_PAUSE {
                 copy.rounds = 0;
@@ -64,14 +93,16 @@ impl Engine {
         rows: &[ScannedModule],
     ) {
         let waiting = pins.take_waiting_copies();
+        let mut open_for_writing = pins.take_open_for_writing();
         let Some(now) = crate::attach::monotonic_ns().filter(|_| !self.module_only_active()) else {
             return;
         };
         for key in waiting {
             let known = self.publish.modules().iter().map(|module| &module.scanned);
             let users = rows.iter().chain(known).filter(|row| has_file(row, key));
+            let written = open_for_writing.remove(&key);
             self.waiting_copies
-                .note(key, users.map(|row| row.view), now);
+                .note(key, users.map(|row| row.view), written, now);
         }
     }
 
@@ -87,6 +118,10 @@ impl Engine {
         let copies = self.waiting_copies.copies.iter();
         let due = copies.filter(|(_, copy)| copy.due.is_some_and(|due| due <= now));
         for key in due.map(|(key, _)| *key).collect::<Vec<_>>() {
+            let copy = self.waiting_copies.copies.entry(key).or_default();
+            if copy.waits_for_a_writer(now, is_being_written) {
+                continue;
+            }
             let views = &self.waiting_copies.copies[&key].views;
             let known = self.view_table.views().iter();
             let users: Vec<_> = known
@@ -107,5 +142,27 @@ impl Engine {
             }
             copy.views = left;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file that is open for writing is asked every second, also after a long
+    /// time: hooks come soon after the writer is done.
+    #[test]
+    fn a_file_that_is_open_for_writing_is_asked_every_second() {
+        let mut file = WaitingCopy {
+            written: Some(tempfile::tempfile().unwrap().into()),
+            rounds: 6,
+            ..WaitingCopy::default()
+        };
+        for now in [0, SECOND, 90 * SECOND] {
+            assert!(file.waits_for_a_writer(now, |_| true));
+            assert_eq!(file.due, Some(now + SECOND));
+        }
+        assert!(!file.waits_for_a_writer(91 * SECOND, |_| false));
+        assert!(file.written.is_none() && file.rounds == 0);
     }
 }

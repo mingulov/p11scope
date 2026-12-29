@@ -935,7 +935,8 @@ fn a_file_that_is_open_for_writing_is_not_filed() {
     assert_eq!(all.pinned().count(), 0);
     let files = all.take_open_for_writing();
     let key = *files.keys().next().expect("the engine is not told");
-    assert!(all.rejects(key) && all.rewritten().contains_key(&key));
+    assert_eq!(all.take_waiting_copies(), [key].into());
+    assert!(!all.rejects(key));
     drop(writer);
     assert_eq!(pin().pinned().count(), 1);
 }

@@ -34,7 +34,7 @@ fn a_waiting_copy_gets_its_programs_scanned_ever_more_rarely() {
     let users = || (0..2).map(ProcessViewId::for_test);
     let wanted: BTreeSet<_> = programs[..2].iter().map(|it| it.pid()).collect();
     let mut asked_at = Vec::new();
-    engine.waiting_copies.note(COPY, users(), 0);
+    engine.waiting_copies.note(COPY, users(), None, 0);
     for second in 0..200 {
         engine.read_waiting_copies(Some(second * SECOND));
         let asked: BTreeSet<_> = engine.refresh_queue.keys().copied().collect();
@@ -43,7 +43,9 @@ fn a_waiting_copy_gets_its_programs_scanned_ever_more_rarely() {
             assert_eq!(asked, wanted, "second {second}");
             asked_at.push(second);
             // The scans met the copy again.
-            engine.waiting_copies.note(COPY, users(), second * SECOND);
+            engine
+                .waiting_copies
+                .note(COPY, users(), None, second * SECOND);
         }
     }
     assert_eq!(asked_at, [0, 1, 2, 4, 8, 16, 32, 64, 124, 184]);
@@ -64,7 +66,9 @@ fn a_waiting_copy_leaves_a_busy_queue_to_events() {
     };
     events(&mut engine, MAX_PENDING_REFRESH / 2);
     let view = ProcessViewId::for_test(0);
-    engine.waiting_copies.note(COPY, [view].into_iter(), 0);
+    engine
+        .waiting_copies
+        .note(COPY, [view].into_iter(), None, 0);
     engine.read_waiting_copies(Some(0));
     assert!(!engine.refresh_queue.contains_key(&pid));
     events(&mut engine, MAX_PENDING_REFRESH);

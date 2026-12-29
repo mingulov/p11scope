@@ -195,11 +195,12 @@ pub struct PinnedObjects {
     /// The refused keys proved to be one file with new bytes (`rewritten`),
     /// each with the objects of its old bytes.
     pub(super) rewritten: BTreeMap<ObjectKey, BTreeSet<PinnedObjectId>>,
-    /// Keys under which a changed copy waits: its hooks need a second look at the
-    /// programs that have the file from before. The engine takes them out.
+    /// Keys under which a file waits for its hooks: a changed copy needs a second
+    /// look at the programs that have the file from before, or somebody has the
+    /// file open for writing. The engine takes them out.
     pub(super) waiting_copies: BTreeSet<ObjectKey>,
-    /// The files that got no hooks because somebody has them open for writing. The
-    /// engine takes them out, and asks them until he has closed them.
+    /// Those of them that somebody has open for writing. The engine asks them
+    /// until he has closed them.
     pub(super) open_for_writing: BTreeMap<ObjectKey, std::sync::Arc<std::fs::File>>,
     pub(super) ambiguous_keys: BTreeSet<ObjectKey>,
     pub(super) ambiguity_published: BTreeSet<ObjectKey>,

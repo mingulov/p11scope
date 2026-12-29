@@ -361,13 +361,16 @@ to a wrong program, and none is counted twice.
 In a small virtual machine with kernel 7.4 and all processors busy, each of
 three new programs had 3 of its 13 calls in its row before the fix and all 13
 after it, in 6 of 6 runs. With 40 new programs, 1 to 10 of them had no row in 3
-of 6 runs. `profile` is not affected.
+of 6 runs. When the machine under it had much other work too, 1 to 40 of the 40
+had no row in each of 16 runs; the rows, the gaps and the calls of unidentified
+programs together had all 525 calls every time.
 
 A program that starts other programs in its place (`exec`) twice within a moment
 after a call can also have that call at the library, with its number.
 
-What to do: use `profile` when you need the counts of each program of a crowd.
-Since: before v0.8.3. The rest is planned for the next version.
+What to do: look at the gaps for the calls that are not in a row, or start fewer
+programs at once. `profile` did not have the fault that is fixed here; it was not
+measured with many programs. Since: before v0.8.3. The rest is planned for the next version.
 
 <a id="ki-72"></a>
 ### KI-72: `run` can end with an error when a thread of the program ends

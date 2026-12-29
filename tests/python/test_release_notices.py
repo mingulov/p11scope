@@ -165,6 +165,17 @@ class ReleaseNoticesTests(unittest.TestCase):
         with self.assertRaisesRegex(self.mod.NoticeError, "regular"):
             self.mod.checked_bytes(link)
 
+    def test_a_crate_for_tests_only_is_not_listed(self):
+        name = "p11scope-made-up-world"
+        only_tests = dict(self.package, id="path+file:///x#" + name, name=name)
+        self.metadata["packages"].append(only_tests)
+        self.report["crates"].append({"package": only_tests, "license": only_tests["license"]})
+        self.report["licenses"].append(dict(self.report["licenses"][0], used_by=[{"crate": only_tests}]))
+        self.report["licenses"][0]["used_by"].append({"crate": only_tests})
+        result = self.normalize()
+        self.assertEqual([p["name"] for p in result["packages"]], ["example"])
+        self.assertEqual([n["packages"] for n in result["notices"]], [[self.package["id"]]])
+
     def test_workspace_ids_become_relative(self):
         self.package["id"] = "path+file://" + str(self.root) + "#example@1.0"
         result = self.normalize()

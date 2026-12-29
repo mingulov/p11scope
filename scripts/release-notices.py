@@ -76,6 +76,11 @@ def package_id(package, root):
     return package["id"]
 
 
+# Workspace crates that only tests use. cargo-about needs their licence, but
+# they are no part of the list of what a release is made of.
+TEST_ONLY_CRATES = frozenset({"p11scope-made-up-world"})
+
+
 def normalize_report(report, metadata, root, inputs, feature_disabled=frozenset()):
     """Validate coverage and text provenance without interpreting SPDX ourselves.
 
@@ -118,17 +123,20 @@ def normalize_report(report, metadata, root, inputs, feature_disabled=frozenset(
         if not owners or not owners <= expected.keys():
             raise NoticeError("invalid notice coverage")
         covered.update(owners)
+        listed = {p for p in owners if expected[p]["name"] not in TEST_ONLY_CRATES}
+        if not listed:
+            continue
         text = entry["text"]
         if not isinstance(text, str) or not text.strip():
             raise NoticeError("empty notice text")
         notices.append({"license": entry["id"], "text": text,
                         "text_sha256": digest(text.encode()), "source_sha256": digest(raw),
-                        "packages": sorted(normalized[p] for p in owners)})
+                        "packages": sorted(normalized[p] for p in listed)})
     if covered != set(expected) - set(feature_disabled):
         raise NoticeError("notice coverage omits resolved packages")
     packages = [{"id": normalized[p["id"]], "name": p["name"], "version": p["version"],
                  "source": p["source"], "declared_license": p["license"]}
-                for p in expected.values()]
+                for p in expected.values() if p["name"] not in TEST_ONLY_CRATES]
     return {"packages": sorted(packages, key=lambda p: p["id"]),
             "notices": sorted(notices, key=lambda n: (n["license"], n["text_sha256"], n["packages"]))}
 
@@ -240,7 +248,7 @@ def make_config(metadata, root, recipe):
     inputs = root / "third-party/licenses"
     text = 'accepted = ["MIT", "MIT-0", "ISC", "Zlib", "Unicode-3.0", "Apache-2.0", "GPL-2.0-or-later", "GPL-3.0-or-later", "GPL-2.0-only"]\n'
     text += 'ignore-build-dependencies = false\nignore-dev-dependencies = false\nignore-transitive-dependencies = false\nmax-depth = 10\n'
-    project = {"p11scope", "p11scope-discover", "p11scope-file-functions", "p11scope-manifest", "p11scope-model", "p11scope-providers", "p11scope-unseen", "p11scope-ebpf", "p11scope-ebpf-common", "scopekit-hostenv", "scopekit-cgroup", "scopekit-credit", "scopekit-procfs", "scopekit-heldfile", "scopekit-identity", "scopekit-process", "scopekit-uprobe-multi", "scopekit-elf", "scopekit-resultfile"}
+    project = {"p11scope", "p11scope-discover", "p11scope-file-functions", "p11scope-manifest", "p11scope-model", "p11scope-providers", "p11scope-unseen", "p11scope-made-up-world", "p11scope-ebpf", "p11scope-ebpf-common", "scopekit-hostenv", "scopekit-cgroup", "scopekit-credit", "scopekit-procfs", "scopekit-heldfile", "scopekit-identity", "scopekit-process", "scopekit-uprobe-multi", "scopekit-elf", "scopekit-resultfile"}
     clarified = set()
     matched = {}
     for package in metadata["packages"]:

@@ -1193,7 +1193,18 @@ class VerdictRecompute(unittest.TestCase):
         self.checker["exact_terminal_verdict"](evidence)
 
     def test_withheld_names_alone_are_attribution_only(self):
-        evidence = self.evidence(semantic_unverified_slots=68)
+        # Metrics reads no arguments, so unconfirmed names cost it nothing:
+        # only its drain is unproven. A profile reads them, and withholds.
+        metrics = self.evidence(semantic_unverified_slots=68)
+        self.assertEqual(metrics["verdict_detail"], "clean_but_unproven")
+        evidence = self.evidence(
+            semantic_unverified_slots=68,
+            interface_selection={
+                "providers": [], "standard_exports": [], "inventory_surfaces": [],
+                "tuples": [], "selection_truncated": False,
+            },
+            multi_rebuild_gaps=0,
+        )
         self.assertEqual(evidence["verdict_detail"], "attribution_only")
         self.checker["exact_terminal_verdict"](evidence)
         for wrong in ("concrete_gap", "clean_but_unproven"):

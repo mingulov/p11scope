@@ -91,8 +91,8 @@ const KNOWN: [(Kind, &str); 8] = [
     // Calls made while the counting ends are in a gap with their number, and
     // the row ends a moment too late for them.
     (Kind::WrongVerdict, "told elsewhere: some"),
-    // The program became another one before a look showed the library in it.
-    // The gap has the calls and the process.
+    // The program became another one, or unloaded the library, before a look
+    // showed the library in it. The gap has the calls and the process.
     (Kind::TakenBack, "no mapping ties the caller to this module"),
 ];
 
@@ -304,6 +304,21 @@ fn a_call_in_flight_when_the_watching_starts() {
                  A calls x 2 times
                  p11scope has published
                  p11scope has published";
+    assert_eq!(kinds(words), []);
+}
+
+/// A call made while the hooks are taken off is counted by the kernel and read
+/// after the counting has ended: no row has it.
+#[test]
+fn a_call_after_the_end_of_the_counting_is_in_no_row() {
+    let words = "C starts
+                 C loads x
+                 p11scope has read the counters
+                 C closes session 1 in x
+                 p11scope has set its hooks
+                 the user stops p11scope
+                 p11scope has read the counters
+                 C calls x 1 times";
     assert_eq!(kinds(words), []);
 }
 

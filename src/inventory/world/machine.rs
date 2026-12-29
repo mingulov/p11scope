@@ -282,7 +282,11 @@ impl World {
     }
 
     /// Nothing is counted and recorded any more; what was, can still be read.
+    ///
+    /// Taking the hooks off takes time: what happens up to the next thing
+    /// p11scope does happens with the hooks still there.
     pub(crate) fn unhook(&self) {
+        self.go_on();
         let mut machine = self.0.borrow_mut();
         machine.hooked = Default::default();
         machine.records_on = false;

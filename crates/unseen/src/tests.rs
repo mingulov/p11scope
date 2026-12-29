@@ -771,3 +771,44 @@ fn a_part_of_the_list_does_not_say_who_had_not_started() {
     book.finish(&[7], only(&[7]));
     assert_eq!(counts(&book), (0, 1, 0));
 }
+
+/// A full book let a program go: its end, told after more lists, counts it no
+/// second time.
+#[test]
+fn an_end_told_several_lists_late_is_not_counted_twice() {
+    let mut book = UnseenPrograms::default();
+    let many = MAX_UNSEEN as u32;
+    let full = || (1..=many).collect();
+    assert!(book.arrived(many + 1, Some(4), None));
+    for pid in 1..=many {
+        end(&mut book, pid, 5);
+    }
+    for start in [10, 20, 30] {
+        book.listed(
+            &live(&[]),
+            Some(start),
+            Some(start + 1),
+            true,
+            only(&[]),
+            full,
+        );
+    }
+    assert_eq!(counts(&book), (u64::from(many), 0, 1));
+    assert_eq!(end(&mut book, many + 1, 8), Ended::NoRoom);
+    assert_eq!(counts(&book), (u64::from(many), 0, 1));
+}
+
+/// The same for one that found no room while it ran.
+#[test]
+fn an_end_of_one_without_room_is_not_counted_twice() {
+    let mut book = UnseenPrograms::default();
+    for pid in 1..=MAX_RUNNING as u32 {
+        assert!(book.arrived(pid, Some(4), None));
+    }
+    let late = MAX_RUNNING as u32 + 1;
+    assert!(!book.arrived(late, Some(5), None));
+    let running: Vec<u32> = (1..late).collect();
+    list(&mut book, &running, 10);
+    assert_eq!(end(&mut book, late, 8), Ended::NoRoom);
+    assert_eq!(counts(&book), (0, 0, 1));
+}

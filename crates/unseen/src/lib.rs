@@ -470,7 +470,7 @@ impl UnseenPrograms {
             self.overflow = true;
             self.note_end_without_time();
         }
-        let_go(&mut self.let_go, pid, &life);
+        let_go(&mut self.let_go, pid, life.latest().unwrap_or(0));
     }
 
     /// One more process under `pid`, known by a fact of `at`: the one before
@@ -761,8 +761,23 @@ impl UnseenPrograms {
     ) {
         let previous = self.last_list.replace(start).flatten().unwrap_or(0);
         self.list_before = previous;
-        self.no_room.retain(|pid| live.contains(pid));
-        self.let_go.retain(|_, end| *end >= previous);
+        // One without room that left can still have its end told.
+        if whole {
+            let at = end.unwrap_or(0);
+            let ends = &mut self.let_go;
+            self.no_room.retain(|pid| {
+                let listed = live.contains(pid);
+                if !listed {
+                    let_go(ends, *pid, at);
+                }
+                listed
+            });
+        }
+        // Records come late, by more than two lists too: ends are forgotten
+        // only when they are many.
+        if self.let_go.len() > MAX_RUNNING / 2 {
+            self.let_go.retain(|_, end| *end >= previous);
+        }
         // A part of a list does not say who left, unless it has to make room.
         if whole || self.listed_since.len() > MAX_RUNNING {
             self.listed_since.retain(|pid, _| live.contains(pid));
@@ -827,7 +842,7 @@ impl UnseenPrograms {
                 // The record of this end can still come.
                 if life.end.is_none() {
                     *overflow = true;
-                    let_go(forgotten, *pid, life);
+                    let_go(forgotten, *pid, life.latest().unwrap_or(0));
                 }
                 false
             });
@@ -896,10 +911,10 @@ impl UnseenPrograms {
 }
 
 /// Remembers for a while when a process ended that is on record no more.
-fn let_go(ends: &mut BTreeMap<u32, u64>, pid: u32, life: &Life) {
+fn let_go(ends: &mut BTreeMap<u32, u64>, pid: u32, at: u64) {
     if ends.len() < MAX_RUNNING || ends.contains_key(&pid) {
         let end = ends.entry(pid).or_default();
-        *end = (*end).max(life.latest().unwrap_or(0));
+        *end = (*end).max(at);
     }
 }
 

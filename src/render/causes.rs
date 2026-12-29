@@ -221,6 +221,7 @@ pub(super) fn cause_fragments(
                             && skip.reason != EXIT_RESCAN_PUBLIC_REASON
                             && skip.reason != EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
                             && skip.reason != LOADER_HOOK_UNSET_REASON
+                            && skip.reason != LOADER_ON_OVERLAY_REASON
                             && skip.reason != OPEN_FOR_WRITING
                         {
                             subjects += 1;
@@ -256,6 +257,7 @@ pub(super) fn cause_fragments(
                 // raw skip text, so no target data can reach this line.
                 for reason in [
                     LOADER_HOOK_UNSET_REASON,
+                    LOADER_ON_OVERLAY_REASON,
                     OPEN_FOR_WRITING,
                     PROCESS_VIEW_CAPACITY_EXHAUSTED,
                     DEEP_SCAN_SELECTION_CAPPED,
@@ -307,7 +309,12 @@ pub(super) fn cause_fragments(
                         .count() as u64;
                     // The rows do not say how many programs lack the hook, or how
                     // many files are being written.
-                    if hits > 0 && matches!(reason, LOADER_HOOK_UNSET_REASON | OPEN_FOR_WRITING) {
+                    if hits > 0
+                        && matches!(
+                            reason,
+                            LOADER_HOOK_UNSET_REASON | LOADER_ON_OVERLAY_REASON | OPEN_FOR_WRITING
+                        )
+                    {
                         fragments.push(tag(reason.into()));
                     } else if hits > 0 {
                         fragments.push(tag(format!("{reason}: {hits}")));

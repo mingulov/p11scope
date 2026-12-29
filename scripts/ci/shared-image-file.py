@@ -880,7 +880,11 @@ def changed_then_ended(case):
     report = case.stop()
     detail = expect(report, one)
     goes_on_after(case, first, one, before)
-    return f"{detail}, hooks: {', '.join(report['evidence']['attach_mechanisms'])}"
+    # Only links can crash a kernel here. Without them this shows nothing.
+    mechanisms = report["evidence"]["attach_mechanisms"]
+    if "uprobe-multi" not in mechanisms:
+        raise Failure(f"hooks without links: {', '.join(mechanisms)}")
+    return f"{detail}, hooks: {', '.join(mechanisms)}"
 
 
 def inventory_changed_then_killed(case):

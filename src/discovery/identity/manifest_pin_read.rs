@@ -215,6 +215,7 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 continue;
             }
         };
+        let process = retained.as_ref().map(|view| view.pid());
         let (opened, mountinfo) = match retained {
             Some(view) => {
                 match view
@@ -270,12 +271,12 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 Some(table)
             }
         };
-        pinned.push((object, file, mountinfo));
+        pinned.push((object, file, mountinfo, process));
     }
 
     let mut opened = BTreeMap::new();
     let mut batch_spent = prior_bytes;
-    for (object, file, mountinfo) in pinned {
+    for (object, file, mountinfo, process) in pinned {
         let count_mapping = if meter_identity {
             match identity_of_manifest(&file, mountinfo.as_deref(), budget) {
                 Ok(mapping) => Some(mapping),
@@ -371,7 +372,8 @@ pub(super) fn pin_manifest_objects_with_read_policy(
             verified_ns,
         ) {
             Ok(proved) => {
-                match file_proved_pin(proved.with_mounts(mountinfo.as_deref()), &mut filing) {
+                let proved = proved.with_mounts(mountinfo.as_deref(), process);
+                match file_proved_pin(proved, &mut filing) {
                     Ok(entry) => entry,
                     Err(reason) => {
                         skipped.push(Skipped {

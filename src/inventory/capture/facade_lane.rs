@@ -34,7 +34,7 @@ impl FacadeLane {
         let host = crate::attach::require_multi_capable_host();
         let hooked = scope.hook_scope();
         let way = AttachWay::choose(host, selection, HookScope::of(&hooked), || {
-            files_can_be_linked(&hooked)
+            files_can_be_linked(&hooked, None)
         })?;
         let (capture, way) = way.start(|way| {
             let scope = scope.clone_for_prepare()?;

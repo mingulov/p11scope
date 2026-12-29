@@ -132,10 +132,11 @@ impl Entry {
 
 impl ProvedEntry {
     /// Notes where the file lies below its overlay, by the table of mounts that it
-    /// was opened with.
-    pub(super) fn with_mounts(self, mounts: Option<&str>) -> Self {
+    /// was opened with. `process` is the one it was opened for, if that is known.
+    pub(super) fn with_mounts(self, mounts: Option<&str>, process: Option<u32>) -> Self {
         if let Some(mounts) = mounts.filter(|_| self.meta.overlay) {
-            self.meta.kernel.below().note_places(&self.file, mounts);
+            let below = self.meta.kernel.below();
+            below.note_mounts(&self.file, mounts, process);
         }
         self
     }

@@ -347,6 +347,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         PHYSICAL_IDENTITY_AMBIGUITY
     } else if crate::discovery::scan::names_unknown_tables(&s.reason) {
         TABLE_UNAVAILABLE
+    } else if s.reason == LOADER_ON_OVERLAY_REASON {
+        LOADER_ON_OVERLAY_REASON
     } else if s.reason.starts_with(LOADER_HOOK_UNSET_REASON) {
         LOADER_HOOK_UNSET_REASON
     } else if s.reason == crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON {

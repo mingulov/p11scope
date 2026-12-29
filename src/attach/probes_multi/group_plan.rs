@@ -342,6 +342,9 @@ pub(in crate::attach) fn group_site_failure(
         }
         .expect("String formatting");
         message
+    } else if scopekit_uprobe_multi::is_refusal(error) {
+        // About the file; the report names the library.
+        format!("{program}: {error}")
     } else {
         format!(
             "{program} at {}+{offset:#x}: {}",

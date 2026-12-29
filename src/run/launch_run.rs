@@ -418,7 +418,7 @@ pub(super) fn run_loop(
     owned_command: Option<&str>,
     count_internal_calls: bool,
 ) -> Result<render::Evidence> {
-    report_attach_failures(session);
+    report_attach_failures(session, engine.plan());
     // Authoritative attach stamp (T2, G-14): the session is fully attached
     // on every path that reaches a loop; later discovery-driven attaches
     // do not re-stamp it.

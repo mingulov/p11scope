@@ -1567,6 +1567,10 @@ MAPPINGS_KEPT_CHANGING_REASON = (
 LOADER_HOOK_UNSET_REASON = (
     "the hook that finds libraries opened later could not be set"
 )
+LOADER_ON_OVERLAY_REASON = (
+    f"{LOADER_HOOK_UNSET_REASON}: the loader is on an overlay "
+    "and its file below was not found"
+)
 # Run-tree (v0.7.0): a run that follows the command's child processes
 # files its scope gaps under its own subject with finite reasons
 # (render.rs `capture_skipped_out` run-tree arm). The survivor count
@@ -1937,6 +1941,7 @@ DISCOVERY_REASONS = {
     SCAN_BUDGET_REASON,
     MAPPINGS_KEPT_CHANGING_REASON,
     LOADER_HOOK_UNSET_REASON,
+    LOADER_ON_OVERLAY_REASON,
     LOADER_CONTEXT_REASON,
 }
 ENTRY_REASONS = {"null pointer", ENTRY_UNAVAILABLE}

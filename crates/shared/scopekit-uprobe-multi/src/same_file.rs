@@ -60,26 +60,42 @@ fn first_same_file_with(
             continue;
         }
         let shown = shown_by_hook(&views, files[at], hooker)?;
-        // A mount without execution shows no hook at all: that says nothing.
-        if !shown[at] {
-            return Err(no_answer("a hook does not show in its own file"));
-        }
-        let same: Vec<usize> = (0..files.len()).filter(|other| shown[*other]).collect();
-        // A file that was told apart before cannot be this one as well.
-        if same[1..]
-            .iter()
-            .any(|other| *other < settled || first[*other].is_some())
-        {
-            return Err(no_answer("two different files show one hook"));
-        }
-        for other in &same {
-            first[*other] = Some(same[0]);
-        }
+        assign(&mut first, at, &shown, settled)?;
     }
     Ok(first
         .into_iter()
         .map(|first| first.expect("every file was looked at"))
         .collect())
+}
+
+/// Notes which files are the one that was hooked, the one `at`. It need not show the
+/// hook itself: on a mount without execution none does.
+fn assign(
+    first: &mut [Option<usize>],
+    at: usize,
+    shown: &[bool],
+    settled: usize,
+) -> io::Result<()> {
+    let is_same = |other: &usize| shown[*other];
+    let mut same = (0..first.len()).filter(is_same);
+    let Some(lowest) = same.next() else {
+        return Err(no_answer("a hook shows in no file"));
+    };
+    let mut known: Vec<usize> = std::iter::once(lowest)
+        .chain(same)
+        .filter_map(|other| first[other])
+        .collect();
+    known.dedup();
+    let group = match known[..] {
+        [] => lowest.min(at),
+        // A file that shows hooks would have shown the one on a file before it.
+        [group] if group < settled || !shown[at] => group,
+        _ => return Err(no_answer("two different files show one hook")),
+    };
+    for other in (0..first.len()).filter(|other| *other == at || shown[*other]) {
+        first[other] = Some(group);
+    }
+    Ok(())
 }
 
 fn no_answer(why: &'static str) -> io::Error {
@@ -345,6 +361,25 @@ mod tests {
             "the copy is as it was"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_on_a_mount_without_execution_is_known_by_the_others() {
+        let after = |mut first: Vec<Option<usize>>, at: usize, shown: &[bool], settled: usize| {
+            assign(&mut first, at, shown, settled).ok().map(|()| first)
+        };
+        // The one asked about shows nothing, a settled one shows its hook.
+        let want = Some(vec![Some(0), Some(0)]);
+        assert_eq!(after(vec![Some(0), None], 1, &[true, false], 1), want);
+        // It comes first, or after the other one was asked about.
+        assert_eq!(after(vec![None, None], 0, &[false, true], 0), want);
+        assert_eq!(after(vec![Some(0), None], 1, &[true, false], 0), want);
+        // Nothing shows it, or two that are known to be apart.
+        assert_eq!(after(vec![Some(0), None], 1, &[false, false], 1), None);
+        let apart = vec![Some(0), Some(1), None];
+        assert_eq!(after(apart, 2, &[true, true, false], 2), None);
+        // Both show hooks, and the first one did not show in the other.
+        assert_eq!(after(vec![Some(0), None], 1, &[true, true], 0), None);
     }
 
     #[test]

@@ -53,9 +53,9 @@ mod closing;
 mod own_code;
 mod same_file;
 pub use closing::{
-    UnsafeToClose, do_links_keep_their_file, is_unsafe_to_link, links_keep_their_file,
+    UnsafeToClose, do_links_keep_their_file, is_refusal, is_unsafe_to_link, links_keep_their_file,
 };
-pub use own_code::OwnCode;
+pub use own_code::{OwnCode, is_own_code};
 pub use same_file::first_same_file;
 
 pub const BPF_LINK_CREATE: u32 = 28;

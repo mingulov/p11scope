@@ -14,6 +14,22 @@ pub(crate) enum DynamicLoaderAttachFailure {
     InvalidPid,
 }
 
+impl DynamicLoaderAttachFailure {
+    /// What the report says when the capture goes on without the hook.
+    pub(crate) fn unset_reason(&self) -> &'static str {
+        let is_unsafe = |error: &anyhow::Error| {
+            let mut causes = error.chain().filter_map(|it| it.downcast_ref());
+            causes.any(scopekit_uprobe_multi::is_refusal)
+        };
+        match self {
+            Self::KernelUnavailable(error) if is_unsafe(error) => {
+                crate::render::LOADER_ON_OVERLAY_REASON
+            }
+            _ => crate::render::LOADER_HOOK_UNSET_REASON,
+        }
+    }
+}
+
 impl std::fmt::Display for DynamicLoaderAttachFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -242,9 +258,9 @@ impl Session {
         )
         .map_err(|error| match hook_file.check() {
             Err(changed) => DynamicLoaderAttachFailure::Provenance(changed.into()),
-            Ok(()) => DynamicLoaderAttachFailure::KernelUnavailable(anyhow!(
-                "{program} at object {object:?}+{file_offset:#x}: {error:#}"
-            )),
+            Ok(()) => DynamicLoaderAttachFailure::KernelUnavailable(
+                error.context(format!("{program} at object {object:?}+{file_offset:#x}")),
+            ),
         })?;
         self.book.adopt([RegisteredLink::DynamicUProbe {
             program,

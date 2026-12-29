@@ -91,8 +91,8 @@ mod scanned_bind;
 mod scanned_bind_modules;
 mod seen_file;
 
-use self::below_overlay::OVERLAY_OUT_OF_REACH;
-pub(crate) use self::below_overlay::{hold_root_without_mounts, overlays_are_within_reach};
+use self::below_overlay::OUT_OF_REACH;
+pub(crate) use self::below_overlay::{LinkCheck, hold_root_without_mounts};
 pub(crate) use self::file_proofs_identity::*;
 pub(crate) use self::file_proofs_keys::*;
 use self::file_proofs_mounts::*;

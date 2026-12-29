@@ -79,6 +79,11 @@ impl PreparedExecutable {
         &self.interpreter
     }
 
+    /// The program and its loader.
+    pub(crate) fn files(&self) -> [&File; 2] {
+        [&self.file, &self.interpreter_file]
+    }
+
     pub(crate) fn interpreter_file(&self) -> &File {
         &self.interpreter_file
     }

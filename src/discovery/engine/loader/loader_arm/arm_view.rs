@@ -317,11 +317,8 @@ impl Engine {
                     .remove(context)
                     .map_err(|error| LoaderArmFailure::invariant(anyhow!(error)))?;
                 match error {
-                    DynamicLoaderAttachFailure::KernelUnavailable(_) => {
-                        self.mark_partial(
-                            LOADER_ARMING_SUBJECT,
-                            crate::render::LOADER_HOOK_UNSET_REASON,
-                        );
+                    error @ DynamicLoaderAttachFailure::KernelUnavailable(_) => {
+                        self.mark_partial(LOADER_ARMING_SUBJECT, error.unset_reason());
                         false
                     }
                     error => {

@@ -210,7 +210,7 @@ impl Engine {
                 self.owned_run.expect_initial_exec(view_id, context);
                 Ok(OwnedLoaderPrearmOutcome::Armed)
             }
-            OwnedPrearmAttachDisposition::Unavailable { reason } => {
+            OwnedPrearmAttachDisposition::Unavailable { told, reason } => {
                 let mut errors = Vec::new();
                 if let Err(error) = self.loader_registry.cancel_prepared(context) {
                     errors.push(error);
@@ -221,10 +221,7 @@ impl Engine {
                     errors.insert(0, format!("ordinary loader attach failed: {reason}"));
                     bail!(errors.join("; "));
                 }
-                self.mark_partial(
-                    LOADER_ARMING_SUBJECT,
-                    crate::render::LOADER_HOOK_UNSET_REASON,
-                );
+                self.mark_partial(LOADER_ARMING_SUBJECT, told);
                 Ok(OwnedLoaderPrearmOutcome::Unavailable)
             }
             OwnedPrearmAttachDisposition::Lifecycle {

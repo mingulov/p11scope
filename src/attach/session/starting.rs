@@ -336,10 +336,15 @@ impl Session {
         // against RLIMIT_NOFILE, and no tracker (the previous raise site)
         // exists yet at attach time. A 1024 soft limit dies near slot 256.
         let _ = crate::fd_budget::raise_nofile_soft_to_hard();
-        let hooked = || objects.can_be_linked(plan.slots.iter().map(|slot| slot.object));
         let hook_scope = match selected {
             Some(_) => HookScope::Process,
             None => HookScope::of(scope),
+        };
+        let hooked = || match hook_scope {
+            HookScope::System => Ok(()),
+            HookScope::Process | HookScope::Cgroup => objects
+                .can_be_linked(plan.slots.iter().map(|slot| slot.object))
+                .and_then(|()| files_can_be_linked(scope, owned_child)),
         };
         let way = AttachWay::choose(host, selection, hook_scope, hooked)?;
         #[cfg_attr(not(feature = "h6-reexec-diagnostic"), expect(unused_mut))]

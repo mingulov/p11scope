@@ -145,6 +145,12 @@ $REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells 
 minimal_exit=\${PIPESTATUS[0]}
 echo "minimal_exit=\$minimal_exit" | tee -a \$MNT/minimal.log
 cp -r /tmp/qual/minimal-cells \$MNT/minimal-cells
+# This kernel, too, can crash when hooks are taken out of a file that a container
+# has changed (KI-67).
+{ mkdir -m 755 /tmp/shared && mount -t tmpfs -o mode=755 tmpfs /tmp/shared &&
+TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/shared-image-file.py --observer $BIN --out /tmp/shared/out changed-then-ended inventory-changed-then-killed
+} > \$MNT/shared-image.log 2>&1
+echo "shared_exit=\$?" >> \$MNT/shared-image.log
 $VNG_DISK_GUEST_LEAVE
 echo INNER-DONE
 INNER
@@ -155,7 +161,7 @@ run_qual_vng --disk "$IMG" bash "$OUT/inner-disk.sh"
 vng_exit=$?
 echo "vng_exit=$vng_exit wall=$(( $(date +%s)-s ))s"
 [ "$vng_exit" -eq 0 ] || exit 1
-vng_disk_syncback "$IMG" "$OUT" uname.txt qual.log cells minimal.log minimal-cells || exit 1
+vng_disk_syncback "$IMG" "$OUT" uname.txt qual.log cells minimal.log minimal-cells shared-image.log || exit 1
 echo "kernel=$(cat "$OUT/uname.txt" 2>/dev/null) $(cat "$OUT/cells/summary.txt" 2>/dev/null)"
 else
 # For the nested-call leg; without it that leg fails in the guest.
@@ -211,13 +217,13 @@ if [ "$ROCKY_DISK" -eq 0 ]; then
         0) ;;
         *) echo "qualify-public-cli-vng: nested-call leg failed (nest_exit=$nest_exit)" >&2; exit 1;;
     esac
-    shared_exit=$(sed -n 's/^shared_exit=//p' "$OUT/shared-image.log" 2>/dev/null | tail -n 1)
-    grep -E '^(PASS|FAIL|AGAIN) ' "$OUT/shared-image.log" 2>/dev/null
-    case "$shared_exit" in
-        0) ;;
-        *) echo "qualify-public-cli-vng: shared-image leg failed (shared_exit=$shared_exit)" >&2; exit 1;;
-    esac
 fi
+shared_exit=$(sed -n 's/^shared_exit=//p' "$OUT/shared-image.log" 2>/dev/null | tail -n 1)
+grep -E '^(PASS|FAIL|AGAIN) ' "$OUT/shared-image.log" 2>/dev/null
+case "$shared_exit" in
+    0) ;;
+    *) echo "qualify-public-cli-vng: shared-image leg failed (shared_exit=$shared_exit)" >&2; exit 1;;
+esac
 qual_exit=$(sed -n 's/^qual_exit=//p' "$OUT/qual.log" 2>/dev/null | tail -n 1)
 case "$qual_exit" in
     0|1|2) exit "$qual_exit";;

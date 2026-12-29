@@ -873,3 +873,15 @@ fn a_getter_call_without_a_seen_answer_leaves_no_report_exact() {
         }
     }
 }
+
+/// Hundreds of equal lines named the opened file as `/proc/self/fd/N`.
+#[test]
+fn a_library_that_cannot_be_linked_is_told_once_with_its_path() {
+    let refused = |slot| (slot, format!("p11_return: {}", scopekit_uprobe_multi::UnsafeToClose));
+    let failures = [refused(0), refused(1), (2, "EPERM".into()), refused(0)];
+    let lines = attach_failure_lines(&failures, |_| Some("/image/a\u{1b}.so"));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0], "attach failed (slot 2): EPERM");
+    let start = r"attach failed (2 functions of /image/a\u{1b}.so): the file is on an overlay";
+    assert!(lines[1].starts_with(start), "{lines:?}");
+}

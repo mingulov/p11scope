@@ -755,7 +755,19 @@ fn typed_prearm_attach_unavailability_is_the_only_fallback() {
                 "kernel loader attach unavailable"
             ))
         ))),
-        OwnedPrearmAttachDisposition::Unavailable { .. }
+        OwnedPrearmAttachDisposition::Unavailable { told: crate::render::LOADER_HOOK_UNSET_REASON, .. }
+    ));
+    // The cause that a user can do something about is told.
+    let refusal = std::io::Error::other(scopekit_uprobe_multi::UnsafeToClose);
+    let refusal = anyhow::Error::from(refusal).context("dl_debug_state at object 3");
+    assert!(matches!(
+        classify_owned_prearm_attach(GenerationMutation::Committed(Err(
+            DynamicLoaderAttachFailure::KernelUnavailable(refusal)
+        ))),
+        OwnedPrearmAttachDisposition::Unavailable {
+            told: crate::render::LOADER_ON_OVERLAY_REASON,
+            ..
+        }
     ));
     for failure in [
         DynamicLoaderAttachFailure::Provenance(anyhow!("pinned identity changed")),

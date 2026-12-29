@@ -461,7 +461,7 @@ pub(super) fn prove_prearm_requests_in_views(
             held,
             verified_ns,
         ) {
-            Ok(proved) => proved.with_mounts(mountinfo.as_deref()),
+            Ok(proved) => proved.with_mounts(mountinfo.as_deref(), loader_pid.map(|it| it.pid())),
             Err(error) => {
                 skipped.push(Skipped {
                     subject: spelling.clone(),

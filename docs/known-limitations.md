@@ -40,7 +40,7 @@ under 0.8.3 in the [changelog](../CHANGELOG.md); the older sections
 below still apply wherever an entry is not marked fixed.
 
 <a id="ki-67"></a>
-### KI-67: On Linux 6.6 to 6.11 and RHEL 9 a hook on a container's library can crash the kernel (fixed, two cases get fewer hooks)
+### KI-67: On Linux 6.6 to 6.11 and RHEL 9 a hook on a container's library can crash the kernel (fixed; a layer that is not found gets fewer hooks)
 
 These kernels have a fault: when a uprobe-multi hook on a file of an overlay file
 system is removed after the container got its own copy of that file (`chmod`,
@@ -53,18 +53,23 @@ p11scope no longer makes such a hook. It finds out whether the kernel has the
 fault (from the kernel's own type information, not from its version; if that
 cannot be read, it takes the fault for granted). There it sets the hook through
 the file in the layer below the overlay, which the kernel always finds again.
+p11scope looks for the layers as they are seen from itself, from the
+first process, and from the program and up to eight of its parents, so also those
+of an engine that runs in a container. It finds layers with shortened names, and
+those on a file system that is mounted `noexec`.
 
-What remains, on these kernels only: when that layer cannot be reached from
-where p11scope runs (for example from inside another container without the
-folders of the host), then
+What remains, on these kernels only: a layer that p11scope finds nowhere, for
+example when it runs in a container itself and the folders of the host are not
+there, or when the image is on composefs. Then
 
-- `profile`, `trace` and `run` use one hook for each function, for all
-  libraries of the capture, if they see it at their start; so does `inventory` with
-  `--pid` or `--cgroup`. Removing each takes about 50 ms, so the end of a capture
-  can take seconds to minutes, and it can need `CAP_SYS_ADMIN`;
-- a library that is found later, any library in `inventory --system`, and all with
-  `--attach-backend multi` get no hooks, and the report names them. Use
-  `--attach-backend singles` to watch them.
+- with `--pid` and `--cgroup`, `run`, `profile`, `trace` and `inventory` use one hook
+  for each function, for all libraries of the capture, if a program uses such a file
+  at the start (for `run`: if the program or its loader is one). Removing each takes
+  about 50 ms, so the end of a capture can take seconds to minutes, and it can need
+  `CAP_SYS_ADMIN`;
+- with `--system`, for a library that is found later, and with
+  `--attach-backend multi`, only the library concerned gets no hooks, and the report
+  names it. Use `--attach-backend singles` to watch it.
 
 Other tools that use uprobe-multi on such a file can still crash these kernels.
 

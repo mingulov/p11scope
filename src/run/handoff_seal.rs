@@ -16,7 +16,7 @@ use tail::{HandoffRead, check_provider_files, handoff_evidence, settle_handoff_r
 /// never an aborted seal: the run's error already names the handoff
 /// failure, and the report names what is missing or unknown.
 pub(super) fn seal_owned_handoff_partial(context: &mut HandoffReportContext) -> Result<()> {
-    report_attach_failures(context.session);
+    report_attach_failures(context.session, context.engine.plan());
     match context.kind {
         Kind::Profile => seal_owned_handoff_profile(context),
         Kind::Trace => seal_owned_handoff_trace(context),

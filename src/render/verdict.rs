@@ -247,6 +247,8 @@ pub(crate) const STOPPED_BEFORE_ATTACH_REASON: &str =
 /// row with this text, or with this text and then its cause.
 pub(crate) const LOADER_HOOK_UNSET_REASON: &str =
     "the hook that finds libraries opened later could not be set";
+/// The same, where a link on the loader is not safe on this kernel.
+pub(crate) const LOADER_ON_OVERLAY_REASON: &str = "the hook that finds libraries opened later could not be set: the loader is on an overlay and its file below was not found";
 pub(crate) const RUN_TREE_SUBJECT: &str = "run process tree";
 pub(crate) const RUN_TREE_SURVIVORS: &str = "process-tree members were still present when the command exited; their calls after the run end are out of scope";
 pub(crate) const RUN_TREE_DEGRADED: &str = "only the started command is observed";

@@ -1893,6 +1893,9 @@ one of:
   refused, or the loader has no place for it. Libraries that the program
   opens later are found only by a later look, so their first calls can be
   missing. One row per capture, whatever the number of programs.
+- `the hook that finds libraries opened later could not be set: the loader is on an overlay and its file below was not found`:
+  the same, where this kernel could crash if a hook on the loader's overlay were
+  removed.
 
 One more discovery-subject reason names processes that exited while
 discovery re-scanned their memory:

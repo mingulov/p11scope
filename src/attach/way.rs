@@ -109,7 +109,7 @@ impl AttachWay {
         let hook_scope = HookScope::of(scope);
         match require_multi_capable_host() {
             Ok(host) => Self::choose(Ok(host), BackendSelection::Auto, hook_scope, || {
-                files_can_be_linked(scope)
+                files_can_be_linked(scope, None)
             }),
             Err(_) => Ok(Self {
                 selection: BackendSelection::Auto,
@@ -241,25 +241,32 @@ impl AttachWay {
     }
 }
 
-/// Why a file that the processes of `scope` use now could not be hooked with a
-/// link: a guess from their mounts, for when the files are not known yet. With
-/// `--system` a file out of reach is left out and named, and does not make the
-/// hooks of all others slow.
-pub(crate) fn files_can_be_linked(scope: &Scope) -> std::result::Result<(), String> {
+/// Why a link cannot be set on a file that the processes of `scope` use now, or that
+/// `started` is about to use. It is for a capture that does not know all its
+/// libraries yet, and asks what each hook would ask. With `--system` a file that
+/// cannot be linked is left out and named, and does not make all others slow.
+pub(crate) fn files_can_be_linked(
+    scope: &Scope,
+    started: Option<&crate::run::OwnedChild>,
+) -> std::result::Result<(), String> {
     host_btf::tell_whether_links_keep_their_file();
     if matches!(scope, Scope::System) || scopekit_uprobe_multi::do_links_keep_their_file() {
         return Ok(());
     }
-    let (pids, _) = crate::discovery::engine::scope_pids(scope);
-    for pid in pids {
-        // One that ended has no files.
-        if let Err(reason) = crate::discovery::identity::overlays_are_within_reach(pid)
-            && Path::new(&format!("/proc/{pid}/mountinfo")).exists()
-        {
-            return Err(reason);
-        }
+    let mut check = crate::discovery::identity::LinkCheck::default();
+    // Until it is released, its process is still p11scope.
+    if let Some(child) = started {
+        return match child.prepared_executable() {
+            Some(program) => program
+                .files()
+                .into_iter()
+                .try_for_each(|file| check.file(file, None)),
+            // A script: most are run by a program next to this one.
+            None => std::fs::File::open("/bin/sh").map_or(Ok(()), |it| check.file(&it, None)),
+        };
     }
-    Ok(())
+    let (pids, _) = crate::discovery::engine::scope_pids(scope);
+    pids.into_iter().try_for_each(|pid| check.process(pid))
 }
 
 /// Marks the failure of a step that only links need: loading a program for them.

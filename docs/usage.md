@@ -2568,10 +2568,10 @@ Limits that matter in pods:
     ([KI-67](known-limitations.md#ki-67)). p11scope finds out whether the kernel
     has this fault, from the kernel's own type information, and then sets such
     hooks through the file in the layer below the overlay. That is the same file
-    for the kernel, and as fast. Where the layer cannot be reached, `auto` uses
-    per-offset links. With `multi`, and with `--system` in `inventory` and for
-    libraries that are found later, such a file gets no hooks, and the report
-    names it.
+    for the kernel, and as fast. Where the layer is not found, `auto` uses
+    per-offset links, except with `--system`. With `--system`, with `multi`, and
+    for libraries that are found later, only such a file gets no hooks, and the
+    report names it.
 
   Dynamic loader and export probes always use per-offset links. Each profile
   report discloses the backend that owned each link

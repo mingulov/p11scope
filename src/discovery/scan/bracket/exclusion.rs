@@ -7,10 +7,18 @@
 use super::*;
 use crate::discovery::named_files::Excludes;
 
-/// File-backed mappings grouped by object, keeping groups that carry code.
+/// File-backed mappings grouped by object, keeping groups that carry code, but not
+/// that of the self tests of a p11scope.
 pub(crate) fn candidate_groups(maps: &[MapEntry]) -> BTreeMap<ObjectKey, Vec<&MapEntry>> {
     let mut groups: BTreeMap<ObjectKey, Vec<&MapEntry>> = BTreeMap::new();
-    for entry in maps.iter().filter(|entry| entry.inode != 0) {
+    let is_own_code = |entry: &MapEntry| {
+        let path = entry.raw_path.as_deref();
+        path.is_some_and(scopekit_uprobe_multi::is_own_code)
+    };
+    for entry in maps
+        .iter()
+        .filter(|entry| entry.inode != 0 && !is_own_code(entry))
+    {
         groups.entry(ObjectKey::of(entry)).or_default().push(entry);
     }
     groups.retain(|_, group| group.iter().any(|entry| entry.permissions[2] == b'x'));

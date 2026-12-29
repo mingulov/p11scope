@@ -238,6 +238,10 @@ versioned separately and are opaque, exact dispatch keys.
   crash the kernel when a library was changed in a container during the capture
   (KI-67). It sets them through the file below the overlay file system. Hooks on
   other files, and on other kernels, are set as before.
+  Where that file cannot be found, only the library concerned is left out and named,
+  or, with `--pid`, `--cgroup` and `run`, single hooks are used.
+- `profile`, `trace` and `run` name a library that cannot be hooked for that reason in
+  one line with its path, not once for each function.
 
 ## [0.8.3] - 2026-12-29
 

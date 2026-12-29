@@ -18,6 +18,16 @@ const CODE: [u8; 5] = [0x90, 0x48, 0x89, 0xf8, 0xc3];
 #[cfg(target_arch = "aarch64")]
 const CODE: [u8; 8] = [0x1f, 0x20, 0x03, 0xd5, 0xc0, 0x03, 0x5f, 0xd6];
 
+const NAME: &std::ffi::CStr = c"p11scope-self-test";
+
+/// Whether a process shows this function as `path` in its maps. It is no library,
+/// so whoever looks for libraries leaves it out.
+pub fn is_own_code(path: &[u8]) -> bool {
+    path.strip_prefix(b"/memfd:")
+        .and_then(|name| name.strip_suffix(b" (deleted)"))
+        .is_some_and(|name| name == NAME.to_bytes())
+}
+
 /// The function, mapped as a program maps its own code. It stays for as long as
 /// the process: children call it as well.
 #[derive(Debug)]
@@ -45,7 +55,6 @@ impl OwnCode {
     }
 
     fn new() -> io::Result<Self> {
-        const NAME: &std::ffi::CStr = c"p11scope-self-test";
         const MFD_NOEXEC_SEAL: libc::c_uint = 8;
         // SAFETY: a string that ends with NUL. Kernels before 6.3 do not know
         // the second flag, later ones ask for a decision about it.
@@ -102,5 +111,13 @@ mod tests {
         assert_eq!(std::hint::black_box(code.function())(7), 7);
         assert_eq!(std::fs::read(code.path()).unwrap(), CODE);
         assert!(!crate::is_unsafe_to_link(&code.path()).unwrap());
+        let shown = |maps: &[u8]| {
+            let paths = maps
+                .split(|byte| *byte == b'\n')
+                .filter_map(|line| Some(&line[line.iter().position(|byte| *byte == b'/')?..]));
+            paths.filter(|path| is_own_code(path)).count()
+        };
+        assert_eq!(shown(&std::fs::read("/proc/self/maps").unwrap()), 1);
+        assert_eq!(shown(b"1-2 r-xp 0 00:01 7 /memfd:other (deleted)\n"), 0);
     }
 }

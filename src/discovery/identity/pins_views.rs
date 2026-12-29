@@ -67,7 +67,7 @@ impl PinnedObjects {
         };
         let mut entries = hooked.iter().filter_map(|id| self.by_id.get(id));
         match entries.any(is_unsafe) {
-            true => Err(OVERLAY_OUT_OF_REACH.into()),
+            true => Err(OUT_OF_REACH.into()),
             false => Ok(()),
         }
     }

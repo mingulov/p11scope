@@ -8,6 +8,8 @@ use super::*;
 pub(in crate::discovery::engine) enum OwnedPrearmAttachDisposition {
     Attached,
     Unavailable {
+        /// For the report.
+        told: &'static str,
         reason: String,
     },
     Lifecycle {
@@ -21,10 +23,11 @@ pub(in crate::discovery::engine) fn classify_owned_prearm_attach(
 ) -> OwnedPrearmAttachDisposition {
     match attach {
         GenerationMutation::Committed(Ok(true)) => OwnedPrearmAttachDisposition::Attached,
-        GenerationMutation::Committed(Err(DynamicLoaderAttachFailure::KernelUnavailable(
-            error,
-        ))) => OwnedPrearmAttachDisposition::Unavailable {
-            reason: format!("{error:#}"),
+        GenerationMutation::Committed(Err(
+            error @ DynamicLoaderAttachFailure::KernelUnavailable(_),
+        )) => OwnedPrearmAttachDisposition::Unavailable {
+            told: error.unset_reason(),
+            reason: error.to_string(),
         },
         GenerationMutation::Committed(Err(error)) => OwnedPrearmAttachDisposition::Lifecycle {
             producer_exists: false,
